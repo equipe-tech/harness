@@ -365,6 +365,49 @@ test('discards an open item at the output limit and runs closed tool calls', asy
   ])
 })
 
+test('rejects a stream without ResponseEnded and resumes from the closed item', async () => {
+  const provider = scriptedProvider([() => Stream.make(assistantText('persisted answer')), stop])
+
+  const { result, beforeRetry } = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'answer this', 'Interrupt')
+
+      const result = yield* loop.run(thread).pipe(Effect.result)
+      const beforeRetry = yield* store.read(thread)
+
+      yield* loop.run(thread)
+
+      return { result, beforeRetry }
+    }),
+  )
+
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'MissingResponseEnd' },
+  })
+
+  expect(beforeRetry.filter((event) => event._tag === 'RunEnded')).toEqual([])
+
+  const initial = provider.requestAt(0)
+  const resumed = provider.requestAt(1)
+
+  expect(resumed.runId).toBe(initial.runId)
+
+  expect(resumed.messages).toEqual([
+    { _tag: 'UserMessage', text: 'answer this' },
+    {
+      _tag: 'ModelResponse',
+      responseId: initial.responseId,
+      items: [{ _tag: 'AssistantText', text: 'persisted answer' }],
+    },
+  ])
+})
+
 test('resumes a failed provider response from committed items', async () => {
   const provider = scriptedProvider([
     () =>

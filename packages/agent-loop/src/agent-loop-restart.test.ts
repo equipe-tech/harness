@@ -5,10 +5,19 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { Effect, Stream } from 'effect'
 
-import { runWithLoop, scriptedProvider, stop, thread, writeMarker } from './agent-loop.fixture.ts'
+import {
+  responseEnded,
+  runWithLoop,
+  scriptedProvider,
+  stop,
+  thread,
+  toolCall,
+  writeMarker,
+} from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
+import { ProviderError } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const withDatabase = async <A>(
@@ -80,6 +89,148 @@ test('delivers input queued before restart exactly once', async () => {
   expect(observed.requests.map((request) => request.messages)).toEqual([
     [{ _tag: 'UserMessage', text: 'queued before restart' }],
   ])
+})
+
+test('keeps queued follow-up input out of a resumed run', async () => {
+  const observed = await withDatabase(async (database) => {
+    const before = scriptedProvider([
+      () => Stream.make(responseEnded('Stop', true)),
+      () => Stream.fail(new ProviderError({ reason: 'StreamFailed' })),
+    ])
+
+    const queued = await runWithLoop(
+      before.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const initial = yield* loop.submit(thread, 'initial input', 'Interrupt')
+        const failure = yield* loop.run(thread).pipe(Effect.flip)
+        const followUp = yield* loop.submit(thread, 'older follow-up', 'FollowUp')
+        const interrupt = yield* loop.submit(thread, 'newer interrupt', 'Interrupt')
+
+        return { initial, failure, followUp, interrupt }
+      }),
+      database,
+    )
+
+    const after = scriptedProvider([stop, stop])
+
+    const events = await runWithLoop(
+      after.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.run(thread)
+
+        return yield* store.read(thread)
+      }),
+      database,
+    )
+
+    return { queued, events, initialRun: before.requestAt(0).runId, after }
+  })
+
+  const { queued, events, initialRun, after } = observed
+  const resumed = after.requestAt(0)
+
+  expect(queued.failure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(resumed.runId).toBe(initialRun)
+
+  expect(resumed.messages).toEqual([
+    { _tag: 'UserMessage', text: 'initial input' },
+    { _tag: 'UserMessage', text: 'newer interrupt' },
+  ])
+
+  const next = after.requestAt(1)
+
+  expect(next.runId).not.toBe(initialRun)
+  expect(next.messages.at(-1)).toEqual({ _tag: 'UserMessage', text: 'older follow-up' })
+
+  expect(events.filter((event) => event._tag !== 'InputQueued')).toMatchObject([
+    { _tag: 'InputAccepted', inputId: queued.initial, runId: initialRun },
+    { _tag: 'InputAccepted', inputId: queued.interrupt, runId: initialRun },
+    { _tag: 'RunEnded', runId: initialRun },
+    { _tag: 'InputAccepted', inputId: queued.followUp, runId: next.runId },
+    { _tag: 'RunEnded', runId: next.runId },
+  ])
+})
+
+test('rejects a repeated tool call ID after reopening SQLite', async () => {
+  const observed = await withDatabase(async (database, marker) => {
+    const call = toolCall('write-marker', 'write-once')
+
+    const tools = [
+      {
+        name: 'write-marker',
+        parallel: false,
+        run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
+      },
+    ]
+
+    const before = scriptedProvider([
+      () =>
+        Stream.make(call).pipe(
+          Stream.concat(Stream.fail(new ProviderError({ reason: 'StreamFailed' }))),
+        ),
+    ])
+
+    const initialFailure = await runWithLoop(
+      before.layer,
+      tools,
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+
+        yield* loop.submit(thread, 'write once', 'Interrupt')
+
+        return yield* loop.run(thread).pipe(Effect.flip)
+      }),
+      database,
+    )
+
+    const after = scriptedProvider([() => Stream.make(call, responseEnded('ToolUse')), stop])
+
+    const { retry, events } = await runWithLoop(
+      after.layer,
+      tools,
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+        const retry = yield* loop.run(thread).pipe(Effect.result)
+
+        return { retry, events: yield* store.read(thread) }
+      }),
+      database,
+    )
+
+    return {
+      initialFailure,
+      retry,
+      events,
+      marker: await readFile(marker, 'utf8'),
+      initialRun: before.requestAt(0).runId,
+      resumedRun: after.requestAt(0).runId,
+    }
+  })
+
+  expect(observed.initialFailure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(observed.resumedRun).toBe(observed.initialRun)
+
+  expect(observed.retry).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'DuplicateToolCall' },
+  })
+
+  expect(observed.events.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
+    {
+      runId: observed.initialRun,
+      toolCallId: 'write-once',
+      outcome: { _tag: 'Completed', content: 'wrote marker' },
+    },
+  ])
+
+  expect(observed.marker).toBe('x')
 })
 
 const crashChild = async (database: string, marker: string) => {
