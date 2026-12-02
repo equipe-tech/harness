@@ -1,0 +1,74 @@
+# Tooling
+
+## Toolchain and dependencies
+
+[package.json](../../package.json) declares Bun, the workspace catalog, and everyday commands.
+Bun installs, runs scripts, formats, lints, type checks, and tests. The repository uses no npm, pnpm, Yarn, Prettier, ESLint, Vitest, or Jest.
+`bun.lock` records dependency resolution. The catalog holds every version that several manifests share.
+
+[`bunfig.toml`](../../bunfig.toml) configures the isolated linker and a seven-day minimum registry release age.
+The isolated linker resolves only declared dependencies, so an undeclared import fails to install or type check.
+The release age policy excludes these packages:
+
+- `effect`, `typescript`, and `bun-types`, which the repository adopts on release.
+- `@interfere/landmines` and `@nkzw/oxlint-config`, which the lint presets pin to releases younger than the window.
+
+For a dependency update, review those exceptions and remove an entry once its pinned release passes the window.
+
+## Complete gate
+
+While iterating, run only the focused file or check you touched.
+When finished editing, run the complete offline gate:
+
+```bash
+bun run verify
+bun run test
+```
+
+[`scripts/verify.sh`](../../scripts/verify.sh) runs these steps in parallel and prints the output of each failed step:
+
+- Formatting with `bun fmt --check`, configured by [`.oxfmtrc.json`](../../.oxfmtrc.json).
+- Lint and type checks in one pass with `bun lint --type-aware --type-check --max-warnings 0`, configured by [`oxlint.config.ts`](../../oxlint.config.ts) and [`tsconfig.json`](../../tsconfig.json).
+
+`bun run test` runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order.
+No suite retries a failed test.
+
+## Focused feedback
+
+| Change | Command |
+| --- | --- |
+| One test file | `bun test ./<file>` |
+| Formatting | `bun fmt <files>` |
+| Types | `bun check` |
+| Lint | `bun lint <files>` |
+
+For code fixes, run `bun lint --fix <files>` before `bun fmt <files>`.
+To reproduce an order-dependent failure, rerun with the printed `--seed=<n>`.
+[`oxlint.config.ts`](../../oxlint.config.ts) owns lint rules and numeric limits. Never raise a limit for new code.
+No automated check covers Markdown links, anchors, or factual accuracy. The formatter ignores Markdown.
+
+## Validation
+
+[CI](../../.github/workflows/ci.yml) runs on pull requests, merge groups, pushes to `next`, and manual dispatch.
+The `Required validation` job runs `bun run verify` and `bun run test`.
+The [setup action](../../.github/actions/setup/action.yml) installs Bun canary and restores `node_modules` by the hash of `bun.lock` and `bunfig.toml`.
+On a miss, it installs with `bun install --frozen-lockfile --ignore-scripts` and saves the cache outside pull requests.
+
+## Hooks and secret scanning
+
+[hk](https://hk.jdx.dev) runs the Git hooks from [`hk.pkl`](../../hk.pkl). `bun install` installs the hooks.
+
+- `pre-commit` lints and formats the staged files, fixes what it can, and stages the fixes.
+- `commit-msg` checks Conventional Commits through [`commitlint.config.cjs`](../../commitlint.config.cjs).
+- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify`, and `bun run test`.
+
+Never bypass hooks or commit with a red gate.
+The local secret scan skips with a hint when `gitleaks` is not installed.
+[.gitleaks.toml](../../.gitleaks.toml) extends the default rules. For an exception, constrain both the path and the content.
+The [secret scan workflow](../../.github/workflows/secret-scan.yml) scans repository history and does not depend on the local hook.
+
+## References
+
+[`repos.json`](../../repos.json) pins read-only reference checkouts by commit.
+`bun run repos:sync` runs [`agent-repos.ts`](../scripts/agent-repos.ts), which clones each reference into `repos/` or moves it to the pinned commit.
+The script refuses to move a checkout with local changes or a different origin.

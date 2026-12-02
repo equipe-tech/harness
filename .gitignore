@@ -1,0 +1,42 @@
+# agent worktrees and per-developer wiring
+.claude/worktrees
+.claude/settings.local.json
+.worktrees/
+.codex/
+
+# dependencies
+node_modules
+
+# output
+out
+dist
+*.tgz
+tmp
+
+# coverage
+coverage
+*.lcov
+
+# logs
+logs
+*.log
+
+# environment files
+.env
+.env.*
+!.env.example
+
+# caches
+.cache
+*.tsbuildinfo
+
+# editors and OS
+.idea
+.DS_Store
+
+# test artifacts
+.test-report/
+test-results/
+
+# pinned read-only references (repos.json)
+/repos/

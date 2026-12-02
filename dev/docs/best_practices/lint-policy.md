@@ -1,0 +1,29 @@
+# Lint policy
+
+[oxlint.config.ts](../../../oxlint.config.ts) defines active rules, limits, and scopes.
+`bun lint` runs the configuration natively and loads the JavaScript plugins that the presets declare.
+Read the configuration for numeric limits rather than copying them into documentation.
+
+## Sources
+
+- [`@cloudflare/oxlint-config`](https://github.com/cloudflare/oxlint-config) is the base preset. It extends [`@nkzw/oxlint-config`](https://github.com/nkzw-tech/oxlint-config) and adds type safety, promise handling, and type-only import rules.
+- [`@interfere/landmines`](https://github.com/interfere-inc/landmines) adds rules that keep agent-written code honest: no comments, no silent catches, and deterministic tests.
+
+Both presets are npm dependencies. Update them through the lockfile, not by copying their sources.
+
+## Scopes
+
+- The Cloudflare preset applies to every file, with its own relaxations for test files and JavaScript files.
+- The root configuration adds `complexity`, `typescript/consistent-type-assertions` with `assertionStyle: never`, and the global `landmines` rules.
+- Global `landmines` rules cover comments, test placement and names, package exports, GitHub scripts, file length, statement padding, hex encoding, container queries, and silent catches.
+- Test files, fixtures, test utilities, and `test/` directories also enforce the `landmines` test rules: no test doubles, fixed sleeps, flake masking, conditional expectations, cold starts, or unsignaled polls.
+- `scripts/` and `dev/` allow `console` and a higher complexity limit.
+- Lint ignores `repos/`, `docs/`, `.agents/`, `.claude/`, and build output.
+
+## Exceptions
+
+- The root configuration redeclares `typescript/await-thenable` without options. `bun lint` rejects the `allowMixedPromiseArrays` option that `@nkzw/oxlint-config` sets.
+- `landmines/no-scripts-directory` and `landmines/package-scripts` stay off. The check gate and hooks live in `scripts/`, and package scripts run TypeScript entrypoints with `bun`.
+
+Never add an assertion or a comment merely to satisfy a lint rule.
+Fix a violation instead of exempting its file.

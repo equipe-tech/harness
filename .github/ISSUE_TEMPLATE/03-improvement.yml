@@ -1,0 +1,23 @@
+name: Improvement
+description: Propose an improvement to an existing harness capability
+title: ''
+labels: ['improvement']
+body:
+  - type: textarea
+    id: current-state
+    attributes:
+      label: Current state
+      description: How does it work now? Link to code with `file:line`, snippets, or behavior details.
+    validations:
+      required: true
+  - type: textarea
+    id: desired-state
+    attributes:
+      label: Desired state
+      description: What must change, and why is it better? Include metrics when possible.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context

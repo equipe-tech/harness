@@ -1,0 +1,64 @@
+# Architecture Decision Records (ADRs)
+
+An ADR records one durable technical or architectural decision: its context, choice, rejected alternatives, and consequences.
+Accepted ADRs are authoritative. Other documents link to them rather than restating them.
+The [architecture](../ARCHITECTURE.md) describes the current system and links to the ADR behind each boundary.
+
+## Decisions
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-build-on-effect-and-effect-ui.md) | Build on Effect v4 and Effect UI | Accepted |
+| [0002](0002-use-bun-and-shared-oxlint-presets.md) | Use Bun and shared Oxlint presets for the toolchain | Accepted |
+
+## When to write an ADR
+
+Write an ADR when a decision:
+
+- Sets or moves an ownership boundary between packages or apps.
+- Chooses a runtime, storage model, protocol, or external provider.
+- Defines a contract other owners depend on, such as an event or public state.
+- Is expensive to reverse, such as a migration, data model, or security boundary.
+
+Do not write an ADR for a convention, procedure, or plan.
+Conventions belong in [developer documentation](../README.md), procedures in [runbooks](../runbooks/README.md), and plans in the issue tracker.
+
+## How to add one
+
+1. Copy [TEMPLATE.md](TEMPLATE.md) to `NNNN-short-imperative-title.md`, using the next free number.
+2. Before merging, check `next` and open pull requests for a number collision.
+3. Fill in Context, Decision, Alternatives considered, Consequences, and References. Keep optional sections only when needed.
+4. Set the date and link the issue or pull request that requested the decision. Omit `Issue` when none is identifiable.
+5. Add a row to the table above.
+6. Update the [architecture](../ARCHITECTURE.md) when the decision changes components, responsibilities, or flows.
+
+Merge an ADR as `Proposed` when implementation follows in later pull requests.
+Change it to `Accepted` in the pull request that lands the decision.
+
+## Statuses
+
+| Status | Meaning |
+| --- | --- |
+| Draft | Under discussion. Nothing depends on it |
+| Proposed | Agreed direction. Implementation is not complete |
+| Accepted | In force. The code follows it |
+| Superseded | Replaced by a newer ADR, linked from the status line |
+| Deprecated | No longer in force, with no replacement |
+
+## Changing an accepted ADR
+
+An accepted ADR records a decision at a point in time.
+
+- Fix typos, links, and paths in place.
+- For a new fact that does not change the decision, add a short dated note at the end.
+- For a changed decision, write a new ADR. Mark the old one `Superseded by` with a link, and link back from the new one.
+- Never delete a decision record.
+
+## Writing an ADR
+
+- Write in English with American spelling, following the [documentation rules](../README.md#writing-docs).
+- Open the Decision section with the choice in one or two sentences, before its details.
+- State current, verifiable facts. Link to code paths instead of copying code.
+- Pin new external references to a commit or version.
+- Keep delivery logs, evidence, and benchmarks in the pull request or issue.
+- Use a plain hyphen, never an em dash. Do not add code comments.

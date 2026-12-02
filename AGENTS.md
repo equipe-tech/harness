@@ -1,0 +1,77 @@
+# Harness agent contract
+
+Read the nearest `AGENTS.md`, the relevant documentation, and the owning source before editing.
+The [architecture](dev/docs/ARCHITECTURE.md) and accepted [ADRs](dev/docs/adr/README.md) define the system boundaries.
+Read only the documents that the task needs.
+
+## Workspace
+
+- `apps/*` and `packages/*` form the active workspace.
+- `repos/` holds read-only references pinned in `repos.json`. Never import from it.
+- `dev/` holds developer scripts and developer documentation.
+- `equipe-tech/serra-corretora` is the pattern reference for tooling, rules, and documentation.
+- Update the architecture when a change alters components, responsibilities, or flows.
+
+## Where to read
+
+| Need | Source |
+| --- | --- |
+| Setup and everyday commands | [Getting started](dev/docs/GETTING_STARTED.md) |
+| Checks, hooks, and CI | [Tooling](dev/docs/TOOLING.md) |
+| Pull request review rules | [REVIEW.md](REVIEW.md) |
+| Test strategy and regression proof | [Testing philosophy](dev/docs/TESTING_PHILOSOPHY.md) |
+| Code conventions | [Coding standards](dev/docs/CODING_STANDARDS.md) |
+| Effect services and composition | [Effect](dev/docs/best_practices/effect.md) |
+| Effect UI components | [Effect UI](dev/docs/best_practices/effect-ui.md) |
+| Automated lint policy | [Lint policy](dev/docs/best_practices/lint-policy.md) |
+| Live system procedures | [Runbooks](dev/docs/runbooks/README.md) |
+| Documentation placement and style | [Developer documentation](dev/docs/README.md) |
+
+## Repository skills
+
+- Use `testing` to choose test layers and write deterministic regression proof.
+- Use `ci-watcher` to monitor branch CI results.
+- Use `fix-ci` to diagnose and fix failed checks when requested.
+
+Skills live in `.agents/skills`. `.claude/skills` points to the same source.
+
+## Code and language
+
+- Use English for identifiers, file names, types, domain values, and developer documentation.
+- Name production modules after the concrete concept they own. Never create generic `utils`, `helpers`, `common`, or `misc` modules.
+- Reuse or generalize existing logic before creating a parallel implementation.
+- Never write code comments without an explicit request. `landmines/no-comments` enforces this.
+- Use a plain hyphen, never an em dash.
+
+## Effect v4 and Effect UI
+
+The workspace follows stable Effect v4 releases. The root catalog pins the exact installed version.
+Effect UI ships inside `effect` as `effect/ui`, `effect/ui/html`, `effect/ui/kit`, and their `testing` entries.
+Every Effect UI module is marked `@stability unstable`.
+Treat installed dependencies as the authority on available APIs.
+Before writing a helper, parser, or manual cache, search the installed Effect for an equivalent API.
+Run `bun run repos:sync` to read the pinned Effect source, `LLMS.md`, and the Effect UI guides under `repos/effect/ai-docs/src/90_ui/`.
+When upgrading Effect, read the release notes, update the `repos.json` pin, and assess new APIs against the existing code.
+
+## Verification and authorization
+
+- Do not add tests by default. Add a test only when it fails if the change is reverted, hardcodes expected values, and runs at the cheapest layer owning the behavior.
+- Local tests use controlled fixtures or disposable infrastructure and never require production.
+- While iterating, run only the focused file or check you touched (`bun test ./<file>`).
+- When finished editing, run `bun run verify` and `bun run test`. Fix failures from the change without asking between steps.
+- Watch CI with `gh pr checks --watch` and read failures with `gh run view <id> --log-failed`. Never poll with `sleep`.
+- Report blocked or failed checks exactly. Never call them green.
+- Deploys, external publication, and production data operations require specific authorization.
+- Keep verification evidence, logs, receipts, and benchmarks in the pull request or the issue.
+- Never create `docs/verification`, `docs/evidence`, or per-ticket reports. Version only tests, runbooks, and tools for continued use.
+
+## References and Git
+
+- `repos.json` pins reference sources and commits. Run `bun run repos:sync` when those references are needed.
+- `next` is the default branch and receives development.
+- Name branches `<type>/<short-description>`.
+- Use Conventional Commits with headers of at most 100 characters.
+- Every `TODO`, `FIXME`, or `HACK` must reference an issue as `#nnn`.
+- Stage exact paths. Preserve changes from the user or another agent.
+- Never bypass hooks or commit with a red gate.
+- Never edit `CHANGELOG.md` manually.

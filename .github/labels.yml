@@ -1,0 +1,33 @@
+- name: bug
+  color: 'd73a4a'
+  description: Something does not work as expected
+- name: feature
+  color: '0e8a16'
+  description: New capability
+- name: improvement
+  color: 'a2eeef'
+  description: Improvement to an existing capability
+- name: dependencies
+  color: '0366d6'
+  description: Dependency update (Renovate)
+- name: documentation
+  color: '0075ca'
+  description: Documentation change
+- name: refactor
+  color: 'fbca04'
+  description: Structural change without behavior change
+- name: ci
+  color: 'ededed'
+  description: Pipeline, workflows, and automation
+- name: P0-critical
+  color: 'b60205'
+  description: Broken for everyone, fix immediately
+- name: P1-high
+  color: 'd93f0b'
+  description: Broken for some users
+- name: P2-medium
+  color: 'fbca04'
+  description: Degraded behavior
+- name: P3-low
+  color: 'c2e0c6'
+  description: Cosmetic or with a workaround

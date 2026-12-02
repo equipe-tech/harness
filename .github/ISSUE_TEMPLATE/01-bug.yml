@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a reproducible problem in the harness
+title: ''
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Security notice
+
+        Never paste real API keys, tokens, or passwords in this form.
+        Replace them with placeholders like `sk-***` or `your-token-here` before submission.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One-line description of the bug. Be specific.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs actual behavior
+      description: What must happen, and what happens instead? Include exact errors, exit codes, or unexpected output.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest sequence or code snippet that reproduces the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context

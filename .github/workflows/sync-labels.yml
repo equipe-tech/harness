@@ -1,0 +1,36 @@
+name: Sync labels
+
+on:
+  push:
+    branches: [next]
+    paths:
+      - .github/labels.yml
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Preview changes without applying them
+        type: boolean
+        default: false
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  sync-labels:
+    name: Sync labels
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: /.github/labels.yml
+          sparse-checkout-cone-mode: false
+      - name: Sync labels from .github/labels.yml
+        uses: crazy-max/ghaction-github-labeler@v5
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          yaml-file: .github/labels.yml
+          dry-run: ${{ github.event.inputs.dry-run == 'true' }}
+          skip-delete: true

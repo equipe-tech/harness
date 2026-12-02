@@ -1,0 +1,57 @@
+amends "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Config.pkl"
+
+local scripts = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.mts", "**/*.cts")
+
+local formatted = scripts + List("**/*.json", "**/*.jsonc", "**/*.yml", "**/*.yaml", "**/*.css", "**/*.toml")
+
+local lintStep = new Step {
+  glob = scripts
+  check = "bun lint --max-warnings 0 {{files}}"
+  fix = "bun lint --fix --max-warnings 0 {{files}}"
+}
+
+local fmtStep = new Step {
+  glob = formatted
+  depends = "lint"
+  check = "bun fmt --check {{files}}"
+  fix = "bun fmt {{files}}"
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stage = true
+    stash = "git"
+    steps {
+      ["lint"] = lintStep
+      ["fmt"] = fmtStep
+    }
+  }
+  ["commit-msg"] {
+    steps {
+      ["commitlint"] {
+        check = "bun commitlint --edit {{commit_msg_file}}"
+      }
+    }
+  }
+  ["pre-push"] {
+    steps {
+      ["ci"] {
+        check = "bun scripts/hooks/pre-push.ts"
+      }
+    }
+  }
+  ["check"] {
+    steps {
+      ["lint"] = lintStep
+      ["fmt"] = fmtStep
+    }
+  }
+  ["fix"] {
+    fix = true
+    steps {
+      ["lint"] = lintStep
+      ["fmt"] = fmtStep
+    }
+  }
+}

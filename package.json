@@ -1,0 +1,36 @@
+{
+  "name": "harness",
+  "private": true,
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/*"
+    ],
+    "catalog": {
+      "effect": "4.2.0",
+      "typescript": "7.0.2"
+    }
+  },
+  "type": "module",
+  "scripts": {
+    "commitlint": "commitlint",
+    "fix": "bun lint --fix && bun fmt",
+    "prepare": "git config --unset-all core.hooksPath; hk install",
+    "repos:sync": "bun dev/scripts/agent-repos.ts",
+    "test": "bun test --parallel --isolate=modules --randomize",
+    "verify": "bash scripts/verify.sh"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
+    "@commitlint/cli": "21.2.4",
+    "@commitlint/config-conventional": "21.2.4",
+    "@interfere/landmines": "0.4.0",
+    "@types/bun": "1.4.5",
+    "effect": "catalog:",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "bun": ">=1.4.5-canary.20261123.1"
+  },
+  "packageManager": "bun@1.4.5-canary.20261123.1"
+}

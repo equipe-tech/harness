@@ -1,0 +1,9 @@
+{
+  "printWidth": 100,
+  "singleQuote": true,
+  "semi": false,
+  "trailingComma": "all",
+  "sortPackageJson": true,
+  "sortImports": true,
+  "ignorePatterns": ["**/dist/**", "repos/**", ".claude/**", ".agents/**", "docs/**", "**/*.md"]
+}

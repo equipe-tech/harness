@@ -1,0 +1,25 @@
+# Runbooks
+
+A runbook describes one task against a live system, shared host, or provider account.
+It defines prerequisites, steps, verification, and reversal limits.
+
+## Authorization
+
+A runbook describes a procedure and never authorizes one.
+Deployments, production data changes, paid provider calls, and remote configuration changes each require specific owner authorization.
+Local tests and fixtures do not prove remote availability.
+Record execution scope, timing, evidence, and results in the approved issue or pull request, without credentials or personal data.
+
+## Index
+
+The harness has no live system yet. Add each runbook to this table.
+
+| Area | Runbook | Task |
+| --- | --- | --- |
+
+## Write a runbook
+
+Start from [TEMPLATE.md](TEMPLATE.md) and use a task-specific kebab-case filename.
+Link to the [architecture](../ARCHITECTURE.md), an ADR, or the package README for mechanisms and decisions.
+Never include tokens, secrets, personal data, or real payloads.
+Name required secrets and their approved storage locations.
