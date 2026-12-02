@@ -23,7 +23,7 @@ Models work through code mode as in Codex. `exec` runs JavaScript in an isolated
 2. File, command, and orchestration tools are callable only as `tools.<name>` inside a script. Each thread receives the tools of its role, as [ADR-0010](0010-give-agents-orchestration-as-native-tools.md) requires.
 3. `exec` takes raw JavaScript when the provider supports free-form tools. Otherwise it takes a JSON object with a `code` field.
 4. A script runs in an isolated runtime in a worker or a child process. It has no file system, network, process, or module access, and only nested tool calls reach the machine.
-5. A nested tool call passes through the same pipeline as a direct call: validation, approval, the lock from [ADR-0012](0012-run-the-agent-loop-item-by-item.md), and execution.
+5. A nested tool call passes through the same pipeline as a direct call: validation, approval, the lock from [ADR-0012](0012-run-the-agent-loop-item-by-item.md), and execution. `exec` and `wait` only drive a cell and hold no lock while it runs, so a nested call never waits for its own cell.
 6. Each nested call is a turn item with its cell ID and the script line that made it. It is committed before it runs, and the timeline shows it under its cell.
 7. Nested results stay out of model requests. The model sees only the values that the script outputs and the value of its last expression.
 8. `exec` returns a running result with a cell ID after its yield time, which is 10 seconds by default as in Codex. `wait` continues a cell or ends it.

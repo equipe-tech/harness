@@ -23,7 +23,7 @@ Eta also keeps a failed or cancelled response out of the history, so a later req
 The agent loop runs each tool call as soon as its item closes, delivers user input by interrupting the response, and commits every closed item before its effect.
 
 1. A tool call starts when its item closes in the stream: an output item for Codex, and a `tool_use` content block for Claude. The loop does not wait for the response to end.
-2. Each tool declares whether it can run in parallel. A parallel tool takes a shared lock for the run, and any other tool takes the lock alone.
+2. Each tool declares whether it can run in parallel. A parallel tool takes a shared lock for the run, and any other tool takes the lock alone. A tool that only drives other tool calls, such as the code mode `exec` and `wait`, takes no lock.
 3. After the stream ends, the loop waits for every started tool call. It then sends the next model request when a tool call ran, the provider reports unfinished work, or input waits. Otherwise the run ends.
 4. Tool results enter the history in the order of their calls, whatever their completion order.
 5. Input reaches a running thread in one of three delivery modes:
