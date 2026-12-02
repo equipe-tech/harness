@@ -1,0 +1,381 @@
+import { expect, test } from 'bun:test'
+
+import { ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
+
+import {
+  assistantText,
+  hold,
+  responseEnded,
+  runWithLoop,
+  scriptedProvider,
+  signal,
+  stop,
+  thread,
+  toolCall,
+} from './agent-loop.fixture.ts'
+import { AgentLoop } from './agent-loop.ts'
+import { ProviderError } from './model-provider.ts'
+import type { ProviderEvent } from './model-provider.ts'
+import { ThreadStore } from './thread-store.ts'
+import type { Tool } from './tool-registry.ts'
+
+test('interrupts a response without discarding closed items or stopping started tools', async () => {
+  const started = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+  const waiting = Deferred.makeUnsafe<void>()
+  const stopped = Deferred.makeUnsafe<void>()
+  const openDraft: ProviderEvent = { _tag: 'TextDelta', text: 'unfinished draft' }
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(assistantText('saved text'), toolCall('read'), openDraft).pipe(
+        Stream.concat(hold(waiting)),
+        Stream.ensuring(signal(stopped)),
+      ),
+    stop,
+  ])
+
+  const tools: Array<Tool> = [
+    {
+      name: 'read',
+      parallel: true,
+      run: () =>
+        signal(started).pipe(Effect.andThen(Deferred.await(release)), Effect.as('contents')),
+    },
+  ]
+
+  const { queued, beforeRelease, events, published } = await runWithLoop(
+    provider.layer,
+    tools,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'read this', 'Interrupt')
+
+      const deltas = yield* loop.deltas.pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+      )
+
+      const running = yield* loop.run(thread).pipe(Effect.forkScoped)
+
+      yield* Deferred.await(started)
+
+      yield* Deferred.await(waiting)
+
+      const queued = yield* loop.submit(thread, 'read that instead', 'Interrupt')
+
+      yield* Deferred.await(stopped)
+
+      const beforeRelease = yield* store.read(thread)
+
+      yield* signal(release)
+
+      yield* Fiber.join(running)
+
+      return {
+        queued,
+        beforeRelease,
+        events: yield* store.read(thread),
+        published: yield* Fiber.join(deltas),
+      }
+    }),
+  )
+
+  const initial = provider.requestAt(0)
+  const next = provider.requestAt(1)
+
+  expect(published).toEqual([
+    {
+      threadId: thread,
+      runId: initial.runId,
+      responseId: initial.responseId,
+      text: 'unfinished draft',
+    },
+  ])
+
+  expect(
+    beforeRelease.find((event) => event._tag === 'InputQueued' && event.inputId === queued),
+  ).toMatchObject({
+    delivery: 'Interrupt',
+    text: 'read that instead',
+  })
+
+  expect(JSON.stringify(events)).not.toContain('unfinished draft')
+  expect(beforeRelease.filter((event) => event._tag === 'InputAccepted')).toHaveLength(1)
+
+  expect(
+    events.find((event) => event._tag === 'InputAccepted' && event.inputId === queued),
+  ).toMatchObject({ runId: initial.runId })
+
+  expect(
+    events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item),
+  ).toEqual([
+    { _tag: 'AssistantText', text: 'saved text' },
+    { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: null },
+  ])
+
+  expect(events.find((event) => event._tag === 'ToolCallFinished')).toMatchObject({
+    toolCallId: ToolCallId.make('read'),
+    outcome: { _tag: 'Completed', content: 'contents' },
+  })
+
+  expect(next.messages).toEqual([
+    { _tag: 'UserMessage', text: 'read this' },
+    {
+      _tag: 'ModelResponse',
+      responseId: initial.responseId,
+      items: [
+        { _tag: 'AssistantText', text: 'saved text' },
+        { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: null },
+      ],
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('read'),
+      outcome: { _tag: 'Completed', content: 'contents' },
+    },
+    { _tag: 'UserMessage', text: 'read that instead' },
+  ])
+})
+
+test('holds follow-up input until the previous run ends', async () => {
+  const waiting = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.fromEffect(
+        signal(waiting).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as(assistantText('first response')),
+        ),
+      ).pipe(Stream.concat(Stream.make(responseEnded('Stop', true)))),
+    stop,
+    stop,
+  ])
+
+  const { followUp, events } = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'first input', 'Interrupt')
+
+      const running = yield* loop.run(thread).pipe(Effect.forkScoped)
+
+      yield* Deferred.await(waiting)
+
+      const followUp = yield* loop.submit(thread, 'later input', 'FollowUp')
+
+      yield* signal(release)
+
+      yield* Fiber.join(running)
+
+      return { followUp, events: yield* store.read(thread) }
+    }),
+  )
+
+  const initial = provider.requestAt(0)
+  const continuation = provider.requestAt(1)
+  const next = provider.requestAt(2)
+
+  expect(continuation.runId).toBe(initial.runId)
+
+  expect(continuation.messages).toEqual([
+    { _tag: 'UserMessage', text: 'first input' },
+    {
+      _tag: 'ModelResponse',
+      responseId: initial.responseId,
+      items: [{ _tag: 'AssistantText', text: 'first response' }],
+    },
+  ])
+
+  expect(next.runId).not.toBe(initial.runId)
+  expect(next.messages.at(-1)).toEqual({ _tag: 'UserMessage', text: 'later input' })
+
+  expect(
+    events.filter((event) => event._tag === 'RunEnded' || event._tag === 'InputAccepted'),
+  ).toMatchObject([
+    { _tag: 'InputAccepted', runId: initial.runId },
+    { _tag: 'RunEnded', runId: initial.runId },
+    { _tag: 'InputAccepted', inputId: followUp, runId: next.runId },
+    { _tag: 'RunEnded', runId: next.runId },
+  ])
+})
+
+test('cancels a running tool and commits a run note and cancellation', async () => {
+  const started = Deferred.makeUnsafe<void>()
+  const interrupted = Deferred.makeUnsafe<void>()
+  const waiting = Deferred.makeUnsafe<void>()
+
+  const provider = scriptedProvider([
+    () => Stream.make(toolCall('wait')).pipe(Stream.concat(hold(waiting))),
+    stop,
+  ])
+
+  const tools: Array<Tool> = [
+    {
+      name: 'wait',
+      parallel: false,
+      run: () =>
+        signal(started).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => signal(interrupted)),
+        ),
+    },
+  ]
+
+  const { events, toolInterrupted } = await runWithLoop(
+    provider.layer,
+    tools,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'wait for this', 'Interrupt')
+
+      const running = yield* loop.run(thread).pipe(Effect.forkScoped)
+
+      yield* Deferred.await(started)
+
+      yield* Deferred.await(waiting)
+
+      yield* loop.cancel(thread)
+
+      yield* Fiber.join(running)
+
+      const events = yield* store.read(thread)
+      const toolInterrupted = yield* Deferred.isDone(interrupted)
+
+      yield* loop.submit(thread, 'what happened?', 'FollowUp')
+
+      yield* loop.run(thread)
+
+      return { events, toolInterrupted }
+    }),
+  )
+
+  expect(toolInterrupted).toBe(true)
+
+  expect(events.slice(-3)).toMatchObject([
+    { _tag: 'ToolCallFinished', toolCallId: 'wait', outcome: { _tag: 'Cancelled' } },
+    { _tag: 'ItemCompleted', item: { _tag: 'RunNote' } },
+    { _tag: 'RunCancelled', runId: provider.requests[0]?.runId },
+  ])
+
+  expect(provider.requestAt(1).messages.map((message) => message._tag)).toEqual([
+    'UserMessage',
+    'ModelResponse',
+    'ToolResult',
+    'RunNote',
+    'UserMessage',
+  ])
+})
+
+test('discards an open item at the output limit and runs closed tool calls', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('read'),
+        { _tag: 'TextDelta', text: 'truncated' } satisfies ProviderEvent,
+        responseEnded('Length'),
+      ),
+    stop,
+  ])
+
+  const events = await runWithLoop(
+    provider.layer,
+    [{ name: 'read', parallel: true, run: () => Effect.succeed('kept') }],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'read this', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  expect(
+    events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item._tag),
+  ).toEqual(['ToolCall'])
+
+  expect(provider.requestAt(1).messages).toEqual([
+    { _tag: 'UserMessage', text: 'read this' },
+    {
+      _tag: 'ModelResponse',
+      responseId: provider.requestAt(0).responseId,
+      items: [
+        { _tag: 'ToolCall', name: 'read', toolCallId: ToolCallId.make('read'), arguments: null },
+      ],
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('read'),
+      outcome: { _tag: 'Completed', content: 'kept' },
+    },
+  ])
+})
+
+test('resumes a failed provider response from committed items', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(assistantText('saved'), toolCall('read'), {
+        _tag: 'TextDelta',
+        text: 'incomplete',
+      } satisfies ProviderEvent).pipe(
+        Stream.concat(Stream.fail(new ProviderError({ reason: 'StreamFailed' }))),
+      ),
+    stop,
+  ])
+
+  const { failure, events } = await runWithLoop(
+    provider.layer,
+    [{ name: 'read', parallel: true, run: () => Effect.succeed('kept') }],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'read this', 'Interrupt')
+
+      const failure = yield* loop.run(thread).pipe(Effect.flip)
+
+      yield* loop.run(thread)
+
+      return { failure, events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(failure._tag).toBe('ProviderError')
+
+  expect(
+    events
+      .filter((event) => event._tag === 'ToolCallStarted')
+      .map((event) => String(event.toolCallId)),
+  ).toEqual(['read'])
+
+  expect(provider.requestAt(1).messages).toEqual([
+    { _tag: 'UserMessage', text: 'read this' },
+    {
+      _tag: 'ModelResponse',
+      responseId: provider.requestAt(0).responseId,
+      items: [
+        { _tag: 'AssistantText', text: 'saved' },
+        { _tag: 'ToolCall', name: 'read', toolCallId: ToolCallId.make('read'), arguments: null },
+      ],
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('read'),
+      outcome: { _tag: 'Completed', content: 'kept' },
+    },
+  ])
+})
