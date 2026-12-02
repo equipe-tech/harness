@@ -11,6 +11,7 @@ The isolated linker resolves only declared dependencies, so an undeclared import
 The release age policy excludes these packages:
 
 - `effect`, `typescript`, and `bun-types`, which the repository adopts on release.
+- `@effect/sql-sqlite-bun`, which uses the same release as `effect`.
 - `@interfere/landmines` and `@nkzw/oxlint-config`, which the lint presets pin to releases younger than the window.
 
 For a dependency update, review those exceptions and remove an entry once its pinned release passes the window.
