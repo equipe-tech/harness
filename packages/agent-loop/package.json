@@ -1,0 +1,13 @@
+{
+  "name": "@harness/agent-loop",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./thread-store": "./src/thread-store.ts"
+  },
+  "dependencies": {
+    "@effect/sql-sqlite-bun": "catalog:",
+    "@harness/contracts": "workspace:*",
+    "effect": "catalog:"
+  }
+}

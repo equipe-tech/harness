@@ -14,6 +14,14 @@
         "typescript": "catalog:",
       },
     },
+    "packages/agent-loop": {
+      "name": "@harness/agent-loop",
+      "dependencies": {
+        "@effect/sql-sqlite-bun": "catalog:",
+        "@harness/contracts": "workspace:*",
+        "effect": "catalog:",
+      },
+    },
     "packages/contracts": {
       "name": "@harness/contracts",
       "dependencies": {
@@ -22,6 +30,7 @@
     },
   },
   "catalog": {
+    "@effect/sql-sqlite-bun": "4.2.0",
     "effect": "4.2.0",
     "typescript": "7.0.2",
   },
@@ -76,11 +85,15 @@
 
     "@conventional-changelog/template": ["@conventional-changelog/template@1.4.1", "", {}, "sha512-mHyyEL0eIEqJ6+aF24+AdZRo4bu4W5GdUiCiCx5X7kfDY51ye8GQJ264uOINObrRSKxtSRCOWPpl9hbOy4UzxQ=="],
 
+    "@effect/sql-sqlite-bun": ["@effect/sql-sqlite-bun@4.2.0", "", { "peerDependencies": { "effect": "^4.2.0" } }, "sha512-f7xiJa0w5nz7bWCd0fgbHhDjf6Pa9Hd+BCJg9j4J5KPVZR9uk4hgyPVFlyJk6OJeIwRT9Ao/XieF0Xpi6nfMqg=="],
+
     "@emnapi/core": ["@emnapi/core@1.11.2", "", { "dependencies": { "@emnapi/wasi-threads": "1.2.2", "tslib": "^2.4.0" } }, "sha512-TC8MkTuZUtcTSiFeuC0ksCh9QIJ5+F21MvZ4Wn4ORfYaFJ/0dsiudv5tVkejgwZlwQ39jL9WWDe2lz8x0WglOA=="],
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.2", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-kyOl3X0DuTiT1h2ft8r2fYO8JYtU9a9Xis/zBSiGArNaagCOWx90N1k2wxp18czFDH+OgcWGb5ZP/XMt3dcyPA=="],
 
     "@emnapi/wasi-threads": ["@emnapi/wasi-threads@1.2.2", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-c95qOXkHdydNKhscBTebqEC1CVAZpyqOfVfBzQ1qgzyl3gfeldUjIggDbIZgDKsHLgnsM+igH7TJ/eAasaVuMA=="],
+
+    "@harness/agent-loop": ["@harness/agent-loop@workspace:packages/agent-loop"],
 
     "@harness/contracts": ["@harness/contracts@workspace:packages/contracts"],
 
