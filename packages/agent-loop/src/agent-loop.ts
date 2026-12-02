@@ -1,0 +1,323 @@
+import { InputId, ResponseId, RunId } from '@harness/contracts/ids'
+import type { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
+import {
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  PubSub,
+  RcMap,
+  Result,
+  Semaphore,
+  Stream,
+  TxReentrantLock,
+} from 'effect'
+
+import { ModelProvider, ProviderError } from './model-provider.ts'
+import { makeResponseRunner } from './run-response.ts'
+import type { Run, Streaming, TextDelta } from './run-response.ts'
+import {
+  activeRun,
+  modelHistory,
+  nextStep,
+  pendingInput,
+  recoveryEvents,
+} from './thread-projections.ts'
+import type { PendingInput } from './thread-projections.ts'
+import { ThreadStore } from './thread-store.ts'
+import type { ThreadStoreError } from './thread-store.ts'
+import { ToolRegistry } from './tool-registry.ts'
+
+export type AgentLoopError = ProviderError | ThreadStoreError
+
+type Idle = { readonly _tag: 'Idle' }
+
+type Settling = { readonly _tag: 'Settling'; readonly run: Run }
+
+type RunPhase = Idle | Streaming | Settling
+
+type ThreadControl = {
+  readonly gate: Semaphore.Semaphore
+  readonly runner: Semaphore.Semaphore
+  phase: RunPhase
+}
+
+const idle: Idle = { _tag: 'Idle' }
+
+const makeControl = Effect.sync((): ThreadControl => ({
+  gate: Semaphore.makeUnsafe(1),
+  runner: Semaphore.makeUnsafe(1),
+  phase: idle,
+}))
+
+const makeRun = (id: RunId, history: ReadonlyArray<ThreadEvent>, done: Run['done']) =>
+  Effect.gen(function* () {
+    const lock = yield* TxReentrantLock.make()
+    const cancel = yield* Deferred.make<void>()
+    const callIds = new Set<ToolCallId>()
+
+    for (const event of history) {
+      if (event._tag === 'ItemCompleted' && event.runId === id && event.item._tag === 'ToolCall') {
+        callIds.add(event.item.toolCallId)
+      }
+    }
+
+    return { id, lock, cancel, callIds, done } satisfies Run
+  })
+
+export class AgentLoop extends Context.Service<
+  AgentLoop,
+  {
+    readonly submit: (
+      threadId: ThreadId,
+      text: string,
+      delivery: Delivery,
+    ) => Effect.Effect<InputId, ThreadStoreError>
+    readonly cancel: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
+    readonly run: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
+    readonly deltas: Stream.Stream<TextDelta>
+  }
+>()('@harness/agent-loop/AgentLoop') {
+  static readonly layer = Layer.effect(
+    AgentLoop,
+    Effect.gen(function* () {
+      const store = yield* ThreadStore
+      const provider = yield* ModelProvider
+      const registry = yield* ToolRegistry
+      const deltas = yield* Effect.acquireRelease(PubSub.sliding<TextDelta>(256), PubSub.shutdown)
+      const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
+      const runResponse = makeResponseRunner(store, provider, registry, deltas)
+
+      const runThread = (threadId: ThreadId, control: ThreadControl) => {
+        const { gate } = control
+        const done = Deferred.makeUnsafe<void, AgentLoopError>()
+
+        const openResponse = (
+          run: Run,
+          history: ReadonlyArray<ThreadEvent>,
+          input: ReadonlyArray<PendingInput>,
+        ) =>
+          Effect.gen(function* () {
+            const accepted = yield* Effect.forEach(input, ({ inputId }) =>
+              store.append(threadId, { _tag: 'InputAccepted', inputId, runId: run.id }),
+            )
+
+            const phase: Streaming = {
+              _tag: 'Streaming',
+              run,
+              request: {
+                threadId,
+                runId: run.id,
+                responseId: ResponseId.make(crypto.randomUUID()),
+                messages: modelHistory([...history, ...accepted]),
+                tools: registry.names,
+              },
+              stop: Deferred.makeUnsafe(),
+            }
+
+            control.phase = phase
+
+            return phase
+          })
+
+        const start = gate.withPermit(
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              const events = yield* store.read(threadId)
+
+              const recovered = yield* Effect.forEach(recoveryEvents(events), (event) =>
+                store.append(threadId, event),
+              )
+
+              const history = [...events, ...recovered]
+              const id = activeRun(history)
+              const pending = pendingInput(history)
+              const [first] = pending
+
+              if (Option.isNone(id) && first === undefined) {
+                return idle
+              }
+
+              const run = yield* makeRun(
+                Option.getOrElse(id, () => RunId.make(crypto.randomUUID())),
+                history,
+                done,
+              )
+
+              const input = pending.filter(
+                (entry) => entry.delivery === 'Interrupt' || (Option.isNone(id) && entry === first),
+              )
+
+              return yield* openResponse(run, history, input)
+            }),
+          ),
+        )
+
+        const finishCancelled = ({ run, request }: Streaming) =>
+          Effect.gen(function* () {
+            yield* store.append(threadId, {
+              _tag: 'ItemCompleted',
+              runId: run.id,
+              responseId: request.responseId,
+              item: {
+                _tag: 'RunNote',
+                text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+              },
+            })
+
+            yield* store.append(threadId, { _tag: 'RunCancelled', runId: run.id })
+
+            control.phase = idle
+
+            return idle
+          })
+
+        const advance = (
+          phase: Streaming,
+          settled: Effect.Success<ReturnType<typeof runResponse>>,
+        ) =>
+          gate.withPermit(
+            Effect.uninterruptible(
+              Effect.gen(function* () {
+                const { run } = phase
+                const { response, ended, toolsRan, interrupted } = settled
+
+                if (Result.isFailure(response) && response.failure._tag === 'ThreadStoreError') {
+                  return yield* response.failure
+                }
+
+                if (Deferred.isDoneUnsafe(run.cancel)) {
+                  return yield* finishCancelled(phase)
+                }
+
+                if (Result.isFailure(response)) {
+                  return yield* response.failure
+                }
+
+                if (Option.isNone(ended) && !interrupted) {
+                  return yield* new ProviderError({ reason: 'MissingResponseEnd' })
+                }
+
+                const history = yield* store.read(threadId)
+
+                const step = nextStep({
+                  toolsRan,
+                  unfinished: Option.exists(ended, (end) => end.unfinished),
+                  pending: pendingInput(history),
+                })
+
+                if (step._tag === 'Continue') {
+                  return yield* openResponse(run, history, step.input)
+                }
+
+                yield* store.append(threadId, { _tag: 'RunEnded', runId: run.id })
+
+                if (step._tag === 'FollowUp') {
+                  const nextRun = yield* makeRun(RunId.make(crypto.randomUUID()), [], done)
+
+                  return yield* openResponse(nextRun, history, [step.input])
+                }
+
+                control.phase = idle
+
+                return idle
+              }),
+            ),
+          )
+
+        return Effect.gen(function* () {
+          let phase = yield* start
+
+          while (phase._tag === 'Streaming') {
+            const streaming = phase
+
+            const settled = yield* runResponse(
+              streaming,
+              Effect.sync(() => {
+                control.phase = { _tag: 'Settling', run: streaming.run }
+              }),
+            )
+
+            phase = yield* advance(streaming, settled)
+          }
+        }).pipe(
+          Effect.onExit((exit) =>
+            gate.withPermit(
+              Effect.gen(function* () {
+                control.phase = idle
+
+                yield* Deferred.done(done, exit)
+              }),
+            ),
+          ),
+        )
+      }
+
+      return AgentLoop.of({
+        submit: (threadId, text, delivery) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const control = yield* RcMap.get(threads, threadId)
+
+              return yield* control.gate.withPermit(
+                Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    const inputId = InputId.make(crypto.randomUUID())
+
+                    yield* store.append(threadId, { _tag: 'InputQueued', inputId, text, delivery })
+
+                    if (delivery === 'Interrupt' && control.phase._tag === 'Streaming') {
+                      yield* Deferred.succeed(control.phase.stop, undefined)
+                    }
+
+                    return inputId
+                  }),
+                ),
+              )
+            }),
+          ),
+        cancel: (threadId) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const control = yield* RcMap.get(threads, threadId)
+
+              const target = yield* control.gate.withPermit(
+                Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    const phase = control.phase
+
+                    if (phase._tag === 'Idle') {
+                      return Option.none()
+                    }
+
+                    yield* Deferred.succeed(phase.run.cancel, undefined)
+
+                    if (phase._tag === 'Streaming') {
+                      yield* Deferred.succeed(phase.stop, undefined)
+                    }
+
+                    return Option.some(phase.run.done)
+                  }),
+                ),
+              )
+
+              if (Option.isSome(target)) {
+                yield* Deferred.await(target.value)
+              }
+            }),
+          ),
+        run: (threadId) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const control = yield* RcMap.get(threads, threadId)
+
+              yield* control.runner.withPermit(runThread(threadId, control))
+            }),
+          ),
+        deltas: Stream.fromPubSub(deltas),
+      })
+    }),
+  )
+}
