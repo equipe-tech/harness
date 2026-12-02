@@ -209,7 +209,7 @@ test('holds follow-up input until the previous run ends', async () => {
   ])
 })
 
-test('cancels a running tool and commits a run note and cancellation', async () => {
+test('records cancellation once and tells the next model request', async () => {
   const started = Deferred.makeUnsafe<void>()
   const interrupted = Deferred.makeUnsafe<void>()
   const waiting = Deferred.makeUnsafe<void>()
@@ -263,18 +263,24 @@ test('cancels a running tool and commits a run note and cancellation', async () 
 
   expect(toolInterrupted).toBe(true)
 
-  expect(events.slice(-3)).toMatchObject([
+  expect(events.slice(-2)).toMatchObject([
     { _tag: 'ToolCallFinished', toolCallId: 'wait', outcome: { _tag: 'Cancelled' } },
-    { _tag: 'ItemCompleted', item: { _tag: 'RunNote' } },
-    { _tag: 'RunCancelled', runId: provider.requests[0]?.runId },
+    { _tag: 'RunCancelled', runId: provider.requestAt(0).runId },
   ])
 
-  expect(provider.requestAt(1).messages.map((message) => message._tag)).toEqual([
-    'UserMessage',
-    'ModelResponse',
-    'ToolResult',
-    'RunNote',
-    'UserMessage',
+  expect(
+    events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item._tag),
+  ).toEqual(['ToolCall'])
+
+  expect(provider.requestAt(1).messages).toMatchObject([
+    { _tag: 'UserMessage', text: 'wait for this' },
+    { _tag: 'ModelResponse' },
+    { _tag: 'ToolResult', toolCallId: 'wait', outcome: { _tag: 'Cancelled' } },
+    {
+      _tag: 'RunNote',
+      text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+    },
+    { _tag: 'UserMessage', text: 'what happened?' },
   ])
 })
 

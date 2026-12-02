@@ -155,25 +155,6 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
-        const finishCancelled = ({ run, request }: Streaming) =>
-          Effect.gen(function* () {
-            yield* store.append(threadId, {
-              _tag: 'ItemCompleted',
-              runId: run.id,
-              responseId: request.responseId,
-              item: {
-                _tag: 'RunNote',
-                text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
-              },
-            })
-
-            yield* store.append(threadId, { _tag: 'RunCancelled', runId: run.id })
-
-            control.phase = idle
-
-            return idle
-          })
-
         const advance = (
           phase: Streaming,
           settled: Effect.Success<ReturnType<typeof runResponse>>,
@@ -189,7 +170,11 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (Deferred.isDoneUnsafe(run.cancel)) {
-                  return yield* finishCancelled(phase)
+                  yield* store.append(threadId, { _tag: 'RunCancelled', runId: run.id })
+
+                  control.phase = idle
+
+                  return idle
                 }
 
                 if (Result.isFailure(response)) {

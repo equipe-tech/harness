@@ -8,7 +8,8 @@ export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 export type ResponseItem = Extract<TurnItem, { _tag: 'AssistantText' | 'ToolCall' }>
 
 export type ModelMessage =
-  | Extract<TurnItem, { _tag: 'UserMessage' | 'RunNote' | 'ToolResult' }>
+  | Extract<TurnItem, { _tag: 'UserMessage' | 'ToolResult' }>
+  | { readonly _tag: 'RunNote'; readonly text: string }
   | {
       readonly _tag: 'ModelResponse'
       readonly responseId: ResponseId
@@ -83,15 +84,18 @@ export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
       }
     }
 
+    if (event._tag === 'RunCancelled') {
+      history.push({
+        _tag: 'RunNote',
+        text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+      })
+    }
+
     if (event._tag !== 'ItemCompleted') {
       continue
     }
 
     const { item, responseId, runId } = event
-
-    if (item._tag === 'RunNote') {
-      history.push(item)
-    }
 
     if (item._tag !== 'AssistantText' && item._tag !== 'ToolCall') {
       continue

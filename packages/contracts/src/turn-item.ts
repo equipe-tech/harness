@@ -17,7 +17,6 @@ export const TurnItem = Schema.TaggedUnion({
   AssistantText: { text: Schema.String },
   ToolCall: { toolCallId: ToolCallId, name: Schema.NonEmptyString, arguments: Schema.Json },
   ToolResult: { toolCallId: ToolCallId, outcome: ToolOutcome },
-  RunNote: { text: Schema.String },
 })
 
 export type TurnItem = typeof TurnItem.Type
