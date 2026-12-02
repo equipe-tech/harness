@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Proposed
+**Status:** Superseded by [ADR-0010](0010-give-agents-orchestration-as-native-tools.md)
 
 ## Context
 

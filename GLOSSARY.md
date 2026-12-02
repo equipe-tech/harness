@@ -1,19 +1,31 @@
 # Harness
 
-Harness is an orchestration tool. It drives the native coding agents that a user already runs, such as Claude Code, and lets them work as a team on a project.
+Harness is an orchestration tool for coding agents. It runs its own agent loop on models from providers, such as Claude and Codex, and lets agents work as a team on a project.
 
 ## Agents and providers
 
 **Provider**:
-A native coding agent that Harness drives, such as Claude Code or Codex, with its own loop, tools, and sessions.
+A source of models that Harness calls through one transport, such as Claude through the Claude Code CLI or Codex through the ChatGPT backend.
 _Avoid_: Harness, agent harness, engine
 
+**Model**:
+One model that a provider offers, with its own capabilities.
+_Avoid_: Engine, LLM
+
 **Agent**:
-A provider at work on one thread.
-_Avoid_: Bot, model
+The Harness agent loop at work on one thread with one model.
+_Avoid_: Bot, assistant
+
+**Agent loop**:
+The cycle that sends a model request, runs the tool calls in the response, and repeats until the model stops.
+_Avoid_: Runtime, harness
+
+**Tool**:
+An operation that the agent loop runs for a model, such as reading a file, running a command, or sending a message.
+_Avoid_: Function, action, command
 
 **Capability**:
-A behavior that a provider declares it supports, such as resuming a session or rolling back a conversation.
+A behavior that a model declares it supports, such as images or a thinking level.
 _Avoid_: Feature flag
 
 ## Work and conversation
@@ -26,34 +38,30 @@ _Avoid_: Repository, workspace
 A separate Git checkout of a project that one or more threads use instead of the main checkout.
 
 **Thread**:
-The durable conversation and work history of one agent in a project. It outlives any provider process.
+The durable conversation and work history of one agent in a project. It is the only record of that conversation.
 _Avoid_: Chat, session, conversation
 
 **Run**:
-One cycle in a thread, from an input to the end of the agent's response.
+One pass of the agent loop in a thread, from an input to the model's final response.
 _Avoid_: Turn, request
 
 **Turn item**:
-One entry that a run adds to a thread, such as a message, a command, a file change, or an approval request.
+One entry that a run adds to a thread, such as a message, a tool call, a tool result, or an approval request.
 _Avoid_: Event, block, part
 
 **Approval request**:
-A question from an agent that only a user can answer, such as permission to run a command.
+A question from the agent loop that only a user can answer, such as permission to run a tool call.
 _Avoid_: Prompt, permission
 
-## Native sessions
+## Provider sessions
 
 **Provider session**:
-One running connection to a provider that can serve runs.
-_Avoid_: Process, runtime
+A running process or connection at a provider that caches a prefix of one thread's history. The server can discard it at any time.
+_Avoid_: Provider thread, native session, conversation
 
-**Provider thread**:
-One native conversation inside a provider, which a thread uses to hold the provider's own memory.
-_Avoid_: Native thread, session ID
-
-**Handoff**:
-The history of a thread delivered to a provider thread that has not seen it yet.
-_Avoid_: Replay, sync, context transfer
+**Compaction**:
+A rewrite of a thread history that replaces older items with a summary to fit the model's context.
+_Avoid_: Summarization, truncation
 
 ## Coordination
 

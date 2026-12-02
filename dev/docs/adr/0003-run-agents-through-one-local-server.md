@@ -6,7 +6,7 @@
 
 ## Context
 
-Harness drives native providers, such as Claude Code, and shows their work to users.
+Harness runs agents that call models from providers, such as Claude and Codex, and shows their work to users.
 Provider processes, Git, and durable state must have one owner, or two clients can start the same work or read stale state.
 T3 Code and Orca both give one runtime the ownership of execution and let every client call it through one RPC surface.
 The first client is a browser. A desktop app and a terminal client can follow.
@@ -15,7 +15,7 @@ The first client is a browser. A desktop app and a terminal client can follow.
 
 One Bun server per machine owns execution, and every client controls it through one typed RPC surface.
 
-1. The server owns provider processes, Git, worktrees, and the database. A client never runs provider work or reads project files itself.
+1. The server owns the agent loops, provider processes, Git, worktrees, and the database. A client never runs agent work or reads project files itself.
 2. A `contracts` package declares the RPC surface as one `RpcGroup` from `effect/rpc`, with `Schema` for every payload.
 3. The server serves that group over a WebSocket for the browser and over a local socket for the CLI.
 4. The server also serves the Effect UI web app. The v1 user opens it in a browser on the same machine.
