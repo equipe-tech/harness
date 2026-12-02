@@ -29,7 +29,7 @@ The agent loop runs each tool call as soon as its item closes, delivers user inp
 5. Input reaches a running thread in one of three delivery modes:
    - **Interrupt**, the default for user input, stops the response at once. Started tool calls finish or yield, and the next model request carries the input.
    - **Follow-up** waits until the run would end, then starts the next model request.
-   - **Cancel** ends the run and cancels running tool calls. The history receives a note that tells the model that the user cancelled and that tools may have partly run.
+   - **Cancel** ends the run and cancels running tool calls. It also ends the live code mode cells of the run and cancels their pending nested calls. A handle that a call already returned becomes terminal, and that call keeps its one result. Command sessions keep running, as in Codex. The history receives a note that tells the model that the user cancelled, that tools may have partly run, and that command sessions may still run.
 6. No tool call holds the loop longer than its yield time. A command or a code mode cell that runs longer returns a running result with a handle, and the model continues it later.
 7. The history stores closed items only. An item that is still open at an interrupt, a cancel, an error, or the output limit is discarded.
 8. A failed model request is retried from the committed history, so closed items and their tool results are neither lost nor repeated.
@@ -81,6 +81,7 @@ Compaction and code mode follow in [ADR-0013](0013-compact-the-history-in-phases
 - Codex sampling loop and tool dispatch at item close: [`codex-rs/core/src/session/turn.rs` at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/session/turn.rs).
 - Codex read-write lock for tool calls: [`codex-rs/core/src/tools/parallel.rs` at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/tools/parallel.rs).
 - Codex `InstantInterrupt`: [`codex-rs/features/src/lib.rs`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/features/src/lib.rs) and [`codex-rs/core/src/session/input_queue.rs`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/session/input_queue.rs) at `d67d903`.
+- Codex cancel: `interrupt_active_cells` in [`codex-rs/core/src/tools/code_mode/mod.rs`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/tools/code_mode/mod.rs) and the history note in [`codex-rs/core/src/context/turn_aborted.rs`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/context/turn_aborted.rs) at `d67d903`.
 - pi agent loop: [`packages/agent/src/agent-loop.ts` at `d1b37c4`](https://github.com/earendil-works/pi/blob/d1b37c4a9e473203244dec74d1beb49cf35bf85a/packages/agent/src/agent-loop.ts).
 - Eta runner: [`packages/eta-core/src/kernel/runner.ts` at `c179359`](https://github.com/0xfe-project/eta/blob/c1793598b1920ab13b96bb31e4e6f4fb7a7936b5/packages/eta-core/src/kernel/runner.ts).
 - `pi-claude-cli` held tool calls and interrupts: [`src/claude-process.ts` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/blob/b4102609d865b688cb2885e0c7dd73a3206f9b67/src/claude-process.ts).
