@@ -55,7 +55,7 @@ Package names other than `contracts` are decided when each component lands.
 2. The decider produces events and a side-effect intent to start a run. One transaction commits both.
 3. The outbox worker starts the agent loop for the thread.
 4. The loop sends a model request built from the thread history after its latest compaction. The provider reuses a provider session only when it holds a prefix of that history.
-5. Each tool call starts when its item closes in the stream, after any approval. Most tool calls are nested calls inside a code mode cell.
+5. A tool call from the model starts when its item closes in the stream, after any approval. A nested call starts when its code mode cell makes it. The cell sends the call to the same tool pipeline, which applies approval and the lock and commits the call before it runs.
 6. The server commits each closed item before its effect and publishes it in sequence order. Streaming deltas are published but not stored.
 7. Input during the run arrives as an interrupt, a follow-up, or a cancel. An interrupt stops the response, and the next model request carries the input.
 8. The loop compacts the history before the run, between model requests, on a context overflow, and after the run.
