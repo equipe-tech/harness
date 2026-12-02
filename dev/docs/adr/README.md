@@ -10,6 +10,12 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | --- | --- | --- |
 | [0001](0001-build-on-effect-and-effect-ui.md) | Build on Effect v4 and Effect UI | Accepted |
 | [0002](0002-use-bun-and-shared-oxlint-presets.md) | Use Bun and shared Oxlint presets for the toolchain | Accepted |
+| [0003](0003-run-agents-through-one-local-server.md) | Run agents through one local server | Proposed |
+| [0004](0004-drive-providers-through-structured-adapters.md) | Drive providers through structured adapters | Proposed |
+| [0005](0005-expose-orchestration-through-a-cli-and-skill.md) | Expose orchestration through a CLI and a skill | Proposed |
+| [0006](0006-commit-orchestration-state-before-side-effects.md) | Commit orchestration state before side effects | Proposed |
+| [0007](0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md) | Coordinate agents through tasks, dispatches, and mailboxes | Proposed |
+| [0008](0008-separate-threads-from-provider-threads.md) | Separate threads from provider threads | Proposed |
 
 ## When to write an ADR
 
