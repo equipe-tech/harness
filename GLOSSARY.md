@@ -62,7 +62,7 @@ One entry that a run adds to a thread, such as a message, a tool call, a tool re
 _Avoid_: Event, block, part
 
 **Interrupt**:
-The default delivery of user input to a running thread. It stops the response at once, and the next model request carries the input.
+The default delivery of user input to a running thread. It stops the response at once, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.
 _Avoid_: Steer, preempt
 
 **Follow-up**:

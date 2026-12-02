@@ -57,7 +57,7 @@ Package names other than `contracts` are decided when each component lands.
 4. The loop sends a model request built from the thread history after its latest compaction. The provider reuses a provider session only when it holds a prefix of that history.
 5. A tool call from the model starts when its item closes in the stream, after any approval. A nested call starts when its code mode cell makes it. The cell sends the call to the same tool pipeline, which applies approval and the lock and commits the call before it runs.
 6. The server commits each closed item before its effect and publishes it in sequence order. Streaming deltas are published but not stored.
-7. Input during the run arrives as an interrupt, a follow-up, or a cancel. An interrupt stops the response, and the next model request carries the input.
+7. Input during the run arrives as an interrupt, a follow-up, or a cancel. An interrupt stops the response, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.
 8. The loop compacts the history before the run, between model requests, on a context overflow, and after the run.
 9. The run ends when the model stops without tool calls and no input waits. The server then delivers waiting mailbox messages to the thread.
 

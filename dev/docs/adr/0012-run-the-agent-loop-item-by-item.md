@@ -27,7 +27,7 @@ The agent loop runs each tool call as soon as its item closes, delivers user inp
 3. After the stream ends, the loop waits for every started tool call. It then sends the next model request when a tool call ran, the provider reports unfinished work, or input waits. Otherwise the run ends.
 4. Tool results enter the history in the order of their calls, whatever their completion order.
 5. Input reaches a running thread in one of three delivery modes:
-   - **Interrupt**, the default for user input, stops the response at once. Started tool calls finish or yield, and the next model request carries the input.
+   - **Interrupt**, the default for user input, stops the response at once. Started tool calls finish or yield, and the next model request carries the input. During a compaction, the input waits for the compaction to finish, as [ADR-0013](0013-compact-the-history-in-phases.md) states.
    - **Follow-up** waits until the run would end, then starts the next model request.
    - **Cancel** ends the run and cancels running tool calls. It also ends the live code mode cells of the run and cancels their pending nested calls. A handle that a call already returned becomes terminal, and that call keeps its one result. Command sessions keep running, as in Codex. The history receives a note that tells the model that the user cancelled, that tools may have partly run, and that command sessions may still run.
 6. No tool call holds the loop longer than its yield time. A command or a code mode cell that runs longer returns a running result with a handle, and the model continues it later.
@@ -47,7 +47,7 @@ Mailbox messages keep the delivery rule of [ADR-0007](0007-coordinate-agents-thr
 - The history never holds a partial item.
 - Input that the server acknowledges to a client is committed.
 - A tool that cannot run in parallel never runs beside another tool of the same run.
-- Interrupt input reaches the model within the yield time of the running tool calls.
+- Interrupt input reaches the model within the yield time of the running tool calls, or when a running compaction finishes.
 
 ## Contract
 
