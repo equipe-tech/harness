@@ -18,10 +18,11 @@ Coordination uses tasks, dispatches, and a durable mailbox per thread.
 1. A coordinator creates tasks. A task can depend on other tasks and becomes ready when they complete.
 2. A dispatch is one attempt to complete a task in a worker thread. A reassignment creates a new dispatch and never reuses the old one.
 3. A worker report names its dispatch. The server refuses a report from a dispatch that is no longer current.
-4. Every thread has a mailbox. Any thread can send a typed message to any other thread, including a worker to a peer.
-5. The server delivers a message when the recipient is idle, as the input of its next run. A sender can request delivery into the current run when the provider supports steering.
-6. A delivered message stays outstanding until the recipient acknowledges it, so a crash before the acknowledgment redelivers it.
-7. A worker that ends its run without a report produces an escalation message to its coordinator. Silence never triggers an automatic retry.
+4. Every thread has a mailbox. A thread can send a typed message to any thread in the same project, including a worker to a peer.
+5. Before it queues or steers a message, the server authorizes the sender from its identity under [ADR-0005](0005-expose-orchestration-through-a-cli-and-skill.md). Delivery to a thread in another project requires an explicit grant from the receiving project.
+6. The server delivers a message when the recipient is idle, as the input of its next run. A sender can request delivery into the current run when the provider supports steering.
+7. A delivered message stays outstanding until the recipient acknowledges it, so a crash before the acknowledgment redelivers it.
+8. A worker that ends its run without a report produces an escalation message to its coordinator. Silence never triggers an automatic retry.
 
 ## Alternatives considered
 

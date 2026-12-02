@@ -58,7 +58,9 @@ Package names other than `contracts` are decided when each component lands.
 
 ## Rendering
 
-The web app subscribes to a thread through an RPC stream. It receives a snapshot, then the events after the snapshot's sequence number, and resumes from its last sequence after a reconnect.
+The web app subscribes to a thread through an RPC stream. It receives a snapshot, then the events after the snapshot's sequence number.
+After a reconnect, the server resumes from the client's last sequence when it still retains every later event.
+Otherwise, it sends a fresh snapshot and streams the events after that snapshot's sequence number.
 The server coalesces streaming text before it publishes, so a streaming message updates one timeline row at a time.
 The timeline renders turn items with the Effect UI `Virtualizer`. An embedded terminal is a later decision and would use an Effect UI `Mount`.
 
