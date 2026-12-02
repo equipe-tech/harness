@@ -284,6 +284,40 @@ test('records cancellation once and tells the next model request', async () => {
   ])
 })
 
+test('cancels a run left open by a provider failure', async () => {
+  const provider = scriptedProvider([
+    () => Stream.fail(new ProviderError({ reason: 'StreamFailed' })),
+    stop,
+  ])
+
+  const { failure, beforeCancel, events } = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'start a run', 'Interrupt')
+
+      const failure = yield* loop.run(thread).pipe(Effect.flip)
+      const beforeCancel = yield* store.read(thread)
+
+      yield* loop.cancel(thread)
+
+      yield* loop.run(thread)
+
+      return { failure, beforeCancel, events: yield* store.read(thread) }
+    }),
+  )
+
+  const { runId } = provider.requestAt(0)
+
+  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(beforeCancel.map((event) => event._tag)).toEqual(['InputQueued', 'InputAccepted'])
+  expect(events).toMatchObject([...beforeCancel, { _tag: 'RunCancelled', runId }])
+  expect(provider.requests).toHaveLength(1)
+})
+
 test('discards an open item at the output limit and runs closed tool calls', async () => {
   const provider = scriptedProvider([
     () =>

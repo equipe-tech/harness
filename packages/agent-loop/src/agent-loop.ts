@@ -90,6 +90,9 @@ export class AgentLoop extends Context.Service<
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const runResponse = makeResponseRunner(store, provider, registry, deltas)
 
+      const recoverCalls = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
+        Effect.forEach(recoveryEvents(events), (event) => store.append(threadId, event))
+
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
         const { gate } = control
         const done = Deferred.makeUnsafe<void, AgentLoopError>()
@@ -126,10 +129,7 @@ export class AgentLoop extends Context.Service<
           Effect.uninterruptible(
             Effect.gen(function* () {
               const events = yield* store.read(threadId)
-
-              const recovered = yield* Effect.forEach(recoveryEvents(events), (event) =>
-                store.append(threadId, event),
-              )
+              const recovered = yield* recoverCalls(threadId, events)
 
               const history = [...events, ...recovered]
               const id = activeRun(history)
@@ -274,6 +274,15 @@ export class AgentLoop extends Context.Service<
                     const phase = control.phase
 
                     if (phase._tag === 'Idle') {
+                      const events = yield* store.read(threadId)
+                      const runId = activeRun(events)
+
+                      if (Option.isSome(runId)) {
+                        yield* recoverCalls(threadId, events)
+
+                        yield* store.append(threadId, { _tag: 'RunCancelled', runId: runId.value })
+                      }
+
                       return Option.none()
                     }
 
