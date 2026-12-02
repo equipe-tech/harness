@@ -18,7 +18,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0011](adr/0011-keep-one-history-and-cache-provider-sessions.md) | The thread history is the only record, and provider sessions are caches | Proposed |
 | [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Proposed |
 | [0013](adr/0013-compact-the-history-in-phases.md) | The agent loop compacts before, during, and after a run | Proposed |
-| [0014](adr/0014-work-through-code-mode.md) | Models work through code mode, and work tools are callable only inside scripts | Proposed |
+| [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
