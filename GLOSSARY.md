@@ -84,7 +84,7 @@ A running process or connection at a provider that caches a prefix of one thread
 _Avoid_: Provider thread, native session, conversation
 
 **Compaction**:
-A rewrite of a thread history that replaces older items with a summary to fit the model's context.
+A summary item that replaces older items in the model context to fit its size. The thread keeps the older items.
 _Avoid_: Summarization, truncation
 
 ## Coordination
