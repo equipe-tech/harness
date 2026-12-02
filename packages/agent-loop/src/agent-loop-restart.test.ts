@@ -127,25 +127,6 @@ const recoverAfterCrash = () =>
     const beforeRestart = await Effect.runPromise(
       Effect.gen(function* () {
         const store = yield* ThreadStore
-        const events = yield* store.read(thread)
-
-        const closed = events.find((event) => event._tag === 'ItemCompleted')
-
-        if (closed?.item._tag !== 'ToolCall') {
-          return yield* Effect.die(new Error('The crash fixture did not commit a closed call'))
-        }
-
-        yield* store.append(thread, {
-          _tag: 'ItemCompleted',
-          runId: closed.runId,
-          responseId: closed.responseId,
-          item: {
-            _tag: 'ToolCall',
-            toolCallId: ToolCallId.make('not-started'),
-            name: 'write-marker',
-            arguments: null,
-          },
-        })
 
         return yield* store.read(thread)
       }).pipe(Effect.provide(ThreadStore.sqlite(database))),
@@ -223,7 +204,7 @@ describe('after a process crash', () => {
 
     expect(observed.recovered.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
       { toolCallId: ToolCallId.make('started'), outcome: { _tag: 'InterruptedByRestart' } },
-      { toolCallId: ToolCallId.make('not-started'), outcome: { _tag: 'NotRunAfterRestart' } },
+      { toolCallId: ToolCallId.make('waiting'), outcome: { _tag: 'NotRunAfterRestart' } },
     ])
 
     expect(observed.markerAfterRecovery).toBe('x')
@@ -239,10 +220,27 @@ describe('after a process crash', () => {
       },
       {
         _tag: 'ToolResult',
-        toolCallId: ToolCallId.make('not-started'),
+        toolCallId: ToolCallId.make('waiting'),
         outcome: { _tag: 'NotRunAfterRestart' },
       },
     ])
+  })
+
+  test('recovers a call waiting for the exclusive lock as not run', () => {
+    expect(
+      observed.beforeRestart.find(
+        (event) =>
+          event._tag === 'ItemCompleted' &&
+          event.item._tag === 'ToolCall' &&
+          event.item.toolCallId === 'waiting',
+      ),
+    ).toMatchObject({ item: { _tag: 'ToolCall', toolCallId: 'waiting' } })
+
+    expect(
+      observed.recovered.filter(
+        (event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'waiting',
+      ),
+    ).toMatchObject([{ outcome: { _tag: 'NotRunAfterRestart' } }])
   })
 
   test('appends no recovery events on a third loop instance', () => {

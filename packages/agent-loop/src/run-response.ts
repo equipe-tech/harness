@@ -37,37 +37,45 @@ type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
 
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
-const runTool = (
-  registry: typeof ToolRegistry.Service,
-  run: Run,
-  call: ToolCall,
-): Effect.Effect<ToolOutcome> => {
-  const tool = registry.get(call.name)
-
-  if (Option.isNone(tool)) {
-    return Effect.succeed({ _tag: 'Failed', message: `Unknown tool: ${call.name}` })
-  }
-
-  const execute = Effect.suspend(() => tool.value.run(call.arguments))
-
-  const locked = tool.value.parallel
-    ? TxReentrantLock.withReadLock(run.lock, execute)
-    : TxReentrantLock.withWriteLock(run.lock, execute)
-
-  return locked.pipe(
-    Effect.match({
-      onFailure: (failure): ToolOutcome => ({ _tag: 'Failed', message: failure.message }),
-      onSuccess: (content): ToolOutcome => ({ _tag: 'Completed', content }),
-    }),
-  )
-}
-
 export const makeResponseRunner = (
   store: typeof ThreadStore.Service,
   provider: typeof ModelProvider.Service,
   registry: typeof ToolRegistry.Service,
   deltas: PubSub.PubSub<TextDelta>,
 ) => {
+  const runTool = (
+    threadId: ThreadId,
+    run: Run,
+    call: ToolCall,
+  ): Effect.Effect<ToolOutcome, ThreadStoreError> => {
+    const tool = registry.get(call.name)
+
+    if (Option.isNone(tool)) {
+      return Effect.succeed({ _tag: 'Failed', message: `Unknown tool: ${call.name}` })
+    }
+
+    const execute = store
+      .append(threadId, {
+        _tag: 'ToolCallStarted',
+        runId: run.id,
+        toolCallId: call.toolCallId,
+      })
+      .pipe(
+        Effect.andThen(
+          Effect.suspend(() => tool.value.run(call.arguments)).pipe(
+            Effect.match({
+              onFailure: (failure): ToolOutcome => ({ _tag: 'Failed', message: failure.message }),
+              onSuccess: (content): ToolOutcome => ({ _tag: 'Completed', content }),
+            }),
+          ),
+        ),
+      )
+
+    return tool.value.parallel
+      ? TxReentrantLock.withReadLock(run.lock, execute)
+      : TxReentrantLock.withWriteLock(run.lock, execute)
+  }
+
   const executeCall = (threadId: ThreadId, run: Run, call: ToolCall) =>
     Effect.gen(function* () {
       const cancelled: ToolOutcome = { _tag: 'Cancelled' }
@@ -76,7 +84,7 @@ export const makeResponseRunner = (
         Deferred.isDoneUnsafe(run.cancel)
           ? Effect.succeed(cancelled)
           : Effect.raceFirst(
-              runTool(registry, run, call),
+              runTool(threadId, run, call),
               Deferred.await(run.cancel).pipe(Effect.as(cancelled)),
             ),
       )
@@ -110,8 +118,6 @@ export const makeResponseRunner = (
       }
 
       run.callIds.add(item.toolCallId)
-
-      yield* store.append(threadId, { _tag: 'ToolCallStarted', runId, toolCallId: item.toolCallId })
 
       return Option.some(
         yield* Effect.forkIn(executeCall(threadId, run, item), scope, { startImmediately: true }),

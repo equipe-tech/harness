@@ -1,14 +1,34 @@
-import { Effect, Schema, Stream } from 'effect'
+import { Deferred, Effect, Schema, Stream } from 'effect'
 
-import { loopLayer, scriptedProvider, thread, toolCall, writeMarker } from './agent-loop.fixture.ts'
+import {
+  loopLayer,
+  scriptedProvider,
+  signal,
+  thread,
+  toolCall,
+  writeMarker,
+} from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 
 const [database, marker] = Schema.decodeUnknownSync(Schema.Tuple([Schema.String, Schema.String]))(
   Bun.argv.slice(2),
 )
 
+const started = Deferred.makeUnsafe<void>()
+
 const provider = scriptedProvider([
-  () => Stream.make(toolCall('write-marker', 'started')).pipe(Stream.concat(Stream.never)),
+  () =>
+    Stream.make(toolCall('write-marker', 'started')).pipe(
+      Stream.concat(
+        Stream.fromEffect(
+          Deferred.await(started).pipe(Effect.as(toolCall('write-marker', 'waiting'))),
+        ),
+      ),
+      Stream.concat(
+        Stream.fromEffect(Effect.sync(() => process.stdout.write('!'))).pipe(Stream.drain),
+      ),
+      Stream.concat(Stream.never),
+    ),
 ])
 
 const tools = [
@@ -17,7 +37,7 @@ const tools = [
     parallel: false,
     run: () =>
       writeMarker(marker).pipe(
-        Effect.andThen(Effect.sync(() => process.stdout.write('!'))),
+        Effect.andThen(signal(started)),
         Effect.andThen(Effect.promise(() => Bun.stdin.stream().getReader().read())),
         Effect.andThen(Effect.never),
       ),
