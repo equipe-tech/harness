@@ -30,7 +30,7 @@ Models work through code mode as in Codex. `exec` runs JavaScript in an isolated
 9. Interrupt input makes the running cell yield at once.
 10. A nested call that waits for approval keeps its cell running, and the cell reports the wait to the model.
 11. `store` and `load` keep JSON values for the thread between cells. A long process, such as a development server, lives in a command session of the server, never in a script.
-12. Helper functions, such as `search`, `view`, and `edit`, call nested tools and add no access of their own. A delegation helper creates a dispatch through the orchestration tools of [ADR-0007](0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md).
+12. Helper functions, such as `search`, `view`, and `edit`, call nested tools and add no access of their own. A delegation helper calls the coordinator-only task tool from [ADR-0010](0010-give-agents-orchestration-as-native-tools.md). The server creates the dispatch when the task is ready, as [ADR-0007](0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md) describes.
 13. After a crash, a running cell ends as interrupted. Its committed nested calls show the model what ran, and the cell is never replayed automatically.
 14. Every model uses code mode by default. A model profile can also expose the work tools directly only after an evaluation on the same tasks shows a gain.
 
