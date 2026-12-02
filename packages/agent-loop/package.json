@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./thread-projections": "./src/thread-projections.ts",
     "./thread-store": "./src/thread-store.ts"
   },
   "dependencies": {
