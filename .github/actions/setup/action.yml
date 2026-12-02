@@ -9,7 +9,7 @@ runs:
         bun-version: canary
     - name: Restore node_modules
       id: modules
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@v6
       with:
         path: |
           node_modules
@@ -22,7 +22,7 @@ runs:
       run: bun install --frozen-lockfile --ignore-scripts
     - name: Save node_modules outside pull requests
       if: steps.modules.outputs.cache-hit != 'true' && contains(fromJSON('["push","workflow_dispatch"]'), github.event_name)
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@v6
       with:
         path: |
           node_modules
