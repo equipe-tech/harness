@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Proposed
+**Status:** Superseded by [ADR-0009](0009-own-the-agent-loop-and-call-providers-as-models.md)
 
 ## Context
 

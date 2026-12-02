@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Proposed
+**Status:** Superseded by [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md)
 
 ## Context
 
