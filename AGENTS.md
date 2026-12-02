@@ -11,11 +11,15 @@ Read only the documents that the task needs.
 - `dev/` holds developer scripts and developer documentation.
 - `equipe-tech/serra-corretora` is the pattern reference for tooling, rules, and documentation.
 - Update the architecture when a change alters components, responsibilities, or flows.
+- Use the terms in [GLOSSARY.md](GLOSSARY.md). Call Claude Code and Codex providers, never harnesses.
+- `pingdotgg/t3code` and `stablyai/orca` are design references, pinned by commit in the architecture. Never copy their code without checking its license and recording the source.
 
 ## Where to read
 
 | Need | Source |
 | --- | --- |
+| Domain vocabulary | [GLOSSARY.md](GLOSSARY.md) |
+| Components, flows, and decisions | [Architecture](dev/docs/ARCHITECTURE.md) |
 | Setup and everyday commands | [Getting started](dev/docs/GETTING_STARTED.md) |
 | Checks, hooks, and CI | [Tooling](dev/docs/TOOLING.md) |
 | Pull request review rules | [REVIEW.md](REVIEW.md) |

@@ -13,6 +13,7 @@
 
 ## Other sources
 
+- [Glossary](../../GLOSSARY.md) defines the domain vocabulary.
 - [Review rules](../../REVIEW.md) defines what pull request reviews should report and leave out.
 - [Product and planning sources](../../docs/README.md) indexes material outside developer documentation.
 

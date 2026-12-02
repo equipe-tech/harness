@@ -1,7 +1,8 @@
 # Harness
 
-Harness is the equipe-tech repository that runs the harness.
+Harness is an orchestration tool. It drives the native coding agents that a user already runs, such as Claude Code, and lets them work as a team.
 It builds on [Effect](https://effect.website) v4 and Effect UI, with Bun as the runtime and toolchain.
+The [architecture](dev/docs/ARCHITECTURE.md) describes the target design, and the [glossary](GLOSSARY.md) defines its terms.
 
 ## Run locally
 

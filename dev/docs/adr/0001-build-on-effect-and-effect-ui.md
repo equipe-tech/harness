@@ -38,3 +38,5 @@ The Effect UI ecosystem is younger than React. Missing components must come from
 - [ADR-0002](0002-use-bun-and-shared-oxlint-presets.md).
 - [Effect UI practices](../best_practices/effect-ui.md).
 - [Effect UI guides at `effect@4.2.0`](https://github.com/Effect-TS/effect/tree/effect%404.2.0/ai-docs/src/90_ui).
+
+**2026-12-02:** [ADR-0004](0004-drive-providers-through-structured-adapters.md) and [ADR-0006](0006-commit-orchestration-state-before-side-effects.md) propose `@anthropic-ai/claude-agent-sdk` and `@effect/sql-sqlite-bun` as the next runtime dependencies.
