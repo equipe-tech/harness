@@ -51,6 +51,8 @@ No automated check covers Markdown links, anchors, or factual accuracy. The form
 
 [CI](../../.github/workflows/ci.yml) runs on pull requests, merge groups, pushes to `next`, and manual dispatch.
 The `Required validation` job runs `bun run verify` and `bun run test`.
+The `next` ruleset requires a pull request, `Required validation`, and `Secret scan`, and merges through the merge queue.
+Pull requests from forks run workflows only after a maintainer approves them.
 The [setup action](../../.github/actions/setup/action.yml) installs Bun canary and restores `node_modules` by the hash of `bun.lock` and `bunfig.toml`.
 On a miss, it installs with `bun install --frozen-lockfile --ignore-scripts` and saves the cache outside pull requests.
 
@@ -65,7 +67,8 @@ On a miss, it installs with `bun install --frozen-lockfile --ignore-scripts` and
 Never bypass hooks or commit with a red gate.
 The local secret scan skips with a hint when `gitleaks` is not installed.
 [.gitleaks.toml](../../.gitleaks.toml) extends the default rules. For an exception, constrain both the path and the content.
-The [secret scan workflow](../../.github/workflows/secret-scan.yml) scans repository history and does not depend on the local hook.
+The [secret scan workflow](../../.github/workflows/secret-scan.yml) scans the full repository history and does not depend on the local hook.
+It runs the gitleaks CLI from a checksum-verified release, so it needs no license secret.
 
 ## References
 
