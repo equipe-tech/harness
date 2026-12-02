@@ -264,8 +264,8 @@ test('records cancellation once and tells the next model request', async () => {
   expect(toolInterrupted).toBe(true)
 
   expect(events.slice(-2)).toMatchObject([
-    { _tag: 'ToolCallFinished', toolCallId: 'wait', outcome: { _tag: 'Cancelled' } },
     { _tag: 'RunCancelled', runId: provider.requestAt(0).runId },
+    { _tag: 'ToolCallFinished', toolCallId: 'wait', outcome: { _tag: 'Cancelled' } },
   ])
 
   expect(

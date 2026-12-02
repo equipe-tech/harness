@@ -51,7 +51,7 @@ The remaining package names are decided when each component lands.
 
 ### A run
 
-The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
+The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
 
 The target flow adds the server, outbox, compaction, and provider sessions:
 

@@ -75,7 +75,7 @@ export class AgentLoop extends Context.Service<
       text: string,
       delivery: Delivery,
     ) => Effect.Effect<InputId, ThreadStoreError>
-    readonly cancel: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
+    readonly cancel: (threadId: ThreadId) => Effect.Effect<void, ThreadStoreError>
     readonly run: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
     readonly deltas: Stream.Stream<TextDelta>
   }
@@ -95,7 +95,7 @@ export class AgentLoop extends Context.Service<
 
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
         const { gate } = control
-        const done = Deferred.makeUnsafe<void, AgentLoopError>()
+        const done = Deferred.makeUnsafe<void>()
 
         const openResponse = (
           run: Run,
@@ -170,8 +170,6 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (Deferred.isDoneUnsafe(run.cancel)) {
-                  yield* store.append(threadId, { _tag: 'RunCancelled', runId: run.id })
-
                   control.phase = idle
 
                   return idle
@@ -228,12 +226,12 @@ export class AgentLoop extends Context.Service<
             phase = yield* advance(streaming, settled)
           }
         }).pipe(
-          Effect.onExit((exit) =>
+          Effect.ensuring(
             gate.withPermit(
               Effect.gen(function* () {
                 control.phase = idle
 
-                yield* Deferred.done(done, exit)
+                yield* Deferred.succeed(done, undefined)
               }),
             ),
           ),
@@ -286,10 +284,14 @@ export class AgentLoop extends Context.Service<
                       return Option.none()
                     }
 
-                    yield* Deferred.succeed(phase.run.cancel, undefined)
+                    if (!Deferred.isDoneUnsafe(phase.run.cancel)) {
+                      yield* store.append(threadId, { _tag: 'RunCancelled', runId: phase.run.id })
 
-                    if (phase._tag === 'Streaming') {
-                      yield* Deferred.succeed(phase.stop, undefined)
+                      yield* Deferred.succeed(phase.run.cancel, undefined)
+
+                      if (phase._tag === 'Streaming') {
+                        yield* Deferred.succeed(phase.stop, undefined)
+                      }
                     }
 
                     return Option.some(phase.run.done)

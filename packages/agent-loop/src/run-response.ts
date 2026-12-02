@@ -20,7 +20,7 @@ export type Run = {
   readonly id: RunId
   readonly lock: TxReentrantLock.TxReentrantLock
   readonly cancel: Deferred.Deferred<void>
-  readonly done: Deferred.Deferred<void, ProviderError | ThreadStoreError>
+  readonly done: Deferred.Deferred<void>
   readonly callIds: Set<ToolCallId>
 }
 

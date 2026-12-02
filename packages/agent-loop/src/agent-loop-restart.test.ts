@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -5,12 +6,14 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Effect, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
 
 import {
+  hold,
   responseEnded,
   runWithLoop,
   scriptedProvider,
+  signal,
   stop,
   thread,
   toolCall,
@@ -31,6 +34,154 @@ const withDatabase = async <A>(
     await rm(directory, { recursive: true, force: true })
   }
 }
+
+test('commits cancellation before tool results and keeps the run closed', async () => {
+  const observed = await withDatabase(async (database) => {
+    const started = Deferred.makeUnsafe<void>()
+    const waiting = Deferred.makeUnsafe<void>()
+
+    const before = scriptedProvider([
+      () => Stream.make(toolCall('wait')).pipe(Stream.concat(hold(waiting))),
+    ])
+
+    const events = await runWithLoop(
+      before.layer,
+      [
+        {
+          name: 'wait',
+          parallel: true,
+          run: () => signal(started).pipe(Effect.andThen(Effect.never)),
+        },
+      ],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.submit(thread, 'wait here', 'Interrupt')
+
+        yield* loop.run(thread).pipe(Effect.forkScoped)
+
+        yield* Deferred.await(started)
+
+        yield* Deferred.await(waiting)
+
+        yield* loop.cancel(thread)
+
+        return yield* store.read(thread)
+      }),
+      database,
+    )
+
+    const after = scriptedProvider([stop])
+
+    const reopened = await runWithLoop(
+      after.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.run(thread)
+
+        return yield* store.read(thread)
+      }),
+      database,
+    )
+
+    return { events, reopened, runId: before.requestAt(0).runId, requests: after.requests }
+  })
+
+  expect(
+    observed.events.filter(
+      (event) => event._tag === 'RunCancelled' || event._tag === 'ToolCallFinished',
+    ),
+  ).toMatchObject([
+    { _tag: 'RunCancelled', runId: observed.runId },
+    {
+      _tag: 'ToolCallFinished',
+      runId: observed.runId,
+      toolCallId: 'wait',
+      outcome: { _tag: 'Cancelled' },
+    },
+  ])
+
+  expect(observed.reopened).toEqual(observed.events)
+  expect(observed.requests).toEqual([])
+})
+
+test('acknowledges durable cancellation when the run fails while settling', async () => {
+  const observed = await withDatabase(async (database) => {
+    const started = Deferred.makeUnsafe<void>()
+    const interrupting = Deferred.makeUnsafe<void>()
+    const release = Deferred.makeUnsafe<void>()
+
+    const provider = scriptedProvider([
+      () => Stream.make(toolCall('wait'), responseEnded('ToolUse')),
+    ])
+
+    const { run, cancel, events } = await runWithLoop(
+      provider.layer,
+      [
+        {
+          name: 'wait',
+          parallel: true,
+          run: () =>
+            signal(started).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                signal(interrupting).pipe(Effect.andThen(Deferred.await(release))),
+              ),
+            ),
+        },
+      ],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* Effect.sync(() => {
+          using sqlite = new Database(database)
+
+          sqlite.run(`
+            CREATE TRIGGER reject_tool_result BEFORE INSERT ON thread_events
+            WHEN json_extract(NEW.payload, '$._tag') = 'ToolCallFinished'
+            BEGIN SELECT RAISE(ABORT, 'tool result write failed'); END
+          `)
+        })
+
+        yield* loop.submit(thread, 'wait here', 'Interrupt')
+
+        const running = yield* loop.run(thread).pipe(Effect.result, Effect.forkScoped)
+
+        yield* Deferred.await(started)
+
+        const cancelling = yield* loop.cancel(thread).pipe(Effect.result, Effect.forkScoped)
+
+        yield* Deferred.await(interrupting)
+
+        yield* signal(release)
+
+        const cancel = yield* Fiber.join(cancelling)
+        const run = yield* Fiber.join(running)
+
+        return { run, cancel, events: yield* store.read(thread) }
+      }),
+      database,
+    )
+
+    return { run, cancel, events, runId: provider.requestAt(0).runId }
+  })
+
+  expect(observed.run).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ThreadStoreError', operation: 'append' },
+  })
+
+  expect(observed.cancel._tag).toBe('Success')
+
+  expect(observed.events.filter((event) => event._tag === 'RunCancelled')).toMatchObject([
+    { _tag: 'RunCancelled', runId: observed.runId },
+  ])
+})
 
 test('delivers input queued before restart exactly once', async () => {
   const observed = await withDatabase(async (database) => {
