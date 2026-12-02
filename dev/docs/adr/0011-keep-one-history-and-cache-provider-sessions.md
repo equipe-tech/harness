@@ -23,7 +23,7 @@ The thread history is the only record of a conversation. A provider session is a
 4. A new Claude process receives the history as structured messages. If the CLI refuses the import, it receives one labeled text message instead.
 5. Signed thinking is replayed only to the model that signed it, in its original message. Other thinking is replayed as text.
 6. A tool call ID that a provider rejects is rewritten in the request only. The stored history keeps its IDs.
-7. Harness never uses a provider's own resume or compaction. Compaction rewrites the thread history, and the next request starts a new session.
+7. Harness never uses a provider's own resume or compaction. A compaction appends a summary item that moves the start of the model context. Older items stay stored, and the next request starts a new session.
 
 ## Alternatives considered
 

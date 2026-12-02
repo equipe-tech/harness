@@ -24,6 +24,18 @@ _Avoid_: Runtime, harness
 An operation that the agent loop runs for a model, such as reading a file, running a command, or sending a message.
 _Avoid_: Function, action, command
 
+**Code mode**:
+The way a model works through scripts: it sends JavaScript to the `exec` tool, and the script calls other tools.
+_Avoid_: Code interpreter, sandbox
+
+**Cell**:
+One script run in code mode, which can outlive one model request and continue through `wait`.
+_Avoid_: Snippet, job
+
+**Nested tool call**:
+A tool call that a cell makes instead of the model.
+_Avoid_: Subcall, inner call
+
 **Capability**:
 A behavior that a model declares it supports, such as images or a thinking level.
 _Avoid_: Feature flag
@@ -49,6 +61,18 @@ _Avoid_: Turn, request
 One entry that a run adds to a thread, such as a message, a tool call, a tool result, or an approval request.
 _Avoid_: Event, block, part
 
+**Interrupt**:
+The default delivery of user input to a running thread. It stops the response at once, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.
+_Avoid_: Steer, preempt
+
+**Follow-up**:
+A delivery of input that waits until the run would end.
+_Avoid_: Queue
+
+**Cancel**:
+A request that ends a run and cancels its running tool calls.
+_Avoid_: Abort, interrupt, stop
+
 **Approval request**:
 A question from the agent loop that only a user can answer, such as permission to run a tool call.
 _Avoid_: Prompt, permission
@@ -60,7 +84,7 @@ A running process or connection at a provider that caches a prefix of one thread
 _Avoid_: Provider thread, native session, conversation
 
 **Compaction**:
-A rewrite of a thread history that replaces older items with a summary to fit the model's context.
+A summary item that replaces older items in the model context to fit its size. The thread keeps the older items.
 _Avoid_: Summarization, truncation
 
 ## Coordination

@@ -16,6 +16,9 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0006](adr/0006-commit-orchestration-state-before-side-effects.md) | State and side-effect intent commit in one transaction before side effects run | Proposed |
 | [0007](adr/0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md) | Tasks, dispatches, and mailboxes coordinate agents | Proposed |
 | [0011](adr/0011-keep-one-history-and-cache-provider-sessions.md) | The thread history is the only record, and provider sessions are caches | Proposed |
+| [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Proposed |
+| [0013](adr/0013-compact-the-history-in-phases.md) | The agent loop compacts before, during, and after a run | Proposed |
+| [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -25,7 +28,7 @@ ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 browser (Effect UI) ──WebSocket──┐
                                  ├── server (Bun) ── agent loop ── providers ─┬─ claude -p (Claude subscription)
 harness CLI ──────local socket───┘        │              │                    └─ ChatGPT backend (Codex)
-                                          │              └── tools (files, commands, orchestration)
+                                          │              └── code mode ── tools (files, commands, orchestration)
                                           ├── SQLite (events, read models, outbox, mailboxes)
                                           └── Git and worktrees
 ```
@@ -35,8 +38,9 @@ harness CLI ──────local socket───┘        │              �
 | `packages/contracts` | The RPC group, payload schemas, and turn item schemas shared by the server and every client |
 | Server | Owns agent loops, provider sessions, Git, worktrees, and the database. Serves the RPC group and the web app |
 | Orchestration | Deciders, the transactional commit, the outbox worker, tasks, dispatches, and mailboxes |
-| Agent loop | Builds each model request, runs tool calls with approvals, compacts the history, and applies the retry policy |
-| Tools | File, command, and orchestration operations that the agent loop runs for a model |
+| Agent loop | Builds each model request, runs tool calls as their items close, delivers input, compacts the history, and applies the retry policy |
+| Code mode | Runs model scripts in an isolated runtime whose only reach is nested tool calls |
+| Tools | File, command, and orchestration operations that the agent loop runs for a model, with approvals and a read-write lock per run |
 | Providers | Turn a model request into a streamed response, and keep a pool of provider sessions |
 | Web app | Renders projects, threads, the run timeline, and approval requests with Effect UI |
 | CLI | Calls the RPC group for people and scripts |
@@ -50,10 +54,12 @@ Package names other than `contracts` are decided when each component lands.
 1. A client sends a command, such as a user message for a thread.
 2. The decider produces events and a side-effect intent to start a run. One transaction commits both.
 3. The outbox worker starts the agent loop for the thread.
-4. The loop sends a model request built from the thread history. The provider reuses a provider session only when it holds a prefix of that history.
-5. The loop runs the tool calls in the response, after any approval, and sends the results in the next model request.
-6. The server commits each turn item and publishes it in sequence order.
-7. The run ends when the model stops without tool calls. The server then delivers waiting mailbox messages to the thread.
+4. The loop sends a model request built from the thread history after its latest compaction. The provider reuses a provider session only when it holds a prefix of that history.
+5. A tool call from the model starts when its item closes in the stream, after any approval. A nested call starts when its code mode cell makes it. The cell sends the call to the same tool pipeline, which applies approval and the lock and commits the call before it runs.
+6. The server commits each closed item before its effect and publishes it in sequence order. Streaming deltas are published but not stored.
+7. Input during the run arrives as an interrupt, a follow-up, or a cancel. An interrupt stops the response, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.
+8. The loop compacts the history before the run, between model requests, on a context overflow, and after the run.
+9. The run ends when the model stops without tool calls and no input waits. The server then delivers waiting mailbox messages to the thread.
 
 ### Delegation
 
@@ -90,6 +96,8 @@ The [Effect UI practices](best_practices/effect-ui.md#project-structure) define 
 - [T3 Code at `0353e27`](https://github.com/pingdotgg/t3code/tree/0353e276be35d8ab1a84d0d009db8c5bb7388cdd): the transactional outbox and the run timeline.
 - [Orca at `594fe53`](https://github.com/stablyai/orca/tree/594fe53b6e3afc3cdab79367dbd6e4c0ef7834b1): tasks, dispatches, and mailboxes.
 - [pi at `d1b37c4`](https://github.com/earendil-works/pi/tree/d1b37c4a9e473203244dec74d1beb49cf35bf85a): the agent loop, compaction, and the Codex provider.
+- [Codex at `d67d903`](https://github.com/openai/codex/tree/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd): tool dispatch during the stream, interrupts, phased compaction, and code mode.
+- [Eta at `c179359`](https://github.com/0xfe-project/eta/tree/c1793598b1920ab13b96bb31e4e6f4fb7a7936b5): an agent loop that keeps failed responses out of the history, and code mode conveniences.
 - [`pi-claude-cli` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/tree/b4102609d865b688cb2885e0c7dd73a3206f9b67): Claude as a model through the Claude Code CLI, on Effect 4.
 
 Update this document when a change adds a component, moves a responsibility, or changes a flow.

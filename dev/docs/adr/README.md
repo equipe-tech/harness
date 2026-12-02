@@ -19,6 +19,9 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0009](0009-own-the-agent-loop-and-call-providers-as-models.md) | Own the agent loop and call providers as models | Proposed |
 | [0010](0010-give-agents-orchestration-as-native-tools.md) | Give agents orchestration as native tools | Proposed |
 | [0011](0011-keep-one-history-and-cache-provider-sessions.md) | Keep one history and cache provider sessions | Proposed |
+| [0012](0012-run-the-agent-loop-item-by-item.md) | Run the agent loop item by item | Proposed |
+| [0013](0013-compact-the-history-in-phases.md) | Compact the history in phases | Proposed |
+| [0014](0014-work-through-code-mode.md) | Work through code mode | Proposed |
 
 ## When to write an ADR
 
