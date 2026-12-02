@@ -67,6 +67,9 @@ export const makeResponseRunner = (
               onFailure: (failure): ToolOutcome => ({ _tag: 'Failed', message: failure.message }),
               onSuccess: (content): ToolOutcome => ({ _tag: 'Completed', content }),
             }),
+            Effect.catchDefect(() =>
+              Effect.succeed<ToolOutcome>({ _tag: 'Failed', message: 'Tool execution failed' }),
+            ),
           ),
         ),
       )

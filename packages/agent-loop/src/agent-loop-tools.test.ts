@@ -182,6 +182,75 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
   expect(overlaps).toEqual(['first + second'])
 })
 
+test('completes sibling tool calls after a tool defects', async () => {
+  const siblingStarted = Deferred.makeUnsafe<void>()
+  const siblingRelease = Deferred.makeUnsafe<void>()
+
+  const provider = scriptedProvider([
+    () => Stream.make(toolCall('defective'), toolCall('sibling'), responseEnded('ToolUse')),
+    stop,
+  ])
+
+  const tools: Array<Tool> = [
+    {
+      name: 'defective',
+      parallel: true,
+      run: () =>
+        Deferred.await(siblingStarted).pipe(Effect.andThen(Effect.die(new Error('Tool defect')))),
+    },
+    {
+      name: 'sibling',
+      parallel: true,
+      run: () =>
+        signal(siblingStarted).pipe(
+          Effect.andThen(Deferred.await(siblingRelease)),
+          Effect.as('sibling result'),
+        ),
+    },
+  ]
+
+  const events = await runWithLoop(
+    provider.layer,
+    tools,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'run both tools', 'Interrupt')
+
+      const running = yield* loop.run(thread).pipe(Effect.forkScoped)
+
+      yield* Effect.yieldNow.pipe(
+        Effect.andThen(store.read(thread)),
+        Effect.repeat({
+          until: (events) =>
+            events.some(
+              (event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'defective',
+            ),
+        }),
+      )
+
+      yield* signal(siblingRelease)
+
+      yield* Fiber.join(running)
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  expect(events.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
+    { toolCallId: 'defective', outcome: { _tag: 'Failed' } },
+    { toolCallId: 'sibling', outcome: { _tag: 'Completed', content: 'sibling result' } },
+  ])
+
+  expect(
+    provider.requestAt(1).messages.filter((message) => message._tag === 'ToolResult'),
+  ).toMatchObject([
+    { toolCallId: 'defective', outcome: { _tag: 'Failed' } },
+    { toolCallId: 'sibling', outcome: { _tag: 'Completed', content: 'sibling result' } },
+  ])
+})
+
 test('delivers tool results in call order after reverse completion', async () => {
   const firstStarted = Deferred.makeUnsafe<void>()
   const firstRelease = Deferred.makeUnsafe<void>()
