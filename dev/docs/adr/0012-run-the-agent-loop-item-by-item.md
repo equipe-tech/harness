@@ -34,7 +34,10 @@ The agent loop runs each tool call as soon as its item closes, delivers user inp
 7. The history stores closed items only. An item that is still open at an interrupt, a cancel, an error, or the output limit is discarded.
 8. A failed model request is retried from the committed history, so closed items and their tool results are neither lost nor repeated.
 9. Each closed item commits in its own transaction through [ADR-0006](0006-commit-orchestration-state-before-side-effects.md). Streaming deltas are published to clients and never stored.
-10. After a crash, queued input is delivered to the next run. A tool call that started without a result is never run again: it receives a result that says that a restart interrupted it and that it may have partly run.
+10. After a crash, queued input is delivered to the next run. Before the next model request, every stored tool call without a result receives one, and no tool call runs again:
+    - A call that never started, such as a call that waited for approval, receives a result that says that a restart stopped it before it ran.
+    - A call that started receives a result that says that a restart interrupted it and that it may have partly run.
+    - The transaction that records the result also retires the outbox intent of the call, so the outbox never requeues it.
 
 Mailbox messages keep the delivery rule of [ADR-0007](0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md).
 

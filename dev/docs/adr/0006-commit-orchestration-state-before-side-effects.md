@@ -19,7 +19,7 @@ The server commits every state change and its side-effect intent in one SQLite t
 3. The server publishes events to subscribers only after the commit, in sequence order.
 4. A command receipt makes a retried command return its first result. IDs derived from the command ID keep retries from creating duplicates.
 5. A worker claims side effects in order per thread. It reports each result back as a new command.
-6. Each side effect declares whether it is bound to a provider process. After a crash, the server cancels process-bound side effects and requeues the rest.
+6. Each side effect declares whether it is bound to a provider process. After a crash, the server cancels process-bound side effects and requeues the rest. Tool call intents are never requeued: [ADR-0012](0012-run-the-agent-loop-item-by-item.md) retires them with a result.
 7. The database is SQLite through `@effect/sql-sqlite-bun`, in WAL mode.
 
 ## Invariants
