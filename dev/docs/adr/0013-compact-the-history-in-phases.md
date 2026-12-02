@@ -30,9 +30,10 @@ The agent loop compacts the history at fixed points of a run with a tool-free su
 6. The thresholds derive from each model's context window. A percentage of that window is configurable.
 7. A summary request uses the thread's model, sends no tools, and runs no tool calls.
 8. The compacted context holds the summary and the most recent user messages up to a token budget. A cut never separates a tool call from its result.
-9. A compaction is a turn item committed through [ADR-0006](0006-commit-orchestration-state-before-side-effects.md). Older items stay in the thread, and model requests start at the latest compaction item.
-10. A compaction retires the provider session, as [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) requires.
-11. Interrupt input that arrives during a compaction waits for it to finish. A cancel discards the summary and leaves the history unchanged.
+9. The compacted context also keeps, unchanged, every call whose handle is still live, such as a running cell or command session, with its running result. They stay until their work ends, so the model can still `wait` on them.
+10. A compaction is a turn item committed through [ADR-0006](0006-commit-orchestration-state-before-side-effects.md). Older items stay in the thread, and model requests start at the latest compaction item.
+11. A compaction retires the provider session, as [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) requires.
+12. Interrupt input that arrives during a compaction waits for it to finish. A cancel discards the summary and leaves the history unchanged.
 
 Background compaction is a later step. The compaction item records the last item that it summarizes, so a summary prepared ahead can be checked against the history before it replaces anything.
 
@@ -41,6 +42,7 @@ Background compaction is a later step. The compaction item records the last item
 - A failed or cancelled compaction leaves the history unchanged.
 - Input never disappears because of a compaction.
 - A model request never carries a tool call without its result after a cut.
+- A live handle stays in the model context until its work ends.
 
 ## Alternatives considered
 
