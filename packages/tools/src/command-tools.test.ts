@@ -12,7 +12,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { makeToolPipeline } from '@harness/agent-loop/tool-pipeline'
 import { ToolRegistry, ToolStopped, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
-import type { ToolStop } from '@harness/agent-loop/tool-registry'
+import type { Tool, ToolStop } from '@harness/agent-loop/tool-registry'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { rgPath } from '@vscode/ripgrep'
 import { Deferred, Effect, Fiber, FileSystem, Layer, Schema, Stream, TxReentrantLock } from 'effect'
@@ -23,6 +23,7 @@ import { CommandOutput } from './command-output.ts'
 import { sessionToPrune } from './command-session-order.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
+import { read } from './read.ts'
 
 const threadId = ThreadId.make('commands')
 
@@ -651,21 +652,26 @@ test('agent-loop collects an exec session in a new run after cancel', () =>
     ),
   ))
 
-const commandPipeline = Effect.gen(function* () {
-  const store = yield* ThreadStore
-  const tools = yield* makeCommandTools
-  const lock = yield* TxReentrantLock.make()
-  const cancel = yield* Deferred.make<void>()
+const commandPipeline = (...additionalTools: Array<Tool>) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+    const tools = yield* makeCommandTools
+    const lock = yield* TxReentrantLock.make()
+    const cancel = yield* Deferred.make<void>()
 
-  const directories = ToolWorkingDirectory.of({
-    forThread: () => Effect.succeed(context.workingDirectory),
+    const directories = ToolWorkingDirectory.of({
+      forThread: () => Effect.succeed(context.workingDirectory),
+    })
+
+    return {
+      execute: makeToolPipeline(
+        store,
+        ToolRegistry.make([...tools, ...additionalTools]),
+        directories,
+      ),
+      run: { id: context.runId, lock, cancel },
+    }
   })
-
-  return {
-    execute: makeToolPipeline(store, ToolRegistry.make(tools), directories),
-    run: { id: context.runId, lock, cancel },
-  }
-})
 
 const usingPipeline = <A, E>(
   effect: Effect.Effect<A, E, ThreadStore | CommandSessions | Scope.Scope>,
@@ -682,7 +688,7 @@ test('exec_command holds the exclusive lock across its yield window and returns 
   withDirectory(async (cwd) => {
     const { outcome, locked } = await usingPipeline(
       Effect.gen(function* () {
-        const pipeline = yield* commandPipeline
+        const pipeline = yield* commandPipeline()
         const stop = yield* Deferred.make<void>()
 
         const call = yield* Effect.forkScoped(
@@ -730,7 +736,7 @@ test('exec_command holds the exclusive lock across its yield window and returns 
 test('an empty poll can run while an exclusive tool holds the run lock', async () => {
   const outcome = await usingPipeline(
     Effect.gen(function* () {
-      const pipeline = yield* commandPipeline
+      const pipeline = yield* commandPipeline()
 
       return yield* TxReentrantLock.withWriteLock(
         pipeline.run.lock,
@@ -752,11 +758,105 @@ test('an empty poll can run while an exclusive tool holds the run lock', async (
   expect(outcome).toEqual({ _tag: 'Failed', message: 'Unknown session ID 1.' })
 })
 
+test('write_stdin serializes nonempty writes with a same-run read and lets empty polls overlap', () =>
+  withDirectory(async (cwd) => {
+    const path = join(cwd, 'input.txt')
+
+    await writeFile(path, 'file fixture\n')
+
+    await usingPipeline(
+      Effect.gen(function* () {
+        const sessions = yield* CommandSessions
+        const store = yield* ThreadStore
+        const readHeld = yield* Deferred.make<void>()
+        const releaseRead = yield* Deferred.make<void>()
+
+        const heldRead: Tool = {
+          ...read,
+          prepare: (input) =>
+            read.prepare(input).pipe(
+              Effect.map((prepared) => ({
+                ...prepared,
+                run: (...args: Parameters<typeof prepared.run>) =>
+                  prepared.run(...args).pipe(
+                    Effect.tap(() => Deferred.succeed(readHeld, undefined)),
+                    Effect.tap(() => Deferred.await(releaseRead)),
+                  ),
+              })),
+            ),
+        }
+
+        const { execute, run } = yield* commandPipeline(heldRead)
+
+        const launched = yield* sessions.exec(
+          { ...shell, cmd: 'IFS= read -r line; printf "%s" "$line"' },
+          context,
+          stopNow,
+        )
+
+        const id = sessionId(launched)
+
+        const reader = yield* Effect.forkScoped(
+          execute(threadId, run, {
+            name: 'read',
+            toolCallId: ToolCallId.make('read'),
+            arguments: { path },
+          }),
+        )
+
+        yield* Deferred.await(readHeld)
+
+        const pollWindowMs = 5000
+
+        const poll = yield* Effect.forkScoped(
+          execute(threadId, run, {
+            name: 'write_stdin',
+            toolCallId: ToolCallId.make('poll'),
+            arguments: { session_id: id, chars: '', yield_time_ms: pollWindowMs },
+          }),
+        )
+
+        yield* TestClock.adjust(pollWindowMs)
+
+        expect(yield* Fiber.join(poll)).toMatchObject({
+          _tag: 'Completed',
+          content: { session_id: id, output: '' },
+        })
+
+        const writer = yield* Effect.forkScoped(
+          execute(threadId, run, {
+            name: 'write_stdin',
+            toolCallId: ToolCallId.make('write'),
+            arguments: { session_id: id, chars: 'payload\n' },
+          }),
+          { startImmediately: true },
+        )
+
+        yield* TestClock.adjust(0)
+
+        const started = (yield* store.read(threadId)).flatMap<string>((event) =>
+          event._tag === 'ToolCallStarted' ? [event.toolCallId] : [],
+        )
+
+        expect(started).toEqual(['read', 'poll'])
+
+        yield* Deferred.succeed(releaseRead, undefined)
+
+        expect(yield* Fiber.join(reader)).toEqual({ _tag: 'Completed', content: 'file fixture\n' })
+
+        expect(yield* Fiber.join(writer)).toMatchObject({
+          _tag: 'Completed',
+          content: { exit_code: 0, output: 'payload' },
+        })
+      }).pipe(Effect.provide(TestClock.layer())),
+    )
+  }))
+
 test('interrupting an in-flight idle poll returns the running session without advancing its timer', async () => {
   const { outcome, id } = await usingPipeline(
     Effect.gen(function* () {
       const sessions = yield* CommandSessions
-      const pipeline = yield* commandPipeline
+      const pipeline = yield* commandPipeline()
       const stop = yield* Deferred.make<void>()
       const launched = yield* sessions.exec({ ...shell, cmd: 'read value' }, context, stopNow)
       const id = sessionId(launched)
