@@ -1,0 +1,359 @@
+import { appendFileSync, readFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+
+import { Option, Schema } from 'effect'
+
+const decode = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      type: Schema.String,
+      request_id: Schema.optionalKey(Schema.String),
+      request: Schema.optionalKey(Schema.Struct({ subtype: Schema.String })),
+      response: Schema.optionalKey(
+        Schema.Struct({
+          request_id: Schema.String,
+          response: Schema.optionalKey(
+            Schema.Struct({
+              behavior: Schema.optionalKey(Schema.String),
+              mcp_response: Schema.optionalKey(
+                Schema.Struct({
+                  result: Schema.optionalKey(
+                    Schema.Struct({
+                      content: Schema.optionalKey(
+                        Schema.Array(Schema.Struct({ text: Schema.String })),
+                      ),
+                      tools: Schema.optionalKey(
+                        Schema.Array(
+                          Schema.Struct({
+                            name: Schema.String,
+                            description: Schema.String,
+                            inputSchema: Schema.Json,
+                          }),
+                        ),
+                      ),
+                      isError: Schema.optionalKey(Schema.Boolean),
+                    }),
+                  ),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+      message: Schema.optionalKey(Schema.Struct({ content: Schema.Array(Schema.Json) })),
+      shouldQuery: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+)
+
+type Frame = Option.Option.Value<ReturnType<typeof decode>>
+
+const emit = (payload: Schema.Json) => process.stdout.write(`${JSON.stringify(payload)}\n`)
+
+const record = (payload: Schema.Json) => {
+  if (process.env.STUB_LOG) {
+    appendFileSync(process.env.STUB_LOG, `${JSON.stringify(payload)}\n`)
+  }
+}
+
+const event = (type: string, data: Readonly<Record<string, Schema.Json>> = {}) =>
+  emit({ type: 'stream_event', event: { type, ...data } })
+
+const limit = (isUsingOverage: boolean) =>
+  emit({ type: 'rate_limit_event', rate_limit_info: { isUsingOverage } })
+
+const result = (subtype = 'success', text = '') =>
+  emit({ type: 'result', subtype, result: text, is_error: subtype !== 'success' })
+
+const messageStart = () =>
+  event('message_start', {
+    message: {
+      model: 'stub-model',
+      usage: { input_tokens: 17, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 },
+    },
+  })
+
+const end = (stop_reason: string) => {
+  event('message_delta', { delta: { stop_reason }, usage: { output_tokens: 9 } })
+
+  event('message_stop')
+}
+
+const control = (request_id: string, request: Schema.Json) =>
+  emit({ type: 'control_request', request_id, request })
+
+const rpc = (id: number, method: string, params: Schema.Json = {}) =>
+  control(`mcp-${id}`, {
+    subtype: 'mcp_message',
+    server_name: 'custom-tools',
+    message: { jsonrpc: '2.0', id, method, params },
+  })
+
+const textBlock = (index: number, chunks: ReadonlyArray<string>) => {
+  event('content_block_start', { index, content_block: { type: 'text', text: '' } })
+
+  for (const text of chunks) {
+    event('content_block_delta', { index, delta: { text } })
+  }
+
+  event('content_block_stop', { index })
+}
+
+const reply = (text: string, overage = false) => {
+  messageStart()
+
+  textBlock(0, [text])
+
+  end('end_turn')
+
+  limit(overage)
+
+  result('success', text)
+}
+
+const thinking = () => {
+  messageStart()
+
+  const index = 0
+
+  event('content_block_start', { index, content_block: { type: 'thinking', thinking: '' } })
+
+  event('content_block_delta', { index, delta: { thinking: 'private thought' } })
+
+  event('content_block_delta', { index, delta: { signature: 'signature-token' } })
+
+  event('content_block_stop', { index })
+
+  textBlock(1, ['Hello', ' there'])
+
+  end('end_turn')
+
+  limit(false)
+
+  result('success', 'Hello there')
+}
+
+const toolName = 'mcp__custom-tools__sample'
+
+const toolBlock = (index: number) => {
+  event('content_block_start', {
+    index,
+    content_block: { type: 'tool_use', id: `toolu_${index}`, name: toolName, input: {} },
+  })
+
+  event('content_block_delta', { index, delta: { partial_json: JSON.stringify({ index }) } })
+
+  event('content_block_stop', { index })
+}
+
+const call = (index: number) =>
+  rpc(10 + index, 'tools/call', {
+    name: 'sample',
+    arguments: { index },
+    _meta: { 'claudecode/toolUseId': `toolu_${index}` },
+  })
+
+const parseUser = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))
+const responses: Array<Schema.Json> = []
+let remaining = 0
+const imported: Array<Schema.Json> = []
+let pending: Array<string> = []
+let listed = false
+let turns = 0
+
+const tools = (count: number, overage: boolean) => {
+  remaining = count
+
+  messageStart()
+
+  for (let index = 0; index < count; index++) {
+    toolBlock(index)
+  }
+
+  if (count > 1) {
+    call(0)
+
+    call(1)
+  }
+
+  end('tool_use')
+
+  limit(overage)
+
+  if (count === 1) {
+    control('permission', {
+      subtype: 'can_use_tool',
+      tool_name: toolName,
+      tool_use_id: 'toolu_0',
+      input: { index: 0 },
+    })
+  }
+}
+
+const scenarios = new Map<string, () => void>([
+  ['think', thinking],
+  ['tool', () => tools(1, false)],
+  ['parallel', () => tools(2, false)],
+  ['credits', () => tools(1, true)],
+  ['follow-up', () => reply(`turn ${turns}`)],
+  ['import', () => reply(JSON.stringify(imported))],
+  [
+    'hang',
+    () => {
+      messageStart()
+
+      event('content_block_start', { index: 0, content_block: { type: 'text' } })
+
+      event('content_block_delta', { index: 0, delta: { text: 'partial' } })
+    },
+  ],
+  ['exit', () => process.exit(3)],
+])
+
+const run = (text: string) => {
+  turns++
+
+  const scenario = scenarios.get(text)
+
+  if (scenario) {
+    scenario()
+  } else {
+    reply(text)
+  }
+}
+
+type ControlBody = NonNullable<Frame['response']>['response']
+
+const acceptToolReply = (id: string, response: ControlBody) => {
+  const body = response?.mcp_response?.result
+
+  const item = body?.content?.[0]
+
+  responses.push({ id, value: item?.text ?? '', failed: body?.isError ?? false })
+
+  remaining--
+
+  if (remaining === 0) {
+    reply(JSON.stringify(responses.splice(0)))
+  }
+}
+
+const recordTools = (body: ControlBody) =>
+  record({ tools: body?.mcp_response?.result?.tools ?? [] })
+
+const permission = (behavior: string | undefined) =>
+  behavior === 'allow' ? call(0) : result('error_during_execution')
+
+const controlResponse = ({ response }: Frame) => {
+  if (!response) {
+    return
+  }
+
+  const { request_id: id, response: body } = response
+
+  switch (id) {
+    case 'mcp-1':
+      return rpc(2, 'tools/list')
+    case 'mcp-2':
+      recordTools(body)
+
+      listed = true
+
+      for (const text of pending) {
+        run(text)
+      }
+
+      pending = []
+
+      return
+    case 'permission':
+      return permission(body?.behavior)
+    case 'mcp-10':
+    case 'mcp-11':
+      return acceptToolReply(id, body)
+    default:
+      return
+  }
+}
+
+const holdUser = (content: ReadonlyArray<Schema.Json>) => {
+  imported.push({ type: 'user', content })
+
+  return result(process.env.STUB_REFUSE_IMPORT === '1' ? 'error_during_execution' : 'success')
+}
+
+const receiveUser = (frame: Frame) => {
+  const blocks = frame.message?.content ?? []
+
+  if (frame.shouldQuery === false) {
+    return holdUser(blocks)
+  }
+
+  const content = Option.getOrUndefined(parseUser(blocks[0]))
+
+  if (listed) {
+    return run(content?.text ?? '')
+  }
+
+  pending.push(content?.text ?? '')
+}
+
+const importFrame = (frame: Frame) => {
+  imported.push({ type: 'assistant', content: frame.message?.content ?? [] })
+}
+
+const interrupt = (requestId: string) => {
+  record({ interrupt: true })
+
+  emit({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: requestId },
+  })
+
+  return result('error_during_execution')
+}
+
+const receive = (frame: Frame) => {
+  if (frame.type === 'control_response') {
+    return controlResponse(frame)
+  }
+
+  if (frame.request?.subtype === 'interrupt') {
+    return interrupt(frame.request_id ?? '')
+  }
+
+  if (frame.type === 'assistant') {
+    return importFrame(frame)
+  }
+
+  if (frame.type !== 'user') {
+    return
+  }
+
+  receiveUser(frame)
+}
+
+if (process.argv.includes('--version')) {
+  process.stdout.write(`${process.env.STUB_VERSION ?? '2.1.332'} (Claude Code stub)\n`)
+} else {
+  const promptFile = process.argv[process.argv.indexOf('--system-prompt-file') + 1] ?? ''
+
+  record({
+    launch: process.pid,
+    prompt: readFileSync(promptFile, 'utf8'),
+    model: process.argv[process.argv.indexOf('--model') + 1] ?? '',
+    override: ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK'].filter((key) =>
+      Object.hasOwn(process.env, key),
+    ),
+  })
+
+  rpc(1, 'initialize')
+
+  for await (const line of createInterface({ input: process.stdin })) {
+    const frame = decode(line)
+
+    if (Option.isSome(frame)) {
+      receive(frame.value)
+    }
+  }
+}

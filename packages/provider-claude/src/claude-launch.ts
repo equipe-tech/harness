@@ -1,0 +1,95 @@
+import type { ModelRequest, ThinkingLevel } from '@harness/agent-loop/model-provider'
+
+import { mcpConfig } from './mcp-inband.ts'
+
+const subscriptionOverrides = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_FOUNDRY_API_KEY',
+  'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
+  'ANTHROPIC_AWS_API_KEY',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_MANTLE',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_USE_ANTHROPIC_AWS',
+]
+
+export const launchEnvironment = (env: Readonly<Record<string, string | undefined>> = {}) => ({
+  ...env,
+  ...Object.fromEntries(subscriptionOverrides.map((name) => [name, undefined])),
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  CLAUDE_CODE_MAX_RETRIES: '0',
+  CLAUDE_CODE_RETRY_WATCHDOG: undefined,
+  CLAUDE_CODE_EXTRA_BODY: undefined,
+  CLAUDE_CODE_SIMPLE: undefined,
+  CLAUDE_CODE_SAFE_MODE: undefined,
+  ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
+  ENABLE_TOOL_SEARCH: 'false',
+  DISABLE_AUTO_COMPACT: '1',
+  DISABLE_COMPACT: '1',
+  DISABLE_TELEMETRY: '1',
+  DISABLE_ERROR_REPORTING: '1',
+  CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off',
+  CLAUDE_CODE_SILENT_TURN_REMINDER: '0',
+  MAX_MCP_OUTPUT_TOKENS: '999999999',
+})
+
+const budgets = { minimal: 1024, low: 2048, medium: 8192, high: 16_384, xhigh: 16_384, max: 16_384 }
+
+const thinkingArgs = (level: ThinkingLevel): ReadonlyArray<string> =>
+  level === 'off'
+    ? ['--thinking', 'disabled']
+    : [
+        '--max-thinking-tokens',
+        String(budgets[level]),
+        '--effort',
+        level === 'minimal' ? 'low' : level,
+        '--thinking-display',
+        'summarized',
+      ]
+
+export const launchArguments = (
+  request: Pick<ModelRequest, 'model' | 'thinking'>,
+  systemPromptFile: string,
+): ReadonlyArray<string> => [
+  '-p',
+  '--input-format',
+  'stream-json',
+  '--output-format',
+  'stream-json',
+  '--verbose',
+  '--include-partial-messages',
+  '--model',
+  request.model,
+  '--permission-prompt-tool',
+  'stdio',
+  '--permission-mode',
+  'default',
+  '--strict-mcp-config',
+  '--setting-sources',
+  '',
+  '--disable-slash-commands',
+  '--no-chrome',
+  '--tools',
+  '',
+  '--session-id',
+  crypto.randomUUID(),
+  '--no-session-persistence',
+  '--system-prompt-file',
+  systemPromptFile,
+  ...thinkingArgs(request.thinking),
+  '--mcp-config',
+  mcpConfig,
+]
+
+export const minimumCliVersion = '2.1.265'
+
+export const readCliVersion = (output: string): string | undefined =>
+  /(\d+\.\d+\.\d+)(?=\s|$)/.exec(output.trim())?.[1]
+
+export const supportsStructuredImport = (version: string): boolean =>
+  Bun.semver.satisfies(version, '>=2.1.292')
