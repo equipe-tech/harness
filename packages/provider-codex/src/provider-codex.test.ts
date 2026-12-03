@@ -19,6 +19,7 @@ import {
   request,
   requestJson,
   sse,
+  switchAccount,
   terminal,
   text,
 } from './provider-codex.fixture.ts'
@@ -833,4 +834,33 @@ test('rejects an unfinished turn when replaying the request cannot advance it', 
     _tag: 'Success',
     success: [{ _tag: 'ItemClosed' }, { _tag: 'ResponseEnded', unfinished: true }],
   })
+})
+
+test('stops a bound run before refreshing the credential of another ChatGPT account', async () => {
+  const calls: Array<string> = []
+
+  const result = await execute(
+    Effect.gen(function* () {
+      yield* switchAccount('acct-other', 0)
+
+      return yield* collect(yield* ModelProvider).pipe(Effect.result)
+    }).pipe(
+      Effect.provide(
+        backendLayer((incoming) =>
+          Effect.sync(() => {
+            calls.push(incoming.url)
+
+            return new Response(null, { status: 500 })
+          }),
+        ),
+      ),
+    ),
+  )
+
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'AccountChanged' },
+  })
+
+  expect(calls).toEqual([])
 })

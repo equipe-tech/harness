@@ -40,7 +40,10 @@ export const accessToken = (accountId: string) =>
     }),
   )}.signature`
 
-export const switchAccount = Effect.fnUntraced(function* (accountId: string) {
+export const switchAccount = Effect.fnUntraced(function* (
+  accountId: string,
+  expiresAt = 3_600_000,
+) {
   const store = yield* CredentialStore
 
   yield* store.set(
@@ -48,7 +51,7 @@ export const switchAccount = Effect.fnUntraced(function* (accountId: string) {
       accountId: ChatGptAccountId.make(accountId),
       accessToken: Redacted.make(accessToken(accountId)),
       refreshToken: Redacted.make(`${accountId}-refresh`),
-      expiresAt: DateTime.makeUnsafe(3_600_000),
+      expiresAt: DateTime.toUtc(DateTime.makeUnsafe(expiresAt)),
     }),
   )
 })

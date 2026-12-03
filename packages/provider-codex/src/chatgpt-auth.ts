@@ -44,6 +44,9 @@ interface ChatGptAuthService {
   ) => Effect.Effect<SignedIn, SignInFailed | StoreUnavailable>
   readonly status: Effect.Effect<ChatGptSignInState, StoreUnavailable>
   readonly credential: Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
+  readonly accountCredential: (
+    accountId: ChatGptAccess['accountId'],
+  ) => Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
   readonly refreshRejectedAccess: (
     rejected: ChatGptAccess,
   ) => Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
@@ -216,8 +219,10 @@ const makeAuth = Effect.fn(function* (port: number) {
     return credential
   })
 
-  const resolve = Effect.fnUntraced(function* (rejected?: ChatGptAccess) {
-    const accountId = rejected?.accountId
+  const resolve = Effect.fnUntraced(function* (
+    accountId: ChatGptAccess['accountId'] | undefined,
+    rejected?: ChatGptAccess,
+  ) {
     const stored = yield* readCredential(accountId)
     const now = yield* DateTime.now
     const stillAccepted = !rejected || !Equal.equals(stored.accessToken, rejected.accessToken)
@@ -232,9 +237,10 @@ const makeAuth = Effect.fn(function* (port: number) {
   })
 
   const inFlight = yield* Cache.make({
-    capacity: 1,
+    capacity: 16,
     timeToLive: 0,
-    lookup: (_key: null) => lock.exclusive(resolve()),
+    lookup: (accountId: ChatGptAccess['accountId'] | null) =>
+      lock.exclusive(resolve(accountId ?? undefined)),
   })
 
   return ChatGptAuth.of({
@@ -244,8 +250,11 @@ const makeAuth = Effect.fn(function* (port: number) {
       Option.match({ onNone: (): ChatGptSignInState => ({ _tag: 'SignedOut' }), onSome: signedIn }),
     ),
     credential: Cache.get(inFlight, null),
+    accountCredential: (accountId) => Cache.get(inFlight, accountId),
     refreshRejectedAccess: (rejected) =>
-      lock.exclusive(resolve(rejected)).pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
+      lock
+        .exclusive(resolve(rejected.accountId, rejected))
+        .pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
     signOut: lock.exclusive(
       Effect.gen(function* () {
         yield* store.delete

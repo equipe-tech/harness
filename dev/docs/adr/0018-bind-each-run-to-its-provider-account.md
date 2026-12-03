@@ -19,7 +19,7 @@ The thread history records the provider account that serves each run. The provid
 
 1. `ModelRequest.account` carries the account bound to the run, or none for the first request of a run.
 2. Without a bound account, a provider that has accounts emits `AccountBound` before it sends the request. The loop commits a `ProviderAccountBound` event for the run before it reads further from the stream.
-3. With a bound account, the provider compares it with the current account before it sends anything. A different account fails the response with `ProviderError` and the reason `AccountChanged`. The same failure applies when 401 recovery finds another account.
+3. With a bound account, the provider requests the credential of that account. A different saved account fails before any refresh or send. A different account fails the response with `ProviderError` and the reason `AccountChanged`. The same failure applies when 401 recovery finds another account.
 4. On `AccountChanged`, the loop commits `RunEnded` and returns the error, as it does for `BillingRestricted`.
 5. New input is the explicit action that authorizes another account. The input starts a new run, and the provider binds that run to the current account.
 

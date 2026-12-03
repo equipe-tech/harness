@@ -7,6 +7,7 @@ import type { HttpClientResponse } from 'effect/http'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import type { ChatGptAccess } from './chatgpt-auth.ts'
 import { codexModels } from './codex-models.ts'
+import { ChatGptAccountId } from './credential-store.ts'
 import { ErrorBody, responsesFailure } from './responses-errors.ts'
 import { responsesRequest } from './responses-request.ts'
 import { responsesStream } from './responses-stream.ts'
@@ -113,27 +114,33 @@ const makeProvider = Effect.gen(function* () {
     models: codexModels,
     stream: (request) =>
       Stream.unwrap(
-        Effect.map(auth.credential, (access) => {
-          const wire = responsesRequest(request)
+        Effect.map(
+          Option.match(request.account, {
+            onNone: () => auth.credential,
+            onSome: (account) => auth.accountCredential(ChatGptAccountId.make(account)),
+          }),
+          (access) => {
+            const wire = responsesRequest(request)
 
-          const response = Stream.unwrap(send(wire, access)).pipe(
-            Stream.catchTag('Unauthorized', () =>
-              Stream.unwrap(
-                auth.refreshRejectedAccess(access).pipe(
-                  Effect.mapError(recoveryError),
-                  Effect.filterOrFail(
-                    (renewed) => renewed.accountId === access.accountId,
-                    accountChanged,
+            const response = Stream.unwrap(send(wire, access)).pipe(
+              Stream.catchTag('Unauthorized', () =>
+                Stream.unwrap(
+                  auth.refreshRejectedAccess(access).pipe(
+                    Effect.mapError(recoveryError),
+                    Effect.filterOrFail(
+                      (renewed) => renewed.accountId === access.accountId,
+                      accountChanged,
+                    ),
+                    Effect.flatMap((renewed) => send(wire, renewed)),
+                    Effect.catchTag('Unauthorized', () => Effect.fail(responsesFailure(401))),
                   ),
-                  Effect.flatMap((renewed) => send(wire, renewed)),
-                  Effect.catchTag('Unauthorized', () => Effect.fail(responsesFailure(401))),
                 ),
               ),
-            ),
-          )
+            )
 
-          return accountBinding(request, access).pipe(Stream.concat(response))
-        }).pipe(Effect.mapError(authError)),
+            return accountBinding(request, access).pipe(Stream.concat(response))
+          },
+        ).pipe(Effect.mapError(recoveryError)),
       ),
   })
 })
