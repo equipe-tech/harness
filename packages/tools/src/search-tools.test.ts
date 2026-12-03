@@ -29,6 +29,9 @@ beforeAll(async () => {
     mkdir(join(workingDirectory, '.git'), { recursive: true }),
     mkdir(join(workingDirectory, 'src', 'service'), { recursive: true }),
     mkdir(join(workingDirectory, 'src', 'z-library'), { recursive: true }),
+    mkdir(join(workingDirectory, 'ties', 'a', 'deep'), { recursive: true }),
+    mkdir(join(workingDirectory, 'ties', 'z'), { recursive: true }),
+    mkdir(join(workingDirectory, 'wide'), { recursive: true }),
   ])
 
   await Promise.all([
@@ -49,10 +52,24 @@ beforeAll(async () => {
     writeFile(join(workingDirectory, 'src', 'unrelated.ts'), 'highlight '.repeat(150)),
     writeFile(join(directory, 'external.txt'), 'External definition\n'),
     writeFile(join(directory, 'corrupt-rg'), 'abd'),
+    writeFile(join(workingDirectory, 'ties', 'a', 'deep', 'shared.ts'), ''),
+    writeFile(join(workingDirectory, 'ties', 'z', 'shared.ts'), ''),
+    ...Array.from({ length: 300 }, (_, index) =>
+      writeFile(
+        join(workingDirectory, 'wide', `${'x'.repeat(195)}${String(index).padStart(3, '0')}.log`),
+        '',
+      ),
+    ),
   ])
 
   if (process.platform !== 'win32') {
-    await promisify(execFile)('mkfifo', [join(workingDirectory, 'blocked')])
+    await mkdir(join(workingDirectory, 'literal', 'dir'), { recursive: true })
+
+    await Promise.all([
+      promisify(execFile)('mkfifo', [join(workingDirectory, 'blocked')]),
+      writeFile(join(workingDirectory, 'literal', String.raw`dir\name.ts`), ''),
+      writeFile(join(workingDirectory, 'literal', 'dir', 'name.ts'), ''),
+    ])
   }
 
   tools = await Effect.runPromise(makeSearchTools.pipe(Effect.provide(BunServices.layer)))
@@ -159,6 +176,39 @@ test('files lets ripgrep resolve a glob under the scoped directory', async () =>
   expect(await run('files', { glob: './service/**', path: 'src', limit: 1 })).toBe(
     'src/service/handler.ts\n[1 more file. Narrow query, path, or glob.]',
   )
+})
+
+test('files rejects a query that normalizes to empty', async () => {
+  await expect(run('files', { query: '././', path: 'does-not-exist' })).rejects.toMatchObject({
+    _tag: 'ToolFailure',
+    message: expect.stringContaining('Query is empty'),
+  })
+})
+
+test.skipIf(process.platform === 'win32')(
+  'files preserves literal backslashes in Unix names',
+  async () => {
+    expect(await run('files', { query: 'dir\\name.ts', path: 'literal' })).toBe(
+      String.raw`literal/dir\name.ts`,
+    )
+  },
+)
+
+test('files breaks exact basename ties by depth before path order', async () => {
+  expect(await run('files', { query: 'shared.ts', path: 'ties', limit: 1 })).toBe(
+    'ties/z/shared.ts\n[1 more file. Narrow query, path, or glob.]',
+  )
+})
+
+test('files caps its own output by bytes and counts every omitted path', async () => {
+  const output = String(await run('files', { glob: '*.log', path: 'wide', limit: 500 }))
+
+  const rows = output.split('\n')
+
+  expect(rows).toHaveLength(246)
+  expect(rows.at(-2)).toBe(`wide/${'x'.repeat(195)}244.log`)
+  expect(rows.at(-1)).toBe('[55 more files. Narrow query, path, or glob.]')
+  expect(Buffer.byteLength(output)).toBeLessThanOrEqual(50 * 1024)
 })
 
 test('provisioning rejects a binary whose checksum differs from the pin', async () => {

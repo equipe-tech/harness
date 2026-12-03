@@ -1,7 +1,7 @@
-import { extname } from 'node:path'
+import { extname, sep } from 'node:path'
 
 import { toolOutputLimit } from '@harness/agent-loop/tool-output'
-import { defineTool } from '@harness/agent-loop/tool-registry'
+import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema, Stream } from 'effect'
 
@@ -106,11 +106,51 @@ const rankFile = (path: string, query: string | undefined): RankedPath => {
   return { path, rank: distance <= maxEdits ? 1 + distance : Infinity, depth }
 }
 
-const renderPaths = (paths: ReadonlyArray<RankedPath>, limit: number) => {
+const normalizeQuery = (query: string) => {
+  const path = sep === '\\' ? query.replaceAll('\\', '/') : query
+
+  return path.toLowerCase().replace(/^(?:\.\/)+/, '')
+}
+
+const comparePaths = (a: RankedPath, b: RankedPath) =>
+  a.rank - b.rank || a.depth - b.depth || (a.path < b.path ? -1 : Number(a.path > b.path))
+
+const insertCandidate = (paths: Array<RankedPath>, limit: number, candidate: RankedPath) => {
+  let start = 0
+  let end = paths.length
+
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2)
+    const current = paths[middle]
+
+    if (current !== undefined && comparePaths(current, candidate) <= 0) {
+      start = middle + 1
+    } else {
+      end = middle
+    }
+  }
+
+  if (start < limit) {
+    paths.splice(start, 0, candidate)
+
+    if (paths.length > limit) {
+      paths.pop()
+    }
+  }
+}
+
+const splitPaths = (pending: string, chunk: string): readonly [string, ReadonlyArray<string>] => {
+  const paths = (pending + chunk).split('\0')
+  const remainder = paths.pop() ?? ''
+
+  return [remainder, paths]
+}
+
+const renderPaths = (paths: ReadonlyArray<RankedPath>, total: number) => {
   const rows: Array<string> = []
   let bytes = 0
 
-  for (const file of paths.slice(0, limit)) {
+  for (const file of paths) {
     const path = formatRipgrepPath(file.path)
 
     bytes += Buffer.byteLength(path) + 1
@@ -122,7 +162,7 @@ const renderPaths = (paths: ReadonlyArray<RankedPath>, limit: number) => {
     rows.push(path)
   }
 
-  const more = paths.length - rows.length
+  const more = total - rows.length
 
   if (more > 0) {
     rows.push(`[${more} more ${more === 1 ? 'file' : 'files'}. Narrow query, path, or glob.]`)
@@ -139,32 +179,40 @@ export const makeFiles = (ripgrep: Ripgrep): Tool =>
     lockMode: 'shared',
     run: ({ query, glob, path, limit = 100 }, { workingDirectory }) =>
       Effect.gen(function* () {
+        const normalizedQuery = query === undefined ? undefined : normalizeQuery(query)
+
+        if (normalizedQuery === '') {
+          return yield* new ToolFailure({
+            message: 'Query is empty after removing leading ./ segments.',
+          })
+        }
+
         const target = yield* resolveRipgrepTarget(workingDirectory, path)
+        const paths: Array<RankedPath> = []
+        let total = 0
 
-        const output = yield* ripgrep(
-          target,
-          ['--files', '--null', ...ripgrepGlobFlags(glob)],
-          Stream.mkString,
+        yield* ripgrep(target, ['--files', '--null', ...ripgrepGlobFlags(glob)], (stdout) =>
+          stdout.pipe(
+            Stream.mapAccum(() => '', splitPaths),
+            Stream.grouped(32),
+            Stream.runForEach((batch) =>
+              Effect.gen(function* () {
+                yield* Effect.yieldNow
+
+                for (const file of batch) {
+                  const candidate = rankFile(target.display(file), normalizedQuery)
+
+                  if (Number.isFinite(candidate.rank)) {
+                    total += 1
+
+                    insertCandidate(paths, limit, candidate)
+                  }
+                }
+              }),
+            ),
+          ),
         )
 
-        const normalizedQuery = query
-          ?.toLowerCase()
-          .replaceAll('\\', '/')
-          .replace(/^(?:\.\/)+/, '')
-
-        const paths = output
-          .split('\0')
-          .filter(Boolean)
-          .map((file) => rankFile(target.display(file), normalizedQuery))
-          .filter(({ rank }) => Number.isFinite(rank))
-
-        paths.sort(
-          (a, b) =>
-            a.rank - b.rank ||
-            a.depth - b.depth ||
-            (a.path < b.path ? -1 : Number(a.path > b.path)),
-        )
-
-        return renderPaths(paths, limit)
+        return renderPaths(paths, total)
       }),
   })
