@@ -2,7 +2,7 @@ import { constants, userInfo } from 'node:os'
 import { basename, delimiter, resolve } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import { Effect } from 'effect'
+import { Result } from 'effect'
 
 type CommandLaunch = {
   readonly cmd: string
@@ -10,7 +10,8 @@ type CommandLaunch = {
   readonly shell?: string
   readonly login?: boolean
   readonly tty?: boolean
-  readonly ripgrepDirectory: string
+  readonly ripgrepDirectory: string | undefined
+  readonly env: NodeJS.ProcessEnv
 }
 
 export type CommandExit =
@@ -26,9 +27,9 @@ type Capture = {
   readonly close: () => Promise<void>
 }
 
-const userShell = () => {
+const userShell = (env: NodeJS.ProcessEnv) => {
   try {
-    return process.env.SHELL || userInfo().shell || '/bin/sh'
+    return env.SHELL || userInfo().shell || '/bin/sh'
   } catch {
     return '/bin/sh'
   }
@@ -36,13 +37,25 @@ const userShell = () => {
 
 const quote = (value: string) => `'${value.replaceAll("'", String.raw`'\''`)}'`
 
+const supportedShells = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
+
 const commandArgs = (launch: CommandLaunch) => {
-  const { cmd, login = true, ripgrepDirectory } = launch
-  const shell = launch.shell || userShell()
-  const executable = shell.includes('/') ? resolve(launch.cwd, shell) : Bun.which(shell)
+  const { cmd, login = true, ripgrepDirectory, env } = launch
+  const requested = launch.shell || userShell(env)
+  const shell = supportedShells.has(basename(requested)) ? requested : '/bin/sh'
+
+  const executable = shell.includes('/')
+    ? resolve(launch.cwd, shell)
+    : Bun.which(shell, { PATH: env.PATH ?? '', cwd: launch.cwd })
 
   if (!executable) {
     throw new Error(`Shell not found: ${shell}`)
+  }
+
+  const args = [executable, login ? '-lc' : '-c']
+
+  if (ripgrepDirectory === undefined) {
+    return [...args, cmd]
   }
 
   const directory = quote(ripgrepDirectory)
@@ -52,12 +65,17 @@ const commandArgs = (launch: CommandLaunch) => {
       ? `if test "$PATH[1]" != ${directory}; set -gx PATH ${directory} $PATH; end`
       : `case "\${PATH-}" in ${directory}|${directory}:*) ;; *) export PATH=${directory}\${PATH:+":$PATH"} ;; esac`
 
-  return [executable, login ? '-lc' : '-c', `${setup}\n${cmd}`]
+  return [...args, `${setup}\n${cmd}`]
 }
 
-const commandEnvironment = (directory: string) => ({
-  ...process.env,
-  PATH: process.env.PATH ? `${directory}${delimiter}${process.env.PATH}` : directory,
+const commandEnvironment = ({ env, ripgrepDirectory }: CommandLaunch) => ({
+  ...env,
+  PATH:
+    ripgrepDirectory === undefined
+      ? env.PATH
+      : env.PATH
+        ? `${ripgrepDirectory}${delimiter}${env.PATH}`
+        : ripgrepDirectory,
   NO_COLOR: '1',
   TERM: 'dumb',
   LANG: 'C.UTF-8',
@@ -109,7 +127,7 @@ const drainAfterExit = async (capture: Capture, drained: Promise<boolean>) => {
 }
 
 export const launchCommand = (launch: CommandLaunch, append: (text: string) => void) =>
-  Effect.try({
+  Result.try({
     try: () => {
       if (process.platform !== 'darwin' && process.platform !== 'linux') {
         throw new Error('Command tools require macOS or Linux.')
@@ -119,7 +137,7 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
 
       const options = {
         cwd: launch.cwd,
-        env: commandEnvironment(launch.ripgrepDirectory),
+        env: commandEnvironment(launch),
         detached: true,
       }
 
@@ -171,7 +189,13 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
             await stdin.flush()
           },
           close: async () => {
-            await Promise.all([stdout.close(), stderr.close()])
+            await Promise.all([
+              Promise.resolve()
+                .then(() => stdin.end())
+                .catch(() => undefined),
+              stdout.close(),
+              stderr.close(),
+            ])
           },
           drained: Promise.all([stdout.drained, stderr.drained]).then(() => undefined),
         }
@@ -180,11 +204,9 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
       const signalGroup = (signal: 'SIGKILL' | 'SIGINT') => {
         try {
           process.kill(-child.pid, signal)
-        } catch (error) {
+        } catch {
           if (child.exitCode === null && child.signalCode === null) {
             child.kill(signal)
-          } else if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
-            throw error
           }
         }
       }
@@ -226,4 +248,4 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
       }),
   })
 
-export type CommandProcess = Effect.Success<ReturnType<typeof launchCommand>>
+export type CommandProcess = Result.Result.Success<ReturnType<typeof launchCommand>>

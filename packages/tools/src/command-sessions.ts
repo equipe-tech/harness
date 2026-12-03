@@ -2,18 +2,17 @@ import { randomInt } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { ToolContext } from '@harness/agent-loop/tool-registry'
+import type { ToolContext, ToolStop, ToolStopped } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Context, Deferred, Effect, FileSystem, Layer, Result } from 'effect'
+import { Context, Deferred, Effect, Layer, Option, Result } from 'effect'
 
 import { CommandOutput } from './command-output.ts'
 import { exitCode, launchCommand } from './command-process.ts'
 import type { CommandExit, CommandProcess } from './command-process.ts'
+import { sessionToPrune } from './command-session-order.ts'
 import { readVerifiedRipgrepPath } from './ripgrep-binary.ts'
 
 const defaultOutputTokens = 10_000
-const maxSessions = 64
-const protectedSessions = 8
 
 type CommandYieldOptions = {
   readonly yield_time_ms?: number
@@ -36,6 +35,7 @@ type WriteStdin = CommandYieldOptions & {
 type CommandResult = {
   readonly output: string
   readonly originalTokenCount: number
+  readonly truncatedTokens: number
   readonly wallTimeSeconds: number
 } & (
   | { readonly _tag: 'Running'; readonly sessionId: number }
@@ -73,7 +73,7 @@ const collect = (sessions: ThreadSessions, session: Session) => {
 }
 
 const terminate = (sessions: ThreadSessions, session: Session) => {
-  const previous = collect(sessions, session)
+  const previous = session.state._tag === 'Collected' ? session.state : collect(sessions, session)
 
   if (previous._tag === 'Running') {
     previous.process.kill()
@@ -85,19 +85,6 @@ const terminate = (sessions: ThreadSessions, session: Session) => {
   }
 
   return Promise.resolve()
-}
-
-const prune = (sessions: ThreadSessions) => {
-  if (sessions.size < maxSessions) {
-    return
-  }
-
-  const eligible = Array.from(sessions.values()).slice(0, -protectedSessions)
-  const oldest = eligible.find(({ state }) => state._tag === 'Exited') ?? eligible[0]
-
-  if (oldest) {
-    void terminate(sessions, oldest)
-  }
 }
 
 const read = (
@@ -134,23 +121,23 @@ const writeInput = (session: Session, chars: string) => {
 
   const process = session.state.process
 
-  return Effect.tryPromise({
-    try: async () => {
-      await process.write(chars)
-    },
-    catch: () => new ToolFailure({ message: `Cannot write to session ${session.id}.` }),
-  })
+  const pending = (async () => process.write(chars))().then(
+    () => Result.succeed(undefined),
+    () => Result.fail(new ToolFailure({ message: `Cannot write to session ${session.id}.` })),
+  )
+
+  return Effect.promise(() => pending).pipe(Effect.flatMap(Effect.fromResult))
 }
 
 const wait = (
   session: Session,
   milliseconds: number,
-  yieldRequested: Effect.Effect<void> = Effect.never,
+  stop?: ToolStop,
   input: Effect.Effect<void, ToolFailure> = Effect.void,
 ) =>
   Effect.raceFirst(
     input.pipe(Effect.andThen(Deferred.await(session.ended))),
-    Effect.raceFirst(Effect.sleep(milliseconds), yieldRequested),
+    Effect.raceFirst(Effect.sleep(milliseconds), stop?.requested ?? Effect.never),
   )
 
 export class CommandSessions extends Context.Service<
@@ -159,146 +146,177 @@ export class CommandSessions extends Context.Service<
     readonly exec: (
       args: ExecCommand,
       context: ToolContext,
-      yieldRequested?: Effect.Effect<void>,
-    ) => Effect.Effect<CommandResult, ToolFailure>
+      stop?: ToolStop,
+    ) => Effect.Effect<CommandResult, ToolFailure | ToolStopped>
     readonly write: (
       args: WriteStdin,
       context: ToolContext,
-      yieldRequested?: Effect.Effect<void>,
-    ) => Effect.Effect<CommandResult, ToolFailure>
+      stop?: ToolStop,
+    ) => Effect.Effect<CommandResult, ToolFailure | ToolStopped>
     readonly closeThread: (thread: ThreadId) => Effect.Effect<void>
   }
 >()('@harness/tools/CommandSessions') {
-  static readonly layer = Layer.effect(
-    CommandSessions,
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const byThread = new Map<ThreadId, ThreadSessions>()
+  static readonly layerWithEnvironment = (environment = process.env) =>
+    Layer.effect(
+      CommandSessions,
+      Effect.gen(function* () {
+        const env = { ...environment }
 
-      const closeThread = (thread: ThreadId) =>
-        Effect.promise(async () => {
-          const sessions = byThread.get(thread)
+        const ripgrepDirectory = yield* readVerifiedRipgrepPath.pipe(
+          Effect.option,
+          Effect.map(Option.map(dirname)),
+          Effect.map(Option.getOrUndefined),
+        )
 
-          if (sessions) {
-            byThread.delete(thread)
+        const byThread = new Map<ThreadId, ThreadSessions>()
 
-            await Promise.all(
-              Array.from(sessions.values(), (session) => terminate(sessions, session)),
+        const closeThread = (thread: ThreadId) =>
+          Effect.promise(async () => {
+            const sessions = byThread.get(thread)
+
+            if (sessions) {
+              byThread.delete(thread)
+
+              await Promise.all(
+                Array.from(sessions.values(), (session) => terminate(sessions, session)),
+              )
+            }
+          })
+
+        yield* Effect.addFinalizer(() =>
+          Effect.forEach(byThread.keys(), closeThread, { concurrency: 'unbounded', discard: true }),
+        )
+
+        const forgetEmpty = (threadId: ThreadId, sessions: ThreadSessions) =>
+          Effect.sync(() => {
+            if (sessions.size === 0 && byThread.get(threadId) === sessions) {
+              byThread.delete(threadId)
+            }
+          })
+
+        const readSession = (
+          context: ToolContext,
+          sessions: ThreadSessions,
+          session: Session,
+          started: number,
+          options: CommandYieldOptions,
+        ) =>
+          read(sessions, session, started, options).pipe(
+            Effect.ensuring(forgetEmpty(context.threadId, sessions)),
+          )
+
+        const exec = Effect.fnUntraced(function* (
+          args: ExecCommand,
+          context: ToolContext,
+          stop?: ToolStop,
+        ) {
+          const launch = () => {
+            const cwd = resolve(context.workingDirectory, args.workdir ?? '.')
+            const output = new CommandOutput()
+            const started = performance.now()
+            const sessions = byThread.get(context.threadId) ?? new Map<number, Session>()
+            let id: number
+
+            do {
+              id = randomInt(100_000, 2 ** 47)
+            } while (sessions.has(id))
+
+            const launched = launchCommand({ ...args, cwd, ripgrepDirectory, env }, (text) =>
+              output.append(text),
             )
+
+            if (Result.isFailure(launched)) {
+              return Effect.fail(launched.failure)
+            }
+
+            const process = launched.success
+
+            const session: Session = {
+              id,
+              output,
+              ended: Deferred.makeUnsafe(),
+              state: { _tag: 'Running', process },
+            }
+
+            sessions.set(id, session)
+
+            byThread.set(context.threadId, sessions)
+
+            const finish = (result: Result.Result<CommandExit, ToolFailure>) => {
+              if (session.state._tag === 'Running') {
+                session.state = { _tag: 'Exited', result }
+
+                Deferred.doneUnsafe(session.ended, Effect.void)
+              }
+            }
+
+            void process.exited.then(
+              (exit) => finish(Result.succeed(exit)),
+              () =>
+                finish(
+                  Result.fail(new ToolFailure({ message: 'Could not collect command output.' })),
+                ),
+            )
+
+            const evicted = sessionToPrune(sessions)
+
+            if (evicted) {
+              void terminate(sessions, evicted)
+            }
+
+            return Effect.succeed({ sessions, session, started })
           }
+
+          const { sessions, session, started } = yield* stop
+            ? stop.commit(launch, ({ sessions, session }) =>
+                Effect.promise(() => terminate(sessions, session)).pipe(
+                  Effect.ensuring(forgetEmpty(context.threadId, sessions)),
+                ),
+              )
+            : Effect.uninterruptible(Effect.suspend(launch))
+
+          yield* wait(session, clamp(args.yield_time_ms ?? 10_000, 250, 30_000), stop)
+
+          return yield* readSession(context, sessions, session, started, args)
         })
 
-      yield* Effect.addFinalizer(() =>
-        Effect.forEach(byThread.keys(), closeThread, { concurrency: 'unbounded', discard: true }),
-      )
+        const write = Effect.fnUntraced(function* (
+          args: WriteStdin,
+          context: ToolContext,
+          stop?: ToolStop,
+        ) {
+          const sessions = byThread.get(context.threadId)
+          const session = sessions?.get(args.session_id)
 
-      const readSession = (
-        context: ToolContext,
-        sessions: ThreadSessions,
-        session: Session,
-        started: number,
-        options: CommandYieldOptions,
-      ) =>
-        read(sessions, session, started, options).pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (sessions.size === 0 && byThread.get(context.threadId) === sessions) {
-                byThread.delete(context.threadId)
-              }
-            }),
-          ),
-        )
-
-      const exec = Effect.fnUntraced(function* (
-        args: ExecCommand,
-        context: ToolContext,
-        yieldRequested?: Effect.Effect<void>,
-      ) {
-        const ripgrep = yield* readVerifiedRipgrepPath.pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-        )
-
-        const cwd = resolve(context.workingDirectory, args.workdir ?? '.')
-        const output = new CommandOutput()
-        const started = performance.now()
-
-        const process = yield* launchCommand(
-          { ...args, cwd, ripgrepDirectory: dirname(ripgrep) },
-          (text) => output.append(text),
-        )
-
-        const sessions = byThread.get(context.threadId) ?? new Map<number, Session>()
-
-        byThread.set(context.threadId, sessions)
-
-        prune(sessions)
-
-        let id: number
-
-        do {
-          id = randomInt(100_000, 2 ** 47)
-        } while (sessions.has(id))
-
-        const session: Session = {
-          id,
-          output,
-          ended: Deferred.makeUnsafe(),
-          state: { _tag: 'Running', process },
-        }
-
-        const finish = (result: Result.Result<CommandExit, ToolFailure>) => {
-          if (session.state._tag === 'Running') {
-            session.state = { _tag: 'Exited', result }
-
-            Deferred.doneUnsafe(session.ended, Effect.void)
+          if (!sessions || !session) {
+            return yield* unknownSession(args.session_id)
           }
-        }
 
-        sessions.set(id, session)
+          sessions.delete(session.id)
 
-        void process.exited.then(
-          (exit) => finish(Result.succeed(exit)),
-          () =>
-            finish(Result.fail(new ToolFailure({ message: 'Could not collect command output.' }))),
-        )
+          sessions.set(session.id, session)
 
-        yield* wait(session, clamp(args.yield_time_ms ?? 10_000, 250, 30_000), yieldRequested)
+          const chars = args.chars ?? ''
+          const started = performance.now()
 
-        return yield* readSession(context, sessions, session, started, args)
-      })
+          if (session.state._tag === 'Running') {
+            const requested = args.yield_time_ms ?? 250
 
-      const write = Effect.fnUntraced(function* (
-        args: WriteStdin,
-        context: ToolContext,
-        yieldRequested?: Effect.Effect<void>,
-      ) {
-        const sessions = byThread.get(context.threadId)
-        const session = sessions?.get(args.session_id)
+            const milliseconds =
+              chars === '' ? clamp(requested, 5000, 300_000) : clamp(requested, 250, 30_000)
 
-        if (!sessions || !session) {
-          return yield* unknownSession(args.session_id)
-        }
+            const input = () => Effect.succeed(writeInput(session, chars))
+            const written = yield* stop ? stop.commit(input) : Effect.suspend(input)
 
-        sessions.delete(session.id)
+            yield* wait(session, milliseconds, stop, written)
+          }
 
-        sessions.set(session.id, session)
+          return yield* readSession(context, sessions, session, started, args)
+        })
 
-        const chars = args.chars ?? ''
-        const started = performance.now()
+        return CommandSessions.of({ exec, write, closeThread })
+      }),
+    )
 
-        if (session.state._tag === 'Running') {
-          const requested = args.yield_time_ms ?? 250
-
-          const milliseconds =
-            chars === '' ? clamp(requested, 5000, 300_000) : clamp(requested, 250, 30_000)
-
-          yield* wait(session, milliseconds, yieldRequested, writeInput(session, chars))
-        }
-
-        return yield* readSession(context, sessions, session, started, args)
-      })
-
-      return CommandSessions.of({ exec, write, closeThread })
-    }),
-  )
+  static readonly layer = this.layerWithEnvironment()
 }

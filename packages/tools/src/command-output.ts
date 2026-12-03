@@ -65,6 +65,7 @@ export class CommandOutput {
   read(maxTokens: number) {
     const limit = Math.min(maxTokens, capacity / bytesPerToken) * bytesPerToken
     const originalTokenCount = Math.ceil(this.unread / bytesPerToken)
+    const truncatedTokens = Math.max(0, Math.ceil((this.unread - limit) / bytesPerToken))
     let output: string
 
     if (this.unread <= limit) {
@@ -81,13 +82,12 @@ export class CommandOutput {
       }
 
       const suffix = tail.toString('utf8', start)
-      const omitted = Math.ceil((this.unread - limit) / bytesPerToken)
 
-      output = `${prefix}…${omitted} tokens truncated…${suffix}`
+      output = `${prefix}…${truncatedTokens} tokens truncated…${suffix}`
     }
 
     this.unread = 0
 
-    return { output, originalTokenCount }
+    return { output, originalTokenCount, truncatedTokens }
   }
 }

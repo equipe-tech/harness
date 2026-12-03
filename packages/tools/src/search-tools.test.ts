@@ -103,7 +103,7 @@ const invoke = (registered: ReadonlyArray<Tool>, name: string, args: Schema.Json
 
   return tool.prepare(args).pipe(
     Effect.flatMap((execute) =>
-      execute({
+      execute.run({
         workingDirectory,
         threadId: ThreadId.make('search-thread'),
         runId: RunId.make('search-run'),
