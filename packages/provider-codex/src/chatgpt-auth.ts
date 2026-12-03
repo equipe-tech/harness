@@ -75,7 +75,6 @@ const makeAuth = Effect.fn(function* (port: number) {
   const oauth = codexOAuth(yield* HttpClient.HttpClient)
   const scope = yield* Effect.scope
   let unsaved: Rotation | undefined
-  let signOutVersion = 0
 
   const forgetRotation = Effect.sync(() => {
     unsaved = undefined
@@ -102,14 +101,14 @@ const makeAuth = Effect.fn(function* (port: number) {
   })
 
   const signIn = Effect.fn(function* ({ method, onPrompt }: ChatGptSignIn) {
-    const version = yield* lock.exclusive(
+    const signOuts = yield* lock.exclusive(
       store.get.pipe(
         Effect.asVoid,
         Effect.catchIf(
           ({ reason }) => reason === 'InvalidCredential',
           () => Effect.void,
         ),
-        Effect.map(() => signOutVersion),
+        Effect.andThen(lock.signOuts),
       ),
     )
 
@@ -120,7 +119,7 @@ const makeAuth = Effect.fn(function* (port: number) {
 
     yield* lock.exclusive(
       Effect.gen(function* () {
-        if (version !== signOutVersion) {
+        if ((yield* lock.signOuts) !== signOuts) {
           return yield* Effect.fail(new SignInFailed({ reason: 'Superseded' }))
         }
 
@@ -253,7 +252,7 @@ const makeAuth = Effect.fn(function* (port: number) {
 
         yield* forgetRotation
 
-        signOutVersion += 1
+        yield* lock.recordSignOut
       }).pipe(Effect.uninterruptible),
     ),
   })

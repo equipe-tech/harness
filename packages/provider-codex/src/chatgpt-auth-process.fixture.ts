@@ -12,12 +12,14 @@ export const fileStore = (path: string) =>
     delete: Effect.sync(() => rmSync(path, { force: true })),
   })
 
-const refreshScript = fileURLToPath(new URL('./chatgpt-auth-refresh.fixture.ts', import.meta.url))
+type ChildCommand = 'refresh' | 'sign-out'
 
-const spawn = (credentialFile: string, lockFile: string) =>
+const childScript = fileURLToPath(new URL('./chatgpt-auth-child.fixture.ts', import.meta.url))
+
+const spawn = (command: ChildCommand, credentialFile: string, lockFile: string) =>
   Effect.acquireRelease(
     Effect.sync(() =>
-      Bun.spawn([process.execPath, refreshScript, credentialFile, lockFile], {
+      Bun.spawn([process.execPath, childScript, command, credentialFile, lockFile], {
         stdin: 'pipe',
         stdout: 'pipe',
         stderr: 'inherit',
@@ -31,11 +33,12 @@ const spawn = (credentialFile: string, lockFile: string) =>
       }),
   )
 
-export const startRefreshProcess = Effect.fnUntraced(function* (
+export const startAuthProcess = Effect.fnUntraced(function* (
+  command: ChildCommand,
   credentialFile: string,
   lockFile: string,
 ) {
-  const child = yield* spawn(credentialFile, lockFile)
+  const child = yield* spawn(command, credentialFile, lockFile)
 
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
   let output = ''
@@ -48,7 +51,7 @@ export const startRefreshProcess = Effect.fnUntraced(function* (
     const { value, done } = await reader.read()
 
     if (done) {
-      throw new Error(`The refresh process exited before printing ${line}.`)
+      throw new Error(`The ${command} process exited before printing ${line}.`)
     }
 
     output += value

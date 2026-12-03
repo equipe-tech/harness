@@ -11,6 +11,8 @@ interface CredentialLockService {
   readonly exclusive: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | StoreUnavailable, R>
+  readonly signOuts: Effect.Effect<number, StoreUnavailable>
+  readonly recordSignOut: Effect.Effect<void, StoreUnavailable>
 }
 
 const pollInterval = Duration.millis(25)
@@ -44,6 +46,15 @@ const begin = (database: Database) =>
     Effect.mapError(lockFailed),
   )
 
+const prepare = (database: Database) =>
+  Effect.try({
+    try: () =>
+      database.run(
+        'CREATE TABLE IF NOT EXISTS sign_outs (id INTEGER PRIMARY KEY CHECK (id = 1), count INTEGER NOT NULL)',
+      ),
+    catch: lockFailed,
+  })
+
 const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Duration.Input) {
   const permits = yield* Semaphore.make(1)
   const timeout = Duration.toMillis(wait)
@@ -63,6 +74,9 @@ const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Durati
       : Effect.succeed(opened),
   )
 
+  const use = <A>(run: (target: Database) => A) =>
+    Effect.flatMap(database, (target) => Effect.try({ try: () => run(target), catch: lockFailed }))
+
   const acquire = Effect.fnUntraced(function* (
     target: Database,
     restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
@@ -76,6 +90,8 @@ const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Durati
 
       yield* restore(Effect.sleep(pollInterval))
     }
+
+    yield* prepare(target).pipe(Effect.tapError(() => Effect.sync(() => target.run('ROLLBACK'))))
   })
 
   return CredentialLock.of({
@@ -88,11 +104,34 @@ const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Durati
             yield* acquire(target, restore)
 
             return yield* restore(effect).pipe(
-              Effect.ensuring(Effect.sync(() => target.run('ROLLBACK'))),
+              Effect.ensuring(Effect.sync(() => target.run('COMMIT'))),
             )
           }),
         ),
       ),
+    signOuts: use(
+      (target) =>
+        target.query<{ count: number }, []>('SELECT count FROM sign_outs WHERE id = 1').get()
+          ?.count ?? 0,
+    ),
+    recordSignOut: use((target) =>
+      target.run(
+        'INSERT INTO sign_outs (id, count) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET count = count + 1',
+      ),
+    ).pipe(Effect.asVoid),
+  })
+})
+
+const makeMemoryLock = Effect.gen(function* () {
+  const permits = yield* Semaphore.make(1)
+  let signOuts = 0
+
+  return CredentialLock.of({
+    exclusive: (effect) => permits.withPermit(effect),
+    signOuts: Effect.sync(() => signOuts),
+    recordSignOut: Effect.sync(() => {
+      signOuts += 1
+    }),
   })
 })
 
@@ -105,10 +144,5 @@ export class CredentialLock extends Context.Service<CredentialLock, CredentialLo
 
   static readonly layerBun = CredentialLock.layerFile(join(homedir(), '.harness', 'chatgpt.lock'))
 
-  static readonly layerMemory = Layer.effect(
-    CredentialLock,
-    Effect.map(Semaphore.make(1), (permits) =>
-      CredentialLock.of({ exclusive: (effect) => permits.withPermit(effect) }),
-    ),
-  )
+  static readonly layerMemory = Layer.effect(CredentialLock, makeMemoryLock)
 }

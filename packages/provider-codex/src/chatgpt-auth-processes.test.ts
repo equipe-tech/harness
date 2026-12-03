@@ -9,7 +9,7 @@ import type { Scope } from 'effect'
 import type { HttpClientRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
-import { fileStore, startRefreshProcess } from './chatgpt-auth-process.fixture.ts'
+import { fileStore, startAuthProcess } from './chatgpt-auth-process.fixture.ts'
 import {
   accessToken,
   authLayer,
@@ -60,7 +60,7 @@ const deviceSignIn = Effect.fn(function* (request: HttpClientRequest.HttpClientR
 const signOutDuringRefresh = () =>
   withFiles((credentialFile, lockFile) =>
     Effect.gen(function* () {
-      const refresh = yield* startRefreshProcess(credentialFile, lockFile)
+      const refresh = yield* startAuthProcess('refresh', credentialFile, lockFile)
 
       yield* refresh.printed('refreshing')
 
@@ -96,7 +96,7 @@ const signInDuringRefresh = () =>
 
       yield* Deferred.await(prompted)
 
-      const refresh = yield* startRefreshProcess(credentialFile, lockFile)
+      const refresh = yield* startAuthProcess('refresh', credentialFile, lockFile)
 
       yield* refresh.printed('refreshing')
 
@@ -124,6 +124,55 @@ const signInDuringRefresh = () =>
       ),
     ),
   )
+
+const signOutDuringSignIn = () =>
+  withFiles((credentialFile, lockFile) =>
+    Effect.gen(function* () {
+      const prompted = yield* Deferred.make<void>()
+      const auth = yield* ChatGptAuth
+
+      const signIn = yield* auth
+        .signIn({ method: 'Device', onPrompt: () => Deferred.succeed(prompted, undefined) })
+        .pipe(Effect.result, Effect.forkChild({ startImmediately: true }))
+
+      yield* Deferred.await(prompted)
+
+      const signOut = yield* startAuthProcess('sign-out', credentialFile, lockFile)
+
+      yield* signOut.printed('done')
+
+      yield* TestClock.adjust('2 seconds')
+
+      return {
+        signInResult: yield* Fiber.join(signIn),
+        status: yield* auth.status,
+        signOutExit: yield* signOut.exitCode,
+      }
+    }).pipe(
+      Effect.provide(
+        authLayer(deviceSignIn, fileStore(credentialFile), 0, CredentialLock.layerFile(lockFile)),
+      ),
+    ),
+  )
+
+describe('after another process signs out during a sign-in', () => {
+  let observed: Awaited<ReturnType<typeof signOutDuringSignIn>>
+
+  beforeAll(async () => {
+    observed = await signOutDuringSignIn()
+  })
+
+  test('supersedes the pending sign-in and stays signed out', () => {
+    expect(observed.signOutExit).toBe(0)
+
+    expect(observed.signInResult).toMatchObject({
+      _tag: 'Failure',
+      failure: { _tag: 'SignInFailed', reason: 'Superseded' },
+    })
+
+    expect(observed.status).toEqual({ _tag: 'SignedOut' })
+  })
+})
 
 describe('while another process refreshes the ChatGPT credential', () => {
   let signedOut: Awaited<ReturnType<typeof signOutDuringRefresh>>

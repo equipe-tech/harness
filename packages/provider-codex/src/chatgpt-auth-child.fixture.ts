@@ -1,12 +1,12 @@
 import { Effect, Schema } from 'effect'
 
 import { fileStore } from './chatgpt-auth-process.fixture.ts'
-import { authLayer, tokenResponse } from './chatgpt-auth.fixture.ts'
+import { authLayer, tokenResponse, unexpected } from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialLock } from './credential-lock.ts'
 
-const [credentialFile, lockFile] = Schema.decodeUnknownSync(
-  Schema.Tuple([Schema.String, Schema.String]),
+const [command, credentialFile, lockFile] = Schema.decodeUnknownSync(
+  Schema.Tuple([Schema.Literals(['refresh', 'sign-out']), Schema.String, Schema.String]),
 )(Bun.argv.slice(2))
 
 const delayedRefresh = () =>
@@ -19,12 +19,17 @@ await Effect.runPromise(
   Effect.gen(function* () {
     const auth = yield* ChatGptAuth
 
-    yield* auth.credential
+    yield* command === 'refresh' ? auth.credential : auth.signOut
 
     process.stdout.write('done\n')
   }).pipe(
     Effect.provide(
-      authLayer(delayedRefresh, fileStore(credentialFile), 0, CredentialLock.layerFile(lockFile)),
+      authLayer(
+        command === 'refresh' ? delayedRefresh : unexpected,
+        fileStore(credentialFile),
+        0,
+        CredentialLock.layerFile(lockFile),
+      ),
     ),
   ),
 )

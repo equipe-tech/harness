@@ -17,15 +17,17 @@ The sign-in script and a running provider are separate processes today. The loca
 
 Every Harness process serializes its credential changes through one SQLite lock file. The default path is `~/.harness/chatgpt.lock`.
 
-1. `CredentialLock` holds `BEGIN IMMEDIATE` on the lock file for the length of a critical section, then rolls the transaction back. The file stores no data.
+1. `CredentialLock` holds `BEGIN IMMEDIATE` on the lock file for the length of a critical section, then commits. The file stores only a count of sign-outs, never a token.
 2. `ChatGptAuth` runs each of these operations inside the lock: the sign-in store check, the sign-in save, sign-out, and each access resolution, including any refresh and its save.
 3. A process that finds the lock busy retries every 25 ms. After one minute, it fails with `StoreUnavailable` and the reason `LockTimeout`. A lock file that cannot be opened or used fails with the reason `LockFailed`.
-4. The lock also serializes callers within one process, so it replaces the layer semaphore.
+4. Sign-out increments the count inside the lock. A sign-in reads the count before it starts authorization and saves only if the count is unchanged. Otherwise it fails with `SignInFailed` and the reason `Superseded`.
+5. The lock also serializes callers within one process, so it replaces the layer semaphore.
 
 ## Invariants
 
 - A sign-out that returns leaves no credential, even when a refresh in another process started earlier.
 - A refresh never saves its rotation over a credential that another process saved after the refresh read the store.
+- A sign-in that started before a sign-out in any process does not save its credential.
 
 ## Alternatives considered
 
@@ -36,7 +38,7 @@ Every Harness process serializes its credential changes through one SQLite lock 
 ## Consequences
 
 A refresh holds the lock during its HTTP request, so other processes wait up to the refresh deadline. Each access resolution also takes the lock briefly, even when it does not refresh.
-Harness now writes one file outside the OS credential store. The file contains no token.
+Harness now writes one file outside the OS credential store. The file contains a sign-out count and no token.
 The lock covers only Harness processes. The Codex CLI and other clients use their own credentials, as ADR-0016 requires.
 
 ## References
