@@ -50,6 +50,14 @@ const signedIn = ({ accountId, expiresAt }: ChatGptCredential): SignedIn => ({
   expiresAt,
 })
 
+const requireAccount = (
+  credential: ChatGptCredential,
+  accountId: ChatGptAccess['accountId'] | undefined,
+) =>
+  accountId === undefined || credential.accountId === accountId
+    ? Effect.succeed(credential)
+    : Effect.fail(new RefreshFailed({ reason: 'AccountChanged' }))
+
 const signInTimeout = {
   duration: Duration.minutes(15),
   orElse: () => Effect.fail(new SignInFailed({ reason: 'TimedOut' })),
@@ -124,14 +132,31 @@ const makeAuth = Effect.fn(function* (port: number) {
     unsaved = saved._tag === 'Failure' ? credential : undefined
   })
 
-  const recoverRejected = Effect.fn(function* (rejected: ChatGptCredential) {
+  const savedCredential = Effect.fnUntraced(function* (
+    accountId: ChatGptAccess['accountId'] | undefined,
+  ) {
+    const stored = yield* store.get
+
+    if (Option.isNone(stored)) {
+      return yield* new SignedOut({ reason: 'NoCredential' })
+    }
+
+    return yield* requireAccount(stored.value, accountId)
+  })
+
+  const recoverRejected = Effect.fn(function* (
+    rejected: ChatGptCredential,
+    accountId: ChatGptAccess['accountId'] | undefined,
+  ) {
     yield* forgetRotation
 
     const current = yield* store.get
 
     if (Option.isSome(current)) {
-      if (!Equal.equals(current.value.refreshToken, rejected.refreshToken)) {
-        return current.value
+      const credential = yield* requireAccount(current.value, accountId)
+
+      if (!Equal.equals(credential.refreshToken, rejected.refreshToken)) {
+        return credential
       }
 
       yield* store.delete
@@ -140,49 +165,62 @@ const makeAuth = Effect.fn(function* (port: number) {
     return yield* Effect.fail(new SignedOut({ reason: 'RefreshRejected' }))
   })
 
-  const refresh = Effect.fn(function* (stored: ChatGptCredential) {
+  const refresh = Effect.fn(function* (
+    stored: ChatGptCredential,
+    accountId: ChatGptAccess['accountId'] | undefined,
+  ) {
     const result = yield* Effect.result(oauth.refresh(stored.refreshToken))
 
     if (result._tag === 'Failure') {
       const { reason } = result.failure
 
       return reason === 'Rejected'
-        ? yield* recoverRejected(stored)
+        ? yield* recoverRejected(stored, accountId)
         : yield* Effect.fail(new RefreshFailed({ reason }))
     }
 
-    yield* persistRotation(result.success)
+    const renewed = yield* requireAccount(result.success, accountId)
 
-    return result.success
-  }, Effect.uninterruptible)
-
-  const readCredential = Effect.gen(function* () {
-    if (unsaved === undefined) {
-      return yield* store.get
+    if (accountId !== undefined) {
+      yield* savedCredential(accountId)
     }
 
-    const credential = unsaved
+    yield* persistRotation(renewed)
+
+    return renewed
+  }, Effect.uninterruptible)
+
+  const readCredential = Effect.fnUntraced(function* (
+    accountId: ChatGptAccess['accountId'] | undefined,
+  ) {
+    const pending = unsaved
+
+    if (!pending || accountId !== undefined) {
+      const saved = yield* savedCredential(accountId)
+
+      if (!pending) {
+        return saved
+      }
+    }
+
+    const credential = yield* requireAccount(pending, accountId)
 
     yield* Effect.uninterruptible(persistRotation(credential))
 
-    return Option.some(credential)
+    return credential
   })
 
   const resolve = Effect.fnUntraced(function* (rejected?: ChatGptAccess) {
-    const stored = yield* readCredential
-
-    if (Option.isNone(stored)) {
-      return yield* Effect.fail(new SignedOut({ reason: 'NoCredential' }))
-    }
-
+    const accountId = rejected?.accountId
+    const stored = yield* readCredential(accountId)
     const now = yield* DateTime.now
-    const stillAccepted = !rejected || !Equal.equals(stored.value.accessToken, rejected.accessToken)
+    const stillAccepted = !rejected || !Equal.equals(stored.accessToken, rejected.accessToken)
 
     const credential =
       stillAccepted &&
-      DateTime.isGreaterThan(stored.value.expiresAt, DateTime.addDuration(now, '1 minute'))
-        ? stored.value
-        : yield* refresh(stored.value)
+      DateTime.isGreaterThan(stored.expiresAt, DateTime.addDuration(now, '1 minute'))
+        ? stored
+        : yield* refresh(stored, accountId)
 
     return { accessToken: credential.accessToken, accountId: credential.accountId }
   })

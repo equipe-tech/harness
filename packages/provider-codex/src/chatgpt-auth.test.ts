@@ -261,6 +261,83 @@ test.each([
   },
 )
 
+const replacementCredential = ChatGptCredential.make({
+  accountId,
+  accessToken: Redacted.make(accessToken),
+  refreshToken: Redacted.make(nextRefresh),
+  expiresAt: DateTime.makeUnsafe(20_000),
+})
+
+const recoverAccess = (
+  respond: (store: typeof CredentialStore.Service) => Effect.Effect<Response, StoreUnavailable>,
+  beforeRefresh: (
+    store: typeof CredentialStore.Service,
+  ) => Effect.Effect<void, StoreUnavailable> = () => Effect.void,
+) =>
+  run(
+    Effect.gen(function* () {
+      const store = yield* CredentialStore
+
+      const layer = authLayer(
+        () => respond(store).pipe(Effect.orDie),
+        Layer.succeed(CredentialStore, store),
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const initial = yield* auth.credential
+        const before = yield* store.get
+
+        yield* beforeRefresh(store)
+
+        const result = yield* auth.refreshRejectedAccess(initial).pipe(Effect.result)
+
+        return { result, before, after: yield* store.get }
+      }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(CredentialStore.layerMemory(entry))),
+  )
+
+test('does not refresh a different account that replaced the rejected credential', async () => {
+  const observed = await recoverAccess(unexpected, (store) => store.set(replacementCredential))
+
+  expect(observed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'RefreshFailed', reason: 'AccountChanged' },
+  })
+
+  expect(observed.after).toEqual(Option.some(replacementCredential))
+})
+
+test('does not save a refresh response for a different account after a 401', async () => {
+  const observed = await recoverAccess(() => Effect.succeed(tokenResponse()))
+
+  expect(observed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'RefreshFailed', reason: 'AccountChanged' },
+  })
+
+  expect(observed.after).toEqual(observed.before)
+})
+
+test('does not overwrite another account saved while 401 recovery is refreshing', async () => {
+  const observed = await recoverAccess((store) =>
+    store
+      .set(replacementCredential)
+      .pipe(
+        Effect.as(
+          Response.json({ access_token: oldAccess, refresh_token: 'renewed', expires_in: 600 }),
+        ),
+      ),
+  )
+
+  expect(observed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'RefreshFailed', reason: 'AccountChanged' },
+  })
+
+  expect(observed.after).toEqual(Option.some(replacementCredential))
+})
+
 test('returns the replacement another process saved before refresh rejection', async () => {
   const replacement = ChatGptCredential.make({
     accessToken: Redacted.make('other-access'),
