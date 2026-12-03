@@ -10,7 +10,8 @@ import { ErrorBody, responsesFailure } from './responses-errors.ts'
 
 const EventData = Schema.fromJsonString(Schema.Json)
 const Envelope = Schema.Struct({ type: Schema.NonEmptyString })
-const TextDelta = Schema.Struct({ delta: Schema.String })
+const OutputIndex = Schema.optionalKey(Schema.Natural)
+const TextDelta = Schema.Struct({ delta: Schema.String, output_index: OutputIndex })
 const ToolArguments = Schema.fromJsonString(Schema.Json)
 const TextPart = Schema.Struct({ text: Schema.String })
 const RefusalPart = Schema.Struct({ refusal: Schema.String })
@@ -32,7 +33,7 @@ const FunctionCallItem = Schema.Struct({
   status: ItemStatus,
 })
 
-const ItemDone = Schema.Struct({ item: Schema.Unknown })
+const ItemDone = Schema.Struct({ item: Schema.Unknown, output_index: OutputIndex })
 
 const Usage = Schema.NullishOr(
   Schema.Struct({
@@ -175,21 +176,9 @@ const readUsage = (usage: typeof Usage.Type) => {
   }
 }
 
-type ResponseProgress = 'Empty' | 'Output' | 'ToolCall'
-
-const advanceProgress = (
-  progress: ResponseProgress,
-  event: Option.Option<ProviderEvent>,
-): ResponseProgress => {
-  if (Option.isNone(event) || event.value._tag !== 'ItemClosed') {
-    return progress
-  }
-
-  if (event.value.item._tag === 'ToolCall') {
-    return 'ToolCall'
-  }
-
-  return progress === 'Empty' ? 'Output' : progress
+interface ResponseState {
+  progress: 'Empty' | 'Output' | 'ToolCall'
+  readonly openText: Set<number | undefined>
 }
 
 const terminalFailure = (
@@ -208,7 +197,7 @@ const terminalFailure = (
 const endResponse = Effect.fnUntraced(function* (
   data: Schema.Json,
   type: string,
-  progress: ResponseProgress,
+  { progress, openText }: ResponseState,
 ) {
   const { response } = yield* decode(Terminal, data, 'terminal event')
   const failure = terminalFailure(response, type)
@@ -219,6 +208,10 @@ const endResponse = Effect.fnUntraced(function* (
 
   const incomplete = type === 'response.incomplete' || response.status === 'incomplete'
   const unfinished = !incomplete && response.end_turn === false
+
+  if (!incomplete && openText.size > 0) {
+    return yield* invalid('completed response with unclosed text')
+  }
 
   if (unfinished && progress === 'Empty') {
     return yield* invalid('unfinished response with no replayable items')
@@ -240,32 +233,53 @@ const streamError = Effect.fnUntraced(function* (data: Schema.Json) {
   return yield* responsesFailure(undefined, code, error?.code, error?.type)
 })
 
-const translate = Effect.fnUntraced(function* (
-  raw: string,
+const closeOutput = Effect.fnUntraced(function* (
+  data: Schema.Json,
   model: string,
-  progress: ResponseProgress,
+  state: ResponseState,
 ) {
+  const { item, output_index } = yield* decode(ItemDone, data, 'closed item')
+  const closed = yield* closeItem(item, model)
+
+  if (Option.isNone(closed)) {
+    return Option.none<ProviderEvent>()
+  }
+
+  if (closed.value._tag === 'AssistantText') {
+    state.openText.delete(output_index)
+  }
+
+  if (closed.value._tag === 'ToolCall') {
+    state.progress = 'ToolCall'
+  } else if (state.progress === 'Empty') {
+    state.progress = 'Output'
+  }
+
+  return Option.some<ProviderEvent>({ _tag: 'ItemClosed', item: closed.value })
+})
+
+const translate = Effect.fnUntraced(function* (raw: string, model: string, state: ResponseState) {
   const data = yield* decode(EventData, raw, 'SSE data')
   const { type } = yield* decode(Envelope, data, 'event envelope')
 
   switch (type) {
     case 'response.output_text.delta':
     case 'response.refusal.delta': {
-      const { delta } = yield* decode(TextDelta, data, 'text delta')
+      const { delta, output_index } = yield* decode(TextDelta, data, 'text delta')
+
+      if (delta) {
+        state.openText.add(output_index)
+      }
 
       return Option.some<ProviderEvent>({ _tag: 'TextDelta', text: delta })
     }
-    case 'response.output_item.done': {
-      const { item } = yield* decode(ItemDone, data, 'closed item')
-      const closed = yield* closeItem(item, model)
-
-      return Option.map(closed, (value): ProviderEvent => ({ _tag: 'ItemClosed', item: value }))
-    }
+    case 'response.output_item.done':
+      return yield* closeOutput(data, model, state)
     case 'response.completed':
     case 'response.done':
     case 'response.incomplete':
     case 'response.failed':
-      return yield* endResponse(data, type, progress)
+      return yield* endResponse(data, type, state)
     case 'error':
       return yield* streamError(data)
     default:
@@ -296,10 +310,10 @@ export const responsesStream = (response: HttpClientResponse.HttpClientResponse,
         ),
     }),
     Stream.mapAccumEffect(
-      (): ResponseProgress => 'Empty',
-      (progress, { data }) =>
-        translate(data, model, progress).pipe(
-          Effect.map((event) => [advanceProgress(progress, event), Option.toArray(event)] as const),
+      (): ResponseState => ({ progress: 'Empty', openText: new Set() }),
+      (state, { data }) =>
+        translate(data, model, state).pipe(
+          Effect.map((event) => [state, Option.toArray(event)] as const),
         ),
     ),
     Stream.concat(

@@ -54,11 +54,14 @@ const chunked = (data: string) =>
 
 test('streams text, signed reasoning, multiple closed tool calls and one terminal usage event', async () => {
   const data = [
-    text('Café'),
+    frame('response.output_text.delta', { output_index: 0, delta: 'Café' }),
     item({ type: 'future_output_item' }),
-    item({
-      type: 'message',
-      content: [{ type: 'future_message_part' }, { type: 'output_text', text: 'Café' }],
+    frame('response.output_item.done', {
+      output_index: 0,
+      item: {
+        type: 'message',
+        content: [{ type: 'future_message_part' }, { type: 'output_text', text: 'Café' }],
+      },
     }),
     item({
       type: 'reasoning',
@@ -128,6 +131,26 @@ test('completes a response without reported usage', async () => {
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       },
     ],
+  })
+})
+
+test.each([
+  ['without any closed item', ''],
+  [
+    'after a different message closes',
+    frame('response.output_text.delta', { output_index: 1, delta: 'Keep me' }) +
+      frame('response.output_item.done', {
+        output_index: 1,
+        item: { type: 'message', content: [{ type: 'output_text', text: 'Keep me' }] },
+      }),
+  ],
+])('rejects completion with unclosed text %s', async (_name, closed) => {
+  const data =
+    frame('response.output_text.delta', { output_index: 0, delta: 'Lost text' }) + closed + terminal
+
+  expect(await invoke(() => Effect.succeed(sse(data)))).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'InvalidResponse' },
   })
 })
 
