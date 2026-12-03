@@ -4,10 +4,13 @@
   "type": "module",
   "exports": {
     "./chatgpt-auth": "./src/chatgpt-auth.ts",
-    "./credential-store": "./src/credential-store.ts"
+    "./credential-store": "./src/credential-store.ts",
+    "./provider-codex": "./src/provider-codex.ts"
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
+    "@harness/agent-loop": "workspace:*",
+    "@harness/contracts": "workspace:*",
     "effect": "catalog:"
   }
 }

@@ -1,5 +1,5 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { Context, Data, Effect, Stream } from 'effect'
+import { Context, Data, Effect, Layer, Stream } from 'effect'
 
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
@@ -58,6 +58,7 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
     | 'TransportFailed'
     | 'ProviderUnavailable'
     | 'BillingRestricted'
+    | 'RateLimited'
     | 'InvalidRequest'
     | 'InvalidResponse'
     | 'InactivityTimeout'
@@ -75,9 +76,7 @@ export class ModelProvider extends Context.Service<ModelProvider, ModelProviderS
 
 const invalidRequest = (message: string) => new ProviderError({ reason: 'InvalidRequest', message })
 
-export const routeModels = Effect.fnUntraced(function* (
-  providers: ReadonlyArray<ModelProviderService>,
-) {
+const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelProviderService>) {
   const routes = new Map<string, { model: ModelCapability; provider: ModelProviderService }>()
 
   for (const provider of providers) {
@@ -109,3 +108,13 @@ export const routeModels = Effect.fnUntraced(function* (
     },
   })
 })
+
+export const modelRouterLayer = <E, R>(
+  providers: ReadonlyArray<Layer.Layer<ModelProvider, E, R>>,
+) =>
+  Layer.effect(
+    ModelProvider,
+    Effect.forEach(providers, (provider) =>
+      Layer.build(provider).pipe(Effect.map(Context.get(ModelProvider))),
+    ).pipe(Effect.flatMap(routeModels)),
+  )

@@ -1,4 +1,4 @@
-import { Cache, Context, DateTime, Duration, Effect, Layer, Option, Semaphore } from 'effect'
+import { Cache, Context, DateTime, Duration, Effect, Equal, Layer, Option, Semaphore } from 'effect'
 import type { Redacted } from 'effect'
 import { FetchHttpClient, HttpClient } from 'effect/http'
 
@@ -31,6 +31,9 @@ interface ChatGptAuthService {
   ) => Effect.Effect<SignedIn, SignInFailed | StoreUnavailable>
   readonly status: Effect.Effect<ChatGptSignInState, StoreUnavailable>
   readonly credential: Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
+  readonly refreshRejectedAccess: (
+    rejected: ChatGptAccess,
+  ) => Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
   readonly signOut: Effect.Effect<void, StoreUnavailable>
 }
 
@@ -101,7 +104,7 @@ const makeAuth = Effect.gen(function* () {
     return next
   })
 
-  const resolve = Effect.gen(function* () {
+  const resolve = Effect.fnUntraced(function* (rejected?: ChatGptAccess) {
     const stored = yield* store.get
 
     if (Option.isNone(stored)) {
@@ -109,13 +112,13 @@ const makeAuth = Effect.gen(function* () {
     }
 
     const now = yield* DateTime.now
+    const stillAccepted = !rejected || !Equal.equals(stored.value.accessToken, rejected.accessToken)
 
-    const credential = DateTime.isGreaterThan(
-      stored.value.expiresAt,
-      DateTime.addDuration(now, '1 minute'),
-    )
-      ? stored.value
-      : yield* refresh(stored.value)
+    const credential =
+      stillAccepted &&
+      DateTime.isGreaterThan(stored.value.expiresAt, DateTime.addDuration(now, '1 minute'))
+        ? stored.value
+        : yield* refresh(stored.value)
 
     return { accessToken: credential.accessToken, accountId: credential.accountId }
   })
@@ -123,7 +126,7 @@ const makeAuth = Effect.gen(function* () {
   const inFlight = yield* Cache.make({
     capacity: 1,
     timeToLive: 0,
-    lookup: (_key: null) => writes.withPermit(resolve),
+    lookup: (_key: null) => writes.withPermit(resolve()),
   })
 
   return ChatGptAuth.of({
@@ -133,6 +136,7 @@ const makeAuth = Effect.gen(function* () {
       Option.match({ onNone: (): ChatGptSignInState => ({ _tag: 'SignedOut' }), onSome: signedIn }),
     ),
     credential: Cache.get(inFlight, null),
+    refreshRejectedAccess: (rejected) => writes.withPermit(resolve(rejected)),
     signOut: writes.withPermit(store.delete),
   })
 })

@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { Effect, Stream } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 
-import { ModelProvider, routeModels } from './model-provider.ts'
+import { ModelProvider, modelRouterLayer } from './model-provider.ts'
 import type { ModelRequest, ProviderEvent } from './model-provider.ts'
 
 const request: ModelRequest = {
@@ -21,12 +21,12 @@ const fixture = () => {
   const calls: Array<string> = []
 
   const providers = ['sample-a', 'sample-b'].map((id) =>
-    ModelProvider.of({
+    Layer.succeed(ModelProvider, {
       models: [{ id, name: id, thinkingLevels: ['low'], imageInput: false, contextWindow: 1024 }],
       stream: (input) => {
         calls.push(`${id}:${input.model}`)
 
-        return Stream.make<ProviderEvent>({ _tag: 'TextDelta', text: id })
+        return Stream.make({ _tag: 'TextDelta', text: id } satisfies ProviderEvent)
       },
     }),
   )
@@ -34,10 +34,10 @@ const fixture = () => {
   const send = (input: ModelRequest) =>
     Effect.runPromise(
       Effect.gen(function* () {
-        const router = yield* routeModels(providers)
+        const router = yield* ModelProvider
 
         return yield* router.stream(input).pipe(Stream.runCollect, Effect.result)
-      }),
+      }).pipe(Effect.provide(modelRouterLayer(providers))),
     )
 
   return { calls, send }
