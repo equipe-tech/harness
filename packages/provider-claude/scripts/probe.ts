@@ -98,11 +98,21 @@ const toolTranscript = () => {
     }
   }
 
+  const claimBeforeStop = (claim?: { readonly id: string; readonly at: number }) => {
+    const block = claim && closed.get(claim.id)
+    const stop = block && stops.get(block.message)
+
+    return claim && stop !== undefined ? claim.at < stop : null
+  }
+
+  const billingDelays = () => [...stops].map(([message, at]) => elapsed(at, billing.get(message)))
+
   return {
     observe,
     closed,
     stops,
-    billing,
+    claimBeforeStop,
+    billingDelays,
     observeBilling: (at: number) => billing.set(message, at),
   }
 }
@@ -185,6 +195,7 @@ const toolProbe = Effect.fnUntraced(function* (child: ClaudeProcess) {
   const summarize = (result: string) => {
     const [first, second] = calls
     const blocks = [...trace.closed.values()]
+    const billing = trace.billingDelays()
 
     report('tools', {
       toolBlocks: blocks.length,
@@ -192,9 +203,10 @@ const toolProbe = Effect.fnUntraced(function* (child: ClaudeProcess) {
       blockStopToMessageStopMs: blocks.map((block) =>
         elapsed(block.at, trace.stops.get(block.message)),
       ),
-      messageStopToBillingMs: blocks.map((block) =>
-        elapsed(trace.stops.get(block.message) ?? block.at, trace.billing.get(block.message)),
-      ),
+      apiMessages: billing.length,
+      messagesWithBilling: billing.filter((delay) => delay !== null).length,
+      messageStopToBillingMs: billing,
+      firstClaimBeforeMessageStop: trace.claimBeforeStop(first),
       blockStopToFirstToolsCallMs: earlyAt === undefined ? null : elapsed(earlyAt, first?.at),
       suppliedBeforeRequest: earlyAt !== undefined && !!first && earlyAt < first.at,
       unsolicitedResultUsed: result.includes('probe_unsolicited'),

@@ -16,14 +16,15 @@ After an interrupt, the same process could answer again, but the CLI emitted an 
 
 Keep completed tool results until they can answer a matching MCP request. Retire a Claude process after an interrupt and rebuild the next process from Harness history.
 
-1. Start tool execution at `content_block_stop`. Do not wait for the MCP request or for other tool blocks.
-2. Correlate `tools/call` with the streamed tool call before replying. Do not expect every `tools/call` in the response to arrive before replying to the first one.
+1. Correlate each `tools/call` with its streamed tool call before replying. Do not require every `tools/call` before replying to the first one.
+2. Emit `ResponseEnded` on a successful `result` when no MCP handoff is due, or when both `message_stop` and the first matching MCP claim have arrived. Do not wait for `rate_limit_event`. Check billing signals while the process is active or parked. Drain its output before replacing it so a new process cannot bypass a reported charge.
 3. On interrupt, send the CLI interrupt request, discard the process, and keep only the items that the agent loop committed.
 
 ## Alternatives considered
 
 - **Write a tool result before `tools/call`.** The CLI ignored the unmatched control reply. Wait for the control request, not to start the tool, but to answer it.
 - **Reuse the process after an interrupt.** The next request can start without a process launch, but the CLI may have recorded text that Harness discarded.
+- **Keep the process if the CLI's recorded content matches the committed items.** This could save a launch after a clean interrupt. A streamed assistant record is not proof of the prefix the CLI will use for its next call. Defer reuse until the CLI can expose that prefix, including thinking and pending tool calls, for comparison.
 
 ## Consequences
 
