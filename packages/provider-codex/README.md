@@ -1,6 +1,20 @@
 # Codex provider
 
-`CredentialStore.layerBun` stores the Harness-owned ChatGPT credential in the OS credential store. Tests use `CredentialStore.layerMemory()` instead.
+`ChatGptAuth.layerBun` provides ChatGPT sign-in and access token refresh through the OS credential store. `credential` returns a redacted access token and an account ID for the Codex provider. Keep one auth layer per running provider so concurrent requests share refreshes. `status` reads the saved account and expiry without refreshing. `signOut` removes the local credential without ending the ChatGPT browser session.
+
+Tests compose `ChatGptAuth.layer` with `CredentialStore.layerMemory()` and a local OAuth HTTP fake.
+
+## Sign in for development
+
+Run this command at the repository root, then open the printed URL in your browser:
+
+```sh
+bun packages/provider-codex/scripts/sign-in.ts sign-in
+```
+
+If the browser cannot reach port 1455 on the machine running Harness, use `device` instead. Enable device code authorization in your ChatGPT security settings first. Both commands need an available OS credential store on the machine running Harness.
+
+Use `status` to show the saved account ID and access token expiry. Use `sign-out` to remove the credential. The script does not make model requests and does not run in CI.
 
 ## Source
 

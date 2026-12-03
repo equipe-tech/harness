@@ -20,6 +20,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0013](adr/0013-compact-the-history-in-phases.md) | The agent loop compacts before, during, and after a run | Proposed |
 | [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
 | [0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | An interrupt retires the Claude process, and a late overage can allow one more charged call | Accepted |
+| [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Proposed |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -42,13 +43,17 @@ harness CLI ──────local socket───┘        │              �
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compaction and automated retries are later steps |
 | Code mode | Runs model scripts in an isolated runtime whose only reach is nested tool calls |
 | Tools | File, command, and orchestration operations that the agent loop runs for a model, with approvals and a read-write lock per run |
-| Providers (`packages/provider-claude`) | Turn a model request into a streamed response. Claude parks up to four CLI processes in its provider layer, at most one per thread |
+| Providers (`packages/provider-claude`, `packages/provider-codex`) | Turn a model request into a streamed response. Claude parks up to four CLI processes, at most one per thread. Codex owns the ChatGPT sign-in and credential refresh. Codex model requests are not implemented yet |
 | Web app | Renders projects, threads, the run timeline, and approval requests with Effect UI |
 | CLI | Calls the RPC group for people and scripts |
 
 The remaining package names are decided when each component lands.
 
 ## Flows
+
+### ChatGPT sign-in
+
+The developer sign-in script starts browser authorization with a loopback callback or uses a device code. The Codex auth service exchanges the authorization code and saves the credential in the OS credential store. When the Codex provider needs access, the auth service refreshes an expiring token and saves the replacement. A rejected refresh removes the saved credential. The agent loop and thread database do not access the sign-in.
 
 ### A run
 
