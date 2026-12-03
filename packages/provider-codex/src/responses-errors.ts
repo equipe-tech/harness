@@ -8,17 +8,18 @@ const WireError = Schema.Struct({
 
 export const ErrorBody = Schema.Struct({ error: WireError })
 
-const rateCodes = new Set([
-  'rate_limit_exceeded',
-  'usage_limit_reached',
-  'usage_not_included',
-  'insufficient_quota',
-  'billing_hard_limit_reached',
-])
+const rateCodes = new Set(['rate_limit_exceeded', 'usage_limit_reached'])
 
 const unavailableStatus = (status: number) => status === 401 || status === 403 || status >= 500
 
 export const responsesFailure = (status?: number, code?: string | null) => {
+  if (code === 'usage_not_included') {
+    return new ProviderError({
+      reason: 'ProviderUnavailable',
+      message: 'The ChatGPT plan does not include Codex access.',
+    })
+  }
+
   const rateCode = code && rateCodes.has(code) ? code : undefined
 
   if (status === 429 || rateCode) {

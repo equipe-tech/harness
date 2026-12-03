@@ -2,7 +2,7 @@ import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ToolCallId } from '@harness/contracts/ids'
-import { Effect, Option, Schema, Stream } from 'effect'
+import { Array, Effect, Option, Schema, Stream } from 'effect'
 import { Sse } from 'effect/encoding'
 import type { HttpClientResponse } from 'effect/http'
 
@@ -12,55 +12,47 @@ const EventData = Schema.fromJsonString(Schema.Json)
 const Envelope = Schema.Struct({ type: Schema.NonEmptyString })
 const TextDelta = Schema.Struct({ delta: Schema.String })
 const ToolArguments = Schema.fromJsonString(Schema.Json)
-const ReasoningPart = Schema.Struct({ text: Schema.String })
-
-const TextPart = Schema.Union([
-  Schema.Struct({ type: Schema.Literal('output_text'), text: Schema.String }),
-  Schema.Struct({ type: Schema.Literal('refusal'), refusal: Schema.String }),
-])
-
+const TextPart = Schema.Struct({ text: Schema.String })
+const RefusalPart = Schema.Struct({ refusal: Schema.String })
+const Parts = Schema.Array(Schema.Unknown)
 const ItemStatus = Schema.optionalKey(Schema.Literals(['completed', 'incomplete', 'in_progress']))
 
-const Item = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal('message'),
-    content: Schema.Array(TextPart),
-    status: ItemStatus,
-  }),
-  Schema.Struct({
-    type: Schema.Literal('reasoning'),
-    summary: Schema.optionalKey(Schema.NullOr(Schema.Array(ReasoningPart))),
-    content: Schema.optionalKey(Schema.NullOr(Schema.Array(ReasoningPart))),
-    encrypted_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  }),
-  Schema.Struct({
-    type: Schema.Literal('function_call'),
-    call_id: ToolCallId,
-    name: Schema.NonEmptyString,
-    arguments: Schema.String,
-    status: ItemStatus,
-  }),
-])
+const MessageItem = Schema.Struct({ content: Parts, status: ItemStatus })
 
-const ItemDone = Schema.Struct({ item: Item })
+const ReasoningItem = Schema.Struct({
+  summary: Schema.optionalKey(Schema.NullOr(Parts)),
+  content: Schema.optionalKey(Schema.NullOr(Parts)),
+  encrypted_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+
+const FunctionCallItem = Schema.Struct({
+  call_id: ToolCallId,
+  name: Schema.NonEmptyString,
+  arguments: Schema.String,
+  status: ItemStatus,
+})
+
+const ItemDone = Schema.Struct({ item: Schema.Unknown })
+
+const Usage = Schema.Struct({
+  input_tokens: Schema.Natural,
+  output_tokens: Schema.Natural,
+  input_tokens_details: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        cached_tokens: Schema.optionalKey(Schema.Natural),
+        cache_write_tokens: Schema.optionalKey(Schema.Natural),
+      }),
+    ),
+  ),
+})
 
 const Terminal = Schema.Struct({
   response: Schema.Struct({
     status: Schema.optionalKey(Schema.Literals(['completed', 'incomplete', 'failed', 'cancelled'])),
     end_turn: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
     incomplete_details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ reason: Schema.String }))),
-    usage: Schema.Struct({
-      input_tokens: Schema.Natural,
-      output_tokens: Schema.Natural,
-      input_tokens_details: Schema.optionalKey(
-        Schema.NullOr(
-          Schema.Struct({
-            cached_tokens: Schema.optionalKey(Schema.Natural),
-            cache_write_tokens: Schema.optionalKey(Schema.Natural),
-          }),
-        ),
-      ),
-    }),
+    usage: Schema.optionalKey(Schema.NullOr(Usage)),
   }),
 })
 
@@ -83,45 +75,89 @@ const decode = <S extends Schema.ConstraintDecoder<unknown>>(
   detail: string,
 ) => Schema.decodeUnknownEffect(schema)(value).pipe(Effect.mapError(() => invalid(detail)))
 
-const reasoningText = (parts: ReadonlyArray<typeof ReasoningPart.Type> | null | undefined) =>
-  parts?.map(({ text }) => text).join('\n\n') ?? ''
+const readPart = Effect.fnUntraced(function* (
+  part: unknown,
+  textType: 'output_text' | 'summary_text' | 'reasoning_text',
+) {
+  const { type } = yield* decode(Envelope, part, 'content part type')
 
-const closeItem = Effect.fnUntraced(function* (item: typeof Item.Type, model: string) {
-  if (
-    item.type !== 'reasoning' &&
-    (item.status === 'incomplete' || item.status === 'in_progress')
-  ) {
-    return Option.none<ResponseItem>()
+  if (type === textType) {
+    const { text } = yield* decode(TextPart, part, 'text part')
+
+    return Option.some(text)
   }
 
-  switch (item.type) {
-    case 'message':
-      return Option.some<ResponseItem>({
-        _tag: 'AssistantText',
-        text: item.content
-          .map((part) => (part.type === 'output_text' ? part.text : part.refusal))
-          .join(''),
-      })
+  if (textType === 'output_text' && type === 'refusal') {
+    const { refusal } = yield* decode(RefusalPart, part, 'refusal part')
+
+    return Option.some(refusal)
+  }
+
+  return Option.none<string>()
+})
+
+const readParts = (
+  parts: typeof Parts.Type | null | undefined,
+  textType: 'output_text' | 'summary_text' | 'reasoning_text',
+) =>
+  Effect.forEach(parts ?? [], (part) => readPart(part, textType)).pipe(Effect.map(Array.getSomes))
+
+const partial = (status: typeof ItemStatus.Type | undefined) =>
+  status === 'incomplete' || status === 'in_progress'
+
+const closeItem = Effect.fnUntraced(function* (item: unknown, model: string) {
+  const { type } = yield* decode(Envelope, item, 'closed item type')
+
+  switch (type) {
+    case 'message': {
+      const { content, status } = yield* decode(MessageItem, item, 'message item')
+      const parts = yield* readParts(content, 'output_text')
+
+      return partial(status) || parts.length === 0
+        ? Option.none<ResponseItem>()
+        : Option.some<ResponseItem>({ _tag: 'AssistantText', text: parts.join('') })
+    }
     case 'reasoning': {
-      const text = reasoningText(item.summary) || reasoningText(item.content)
+      const { summary, content, encrypted_content } = yield* decode(
+        ReasoningItem,
+        item,
+        'reasoning item',
+      )
+
+      const summaryText = yield* readParts(summary, 'summary_text')
+      const contentText = yield* readParts(content, 'reasoning_text')
+      const text = summaryText.join('\n\n') || contentText.join('\n\n')
 
       return Option.some<ResponseItem>(
-        item.encrypted_content
-          ? { _tag: 'Reasoning', text, signature: { model, value: item.encrypted_content } }
+        encrypted_content
+          ? { _tag: 'Reasoning', text, signature: { model, value: encrypted_content } }
           : { _tag: 'Reasoning', text },
       )
     }
-    case 'function_call':
+    case 'function_call': {
+      const call = yield* decode(FunctionCallItem, item, 'function call item')
+
+      if (partial(call.status)) {
+        return Option.none<ResponseItem>()
+      }
+
       return Option.some<ResponseItem>({
         _tag: 'ToolCall',
-        name: item.name,
-        toolCallId: item.call_id,
-        arguments: yield* decode(ToolArguments, item.arguments, 'tool arguments'),
+        name: call.name,
+        toolCallId: call.call_id,
+        arguments: yield* decode(ToolArguments, call.arguments, 'tool arguments'),
       })
+    }
+    default:
+      return Option.none<ResponseItem>()
   }
 })
 
 const readUsage = (usage: typeof Terminal.Type.response.usage) => {
+  if (!usage) {
+    return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  }
+
   const cacheRead = usage.input_tokens_details?.cached_tokens ?? 0
   const cacheWrite = usage.input_tokens_details?.cache_write_tokens ?? 0
 

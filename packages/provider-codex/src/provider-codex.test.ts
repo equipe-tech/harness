@@ -53,10 +53,17 @@ const chunked = (data: string) =>
 test('streams text, signed reasoning, multiple closed tool calls and one terminal usage event', async () => {
   const data = [
     text('Café'),
-    message('Café'),
+    item({ type: 'future_output_item' }),
+    item({
+      type: 'message',
+      content: [{ type: 'future_message_part' }, { type: 'output_text', text: 'Café' }],
+    }),
     item({
       type: 'reasoning',
-      summary: [{ type: 'summary_text', text: 'Check both values.' }],
+      summary: [
+        { type: 'future_summary_part' },
+        { type: 'summary_text', text: 'Check both values.' },
+      ],
       encrypted_content: 'encrypted-fixture',
     }),
     call('call_left', '{"side":"left"}'),
@@ -101,6 +108,22 @@ test('streams text, signed reasoning, multiple closed tool calls and one termina
         stopReason: 'ToolUse',
         unfinished: false,
         usage: { input: 275, output: 71, cacheRead: 210, cacheWrite: 15 },
+      },
+    ],
+  })
+})
+
+test('completes a response without reported usage', async () => {
+  const data = message('Done') + frame('response.completed', { response: { status: 'completed' } })
+
+  expect(await invoke(() => Effect.succeed(sse(data)))).toMatchObject({
+    _tag: 'Success',
+    success: [
+      { _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'Done' } },
+      {
+        _tag: 'ResponseEnded',
+        stopReason: 'Stop',
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       },
     ],
   })
@@ -442,47 +465,57 @@ test('does not replay a request under a different ChatGPT account', async () => 
   expect(requests).toHaveLength(1)
 })
 
-test('reports HTTP 429 as rate limited without retrying', async () => {
+test('reports a bare HTTP 429 as rate limited without retrying', async () => {
   const requests: Array<string> = []
 
   const result = await invoke((incoming) =>
     Effect.sync(() => {
       requests.push(incoming.url)
 
-      return Response.json({ error: { type: 'usage_limit_reached' } }, { status: 429 })
+      return new Response(null, { status: 429 })
     }),
-  )
-
-  expect(result).toMatchObject({
-    _tag: 'Failure',
-    failure: {
-      _tag: 'ProviderError',
-      reason: 'RateLimited',
-      message: expect.stringContaining('usage_limit_reached'),
-    },
-  })
-
-  expect(requests).toEqual(['https://chatgpt.com/backend-api/codex/responses'])
-})
-
-test('reports a plan limit sent in the event stream as rate limited', async () => {
-  const result = await invoke(() =>
-    Effect.succeed(
-      sse(
-        frame('response.failed', {
-          response: { error: { code: 'usage_not_included' } },
-        }),
-      ),
-    ),
   )
 
   expect(result).toMatchObject({
     _tag: 'Failure',
     failure: { _tag: 'ProviderError', reason: 'RateLimited' },
   })
+
+  expect(requests).toEqual(['https://chatgpt.com/backend-api/codex/responses'])
 })
 
-test('keeps closed items and fails on malformed SSE without waiting for the connection to end', async () => {
+test.each([
+  ['usage_not_included', 'ProviderUnavailable'],
+  ['usage_limit_reached', 'RateLimited'],
+  ['insufficient_quota', 'StreamFailed'],
+  ['billing_hard_limit_reached', 'StreamFailed'],
+] as const)('maps the stream failure %s to %s', async (code, reason) => {
+  const data = frame('response.failed', { response: { error: { code } } })
+
+  expect(await invoke(() => Effect.succeed(sse(data)))).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason },
+  })
+})
+
+test('reports missing plan access even when the HTTP status is 429', async () => {
+  const response = Response.json({ error: { type: 'usage_not_included' } }, { status: 429 })
+
+  expect(await invoke(() => Effect.succeed(response))).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'ProviderUnavailable' },
+  })
+})
+
+test.each([
+  ['malformed SSE data', 'data: {bad json}\r\n\r\n'],
+  ['a malformed known item', item({ type: 'message' })],
+  ['a malformed known text part', item({ type: 'message', content: [{ type: 'output_text' }] })],
+  [
+    'a malformed known summary part',
+    item({ type: 'reasoning', summary: [{ type: 'summary_text' }] }),
+  ],
+])('keeps a closed item and fails on %s without waiting for EOF', async (_name, malformed) => {
   const closed: Array<unknown> = []
 
   const layer = backendLayer(() =>
@@ -490,7 +523,9 @@ test('keeps closed items and fails on malformed SSE without waiting for the conn
       sse(
         new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(encoder.encode(`${message('Keep me')}data: {bad json}\r\n\r\n`))
+            controller.enqueue(
+              encoder.encode(item({ type: 'future_output_item' }) + message('Keep me') + malformed),
+            )
           },
         }),
       ),
