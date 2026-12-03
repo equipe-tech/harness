@@ -1,0 +1,126 @@
+import type { ModelProvider, ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ResponseItem } from '@harness/agent-loop/thread-projections'
+import { Effect, Option, Schema, Stream } from 'effect'
+import { Sse } from 'effect/encoding'
+
+const record = Schema.Record(Schema.String, Schema.Json)
+const eventJson = Schema.decodeUnknownOption(Schema.fromJsonString(record))
+export const isRecord = Schema.is(record)
+
+export const observeResponses = (
+  onHeaders: (response: Response) => void,
+  onEvent: (type: string, data: Readonly<Record<string, Schema.Json>>) => void,
+) => {
+  const observe = async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ) => {
+    const response = await fetch(input, init)
+
+    if (new Headers(init?.headers).get('accept') !== 'text/event-stream') {
+      return response
+    }
+
+    onHeaders(response)
+
+    const { status, headers, body } = response
+
+    if (!body || status !== 200) {
+      return response
+    }
+
+    const parser = Sse.makeParser((event) => {
+      if (event._tag !== 'Event') {
+        return
+      }
+
+      const decoded = eventJson(event.data)
+
+      if (Option.isSome(decoded) && typeof decoded.value.type === 'string') {
+        const { type, ...data } = decoded.value
+
+        onEvent(type, data)
+      }
+    })
+
+    const decoder = new TextDecoder()
+
+    const stream = body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          parser.feed(decoder.decode(chunk, { stream: true }))
+
+          controller.enqueue(chunk)
+        },
+      }),
+    )
+
+    return new Response(stream, { status, headers })
+  }
+
+  return Object.assign(observe, { preconnect: fetch.preconnect })
+}
+
+export const millis = (time: number) => Math.round(time * 100) / 100
+
+export const requireValue = <A>(value: A | undefined, message: string) =>
+  value === undefined ? Effect.fail(message) : Effect.succeed(value)
+
+type Ended = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
+
+export const collect = Effect.fnUntraced(function* (
+  provider: typeof ModelProvider.Service,
+  request: ModelRequest,
+) {
+  const start = performance.now()
+  const items: Array<ResponseItem> = []
+  const toolTimes: Array<number> = []
+  let firstDelta: number | undefined
+  let terminal: { event: Ended; at: number } | undefined
+
+  yield* provider.stream(request).pipe(
+    Stream.runForEach((event) =>
+      Effect.sync(() => {
+        const now = performance.now()
+
+        switch (event._tag) {
+          case 'TextDelta':
+            if (event.text) {
+              firstDelta ??= now - start
+            }
+
+            break
+          case 'ItemClosed':
+            items.push(event.item)
+
+            if (event.item._tag === 'ToolCall') {
+              toolTimes.push(now)
+            }
+
+            break
+          case 'ResponseEnded':
+            terminal = { event, at: now }
+
+            break
+        }
+      }),
+    ),
+  )
+
+  const end = yield* requireValue(terminal, 'The request did not finish.')
+
+  return {
+    end: end.event,
+    toolToEndMs: toolTimes.map((time) => millis(end.at - time)),
+    firstDelta,
+    items,
+  }
+})
+
+export const inputTokens = ({ usage }: Ended) => usage.input + usage.cacheWrite + usage.cacheRead
+
+export const outputText = (items: ReadonlyArray<ResponseItem>) =>
+  items
+    .flatMap((item) => (item._tag === 'AssistantText' ? [item.text] : []))
+    .join('')
+    .trim()
