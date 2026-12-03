@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
 import { ToolRegistry } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -137,7 +137,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
 const accountLoop = (
   accounts: Array<string | null>,
   toolRun: Tool['run'],
-  database = ':memory:',
+  store: Layer.Layer<ThreadStore, ThreadStoreError> = ThreadStore.sqlite(':memory:'),
 ) => {
   const codex = backendLayer((input) =>
     Effect.sync(() => {
@@ -155,7 +155,7 @@ const accountLoop = (
       ToolRegistry.layer(
         request.tools.map((definition) => ({ ...definition, parallel: true, run: toolRun })),
       ),
-      ThreadStore.sqlite(database),
+      store,
       Layer.succeed(ModelSettings, request),
     ]),
     Layer.provideMerge(codex),
@@ -248,7 +248,7 @@ test('refuses to continue a run after a restart under another ChatGPT account', 
             accountLoop(
               beforeRestart,
               () => Deferred.succeed(called, undefined).pipe(Effect.andThen(Effect.never)),
-              database,
+              ThreadStore.sqlite(database),
             ),
           ),
         )
@@ -265,7 +265,11 @@ test('refuses to continue a run after a restart under another ChatGPT account', 
           }
         }).pipe(
           Effect.provide(
-            accountLoop(afterRestart, () => Effect.die('Unexpected tool run.'), database),
+            accountLoop(
+              afterRestart,
+              () => Effect.die('Unexpected tool run.'),
+              ThreadStore.sqlite(database),
+            ),
           ),
         )
       }),
@@ -278,4 +282,40 @@ test('refuses to continue a run after a restart under another ChatGPT account', 
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+const refuseBinding = Layer.effect(
+  ThreadStore,
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+
+    return ThreadStore.of({
+      ...store,
+      append: (threadId, event) =>
+        event._tag === 'ProviderAccountBound'
+          ? Effect.fail(new ThreadStoreError({ operation: 'append', cause: 'Refused binding.' }))
+          : store.append(threadId, event),
+    })
+  }),
+).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+
+test('sends no Codex request when the account binding cannot be committed', async () => {
+  const accounts: Array<string | null> = []
+
+  const failure = await execute(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(request.threadId, 'Run the tool.', 'Interrupt')
+
+      return yield* Effect.flip(loop.run(request.threadId))
+    }).pipe(
+      Effect.provide(
+        accountLoop(accounts, () => Effect.die('Unexpected tool run.'), refuseBinding),
+      ),
+    ),
+  )
+
+  expect(failure).toMatchObject({ _tag: 'ThreadStoreError', operation: 'append' })
+  expect(accounts).toEqual([])
 })
