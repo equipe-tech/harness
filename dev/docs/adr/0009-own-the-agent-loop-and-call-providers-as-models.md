@@ -45,6 +45,10 @@ Each live Claude process holds about 500 MB, according to `pi-claude-cli`. A pro
 The Codex provider depends on a ChatGPT backend that is not a public API and can change without notice.
 This amends the dependency rule of [ADR-0001](0001-build-on-effect-and-effect-ui.md): `@effect/platform-bun` replaces the Agent SDK as a proposed dependency.
 
+## Later decision
+
+2026-12-03: [ADR-0019](0019-run-tools-without-approvals-or-a-sandbox.md) proposes that the agent loop run tools without approvals. The loop still owns tool execution and would own approvals if a later decision adds them.
+
 ## References
 
 - `pi-claude-cli` context policy: [`docs/CONTEXT-POLICY.md` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/blob/b4102609d865b688cb2885e0c7dd73a3206f9b67/docs/CONTEXT-POLICY.md).
