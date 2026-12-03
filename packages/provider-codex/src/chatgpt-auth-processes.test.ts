@@ -65,7 +65,17 @@ const signOutDuringRefresh = () =>
       yield* refresh.printed('refreshing')
 
       const auth = yield* ChatGptAuth
-      const signOut = yield* auth.signOut.pipe(Effect.forkChild({ startImmediately: true }))
+      const store = yield* CredentialStore
+
+      const signOut = yield* auth.signOut.pipe(
+        Effect.result,
+        Effect.forkChild({ startImmediately: true }),
+      )
+
+      yield* TestClock.adjust('100 millis')
+
+      const pendingWhileRefreshing = signOut.pollUnsafe() === undefined
+      const savedWhileRefreshing = Option.isSome(yield* store.get)
 
       yield* refresh.release
 
@@ -73,9 +83,13 @@ const signOutDuringRefresh = () =>
 
       yield* TestClock.adjust('1 second')
 
-      yield* Fiber.join(signOut)
-
-      return { status: yield* auth.status, refreshExit: yield* refresh.exitCode }
+      return {
+        pendingWhileRefreshing,
+        savedWhileRefreshing,
+        signOutResult: yield* Fiber.join(signOut),
+        status: yield* auth.status,
+        refreshExit: yield* refresh.exitCode,
+      }
     }).pipe(
       Effect.provide(
         authLayer(unexpected, fileStore(credentialFile), 0, CredentialLock.layerFile(lockFile)),
@@ -186,6 +200,9 @@ describe('while another process refreshes the ChatGPT credential', () => {
 
   test('keeps a sign-out final after the delayed refresh saves its rotation', () => {
     expect(signedOut.refreshExit).toBe(0)
+    expect(signedOut.pendingWhileRefreshing).toBe(true)
+    expect(signedOut.savedWhileRefreshing).toBe(true)
+    expect(signedOut.signOutResult).toMatchObject({ _tag: 'Success' })
     expect(signedOut.status).toEqual({ _tag: 'SignedOut' })
   })
 
