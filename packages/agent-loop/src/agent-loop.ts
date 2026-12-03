@@ -163,6 +163,10 @@ export class AgentLoop extends Context.Service<
 
         const failRun = (runId: RunId, error: AgentLoopError) =>
           Effect.gen(function* () {
+            if (error._tag === 'ProviderError' && error.reason === 'AccountChanged') {
+              yield* store.append(threadId, { _tag: 'ProviderAccountChanged', runId })
+            }
+
             if (
               error._tag === 'ProviderError' &&
               (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged')

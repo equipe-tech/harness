@@ -19,18 +19,20 @@ The thread history records the provider account that serves each run. The provid
 
 1. `ModelRequest.account` carries the account bound to the run, or none for the first request of a run.
 2. Without a bound account, a provider that has accounts emits `AccountBound` before it sends the request. The loop commits a `ProviderAccountBound` event for the run before it reads further from the stream.
-3. With a bound account, the provider requests the credential of that account. A different saved account fails before any refresh or send. A different account fails the response with `ProviderError` and the reason `AccountChanged`. The same failure applies when 401 recovery finds another account.
-4. On `AccountChanged`, the loop commits `RunEnded` and returns the error, as it does for `BillingRestricted`.
-5. New input is the explicit action that authorizes another account. The input starts a new run, and the provider binds that run to the current account.
+3. With a bound account, the provider requests the credential of that account. If another account is saved, the response fails with `ProviderError` and the reason `AccountChanged` before any refresh or send. The same failure applies when 401 recovery finds another account.
+4. On `AccountChanged`, the loop commits `ProviderAccountChanged` and `RunEnded`, then returns the error.
+5. Input queued after the latest `ProviderAccountChanged` is the explicit action that authorizes another account. Until it arrives, pending input queued before the change starts no run, even after a restart.
+6. The authorized run carries all pending input. Input that the stopped request accepted stays in the history, so the authorized run also sends it. The provider binds that run to the current account.
 
 ## Invariants
 
 - No model request of a run goes to an account other than the account that served its first request, including after a restart.
 - A run that stops on an account change ends, so a restart does not retry it.
+- Input queued before an account change never starts a run under the new account by itself.
 
 ## Contract
 
-- `ThreadEvent` gains `ProviderAccountBound` with `runId` and `account`.
+- `ThreadEvent` gains `ProviderAccountBound` with `runId` and `account`, and `ProviderAccountChanged` with `runId`.
 - `ProviderEvent` gains `AccountBound` with `account`.
 - `ProviderError` gains the reason `AccountChanged`.
 

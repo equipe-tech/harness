@@ -138,10 +138,13 @@ const accountLoop = (
   accounts: Array<string | null>,
   toolRun: Tool['run'],
   store: Layer.Layer<ThreadStore, ThreadStoreError> = ThreadStore.sqlite(':memory:'),
+  bodies: Array<string> = [],
 ) => {
   const codex = backendLayer((input) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
       accounts.push(input.headers.get('chatgpt-account-id'))
+
+      bodies.push(yield* Effect.promise(() => input.text()))
 
       return accounts.length === 1
         ? sse(call('call_switch', '{}') + terminal)
@@ -164,11 +167,16 @@ const accountLoop = (
 
 const runEvents = (events: ReadonlyArray<ThreadEvent>) =>
   events.flatMap((event) =>
-    event._tag === 'ProviderAccountBound' || event._tag === 'RunEnded' ? [event._tag] : [],
+    event._tag === 'ProviderAccountBound' ||
+    event._tag === 'ProviderAccountChanged' ||
+    event._tag === 'RunEnded'
+      ? [event._tag]
+      : [],
   )
 
 test('stops the next Codex request after the ChatGPT account changes during a tool call', async () => {
   const accounts: Array<string | null> = []
+  const bodies: Array<string> = []
 
   const observed = await execute(
     Effect.gen(function* () {
@@ -193,6 +201,10 @@ test('stops the next Codex request after the ChatGPT account changes during a to
 
         yield* Deferred.await(called)
 
+        yield* loop.submit(request.threadId, 'Follow-up before the switch.', 'FollowUp')
+
+        yield* loop.submit(request.threadId, 'Interrupt before the switch.', 'Interrupt')
+
         yield* switchAccount('acct-other')
 
         yield* Deferred.succeed(switched, undefined)
@@ -200,18 +212,43 @@ test('stops the next Codex request after the ChatGPT account changes during a to
         const failure = yield* Fiber.join(running)
         const stopped = yield* store.read(request.threadId)
 
+        yield* loop.run(request.threadId)
+
+        const requestsBeforeNewInput = accounts.length
+
         yield* loop.submit(request.threadId, 'Continue with this account.', 'Interrupt')
 
         yield* loop.run(request.threadId)
 
-        return { failure, stopped, resumed: yield* store.read(request.threadId) }
-      }).pipe(Effect.provide(accountLoop(accounts, toolRun)))
+        return {
+          failure,
+          stopped,
+          requestsBeforeNewInput,
+          resumed: yield* store.read(request.threadId),
+        }
+      }).pipe(
+        Effect.provide(accountLoop(accounts, toolRun, ThreadStore.sqlite(':memory:'), bodies)),
+      )
     }),
   )
 
   expect(observed.failure).toMatchObject({ _tag: 'ProviderError', reason: 'AccountChanged' })
+  expect(observed.requestsBeforeNewInput).toBe(1)
   expect(accounts).toEqual(['acct-fixture', 'acct-other'])
-  expect(runEvents(observed.stopped)).toEqual(['ProviderAccountBound', 'RunEnded'])
+
+  expect(runEvents(observed.stopped)).toEqual([
+    'ProviderAccountBound',
+    'ProviderAccountChanged',
+    'RunEnded',
+  ])
+
+  expect(
+    [
+      'Interrupt before the switch.',
+      'Follow-up before the switch.',
+      'Continue with this account.',
+    ].map((text) => bodies[1]?.includes(text)),
+  ).toEqual([true, true, true])
 
   expect(observed.resumed.filter((event) => event._tag === 'ProviderAccountBound')).toMatchObject([
     { account: 'acct-fixture' },
@@ -278,7 +315,12 @@ test('refuses to continue a run after a restart under another ChatGPT account', 
     expect(observed.failure).toMatchObject({ _tag: 'ProviderError', reason: 'AccountChanged' })
     expect(beforeRestart).toEqual(['acct-fixture'])
     expect(afterRestart).toEqual([])
-    expect(runEvents(observed.events)).toEqual(['ProviderAccountBound', 'RunEnded'])
+
+    expect(runEvents(observed.events)).toEqual([
+      'ProviderAccountBound',
+      'ProviderAccountChanged',
+      'RunEnded',
+    ])
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

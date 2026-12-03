@@ -123,8 +123,13 @@ export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
 
 export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
   const queued = new Map<PendingInput['inputId'], PendingInput>()
+  let accountChange = 0
 
   for (const event of events) {
+    if (event._tag === 'ProviderAccountChanged') {
+      accountChange = event.sequence
+    }
+
     if (event._tag === 'InputQueued') {
       queued.set(event.inputId, event)
     }
@@ -134,7 +139,9 @@ export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
     }
   }
 
-  return [...queued.values()]
+  const pending = [...queued.values()]
+
+  return pending.some(({ sequence }) => sequence > accountChange) ? pending : []
 }
 
 export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<FinishedCall> => {
