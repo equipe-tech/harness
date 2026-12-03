@@ -1,0 +1,10 @@
+{
+  "name": "@harness/provider-claude",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@harness/agent-loop": "workspace:*",
+    "@harness/contracts": "workspace:*",
+    "effect": "catalog:"
+  }
+}

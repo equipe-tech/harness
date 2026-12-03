@@ -28,6 +28,14 @@
         "effect": "catalog:",
       },
     },
+    "packages/provider-claude": {
+      "name": "@harness/provider-claude",
+      "dependencies": {
+        "@harness/agent-loop": "workspace:*",
+        "@harness/contracts": "workspace:*",
+        "effect": "catalog:",
+      },
+    },
   },
   "catalog": {
     "@effect/sql-sqlite-bun": "4.2.0",
@@ -96,6 +104,8 @@
     "@harness/agent-loop": ["@harness/agent-loop@workspace:packages/agent-loop"],
 
     "@harness/contracts": ["@harness/contracts@workspace:packages/contracts"],
+
+    "@harness/provider-claude": ["@harness/provider-claude@workspace:packages/provider-claude"],
 
     "@interfere/landmines": ["@interfere/landmines@0.4.0", "", { "dependencies": { "@babel/parser": "8.0.4", "@babel/types": "8.0.4", "@oxlint/plugins": "1.81.0", "jsonc-parser": "3.3.1", "oxc-resolver": "11.24.2", "zod": "4.6.6" }, "peerDependencies": { "oxlint": ">=1.81.0" } }, "sha512-/ylJn+5umWpQvnDJYtYQRq4ul1p3LevAf02r74tx0VBYJky61AQvfAjST6HVNXVWrMLg+PIKvg+fm0946GqfHg=="],
 
