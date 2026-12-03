@@ -8,7 +8,7 @@ import { FetchHttpClient } from 'effect/http'
 
 import { codexLayerBun } from '../src/provider-codex.ts'
 
-const model = 'gpt-6-luna'
+const cheapModel = 'gpt-6-luna'
 
 const lookup = {
   name: 'lookup',
@@ -19,13 +19,14 @@ const lookup = {
 const makeRequest = (
   threadId: ThreadId,
   messages: ReadonlyArray<ModelMessage>,
-  tools: ModelRequest['tools'] = [],
+  tools: ModelRequest['tools'],
+  model = cheapModel,
+  systemPrompt = 'Follow the latest user request. When asked for a lookup value, return just the value.',
 ): ModelRequest => ({
   threadId,
   runId: RunId.make('probe'),
   responseId: ResponseId.make(crypto.randomUUID()),
-  systemPrompt:
-    'Follow the latest user request. When asked for a lookup value, return just the value.',
+  systemPrompt,
   model,
   thinking: 'low',
   messages,
@@ -50,7 +51,7 @@ const modelResponse = (
 })
 
 const report = (section: string, data: Readonly<Record<string, Schema.Json>>) =>
-  process.stdout.write(`${JSON.stringify({ section, model, ...data })}\n`)
+  process.stdout.write(`${JSON.stringify({ section, ...data })}\n`)
 
 const millis = (time: number) => Math.round(time * 100) / 100
 
@@ -207,7 +208,11 @@ const outputText = (items: ReadonlyArray<ResponseItem>) =>
     .join('')
     .trim()
 
-const cacheAndTools = Effect.fnUntraced(function* (provider: typeof ModelProvider.Service) {
+const cacheAndTools = Effect.fnUntraced(function* (
+  provider: typeof ModelProvider.Service,
+  model: string,
+  run: number,
+) {
   const thread = ThreadId.make(crypto.randomUUID())
 
   const rows = Array.from(
@@ -215,11 +220,9 @@ const cacheAndTools = Effect.fnUntraced(function* (provider: typeof ModelProvide
     (_, i) => `Shelf ${i}: inventory item ${17 * i + 11}, quantity ${29 * i + 5}.`,
   ).join('\n')
 
-  const prefix = user(
-    `Synthetic inventory fixture ${crypto.randomUUID()}\n${rows}\nCall lookup now, then reply with its result.`,
-  )
-
-  const first = makeRequest(thread, [prefix], [lookup])
+  const systemPrompt = `Synthetic inventory fixture ${crypto.randomUUID()}\n${rows}\nReturn only the lookup result.`
+  const prefix = user('Call lookup now, then reply with its result.')
+  const first = makeRequest(thread, [prefix], [lookup], model, systemPrompt)
   const initial = yield* collect(provider, first)
 
   const call = yield* requireValue(
@@ -231,6 +234,8 @@ const cacheAndTools = Effect.fnUntraced(function* (provider: typeof ModelProvide
     thread,
     [prefix, modelResponse(first.responseId, initial.items), result(call.toolCallId, 'VIOLET')],
     [lookup],
+    model,
+    systemPrompt,
   )
 
   const continued = yield* collect(provider, second)
@@ -243,9 +248,17 @@ const cacheAndTools = Effect.fnUntraced(function* (provider: typeof ModelProvide
     return yield* Effect.fail('The model did not finish the lookup round as requested.')
   }
 
+  const tokens = [inputTokens(initial.end), inputTokens(continued.end)]
+
+  if (tokens.some((count) => count < 1024)) {
+    return yield* Effect.fail('The cache probe did not reach the 1,024-token minimum.')
+  }
+
   report('tool-and-cache', {
+    model,
+    run,
     itemCloseToResponseEndMs: initial.toolToEndMs,
-    inputTokens: [inputTokens(initial.end), inputTokens(continued.end)],
+    inputTokens: tokens,
     cachedInputTokens: [initial.end.usage.cacheRead, continued.end.usage.cacheRead],
     cacheWriteTokens: [initial.end.usage.cacheWrite, continued.end.usage.cacheWrite],
   })
@@ -301,6 +314,7 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
   }
 
   report('interrupt-and-replay', {
+    model: cheapModel,
     initialFirstTokenMs: millis(elapsed),
     nextRequestFirstTokenMs: millis(resumedDelta),
     foreignToolIdAccepted: true,
@@ -313,7 +327,11 @@ const billing = billingObserver()
 const program = Effect.gen(function* () {
   const provider = yield* ModelProvider
 
-  yield* cacheAndTools(provider)
+  for (const run of [1, 2]) {
+    yield* cacheAndTools(provider, 'gpt-6.2-sol', run)
+
+    yield* cacheAndTools(provider, cheapModel, run)
+  }
 
   yield* interruptAndReplay(provider)
 }).pipe(

@@ -72,16 +72,6 @@ const messageInput = (message: ModelMessage, model: string): ReadonlyArray<Schem
   }
 }
 
-const efforts = {
-  off: 'none',
-  minimal: 'low',
-  low: 'low',
-  medium: 'medium',
-  high: 'high',
-  xhigh: 'xhigh',
-  max: 'max',
-} as const
-
 export const responsesRequest = ({
   threadId,
   model,
@@ -96,12 +86,14 @@ export const responsesRequest = ({
     key,
     body: {
       model,
-      instructions: systemPrompt,
       stream: true,
       store: false,
       include: ['reasoning.encrypted_content'],
       prompt_cache_key: key,
-      input: messages.flatMap((message) => messageInput(message, model)),
+      input: [
+        { role: 'developer', content: systemPrompt },
+        ...messages.flatMap((message) => messageInput(message, model)),
+      ],
       tools: tools.map(({ name, description, inputSchema }) => ({
         type: 'function',
         name,
@@ -112,7 +104,7 @@ export const responsesRequest = ({
       tool_choice: 'auto',
       parallel_tool_calls: true,
       text: { verbosity: 'low' },
-      reasoning: { effort: efforts[thinking], summary: 'auto' },
+      reasoning: { effort: thinking === 'off' ? 'none' : thinking, summary: 'auto' },
     },
   }
 }

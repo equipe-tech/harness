@@ -2,7 +2,6 @@ import type { ModelCapability, ThinkingLevel } from '@harness/agent-loop/model-p
 
 const efforts: ReadonlyArray<ThinkingLevel> = ['low', 'medium', 'high', 'xhigh', 'max']
 const withOff: ReadonlyArray<ThinkingLevel> = ['off', ...efforts]
-const withMinimal: ReadonlyArray<ThinkingLevel> = ['minimal', ...withOff]
 
 const model = (
   id: string,
@@ -19,7 +18,7 @@ export const codexModels = [
   model('gpt-6-astra', 'GPT-6 Astra', efforts),
   model('gpt-6-sol', 'GPT-6 Sol', withOff),
   model('gpt-6-luna', 'GPT-6 Luna', withOff),
-  model('gpt-5.6-luna', 'GPT-5.6 Luna', withMinimal),
-  model('gpt-5.6-sol', 'GPT-5.6 Sol', withMinimal),
-  model('gpt-5.6-terra', 'GPT-5.6 Terra', withMinimal),
+  model('gpt-5.6-luna', 'GPT-5.6 Luna', withOff),
+  model('gpt-5.6-sol', 'GPT-5.6 Sol', withOff),
+  model('gpt-5.6-terra', 'GPT-5.6 Terra', withOff),
 ]

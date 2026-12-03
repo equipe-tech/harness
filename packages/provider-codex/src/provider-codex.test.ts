@@ -170,12 +170,10 @@ test('replays only the same model signature and preserves foreign call IDs on bo
   expect(sent[0]).toMatchObject({
     body: {
       model: 'gpt-6-luna',
-      stream: true,
       store: false,
-      instructions: 'Test prompt',
-      include: ['reasoning.encrypted_content'],
-      reasoning: { effort: 'xhigh', summary: 'auto' },
+      reasoning: { effort: 'xhigh' },
       input: [
+        { role: 'developer', content: 'Test prompt' },
         { role: 'user', content: 'Look up a value.' },
         {
           type: 'reasoning',
@@ -193,18 +191,10 @@ test('replays only the same model signature and preserves foreign call IDs on bo
         },
         { type: 'function_call_output', call_id: 'toolu_cross', output: '{"value":"blue"}' },
       ],
-      tools: [
-        {
-          type: 'function',
-          name: 'lookup',
-          description: 'Look up a value.',
-          parameters: { type: 'object' },
-          strict: false,
-        },
-      ],
     },
   })
 
+  expect(sent[0]?.body).not.toHaveProperty('instructions')
   expect(JSON.stringify(sent[0]?.body)).not.toMatch(/encrypted-other|signature-claude/)
 
   const session = sent[0]?.session

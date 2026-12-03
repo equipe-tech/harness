@@ -55,7 +55,7 @@ const makeProvider = Effect.gen(function* () {
         'chatgpt-account-id': access.accountId,
         'openai-beta': 'responses=experimental',
         accept: 'text/event-stream',
-        originator: 'pi',
+        originator: 'harness',
         'user-agent': 'harness',
         'session-id': key,
         'x-client-request-id': key,

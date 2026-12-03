@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolRegistry } from '@harness/agent-loop/tool-registry'
@@ -17,6 +17,25 @@ import {
   sse,
   terminal,
 } from '../src/provider-codex.fixture.ts'
+
+test('rejects minimal thinking for GPT-5.6 Luna without sending a request', async () => {
+  const layer = modelRouterLayer([backendLayer(() => Effect.die('Unexpected Codex request.'))])
+
+  const result = await execute(
+    Effect.gen(function* () {
+      const provider = yield* ModelProvider
+
+      return yield* provider
+        .stream({ ...request, model: 'gpt-5.6-luna', thinking: 'minimal' })
+        .pipe(Stream.runDrain, Effect.result)
+    }).pipe(Effect.provide(layer)),
+  )
+
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'InvalidRequest' },
+  })
+})
 
 test('runs a tool before the Codex response ends and replays the committed result through the router', async () => {
   const requests: Array<unknown> = []
@@ -81,6 +100,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
   expect(requests[1]).toMatchObject({
     model: 'gpt-6-luna',
     input: [
+      { role: 'developer', content: 'Test prompt' },
       { role: 'user', content: 'Look up teal.' },
       { type: 'function_call', call_id: 'call_color', arguments: '{"color":"teal"}' },
       { type: 'function_call_output', call_id: 'call_color', output: '{"seen":{"color":"teal"}}' },
