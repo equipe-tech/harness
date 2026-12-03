@@ -8,9 +8,9 @@ import type { PatchHunk } from './codex-patch/patch-parser.ts'
 import { patchLockKeys, patchPaths, planPatch } from './codex-patch/patch-plan.ts'
 import { fileErrorMessage } from './file-error.ts'
 
-const description = `Create, update, move, or delete text files using a Codex patch. Put one patch in the patch argument, without Markdown fences or commentary. Do not call apply_patch in parallel with another tool.
+const description = `Create, update, move, or delete text files using a Codex patch. Put one patch in the input argument, without Markdown fences or commentary.
 
-Start with *** Begin Patch and end with *** End Patch. Use LF in the patch and explicit paths, relative to the thread's working directory or absolute. Edit only files within the requested scope. Read affected files before editing, preserve unrelated changes, and keep each patch focused.
+Start with *** Begin Patch and end with *** End Patch. Use explicit paths, relative to the thread's working directory or absolute. Edit only files within the requested scope. Read affected files before editing, preserve unrelated changes, and keep each patch focused.
 
 *** Begin Patch
 *** Add File: src/new.txt
@@ -51,11 +51,11 @@ const summary = (hunks: ReadonlyArray<PatchHunk>, warnings: ReadonlyArray<string
 export const applyPatch = defineTool({
   name: 'apply_patch',
   description,
-  inputSchema: Schema.Struct({ patch: Schema.NonEmptyString }),
+  inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
   parallel: false,
-  run: ({ patch }, { workingDirectory }) =>
+  run: ({ input }, { workingDirectory }) =>
     Effect.gen(function* () {
-      const hunks = yield* Effect.try({ try: () => parsePatch(patch), catch: patchFailure })
+      const hunks = yield* Effect.try({ try: () => parsePatch(input), catch: patchFailure })
 
       const keys = yield* Effect.tryPromise({
         try: () => patchLockKeys(patchPaths(hunks, workingDirectory)),

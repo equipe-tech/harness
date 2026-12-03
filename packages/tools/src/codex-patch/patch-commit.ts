@@ -86,10 +86,23 @@ const runCleanup = async (actions: ReadonlyArray<() => Promise<void>>) => {
   return errors
 }
 
+const stageParent = (path: string, directories: PatchPlan['directories']) => {
+  let parent = dirname(path)
+
+  while (directories.has(parent)) {
+    parent = dirname(parent)
+  }
+
+  return parent
+}
+
 export const commitPatch = async ({ directories, changes }: PatchPlan) => {
   const stages: Array<Stage> = []
-  const created: Array<string> = []
   const undo: Array<() => Promise<void>> = []
+
+  const parentsToReplace: ReadonlyArray<FileChange> = [...directories].flatMap(([path, existed]) =>
+    existed ? [{ kind: 'delete', path }] : [],
+  )
 
   const removeStages = () =>
     runCleanup(
@@ -101,14 +114,10 @@ export const commitPatch = async ({ directories, changes }: PatchPlan) => {
     )
 
   try {
-    for (const path of directories) {
-      if (await createDirectory(path)) {
-        created.push(path)
-      }
-    }
-
-    for (const change of changes) {
-      const directory = await mkdtemp(join(dirname(change.path), '.harness-patch-'))
+    for (const change of [...parentsToReplace, ...changes]) {
+      const directory = await mkdtemp(
+        join(stageParent(change.path, directories), '.harness-patch-'),
+      )
 
       const stage = {
         change,
@@ -122,7 +131,17 @@ export const commitPatch = async ({ directories, changes }: PatchPlan) => {
       await writeReplacement(stage)
     }
 
-    for (const stage of stages) {
+    for (const stage of stages.slice(0, parentsToReplace.length)) {
+      await installChange(stage, undo)
+    }
+
+    for (const path of directories.keys()) {
+      if (await createDirectory(path)) {
+        undo.push(() => rmdir(path))
+      }
+    }
+
+    for (const stage of stages.slice(parentsToReplace.length)) {
       await installChange(stage, undo)
     }
   } catch (error) {
@@ -135,10 +154,7 @@ export const commitPatch = async ({ directories, changes }: PatchPlan) => {
       )
     }
 
-    const cleanupErrors = [
-      ...(await removeStages()),
-      ...(await runCleanup(created.reverse().map((path) => () => rmdir(path)))),
-    ]
+    const cleanupErrors = await removeStages()
 
     const detail = cleanupErrors.length ? ` Cleanup failed: ${cleanupErrors.join('; ')}.` : ''
 

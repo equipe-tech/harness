@@ -32,7 +32,7 @@ const replay = (history: Array<ModelRequest>) => {
   const readCall = call('read', 'call_read', { path, offset: 2, limit: 1, lineNumbers: true })
 
   const patchCall = call('apply_patch', 'call_patch', {
-    patch: `*** Begin Patch\n*** Update File: ${path}\n@@\n-old\n+new\n*** End Patch`,
+    input: `*** Begin Patch\n*** Update File: ${path}\n@@\n-old\n+new\n*** End Patch`,
   })
 
   const afterRead = ({ messages }: ModelRequest) => {

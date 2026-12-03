@@ -35,7 +35,7 @@ const headerLength = (line: string) => line.indexOf(': ') + 2
 const headerKind = (line: string) => headers.get(line.slice(0, headerLength(line)))
 
 const invalidHunk = (line: number, message: string) =>
-  new Error(`Invalid patch at line ${line}: ${message}`)
+  new Error(`Invalid patch hunk on line ${line}: ${message}`)
 
 const unwrapPatch = (text: string) => {
   const lines = text.trim().split(/\r?\n/)
@@ -115,7 +115,10 @@ const addChunkLine = (
 
       break
     default:
-      throw invalidHunk(lineNumber, 'Start each update line with a space, +, or -.')
+      throw invalidHunk(
+        lineNumber,
+        `Unexpected line found in update hunk: '${line}'. Every line should start with ' ' (context line), '+' (added line), or '-' (removed line)`,
+      )
   }
 }
 
@@ -160,12 +163,21 @@ const readChunks = (body: PatchBody) => {
       break
     }
 
+    if (chunks.length === 0 && marker === endOfFile) {
+      body.advance()
+
+      continue
+    }
+
     if (!chunks.at(-1)?.endOfFile || isChunkHeader(marker)) {
       chunks.push(readChunk(body, marker))
     } else if (marker === '') {
       body.advance()
     } else {
-      throw invalidHunk(body.lineNumber, 'Expected a @@ context marker after *** End of File.')
+      throw invalidHunk(
+        body.lineNumber,
+        `Expected update hunk to start with a @@ context marker, got: '${line}'`,
+      )
     }
   }
 
@@ -183,7 +195,7 @@ const readUpdate = (body: PatchBody, path: string, headerLine: number): PatchHun
   const chunks = readChunks(body)
 
   if (chunks.length === 0) {
-    throw invalidHunk(headerLine, `Update file hunk for '${path}' is empty.`)
+    throw invalidHunk(headerLine, `Update file hunk for path '${path}' is empty`)
   }
 
   return { kind: 'update', path, moveTo: destination, chunks }
@@ -207,7 +219,7 @@ const readHunk = (body: PatchBody, line: string): PatchHunk => {
     default:
       throw invalidHunk(
         lineNumber,
-        `Expected an Add File, Delete File, or Update File header, got '${trimmed}'.`,
+        `'${trimmed}' is not a valid hunk header. Valid hunk headers: '*** Add File: {path}', '*** Delete File: {path}', '*** Update File: {path}'`,
       )
   }
 }
@@ -215,8 +227,12 @@ const readHunk = (body: PatchBody, line: string): PatchHunk => {
 export const parsePatch = (text: string): ReadonlyArray<PatchHunk> => {
   const lines = unwrapPatch(text)
 
-  if (lines[0]?.trim() !== beginPatch || lines.at(-1)?.trim() !== endPatch) {
-    throw new Error(`Invalid patch: start with '${beginPatch}' and end with '${endPatch}'.`)
+  if (lines[0]?.trim() !== beginPatch) {
+    throw new Error(`Invalid patch: The first line of the patch must be '${beginPatch}'`)
+  }
+
+  if (lines.at(-1)?.trim() !== endPatch) {
+    throw new Error(`Invalid patch: The last line of the patch must be '${endPatch}'`)
   }
 
   const body = new PatchBody(lines.slice(1, -1))
@@ -227,7 +243,7 @@ export const parsePatch = (text: string): ReadonlyArray<PatchHunk> => {
   }
 
   if (hunks.length === 0) {
-    throw new Error('Invalid patch: no file operations.')
+    throw new Error('No files were modified.')
   }
 
   return hunks

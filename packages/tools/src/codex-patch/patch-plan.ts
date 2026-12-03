@@ -2,7 +2,7 @@ import { isUtf8 } from 'node:buffer'
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
-import { hasFileErrorCode } from '../file-error.ts'
+import { fileErrorMessage, hasFileErrorCode } from '../file-error.ts'
 import type { PatchHunk } from './patch-parser.ts'
 import { patchText } from './patch-text.ts'
 
@@ -35,7 +35,7 @@ export type FileChange =
     }
 
 export type PatchPlan = {
-  readonly directories: ReadonlyArray<string>
+  readonly directories: ReadonlyMap<string, boolean>
   readonly changes: ReadonlyArray<FileChange>
 }
 
@@ -87,8 +87,8 @@ const validFile = (path: string, entry: Entry) => {
 const originalText = async (path: string, signal: AbortSignal) => {
   const bytes = await readFile(path, { signal })
 
-  if (!isUtf8(bytes) || bytes.includes(0)) {
-    throw new Error(`${path} is binary or not UTF-8 text.`)
+  if (!isUtf8(bytes)) {
+    throw new Error('stream did not contain valid UTF-8')
   }
 
   return bytes.toString('utf8')
@@ -115,21 +115,15 @@ class PatchOverlay {
   async locate(
     path: string,
     follow: boolean,
-    makeParents = false,
+    parents: 'create' | 'inspect' | 'lock' = 'inspect',
     links = 0,
   ): Promise<{ path: string; entry: Entry }> {
     const parent = dirname(path)
-    let actual = path
 
-    if (parent !== path) {
-      const dir = await this.locate(parent, true, makeParents, links)
-
-      await this.checkParent(dir.path, dir.entry, makeParents)
-
-      actual = join(dir.path, basename(path))
-    }
-
-    const result = await this.locateEntry(actual)
+    const result =
+      parent === path
+        ? await this.locateEntry(path)
+        : await this.locateChild(parent, basename(path), parents, links)
 
     const { entry } = result
 
@@ -138,7 +132,7 @@ class PatchOverlay {
         throw new Error(`Too many symbolic links while resolving ${path}.`)
       }
 
-      return this.locate(resolve(dirname(actual), entry.target), true, makeParents, links + 1)
+      return this.locate(resolve(dirname(result.path), entry.target), true, parents, links + 1)
     }
 
     return result
@@ -164,26 +158,39 @@ class PatchOverlay {
     return { path: canonical, entry: this.edits.get(canonical) ?? entry }
   }
 
-  private async checkParent(path: string, entry: Entry, makeParents: boolean) {
-    if (entry.kind === 'directory') {
-      return
-    }
+  private async locateChild(
+    parent: string,
+    name: string,
+    parents: 'create' | 'inspect' | 'lock',
+    links: number,
+  ) {
+    const directory = await this.locate(parent, true, parents, links)
 
-    if (entry.kind !== 'missing') {
-      throw new Error(`Parent path is not a directory: ${path}`)
-    }
+    const path = join(directory.path, name)
 
-    if (makeParents) {
-      if ((await this.original(path)).kind !== 'missing') {
-        throw new Error(`Cannot replace a file with a directory in the same patch: ${path}`)
+    if (directory.entry.kind !== 'directory') {
+      if (parents === 'lock') {
+        return { path, entry: missing }
       }
 
-      this.edits.set(path, { kind: 'directory' })
+      if (directory.entry.kind !== 'missing') {
+        throw new Error(`Parent path is not a directory: ${directory.path}`)
+      }
+
+      if (parents === 'create') {
+        this.edits.set(directory.path, { kind: 'directory' })
+      }
     }
+
+    if (this.edits.get(directory.path)?.kind === 'directory') {
+      return { path, entry: this.edits.get(path) ?? missing }
+    }
+
+    return this.locateEntry(path)
   }
 
   async write(path: string, contents: string) {
-    const target = await this.locate(path, true, true)
+    const target = await this.locate(path, true, 'create')
 
     validFile(target.path, target.entry)
 
@@ -194,15 +201,19 @@ class PatchOverlay {
   }
 
   async remove(path: string) {
-    const target = await this.locate(path, false)
+    try {
+      const target = await this.locate(path, false)
 
-    validFile(target.path, target.entry)
+      validFile(target.path, target.entry)
 
-    if (target.entry.kind === 'missing') {
-      throw new Error(`Cannot delete missing file: ${path}`)
+      if (target.entry.kind === 'missing') {
+        throw new Error('No such file or directory')
+      }
+
+      this.edits.set(target.path, missing)
+    } catch (error) {
+      throw new Error(`Failed to delete file ${path}`, { cause: error })
     }
-
-    this.edits.set(target.path, missing)
   }
 
   async update(
@@ -211,23 +222,12 @@ class PatchOverlay {
     cwd: string,
     signal: AbortSignal,
   ) {
-    const target = await this.locate(path, true)
-
-    const { entry } = target
-
-    if (entry.kind !== 'text' && entry.kind !== 'file') {
-      throw new Error(
-        `Cannot update ${path}: ${entry.kind === 'missing' ? 'file not found' : 'not a regular file'}.`,
-      )
-    }
-
-    const contents =
-      entry.kind === 'text' ? entry.contents : await originalText(target.path, signal)
+    const { target, contents, mode } = await this.readUpdate(path, signal)
 
     const edited = patchText(contents, chunks, path)
 
     if (moveTo === undefined) {
-      this.edits.set(target.path, { kind: 'text', contents: edited, mode: entry.mode })
+      this.edits.set(target, { kind: 'text', contents: edited, mode })
 
       return
     }
@@ -243,8 +243,36 @@ class PatchOverlay {
     await this.remove(path)
   }
 
+  private async readUpdate(path: string, signal: AbortSignal) {
+    try {
+      const target = await this.locate(path, true)
+
+      const { entry } = target
+
+      if (entry.kind === 'text') {
+        return { target: target.path, contents: entry.contents, mode: entry.mode }
+      }
+
+      if (entry.kind === 'file') {
+        return {
+          target: target.path,
+          contents: await originalText(target.path, signal),
+          mode: entry.mode,
+        }
+      }
+
+      throw new Error(
+        entry.kind === 'missing' ? 'No such file or directory (os error 2)' : 'not a regular file',
+      )
+    } catch (error) {
+      throw new Error(`Failed to read file to update ${path}: ${fileErrorMessage(error)}`, {
+        cause: error,
+      })
+    }
+  }
+
   toPlan(): PatchPlan {
-    const directories: Array<string> = []
+    const directories = new Map<string, boolean>()
     const changes: Array<FileChange> = []
 
     for (const [path, entry] of this.edits) {
@@ -252,7 +280,7 @@ class PatchOverlay {
 
       switch (entry.kind) {
         case 'directory':
-          directories.push(path)
+          directories.set(path, existed)
 
           break
         case 'text':
@@ -284,9 +312,9 @@ export const patchLockKeys = async (paths: ReadonlyArray<string>) => {
   const keys = new Set(paths)
 
   for (const path of paths) {
-    keys.add((await overlay.locate(path, false)).path)
+    keys.add((await overlay.locate(path, false, 'lock')).path)
 
-    keys.add((await overlay.locate(path, true)).path)
+    keys.add((await overlay.locate(path, true, 'lock')).path)
   }
 
   return [...keys].sort()
