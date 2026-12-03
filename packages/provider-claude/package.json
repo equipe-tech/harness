@@ -2,6 +2,9 @@
   "name": "@harness/provider-claude",
   "private": true,
   "type": "module",
+  "exports": {
+    "./provider-claude": "./src/provider-claude.ts"
+  },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
     "@harness/agent-loop": "workspace:*",

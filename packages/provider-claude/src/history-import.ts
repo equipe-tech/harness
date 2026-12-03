@@ -1,0 +1,192 @@
+import { createHash } from 'node:crypto'
+
+import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
+import type { ToolCallId } from '@harness/contracts/ids'
+
+import type { AssistantBlock, Text, UserBlock } from './cli-protocol.ts'
+import { mcpName, mcpPrefix, toolResult } from './mcp-inband.ts'
+
+export type ReplayFrame =
+  | { readonly _tag: 'User'; readonly content: Array<UserBlock> }
+  | { readonly _tag: 'Assistant'; readonly content: ReadonlyArray<AssistantBlock> }
+
+export const textBlock = (text: string): Text => ({ type: 'text', text })
+
+const formatItem = (item: ResponseItem): string => {
+  switch (item._tag) {
+    case 'AssistantText':
+      return item.text
+    case 'Reasoning':
+      return `REASONING: ${item.text}`
+    case 'ToolCall':
+      return `TOOL CALL ${item.name} (${item.toolCallId}): ${JSON.stringify(item.arguments)}`
+  }
+}
+
+const formatMessage = (message: ModelMessage): string => {
+  switch (message._tag) {
+    case 'UserMessage':
+      return `USER: ${message.text}`
+    case 'RunNote':
+      return `RUN NOTE: ${message.text}`
+    case 'ToolResult':
+      return `TOOL RESULT (${message.toolCallId}, ${message.outcome._tag}): ${toolResult(message.outcome).text}`
+    case 'ModelResponse':
+      return `ASSISTANT:\n${message.items.map(formatItem).join('\n')}`
+  }
+}
+
+export const labeledHistory = (messages: ReadonlyArray<ModelMessage>): Text =>
+  textBlock(messages.map(formatMessage).join('\n\n'))
+
+const validId = /^[a-zA-Z0-9_-]{1,64}$/
+
+const replayIds = (messages: ReadonlyArray<ModelMessage>) => {
+  const ids = new Set(
+    messages.flatMap((message) => {
+      if (message._tag === 'ToolResult') {
+        return [message.toolCallId]
+      }
+
+      if (message._tag !== 'ModelResponse') {
+        return []
+      }
+
+      return message.items.flatMap((item) => (item._tag === 'ToolCall' ? [item.toolCallId] : []))
+    }),
+  )
+
+  const taken = new Set<string>([...ids].filter((id) => validId.test(id)))
+  const rewritten = new Map<ToolCallId, string>()
+
+  for (const id of ids) {
+    if (validId.test(id)) {
+      continue
+    }
+
+    let attempt = 0
+    let alias: string
+
+    do {
+      alias = `toolu_harness_${createHash('sha256')
+        .update(JSON.stringify([id, attempt++]))
+        .digest('hex')
+        .slice(0, 40)}`
+    } while (taken.has(alias))
+
+    taken.add(alias)
+
+    rewritten.set(id, alias)
+  }
+
+  return (id: ToolCallId) => rewritten.get(id) ?? id
+}
+
+const thinkingBlock = (
+  item: Extract<ResponseItem, { _tag: 'Reasoning' }>,
+  model: string,
+): ReadonlyArray<AssistantBlock> => {
+  if (item.signature?.model === model) {
+    return [{ type: 'thinking', thinking: item.text, signature: item.signature.value }]
+  }
+
+  return item.text ? [textBlock(item.text)] : []
+}
+
+const assistantBlocks = (
+  items: ReadonlyArray<ResponseItem>,
+  model: string,
+  toWireId: (id: ToolCallId) => string,
+) =>
+  items.flatMap((item): ReadonlyArray<AssistantBlock> => {
+    switch (item._tag) {
+      case 'AssistantText':
+        return item.text ? [textBlock(item.text)] : []
+      case 'Reasoning':
+        return thinkingBlock(item, model)
+      case 'ToolCall': {
+        const { arguments: args, name, toolCallId } = item
+        const input = typeof args === 'object' && args !== null && !Array.isArray(args) ? args : {}
+
+        return [
+          { type: 'tool_use', id: toWireId(toolCallId), name: mcpPrefix + mcpName(name), input },
+        ]
+      }
+      default:
+        return []
+    }
+  })
+
+export const structuredHistory = (
+  messages: ReadonlyArray<ModelMessage>,
+  model: string,
+): ReadonlyArray<ReplayFrame> | undefined => {
+  const frames: Array<ReplayFrame> = []
+  const toWireId = replayIds(messages)
+  const unanswered = new Set<string>()
+
+  const appendUser = (block: UserBlock) => {
+    const last = frames.at(-1)
+
+    if (last?._tag === 'User') {
+      last.content.push(block)
+    } else {
+      frames.push({ _tag: 'User', content: [block] })
+    }
+  }
+
+  const appendAssistant = (items: ReadonlyArray<ResponseItem>) => {
+    const content = assistantBlocks(items, model, toWireId)
+
+    if (!content.length) {
+      return true
+    }
+
+    if (frames.at(-1)?._tag !== 'User' || unanswered.size) {
+      return false
+    }
+
+    frames.push({ _tag: 'Assistant', content })
+
+    for (const block of content) {
+      if (block.type === 'tool_use') {
+        unanswered.add(block.id)
+      }
+    }
+
+    return true
+  }
+
+  const append = (message: ModelMessage) => {
+    switch (message._tag) {
+      case 'ModelResponse':
+        return appendAssistant(message.items)
+      case 'ToolResult': {
+        const tool_use_id = toWireId(message.toolCallId)
+
+        if (!unanswered.delete(tool_use_id)) {
+          return false
+        }
+
+        const { text, isError } = toolResult(message.outcome)
+        const block = { type: 'tool_result', tool_use_id, content: text } satisfies UserBlock
+
+        appendUser(isError ? { ...block, is_error: true } : block)
+
+        return true
+      }
+      default:
+        if (unanswered.size) {
+          return false
+        }
+
+        appendUser(textBlock(message._tag === 'RunNote' ? formatMessage(message) : message.text))
+
+        return true
+    }
+  }
+
+  const accepted = messages.every(append)
+
+  return accepted && frames.at(-1)?._tag === 'User' && unanswered.size === 0 ? frames : undefined
+}
