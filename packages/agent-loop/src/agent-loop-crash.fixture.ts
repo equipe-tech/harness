@@ -26,9 +26,10 @@ const provider = scriptedProvider([
         ),
       ),
       Stream.concat(
-        Stream.fromEffect(Effect.sync(() => process.stdout.write('!'))).pipe(Stream.drain),
+        Stream.fromEffect(Effect.sync(() => process.kill(process.pid, 'SIGKILL'))).pipe(
+          Stream.drain,
+        ),
       ),
-      Stream.concat(Stream.never),
     ),
 ])
 
@@ -37,11 +38,7 @@ const tools = [
     ...testToolDefinition('write-marker'),
     parallel: false,
     run: () =>
-      writeMarker(marker).pipe(
-        Effect.andThen(signal(started)),
-        Effect.andThen(Effect.promise(() => Bun.stdin.stream().getReader().read())),
-        Effect.andThen(Effect.never),
-      ),
+      writeMarker(marker).pipe(Effect.andThen(signal(started)), Effect.andThen(Effect.never)),
   },
 ]
 

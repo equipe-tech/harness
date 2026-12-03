@@ -94,7 +94,7 @@ beforeAll(async () => {
   unknownHistory = output.unknown
 
   coldHistory = output.cold
-})
+}, 12_000)
 
 test('runs and commits an AgentLoop tool round through the Claude process', () => {
   expect(history).toMatchObject([

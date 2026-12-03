@@ -1,6 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect } from 'effect'
-import type { Scope } from 'effect'
+import { Deferred, Duration, Effect } from 'effect'
+import type { Clock, Scope } from 'effect'
 
 import type { ClaudeProcess } from './claude-process.ts'
 import type { ClaudeSession } from './session-plan.ts'
@@ -15,9 +15,9 @@ export type Parked = {
 type Entry = Parked & { readonly taken: Deferred.Deferred<void> }
 
 const maxParked = 4
-const idleTimeout = '1 hour'
+const idleTimeout = Duration.hours(1)
 
-export const makeSessionCache = (owner: Scope.Scope) => {
+export const makeSessionCache = (owner: Scope.Scope, clock: Clock.Clock) => {
   const parked = new Map<ThreadId, Entry>()
   const retiring = new Map<ThreadId, Deferred.Deferred<void>>()
 
@@ -69,7 +69,7 @@ export const makeSessionCache = (owner: Scope.Scope) => {
     }
 
     yield* Effect.raceFirst(
-      Effect.sleep(idleTimeout).pipe(Effect.as(true)),
+      clock.sleep(idleTimeout).pipe(Effect.as(true)),
       Deferred.await(entry.taken).pipe(Effect.as(false)),
     ).pipe(
       Effect.flatMap((expired) => (expired ? retire(id, entry) : Effect.void)),

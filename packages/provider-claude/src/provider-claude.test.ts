@@ -28,25 +28,6 @@ const text = (value: string): ProviderEvent => ({
 const run = <A, E>(program: Effect.Effect<A, E, ModelProvider>, layer = stubLayer()) =>
   Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('6 seconds')))
 
-let thinking: ReadonlyArray<ProviderEvent>
-let held: ReadonlyArray<ProviderEvent>
-let parallel: ReadonlyArray<ProviderEvent>
-let serial: ReadonlyArray<ProviderEvent>
-let ready: ReadonlyArray<ProviderEvent>
-let imported: ReadonlyArray<ProviderEvent>
-let fallback: ReadonlyArray<ProviderEvent>
-let exited: ProviderError
-let denied: ProviderError
-let allowed: ReadonlyArray<ProviderEvent>
-let interrupted: Awaited<ReturnType<typeof interruptScenario>>
-let switchedAlias: ReadonlyArray<ProviderEvent>
-let aliasReplay: ReadonlyArray<ProviderEvent>
-let freshCharge: ProviderError
-let protocol: Awaited<ReturnType<typeof protocolScenario>>
-let unclaimed: ReadonlyArray<ProviderEvent>
-let unmatched: ProviderError
-let reviewCases: Awaited<ReturnType<typeof reviewScenarios>>
-
 const read = (prompt: string) => readEvents(request([user(prompt)]))
 
 const heldScenario = Effect.gen(function* () {
@@ -219,8 +200,6 @@ const parkedHandoffCharge = () =>
     )
   })
 
-let parkedCharge: Awaited<ReturnType<typeof parkedHandoffCharge>>
-
 const protocolScenario = () =>
   Promise.all([
     run(read('unknown-control')),
@@ -252,241 +231,292 @@ const interruptScenario = () =>
     ),
   )
 
-beforeAll(async () => {
-  const results = await Promise.all([
-    run(read('think')),
-    run(heldScenario),
-    run(multipleCalls('parallel')),
-    run(multipleCalls('serial')),
-    run(readyScenario),
-    run(importScenario),
-    run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
-    run(read('exit').pipe(Effect.flip)),
-    run(read('credits').pipe(Effect.flip)),
-    run(read('credits'), stubLayer({ allowUsageCredits: true })),
-    interruptScenario(),
-    run(aliasScenario),
-    run(freshCredits),
-    protocolScenario(),
-    run(read('unclaimed-tool')),
-    run(read('unmatched-claim').pipe(Effect.flip)),
-    run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
-    reviewScenarios(),
-    parkedHandoffCharge(),
-  ])
+describe('responses and tool handoffs', () => {
+  let thinking: ReadonlyArray<ProviderEvent>
+  let held: ReadonlyArray<ProviderEvent>
+  let parallel: ReadonlyArray<ProviderEvent>
+  let serial: ReadonlyArray<ProviderEvent>
+  let ready: ReadonlyArray<ProviderEvent>
+  let exited: ProviderError
+  let unclaimed: ReadonlyArray<ProviderEvent>
+  let unmatched: ProviderError
 
-  thinking = results[0]
+  beforeAll(async () => {
+    const results = await Promise.all([
+      run(read('think')),
+      run(heldScenario),
+      run(multipleCalls('parallel')),
+      run(multipleCalls('serial')),
+      run(readyScenario),
+      run(read('exit').pipe(Effect.flip)),
+      run(read('unclaimed-tool')),
+      run(read('unmatched-claim').pipe(Effect.flip)),
+    ])
 
-  held = results[1]
+    thinking = results[0]
 
-  parallel = results[2]
+    held = results[1]
 
-  serial = results[3]
+    parallel = results[2]
 
-  ready = results[4]
+    serial = results[3]
 
-  imported = results[5]
+    ready = results[4]
 
-  fallback = results[6]
+    exited = results[5]
 
-  exited = results[7]
+    unclaimed = results[6]
 
-  denied = results[8]
+    unmatched = results[7]
+  })
 
-  allowed = results[9]
-
-  interrupted = results[10]
-
-  aliasReplay = results[11]
-
-  freshCharge = results[12]
-
-  protocol = results[13]
-
-  unclaimed = results[14]
-
-  unmatched = results[15]
-
-  switchedAlias = results[16]
-
-  reviewCases = results[17]
-
-  parkedCharge = results[18]
-})
-
-test('streams deltas and signed reasoning and reports usage once', () => {
-  expect(thinking).toEqual([
-    {
-      _tag: 'ItemClosed',
-      item: {
-        _tag: 'Reasoning',
-        text: 'private thought',
-        signature: { model: 'stub-model', value: 'signature-token' },
+  test('streams deltas and signed reasoning and reports usage once', () => {
+    expect(thinking).toEqual([
+      {
+        _tag: 'ItemClosed',
+        item: {
+          _tag: 'Reasoning',
+          text: 'private thought',
+          signature: { model: 'stub-model', value: 'signature-token' },
+        },
       },
-    },
-    { _tag: 'TextDelta', text: 'Hello' },
-    { _tag: 'TextDelta', text: ' there' },
-    text('Hello there'),
-    { _tag: 'ResponseEnded', stopReason: 'Stop', unfinished: false, usage },
-  ])
-})
+      { _tag: 'TextDelta', text: 'Hello' },
+      { _tag: 'TextDelta', text: ' there' },
+      text('Hello there'),
+      { _tag: 'ResponseEnded', stopReason: 'Stop', unfinished: false, usage },
+    ])
+  })
 
-test('answers a held MCP invocation on the same process without usage credit opt-in', () => {
-  expect(held).toMatchObject([
-    { _tag: 'ItemClosed', item: toolResponse(0) },
-    { _tag: 'ResponseEnded', stopReason: 'ToolUse', usage },
-    { _tag: 'TextDelta', text: '[{"id":"mcp-10","value":"held result","failed":false}]' },
-    text('[{"id":"mcp-10","value":"held result","failed":false}]'),
-    { _tag: 'ResponseEnded', stopReason: 'Stop', usage },
-  ])
-})
+  test('answers a held MCP invocation on the same process without usage credit opt-in', () => {
+    expect(held).toMatchObject([
+      { _tag: 'ItemClosed', item: toolResponse(0) },
+      { _tag: 'ResponseEnded', stopReason: 'ToolUse', usage },
+      { _tag: 'TextDelta', text: '[{"id":"mcp-10","value":"held result","failed":false}]' },
+      text('[{"id":"mcp-10","value":"held result","failed":false}]'),
+      { _tag: 'ResponseEnded', stopReason: 'Stop', usage },
+    ])
+  })
 
-test('correlates concurrent same-name calls when results arrive in reverse order', () => {
-  expect(parallel.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
-    { _tag: 'ItemClosed', item: toolResponse(0) },
-    { _tag: 'ItemClosed', item: toolResponse(1) },
-    text(
-      '[{"id":"mcp-11","value":"second","failed":false},{"id":"mcp-10","value":"first","failed":false}]',
-    ),
-  ])
-})
+  test('correlates concurrent same-name calls when results arrive in reverse order', () => {
+    expect(parallel.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
+      { _tag: 'ItemClosed', item: toolResponse(0) },
+      { _tag: 'ItemClosed', item: toolResponse(1) },
+      text(
+        '[{"id":"mcp-11","value":"second","failed":false},{"id":"mcp-10","value":"first","failed":false}]',
+      ),
+    ])
+  })
 
-test('queues a result until the CLI issues its matching serial tools/call', () => {
-  expect(serial.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
-    { _tag: 'ItemClosed', item: toolResponse(0) },
-    { _tag: 'ItemClosed', item: toolResponse(1) },
-    text(
-      '[{"id":"mcp-10","value":"first","failed":false},{"id":"mcp-11","value":"second","failed":false}]',
-    ),
-  ])
-})
+  test('queues a result until the CLI issues its matching serial tools/call', () => {
+    expect(serial.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
+      { _tag: 'ItemClosed', item: toolResponse(0) },
+      { _tag: 'ItemClosed', item: toolResponse(1) },
+      text(
+        '[{"id":"mcp-10","value":"first","failed":false},{"id":"mcp-11","value":"second","failed":false}]',
+      ),
+    ])
+  })
 
-test('adds user input to the same ready process', () => {
-  expect(ready).toContainEqual(text('turn 2'))
-})
+  test('adds user input to the same ready process', () => {
+    expect(ready).toContainEqual(text('turn 2'))
+  })
 
-test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
-  expect(imported).toContainEqual(
-    text(
-      '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"old answer"}]}]',
-    ),
-  )
-})
+  test('reports a process that exits without completing the response', () => {
+    expect(exited.reason).toBe('TransportFailed')
+    expect(exited.message).toContain('exit code 3')
+  })
 
-test('relaunches with one labeled message when the CLI refuses structured import', () => {
-  expect(fallback).toContainEqual(
-    text('USER: edited\n\nASSISTANT:\nREASONING: old thought\nold answer\n\nUSER: import'),
-  )
-})
+  test('ends when the CLI skips the MCP claim for an unlisted tool', () => {
+    expect(unclaimed).toMatchObject([
+      { _tag: 'ItemClosed', item: { _tag: 'ToolCall', name: 'unlisted' } },
+      { _tag: 'ResponseEnded', stopReason: 'ToolUse' },
+    ])
+  })
 
-test('reports a process that exits without completing the response', () => {
-  expect(exited.reason).toBe('TransportFailed')
-  expect(exited.message).toContain('exit code 3')
-})
-
-test('stops a tool handoff when the CLI reports an overage charge unless allowed', () => {
-  expect(denied.reason).toBe('BillingRestricted')
-
-  expect(allowed.at(-1)).toEqual({
-    _tag: 'ResponseEnded',
-    stopReason: 'ToolUse',
-    unfinished: false,
-    usage,
+  test('fails an MCP claim that does not match the streamed tool call', () => {
+    expect(unmatched.reason).toBe('InvalidResponse')
+    expect(unmatched.message).toContain('did not match')
   })
 })
 
-test('replays thinking signed by the concrete model selected by an alias', () => {
-  expect(aliasReplay).toContainEqual(
-    text(
-      '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"private thought","signature":"signature-token"},{"type":"text","text":"Hello there"}]}]',
-    ),
-  )
-})
+describe('history replay', () => {
+  let imported: ReadonlyArray<ProviderEvent>
+  let fallback: ReadonlyArray<ProviderEvent>
+  let aliasReplay: ReadonlyArray<ProviderEvent>
+  let switchedAlias: ReadonlyArray<ProviderEvent>
 
-test('imports thinking as text when the alias now resolves to another model', () => {
-  expect(switchedAlias).toContainEqual(
-    text(
-      '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there"}]}]',
-    ),
-  )
-})
+  beforeAll(async () => {
+    const results = await Promise.all([
+      run(importScenario),
+      run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
+      run(aliasScenario),
+      run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
+    ])
 
-test('rejects a charge received while retiring a parked process for a fresh request', () => {
-  expect(freshCharge.reason).toBe('BillingRestricted')
-})
+    imported = results[0]
 
-test('treats a billing phrase in a successful answer as text', () => {
-  expect(Result.getOrThrow(reviewCases[0])).toContainEqual(
-    text('The phrase is out of extra usage.'),
-  )
-})
+    fallback = results[1]
 
-test('recognizes a structured credits rejection without billing text', () => {
-  expect(reviewCases[1]).toMatchObject({
-    _tag: 'Failure',
-    failure: { reason: 'BillingRestricted' },
+    aliasReplay = results[2]
+
+    switchedAlias = results[3]
+  })
+
+  test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
+    expect(imported).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"old answer"}]}]',
+      ),
+    )
+  })
+
+  test('relaunches with one labeled message when the CLI refuses structured import', () => {
+    expect(fallback).toContainEqual(
+      text('USER: edited\n\nASSISTANT:\nREASONING: old thought\nold answer\n\nUSER: import'),
+    )
+  })
+
+  test('replays thinking signed by the concrete model selected by an alias', () => {
+    expect(aliasReplay).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"private thought","signature":"signature-token"},{"type":"text","text":"Hello there"}]}]',
+      ),
+    )
+  })
+
+  test('imports thinking as text when the alias now resolves to another model', () => {
+    expect(switchedAlias).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there"}]}]',
+      ),
+    )
   })
 })
 
-test('rejects a success that has result text but no closed text block', () => {
-  expect(reviewCases[2]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidResponse' } })
-})
+describe('usage credits', () => {
+  let denied: ProviderError
+  let allowed: ReadonlyArray<ProviderEvent>
+  let freshCharge: ProviderError
+  let parkedCharge: Awaited<ReturnType<typeof parkedHandoffCharge>>
 
-test('rejects colliding tool aliases at the request boundary', () => {
-  expect(reviewCases[3]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidRequest' } })
-})
+  beforeAll(async () => {
+    const results = await Promise.all([
+      run(read('credits').pipe(Effect.flip)),
+      run(read('credits'), stubLayer({ allowUsageCredits: true })),
+      run(freshCredits),
+      parkedHandoffCharge(),
+    ])
 
-test('preserves array tool arguments when structured replay cannot represent them', () => {
-  expect(Result.getOrThrow(reviewCases[4])).toContainEqual(
-    text(
-      'USER: original\n\nASSISTANT:\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
-    ),
-  )
-})
+    denied = results[0]
 
-test('blocks a held tool reply when overage was read before the next request', () => {
-  expect(parkedCharge.log).not.toContain('"toolReply":')
-  expect(parkedCharge.log.match(/"launch":/g)).toHaveLength(1)
+    allowed = results[1]
 
-  expect(parkedCharge.output).toMatchObject({
-    _tag: 'Failure',
-    failure: { reason: 'BillingRestricted' },
+    freshCharge = results[2]
+
+    parkedCharge = results[3]
+  })
+
+  test('stops a tool handoff when the CLI reports an overage charge unless allowed', () => {
+    expect(denied.reason).toBe('BillingRestricted')
+
+    expect(allowed.at(-1)).toEqual({
+      _tag: 'ResponseEnded',
+      stopReason: 'ToolUse',
+      unfinished: false,
+      usage,
+    })
+  })
+
+  test('rejects a charge received while retiring a parked process for a fresh request', () => {
+    expect(freshCharge.reason).toBe('BillingRestricted')
+  })
+
+  test('blocks a held tool reply when overage was read before the next request', () => {
+    expect(parkedCharge.log).not.toContain('"toolReply":')
+    expect(parkedCharge.log.match(/"launch":/g)).toHaveLength(1)
+
+    expect(parkedCharge.output).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'BillingRestricted' },
+    })
   })
 })
 
-test('answers an unknown control request with an error', () => {
-  expect(protocol[0]).toContainEqual(text('error'))
+describe('request and response validation', () => {
+  let reviewCases: Awaited<ReturnType<typeof reviewScenarios>>
+
+  beforeAll(async () => {
+    reviewCases = await reviewScenarios()
+  })
+
+  test('treats a billing phrase in a successful answer as text', () => {
+    expect(Result.getOrThrow(reviewCases[0])).toContainEqual(
+      text('The phrase is out of extra usage.'),
+    )
+  })
+
+  test('recognizes a structured credits rejection without billing text', () => {
+    expect(reviewCases[1]).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'BillingRestricted' },
+    })
+  })
+
+  test('rejects a success that has result text but no closed text block', () => {
+    expect(reviewCases[2]).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'InvalidResponse' },
+    })
+  })
+
+  test('rejects colliding tool aliases at the request boundary', () => {
+    expect(reviewCases[3]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidRequest' } })
+  })
+
+  test('preserves array tool arguments when structured replay cannot represent them', () => {
+    expect(Result.getOrThrow(reviewCases[4])).toContainEqual(
+      text(
+        'USER: original\n\nASSISTANT:\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
+      ),
+    )
+  })
 })
 
-test('ignores unrelated fields on an unknown stream event', () => {
-  expect(protocol[1]).toContainEqual(text('forward compatible'))
-})
+describe('protocol compatibility', () => {
+  let protocol: Awaited<ReturnType<typeof protocolScenario>>
 
-test('reports a malformed result without waiting for more input', () => {
-  expect(protocol[2].reason).toBe('InvalidResponse')
-})
+  beforeAll(async () => {
+    protocol = await protocolScenario()
+  })
 
-test('reports a malformed tool block without waiting for more input', () => {
-  expect(protocol[3].reason).toBe('InvalidResponse')
-})
+  test('answers an unknown control request with an error', () => {
+    expect(protocol[0]).toContainEqual(text('error'))
+  })
 
-test('reports a malformed MCP request without waiting for more input', () => {
-  expect(protocol[4].reason).toBe('InvalidResponse')
-})
+  test('ignores unrelated fields on an unknown stream event', () => {
+    expect(protocol[1]).toContainEqual(text('forward compatible'))
+  })
 
-test('ends when the CLI skips the MCP claim for an unlisted tool', () => {
-  expect(unclaimed).toMatchObject([
-    { _tag: 'ItemClosed', item: { _tag: 'ToolCall', name: 'unlisted' } },
-    { _tag: 'ResponseEnded', stopReason: 'ToolUse' },
-  ])
-})
+  test('reports a malformed result without waiting for more input', () => {
+    expect(protocol[2].reason).toBe('InvalidResponse')
+  })
 
-test('fails an MCP claim that does not match the streamed tool call', () => {
-  expect(unmatched.reason).toBe('InvalidResponse')
-  expect(unmatched.message).toContain('did not match')
+  test('reports a malformed tool block without waiting for more input', () => {
+    expect(protocol[3].reason).toBe('InvalidResponse')
+  })
+
+  test('reports a malformed MCP request without waiting for more input', () => {
+    expect(protocol[4].reason).toBe('InvalidResponse')
+  })
 })
 
 describe('interrupt', () => {
+  let interrupted: Awaited<ReturnType<typeof interruptScenario>>
+
+  beforeAll(async () => {
+    interrupted = await interruptScenario()
+  })
+
   test('sends an interrupt control frame and retires the process', () => {
     expect(interrupted.output.partial).toEqual([{ _tag: 'TextDelta', text: 'partial' }])
     expect(interrupted.log).toContain('{"interrupt":true}')

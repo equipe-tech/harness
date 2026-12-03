@@ -1,7 +1,21 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
-import { Option, Schema } from 'effect'
+import { getOrUndefined, isSome } from 'effect/Option'
+import type { Option } from 'effect/Option'
+import type { Json } from 'effect/Schema'
+
+if (process.argv.includes('--version')) {
+  const version = process.env.STUB_VERSION_FILE
+    ? readFileSync(process.env.STUB_VERSION_FILE, 'utf8')
+    : '2.1.332'
+
+  await Bun.write(Bun.stdout, `${version} (Claude Code stub)\n`)
+
+  process.exit(0)
+}
+
+const Schema = await import('effect/Schema')
 
 const decode = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -47,17 +61,17 @@ const decode = Schema.decodeUnknownOption(
   ),
 )
 
-type Frame = Option.Option.Value<ReturnType<typeof decode>>
+type Frame = Option.Value<ReturnType<typeof decode>>
 
-const emit = (payload: Schema.Json) => process.stdout.write(`${JSON.stringify(payload)}\n`)
+const emit = (payload: Json) => process.stdout.write(`${JSON.stringify(payload)}\n`)
 
-const record = (payload: Schema.Json) => {
+const record = (payload: Json) => {
   if (process.env.STUB_LOG) {
     appendFileSync(process.env.STUB_LOG, `${JSON.stringify(payload)}\n`)
   }
 }
 
-const event = (type: string, data: Readonly<Record<string, Schema.Json>> = {}) =>
+const event = (type: string, data: Readonly<Record<string, Json>> = {}) =>
   emit({ type: 'stream_event', event: { type, ...data } })
 
 const limit = (isUsingOverage: boolean) =>
@@ -80,10 +94,10 @@ const end = (stop_reason: string) => {
   event('message_stop')
 }
 
-const control = (request_id: string, request: Schema.Json) =>
+const control = (request_id: string, request: Json) =>
   emit({ type: 'control_request', request_id, request })
 
-const rpc = (id: number, method: string, params: Schema.Json = {}) =>
+const rpc = (id: number, method: string, params: Json = {}) =>
   control(`mcp-${id}`, {
     subtype: 'mcp_message',
     server_name: 'custom-tools',
@@ -160,10 +174,10 @@ const parseToolResult = Schema.decodeUnknownOption(
   Schema.Struct({ type: Schema.Literal('tool_result'), content: Schema.String }),
 )
 
-const responses: Array<Schema.Json> = []
+const responses: Array<Json> = []
 let remaining = 0
 let serial = false
-const imported: Array<Schema.Json> = []
+const imported: Array<Json> = []
 let pending: Array<string> = []
 let listed = false
 let turns = 0
@@ -381,7 +395,7 @@ const controlResponse = ({ response }: Frame) => {
   }
 }
 
-const holdUser = (content: ReadonlyArray<Schema.Json>) => {
+const holdUser = (content: ReadonlyArray<Json>) => {
   imported.push({ type: 'user', content })
 
   return result(process.env.STUB_REFUSE_IMPORT === '1' ? 'error_during_execution' : 'success')
@@ -394,8 +408,8 @@ const receiveUser = (frame: Frame) => {
     return holdUser(blocks)
   }
 
-  const content = Option.getOrUndefined(parseUser(blocks[0]))
-  const tool = Option.getOrUndefined(parseToolResult(blocks[0]))
+  const content = getOrUndefined(parseUser(blocks[0]))
+  const tool = getOrUndefined(parseToolResult(blocks[0]))
   const input = content?.text ?? tool?.content ?? ''
 
   if (listed) {
@@ -458,36 +472,28 @@ const receive = (frame: Frame) => {
   receiveUser(frame)
 }
 
-if (process.argv.includes('--version')) {
-  const version = process.env.STUB_VERSION_FILE
-    ? readFileSync(process.env.STUB_VERSION_FILE, 'utf8')
-    : '2.1.332'
+const promptFile = process.argv[process.argv.indexOf('--system-prompt-file') + 1] ?? ''
 
-  process.stdout.write(`${version} (Claude Code stub)\n`)
-} else {
-  const promptFile = process.argv[process.argv.indexOf('--system-prompt-file') + 1] ?? ''
+record({
+  launch: process.pid,
+  prompt: readFileSync(promptFile, 'utf8'),
+  mcpTimeout: process.env.MCP_TOOL_TIMEOUT ?? '',
+  model: process.argv[process.argv.indexOf('--model') + 1] ?? '',
+  override: ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK'].filter((key) =>
+    Object.hasOwn(process.env, key),
+  ),
+})
 
-  record({
-    launch: process.pid,
-    prompt: readFileSync(promptFile, 'utf8'),
-    mcpTimeout: process.env.MCP_TOOL_TIMEOUT ?? '',
-    model: process.argv[process.argv.indexOf('--model') + 1] ?? '',
-    override: ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK'].filter((key) =>
-      Object.hasOwn(process.env, key),
-    ),
-  })
+rpc(1, 'initialize')
 
-  rpc(1, 'initialize')
+for await (const line of createInterface({ input: process.stdin })) {
+  const frame = decode(line)
 
-  for await (const line of createInterface({ input: process.stdin })) {
-    const frame = decode(line)
-
-    if (Option.isSome(frame)) {
-      receive(frame.value)
-    }
+  if (isSome(frame)) {
+    receive(frame.value)
   }
+}
 
-  if (chargeOnClose) {
-    limit(true)
-  }
+if (chargeOnClose) {
+  limit(true)
 }

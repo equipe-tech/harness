@@ -396,38 +396,14 @@ const crashChild = async (database: string, marker: string) => {
   const fixture = fileURLToPath(new URL('./agent-loop-crash.fixture.ts', import.meta.url))
 
   const child = Bun.spawn([process.execPath, fixture, database, marker], {
-    stdin: 'pipe',
-    stdout: 'pipe',
+    stdin: 'ignore',
+    stdout: 'ignore',
     stderr: 'inherit',
   })
 
-  const output = child.stdout.getReader()
+  await child.exited
 
-  try {
-    const ready = await Effect.runPromise(
-      Effect.promise(() => output.read()).pipe(Effect.timeout('2 seconds')),
-    )
-
-    if (ready.done || new TextDecoder().decode(ready.value) !== '!') {
-      throw new Error('The child exited before the tool wrote its marker')
-    }
-
-    const beforeKill = await readFile(marker, 'utf8')
-
-    child.kill('SIGKILL')
-
-    await child.exited
-
-    return { beforeKill, signal: child.signalCode }
-  } finally {
-    if (child.exitCode === null) {
-      child.kill('SIGKILL')
-    }
-
-    await child.exited
-
-    await output.cancel()
-  }
+  return { marker: await readFile(marker, 'utf8'), signal: child.signalCode }
 }
 
 const recoverAfterCrash = () =>
@@ -502,7 +478,7 @@ describe('after a process crash', () => {
   })
 
   test('retires started and unstarted calls after SIGKILL without running them again', () => {
-    expect(observed.crashed).toEqual({ beforeKill: 'x', signal: 'SIGKILL' })
+    expect(observed.crashed).toEqual({ marker: 'x', signal: 'SIGKILL' })
 
     expect(
       observed.beforeRestart

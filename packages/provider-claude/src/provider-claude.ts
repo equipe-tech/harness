@@ -1,7 +1,7 @@
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Duration, Effect, Exit, FileSystem, Layer, Stream } from 'effect'
+import { Clock, Duration, Effect, Exit, FileSystem, Layer, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
@@ -56,7 +56,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : 0)),
   )
 
-  const sessions = makeSessionCache(owner)
+  const sessions = makeSessionCache(owner, yield* Clock.Clock)
   const billingFailures = new Map<ThreadId, ProviderError>()
   const allowUsageCredits = options.allowUsageCredits ?? false
   const inFlight = new Set<ThreadId>()
