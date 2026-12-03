@@ -1,11 +1,18 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { Context, Data } from 'effect'
-import type { Stream } from 'effect'
+import { Context, Data, Effect, Stream } from 'effect'
 
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+export interface ModelCapability {
+  readonly id: string
+  readonly name: string
+  readonly thinkingLevels: ReadonlyArray<ThinkingLevel>
+  readonly imageInput: boolean
+  readonly contextWindow: number
+}
 
 type ModelConfiguration = {
   readonly model: string
@@ -57,9 +64,48 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
     | 'ThreadBusy'
 }> {}
 
-export class ModelProvider extends Context.Service<
-  ModelProvider,
-  {
-    readonly stream: (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
+interface ModelProviderService {
+  readonly models: ReadonlyArray<ModelCapability>
+  readonly stream: (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
+}
+
+export class ModelProvider extends Context.Service<ModelProvider, ModelProviderService>()(
+  '@harness/agent-loop/ModelProvider',
+) {}
+
+const invalidRequest = (message: string) => new ProviderError({ reason: 'InvalidRequest', message })
+
+export const routeModels = Effect.fnUntraced(function* (
+  providers: ReadonlyArray<ModelProviderService>,
+) {
+  const routes = new Map<string, { model: ModelCapability; provider: ModelProviderService }>()
+
+  for (const provider of providers) {
+    for (const model of provider.models) {
+      if (routes.has(model.id)) {
+        return yield* invalidRequest(`Multiple declarations for model ${model.id}.`)
+      }
+
+      routes.set(model.id, { model, provider })
+    }
   }
->()('@harness/agent-loop/ModelProvider') {}
+
+  return ModelProvider.of({
+    models: Array.from(routes.values(), ({ model }) => model),
+    stream: (request) => {
+      const route = routes.get(request.model)
+
+      if (!route) {
+        return Stream.fail(invalidRequest(`Unknown model ${request.model}.`))
+      }
+
+      if (!route.model.thinkingLevels.includes(request.thinking)) {
+        return Stream.fail(
+          invalidRequest(`Model ${request.model} does not accept ${request.thinking} thinking.`),
+        )
+      }
+
+      return route.provider.stream(request)
+    },
+  })
+})

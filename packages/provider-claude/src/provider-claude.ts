@@ -6,6 +6,7 @@ import { ChildProcessSpawner } from 'effect/process'
 
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { supportsStructuredImport } from './claude-launch.ts'
+import { claudeModels } from './claude-models.ts'
 import { checkCli, startProcess } from './claude-process.ts'
 import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
 import { invalidResponse, userLine } from './cli-protocol.ts'
@@ -204,7 +205,10 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     )
   })
 
-  return ModelProvider.of({ stream: (request) => Stream.unwrap(serve(request)) })
+  return ModelProvider.of({
+    models: claudeModels,
+    stream: (request) => Stream.unwrap(serve(request)),
+  })
 })
 
 export const claudeLayer = (options: ClaudeOptions = {}) =>

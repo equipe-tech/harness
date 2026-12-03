@@ -19,6 +19,15 @@ export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
   const requests: Array<ModelRequest> = []
 
   const layer = Layer.succeed(ModelProvider, {
+    models: [
+      {
+        id: 'stub',
+        name: 'Fixture',
+        thinkingLevels: ['low'],
+        imageInput: false,
+        contextWindow: 1024,
+      },
+    ],
     stream: (request) => {
       const script = scripts[requests.length]
 
