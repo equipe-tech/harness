@@ -11,12 +11,12 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0001](adr/0001-build-on-effect-and-effect-ui.md) | Effect v4 is the application foundation, and Effect UI renders interfaces | Accepted |
 | [0002](adr/0002-use-bun-and-shared-oxlint-presets.md) | Bun is the runtime and toolchain, and shared Oxlint presets define the lint policy | Accepted |
 | [0003](adr/0003-run-agents-through-one-local-server.md) | One local server owns execution, and clients call one RPC surface | Proposed |
-| [0009](adr/0009-own-the-agent-loop-and-call-providers-as-models.md) | Harness owns the agent loop, and providers only stream model responses | Proposed |
+| [0009](adr/0009-own-the-agent-loop-and-call-providers-as-models.md) | Harness owns the agent loop, and providers only stream model responses | Accepted |
 | [0010](adr/0010-give-agents-orchestration-as-native-tools.md) | Agents reach orchestration through native tools | Proposed |
 | [0006](adr/0006-commit-orchestration-state-before-side-effects.md) | State and side-effect intent commit in one transaction before side effects run | Proposed |
 | [0007](adr/0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md) | Tasks, dispatches, and mailboxes coordinate agents | Proposed |
-| [0011](adr/0011-keep-one-history-and-cache-provider-sessions.md) | The thread history is the only record, and provider sessions are caches | Proposed |
-| [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Proposed |
+| [0011](adr/0011-keep-one-history-and-cache-provider-sessions.md) | The thread history is the only record, and provider sessions are caches | Accepted |
+| [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Accepted |
 | [0013](adr/0013-compact-the-history-in-phases.md) | The agent loop compacts before, during, and after a run | Proposed |
 | [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
 | [0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | An interrupt retires the Claude process, and a late overage can allow one more charged call | Accepted |

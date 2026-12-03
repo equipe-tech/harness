@@ -16,10 +16,10 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0006](0006-commit-orchestration-state-before-side-effects.md) | Commit orchestration state before side effects | Proposed |
 | [0007](0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md) | Coordinate agents through tasks, dispatches, and mailboxes | Proposed |
 | [0008](0008-separate-threads-from-provider-threads.md) | Separate threads from provider threads | Superseded by [0011](0011-keep-one-history-and-cache-provider-sessions.md) |
-| [0009](0009-own-the-agent-loop-and-call-providers-as-models.md) | Own the agent loop and call providers as models | Proposed |
+| [0009](0009-own-the-agent-loop-and-call-providers-as-models.md) | Own the agent loop and call providers as models | Accepted |
 | [0010](0010-give-agents-orchestration-as-native-tools.md) | Give agents orchestration as native tools | Proposed |
-| [0011](0011-keep-one-history-and-cache-provider-sessions.md) | Keep one history and cache provider sessions | Proposed |
-| [0012](0012-run-the-agent-loop-item-by-item.md) | Run the agent loop item by item | Proposed |
+| [0011](0011-keep-one-history-and-cache-provider-sessions.md) | Keep one history and cache provider sessions | Accepted |
+| [0012](0012-run-the-agent-loop-item-by-item.md) | Run the agent loop item by item | Accepted |
 | [0013](0013-compact-the-history-in-phases.md) | Compact the history in phases | Proposed |
 | [0014](0014-work-through-code-mode.md) | Work through code mode | Proposed |
 | [0015](0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | Retire interrupted Claude processes and accept a late overage | Accepted |

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Supersedes:** [ADR-0004](0004-drive-providers-through-structured-adapters.md)
 
