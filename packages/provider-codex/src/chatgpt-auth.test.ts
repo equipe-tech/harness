@@ -1,6 +1,18 @@
 import { expect, test } from 'bun:test'
 
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from 'effect'
+import {
+  Cause,
+  DateTime,
+  Deferred,
+  Effect,
+  Equal,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Result,
+} from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -306,6 +318,25 @@ test('does not refresh a different account that replaced the rejected credential
   })
 
   expect(observed.after).toEqual(Option.some(replacementCredential))
+})
+
+test('reuses a fresh same-account credential saved before 401 recovery without a refresh grant', async () => {
+  const replacement = ChatGptCredential.make({
+    ...replacementCredential,
+    accountId: oldAccountId,
+    expiresAt: DateTime.makeUnsafe(600_000),
+  })
+
+  const observed = await recoverAccess(unexpected, (store) => store.set(replacement))
+
+  expect(
+    Result.map(observed.result, ({ accountId, accessToken }) => [
+      accountId,
+      Redacted.value(accessToken),
+    ]),
+  ).toEqual(Result.succeed([oldAccountId, accessToken]))
+
+  expect(Equal.equals(observed.after, Option.some(replacement))).toBe(true)
 })
 
 test('does not save a refresh response for a different account after a 401', async () => {
