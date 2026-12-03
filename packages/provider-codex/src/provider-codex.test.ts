@@ -6,13 +6,13 @@ import { ResponseId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Stream } from 'effect'
 
 import {
+  accessToken,
   backendLayer,
   call,
   execute,
   frame,
   item,
   message,
-  renewedToken,
   request,
   requestJson,
   sse,
@@ -259,9 +259,15 @@ test('aborts the HTTP request when a pending stream is interrupted', async () =>
   expect(signal).toBe(true)
 })
 
-const refreshScenario = (retry: Response) => {
-  const requests: Array<{ authorization: string | null; account: string | null; body: unknown }> =
-    []
+const renewedToken = accessToken('acct-fixture')
+
+const refreshScenario = (retry: Response, replacement = renewedToken) => {
+  const requests: Array<{
+    authorization: string | null
+    account: string | null
+    body: unknown
+    signal: AbortSignal
+  }> = []
 
   const grants: Array<string> = []
 
@@ -272,7 +278,7 @@ const refreshScenario = (retry: Response) => {
       grants.push(new URLSearchParams(grant).get('refresh_token') ?? '')
 
       return Response.json({
-        access_token: renewedToken,
+        access_token: replacement,
         refresh_token: 'rotated-refresh',
         expires_in: 600,
       })
@@ -282,6 +288,7 @@ const refreshScenario = (retry: Response) => {
       authorization: incoming.headers.get('authorization'),
       account: incoming.headers.get('chatgpt-account-id'),
       body: yield* requestJson(incoming),
+      signal: incoming.signal,
     })
 
     return requests.length === 1 ? new Response(null, { status: 401 }) : retry
@@ -306,6 +313,7 @@ test('refreshes a still-valid credential on HTTP 401 and replays the same reques
   ])
 
   expect(requests[1]?.body).toEqual(requests[0]?.body)
+  expect(requests.map(({ signal }) => signal.aborted)).toEqual([true, true])
 })
 
 test('does not refresh or replay a second HTTP 401', async () => {
@@ -318,6 +326,17 @@ test('does not refresh or replay a second HTTP 401', async () => {
 
   expect(grants).toEqual(['initial-refresh'])
   expect(requests).toHaveLength(2)
+})
+
+test('does not replay a request under a different ChatGPT account', async () => {
+  const { respond, requests } = refreshScenario(sse(terminal), accessToken('acct-other'))
+
+  expect(await invoke(respond)).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'ProviderUnavailable' },
+  })
+
+  expect(requests).toHaveLength(1)
 })
 
 test('reports HTTP 429 as rate limited without retrying', async () => {

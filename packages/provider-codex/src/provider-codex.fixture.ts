@@ -30,11 +30,12 @@ const credential = Redacted.make(
   }),
 )
 
-export const renewedToken = `header.${Base64Url.encode(
-  JSON.stringify({
-    'https://api.openai.com/auth': { chatgpt_account_id: 'acct-fixture' },
-  }),
-)}.signature`
+export const accessToken = (accountId: string) =>
+  `header.${Base64Url.encode(
+    JSON.stringify({
+      'https://api.openai.com/auth': { chatgpt_account_id: accountId },
+    }),
+  )}.signature`
 
 export type Endpoint = (request: Request) => Effect.Effect<Response>
 

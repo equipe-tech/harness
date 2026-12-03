@@ -92,6 +92,14 @@ const makeProvider = Effect.gen(function* () {
               Stream.unwrap(
                 auth.refreshRejectedAccess(access).pipe(
                   Effect.mapError(authError),
+                  Effect.filterOrFail(
+                    (renewed) => renewed.accountId === access.accountId,
+                    () =>
+                      new ProviderError({
+                        reason: 'ProviderUnavailable',
+                        message: 'The ChatGPT account changed before the request could be retried.',
+                      }),
+                  ),
                   Effect.flatMap((renewed) => send(wire, renewed)),
                   Effect.catchTag('Unauthorized', () => Effect.fail(responsesFailure(401))),
                 ),
