@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -37,6 +38,46 @@ test('releases the file lock when its holder is interrupted', async () => {
 
     expect(observed.whileHeld).toMatchObject({ _tag: 'StoreUnavailable', reason: 'LockTimeout' })
     expect(observed.afterInterrupt).toBe('acquired')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('fails with LockFailed and keeps the connection usable when the commit is refused', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'credential-lock-'))
+
+  const filename = join(directory, 'chatgpt.lock')
+
+  try {
+    const observed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const lock = yield* connection(filename)
+
+        yield* lock.exclusive(Effect.void)
+
+        const reader = yield* Effect.acquireRelease(
+          Effect.sync(() => new Database(filename)),
+          (database) => Effect.sync(() => database.close()),
+        )
+
+        reader.run('BEGIN')
+
+        reader.query('SELECT count(*) FROM sign_outs').get()
+
+        const refused = yield* Effect.result(lock.exclusive(lock.recordSignOut))
+
+        reader.run('COMMIT')
+
+        return { refused, signOuts: yield* lock.exclusive(lock.signOuts) }
+      }).pipe(Effect.scoped),
+    )
+
+    expect(observed.refused).toMatchObject({
+      _tag: 'Failure',
+      failure: { _tag: 'StoreUnavailable', reason: 'LockFailed' },
+    })
+
+    expect(observed.signOuts).toBe(0)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

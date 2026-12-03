@@ -74,6 +74,26 @@ const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Durati
       : Effect.succeed(opened),
   )
 
+  const rollback = (target: Database) =>
+    Effect.try({ try: () => target.run('ROLLBACK'), catch: lockFailed }).pipe(
+      Effect.catch(() =>
+        Effect.sync(() => {
+          target.close(false)
+
+          if (opened === target) {
+            opened = undefined
+          }
+        }),
+      ),
+      Effect.asVoid,
+    )
+
+  const release = (target: Database) =>
+    Effect.try({ try: () => target.run('COMMIT'), catch: lockFailed }).pipe(
+      Effect.tapError(() => rollback(target)),
+      Effect.asVoid,
+    )
+
   const use = <A>(run: (target: Database) => A) =>
     Effect.flatMap(database, (target) => Effect.try({ try: () => run(target), catch: lockFailed }))
 
@@ -91,7 +111,7 @@ const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Durati
       yield* restore(Effect.sleep(pollInterval))
     }
 
-    yield* prepare(target).pipe(Effect.tapError(() => Effect.sync(() => target.run('ROLLBACK'))))
+    yield* prepare(target).pipe(Effect.tapError(() => rollback(target)))
   })
 
   return CredentialLock.of({
@@ -103,9 +123,11 @@ const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Durati
 
             yield* acquire(target, restore)
 
-            return yield* restore(effect).pipe(
-              Effect.ensuring(Effect.sync(() => target.run('COMMIT'))),
-            )
+            const exit = yield* Effect.exit(restore(effect))
+
+            yield* release(target)
+
+            return yield* exit
           }),
         ),
       ),
