@@ -15,6 +15,7 @@ export const request: ModelRequest = {
   runId: RunId.make('test-run'),
   model: 'gpt-6-luna',
   thinking: 'off',
+  speed: 'standard',
   systemPrompt: 'Test prompt',
   messages: [{ _tag: 'UserMessage', text: 'Look up a value.' }],
   tools: [{ name: 'lookup', description: 'Look up a value.', inputSchema: { type: 'object' } }],

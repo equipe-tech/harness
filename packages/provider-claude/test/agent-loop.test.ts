@@ -23,6 +23,7 @@ const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
         Layer.succeed(ModelSettings, {
           model: 'stub-model',
           thinking: 'off',
+          speed: 'standard',
           systemPrompt: 'Fixture',
         }),
         ToolRegistry.layer([

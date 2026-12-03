@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import type { ModelRequest, Speed } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
@@ -72,6 +72,12 @@ const messageInput = (message: ModelMessage, model: string): ReadonlyArray<Schem
   }
 }
 
+const serviceTiers: Record<Speed, 'priority' | 'ultrafast' | undefined> = {
+  standard: undefined,
+  fast: 'priority',
+  ultrafast: 'ultrafast',
+}
+
 export const responsesRequest = ({
   threadId,
   model,
@@ -79,6 +85,7 @@ export const responsesRequest = ({
   messages,
   tools,
   thinking,
+  speed,
 }: ModelRequest) => {
   const key = createHash('sha256').update(threadId).digest('hex')
 
@@ -86,6 +93,7 @@ export const responsesRequest = ({
     key,
     body: {
       model,
+      service_tier: serviceTiers[speed],
       stream: true,
       store: false,
       include: ['reasoning.encrypted_content'],

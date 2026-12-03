@@ -12,6 +12,7 @@ const request: ModelRequest = {
   responseId: ResponseId.make('response'),
   model: 'sample-b',
   thinking: 'low',
+  speed: 'standard',
   systemPrompt: 'Fixture',
   messages: [],
   tools: [],
@@ -22,7 +23,16 @@ const fixture = (models = ['sample-a', 'sample-b']) => {
 
   const providers = models.map((id) =>
     Layer.succeed(ModelProvider, {
-      models: [{ id, name: id, thinkingLevels: ['low'], imageInput: false, contextWindow: 1024 }],
+      models: [
+        {
+          id,
+          name: id,
+          thinkingLevels: ['low'],
+          speeds: ['standard', 'fast'],
+          imageInput: false,
+          contextWindow: 1024,
+        },
+      ],
       stream: (input) => {
         calls.push(`${id}:${input.model}`)
 

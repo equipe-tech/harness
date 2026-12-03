@@ -1,6 +1,8 @@
 # Codex provider
 
-`codexLayerBun` provides `ModelProvider` through the ChatGPT Responses endpoint. Compose it with `claudeLayer()` using `modelRouterLayer([claudeLayer(), codexLayerBun])`. Supply `BunServices.layer` for Claude. The router selects a provider by model ID and rejects unsupported thinking levels before sending a request. The catalog is static. Access to individual models still depends on the signed-in account. Provider requests currently carry text, not images.
+`codexLayerBun` provides `ModelProvider` through the ChatGPT Responses endpoint. Compose it with `claudeLayer()` using `modelRouterLayer([claudeLayer(), codexLayerBun])`. Supply `BunServices.layer` for Claude. The router selects a provider by model ID and rejects unsupported thinking levels and speeds before sending a request. Provider requests currently carry text, not images.
+
+`ModelSettings.speed` is `standard`, `fast`, or `ultrafast`. Standard omits `service_tier`. Every model in the static Codex catalog declares Fast, which sends `service_tier: "priority"`. Only `gpt-6.2-sol` declares Ultrafast, which sends `service_tier: "ultrafast"`. Harness does not substitute a different speed. Model and tier access depend on the signed-in account. The backend can report `default` for an accepted Fast request and can serve another tier to an account without Ultrafast access.
 
 Codex sends the system prompt as the first `developer` input item and replays the committed history with `store: false` and a stable `prompt_cache_key` per thread. It sends a reasoning signature only to the model that produced it. It replays other reasoning as text and preserves tool call IDs.
 

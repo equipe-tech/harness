@@ -6,10 +6,13 @@ import type { ToolDefinition } from './tool-registry.ts'
 
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
+export type Speed = 'standard' | 'fast' | 'ultrafast'
+
 export interface ModelCapability {
   readonly id: string
   readonly name: string
   readonly thinkingLevels: ReadonlyArray<ThinkingLevel>
+  readonly speeds: readonly ['standard', ...Array<Exclude<Speed, 'standard'>>]
   readonly imageInput: boolean
   readonly contextWindow: number
 }
@@ -17,6 +20,7 @@ export interface ModelCapability {
 type ModelConfiguration = {
   readonly model: string
   readonly thinking: ThinkingLevel
+  readonly speed: Speed
   readonly systemPrompt: string
 }
 
@@ -105,6 +109,12 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
       if (!route.model.thinkingLevels.includes(request.thinking)) {
         return Stream.fail(
           invalidRequest(`Model ${request.model} does not accept ${request.thinking} thinking.`),
+        )
+      }
+
+      if (!route.model.speeds.includes(request.speed)) {
+        return Stream.fail(
+          invalidRequest(`Model ${request.model} does not accept ${request.speed} speed.`),
         )
       }
 

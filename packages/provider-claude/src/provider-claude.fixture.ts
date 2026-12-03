@@ -61,6 +61,7 @@ export const request = (
   systemPrompt: 'Fixture system prompt',
   model: 'stub-model',
   thinking: 'low',
+  speed: 'standard',
   tools: [definition],
   messages,
   ...patch,

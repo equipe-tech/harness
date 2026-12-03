@@ -15,9 +15,10 @@ import { readUsage } from '../src/response-reducer.ts'
 
 const model = 'claude-haiku-4-5-20251001'
 
-const settings: Pick<ModelRequest, 'model' | 'thinking' | 'systemPrompt'> = {
+const settings: Pick<ModelRequest, 'model' | 'thinking' | 'speed' | 'systemPrompt'> = {
   model,
   thinking: 'off',
+  speed: 'standard',
   systemPrompt: 'Follow the user instructions exactly. Be concise unless asked for a list.',
 }
 

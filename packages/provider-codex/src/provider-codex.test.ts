@@ -34,6 +34,35 @@ const runRequest = (respond: Endpoint, input = request) =>
 
 const invoke = (respond: Endpoint, input = request) => execute(runRequest(respond, input))
 
+const wireRequestAtSpeed = async (speed: ModelRequest['speed']) => {
+  const bodies: Array<unknown> = []
+
+  await invoke(
+    (incoming) =>
+      requestJson(incoming).pipe(
+        Effect.tap((body) => Effect.sync(() => bodies.push(body))),
+        Effect.as(sse(terminal)),
+      ),
+    { ...request, model: 'gpt-6.2-sol', speed },
+  )
+
+  return bodies
+}
+
+test.each([
+  ['fast', 'priority'],
+  ['ultrafast', 'ultrafast'],
+] as const)('sends the %s speed as service tier %s', async (speed, service_tier) => {
+  expect(await wireRequestAtSpeed(speed)).toMatchObject([{ service_tier }])
+})
+
+test('omits the service tier at standard speed', async () => {
+  const bodies = await wireRequestAtSpeed('standard')
+
+  expect(bodies).toHaveLength(1)
+  expect(bodies[0]).not.toHaveProperty('service_tier')
+})
+
 const encoder = new TextEncoder()
 
 const chunked = (data: string) =>

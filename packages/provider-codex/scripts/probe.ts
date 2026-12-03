@@ -29,6 +29,7 @@ const makeRequest = (
   systemPrompt,
   model,
   thinking: 'low',
+  speed: 'standard',
   messages,
   tools,
 })

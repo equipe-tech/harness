@@ -18,16 +18,20 @@ import {
   terminal,
 } from '../src/provider-codex.fixture.ts'
 
-test('rejects minimal thinking for GPT-5.6 Luna without sending a request', async () => {
+test.each([
+  ['minimal thinking for GPT-5.6 Luna', { ...request, model: 'gpt-5.6-luna', thinking: 'minimal' }],
+  [
+    'ultrafast for GPT-6.2 Astra',
+    { ...request, model: 'gpt-6.2-astra', thinking: 'low', speed: 'ultrafast' },
+  ],
+] as const)('rejects %s without sending a request', async (_selection, input) => {
   const layer = modelRouterLayer([backendLayer(() => Effect.die('Unexpected Codex request.'))])
 
   const result = await execute(
     Effect.gen(function* () {
       const provider = yield* ModelProvider
 
-      return yield* provider
-        .stream({ ...request, model: 'gpt-5.6-luna', thinking: 'minimal' })
-        .pipe(Stream.runDrain, Effect.result)
+      return yield* provider.stream(input).pipe(Stream.runDrain, Effect.result)
     }).pipe(Effect.provide(layer)),
   )
 
