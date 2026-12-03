@@ -8,14 +8,17 @@ import { FetchHttpClient } from 'effect/http'
 
 import { codexLayerBun } from '../src/provider-codex.ts'
 import {
+  billingName,
   collect,
   inputTokens,
   isRecord,
   millis,
   observeResponses,
   outputText,
+  report,
   requireValue,
 } from './probe-responses.ts'
+import { runSpeeds } from './probe-speed.ts'
 
 const cheapModel = 'gpt-6-luna'
 
@@ -59,11 +62,6 @@ const modelResponse = (
   responseId,
   items,
 })
-
-const report = (section: string, data: Readonly<Record<string, Schema.Json>>) =>
-  process.stdout.write(`${JSON.stringify({ section, ...data })}\n`)
-
-const billingName = /credit|billing|rate.?limit|overage|charge/i
 
 const collectSignals = (data: Schema.Json, path = ''): ReadonlyArray<string> =>
   isRecord(data)
@@ -268,179 +266,6 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
   })
 })
 
-const speedCases = [
-  ['gpt-6.2-sol', 'standard'],
-  ['gpt-6.2-sol', 'fast'],
-  ['gpt-6.2-sol', 'ultrafast'],
-  ['gpt-6.2-astra', 'ultrafast'],
-] as const
-
-const readRateLimitHeaders = (headers: Headers) =>
-  new Map(
-    Array.from(headers).filter(
-      ([name]) =>
-        billingName.test(name) ||
-        /^x-codex-(primary|secondary)-/.test(name) ||
-        name === 'retry-after',
-    ),
-  )
-
-type RateLimitHeaders = ReturnType<typeof readRateLimitHeaders>
-
-const changedRateLimitHeaders = (
-  previous: RateLimitHeaders | undefined,
-  current: RateLimitHeaders,
-) =>
-  previous
-    ? [...new Set([...previous.keys(), ...current.keys()])]
-        .filter((name) => previous.get(name) !== current.get(name))
-        .sort()
-    : null
-
-const terminalTypes = new Set([
-  'response.completed',
-  'response.done',
-  'response.incomplete',
-  'response.failed',
-])
-
-const measureSpeed = Effect.fnUntraced(function* (
-  provider: typeof ModelProvider.Service,
-  request: ModelRequest,
-) {
-  const start = performance.now()
-  const httpStatuses: Array<number> = []
-  let headers: RateLimitHeaders | undefined
-  let reportedTier: string | null = null
-  let firstTextMs: number | null = null
-
-  const observe = observeResponses(
-    (response) => {
-      httpStatuses.push(response.status)
-
-      headers = readRateLimitHeaders(response.headers)
-    },
-    (type, data) => {
-      if (type === 'response.output_text.delta' && data.delta) {
-        firstTextMs ??= millis(performance.now() - start)
-      }
-
-      if (
-        terminalTypes.has(type) &&
-        isRecord(data.response) &&
-        typeof data.response.service_tier === 'string'
-      ) {
-        reportedTier = data.response.service_tier
-      }
-    },
-  )
-
-  const result = yield* collect(provider, request).pipe(
-    Effect.provideService(FetchHttpClient.Fetch, observe),
-    Effect.result,
-  )
-
-  return {
-    result,
-    headers,
-    httpStatuses,
-    reportedTier,
-    firstTextMs,
-    totalMs: performance.now() - start,
-  }
-})
-
-const speedUsage = (
-  measurement: Effect.Success<ReturnType<typeof measureSpeed>>,
-  answer: string,
-) => {
-  const { result, firstTextMs, totalMs } = measurement
-
-  if (result._tag === 'Failure') {
-    return {
-      firstTextMs,
-      totalMs: millis(totalMs),
-      failure: String(result.failure),
-      outputMatches: null,
-      outputTokens: null,
-      outputTokensPerSecond: null,
-      inputTokens: null,
-      cachedInputTokens: null,
-    }
-  }
-
-  const response = result.success
-  const outputTokens = response.end.usage.output
-
-  return {
-    firstTextMs: response.firstDelta === undefined ? firstTextMs : millis(response.firstDelta),
-    totalMs: millis(totalMs),
-    failure: null,
-    outputMatches: outputText(response.items) === answer,
-    outputTokens,
-    outputTokensPerSecond: millis((outputTokens * 1000) / totalMs),
-    inputTokens: inputTokens(response.end),
-    cachedInputTokens: response.end.usage.cacheRead,
-  }
-}
-
-const verifiedSpeedOutput = (usage: ReturnType<typeof speedUsage>) =>
-  usage.outputMatches && usage.firstTextMs !== null && (usage.inputTokens ?? 0) >= 1024
-
-const runSpeeds = Effect.fnUntraced(function* (provider: typeof ModelProvider.Service) {
-  const answer =
-    'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'
-
-  const systemPrompt = `Synthetic inventory fixture ${crypto.randomUUID()}\n${inventory()}\nIgnore the inventory and follow the user request.`
-
-  const request = makeRequest(
-    ThreadId.make(crypto.randomUUID()),
-    [user(`Copy this line exactly, with no extra text:\n${answer}`)],
-    [],
-    'gpt-6.2-sol',
-    systemPrompt,
-  )
-
-  let previousHeaders: RateLimitHeaders | undefined
-  let unexpected = 0
-
-  for (const [model, speed] of speedCases) {
-    const measurement = yield* measureSpeed(provider, {
-      ...request,
-      responseId: ResponseId.make(crypto.randomUUID()),
-      model,
-      speed,
-    })
-
-    const { headers, httpStatuses, reportedTier } = measurement
-    const usage = speedUsage(measurement, answer)
-
-    report('speed', {
-      model,
-      speed,
-      httpStatuses,
-      reportedTier,
-      ...usage,
-      rateLimitOrCreditsHeaders: [...(headers?.keys() ?? [])].sort(),
-      changedRateLimitOrCreditsHeaders: headers
-        ? changedRateLimitHeaders(previousHeaders, headers)
-        : null,
-    })
-
-    previousHeaders = headers ?? previousHeaders
-
-    const rejected = model === 'gpt-6.2-astra' && httpStatuses.at(-1) === 400
-
-    if (!rejected && !verifiedSpeedOutput(usage)) {
-      unexpected += 1
-    }
-  }
-
-  if (unexpected > 0) {
-    return yield* Effect.fail(`${unexpected} speed probe request(s) did not complete as expected.`)
-  }
-})
-
 const speedMode = process.argv[2] === 'speed'
 const billing = billingObserver()
 
@@ -448,7 +273,7 @@ const program = Effect.gen(function* () {
   const provider = yield* ModelProvider
 
   if (speedMode) {
-    return yield* runSpeeds(provider)
+    return yield* runSpeeds(provider, makeRequest(ThreadId.make(crypto.randomUUID()), [], []))
   }
 
   for (const run of [1, 2]) {
@@ -461,7 +286,7 @@ const program = Effect.gen(function* () {
 }).pipe(
   Effect.provide(codexLayerBun),
   Effect.provideService(FetchHttpClient.Fetch, billing.observe),
-  Effect.timeout('60 seconds'),
+  Effect.timeout(speedMode ? '3 minutes' : '60 seconds'),
   Effect.result,
 )
 

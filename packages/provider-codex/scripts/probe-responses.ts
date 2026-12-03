@@ -7,15 +7,21 @@ const record = Schema.Record(Schema.String, Schema.Json)
 const eventJson = Schema.decodeUnknownOption(Schema.fromJsonString(record))
 export const isRecord = Schema.is(record)
 
+export const billingName = /credit|billing|rate.?limit|overage|charge/i
+
+export const report = (section: string, data: Readonly<Record<string, Schema.Json>>) =>
+  process.stdout.write(`${JSON.stringify({ section, ...data })}\n`)
+
 export const observeResponses = (
   onHeaders: (response: Response) => void,
   onEvent: (type: string, data: Readonly<Record<string, Schema.Json>>) => void,
+  send = fetch,
 ) => {
   const observe = async (
     input: Parameters<typeof fetch>[0],
     init?: Parameters<typeof fetch>[1],
   ) => {
-    const response = await fetch(input, init)
+    const response = await send(input, init)
 
     if (new Headers(init?.headers).get('accept') !== 'text/event-stream') {
       return response
@@ -58,7 +64,7 @@ export const observeResponses = (
     return new Response(stream, { status, headers })
   }
 
-  return Object.assign(observe, { preconnect: fetch.preconnect })
+  return Object.assign(observe, { preconnect: send.preconnect })
 }
 
 export const millis = (time: number) => Math.round(time * 100) / 100
@@ -75,7 +81,7 @@ export const collect = Effect.fnUntraced(function* (
   const start = performance.now()
   const items: Array<ResponseItem> = []
   const toolTimes: Array<number> = []
-  let firstDelta: number | undefined
+  let firstTextAt: number | undefined
   let terminal: { event: Ended; at: number } | undefined
 
   yield* provider.stream(request).pipe(
@@ -86,7 +92,7 @@ export const collect = Effect.fnUntraced(function* (
         switch (event._tag) {
           case 'TextDelta':
             if (event.text) {
-              firstDelta ??= now - start
+              firstTextAt ??= now
             }
 
             break
@@ -112,7 +118,8 @@ export const collect = Effect.fnUntraced(function* (
   return {
     end: end.event,
     toolToEndMs: toolTimes.map((time) => millis(end.at - time)),
-    firstDelta,
+    firstDelta: firstTextAt === undefined ? undefined : firstTextAt - start,
+    generationMs: firstTextAt === undefined ? undefined : end.at - firstTextAt,
     items,
   }
 })
