@@ -197,7 +197,7 @@ const terminalFailure = (
   type: string,
 ) => {
   if (status === 'failed' || type === 'response.failed') {
-    return responsesFailure(undefined, error?.code ?? error?.type)
+    return responsesFailure(undefined, error?.code, error?.type)
   }
 
   if (status === 'cancelled' || incomplete_details?.reason === 'content_filter') {
@@ -237,7 +237,7 @@ const endResponse = Effect.fnUntraced(function* (
 const streamError = Effect.fnUntraced(function* (data: Schema.Json) {
   const { code, error } = yield* decode(ErrorEvent, data, 'error event')
 
-  return yield* responsesFailure(undefined, code ?? error?.code ?? error?.type)
+  return yield* responsesFailure(undefined, code, error?.code, error?.type)
 })
 
 const translate = Effect.fnUntraced(function* (

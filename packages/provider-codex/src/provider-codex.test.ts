@@ -556,10 +556,29 @@ test.each([
   })
 })
 
-test('reports missing plan access even when the HTTP status is 429', async () => {
-  const response = Response.json({ error: { type: 'usage_not_included' } }, { status: 429 })
+test('reports the HTTP plan-access type over an unknown code and HTTP 429', async () => {
+  const response = Response.json(
+    { error: { type: 'usage_not_included', code: 'codex_plan_restricted' } },
+    { status: 429 },
+  )
 
   expect(await invoke(() => Effect.succeed(response))).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'ProviderUnavailable' },
+  })
+})
+
+test.each([
+  [
+    'response.failed',
+    { response: { error: { code: 'codex_plan_restricted', type: 'usage_not_included' } } },
+  ],
+  [
+    'error',
+    { code: 'codex_error', error: { code: 'codex_plan_restricted', type: 'usage_not_included' } },
+  ],
+] as const)('reports the SSE plan-access type over an unknown code in %s', async (type, fields) => {
+  expect(await invoke(() => Effect.succeed(sse(frame(type, fields))))).toMatchObject({
     _tag: 'Failure',
     failure: { _tag: 'ProviderError', reason: 'ProviderUnavailable' },
   })

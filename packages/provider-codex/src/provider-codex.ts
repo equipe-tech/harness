@@ -36,9 +36,9 @@ const rejectResponse = Effect.fnUntraced(function* (
     Effect.option,
   )
 
-  const code = Option.map(body, ({ error }) => error.code ?? error.type)
+  const error = Option.getOrUndefined(body)?.error
 
-  return yield* responsesFailure(status, Option.getOrUndefined(code))
+  return yield* responsesFailure(status, error?.code, error?.type)
 })
 
 const makeProvider = Effect.gen(function* () {

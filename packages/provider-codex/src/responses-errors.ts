@@ -12,7 +12,18 @@ const rateCodes = new Set(['rate_limit_exceeded', 'usage_limit_reached'])
 
 const unavailableStatus = (status: number) => status === 401 || status === 403 || status >= 500
 
-export const responsesFailure = (status?: number, code?: string | null) => {
+export const responsesFailure = (
+  status?: number,
+  ...descriptors: ReadonlyArray<string | null | undefined>
+) => {
+  const code = descriptors.find(
+    (value) =>
+      value &&
+      (value === 'usage_not_included' ||
+        value === 'context_length_exceeded' ||
+        rateCodes.has(value)),
+  )
+
   if (code === 'usage_not_included') {
     return new ProviderError({
       reason: 'ProviderUnavailable',
