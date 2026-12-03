@@ -114,6 +114,7 @@ export class CodeModeCells extends Context.Service<
       cellId: CellId,
       options: ObservationOptions,
     ) => Effect.Effect<CellObservation, ToolFailure>
+    readonly hasRun: (owner: CellOwner) => Effect.Effect<boolean>
     readonly closeRun: (owner: CellOwner) => Effect.Effect<void>
   }
 >()('@harness/agent-loop/CodeModeCells') {
@@ -278,7 +279,12 @@ export class CodeModeCells extends Context.Service<
           }
         })
 
-      return CodeModeCells.of({ start, observe, closeRun })
+      return CodeModeCells.of({
+        start,
+        observe,
+        hasRun: (owner) => Effect.sync(() => cells.values().some((cell) => sameOwner(cell, owner))),
+        closeRun,
+      })
     }),
   )
 }

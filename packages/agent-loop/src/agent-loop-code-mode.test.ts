@@ -17,6 +17,7 @@ import {
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
+import { ProviderError } from './model-provider.ts'
 import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -235,6 +236,68 @@ test('yields a pending wait on interrupt input and returns the same cell ID', as
     toolCallId: 'last-wait',
     outcome: { _tag: 'Completed', content: 'Script completed.\ncollected' },
   })
+})
+
+test('collects a yielded cell after retrying a failed provider response', async () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('exec', 'pending', {
+          code: '// @exec: {"yield_time_ms":0}\nawait tools.hold({})',
+        }),
+        responseEnded('ToolUse'),
+      ),
+    () =>
+      Stream.fromEffect(Deferred.await(entered)).pipe(
+        Stream.drain,
+        Stream.concat(
+          Stream.fail(new ProviderError({ reason: 'StreamFailed', message: 'Connection lost.' })),
+        ),
+      ),
+    ({ messages }) =>
+      Stream.fromEffect(
+        signal(release).pipe(Effect.as(toolCall('wait', 'collect', { cell_id: handle(messages) }))),
+      ).pipe(Stream.concat(Stream.make(responseEnded('ToolUse')))),
+    stop,
+  ])
+
+  const hold = testTool('hold', {
+    lockMode: 'exclusive',
+    run: () => signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as('retained')),
+  })
+
+  const { failure, events } = await withLoop(
+    provider,
+    [hold],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Run a cell.', 'Interrupt')
+
+      const failure = yield* Effect.flip(loop.run(thread))
+
+      yield* loop.run(thread)
+
+      return { failure, events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(provider.requestAt(2).runId).toBe(provider.requestAt(0).runId)
+
+  expect(provider.requestAt(3).messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    toolCallId: 'collect',
+    outcome: { _tag: 'Completed', content: 'Script completed.\nretained' },
+  })
+
+  expect(events.filter((event) => event._tag === 'ToolCallFinished' && event.nested)).toMatchObject(
+    [{ outcome: { _tag: 'Completed', content: 'retained' } }],
+  )
 })
 
 test('cancels a yielded cell and finishes its pending nested call once', async () => {

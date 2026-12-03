@@ -102,6 +102,7 @@ export class AgentLoop extends Context.Service<
       const cells = yield* CodeModeCells
       const deltas = yield* Effect.acquireRelease(PubSub.sliding<TextDelta>(256), PubSub.shutdown)
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
+      const pausedRuns = new Map<ThreadId, Run>()
 
       const nested = makeToolPipeline(store, registry, directories)
       const runResponse = makeResponseRunner(store, provider, output.project, deltas)
@@ -173,10 +174,12 @@ export class AgentLoop extends Context.Service<
           Effect.uninterruptible(
             Effect.gen(function* () {
               const events = yield* store.read(threadId)
-              const recovered = yield* recover(threadId, events)
+              const id = activeRun(events)
+              const paused = pausedRuns.get(threadId)
+              const resumed = paused?.id === Option.getOrUndefined(id) ? paused : undefined
+              const recovered = resumed ? [] : yield* recover(threadId, events)
 
               const history = [...events, ...recovered]
-              const id = activeRun(history)
               const pending = pendingInput(history)
               const [first] = pending
 
@@ -184,32 +187,39 @@ export class AgentLoop extends Context.Service<
                 return idle
               }
 
-              const run = yield* makeRun(
-                Option.getOrElse(id, () => RunId.make(crypto.randomUUID())),
-                history,
-                done,
-              )
+              const run = resumed
+                ? { ...resumed, done }
+                : yield* makeRun(
+                    Option.getOrElse(id, () => RunId.make(crypto.randomUUID())),
+                    history,
+                    done,
+                  )
 
               const input = pending.filter(
                 (entry) => entry.delivery === 'Interrupt' || (Option.isNone(id) && entry === first),
               )
 
-              return yield* openResponse(run, history, input)
+              const phase = yield* openResponse(run, history, input)
+
+              pausedRuns.delete(threadId)
+
+              return phase
             }),
           ),
         )
 
-        const failRun = (runId: RunId, error: AgentLoopError) =>
+        const failRun = (run: Run, error: ProviderError) =>
           Effect.gen(function* () {
-            if (error._tag === 'ProviderError' && error.reason === 'AccountChanged') {
+            const runId = run.id
+
+            if (error.reason === 'AccountChanged') {
               yield* store.append(threadId, { _tag: 'ProviderAccountChanged', runId })
             }
 
-            if (
-              error._tag === 'ProviderError' &&
-              (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged')
-            ) {
+            if (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged') {
               yield* store.append(threadId, { _tag: 'RunEnded', runId })
+            } else if (yield* cells.hasRun({ threadId, runId })) {
+              pausedRuns.set(threadId, run)
             }
 
             return yield* error
@@ -238,14 +248,17 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (Result.isFailure(response)) {
-                  return yield* failRun(run.id, response.failure)
+                  return yield* failRun(run, response.failure)
                 }
 
                 if (Option.isNone(ended) && !interrupted) {
-                  return yield* new ProviderError({
-                    reason: 'MissingResponseEnd',
-                    message: 'The provider stream ended without a response end.',
-                  })
+                  return yield* failRun(
+                    run,
+                    new ProviderError({
+                      reason: 'MissingResponseEnd',
+                      message: 'The provider stream ended without a response end.',
+                    }),
+                  )
                 }
 
                 const history = yield* store.read(threadId)
@@ -297,7 +310,13 @@ export class AgentLoop extends Context.Service<
             gate.withPermit(
               Effect.gen(function* () {
                 if (control.phase._tag !== 'Idle') {
-                  yield* cells.closeRun({ threadId, runId: control.phase.run.id })
+                  const { run } = control.phase
+
+                  if (pausedRuns.get(threadId) !== run || Deferred.isDoneUnsafe(run.cancel)) {
+                    pausedRuns.delete(threadId)
+
+                    yield* cells.closeRun({ threadId, runId: run.id })
+                  }
                 }
 
                 control.phase = idle
@@ -347,9 +366,17 @@ export class AgentLoop extends Context.Service<
                       const runId = activeRun(events)
 
                       if (Option.isSome(runId)) {
-                        yield* recover(threadId, events)
+                        const paused = pausedRuns.get(threadId)
+
+                        if (paused?.id !== runId.value) {
+                          yield* recover(threadId, events)
+                        }
 
                         yield* store.append(threadId, { _tag: 'RunCancelled', runId: runId.value })
+
+                        pausedRuns.delete(threadId)
+
+                        yield* cells.closeRun({ threadId, runId: runId.value })
                       }
 
                       return Option.none()
