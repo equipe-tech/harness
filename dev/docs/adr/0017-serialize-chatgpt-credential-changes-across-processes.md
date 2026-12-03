@@ -20,7 +20,7 @@ Every Harness process serializes its credential changes through one SQLite lock 
 1. `CredentialLock` holds `BEGIN IMMEDIATE` on the lock file for the length of a critical section, then commits. The file stores only a count of sign-outs, never a token.
 2. `ChatGptAuth` runs each of these operations inside the lock: the sign-in store check, the sign-in save, sign-out, and each access resolution, including any refresh and its save.
 3. A process that finds the lock busy retries every 25 ms. After one minute, it fails with `StoreUnavailable` and the reason `LockTimeout`. A lock file that cannot be opened or used fails with the reason `LockFailed`.
-4. Sign-out increments the count inside the lock. A sign-in reads the count before it starts authorization and saves only if the count is unchanged. Otherwise it fails with `SignInFailed` and the reason `Superseded`.
+4. Sign-out commits the count increment in its own critical section, then deletes the credential in a second one. A crash or a failed delete therefore never leaves a pending sign-in valid. A sign-in reads the count before it starts authorization and saves only if the count is unchanged. Otherwise it fails with `SignInFailed` and the reason `Superseded`.
 5. The lock also serializes callers within one process, so it replaces the layer semaphore.
 
 ## Invariants

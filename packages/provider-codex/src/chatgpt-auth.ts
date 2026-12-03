@@ -255,15 +255,11 @@ const makeAuth = Effect.fn(function* (port: number) {
       lock
         .exclusive(resolve(rejected.accountId, rejected))
         .pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
-    signOut: lock.exclusive(
-      Effect.gen(function* () {
-        yield* store.delete
+    signOut: Effect.gen(function* () {
+      yield* lock.exclusive(lock.recordSignOut)
 
-        yield* forgetRotation
-
-        yield* lock.recordSignOut
-      }).pipe(Effect.uninterruptible),
-    ),
+      yield* lock.exclusive(Effect.andThen(store.delete, forgetRotation))
+    }).pipe(Effect.uninterruptible),
   })
 })
 

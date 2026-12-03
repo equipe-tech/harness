@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { Agent, request } from 'node:http'
 
-import { DateTime, Deferred, Effect, Exit, Fiber, Option, Redacted } from 'effect'
+import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { authLayer, form, run, tokenResponse, unexpected } from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
-import { CredentialStore } from './credential-store.ts'
+import { CredentialStore, StoreUnavailable } from './credential-store.ts'
 
 const startSignIn = Effect.fn(function* (auth: ChatGptAuth['Service']) {
   const prompted = yield* Deferred.make<URL>()
@@ -242,6 +242,38 @@ test('does not let a pending browser sign-in undo sign-out', async () => {
   )
 
   expect(observed.status).toEqual({ _tag: 'SignedOut' })
+})
+
+const failingDelete = Layer.effect(
+  CredentialStore,
+  Effect.gen(function* () {
+    const store = yield* CredentialStore
+
+    return CredentialStore.of({
+      ...store,
+      delete: Effect.fail(new StoreUnavailable({ reason: 'Delete' })),
+    })
+  }),
+).pipe(Layer.provide(CredentialStore.layerMemory()))
+
+test('supersedes a pending browser sign-in even when the sign-out delete fails', async () => {
+  const observed = await run(
+    Effect.gen(function* () {
+      const auth = yield* ChatGptAuth
+      const pending = yield* startSignIn(auth)
+      const signOut = yield* Effect.flip(auth.signOut)
+
+      yield* get(pending.callback, { code: 'signed-out' })
+
+      return { signOut, failure: Exit.findErrorOption(yield* Fiber.join(pending.attempt)) }
+    }).pipe(Effect.provide(authLayer(() => Effect.sync(tokenResponse), failingDelete))),
+  )
+
+  expect(observed.signOut).toMatchObject({ _tag: 'StoreUnavailable', reason: 'Delete' })
+
+  expect(observed.failure).toMatchObject(
+    Option.some({ _tag: 'SignInFailed', reason: 'Superseded' }),
+  )
 })
 
 test('reports an occupied callback port before prompting', async () => {
