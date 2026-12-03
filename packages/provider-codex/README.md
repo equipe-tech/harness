@@ -14,7 +14,9 @@ HTTP 401 forces one credential refresh and at most one retry on the same ChatGPT
 
 `ChatGptAuth.layerBun` provides ChatGPT sign-in and access token refresh through the OS credential store. `credential` returns a redacted access token and an account ID for the Codex provider. Keep one auth layer per running provider so concurrent requests share refreshes. `status` reads the saved account and expiry without refreshing. `signOut` removes the local credential without ending the ChatGPT browser session.
 
-Tests compose `ChatGptAuth.layerWithCallbackPort(0)` with `CredentialStore.layerMemory()` and a local OAuth HTTP fake. Port `0` lets the OS assign a free loopback port. The production layer uses port 1455.
+`CredentialLock.layerBun` serializes sign-in, refresh, and sign-out across Harness processes through `~/.harness/chatgpt.lock`. If another process holds the lock for more than one minute, the operation fails with `StoreUnavailable` and the reason `Lock`.
+
+Tests compose `ChatGptAuth.layerWithCallbackPort(0)` with `CredentialStore.layerMemory()`, `CredentialLock.layerMemory`, and a local OAuth HTTP fake. Cross-process tests use `CredentialLock.layerFile` on a temporary lock file. Port `0` lets the OS assign a free loopback port. The production layer uses port 1455.
 
 ## Sign in for development
 

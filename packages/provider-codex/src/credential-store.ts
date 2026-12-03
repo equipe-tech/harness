@@ -12,7 +12,7 @@ export const ChatGptCredential = Schema.TaggedStruct('ChatGptCredential', {
 export type ChatGptCredential = typeof ChatGptCredential.Type
 
 export class StoreUnavailable extends Data.TaggedError('StoreUnavailable')<{
-  readonly reason: 'Read' | 'Write' | 'Delete' | 'InvalidCredential'
+  readonly reason: 'Read' | 'Write' | 'Delete' | 'Lock' | 'InvalidCredential'
 }> {}
 
 interface CredentialStoreService {
@@ -21,7 +21,7 @@ interface CredentialStoreService {
   readonly delete: Effect.Effect<void, StoreUnavailable>
 }
 
-interface SecretEntry {
+export interface SecretEntry {
   readonly get: Effect.Effect<Redacted.Redacted<string> | null, StoreUnavailable>
   readonly set: (value: Redacted.Redacted<string>) => Effect.Effect<void, StoreUnavailable>
   readonly delete: Effect.Effect<void, StoreUnavailable>
@@ -61,17 +61,18 @@ const secrets = <A>(reason: StoreUnavailable['reason'], run: () => Promise<A>) =
 export class CredentialStore extends Context.Service<CredentialStore, CredentialStoreService>()(
   '@harness/provider-codex/CredentialStore',
 ) {
-  static readonly layerBun = Layer.succeed(
-    CredentialStore,
-    credentialStore({
-      get: secrets('Read', () => Bun.secrets.get(entry)).pipe(
-        Effect.map((value) => (value === null ? null : Redacted.make(value))),
-      ),
-      set: (value) =>
-        secrets('Write', () => Bun.secrets.set({ ...entry, value: Redacted.value(value) })),
-      delete: secrets('Delete', () => Bun.secrets.delete(entry)).pipe(Effect.asVoid),
-    }),
-  )
+  static layerSecret(secret: SecretEntry) {
+    return Layer.succeed(CredentialStore, credentialStore(secret))
+  }
+
+  static readonly layerBun = CredentialStore.layerSecret({
+    get: secrets('Read', () => Bun.secrets.get(entry)).pipe(
+      Effect.map((value) => (value === null ? null : Redacted.make(value))),
+    ),
+    set: (value) =>
+      secrets('Write', () => Bun.secrets.set({ ...entry, value: Redacted.value(value) })),
+    delete: secrets('Delete', () => Bun.secrets.delete(entry)).pipe(Effect.asVoid),
+  })
 
   static layerMemory(initial: Redacted.Redacted<string> | null = null) {
     return Layer.effect(

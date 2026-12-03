@@ -21,6 +21,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
 | [0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | An interrupt retires the Claude process, and a late overage can allow one more charged call | Accepted |
 | [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Accepted |
+| [0017](adr/0017-serialize-chatgpt-credential-changes-across-processes.md) | Harness processes serialize ChatGPT credential changes through one lock file | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -53,7 +54,7 @@ The remaining package names are decided when each component lands.
 
 ### ChatGPT sign-in
 
-The developer sign-in script checks the OS credential store before starting browser or device authorization. The Codex auth service exchanges the authorization code and saves the credential. When the Codex provider needs access, the auth service refreshes an expiring token and saves the replacement. If the write fails, the auth layer keeps the replacement in memory and retries the write on the next access request. A rejected refresh removes the saved credential only if the store still has the rejected refresh token. The agent loop and thread database do not access the sign-in.
+The developer sign-in script checks the OS credential store before starting browser or device authorization. The Codex auth service exchanges the authorization code and saves the credential. When the Codex provider needs access, the auth service refreshes an expiring token and saves the replacement. Each store check, save, refresh, and sign-out runs inside a SQLite file lock that every Harness process shares, so a sign-out or a new sign-in cannot interleave with a refresh in another process. If the write fails, the auth layer keeps the replacement in memory and retries the write on the next access request. A rejected refresh removes the saved credential only if the store still has the rejected refresh token. The agent loop and thread database do not access the sign-in.
 
 ### A run
 

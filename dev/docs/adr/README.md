@@ -24,6 +24,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0014](0014-work-through-code-mode.md) | Work through code mode | Proposed |
 | [0015](0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | Retire interrupted Claude processes and accept a late overage | Accepted |
 | [0016](0016-store-chatgpt-credentials-in-the-os-credential-store.md) | Store ChatGPT credentials in the OS credential store | Accepted |
+| [0017](0017-serialize-chatgpt-credential-changes-across-processes.md) | Serialize ChatGPT credential changes across processes | Accepted |
 
 ## When to write an ADR
 

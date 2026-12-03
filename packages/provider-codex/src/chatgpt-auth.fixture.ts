@@ -5,6 +5,7 @@ import { HttpClient, HttpClientResponse } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
 import { ChatGptAuth } from './chatgpt-auth.ts'
+import { CredentialLock } from './credential-lock.ts'
 import { ChatGptAccountId, CredentialStore } from './credential-store.ts'
 
 const jwt = (account: string) => {
@@ -43,9 +44,11 @@ export const authLayer = (
   respond: OAuthEndpoint,
   store = CredentialStore.layerMemory(),
   callbackPort = 0,
+  lock = CredentialLock.layerMemory,
 ) =>
   ChatGptAuth.layerWithCallbackPort(callbackPort).pipe(
     Layer.provideMerge(store),
+    Layer.provide(lock),
     Layer.provide(
       Layer.succeed(
         HttpClient.HttpClient,

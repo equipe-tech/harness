@@ -6,6 +6,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
 import { ChatGptAuth } from './chatgpt-auth.ts'
+import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
 import { codexLayer } from './provider-codex.ts'
 
@@ -40,6 +41,7 @@ export const accessToken = (accountId: string) =>
 
 export const storedSignInLayer = ChatGptAuth.layer.pipe(
   Layer.provideMerge(CredentialStore.layerMemory(credential)),
+  Layer.provide(CredentialLock.layerMemory),
 )
 
 export type Endpoint = (request: Request) => Effect.Effect<Response>

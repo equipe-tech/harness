@@ -50,6 +50,12 @@ BunRuntime.runMain(
   run.pipe(
     Effect.tapError((error) => {
       if (error._tag === 'StoreUnavailable') {
+        if (error.reason === 'Lock') {
+          return Console.error(
+            'Another Harness process is still changing the ChatGPT sign-in. Try again.',
+          )
+        }
+
         return error.reason === 'InvalidCredential'
           ? Console.error(
               'The saved ChatGPT credential is unreadable. Sign in again to replace it.',

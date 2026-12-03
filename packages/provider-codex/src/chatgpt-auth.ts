@@ -1,15 +1,4 @@
-import {
-  Cache,
-  Context,
-  DateTime,
-  Duration,
-  Effect,
-  Equal,
-  Fiber,
-  Layer,
-  Option,
-  Semaphore,
-} from 'effect'
+import { Cache, Context, DateTime, Duration, Effect, Equal, Fiber, Layer, Option } from 'effect'
 import type { Redacted } from 'effect'
 import { FetchHttpClient, HttpClient } from 'effect/http'
 
@@ -23,6 +12,7 @@ import {
   deviceRedirect,
   deviceVerificationUrl,
 } from './chatgpt-oauth.ts'
+import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
 import type { ChatGptCredential, StoreUnavailable } from './credential-store.ts'
 
@@ -81,9 +71,9 @@ const signInTimeout = {
 
 const makeAuth = Effect.fn(function* (port: number) {
   const store = yield* CredentialStore
+  const lock = yield* CredentialLock
   const oauth = codexOAuth(yield* HttpClient.HttpClient)
   const scope = yield* Effect.scope
-  const writes = yield* Semaphore.make(1)
   let unsaved: Rotation | undefined
   let signOutVersion = 0
 
@@ -112,7 +102,7 @@ const makeAuth = Effect.fn(function* (port: number) {
   })
 
   const signIn = Effect.fn(function* ({ method, onPrompt }: ChatGptSignIn) {
-    const version = yield* writes.withPermit(
+    const version = yield* lock.exclusive(
       store.get.pipe(
         Effect.asVoid,
         Effect.catchIf(
@@ -128,7 +118,7 @@ const makeAuth = Effect.fn(function* (port: number) {
       Effect.timeoutOrElse(signInTimeout),
     )
 
-    yield* writes.withPermit(
+    yield* lock.exclusive(
       Effect.gen(function* () {
         if (version !== signOutVersion) {
           return yield* Effect.fail(new SignInFailed({ reason: 'Superseded' }))
@@ -245,7 +235,7 @@ const makeAuth = Effect.fn(function* (port: number) {
   const inFlight = yield* Cache.make({
     capacity: 1,
     timeToLive: 0,
-    lookup: (_key: null) => writes.withPermit(resolve()),
+    lookup: (_key: null) => lock.exclusive(resolve()),
   })
 
   return ChatGptAuth.of({
@@ -256,8 +246,8 @@ const makeAuth = Effect.fn(function* (port: number) {
     ),
     credential: Cache.get(inFlight, null),
     refreshRejectedAccess: (rejected) =>
-      writes.withPermit(resolve(rejected)).pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
-    signOut: writes.withPermit(
+      lock.exclusive(resolve(rejected)).pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
+    signOut: lock.exclusive(
       Effect.gen(function* () {
         yield* store.delete
 
@@ -278,6 +268,6 @@ export class ChatGptAuth extends Context.Service<ChatGptAuth, ChatGptAuthService
 
   static readonly layer = ChatGptAuth.layerWithCallbackPort(callbackPort)
   static readonly layerBun = ChatGptAuth.layer.pipe(
-    Layer.provide([CredentialStore.layerBun, FetchHttpClient.layer]),
+    Layer.provide([CredentialStore.layerBun, CredentialLock.layerBun, FetchHttpClient.layer]),
   )
 }
