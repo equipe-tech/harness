@@ -22,6 +22,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0012](0012-run-the-agent-loop-item-by-item.md) | Run the agent loop item by item | Proposed |
 | [0013](0013-compact-the-history-in-phases.md) | Compact the history in phases | Proposed |
 | [0014](0014-work-through-code-mode.md) | Work through code mode | Proposed |
+| [0015](0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | Retire interrupted Claude processes and accept a late overage | Accepted |
 
 ## When to write an ADR
 

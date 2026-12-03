@@ -16,6 +16,7 @@ import {
   signal,
   stop,
   thread,
+  testToolDefinition,
   toolCall,
   writeMarker,
 } from './agent-loop.fixture.ts'
@@ -48,7 +49,7 @@ test('commits cancellation before tool results and keeps the run closed', async 
       before.layer,
       [
         {
-          name: 'wait',
+          ...testToolDefinition('wait'),
           parallel: true,
           run: () => signal(started).pipe(Effect.andThen(Effect.never)),
         },
@@ -123,7 +124,7 @@ test('acknowledges durable cancellation when the run fails while settling', asyn
       provider.layer,
       [
         {
-          name: 'wait',
+          ...testToolDefinition('wait'),
           parallel: true,
           run: () =>
             signal(started).pipe(
@@ -246,7 +247,10 @@ test('keeps queued follow-up input out of a resumed run', async () => {
   const observed = await withDatabase(async (database) => {
     const before = scriptedProvider([
       () => Stream.make(responseEnded('Stop', true)),
-      () => Stream.fail(new ProviderError({ reason: 'StreamFailed' })),
+      () =>
+        Stream.fail(
+          new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+        ),
     ])
 
     const queued = await runWithLoop(
@@ -314,7 +318,7 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
 
     const tools = [
       {
-        name: 'write-marker',
+        ...testToolDefinition('write-marker'),
         parallel: false,
         run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
       },
@@ -323,7 +327,11 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
     const before = scriptedProvider([
       () =>
         Stream.make(call).pipe(
-          Stream.concat(Stream.fail(new ProviderError({ reason: 'StreamFailed' }))),
+          Stream.concat(
+            Stream.fail(
+              new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+            ),
+          ),
         ),
     ])
 
@@ -388,38 +396,14 @@ const crashChild = async (database: string, marker: string) => {
   const fixture = fileURLToPath(new URL('./agent-loop-crash.fixture.ts', import.meta.url))
 
   const child = Bun.spawn([process.execPath, fixture, database, marker], {
-    stdin: 'pipe',
-    stdout: 'pipe',
+    stdin: 'ignore',
+    stdout: 'ignore',
     stderr: 'inherit',
   })
 
-  const output = child.stdout.getReader()
+  await child.exited
 
-  try {
-    const ready = await Effect.runPromise(
-      Effect.promise(() => output.read()).pipe(Effect.timeout('2 seconds')),
-    )
-
-    if (ready.done || new TextDecoder().decode(ready.value) !== '!') {
-      throw new Error('The child exited before the tool wrote its marker')
-    }
-
-    const beforeKill = await readFile(marker, 'utf8')
-
-    child.kill('SIGKILL')
-
-    await child.exited
-
-    return { beforeKill, signal: child.signalCode }
-  } finally {
-    if (child.exitCode === null) {
-      child.kill('SIGKILL')
-    }
-
-    await child.exited
-
-    await output.cancel()
-  }
+  return { marker: await readFile(marker, 'utf8'), signal: child.signalCode }
 }
 
 const recoverAfterCrash = () =>
@@ -438,7 +422,7 @@ const recoverAfterCrash = () =>
 
     const tools = [
       {
-        name: 'write-marker',
+        ...testToolDefinition('write-marker'),
         parallel: false,
         run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
       },
@@ -494,7 +478,7 @@ describe('after a process crash', () => {
   })
 
   test('retires started and unstarted calls after SIGKILL without running them again', () => {
-    expect(observed.crashed).toEqual({ beforeKill: 'x', signal: 'SIGKILL' })
+    expect(observed.crashed).toEqual({ marker: 'x', signal: 'SIGKILL' })
 
     expect(
       observed.beforeRestart

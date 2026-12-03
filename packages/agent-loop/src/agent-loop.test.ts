@@ -12,6 +12,7 @@ import {
   signal,
   stop,
   thread,
+  testToolDefinition,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
@@ -27,9 +28,14 @@ test('interrupts a response without discarding closed items or stopping started 
   const stopped = Deferred.makeUnsafe<void>()
   const openDraft: ProviderEvent = { _tag: 'TextDelta', text: 'unfinished draft' }
 
+  const reasoning: ProviderEvent = {
+    _tag: 'ItemClosed',
+    item: { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
+  }
+
   const provider = scriptedProvider([
     () =>
-      Stream.make(assistantText('saved text'), toolCall('read'), openDraft).pipe(
+      Stream.make(reasoning, assistantText('saved text'), toolCall('read'), openDraft).pipe(
         Stream.concat(hold(waiting)),
         Stream.ensuring(signal(stopped)),
       ),
@@ -38,7 +44,7 @@ test('interrupts a response without discarding closed items or stopping started 
 
   const tools: Array<Tool> = [
     {
-      name: 'read',
+      ...testToolDefinition('read'),
       parallel: true,
       run: () =>
         signal(started).pipe(Effect.andThen(Deferred.await(release)), Effect.as('contents')),
@@ -88,6 +94,15 @@ test('interrupts a response without discarding closed items or stopping started 
   const initial = provider.requestAt(0)
   const next = provider.requestAt(1)
 
+  expect(initial).toMatchObject({
+    model: 'stub',
+    thinking: 'low',
+    systemPrompt: 'Fixture prompt',
+    tools: [{ name: 'read', description: 'Run read', inputSchema: { type: 'object' } }],
+  })
+
+  expect(Object.keys(initial.tools[0] ?? {}).sort()).toEqual(['description', 'inputSchema', 'name'])
+
   expect(published).toEqual([
     {
       threadId: thread,
@@ -114,6 +129,7 @@ test('interrupts a response without discarding closed items or stopping started 
   expect(
     events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item),
   ).toEqual([
+    { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
     { _tag: 'AssistantText', text: 'saved text' },
     { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: null },
   ])
@@ -129,6 +145,7 @@ test('interrupts a response without discarding closed items or stopping started 
       _tag: 'ModelResponse',
       responseId: initial.responseId,
       items: [
+        { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
         { _tag: 'AssistantText', text: 'saved text' },
         { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: null },
       ],
@@ -140,6 +157,46 @@ test('interrupts a response without discarding closed items or stopping started 
     },
     { _tag: 'UserMessage', text: 'read that instead' },
   ])
+})
+
+test('ends a billing-restricted run and waits for new input before calling the model', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.fail(
+        new ProviderError({ reason: 'BillingRestricted', message: 'Usage credits denied' }),
+      ),
+    stop,
+  ])
+
+  const { failure, retry, events } = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'first input', 'Interrupt')
+
+      const failure = yield* loop.run(thread).pipe(Effect.flip)
+      const retry = yield* loop.run(thread).pipe(Effect.result)
+
+      yield* loop.submit(thread, 'new input', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return { failure, retry, events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'BillingRestricted' })
+  expect(retry._tag).toBe('Success')
+  expect(provider.requests).toHaveLength(2)
+  expect(provider.requestAt(1).messages.at(-1)).toEqual({ _tag: 'UserMessage', text: 'new input' })
+  expect(provider.requestAt(1).runId).not.toBe(provider.requestAt(0).runId)
+
+  expect(events).toContainEqual(
+    expect.objectContaining({ _tag: 'RunEnded', runId: provider.requestAt(0).runId }),
+  )
 })
 
 test('holds follow-up input until the previous run ends', async () => {
@@ -221,7 +278,7 @@ test('records cancellation once and tells the next model request', async () => {
 
   const tools: Array<Tool> = [
     {
-      name: 'wait',
+      ...testToolDefinition('wait'),
       parallel: false,
       run: () =>
         signal(started).pipe(
@@ -286,7 +343,8 @@ test('records cancellation once and tells the next model request', async () => {
 
 test('cancels a run left open by a provider failure', async () => {
   const provider = scriptedProvider([
-    () => Stream.fail(new ProviderError({ reason: 'StreamFailed' })),
+    () =>
+      Stream.fail(new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' })),
     stop,
   ])
 
@@ -331,7 +389,7 @@ test('discards an open item at the output limit and runs closed tool calls', asy
 
   const events = await runWithLoop(
     provider.layer,
-    [{ name: 'read', parallel: true, run: () => Effect.succeed('kept') }],
+    [{ ...testToolDefinition('read'), parallel: true, run: () => Effect.succeed('kept') }],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
@@ -415,14 +473,18 @@ test('resumes a failed provider response from committed items', async () => {
         _tag: 'TextDelta',
         text: 'incomplete',
       } satisfies ProviderEvent).pipe(
-        Stream.concat(Stream.fail(new ProviderError({ reason: 'StreamFailed' }))),
+        Stream.concat(
+          Stream.fail(
+            new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+          ),
+        ),
       ),
     stop,
   ])
 
   const { failure, events } = await runWithLoop(
     provider.layer,
-    [{ name: 'read', parallel: true, run: () => Effect.succeed('kept') }],
+    [{ ...testToolDefinition('read'), parallel: true, run: () => Effect.succeed('kept') }],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore

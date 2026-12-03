@@ -1,0 +1,212 @@
+import type { ModelUsage, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ResponseItem } from '@harness/agent-loop/thread-projections'
+import { ToolCallId } from '@harness/contracts/ids'
+import { Option } from 'effect'
+
+import { decodeToolArguments } from './cli-protocol.ts'
+import type { ApiEvent, WireUsage } from './cli-protocol.ts'
+
+type Draft =
+  | { readonly _tag: 'AssistantText'; readonly text: string }
+  | { readonly _tag: 'Reasoning'; readonly text: string; readonly signature: string }
+  | {
+      readonly _tag: 'ToolCall'
+      readonly toolCallId: ToolCallId
+      readonly name: string
+      readonly initial: Extract<ResponseItem, { _tag: 'ToolCall' }>['arguments']
+      readonly json: string
+    }
+
+export type ResponseEnd = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
+
+type ResponseState = {
+  readonly model: string | undefined
+  readonly drafts: ReadonlyMap<number, Draft>
+  readonly stopReason: ResponseEnd['stopReason']
+  readonly usage: ModelUsage
+}
+
+type Transition = {
+  readonly state: ResponseState
+  readonly event?: ProviderEvent
+  readonly invalid?: true
+}
+
+const noUsage: ModelUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+
+export const readUsage = (usage: WireUsage | null | undefined, previous = noUsage): ModelUsage => ({
+  input: usage?.input_tokens ?? previous.input,
+  output: usage?.output_tokens ?? previous.output,
+  cacheRead: usage?.cache_read_input_tokens ?? previous.cacheRead,
+  cacheWrite: usage?.cache_creation_input_tokens ?? previous.cacheWrite,
+})
+
+export const startResponse = (model?: string): ResponseState => ({
+  model,
+  drafts: new Map(),
+  stopReason: 'Stop',
+  usage: noUsage,
+})
+
+const toolDraft = (block: NonNullable<ApiEvent['content_block']>): Draft | undefined => {
+  if (!block.id || !block.name) {
+    return undefined
+  }
+
+  return {
+    _tag: 'ToolCall',
+    toolCallId: ToolCallId.make(block.id),
+    name: block.name,
+    initial: block.input ?? {},
+    json: '',
+  }
+}
+
+const startBlock = (block: ApiEvent['content_block']): Draft | undefined => {
+  switch (block?.type) {
+    case 'text':
+      return { _tag: 'AssistantText', text: block.text ?? '' }
+    case 'thinking':
+      return { _tag: 'Reasoning', text: block.thinking ?? '', signature: block.signature ?? '' }
+    case 'tool_use':
+      return toolDraft(block)
+    default:
+      return undefined
+  }
+}
+
+const applyDelta = (draft: Draft, delta: NonNullable<ApiEvent['delta']>): Draft => {
+  switch (draft._tag) {
+    case 'AssistantText':
+      return { ...draft, text: draft.text + (delta.text ?? '') }
+    case 'Reasoning':
+      return {
+        ...draft,
+        text: draft.text + (delta.thinking ?? ''),
+        signature: draft.signature + (delta.signature ?? ''),
+      }
+    case 'ToolCall':
+      return { ...draft, json: draft.json + (delta.partial_json ?? '') }
+  }
+}
+
+const closeBlock = (draft: Draft, model: string | undefined): Option.Option<ResponseItem> => {
+  switch (draft._tag) {
+    case 'AssistantText':
+      return Option.some(draft)
+    case 'Reasoning': {
+      const item = { _tag: draft._tag, text: draft.text }
+
+      return Option.some(
+        draft.signature && model ? { ...item, signature: { model, value: draft.signature } } : item,
+      )
+    }
+    case 'ToolCall': {
+      const { toolCallId, name, json, initial } = draft
+      const args = json ? decodeToolArguments(json) : Option.some(initial)
+
+      return Option.map(args, (value) => ({ _tag: 'ToolCall', toolCallId, name, arguments: value }))
+    }
+  }
+}
+
+const textTransition = (state: ResponseState, draft: Draft, text?: string): Transition =>
+  draft._tag === 'AssistantText' && text ? { state, event: { _tag: 'TextDelta', text } } : { state }
+
+const openBlock = (state: ResponseState, event: ApiEvent, index: number): Transition => {
+  const started = startBlock(event.content_block)
+
+  if (!started) {
+    return event.content_block?.type === 'tool_use' ? { state, invalid: true } : { state }
+  }
+
+  const drafts = new Map(state.drafts).set(index, started)
+
+  return textTransition(
+    { ...state, drafts },
+    started,
+    started._tag === 'AssistantText' ? started.text : undefined,
+  )
+}
+
+const blockTransition = (state: ResponseState, event: ApiEvent, index: number): Transition => {
+  if (event.type === 'content_block_start') {
+    return openBlock(state, event, index)
+  }
+
+  const draft = state.drafts.get(index)
+
+  if (!draft) {
+    return { state }
+  }
+
+  const drafts = new Map(state.drafts)
+  const next = { ...state, drafts }
+
+  if (event.type === 'content_block_delta' && event.delta) {
+    drafts.set(index, applyDelta(draft, event.delta))
+
+    return textTransition(next, draft, event.delta.text)
+  }
+
+  if (event.type === 'content_block_stop') {
+    drafts.delete(index)
+
+    const item = closeBlock(draft, state.model)
+
+    return Option.isSome(item)
+      ? { state: next, event: { _tag: 'ItemClosed', item: item.value } }
+      : { state: next, invalid: true }
+  }
+
+  return { state }
+}
+
+const stopReason = (reason: string | null | undefined, previous: ResponseEnd['stopReason']) => {
+  switch (reason) {
+    case 'tool_use':
+      return 'ToolUse'
+    case 'max_tokens':
+      return 'Length'
+    case 'end_turn':
+    case 'stop_sequence':
+      return 'Stop'
+    default:
+      return previous
+  }
+}
+
+export const endResponse = (state: ResponseState, usage = state.usage): ResponseEnd => ({
+  _tag: 'ResponseEnded',
+  stopReason: state.stopReason,
+  unfinished: false,
+  usage,
+})
+
+export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition => {
+  switch (event.type) {
+    case 'message_start':
+      return {
+        state: {
+          ...startResponse(event.message?.model),
+          usage: readUsage(event.message?.usage),
+        },
+      }
+    case 'message_delta':
+      return {
+        state: {
+          ...state,
+          stopReason: stopReason(event.delta?.stop_reason, state.stopReason),
+          usage: readUsage(event.usage, state.usage),
+        },
+      }
+    case 'message_stop':
+      return { state, event: endResponse(state) }
+    default:
+      if (event.index !== undefined) {
+        return blockTransition(state, event, event.index)
+      }
+
+      return event.content_block?.type === 'tool_use' ? { state, invalid: true } : { state }
+  }
+}

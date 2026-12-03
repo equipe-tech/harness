@@ -1,0 +1,303 @@
+import { ProviderError } from '@harness/agent-loop/model-provider'
+import { Effect, Option, Schema } from 'effect'
+
+const TokenCount = Schema.optionalKey(Schema.NullOr(Schema.Number))
+
+const Usage = Schema.Struct({
+  input_tokens: TokenCount,
+  output_tokens: TokenCount,
+  cache_read_input_tokens: TokenCount,
+  cache_creation_input_tokens: TokenCount,
+})
+
+export type WireUsage = typeof Usage.Type
+
+const Block = Schema.Struct({
+  type: Schema.String,
+  text: Schema.optionalKey(Schema.String),
+  thinking: Schema.optionalKey(Schema.String),
+  signature: Schema.optionalKey(Schema.String),
+  id: Schema.optionalKey(Schema.NonEmptyString),
+  name: Schema.optionalKey(Schema.NonEmptyString),
+  input: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+})
+
+const ApiEvent = Schema.Struct({
+  type: Schema.String,
+  index: Schema.optionalKey(Schema.Number),
+  message: Schema.optionalKey(
+    Schema.Struct({ model: Schema.optionalKey(Schema.String), usage: Schema.optionalKey(Usage) }),
+  ),
+  content_block: Schema.optionalKey(Block),
+  delta: Schema.optionalKey(
+    Schema.Struct({
+      text: Schema.optionalKey(Schema.String),
+      thinking: Schema.optionalKey(Schema.String),
+      signature: Schema.optionalKey(Schema.String),
+      partial_json: Schema.optionalKey(Schema.String),
+      stop_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+  ),
+  usage: Schema.optionalKey(Schema.NullOr(Usage)),
+})
+
+export type ApiEvent = typeof ApiEvent.Type
+
+const RpcId = Schema.Union([Schema.String, Schema.Number])
+
+export type RpcId = typeof RpcId.Type
+
+const McpRequest = Schema.Struct({
+  subtype: Schema.Literal('mcp_message'),
+  server_name: Schema.String,
+  message: Schema.Struct({
+    id: Schema.optionalKey(RpcId),
+    method: Schema.String,
+    params: Schema.optionalKey(Schema.Unknown),
+  }),
+})
+
+const PermissionRequest = Schema.Struct({
+  subtype: Schema.Literal('can_use_tool'),
+  tool_name: Schema.String,
+  tool_use_id: Schema.optionalKey(Schema.String),
+  input: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+})
+
+const ControlEnvelope = Schema.Struct({
+  type: Schema.Literal('control_request'),
+  request_id: Schema.String,
+  request: Schema.Unknown,
+})
+
+export type ControlRequest = Omit<typeof ControlEnvelope.Type, 'request'> & {
+  readonly request:
+    | typeof McpRequest.Type
+    | typeof PermissionRequest.Type
+    | { readonly subtype: 'unknown'; readonly requestedSubtype: string }
+}
+
+const KnownMessage = Schema.Union([
+  Schema.Struct({ type: Schema.Literal('stream_event'), event: ApiEvent }),
+  Schema.Struct({
+    type: Schema.Literal('result'),
+    subtype: Schema.String,
+    is_error: Schema.optionalKey(Schema.Boolean),
+    result: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    api_error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    errors: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    usage: Schema.optionalKey(Schema.NullOr(Usage)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal('rate_limit_event'),
+    rate_limit_info: Schema.Struct({
+      isUsingOverage: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+    }),
+  }),
+  Schema.Struct({
+    type: Schema.Literal('control_response'),
+    response: Schema.Struct({
+      subtype: Schema.String,
+      request_id: Schema.String,
+      response: Schema.optionalKey(Schema.Unknown),
+    }),
+  }),
+  Schema.Struct({
+    type: Schema.Literal('assistant'),
+    message: Schema.Struct({
+      id: Schema.optionalKey(Schema.String),
+      content: Schema.Array(Block),
+    }),
+  }),
+  Schema.Struct({
+    type: Schema.Literal('user'),
+    message: Schema.Struct({ content: Schema.Union([Schema.String, Schema.Array(Schema.Json)]) }),
+  }),
+])
+
+export type CliMessage = typeof KnownMessage.Type | ControlRequest | { readonly type: 'other' }
+
+export type CliResult = Extract<CliMessage, { type: 'result' }>
+
+const decodeJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json))
+const decodeEnvelope = Schema.decodeUnknownOption(Schema.Struct({ type: Schema.String }))
+
+const decodeEventEnvelope = Schema.decodeUnknownOption(
+  Schema.Struct({ event: Schema.Struct({ type: Schema.String }) }),
+)
+
+const decodeControlEnvelope = Schema.decodeUnknownOption(ControlEnvelope)
+const decodeSubtype = Schema.decodeUnknownOption(Schema.Struct({ subtype: Schema.String }))
+const decodeMcp = Schema.decodeUnknownOption(McpRequest)
+const decodePermission = Schema.decodeUnknownOption(PermissionRequest)
+const decodeKnown = Schema.decodeUnknownOption(KnownMessage)
+
+const knownTypes = new Set([
+  'stream_event',
+  'result',
+  'rate_limit_event',
+  'control_response',
+  'assistant',
+  'user',
+])
+
+const knownEvents = new Set([
+  'message_start',
+  'content_block_start',
+  'content_block_delta',
+  'content_block_stop',
+  'message_delta',
+  'message_stop',
+])
+
+export const invalidResponse = (message: string) =>
+  new ProviderError({ reason: 'InvalidResponse', message })
+
+const malformed = (frame: string) => Effect.fail(invalidResponse(`Malformed Claude CLI ${frame}.`))
+
+const decodeControl = (json: Schema.Json): Effect.Effect<ControlRequest, ProviderError> => {
+  const envelope = Option.getOrUndefined(decodeControlEnvelope(json))
+
+  if (!envelope) {
+    return malformed('control request')
+  }
+
+  const tag = Option.getOrUndefined(decodeSubtype(envelope.request))
+
+  if (!tag) {
+    return malformed('control request subtype')
+  }
+
+  const { subtype } = tag
+
+  const request: Option.Option<ControlRequest['request']> =
+    subtype === 'mcp_message'
+      ? decodeMcp(envelope.request)
+      : subtype === 'can_use_tool'
+        ? decodePermission(envelope.request)
+        : Option.some({ subtype: 'unknown', requestedSubtype: subtype })
+
+  return Option.isSome(request)
+    ? Effect.succeed({ ...envelope, request: request.value })
+    : malformed(subtype)
+}
+
+export const decodeLine = (line: string): Effect.Effect<CliMessage, ProviderError> => {
+  const json = Option.getOrUndefined(decodeJson(line))
+  const envelope = Option.getOrUndefined(decodeEnvelope(json))
+
+  if (!envelope || json === undefined) {
+    return malformed('message envelope')
+  }
+
+  const { type } = envelope
+
+  if (type === 'control_request') {
+    return decodeControl(json)
+  }
+
+  let frame = type
+
+  if (type === 'stream_event') {
+    const event = Option.getOrUndefined(decodeEventEnvelope(json))
+
+    if (!event) {
+      return malformed('stream event envelope')
+    }
+
+    frame = event.event.type
+
+    if (!knownEvents.has(frame)) {
+      return Effect.succeed({ type: 'other' })
+    }
+  } else if (!knownTypes.has(type)) {
+    return Effect.succeed({ type: 'other' })
+  }
+
+  const message = Option.getOrUndefined(decodeKnown(json))
+
+  return message ? Effect.succeed(message) : malformed(frame)
+}
+
+export const decodeToolArguments = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
+)
+
+export const decodeToolCall = Schema.decodeUnknownOption(
+  Schema.Struct({
+    name: Schema.String,
+    _meta: Schema.optionalKey(
+      Schema.Struct({ 'claudecode/toolUseId': Schema.optionalKey(Schema.String) }),
+    ),
+  }),
+)
+
+export const decodeCancelledCall = Schema.decodeUnknownOption(Schema.Struct({ requestId: RpcId }))
+
+export type Text = { readonly type: 'text'; readonly text: string }
+
+export type UserBlock =
+  | Text
+  | {
+      readonly type: 'tool_result'
+      readonly tool_use_id: string
+      readonly content: string
+      readonly is_error?: true
+    }
+
+export type AssistantBlock =
+  | Text
+  | {
+      readonly type: 'thinking'
+      readonly thinking: string
+      readonly signature: string
+    }
+  | {
+      readonly type: 'tool_use'
+      readonly id: string
+      readonly name: string
+      readonly input: Schema.Json
+    }
+
+const line = (value: Schema.Json) => `${JSON.stringify(value)}\n`
+
+export const userLine = (content: ReadonlyArray<UserBlock>, hold = false) => {
+  const frame = { type: 'user', message: { role: 'user', content } }
+
+  return line(hold ? { ...frame, shouldQuery: false } : frame)
+}
+
+export const assistantLine = (model: string, content: ReadonlyArray<AssistantBlock>) =>
+  line({ type: 'assistant', message: { role: 'assistant', model, content } })
+
+const requestLine = (requestId: string, subtype: 'interrupt' | 'initialize') =>
+  line({ type: 'control_request', request_id: requestId, request: { subtype } })
+
+export const interruptLine = (requestId: string) => requestLine(requestId, 'interrupt')
+
+export const initializeLine = (requestId: string) => requestLine(requestId, 'initialize')
+
+const decodeModels = Schema.decodeUnknownOption(
+  Schema.Struct({
+    models: Schema.Array(
+      Schema.Struct({
+        value: Schema.String,
+        resolvedModel: Schema.optionalKey(Schema.NonEmptyString),
+      }),
+    ),
+  }),
+)
+
+export const resolvedModelFrom = (response: unknown, requested: string) =>
+  Option.getOrUndefined(decodeModels(response))?.models.find(({ value }) => value === requested)
+    ?.resolvedModel
+
+export const controlResponseLine = (requestId: string, response: Schema.Json) =>
+  line({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: requestId, response },
+  })
+
+export const controlErrorLine = (requestId: string, error: string) =>
+  line({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error } })

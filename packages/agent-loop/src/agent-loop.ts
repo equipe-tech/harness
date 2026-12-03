@@ -15,7 +15,7 @@ import {
   TxReentrantLock,
 } from 'effect'
 
-import { ModelProvider, ProviderError } from './model-provider.ts'
+import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import {
@@ -86,6 +86,7 @@ export class AgentLoop extends Context.Service<
       const store = yield* ThreadStore
       const provider = yield* ModelProvider
       const registry = yield* ToolRegistry
+      const settings = yield* ModelSettings
       const deltas = yield* Effect.acquireRelease(PubSub.sliding<TextDelta>(256), PubSub.shutdown)
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const runResponse = makeResponseRunner(store, provider, registry, deltas)
@@ -111,11 +112,12 @@ export class AgentLoop extends Context.Service<
               _tag: 'Streaming',
               run,
               request: {
+                ...settings,
                 threadId,
                 runId: run.id,
                 responseId: ResponseId.make(crypto.randomUUID()),
                 messages: modelHistory([...history, ...accepted]),
-                tools: registry.names,
+                tools: registry.definitions,
               },
               stop: Deferred.makeUnsafe(),
             }
@@ -155,6 +157,15 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
+        const failRun = (runId: RunId, error: AgentLoopError) =>
+          Effect.gen(function* () {
+            if (error._tag === 'ProviderError' && error.reason === 'BillingRestricted') {
+              yield* store.append(threadId, { _tag: 'RunEnded', runId })
+            }
+
+            return yield* error
+          })
+
         const advance = (
           phase: Streaming,
           settled: Effect.Success<ReturnType<typeof runResponse>>,
@@ -176,11 +187,14 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (Result.isFailure(response)) {
-                  return yield* response.failure
+                  return yield* failRun(run.id, response.failure)
                 }
 
                 if (Option.isNone(ended) && !interrupted) {
-                  return yield* new ProviderError({ reason: 'MissingResponseEnd' })
+                  return yield* new ProviderError({
+                    reason: 'MissingResponseEnd',
+                    message: 'The provider stream ended without a response end.',
+                  })
                 }
 
                 const history = yield* store.read(threadId)

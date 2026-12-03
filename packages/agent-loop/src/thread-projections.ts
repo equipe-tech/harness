@@ -5,7 +5,7 @@ import { Option } from 'effect'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
-export type ResponseItem = Extract<TurnItem, { _tag: 'AssistantText' | 'ToolCall' }>
+export type ResponseItem = Extract<TurnItem, { _tag: 'AssistantText' | 'Reasoning' | 'ToolCall' }>
 
 export type ModelMessage =
   | Extract<TurnItem, { _tag: 'UserMessage' | 'ToolResult' }>
@@ -97,7 +97,7 @@ export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
 
     const { item, responseId, runId } = event
 
-    if (item._tag !== 'AssistantText' && item._tag !== 'ToolCall') {
+    if (item._tag === 'UserMessage' || item._tag === 'ToolResult') {
       continue
     }
 

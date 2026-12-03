@@ -5,7 +5,7 @@ import { Deferred, Effect, Layer, Stream } from 'effect'
 import type { Schema, Scope } from 'effect'
 
 import { AgentLoop } from './agent-loop.ts'
-import { ModelProvider, ProviderError } from './model-provider.ts'
+import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import type { ModelRequest, ProviderEvent } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
 import { ToolFailure, ToolRegistry } from './tool-registry.ts'
@@ -24,7 +24,12 @@ export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
 
       requests.push(request)
 
-      return script?.(request) ?? Stream.fail(new ProviderError({ reason: 'StreamFailed' }))
+      return (
+        script?.(request) ??
+        Stream.fail(
+          new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+        )
+      )
     },
   })
 
@@ -48,7 +53,16 @@ export const loopLayer = (
 ) =>
   AgentLoop.layer.pipe(
     Layer.provideMerge(
-      Layer.mergeAll(provider, ToolRegistry.layer(tools), ThreadStore.sqlite(filename)),
+      Layer.mergeAll(
+        provider,
+        ToolRegistry.layer(tools),
+        ThreadStore.sqlite(filename),
+        Layer.succeed(ModelSettings, {
+          model: 'stub',
+          thinking: 'low',
+          systemPrompt: 'Fixture prompt',
+        }),
+      ),
     ),
   )
 
@@ -66,6 +80,12 @@ export const runWithLoop = <A, E>(
     ),
   )
 
+export const testToolDefinition = (name: string) => ({
+  name,
+  description: `Run ${name}`,
+  inputSchema: { type: 'object' },
+})
+
 export const toolCall = (name: string, id = name, args: Schema.Json = null): ProviderEvent => ({
   _tag: 'ItemClosed',
   item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
@@ -79,7 +99,12 @@ export const assistantText = (text: string): ProviderEvent => ({
 export const responseEnded = (
   stopReason: 'Stop' | 'ToolUse' | 'Length' = 'Stop',
   unfinished = false,
-): ProviderEvent => ({ _tag: 'ResponseEnded', stopReason, unfinished })
+): ProviderEvent => ({
+  _tag: 'ResponseEnded',
+  stopReason,
+  unfinished,
+  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+})
 
 export const stop = () => Stream.make(responseEnded())
 

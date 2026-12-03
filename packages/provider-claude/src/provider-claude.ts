@@ -1,0 +1,211 @@
+import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import type { ThreadId } from '@harness/contracts/ids'
+import { Clock, Duration, Effect, Exit, FileSystem, Layer, Stream } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
+
+import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
+import { supportsStructuredImport } from './claude-launch.ts'
+import { checkCli, startProcess } from './claude-process.ts'
+import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
+import { invalidResponse, userLine } from './cli-protocol.ts'
+import { labeledHistory, textBlock } from './history-import.ts'
+import { makeToolAliases } from './mcp-inband.ts'
+import type { ToolAliases } from './mcp-inband.ts'
+import { makeSessionCache } from './session-cache.ts'
+import type { Parked } from './session-cache.ts'
+import { acknowledge, launchSignature, planRequest } from './session-plan.ts'
+import type { ClaudeSession, RequestPlan } from './session-plan.ts'
+import { makeExchange } from './tool-exchange.ts'
+
+export type ClaudeOptions = Partial<ClaudeCommand> & { readonly allowUsageCredits?: boolean }
+
+const resume = Effect.fnUntraced(function* (
+  session: Parked,
+  input: Extract<RequestPlan, { _tag: 'Continue' }>['input'],
+  aliases: ToolAliases,
+) {
+  if (input._tag === 'User') {
+    yield* session.process.write(userLine(input.messages.map(({ text }) => textBlock(text))))
+  } else {
+    if (!session.held) {
+      return yield* invalidResponse(
+        'Cannot resume a Claude tool handoff without its held MCP exchange.',
+      )
+    }
+
+    yield* session.held.supply(input.results)
+  }
+
+  return { child: session.process, exchange: makeExchange(session.process, aliases) }
+})
+
+const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const fs = yield* FileSystem.FileSystem
+  const owner = yield* Effect.scope
+
+  const command = {
+    command: options.command ?? 'claude',
+    args: options.args ?? [],
+    cwd: options.cwd ?? process.cwd(),
+    env: options.env ?? {},
+  }
+
+  const version = yield* checkCli(spawner, command).pipe(
+    Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : 0)),
+  )
+
+  const sessions = makeSessionCache(owner, yield* Clock.Clock)
+  const billingFailures = new Map<ThreadId, ProviderError>()
+  const allowUsageCredits = options.allowUsageCredits ?? false
+  const inFlight = new Set<ThreadId>()
+
+  const acquire = (id: ThreadId) =>
+    Effect.acquireRelease(
+      Effect.suspend(() => {
+        if (inFlight.has(id)) {
+          return Effect.fail(
+            new ProviderError({
+              reason: 'ThreadBusy',
+              message: 'A provider response is already streaming for this thread.',
+            }),
+          )
+        }
+
+        inFlight.add(id)
+
+        return Effect.void
+      }),
+      () =>
+        Effect.sync(() => {
+          inFlight.delete(id)
+        }),
+    )
+
+  const serve = Effect.fnUntraced(function* (request: ModelRequest) {
+    const { threadId } = request
+
+    yield* acquire(threadId)
+
+    const aliases = yield* makeToolAliases(request.tools)
+
+    let active: ClaudeProcess | undefined
+
+    const retireActive = Effect.suspend(() => {
+      const child = active
+
+      active = undefined
+
+      return child?.retire ?? Effect.void
+    }).pipe(Effect.uninterruptible)
+
+    yield* Effect.addFinalizer(() => retireActive)
+
+    const parked = yield* sessions.take(threadId).pipe(
+      Effect.tap((session) =>
+        Effect.sync(() => {
+          active = session?.process
+        }),
+      ),
+      Effect.uninterruptible,
+    )
+
+    const checkBilling = Effect.suspend(() => {
+      const error = billingFailures.get(threadId)
+
+      if (!error) {
+        return Effect.void
+      }
+
+      billingFailures.delete(threadId)
+
+      return Effect.fail(error)
+    })
+
+    const installed = yield* version
+    const signature = launchSignature(request, command.cwd)
+
+    const state: ClaudeSession =
+      parked && (yield* parked.process.isRunning) ? parked.state : { _tag: 'Retired' }
+
+    const plan = planRequest(state, request, signature)
+
+    const launch = Effect.fnUntraced(function* () {
+      const child = yield* startProcess(spawner, fs, owner, command, request, (message) => {
+        const error = billingError(message, allowUsageCredits)
+
+        if (error) {
+          billingFailures.set(threadId, error)
+        }
+      })
+
+      active = child
+
+      return { child, exchange: makeExchange(child, aliases) }
+    }, Effect.uninterruptible)
+
+    const start = Effect.gen(function* () {
+      yield* retireActive
+
+      yield* checkBilling
+
+      const session = yield* launch()
+
+      const imported = supportsStructuredImport(installed)
+        ? yield* importHistory(session.child, session.exchange, request, aliases, checkBilling)
+        : 'Unavailable'
+
+      if (imported === 'Imported') {
+        return session
+      }
+
+      const fallback =
+        imported === 'Rejected'
+          ? yield* retireActive.pipe(Effect.andThen(checkBilling), Effect.andThen(launch()))
+          : session
+
+      const [single] = request.messages
+
+      const content =
+        request.messages.length === 1 && single?._tag === 'UserMessage'
+          ? textBlock(single.text)
+          : labeledHistory(request.messages)
+
+      yield* fallback.child.write(userLine([content]))
+
+      return fallback
+    })
+
+    const continuing =
+      parked && plan._tag === 'Continue' ? { parked, input: plan.input } : undefined
+
+    const { child, exchange } = continuing
+      ? yield* checkBilling.pipe(
+          Effect.andThen(resume(continuing.parked, continuing.input, aliases)),
+        )
+      : yield* start
+
+    return streamEpisode(child, exchange, continuing?.parked.held, checkBilling, (items, held) =>
+      sessions
+        .park(threadId, {
+          process: child,
+          held,
+          state: acknowledge(request, signature, items, held?.ids() ?? new Set()),
+        })
+        .pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              active = undefined
+            }),
+          ),
+          Effect.uninterruptible,
+        ),
+    )
+  })
+
+  return ModelProvider.of({ stream: (request) => Stream.unwrap(serve(request)) })
+})
+
+export const claudeLayer = (options: ClaudeOptions = {}) =>
+  Layer.effect(ModelProvider, makeProvider(options))

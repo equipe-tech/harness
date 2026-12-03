@@ -1,0 +1,81 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { BunServices } from '@effect/platform-bun'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
+import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Effect, Layer, Stream } from 'effect'
+
+import { claudeLayer } from './provider-claude.ts'
+import type { ClaudeOptions } from './provider-claude.ts'
+
+const stub = fileURLToPath(new URL('./claude-stub.fixture.ts', import.meta.url))
+
+export const definition = {
+  name: 'sample',
+  description: 'Return a sample',
+  inputSchema: { type: 'object', properties: { index: { type: 'integer' } } },
+}
+
+export const stubLayer = (options: ClaudeOptions = {}, platform = BunServices.layer) =>
+  claudeLayer({ ...options, command: process.execPath, args: [stub] }).pipe(Layer.provide(platform))
+
+export const readEvents = (request: ModelRequest) =>
+  Effect.gen(function* () {
+    const provider = yield* ModelProvider
+
+    return yield* Stream.runCollect(provider.stream(request))
+  })
+
+export const user = (text: string): ModelMessage => ({ _tag: 'UserMessage', text })
+
+export const assistant = (
+  request: ModelRequest,
+  items: ReadonlyArray<ResponseItem>,
+): ModelMessage => ({ _tag: 'ModelResponse', responseId: request.responseId, items })
+
+export const toolResponse = (index: number): Extract<ResponseItem, { _tag: 'ToolCall' }> => ({
+  _tag: 'ToolCall',
+  name: 'sample',
+  toolCallId: ToolCallId.make(`toolu_${index}`),
+  arguments: { index },
+})
+
+export const outcome = (index: number, content: string): ModelMessage => ({
+  _tag: 'ToolResult',
+  toolCallId: ToolCallId.make(`toolu_${index}`),
+  outcome: { _tag: 'Completed', content },
+})
+
+export const request = (
+  messages: ReadonlyArray<ModelMessage>,
+  patch: Partial<ModelRequest> = {},
+): ModelRequest => ({
+  threadId: ThreadId.make('thread'),
+  runId: RunId.make('run'),
+  responseId: ResponseId.make(crypto.randomUUID()),
+  systemPrompt: 'Fixture system prompt',
+  model: 'stub-model',
+  thinking: 'low',
+  tools: [definition],
+  messages,
+  ...patch,
+})
+
+export const withStubLog = async <A>(run: (path: string) => Promise<A>) => {
+  const dir = await mkdtemp(join(tmpdir(), 'harness-claude-test-'))
+
+  const path = join(dir, 'cli.jsonl')
+
+  try {
+    const output = await run(path)
+
+    return { output, log: await readFile(path, 'utf8') }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}

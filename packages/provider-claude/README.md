@@ -1,0 +1,30 @@
+# Claude provider
+
+`claudeLayer()` provides `ModelProvider` through the Claude Code CLI. Compose it with `BunServices.layer` from `@effect/platform-bun`. It requires Claude Code 2.1.265 or later and a CLI sign-in. Harness does not access the sign-in credentials. The layer removes subscription overrides when it launches the CLI.
+
+The application provides `ModelSettings` to `AgentLoop`. Pass `cwd` to `claudeLayer` to set the CLI working directory. It defaults to the current directory. Usage credits are not allowed by default. Pass `{ allowUsageCredits: true }` only when the user has opted in. The CLI reports an overage after the call, so the guard cannot prevent the first charge. If the report arrives after the provider sends a tool reply, the CLI can start one more charged call before the run stops.
+
+The provider keeps at most one parked process per thread and four parked processes in total. It closes the least recently used process when the cache fills and closes an unused process after an hour. When a parked process can continue, the provider checks for reported billing restrictions before sending tool results over the MCP control channel. When a process cannot continue, its replacement imports the committed history. Structured import requires CLI 2.1.292 or later. Signed thinking is replayed only to the concrete model that signed it. The provider asks the CLI which model an alias selects and uses text when it cannot confirm a match. If the CLI does not acknowledge a held import frame, the provider starts a new process and sends one labeled text message. It also uses labeled text when structured import would change the recorded tool arguments.
+
+## Tool exchange
+
+The agent loop starts a tool when its block closes. The CLI asks for each result through an in-band MCP `tools/call`, one request at a time.
+
+- The provider sends a result only in reply to the matching `tools/call`. The CLI ignores a result that arrives before its request.
+- The provider does not wait for every `tools/call` before it replies to the first one.
+- A tool response ends when both `message_stop` and the first matching `tools/call` arrive, in either order. A response without a tool handoff ends at a successful `result`.
+- The provider never waits for a `rate_limit_event`, because the CLI does not send one for every response.
+
+## Check the CLI protocol
+
+Run the probe from the repository root with the signed-in `claude` CLI on `PATH`:
+
+```sh
+bun packages/provider-claude/scripts/probe.ts
+```
+
+The probe makes live requests to Claude Haiku. It prints JSON lines for tool timing, rate-limit reports, outstanding MCP requests, and interrupt recovery. Reuse time starts at the next user input. Fresh time includes process launch and history import. Both end at the first text delta. The probe is not part of CI or `bun run test`.
+
+## Source
+
+The launch settings, stream-json frames, in-band MCP, and replay behavior are adapted from [`pi-claude-cli` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/tree/b4102609d865b688cb2885e0c7dd73a3206f9b67) by Rebecca Chernoff. See the [MIT license](LICENSE.pi-claude-cli). Harness does not depend on pi at runtime.

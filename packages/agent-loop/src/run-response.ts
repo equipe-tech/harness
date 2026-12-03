@@ -111,7 +111,10 @@ export const makeResponseRunner = (
       const { threadId, runId, responseId } = request
 
       if (item._tag === 'ToolCall' && run.callIds.has(item.toolCallId)) {
-        return yield* new ProviderError({ reason: 'DuplicateToolCall' })
+        return yield* new ProviderError({
+          reason: 'DuplicateToolCall',
+          message: 'The provider repeated a committed tool call ID.',
+        })
       }
 
       yield* store.append(threadId, { _tag: 'ItemCompleted', runId, responseId, item })

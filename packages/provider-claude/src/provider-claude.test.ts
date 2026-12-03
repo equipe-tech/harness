@@ -1,0 +1,536 @@
+import { beforeAll, describe, expect, test } from 'bun:test'
+
+import { BunServices } from '@effect/platform-bun'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { Deferred, Effect, Layer, Result, Stream } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
+
+import {
+  assistant,
+  definition,
+  outcome,
+  readEvents,
+  request,
+  stubLayer,
+  toolResponse,
+  user,
+  withStubLog,
+} from './provider-claude.fixture.ts'
+
+const usage = { input: 17, output: 9, cacheRead: 5, cacheWrite: 3 }
+
+const text = (value: string): ProviderEvent => ({
+  _tag: 'ItemClosed',
+  item: { _tag: 'AssistantText', text: value },
+})
+
+const run = <A, E>(program: Effect.Effect<A, E, ModelProvider>, layer = stubLayer()) =>
+  Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('6 seconds')))
+
+const read = (prompt: string) => readEvents(request([user(prompt)]))
+
+const heldScenario = Effect.gen(function* () {
+  const first = request([user('tool')])
+  const output = yield* readEvents(first)
+
+  const next = request([
+    ...first.messages,
+    assistant(first, [toolResponse(0)]),
+    outcome(0, 'held result'),
+  ])
+
+  return [...output, ...(yield* readEvents(next))]
+})
+
+const multipleCalls = (prompt: 'parallel' | 'serial') =>
+  Effect.gen(function* () {
+    const first = request([user(prompt)])
+    const output = yield* readEvents(first)
+
+    const next = request([
+      ...first.messages,
+      assistant(first, [toolResponse(0), toolResponse(1)]),
+      outcome(1, 'second'),
+      outcome(0, 'first'),
+    ])
+
+    return [...output, ...(yield* readEvents(next))]
+  })
+
+const readyScenario = Effect.gen(function* () {
+  const first = request([user('start')])
+
+  yield* readEvents(first)
+
+  return yield* readEvents(
+    request([
+      ...first.messages,
+      assistant(first, [{ _tag: 'AssistantText', text: 'start' }]),
+      user('follow-up'),
+    ]),
+  )
+})
+
+const importScenario = Effect.gen(function* () {
+  const first = request([user('original')])
+
+  yield* readEvents(first)
+
+  return yield* readEvents(
+    request([
+      user('edited'),
+      assistant(first, [
+        {
+          _tag: 'Reasoning',
+          text: 'old thought',
+          signature: { model: 'stub-model', value: 'keep-me' },
+        },
+        { _tag: 'AssistantText', text: 'old answer' },
+      ]),
+      user('import'),
+    ]),
+  )
+})
+
+const aliasScenario = Effect.gen(function* () {
+  const first = request([user('think')], { model: 'stub-alias' })
+  const events = yield* readEvents(first)
+  const items = events.flatMap((event) => (event._tag === 'ItemClosed' ? [event.item] : []))
+
+  return yield* readEvents(
+    request([user('edited'), assistant(first, items), user('import')], {
+      model: 'stub-alias',
+    }),
+  )
+})
+
+const freshCredits = Effect.gen(function* () {
+  yield* read('late-credits')
+
+  return yield* read('follow-up').pipe(Effect.flip)
+})
+
+const reviewScenarios = () =>
+  Promise.all([
+    run(read('The phrase is out of extra usage.').pipe(Effect.result)),
+    run(read('billing-error').pipe(Effect.result)),
+    run(read('result-only').pipe(Effect.result)),
+    run(
+      readEvents(
+        request([user('start')], {
+          tools: [
+            { ...definition, name: 'a/b' },
+            { ...definition, name: 'a_b_c14cddc0' },
+          ],
+        }),
+      ).pipe(Effect.result),
+    ),
+    run(
+      readEvents(
+        request([
+          user('original'),
+          assistant(request([]), [{ ...toolResponse(0), arguments: [1, 'keep'] }]),
+          outcome(0, 'saved'),
+          user('import'),
+        ]),
+      ).pipe(Effect.result),
+    ),
+  ])
+
+const parkedHandoffCharge = () =>
+  withStubLog((path) => {
+    const releaseOverage = Deferred.makeUnsafe<void>()
+    const overageRead = Deferred.makeUnsafe<void>()
+
+    const line = JSON.stringify({
+      type: 'rate_limit_event',
+      rate_limit_info: { isUsingOverage: true },
+    })
+
+    const frame = Stream.succeed(`${line}\n`).pipe(
+      Stream.concat(Stream.fromEffectDrain(Deferred.succeed(overageRead, undefined))),
+    )
+
+    const overage = Stream.fromEffect(Effect.as(Deferred.await(releaseOverage), frame))
+
+    const platform = Layer.effect(
+      ChildProcessSpawner.ChildProcessSpawner,
+      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+        ChildProcessSpawner.make((command) =>
+          spawner.spawn(command).pipe(
+            Effect.map((child) =>
+              ChildProcessSpawner.makeHandle({
+                ...child,
+                stdout: child.stdout.pipe(
+                  Stream.decodeText(),
+                  Stream.splitLines,
+                  Stream.map((entry) => Stream.succeed(`${entry}\n`)),
+                  Stream.merge(overage, { haltStrategy: 'left' }),
+                  Stream.flatten,
+                  Stream.encodeText,
+                ),
+              }),
+            ),
+          ),
+        ),
+      ),
+    ).pipe(Layer.provideMerge(BunServices.layer))
+
+    return run(
+      Effect.gen(function* () {
+        const first = request([user('serial')])
+
+        yield* readEvents(first)
+
+        yield* Deferred.succeed(releaseOverage, undefined)
+
+        yield* Deferred.await(overageRead)
+
+        return yield* readEvents(
+          request([
+            ...first.messages,
+            assistant(first, [toolResponse(0), toolResponse(1)]),
+            outcome(0, 'first'),
+            outcome(1, 'second'),
+          ]),
+        ).pipe(Effect.result)
+      }),
+      stubLayer({ env: { STUB_LOG: path } }, platform),
+    )
+  })
+
+const protocolScenario = () =>
+  Promise.all([
+    run(read('unknown-control')),
+    run(read('future-event')),
+    run(read('bad-result').pipe(Effect.flip)),
+    run(read('bad-tool').pipe(Effect.flip)),
+    run(read('bad-mcp').pipe(Effect.flip)),
+  ])
+
+const interruptScenario = () =>
+  withStubLog((path) =>
+    run(
+      Effect.gen(function* () {
+        const provider = yield* ModelProvider
+        const first = request([user('hang')])
+        const partial = yield* provider.stream(first).pipe(Stream.take(1), Stream.runCollect)
+        const next = yield* readEvents(request([user('follow-up')]))
+
+        return { partial, next }
+      }),
+      stubLayer({
+        env: {
+          STUB_LOG: path,
+          ANTHROPIC_API_KEY: 'fixture-key',
+          ANTHROPIC_BASE_URL: 'fixture-url',
+          CLAUDE_CODE_USE_BEDROCK: '1',
+        },
+      }),
+    ),
+  )
+
+describe('responses and tool handoffs', () => {
+  let thinking: ReadonlyArray<ProviderEvent>
+  let held: ReadonlyArray<ProviderEvent>
+  let parallel: ReadonlyArray<ProviderEvent>
+  let serial: ReadonlyArray<ProviderEvent>
+  let ready: ReadonlyArray<ProviderEvent>
+  let exited: ProviderError
+  let unclaimed: ReadonlyArray<ProviderEvent>
+  let unmatched: ProviderError
+
+  beforeAll(async () => {
+    const results = await Promise.all([
+      run(read('think')),
+      run(heldScenario),
+      run(multipleCalls('parallel')),
+      run(multipleCalls('serial')),
+      run(readyScenario),
+      run(read('exit').pipe(Effect.flip)),
+      run(read('unclaimed-tool')),
+      run(read('unmatched-claim').pipe(Effect.flip)),
+    ])
+
+    thinking = results[0]
+
+    held = results[1]
+
+    parallel = results[2]
+
+    serial = results[3]
+
+    ready = results[4]
+
+    exited = results[5]
+
+    unclaimed = results[6]
+
+    unmatched = results[7]
+  })
+
+  test('streams deltas and signed reasoning and reports usage once', () => {
+    expect(thinking).toEqual([
+      {
+        _tag: 'ItemClosed',
+        item: {
+          _tag: 'Reasoning',
+          text: 'private thought',
+          signature: { model: 'stub-model', value: 'signature-token' },
+        },
+      },
+      { _tag: 'TextDelta', text: 'Hello' },
+      { _tag: 'TextDelta', text: ' there' },
+      text('Hello there'),
+      { _tag: 'ResponseEnded', stopReason: 'Stop', unfinished: false, usage },
+    ])
+  })
+
+  test('answers a held MCP invocation on the same process without usage credit opt-in', () => {
+    expect(held).toMatchObject([
+      { _tag: 'ItemClosed', item: toolResponse(0) },
+      { _tag: 'ResponseEnded', stopReason: 'ToolUse', usage },
+      { _tag: 'TextDelta', text: '[{"id":"mcp-10","value":"held result","failed":false}]' },
+      text('[{"id":"mcp-10","value":"held result","failed":false}]'),
+      { _tag: 'ResponseEnded', stopReason: 'Stop', usage },
+    ])
+  })
+
+  test('correlates concurrent same-name calls when results arrive in reverse order', () => {
+    expect(parallel.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
+      { _tag: 'ItemClosed', item: toolResponse(0) },
+      { _tag: 'ItemClosed', item: toolResponse(1) },
+      text(
+        '[{"id":"mcp-11","value":"second","failed":false},{"id":"mcp-10","value":"first","failed":false}]',
+      ),
+    ])
+  })
+
+  test('queues a result until the CLI issues its matching serial tools/call', () => {
+    expect(serial.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
+      { _tag: 'ItemClosed', item: toolResponse(0) },
+      { _tag: 'ItemClosed', item: toolResponse(1) },
+      text(
+        '[{"id":"mcp-10","value":"first","failed":false},{"id":"mcp-11","value":"second","failed":false}]',
+      ),
+    ])
+  })
+
+  test('adds user input to the same ready process', () => {
+    expect(ready).toContainEqual(text('turn 2'))
+  })
+
+  test('reports a process that exits without completing the response', () => {
+    expect(exited.reason).toBe('TransportFailed')
+    expect(exited.message).toContain('exit code 3')
+  })
+
+  test('ends when the CLI skips the MCP claim for an unlisted tool', () => {
+    expect(unclaimed).toMatchObject([
+      { _tag: 'ItemClosed', item: { _tag: 'ToolCall', name: 'unlisted' } },
+      { _tag: 'ResponseEnded', stopReason: 'ToolUse' },
+    ])
+  })
+
+  test('fails an MCP claim that does not match the streamed tool call', () => {
+    expect(unmatched.reason).toBe('InvalidResponse')
+    expect(unmatched.message).toContain('did not match')
+  })
+})
+
+describe('history replay', () => {
+  let imported: ReadonlyArray<ProviderEvent>
+  let fallback: ReadonlyArray<ProviderEvent>
+  let aliasReplay: ReadonlyArray<ProviderEvent>
+  let switchedAlias: ReadonlyArray<ProviderEvent>
+
+  beforeAll(async () => {
+    const results = await Promise.all([
+      run(importScenario),
+      run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
+      run(aliasScenario),
+      run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
+    ])
+
+    imported = results[0]
+
+    fallback = results[1]
+
+    aliasReplay = results[2]
+
+    switchedAlias = results[3]
+  })
+
+  test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
+    expect(imported).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"old answer"}]}]',
+      ),
+    )
+  })
+
+  test('relaunches with one labeled message when the CLI refuses structured import', () => {
+    expect(fallback).toContainEqual(
+      text('USER: edited\n\nASSISTANT:\nREASONING: old thought\nold answer\n\nUSER: import'),
+    )
+  })
+
+  test('replays thinking signed by the concrete model selected by an alias', () => {
+    expect(aliasReplay).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"private thought","signature":"signature-token"},{"type":"text","text":"Hello there"}]}]',
+      ),
+    )
+  })
+
+  test('imports thinking as text when the alias now resolves to another model', () => {
+    expect(switchedAlias).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there"}]}]',
+      ),
+    )
+  })
+})
+
+describe('usage credits', () => {
+  let denied: ProviderError
+  let allowed: ReadonlyArray<ProviderEvent>
+  let freshCharge: ProviderError
+  let parkedCharge: Awaited<ReturnType<typeof parkedHandoffCharge>>
+
+  beforeAll(async () => {
+    const results = await Promise.all([
+      run(read('credits').pipe(Effect.flip)),
+      run(read('credits'), stubLayer({ allowUsageCredits: true })),
+      run(freshCredits),
+      parkedHandoffCharge(),
+    ])
+
+    denied = results[0]
+
+    allowed = results[1]
+
+    freshCharge = results[2]
+
+    parkedCharge = results[3]
+  })
+
+  test('stops a tool handoff when the CLI reports an overage charge unless allowed', () => {
+    expect(denied.reason).toBe('BillingRestricted')
+
+    expect(allowed.at(-1)).toEqual({
+      _tag: 'ResponseEnded',
+      stopReason: 'ToolUse',
+      unfinished: false,
+      usage,
+    })
+  })
+
+  test('rejects a charge received while retiring a parked process for a fresh request', () => {
+    expect(freshCharge.reason).toBe('BillingRestricted')
+  })
+
+  test('blocks a held tool reply when overage was read before the next request', () => {
+    expect(parkedCharge.log).not.toContain('"toolReply":')
+    expect(parkedCharge.log.match(/"launch":/g)).toHaveLength(1)
+
+    expect(parkedCharge.output).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'BillingRestricted' },
+    })
+  })
+})
+
+describe('request and response validation', () => {
+  let reviewCases: Awaited<ReturnType<typeof reviewScenarios>>
+
+  beforeAll(async () => {
+    reviewCases = await reviewScenarios()
+  })
+
+  test('treats a billing phrase in a successful answer as text', () => {
+    expect(Result.getOrThrow(reviewCases[0])).toContainEqual(
+      text('The phrase is out of extra usage.'),
+    )
+  })
+
+  test('recognizes a structured credits rejection without billing text', () => {
+    expect(reviewCases[1]).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'BillingRestricted' },
+    })
+  })
+
+  test('rejects a success that has result text but no closed text block', () => {
+    expect(reviewCases[2]).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'InvalidResponse' },
+    })
+  })
+
+  test('rejects colliding tool aliases at the request boundary', () => {
+    expect(reviewCases[3]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidRequest' } })
+  })
+
+  test('preserves array tool arguments when structured replay cannot represent them', () => {
+    expect(Result.getOrThrow(reviewCases[4])).toContainEqual(
+      text(
+        'USER: original\n\nASSISTANT:\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
+      ),
+    )
+  })
+})
+
+describe('protocol compatibility', () => {
+  let protocol: Awaited<ReturnType<typeof protocolScenario>>
+
+  beforeAll(async () => {
+    protocol = await protocolScenario()
+  })
+
+  test('answers an unknown control request with an error', () => {
+    expect(protocol[0]).toContainEqual(text('error'))
+  })
+
+  test('ignores unrelated fields on an unknown stream event', () => {
+    expect(protocol[1]).toContainEqual(text('forward compatible'))
+  })
+
+  test('reports a malformed result without waiting for more input', () => {
+    expect(protocol[2].reason).toBe('InvalidResponse')
+  })
+
+  test('reports a malformed tool block without waiting for more input', () => {
+    expect(protocol[3].reason).toBe('InvalidResponse')
+  })
+
+  test('reports a malformed MCP request without waiting for more input', () => {
+    expect(protocol[4].reason).toBe('InvalidResponse')
+  })
+})
+
+describe('interrupt', () => {
+  let interrupted: Awaited<ReturnType<typeof interruptScenario>>
+
+  beforeAll(async () => {
+    interrupted = await interruptScenario()
+  })
+
+  test('sends an interrupt control frame and retires the process', () => {
+    expect(interrupted.output.partial).toEqual([{ _tag: 'TextDelta', text: 'partial' }])
+    expect(interrupted.log).toContain('{"interrupt":true}')
+    expect(interrupted.log.match(/"launch":/g)).toHaveLength(2)
+    expect(interrupted.output.next).toContainEqual(text('turn 1'))
+  })
+
+  test('passes the launch prompt and tool schemas without subscription overrides', () => {
+    expect(interrupted.log).toContain('"model":"stub-model","override":[]')
+    expect(interrupted.log).toContain('"prompt":"Fixture system prompt"')
+    expect(interrupted.log).toContain('"mcpTimeout":"3600000"')
+
+    expect(interrupted.log).toContain(
+      '{"tools":[{"name":"sample","description":"Return a sample","inputSchema":{"type":"object","properties":{"index":{"type":"integer"}}}}]}',
+    )
+  })
+})
