@@ -6,10 +6,10 @@ Register `read` from `@harness/tools/read` and the result of `makeApplyPatch` fr
 
 ## File access and output
 
-- `read` returns at most 2,000 lines and 50 KiB. It stops when the window fills and scans no more than 8 MiB, including bytes skipped to reach the offset. It gives the next offset unless the line itself fills the byte budget. It never spills.
-- `apply_patch` validates the plan before writing. It accepts at most 4 MiB per input or file and holds at most 16 MiB of original and final file bytes in the plan. It updates existing file inodes in place, retaining owner, group, access ACLs, and hard links. A move to a new file uses the source permissions and ownership, but does not clone extended ACLs. A move over an existing file fails if its mode, owner, or group could expose the data to more users.
+- `read` returns at most 2,000 lines and 50 KiB. It stops when the window fills and scans up to 8 MiB, including bytes skipped to reach the offset. It probes one more byte at the scan limit to distinguish EOF from a partial line. It reports a next offset for output truncation when the notice fits, not when the scan limit stops the read. It never spills.
+- `apply_patch` validates the plan before writing. It accepts at most 4 MiB per input or file and retains at most 16 MiB of original and edited file contents, replacing the charge when an edit replaces a version. A separate cumulative matching budget charges for source text and line comparisons. Existing files are updated in place. A move renames the original regular file on the same filesystem to an unused path. An ordinary add uses the OS creation rules for its destination.
 - `apply_patch` checks directory and file identities and writes through verified file handles. The file mutation service serializes overlapping paths and file identities among patches that share it. Commands, reads from another run, and external processes do not take these locks. This is not a sandbox or a guarantee against concurrent directory-entry changes by another process.
-- If a write fails, Harness rolls back earlier operations from the in-memory plan. A restored deletion gets its bytes, mode, and ownership back, but may have a new inode and cannot recover its original ACL. The patch is not crash-atomic, and rollback can fail if an external process changes an affected path.
+- Until writes succeed, Harness keeps removed entries in private directories beside the original paths. Rollback restores those original entries and replays the saved bytes for in-place edits. The patch is not crash-atomic, and rollback can fail if an external process changes an affected path. If cleanup fails after a successful commit, the result identifies the backup directory to inspect.
 - The direct response runner projects oversized text results with `ToolOutputSpill.layer(parent)`. The default parent is the OS temp directory. One private `harness-tool-output-*` directory per layer instance groups files by thread, with the call ID in each filename. The operator owns cleanup: remove that thread's spill directory when its history no longer needs the files, or let the OS temp retention policy purge it. A failed spill still returns the original outcome status and a bounded preview. Structured content is preserved. Nested callers can omit the projection and receive the full result.
 
 ## Codex conformance
@@ -18,11 +18,11 @@ Harness takes a JSON `input` argument, as in the [older Codex JSON tool](https:/
 
 | Behavior | Harness |
 | --- | --- |
-| Upstream scenarios, including CRLF and mixed endings in 023 and 024 | Matches the expected bytes except in scenario 015. |
+| Upstream scenarios, including CRLF and mixed endings in 023 and 024 | Matches the expected bytes except for move overwrite (010) and late failure (015). |
 | Scenario 015, a late validation failure | Touches no targets. Codex leaves the first added file. |
-| Move to the same source path or through a destination link that would dangle | Rejects without changes. Codex can report success after removing the source. |
+| Move to the same path, a destination that already exists (including a symlink), or another filesystem | Rejects without changes. Codex can replace the destination or report success after removing the source. |
 | Empty trailing-blank fallback at EOF | Anchors the insertion at the end rather than the current cursor. |
-| Moves that would expose contents to broader mode bits or different ownership | Rejects before writing. |
+| Move source inode | Renames and updates the original inode, so hard links retain the file and see the edits. Rejects a symlink move source. |
 | Delete a file and then add a child under its former path | Matches Codex. |
 | Valid UTF-8 with NUL bytes | Matches Codex. Updates reject invalid UTF-8. |
 | Whitespace around chunks and lone CR | Matches the pinned binary: a blank update line is context, as is a space-prefixed whitespace line. The patch transport splits on LF or CRLF. In the source file, lone CR is a line ending. |

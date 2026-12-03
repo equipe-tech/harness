@@ -67,6 +67,8 @@ test('restores a file replaced by a directory when a later write fails', () =>
 
     await writeFile(parent, 'original\n', { mode: 0o600 })
 
+    const original = await lstat(parent)
+
     const patch = await plan(
       root,
       '*** Delete File: parent\n*** Add File: parent/child\n+created\n*** Add File: blocked\n+never installed',
@@ -78,7 +80,10 @@ test('restores a file replaced by a directory when a later write fails', () =>
 
     expect(await readFile(parent, 'utf8')).toBe('original\n')
 
-    expect((await lstat(parent)).mode & 0o777).toBe(0o600)
+    const restored = await lstat(parent)
+
+    expect(restored.ino).toBe(original.ino)
+    expect(restored.mode & 0o777).toBe(0o600)
 
     expect((await readdir(root)).sort()).toEqual(['blocked', 'parent'])
   }))

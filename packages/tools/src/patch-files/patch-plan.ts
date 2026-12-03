@@ -1,12 +1,12 @@
 import { isUtf8 } from 'node:buffer'
 import { realpath } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, sep } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 
 import type { PatchHunk } from '../codex-patch/patch-parser.ts'
-import { patchText } from '../codex-patch/patch-text.ts'
+import { makePatchMatcher } from '../codex-patch/patch-text.ts'
 import { fileErrorMessage } from '../file-error.ts'
+import { filePath } from '../file-path.ts'
 import {
-  checkMovePermissions,
   fileKey,
   inspect,
   maxPatchFileBytes,
@@ -14,108 +14,129 @@ import {
   missing,
   readOriginal,
 } from './patch-entry.ts'
-import type {
-  DiskEntry,
-  FileMetadata,
-  Identity,
-  Missing,
-  Original,
-  PatchPlan,
-} from './patch-entry.ts'
+import type { DiskEntry, FileMetadata, Identity, PatchPlan, PatchStep } from './patch-entry.ts'
 
-type Edit =
-  | Missing
-  | { readonly kind: 'directory' }
-  | {
-      readonly kind: 'text'
-      readonly contents: string
-      readonly mode: number | undefined
-      readonly owner: FileMetadata | undefined
-    }
+type File = {
+  readonly kind: 'file'
+  readonly original: { readonly identity: FileMetadata } | undefined
+  snapshot?: Buffer
+  text?: string
+  writeAt?: number
+}
 
-type Entry = DiskEntry | Edit
+type Entry =
+  | Exclude<DiskEntry, { readonly kind: 'file' }>
+  | File
+  | { readonly kind: 'new-directory' }
 
 type Located = { readonly path: string; readonly entry: Entry }
 
-const absolutePath = (cwd: string, path: string) =>
-  isAbsolute(path) ? path : `${cwd}${sep}${path}`
+const isDirectory = (entry: Entry) => entry.kind === 'directory' || entry.kind === 'new-directory'
 
-const validFile = ({ path, entry }: Located) => {
-  if (entry.kind === 'directory' || entry.kind === 'special') {
-    throw new Error(`${path} is not a regular file.`)
+type PlanStep =
+  | Extract<PatchStep, { kind: 'directory' | 'move' | 'remove' }>
+  | { readonly kind: 'create' | 'write'; readonly path: string; readonly file: File }
+
+const requireFilePath = (path: string) => {
+  if (path.endsWith(sep) || basename(path) === '.' || basename(path) === '..') {
+    throw new Error(`Patch file path requires a directory: ${path}`)
   }
 }
 
-const isDotComponent = (name: string) => name === '.' || name === '..'
-
 class PatchOverlay {
-  readonly lockKeys = new Set<string>()
-  private readonly originals = new Map<string, DiskEntry>()
-  private readonly edits = new Map<string, Edit>()
-  private readonly inodeEdits = new Map<string, string>()
+  private readonly originals = new Map<string, Entry>()
+  private readonly paths = new Map<string, Entry>()
+  private readonly inodes = new Map<string, File>()
   private readonly parents = new Map<string, Identity>()
-  private readonly snapshots = new Map<string, Buffer>()
-  private bytesLeft = maxPatchPlanBytes
-  private editBytes = 0
+  private readonly steps: Array<PlanStep> = []
+  readonly keys = new Set<string>()
+  private readonly patchText = makePatchMatcher()
+  private retainedBytes = 0
 
-  private async original(path: string): Promise<DiskEntry> {
+  constructor(private readonly signal: AbortSignal) {}
+
+  private async original(path: string): Promise<Entry> {
     const known = this.originals.get(path)
 
     if (known) {
       return known
     }
 
-    const entry = await inspect(path)
+    const disk = await inspect(path)
+
+    const entry = disk.kind === 'file' ? this.inode(disk.identity) : disk
 
     this.originals.set(path, entry)
 
     return entry
   }
 
-  remember({ path, entry }: Located) {
-    this.lockKeys.add(path)
+  private inode(identity: FileMetadata): File {
+    const key = fileKey(identity)
+    const entry = this.inodes.get(key) ?? { kind: 'file', original: { identity } }
 
-    if (entry.kind === 'file') {
-      this.lockKeys.add(fileKey(entry.identity))
+    this.inodes.set(key, entry)
+
+    return entry
+  }
+
+  private lock({ path, entry }: Located) {
+    this.keys.add(path)
+
+    if (entry.kind === 'file' && entry.original) {
+      this.keys.add(fileKey(entry.original.identity))
     }
   }
 
-  async locate(
-    path: string,
-    follow: boolean,
-    parents: 'create' | 'inspect' | 'lock' = 'inspect',
-    links = 0,
-  ): Promise<Located> {
+  async discover(path: string, follow: boolean) {
+    this.keys.add(path)
+
+    const found = await this.locate(path, follow).catch(() => undefined)
+
+    if (found) {
+      this.lock(found)
+    }
+  }
+
+  private async locate(path: string, follow: boolean, create = false, links = 0): Promise<Located> {
     if (Buffer.byteLength(path) > 4096) {
       throw new Error('Patch path exceeds 4096 bytes.')
     }
 
     const parent = dirname(path)
 
-    const result =
+    const found =
       parent === path
-        ? await this.locateEntry(path)
-        : await this.locateChild(parent, basename(path), parents, links)
+        ? await this.lookup(path)
+        : await this.child(parent, basename(path), create, links)
 
-    const { entry } = result
-
-    if (entry.kind === 'link') {
-      this.remember(result)
+    if (found.entry.kind !== 'link') {
+      return found
     }
 
-    if (!follow || entry.kind !== 'link') {
-      return result
+    this.lock(found)
+
+    if (!follow) {
+      return found
     }
 
     if (links >= 40) {
       throw new Error(`Too many symbolic links while resolving ${path}.`)
     }
 
-    return this.locate(absolutePath(dirname(result.path), entry.target), true, parents, links + 1)
+    const target = filePath(dirname(found.path), found.entry.target)
+
+    const resolved = await this.locate(target, true, create, links + 1)
+
+    if (target.endsWith(sep) && !isDirectory(resolved.entry)) {
+      throw new Error(`Symbolic link target requires a directory: ${target}`)
+    }
+
+    return resolved
   }
 
-  private async locateEntry(path: string): Promise<Located> {
-    const edited = this.edits.get(path)
+  private async lookup(path: string): Promise<Located> {
+    const edited = this.paths.get(path)
 
     if (edited) {
       return { path, entry: edited }
@@ -131,218 +152,211 @@ class PatchOverlay {
 
     this.originals.set(canonical, entry)
 
-    return { path: canonical, entry: this.edits.get(canonical) ?? entry }
+    return { path: canonical, entry: this.paths.get(canonical) ?? entry }
   }
 
-  private async locateChild(
+  private async child(
     parent: string,
     name: string,
-    parents: 'create' | 'inspect' | 'lock',
+    create: boolean,
     links: number,
   ): Promise<Located> {
-    const directory = await this.locate(parent, true, parents, links)
+    const directory = await this.locate(parent, true, create, links)
 
     const path = join(directory.path, name)
 
-    if (directory.entry.kind === 'directory') {
-      if ('identity' in directory.entry) {
+    switch (directory.entry.kind) {
+      case 'directory':
         this.parents.set(directory.path, directory.entry.identity)
-      }
-    } else if (!this.prepareParent(directory, parents)) {
-      return { path, entry: missing }
+
+        break
+      case 'new-directory':
+        break
+      case 'missing':
+        if (!create) {
+          return { path, entry: missing }
+        }
+
+        this.paths.set(directory.path, { kind: 'new-directory' })
+
+        this.keys.add(directory.path)
+
+        this.steps.push({ kind: 'directory', path: directory.path })
+
+        break
+      default:
+        throw new Error(`Parent path is not a directory: ${directory.path}`)
     }
 
-    if (this.edits.get(directory.path)?.kind === 'directory' && !isDotComponent(name)) {
-      return { path, entry: this.edits.get(path) ?? missing }
+    if (this.paths.get(directory.path)?.kind === 'new-directory' && name !== '..' && name !== '.') {
+      return { path, entry: this.paths.get(path) ?? missing }
     }
 
-    return this.locateEntry(path)
+    return this.lookup(path)
   }
 
-  private prepareParent({ path, entry }: Located, parents: 'create' | 'inspect' | 'lock') {
-    if (parents === 'lock') {
-      return false
-    }
+  private charge(path: string, bytes: number, replaced = 0) {
+    const retained = this.retainedBytes - replaced + bytes
 
-    if (entry.kind !== 'missing') {
-      throw new Error(`Parent path is not a directory: ${path}`)
-    }
-
-    if (parents === 'create') {
-      this.setEdit(path, { kind: 'directory' })
-    }
-
-    return true
-  }
-
-  private mode(path: string) {
-    const original = this.originals.get(path)
-
-    return original?.kind === 'file' ? original.identity.mode : undefined
-  }
-
-  private setEdit(path: string, edit: Edit) {
-    const nextBytes = edit.kind === 'text' ? Buffer.byteLength(edit.contents) : 0
-    const limit = Math.min(maxPatchFileBytes, maxPatchPlanBytes - this.editBytes)
-
-    if (nextBytes > limit) {
+    if (bytes > maxPatchFileBytes || retained > maxPatchPlanBytes) {
       throw new Error(
-        `Patch byte budget exceeded writing ${path} (limit ${limit} bytes). Split the patch or use a smaller file.`,
+        `Patch byte budget exceeded writing ${path}. Split the patch or use a smaller file.`,
       )
     }
 
-    this.editBytes += nextBytes
-
-    this.edits.set(path, edit)
+    this.retainedBytes = retained
   }
 
-  private setText(
-    target: Located,
-    contents: string,
-    mode = this.mode(target.path),
-    owner?: FileMetadata,
-  ) {
-    this.remember(target)
+  private setText(path: string, file: File, contents: string) {
+    this.charge(path, Buffer.byteLength(contents), Buffer.byteLength(file.text ?? ''))
 
-    const original = this.originals.get(target.path)
+    file.text = contents
 
-    if (original?.kind === 'file' && target.entry.kind !== 'missing') {
-      this.inodeEdits.set(fileKey(original.identity), contents)
+    if (file.original) {
+      file.writeAt = this.steps.length
+
+      this.steps.push({ kind: 'write', path, file })
     }
-
-    this.setEdit(target.path, { kind: 'text', contents, mode, owner })
   }
 
   async write(path: string, contents: string) {
-    const target = await this.locate(path, true, 'create')
+    requireFilePath(path)
 
-    validFile(target)
+    const found = await this.locate(path, true, true)
 
-    this.setText(target, contents)
+    this.lock(found)
+
+    if (found.entry.kind === 'file') {
+      await this.snapshot(found.path, found.entry)
+
+      this.setText(found.path, found.entry, contents)
+
+      return
+    }
+
+    if (found.entry.kind !== 'missing') {
+      throw new Error(`${path} is not a regular file.`)
+    }
+
+    const file: File = { kind: 'file', original: undefined }
+
+    this.setText(found.path, file, contents)
+
+    this.paths.set(found.path, file)
+
+    this.steps.push({ kind: 'create', path: found.path, file })
   }
 
-  private async findRemoval(path: string) {
+  async remove(path: string) {
     try {
-      const target = await this.locate(path, false)
+      requireFilePath(path)
 
-      validFile(target)
+      const found = await this.locate(path, false)
 
-      if (target.entry.kind === 'missing') {
-        throw new Error('No such file or directory')
+      const { entry } = found
+
+      if (entry.kind !== 'file' && entry.kind !== 'link') {
+        throw new Error(`${path} is not a regular file or link.`)
       }
 
-      this.remember(target)
+      this.lock(found)
 
-      return target
+      this.paths.set(found.path, missing)
+
+      this.steps.push({
+        kind: 'remove',
+        path: found.path,
+        original: entry.kind === 'link' ? entry.identity : entry.original?.identity,
+      })
+
+      if (entry.kind === 'file' && !entry.original) {
+        this.setText(found.path, entry, '')
+      }
     } catch (error) {
       throw new Error(`Failed to delete file ${path}`, { cause: error })
     }
   }
 
-  async remove(path: string) {
-    this.setEdit((await this.findRemoval(path)).path, missing)
-  }
-
   private async move(
     path: string,
+    source: Located & { readonly entry: File },
     destination: string,
-    moveTo: string,
-    source: Located,
-    contents: string,
-  ) {
-    const removal = await this.findRemoval(path)
-
-    const target = await this.locate(destination, true, 'create')
-
-    validFile(target)
-
-    if (
-      removal.path === target.path ||
-      removal.path === (await this.locate(destination, false)).path
-    ) {
-      throw new Error(`Move destination is the source: ${moveTo}`)
-    }
-
-    this.setEdit(removal.path, missing)
-
-    const remainingTarget = await this.locate(destination, true)
-
-    if (remainingTarget.path !== target.path) {
-      throw new Error(`Move would remove its own destination: ${moveTo}`)
-    }
-
-    this.writeMove(source, target, moveTo, contents)
-  }
-
-  private writeMove(source: Located, target: Located, moveTo: string, contents: string) {
-    const sourceMode = source.entry.kind === 'text' ? source.entry.mode : this.mode(source.path)
-    const from = this.originals.get(source.path)
-    const to = this.originals.get(target.path)
-
-    const owner =
-      (source.entry.kind === 'text' ? source.entry.owner : undefined) ??
-      (from?.kind === 'file' ? from.identity : undefined)
-
-    checkMovePermissions(moveTo, sourceMode, owner, to)
-
-    this.setText(target, contents, this.mode(target.path) ?? sourceMode, owner)
-  }
-
-  async update(
-    path: string,
-    { chunks, moveTo }: Extract<PatchHunk, { kind: 'update' }>,
     cwd: string,
-    signal: AbortSignal,
+    edited: string,
   ) {
-    const { source, contents } = await this.readUpdate(path, signal)
+    requireFilePath(destination)
 
-    const edited = patchText(contents, chunks, path)
+    const originalEntry = await this.locate(path, false)
 
-    if (moveTo === undefined) {
-      if (source.entry.kind === 'text') {
-        this.setText(source, edited, source.entry.mode, source.entry.owner)
-      } else {
-        this.setText(source, edited)
-      }
+    const target = await this.locate(filePath(cwd, destination), false, true)
+
+    if (target.path === source.path || target.path === originalEntry.path) {
+      throw new Error(`Move destination is the source: ${destination}`)
+    }
+
+    if (target.entry.kind !== 'missing') {
+      throw new Error(`Move destination already exists: ${destination}`)
+    }
+
+    if (originalEntry.entry.kind !== 'file') {
+      throw new Error(`Move source must be a regular file, not a symbolic link: ${path}`)
+    }
+
+    this.lock(target)
+
+    this.paths.set(source.path, missing)
+
+    this.paths.set(target.path, source.entry)
+
+    this.steps.push({
+      kind: 'move',
+      path: source.path,
+      destination: target.path,
+      original: source.entry.original?.identity,
+    })
+
+    this.setText(target.path, source.entry, edited)
+  }
+
+  async update(path: string, hunk: Extract<PatchHunk, { kind: 'update' }>, cwd: string) {
+    const { source, file, contents } = await this.readUpdate(path)
+
+    const edited = this.patchText(contents, hunk.chunks, path)
+
+    if (hunk.moveTo === undefined) {
+      this.setText(source, file, edited)
     } else {
-      await this.move(path, absolutePath(cwd, moveTo), moveTo, source, edited)
+      await this.move(path, { path: source, entry: file }, hunk.moveTo, cwd, edited)
     }
   }
 
-  private async readUpdate(path: string, signal: AbortSignal) {
+  private async readUpdate(path: string) {
     try {
-      const source = await this.locate(path, true)
+      requireFilePath(path)
 
-      const original = this.originals.get(source.path)
+      const found = await this.locate(path, true)
 
-      const inodeEdit =
-        original?.kind === 'file' ? this.inodeEdits.get(fileKey(original.identity)) : undefined
+      const file = found.entry
 
-      const { entry } = source
-
-      if (entry.kind === 'text') {
-        return { source, contents: inodeEdit ?? entry.contents }
-      }
-
-      if (entry.kind !== 'file') {
+      if (file.kind !== 'file') {
         throw new Error(
-          entry.kind === 'missing'
-            ? 'No such file or directory (os error 2)'
-            : 'not a regular file',
+          file.kind === 'missing' ? 'No such file or directory (os error 2)' : 'not a regular file',
         )
       }
 
-      if (inodeEdit !== undefined) {
-        return { source, contents: inodeEdit }
+      this.lock(found)
+
+      if (file.text !== undefined) {
+        return { source: found.path, file, contents: file.text }
       }
 
-      const originalBytes = await this.snapshot(source.path, entry.identity, signal)
+      const bytes = await this.snapshot(found.path, file)
 
-      if (!isUtf8(originalBytes)) {
+      if (!bytes || !isUtf8(bytes)) {
         throw new Error('stream did not contain valid UTF-8')
       }
 
-      return { source, contents: originalBytes.toString('utf8') }
+      return { source: found.path, file, contents: bytes.toString('utf8') }
     } catch (error) {
       throw new Error(`Failed to read file to update ${path}: ${fileErrorMessage(error)}`, {
         cause: error,
@@ -350,114 +364,73 @@ class PatchOverlay {
     }
   }
 
-  private async snapshot(path: string, identity: FileMetadata, signal: AbortSignal) {
-    const key = fileKey(identity)
-    const cached = this.snapshots.get(key)
-
-    if (cached) {
-      return cached
+  private async snapshot(path: string, file: File) {
+    if (!file.original || file.snapshot) {
+      return file.snapshot
     }
 
     const bytes = await readOriginal(
       path,
-      identity,
-      Math.min(maxPatchFileBytes, this.bytesLeft),
-      signal,
+      file.original.identity,
+      Math.min(maxPatchFileBytes, maxPatchPlanBytes - this.retainedBytes),
+      this.signal,
     )
 
-    this.bytesLeft -= bytes.length
+    this.retainedBytes += bytes.length
 
-    this.snapshots.set(key, bytes)
+    file.snapshot = bytes
 
     return bytes
   }
 
-  private textBytes(path: string, contents: string) {
-    const length = Buffer.byteLength(contents)
-    const limit = Math.min(maxPatchFileBytes, this.bytesLeft)
-
-    if (length > limit) {
-      throw new Error(
-        `Patch byte budget exceeded writing ${path} (limit ${limit} bytes). Split the patch or use a smaller file.`,
-      )
-    }
-
-    this.bytesLeft -= length
-
-    return Buffer.from(contents)
-  }
-
-  private async capture(path: string, signal: AbortSignal): Promise<Original> {
-    const entry = this.originals.get(path) ?? missing
-
-    if (entry.kind === 'directory' || entry.kind === 'special') {
-      throw new Error(`Cannot patch ${path}`)
-    }
-
-    this.remember({ path, entry })
-
-    return entry.kind === 'file'
-      ? { ...entry, bytes: await this.snapshot(path, entry.identity, signal) }
-      : entry
-  }
-
-  async toPlan(signal: AbortSignal): Promise<PatchPlan> {
-    const changes: Array<PatchPlan['changes'][number]> = []
-    const written = new Set<string>()
-
-    for (const [path, edit] of this.edits) {
-      signal.throwIfAborted()
-
-      const before = await this.capture(path, signal)
-
-      if (edit.kind !== 'text') {
-        if (edit.kind === 'directory' || before.kind !== 'missing') {
-          changes.push({ path, before, after: edit })
-        }
-
-        continue
+  toPlan(): PatchPlan {
+    const steps = this.steps.flatMap((step, index): ReadonlyArray<PatchStep> => {
+      if (!('file' in step)) {
+        return [step]
       }
 
-      const key = before.kind === 'file' ? fileKey(before.identity) : path
+      const { kind, path, file } = step
 
-      if (written.has(key)) {
-        continue
+      if (kind === 'create') {
+        return [{ kind, path, bytes: Buffer.from(file.text ?? '') }]
       }
 
-      written.add(key)
+      if (file.writeAt !== index || !file.original || !file.snapshot) {
+        return []
+      }
 
-      changes.push({
-        path,
-        before,
-        after: {
-          kind: 'text',
-          bytes: this.textBytes(path, this.inodeEdits.get(key) ?? edit.contents),
-          mode: edit.mode,
-          owner: edit.owner,
+      return [
+        {
+          kind,
+          path,
+          bytes: Buffer.from(file.text ?? ''),
+          original: { identity: file.original.identity, bytes: file.snapshot },
         },
-      })
-    }
+      ]
+    })
 
-    return { changes, parents: this.parents, lockKeys: this.lockKeys }
+    return { steps, parents: this.parents, lockKeys: this.keys }
   }
 }
 
-export const patchLockKeys = async (hunks: ReadonlyArray<PatchHunk>, cwd: string) => {
-  const overlay = new PatchOverlay()
+export const patchLockKeys = async (
+  hunks: ReadonlyArray<PatchHunk>,
+  cwd: string,
+  signal: AbortSignal,
+) => {
+  const overlay = new PatchOverlay(signal)
 
   for (const hunk of hunks) {
-    const path = absolutePath(cwd, hunk.path)
+    signal.throwIfAborted()
 
-    overlay.remember(await overlay.locate(path, hunk.kind !== 'delete', 'lock'))
+    await overlay.discover(filePath(cwd, hunk.path), hunk.kind !== 'delete')
 
     if (hunk.kind === 'update' && hunk.moveTo !== undefined) {
-      overlay.remember(await overlay.locate(path, false, 'lock'))
-
-      overlay.remember(await overlay.locate(absolutePath(cwd, hunk.moveTo), true, 'lock'))
+      await overlay.discover(filePath(cwd, hunk.moveTo), false)
     }
   }
 
-  return [...overlay.lockKeys]
+  return overlay.keys
 }
 
 export const planPatch = async (
@@ -465,12 +438,12 @@ export const planPatch = async (
   cwd: string,
   signal: AbortSignal,
 ) => {
-  const overlay = new PatchOverlay()
+  const overlay = new PatchOverlay(signal)
 
   for (const hunk of hunks) {
     signal.throwIfAborted()
 
-    const path = absolutePath(cwd, hunk.path)
+    const path = filePath(cwd, hunk.path)
 
     switch (hunk.kind) {
       case 'add':
@@ -482,11 +455,11 @@ export const planPatch = async (
 
         break
       case 'update':
-        await overlay.update(path, hunk, cwd, signal)
+        await overlay.update(path, hunk, cwd)
 
         break
     }
   }
 
-  return overlay.toPlan(signal)
+  return overlay.toPlan()
 }

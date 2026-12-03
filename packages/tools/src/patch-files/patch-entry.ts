@@ -28,27 +28,18 @@ export type FileEntry = { readonly kind: 'file'; readonly identity: FileMetadata
 
 export type DiskEntry = Missing | Directory | LinkEntry | FileEntry | { readonly kind: 'special' }
 
-export type Original =
-  | Missing
-  | LinkEntry
-  | { readonly kind: 'file'; readonly identity: FileMetadata; readonly bytes: Buffer }
+export type FileOrigin = { readonly identity: FileMetadata; readonly bytes: Buffer }
 
-type After =
-  | Missing
+export type PatchStep = { readonly path: string } & (
   | { readonly kind: 'directory' }
-  | {
-      readonly kind: 'text'
-      readonly bytes: Buffer
-      readonly mode: number | undefined
-      readonly owner: FileMetadata | undefined
-    }
+  | { readonly kind: 'create'; readonly bytes: Buffer }
+  | { readonly kind: 'write'; readonly bytes: Buffer; readonly original: FileOrigin }
+  | { readonly kind: 'move'; readonly destination: string; readonly original: Identity | undefined }
+  | { readonly kind: 'remove'; readonly original: Identity | undefined }
+)
 
 export type PatchPlan = {
-  readonly changes: ReadonlyArray<{
-    readonly path: string
-    readonly before: Original
-    readonly after: After
-  }>
+  readonly steps: ReadonlyArray<PatchStep>
   readonly parents: ReadonlyMap<string, Identity>
   readonly lockKeys: ReadonlySet<string>
 }
@@ -159,28 +150,5 @@ export const readOriginal = async (
     return buffer.subarray(0, length)
   } finally {
     await file.close()
-  }
-}
-
-export const checkMovePermissions = (
-  moveTo: string,
-  sourceMode: number | undefined,
-  from: FileMetadata | undefined,
-  to: DiskEntry | undefined,
-) => {
-  if (!from || to?.kind !== 'file') {
-    return
-  }
-
-  if (sameIdentity(from, to.identity)) {
-    return
-  }
-
-  if (
-    (to.identity.mode & ~(sourceMode ?? from.mode)) !== 0 ||
-    from.uid !== to.identity.uid ||
-    from.gid !== to.identity.gid
-  ) {
-    throw new Error(`Move destination has different access permissions: ${moveTo}`)
   }
 }

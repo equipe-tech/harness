@@ -44,64 +44,68 @@ const summary = (hunks: ReadonlyArray<PatchHunk>) => {
   return ['Success. Updated the following files:', ...touched, ''].join('\n')
 }
 
-export const makeApplyPatch = Effect.map(FileMutationLocks, (locks) =>
-  defineTool({
-    name: 'apply_patch',
-    description,
-    inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
-    lockMode: 'exclusive',
-    run: ({ input }, { workingDirectory }) =>
-      Effect.gen(function* () {
-        if (Buffer.byteLength(input) > maxPatchFileBytes) {
-          return yield* new ToolFailure({
-            message: 'Patch input exceeds 4 MiB. Split the patch into smaller edits.',
-          })
-        }
+export const makeApplyPatchWithCommit = (commit: typeof commitPatch) =>
+  Effect.map(FileMutationLocks, (locks) =>
+    defineTool({
+      name: 'apply_patch',
+      description,
+      inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
+      lockMode: 'exclusive',
+      run: ({ input }, { workingDirectory }) =>
+        Effect.gen(function* () {
+          if (Buffer.byteLength(input) > maxPatchFileBytes) {
+            return yield* new ToolFailure({
+              message: 'Patch input exceeds 4 MiB. Split the patch into smaller edits.',
+            })
+          }
 
-        const hunks = yield* Effect.try({ try: () => parsePatch(input), catch: patchFailure })
+          const hunks = yield* Effect.try({ try: () => parsePatch(input), catch: patchFailure })
 
-        const keys = new Set(
-          yield* Effect.tryPromise({
-            try: () => patchLockKeys(hunks, workingDirectory),
-            catch: patchFailure,
-          }),
-        )
-
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          const missingKeys = yield* locks.withPaths(
-            [...keys],
-            Effect.gen(function* () {
-              const plan = yield* Effect.tryPromise({
-                try: (signal) => planPatch(hunks, workingDirectory, signal),
-                catch: patchFailure,
-              })
-
-              const missingKeys = [...plan.lockKeys].filter((key) => !keys.has(key))
-
-              if (missingKeys.length) {
-                return missingKeys
-              }
-
-              yield* Effect.uninterruptible(
-                Effect.tryPromise({ try: () => commitPatch(plan), catch: patchFailure }),
-              )
-
-              return missingKeys
+          const keys = new Set(
+            yield* Effect.tryPromise({
+              try: (signal) => patchLockKeys(hunks, workingDirectory, signal),
+              catch: patchFailure,
             }),
           )
 
-          if (!missingKeys.length) {
-            return summary(hunks)
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const result = yield* locks.withPaths(
+              [...keys],
+              Effect.gen(function* () {
+                const plan = yield* Effect.tryPromise({
+                  try: (signal) => planPatch(hunks, workingDirectory, signal),
+                  catch: patchFailure,
+                })
+
+                const missingKeys = [...plan.lockKeys].filter((key) => !keys.has(key))
+
+                if (missingKeys.length) {
+                  return { missingKeys }
+                }
+
+                const warnings = yield* Effect.uninterruptible(
+                  Effect.tryPromise({ try: () => commit(plan), catch: patchFailure }),
+                )
+
+                return { output: [summary(hunks), ...warnings].join('\n') }
+              }),
+            )
+
+            if ('output' in result) {
+              return result.output
+            }
+
+            for (const key of result.missingKeys) {
+              keys.add(key)
+            }
           }
 
-          for (const key of missingKeys) {
-            keys.add(key)
-          }
-        }
+          return yield* new ToolFailure({
+            message:
+              'Patch paths changed while acquiring locks. Read the affected files and retry.',
+          })
+        }),
+    }),
+  )
 
-        return yield* new ToolFailure({
-          message: 'Patch paths changed while acquiring locks. Read the affected files and retry.',
-        })
-      }),
-  }),
-)
+export const makeApplyPatch = makeApplyPatchWithCommit(commitPatch)

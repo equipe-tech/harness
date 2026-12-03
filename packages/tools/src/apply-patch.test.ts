@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
 import {
-  chmod,
   cp,
   link,
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   readlink,
@@ -22,14 +22,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 
-import { makeApplyPatch } from './apply-patch.ts'
+import { makeApplyPatch, makeApplyPatchWithCommit } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
+import { commitPatch } from './patch-files/patch-commit.ts'
 
 const scenarios = join(import.meta.dir, 'codex-patch/fixtures/scenarios')
 const partialFailure = '015_failure_after_partial_success_leaves_changes'
 const invalidHunk = '013_rejects_invalid_hunk_header'
+const moveOverwrite = '010_move_overwrites_existing_destination'
 
 const codexErrors = {
   '005_rejects_empty_patch': /^No files were modified\.$/,
@@ -41,22 +43,22 @@ const codexErrors = {
   '012_delete_directory_fails': /^Failed to delete file .*dir$/,
 }
 
-const apply = (patch: string, cwd: string, locks = FileMutationLocks.layer) =>
-  Effect.runPromise(
-    makeApplyPatch.pipe(
-      Effect.flatMap((tool) => tool.prepare({ input: patch })),
-      Effect.flatMap((invoke) =>
-        invoke({
-          workingDirectory: cwd,
-          threadId: ThreadId.make('scenario'),
-          runId: RunId.make('run'),
-          toolCallId: ToolCallId.make('patch'),
-        }),
-      ),
-      Effect.provide(locks),
-      Effect.result,
+const invokePatch = (patch: string, cwd: string, tool = makeApplyPatch) =>
+  tool.pipe(
+    Effect.flatMap((tool) => tool.prepare({ input: patch })),
+    Effect.flatMap((invoke) =>
+      invoke({
+        workingDirectory: cwd,
+        threadId: ThreadId.make('scenario'),
+        runId: RunId.make('run'),
+        toolCallId: ToolCallId.make('patch'),
+      }),
     ),
+    Effect.result,
   )
+
+const apply = (patch: string, cwd: string, locks = FileMutationLocks.layer) =>
+  Effect.runPromise(invokePatch(patch, cwd).pipe(Effect.provide(locks)))
 
 const withWorkspace = async <A>(run: (cwd: string) => Promise<A>) => {
   const cwd = await mkdtemp(join(tmpdir(), 'harness-apply-patch-'))
@@ -103,7 +105,7 @@ const runScenario = (name: string) =>
   })
 
 for (const entry of readdirSync(scenarios, { withFileTypes: true })) {
-  if (!entry.isDirectory() || entry.name === partialFailure) {
+  if (!entry.isDirectory() || entry.name === partialFailure || entry.name === moveOverwrite) {
     continue
   }
 
@@ -160,7 +162,13 @@ test('reports the invalid patch line and valid operations to the model', async (
   })
 })
 
-const update = (body: string) => `*** Update File: fixture.txt\n${body}`
+const updateFile = (path: string, body: string) => `*** Update File: ${path}\n${body}`
+const update = (body: string) => updateFile('fixture.txt', body)
+
+const editLine = (path: string, old: string, next: string) =>
+  updateFile(path, `@@\n-${old}\n+${next}`)
+
+const makePatch = (...hunks: Array<string>) => `*** Begin Patch\n${hunks.join('\n')}\n*** End Patch`
 
 const patchFixture = (original: string, body: string) =>
   withWorkspace(async (cwd) => {
@@ -305,45 +313,40 @@ test('updates through a symlink and deletes only the link', () =>
 const movePatch = (source: string, destination: string) =>
   `*** Update File: ${source}\n*** Move to: ${destination}\n@@\n-old\n+new`
 
-test('moves private contents with the source mode', () =>
+test('moves the original inode and writes new content through it', () =>
   withWorkspace(async (cwd) => {
     const source = join(cwd, 'private')
     const destination = join(cwd, 'moved')
 
     await writeFile(source, 'old\n', { mode: 0o600 })
 
+    const original = await stat(source)
+
+    await link(source, join(cwd, 'alias'))
+
     const result = await applyBody(movePatch('private', 'moved'), cwd)
 
     expect(result._tag).toBe('Success')
+
+    expect(await readFile(join(cwd, 'alias'), 'utf8')).toBe('new\n')
+
+    expect((await stat(destination)).ino).toBe(original.ino)
 
     expect(await readFile(destination, 'utf8')).toBe('new\n')
 
     expect((await stat(destination)).mode & 0o777).toBe(0o600)
   }))
 
-test('rejects an overwrite that would widen moved file permissions', () =>
-  withWorkspace(async (cwd) => {
-    const source = join(cwd, 'private')
-    const destination = join(cwd, 'public')
+test('rejects the Codex move-overwrite fixture and preserves both files', async () => {
+  const { result, files } = await runScenario(moveOverwrite)
 
-    await writeFile(source, 'old\n', { mode: 0o600 })
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { message: expect.stringContaining('Move destination already exists') },
+  })
 
-    await writeFile(destination, 'public\n')
-
-    await chmod(destination, 0o644)
-
-    const result = await applyBody(movePatch('private', 'public'), cwd)
-
-    expect(result).toMatchObject({
-      _tag: 'Failure',
-      failure: { message: expect.stringContaining('different access permissions') },
-    })
-
-    expect(await snapshot(cwd)).toEqual([
-      ['private', Buffer.from('old\n')],
-      ['public', Buffer.from('public\n')],
-    ])
-  }))
+  expect(files).toEqual(await snapshot(join(scenarios, moveOverwrite, 'input')))
+})
 
 test('updates an owner-only executable in place so its hard link still sees the edit', () =>
   withWorkspace(async (cwd) => {
@@ -373,7 +376,7 @@ test('rejects a move whose symlink destination would be left dangling', () =>
 
     expect(result).toMatchObject({
       _tag: 'Failure',
-      failure: { message: expect.stringContaining('Move destination is the source') },
+      failure: { message: 'Move destination already exists: destination' },
     })
 
     expect(await readFile(join(cwd, 'source'), 'utf8')).toBe('old\n')
@@ -499,4 +502,212 @@ test('reacquires locks if a waiting patch resolves to a different file', () =>
     expect(await readFile(after, 'utf8')).toBe('new\n')
 
     expect(await readFile(before, 'utf8')).toBe('old\n')
+  }))
+
+test('rejects a trailing slash on a file operand before any write', () =>
+  withWorkspace(async (cwd) => {
+    await writeFile(join(cwd, 'fixture.txt'), 'old\n')
+
+    const result = await applyBody('*** Add File: other\n+new\n*** Delete File: fixture.txt/', cwd)
+
+    expect(result._tag).toBe('Failure')
+
+    expect(await snapshot(cwd)).toEqual([['fixture.txt', Buffer.from('old\n')]])
+  }))
+
+test('recreates a deleted path without overwriting its former hard link', () =>
+  withWorkspace(async (cwd) => {
+    const path = join(cwd, 'fixture.txt')
+    const alias = join(cwd, 'alias')
+
+    await writeFile(path, 'old\n')
+
+    await link(path, alias)
+
+    const result = await applyBody(
+      '*** Delete File: fixture.txt\n*** Add File: fixture.txt\n+new',
+      cwd,
+    )
+
+    expect(result._tag).toBe('Success')
+
+    expect(await readFile(path, 'utf8')).toBe('new\n')
+
+    expect(await readFile(alias, 'utf8')).toBe('old\n')
+
+    expect((await stat(path)).ino).not.toBe((await stat(alias)).ino)
+  }))
+
+test('writes an inode even when the patch also deletes the edited name', () =>
+  withWorkspace(async (cwd) => {
+    const path = join(cwd, 'fixture.txt')
+
+    await writeFile(path, 'old\n')
+
+    await link(path, join(cwd, 'alias'))
+
+    const result = await applyBody(update('@@\n-old\n+new\n*** Delete File: fixture.txt'), cwd)
+
+    expect(result._tag).toBe('Success')
+
+    expect(await snapshot(cwd)).toEqual([['alias', Buffer.from('new\n')]])
+  }))
+
+test('can replace a deleted symlink loop without following the old entry', () =>
+  withWorkspace(async (cwd) => {
+    await symlink('loop', join(cwd, 'loop'))
+
+    const result = await applyBody('*** Delete File: loop\n*** Add File: loop\n+regular', cwd)
+
+    expect(result._tag).toBe('Success')
+
+    expect((await lstat(join(cwd, 'loop'))).isFile()).toBe(true)
+
+    expect(await readFile(join(cwd, 'loop'), 'utf8')).toBe('regular\n')
+  }))
+
+test('keeps the moved inode when an Add File hunk writes to its new path', () =>
+  withWorkspace(async (cwd) => {
+    const source = join(cwd, 'source')
+    const destination = join(cwd, 'destination')
+
+    await writeFile(source, 'old\n', { mode: 0o600 })
+
+    const original = await stat(source)
+
+    const result = await applyBody(
+      movePatch('source', 'destination') + '\n*** Add File: destination\n+final',
+      cwd,
+    )
+
+    expect(result._tag).toBe('Success')
+
+    expect(await readFile(destination, 'utf8')).toBe('final\n')
+
+    expect(await stat(destination)).toMatchObject({ ino: original.ino, mode: original.mode })
+
+    expect(await readdir(cwd)).toEqual(['destination'])
+  }))
+
+test('charges only retained file versions against the plan limit', () =>
+  withWorkspace(async (cwd) => {
+    const suffix = 'z'.repeat(3 * 1024 * 1024) + '\n'
+    const file = join(cwd, 'fixture.txt')
+
+    await writeFile(file, 'version-0\n' + suffix)
+
+    const edits = Array.from({ length: 6 }, (_, i) =>
+      update(`@@\n-version-${i}\n+version-${i + 1}`),
+    )
+
+    expect((await applyBody(edits.join('\n'), cwd))._tag).toBe('Success')
+
+    expect(await readFile(file, 'utf8')).toBe('version-6\n' + suffix)
+  }))
+
+test('bounds matching work for a repetitive near-match without changing the file', async () => {
+  const original = 'same\n'.repeat(14_000)
+
+  const { result, contents } = await patchFixture(
+    original,
+    '@@\n' + ' same\n'.repeat(7000) + '-absent\n+new',
+  )
+
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { message: 'Patch matching work limit exceeded. Split the patch into smaller edits.' },
+  })
+
+  expect(contents).toBe(original)
+})
+
+test('holds the file locks until an interrupted patch finishes the real commit', () =>
+  withWorkspace(async (cwd) => {
+    const firstFile = join(cwd, 'first')
+    const secondFile = join(cwd, 'second')
+
+    await writeFile(firstFile, 'old\n')
+
+    await writeFile(secondFile, 'old\n')
+
+    const betweenWrites = Deferred.makeUnsafe<void>()
+    const release = Deferred.makeUnsafe<void>()
+    const secondRequested = Deferred.makeUnsafe<void>()
+    const secondEntered = Deferred.makeUnsafe<void>()
+    let requests = 0
+
+    const locks = Layer.effect(
+      FileMutationLocks,
+      Effect.map(FileMutationLocks, (underlying) => ({
+        withPaths: (keys, work) =>
+          Effect.suspend(() =>
+            ++requests === 1
+              ? underlying.withPaths(keys, work)
+              : Deferred.succeed(secondRequested, undefined).pipe(
+                  Effect.andThen(
+                    underlying.withPaths(
+                      keys,
+                      Deferred.succeed(secondEntered, undefined).pipe(Effect.andThen(work)),
+                    ),
+                  ),
+                ),
+          ),
+      })),
+    ).pipe(Layer.provide(FileMutationLocks.layer))
+
+    const gatedPatch = makeApplyPatchWithCommit((plan) =>
+      commitPatch(plan, async (path, flags, mode) => {
+        if (typeof path === 'string' && path.endsWith('/second')) {
+          await Effect.runPromise(
+            Deferred.succeed(betweenWrites, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+            ),
+          )
+        }
+
+        return open(path, flags, mode)
+      }),
+    )
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const first = yield* invokePatch(
+          makePatch(editLine('first', 'old', 'new'), editLine('second', 'old', 'middle')),
+          cwd,
+          gatedPatch,
+        ).pipe(Effect.forkChild)
+
+        yield* Deferred.await(betweenWrites)
+
+        expect(yield* Effect.promise(() => readFile(firstFile, 'utf8'))).toBe('new\n')
+        expect(yield* Effect.promise(() => readFile(secondFile, 'utf8'))).toBe('old\n')
+
+        const interrupted = yield* Fiber.interrupt(first).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+        const second = yield* invokePatch(
+          makePatch(editLine('second', 'middle', 'final')),
+          cwd,
+        ).pipe(Effect.forkChild)
+
+        yield* Deferred.await(secondRequested)
+
+        yield* Effect.yieldNow
+
+        expect(yield* Deferred.isDone(secondEntered)).toBe(false)
+
+        yield* Deferred.succeed(release, undefined)
+
+        yield* Fiber.join(interrupted)
+
+        expect((yield* Fiber.join(second))._tag).toBe('Success')
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+        Effect.provide(locks),
+        Effect.timeout('2 seconds'),
+      ),
+    )
+
+    expect(await readFile(secondFile, 'utf8')).toBe('final\n')
   }))

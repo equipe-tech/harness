@@ -1,22 +1,17 @@
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, rmdir, symlink, unlink } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, rename, rmdir, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 
-import { fileErrorMessage } from '../file-error.ts'
-import { checkFile, inspect, sameIdentity } from './patch-entry.ts'
-import type { FileMetadata, Identity, Original, PatchPlan } from './patch-entry.ts'
-
-type Undo = Array<() => Promise<void>>
+import { fileErrorMessage, hasFileErrorCode } from '../file-error.ts'
+import { checkFile, sameIdentity } from './patch-entry.ts'
+import type { FileOrigin, Identity, PatchPlan, PatchStep } from './patch-entry.ts'
 
 const writeBytes = async (file: FileHandle, bytes: Buffer) => {
   await file.writeFile(bytes)
 
   await file.truncate(bytes.length)
 }
-
-const openExisting = (path: string) =>
-  open(path, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
 
 const verifyEntry = async (path: string, expected: Identity, directory = false) => {
   const info = await lstat(path)
@@ -26,195 +21,227 @@ const verifyEntry = async (path: string, expected: Identity, directory = false) 
   }
 }
 
-const verifyParents = async (path: string, parents: ReadonlyMap<string, Identity>) => {
-  let directory = dirname(path)
-
-  for (;;) {
-    const identity = parents.get(directory)
-
-    if (!identity) {
-      throw new Error(`Missing validated parent for ${path}: ${directory}`)
+const verifyMissing = async (path: string) => {
+  const present = await lstat(path).catch((error: unknown) => {
+    if (hasFileErrorCode(error, 'ENOENT')) {
+      return undefined
     }
 
-    await verifyEntry(directory, identity, true)
-
-    const parent = dirname(directory)
-
-    if (parent === directory) {
-      return
-    }
-
-    directory = parent
-  }
-}
-
-const removeNewFile = async (path: string, identity: Identity) => {
-  await verifyEntry(path, identity)
-
-  await unlink(path)
-}
-
-const createFile = async (
-  path: string,
-  bytes: Buffer,
-  mode: number | undefined,
-  checkParent: () => Promise<void>,
-  undo: Undo,
-  owner?: FileMetadata,
-) => {
-  await checkParent()
-
-  const file = await open(path, 'wx', 0o600)
-
-  try {
-    const identity = await file.stat()
-
-    undo.push(async () => {
-      await checkParent()
-
-      await removeNewFile(path, identity)
-    })
-
-    await checkParent()
-
-    await verifyEntry(path, identity)
-
-    if (owner && (owner.uid !== identity.uid || owner.gid !== identity.gid)) {
-      await file.chown(owner.uid, owner.gid)
-    }
-
-    await writeBytes(file, bytes)
-
-    await checkParent()
-
-    await verifyEntry(path, identity)
-
-    await file.chmod(mode ?? 0o666 & ~process.umask())
-  } finally {
-    await file.close()
-  }
-}
-
-const rewrite = async (
-  path: string,
-  before: Extract<Original, { kind: 'file' }>,
-  bytes: Buffer,
-  checkParent: () => Promise<void>,
-  undo: Undo,
-) => {
-  const file = await openExisting(path)
-
-  try {
-    checkFile(path, before.identity, await file.stat())
-
-    undo.push(async () => {
-      await checkParent()
-
-      const target = await openExisting(path)
-
-      try {
-        if (!sameIdentity(before.identity, await target.stat())) {
-          throw new Error(`Cannot restore changed file: ${path}`)
-        }
-
-        await writeBytes(target, before.bytes)
-      } finally {
-        await target.close()
-      }
-    })
-
-    await writeBytes(file, bytes)
-  } finally {
-    await file.close()
-  }
-}
-
-const remove = async (
-  path: string,
-  before: Exclude<Original, { kind: 'missing' }>,
-  checkParent: () => Promise<void>,
-  undo: Undo,
-) => {
-  await verifyEntry(path, before.identity)
-
-  await unlink(path)
-
-  undo.push(async () => {
-    await checkParent()
-
-    if (before.kind === 'link') {
-      await symlink(before.target, path)
-    } else {
-      await createFile(path, before.bytes, before.identity.mode, checkParent, [], before.identity)
-    }
+    throw error
   })
+
+  if (present) {
+    throw new Error(`Patch destination already exists: ${path}`)
+  }
 }
 
-const install = async (
-  { path, before, after }: PatchPlan['changes'][number],
-  parents: Map<string, Identity>,
-  undo: Undo,
-) => {
-  const checkParent = () => verifyParents(path, parents)
+class PatchCommit {
+  private readonly undo: Array<() => Promise<void>> = []
+  private readonly deletions: Array<{ directory: string; backup: string; identity: Identity }> = []
+  private readonly created = new Map<string, Identity>()
 
-  await checkParent()
+  constructor(
+    private readonly parents: Map<string, Identity>,
+    private readonly openFile: typeof open,
+  ) {}
 
-  if (before.kind === 'file' && after.kind === 'text') {
-    await rewrite(path, before, after.bytes, checkParent, undo)
+  private async verifyParents(path: string) {
+    let directory = dirname(path)
 
-    return
-  }
+    for (;;) {
+      const identity = this.parents.get(directory)
 
-  if (before.kind !== 'missing') {
-    await remove(path, before, checkParent, undo)
-  }
-
-  switch (after.kind) {
-    case 'text':
-      await createFile(path, after.bytes, after.mode, checkParent, undo, after.owner)
-
-      break
-    case 'directory': {
-      await mkdir(path)
-
-      const entry = await inspect(path)
-
-      if (entry.kind !== 'directory') {
-        throw new Error(`Directory changed during patch: ${path}`)
+      if (!identity) {
+        throw new Error(`Missing validated parent for ${path}: ${directory}`)
       }
 
-      parents.set(path, entry.identity)
+      await verifyEntry(directory, identity, true)
 
-      undo.push(async () => {
-        await checkParent()
+      const parent = dirname(directory)
 
-        await verifyEntry(path, entry.identity, true)
+      if (parent === directory) {
+        return
+      }
 
-        await rmdir(path)
+      directory = parent
+    }
+  }
 
-        parents.delete(path)
+  private async create(path: string, bytes: Buffer) {
+    const file = await this.openFile(path, 'wx')
+
+    try {
+      const identity = await file.stat()
+
+      this.created.set(path, identity)
+
+      this.undo.push(async () => {
+        await this.verifyParents(path)
+
+        await verifyEntry(path, identity)
+
+        await unlink(path)
       })
 
-      break
+      await writeBytes(file, bytes)
+    } finally {
+      await file.close()
     }
-    case 'missing':
-      break
   }
-}
 
-export const commitPatch = async ({ parents, changes }: PatchPlan) => {
-  const undo: Undo = []
-  const verifiedParents = new Map(parents)
-  const order = { directory: 0, text: 1, missing: 2 }
+  private openExisting(path: string) {
+    return this.openFile(path, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  }
 
-  try {
-    for (const change of changes.toSorted((a, b) => order[a.after.kind] - order[b.after.kind])) {
-      await install(change, verifiedParents, undo)
+  private async rewrite(path: string, original: FileOrigin, bytes: Buffer) {
+    const file = await this.openExisting(path)
+
+    try {
+      checkFile(path, original.identity, await file.stat())
+
+      this.undo.push(async () => {
+        await this.verifyParents(path)
+
+        const target = await this.openExisting(path)
+
+        try {
+          if (!sameIdentity(original.identity, await target.stat())) {
+            throw new Error(`Cannot restore changed file: ${path}`)
+          }
+
+          await writeBytes(target, original.bytes)
+        } finally {
+          await target.close()
+        }
+      })
+
+      await writeBytes(file, bytes)
+    } finally {
+      await file.close()
     }
-  } catch (error) {
+  }
+
+  private async makeDirectory(path: string) {
+    await mkdir(path)
+
+    const identity = await lstat(path)
+
+    this.parents.set(path, identity)
+
+    this.undo.push(async () => {
+      await this.verifyParents(path)
+
+      await verifyEntry(path, identity, true)
+
+      await rmdir(path)
+
+      this.parents.delete(path)
+    })
+  }
+
+  private identity(path: string, original: Identity | undefined) {
+    const identity = original ?? this.created.get(path)
+
+    if (!identity) {
+      throw new Error(`Missing patch entry: ${path}`)
+    }
+
+    return identity
+  }
+
+  private async move(path: string, destination: string, identity: Identity) {
+    await this.verifyParents(destination)
+
+    await verifyEntry(path, identity)
+
+    await verifyMissing(destination)
+
+    try {
+      await rename(path, destination)
+    } catch (error) {
+      if (hasFileErrorCode(error, 'EXDEV')) {
+        throw new Error(`Cannot move across filesystems: ${path} to ${destination}`, {
+          cause: error,
+        })
+      }
+
+      throw error
+    }
+
+    this.created.delete(path)
+
+    this.created.set(destination, identity)
+
+    this.undo.push(async () => {
+      await this.verifyParents(destination)
+
+      await this.verifyParents(path)
+
+      await verifyEntry(destination, identity)
+
+      await verifyMissing(path)
+
+      await rename(destination, path)
+    })
+  }
+
+  private async remove(path: string, identity: Identity) {
+    const directory = await mkdtemp(join(dirname(path), '.harness-patch-'))
+
+    const directoryIdentity = await lstat(directory)
+
+    const backup = join(directory, 'original')
+
+    this.parents.set(directory, directoryIdentity)
+
+    this.undo.push(async () => {
+      await this.verifyParents(backup)
+
+      await rmdir(directory)
+    })
+
+    await this.verifyParents(backup)
+
+    await verifyEntry(path, identity)
+
+    await rename(path, backup)
+
+    this.created.delete(path)
+
+    this.deletions.push({ directory, backup, identity })
+
+    this.undo.push(async () => {
+      await this.verifyParents(backup)
+
+      await verifyEntry(backup, identity)
+
+      await verifyMissing(path)
+
+      await rename(backup, path)
+    })
+  }
+
+  async apply({ path, ...step }: PatchStep) {
+    await this.verifyParents(path)
+
+    switch (step.kind) {
+      case 'create':
+        return this.create(path, step.bytes)
+      case 'write':
+        return this.rewrite(path, step.original, step.bytes)
+      case 'directory':
+        return this.makeDirectory(path)
+      case 'move':
+        return this.move(path, step.destination, this.identity(path, step.original))
+      case 'remove':
+        return this.remove(path, this.identity(path, step.original))
+    }
+  }
+
+  async rollback() {
     const failures: Array<string> = []
 
-    for (const restore of undo.reverse()) {
+    for (const restore of this.undo.reverse()) {
       try {
         await restore()
       } catch (error) {
@@ -222,8 +249,44 @@ export const commitPatch = async ({ parents, changes }: PatchPlan) => {
       }
     }
 
+    return failures
+  }
+
+  async cleanup() {
+    const warnings: Array<string> = []
+
+    for (const { directory, backup, identity } of this.deletions) {
+      try {
+        await this.verifyParents(backup)
+
+        await verifyEntry(backup, identity)
+
+        await unlink(backup)
+
+        await rmdir(directory)
+      } catch (error) {
+        warnings.push(`Could not clean up patch backup ${directory}: ${fileErrorMessage(error)}`)
+      }
+    }
+
+    return warnings
+  }
+}
+
+export const commitPatch = async ({ parents, steps }: PatchPlan, openFile = open) => {
+  const commit = new PatchCommit(new Map(parents), openFile)
+
+  try {
+    for (const step of steps) {
+      await commit.apply(step)
+    }
+  } catch (error) {
+    const failures = await commit.rollback()
+
     const rollback = failures.length ? ` Rollback failed: ${failures.join('; ')}` : ''
 
     throw new Error(`Patch failed: ${fileErrorMessage(error)}.${rollback}`, { cause: error })
   }
+
+  return commit.cleanup()
 }

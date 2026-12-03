@@ -15,7 +15,32 @@ const matchPasses = [
   normalizePunctuation,
 ]
 
+const matchWorkLimit = 64 * 1024 * 1024
+
+type Charge = (units: number) => void
+
+const matchesAt = (
+  charge: Charge,
+  normalize: (line: string) => string,
+  lines: ReadonlyArray<string>,
+  needle: ReadonlyArray<string>,
+  index: number,
+) => {
+  for (const [offset, expected] of needle.entries()) {
+    const line = lines[index + offset] ?? ''
+
+    charge(1 + line.length + expected.length)
+
+    if (normalize(line) !== expected) {
+      return false
+    }
+  }
+
+  return true
+}
+
 const seekSequence = (
+  charge: Charge,
   lines: ReadonlyArray<string>,
   pattern: ReadonlyArray<string>,
   start: number,
@@ -32,7 +57,7 @@ const seekSequence = (
     const needle = pattern.map(normalize)
 
     for (let i = first; i <= last; i += 1) {
-      if (lines.slice(i, i + needle.length).every((line, j) => normalize(line) === needle[j])) {
+      if (matchesAt(charge, normalize, lines, needle, i)) {
         return i
       }
     }
@@ -48,13 +73,14 @@ type Replacement = {
 }
 
 const findChunk = (
+  charge: Charge,
   lines: ReadonlyArray<string>,
   start: number,
   chunk: PatchChunk,
   path: string,
 ) => {
   const { before, after, endOfFile } = chunk
-  const exact = seekSequence(lines, before, start, endOfFile)
+  const exact = seekSequence(charge, lines, before, start, endOfFile)
 
   if (exact !== undefined) {
     return { index: exact, before, after }
@@ -62,7 +88,7 @@ const findChunk = (
 
   if (before.at(-1) === '') {
     const shortened = before.slice(0, -1)
-    const index = seekSequence(lines, shortened, start, endOfFile)
+    const index = seekSequence(charge, lines, shortened, start, endOfFile)
 
     if (index !== undefined) {
       return { index, before: shortened, after: after.at(-1) === '' ? after.slice(0, -1) : after }
@@ -108,6 +134,7 @@ const chunkReplacements = (
 }
 
 const findReplacements = (
+  charge: Charge,
   lines: ReadonlyArray<string>,
   chunks: ReadonlyArray<PatchChunk>,
   path: string,
@@ -117,7 +144,7 @@ const findReplacements = (
 
   for (const chunk of chunks) {
     if (chunk.context !== undefined) {
-      const context = seekSequence(lines, [chunk.context], cursor, false)
+      const context = seekSequence(charge, lines, [chunk.context], cursor, false)
 
       if (context === undefined) {
         throw new Error(`Failed to find context '${chunk.context}' in ${path}.`)
@@ -132,7 +159,7 @@ const findReplacements = (
       continue
     }
 
-    const match = findChunk(lines, cursor, chunk, path)
+    const match = findChunk(charge, lines, cursor, chunk, path)
 
     for (const replacement of chunkReplacements(chunk, match)) {
       replacements.push(replacement)
@@ -144,7 +171,14 @@ const findReplacements = (
   return replacements.sort((a, b) => a.index - b.index)
 }
 
-export const patchText = (contents: string, chunks: ReadonlyArray<PatchChunk>, path: string) => {
+const patchText = (
+  charge: Charge,
+  contents: string,
+  chunks: ReadonlyArray<PatchChunk>,
+  path: string,
+) => {
+  charge(contents.length)
+
   const lines = (contents.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) ?? []).map((line) => {
     const ending = /(?:\r\n|\r|\n)$/.exec(line)?.[0] ?? ''
 
@@ -154,6 +188,7 @@ export const patchText = (contents: string, chunks: ReadonlyArray<PatchChunk>, p
   const preferred = lines.find((line) => line.ending !== '')?.ending ?? '\n'
 
   const replacements = findReplacements(
+    charge,
     lines.map(({ text }) => text),
     chunks,
     path,
@@ -181,4 +216,19 @@ export const patchText = (contents: string, chunks: ReadonlyArray<PatchChunk>, p
   copyThrough(lines.length)
 
   return output.join('')
+}
+
+export const makePatchMatcher = () => {
+  let remaining = matchWorkLimit
+
+  const charge: Charge = (units) => {
+    remaining -= units
+
+    if (remaining < 0) {
+      throw new Error('Patch matching work limit exceeded. Split the patch into smaller edits.')
+    }
+  }
+
+  return (contents: string, chunks: ReadonlyArray<PatchChunk>, path: string) =>
+    patchText(charge, contents, chunks, path)
 }
