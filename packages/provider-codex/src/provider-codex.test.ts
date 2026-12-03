@@ -707,6 +707,28 @@ test.each([
   })
 })
 
+test('emits closed text before failing when EOF arrives without a terminal event', async () => {
+  const events: Array<unknown> = []
+
+  const result = await execute(
+    Effect.gen(function* () {
+      const provider = yield* ModelProvider
+
+      return yield* provider.stream(request).pipe(
+        Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        Effect.result,
+      )
+    }).pipe(Effect.provide(backendLayer(() => Effect.succeed(sse(message('Keep me')))))),
+  )
+
+  expect(events).toEqual([{ _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'Keep me' } }])
+
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'MissingResponseEnd' },
+  })
+})
+
 test('keeps closed text but discards an incomplete tool call on an output limit', async () => {
   const result = await invoke(() =>
     Effect.succeed(
