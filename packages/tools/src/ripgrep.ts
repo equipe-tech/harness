@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -34,29 +34,51 @@ export const resultLimitArgument = Schema.optionalKey(
 export const ripgrepGlobFlags = (glob: string | undefined) =>
   glob === undefined ? [] : ['--glob', glob.replace(/^(!?)(?:\.\/)+/, '$1')]
 
+const isGitMetadata = (path: string) => path.toLowerCase().split(sep).includes('.git')
+
+const gitMetadataFailure = new ToolFailure({ message: 'Search tools do not scan .git metadata.' })
+
 export const resolveRipgrepTarget = Effect.fnUntraced(function* (
   workingDirectory: string,
   path: string = '.',
 ) {
   const absolute = resolve(workingDirectory, path)
 
-  if (absolute.split(sep).includes('.git')) {
-    return yield* new ToolFailure({ message: 'Search tools do not scan .git metadata.' })
+  const pathFailure = (error: unknown) =>
+    new ToolFailure({ message: `Cannot search ${path}: ${fileErrorMessage(error)}` })
+
+  if (isGitMetadata(absolute)) {
+    return yield* gitMetadataFailure
   }
 
-  const info = yield* Effect.tryPromise({
-    try: () => stat(absolute),
-    catch: (error) =>
-      new ToolFailure({ message: `Cannot search ${path}: ${fileErrorMessage(error)}` }),
+  const canonical = yield* Effect.tryPromise({ try: () => realpath(absolute), catch: pathFailure })
+
+  if (isGitMetadata(canonical)) {
+    return yield* gitMetadataFailure
+  }
+
+  const info = yield* Effect.tryPromise({ try: () => stat(canonical), catch: pathFailure })
+
+  const display = (absolutePath: string) =>
+    relative(workingDirectory, absolutePath).split(sep).join('/')
+
+  if (info.isDirectory()) {
+    return {
+      cwd: canonical,
+      path: '.',
+      display: (file: string) =>
+        display(resolve(absolute, relative(canonical, resolve(canonical, file)))),
+    }
+  }
+
+  if (info.isFile()) {
+    return { cwd: dirname(canonical), path: canonical, display: () => display(absolute) }
+  }
+
+  return yield* new ToolFailure({
+    message: `Cannot search ${path}: Expected a regular file or directory.`,
   })
-
-  return info.isDirectory()
-    ? { cwd: absolute, path: '.' }
-    : { cwd: dirname(absolute), path: absolute }
 })
-
-export const relativeRipgrepPath = (workingDirectory: string, cwd: string, path: string) =>
-  relative(workingDirectory, resolve(cwd, path)).split(sep).join('/')
 
 export const formatRipgrepPath = (path: string) =>
   /\r|\n/.test(path) ? JSON.stringify(path) : path

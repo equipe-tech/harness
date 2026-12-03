@@ -5,7 +5,6 @@ import { Effect, Schema, Stream } from 'effect'
 
 import {
   formatRipgrepPath,
-  relativeRipgrepPath,
   resolveRipgrepTarget,
   resultLimitArgument,
   ripgrepGlobFlags,
@@ -197,7 +196,7 @@ export const makeSearch = (ripgrep: Ripgrep): Tool =>
                 }
 
                 const line = {
-                  path: relativeRipgrepPath(workingDirectory, target.cwd, textOf(record.data.path)),
+                  path: target.display(textOf(record.data.path)),
                   number: record.data.line_number,
                   text: linePreview(textOf(record.data.lines)),
                 }

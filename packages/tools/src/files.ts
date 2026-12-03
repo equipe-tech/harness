@@ -7,7 +7,6 @@ import { Effect, Schema, Stream } from 'effect'
 
 import {
   formatRipgrepPath,
-  relativeRipgrepPath,
   resolveRipgrepTarget,
   resultLimitArgument,
   ripgrepGlobFlags,
@@ -156,9 +155,7 @@ export const makeFiles = (ripgrep: Ripgrep): Tool =>
         const paths = output
           .split('\0')
           .filter(Boolean)
-          .map((file) =>
-            rankFile(relativeRipgrepPath(workingDirectory, target.cwd, file), normalizedQuery),
-          )
+          .map((file) => rankFile(target.display(file), normalizedQuery))
           .filter(({ rank }) => Number.isFinite(rank))
 
         paths.sort(

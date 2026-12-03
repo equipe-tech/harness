@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -10,7 +10,7 @@ import type { Tool } from '@harness/agent-loop/tool-registry'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber } from 'effect'
 import type { Schema } from 'effect'
-import { ChildProcessSpawner } from 'effect/process'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import type { ChildProcessHandle } from 'effect/process/ChildProcessSpawner'
 
 import { verifyRipgrepBinary } from './ripgrep-binary.ts'
@@ -33,6 +33,7 @@ beforeAll(async () => {
 
   await Promise.all([
     writeFile(join(workingDirectory, '.gitignore'), 'ignored.txt\n'),
+    symlink(join(workingDirectory, '.git'), join(workingDirectory, 'metadata-link'), 'junction'),
     writeFile(join(workingDirectory, 'ignored.txt'), 'unlisted token\n'),
     writeFile(join(workingDirectory, '.git', 'metadata.txt'), 'unlisted token\n'),
     writeFile(join(workingDirectory, '.index.txt'), 'unlisted token\n'),
@@ -132,6 +133,16 @@ test('search and files accept an absolute target outside the working directory',
   expect(await run('files', { query: 'external.txt', path })).toBe('../external.txt')
 })
 
+test('search and files reject a root that resolves to .git', async () => {
+  const failure = { _tag: 'ToolFailure', message: expect.stringContaining('.git metadata') }
+
+  await expect(
+    run('search', { pattern: 'unlisted token', path: 'metadata-link' }),
+  ).rejects.toMatchObject(failure)
+
+  await expect(run('files', { glob: '*', path: 'metadata-link' })).rejects.toMatchObject(failure)
+})
+
 test('files ranks exact basenames above path substrings and fuzzy matches', async () => {
   expect(await run('files', { query: 'handler.ts' })).toBe(
     'src/service/handler.ts\nlegacy-handler.ts\nsrc/z-library/hbdnler.ts',
@@ -163,6 +174,35 @@ test('provisioning rejects a binary whose checksum differs from the pin', async 
 })
 
 test.skipIf(process.platform === 'win32')(
+  'search and files reject a FIFO before spawning',
+  async () => {
+    const failure = {
+      _tag: 'ToolFailure',
+      message: expect.stringContaining('regular file or directory'),
+    }
+
+    const registered = await Effect.runPromise(
+      makeSearchTools.pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.die(new Error('Started a subprocess for the FIFO')),
+          ),
+        ),
+      ),
+    )
+
+    await expect(
+      Effect.runPromise(invoke(registered, 'search', { pattern: 'needle', path: 'blocked' })),
+    ).rejects.toMatchObject(failure)
+
+    await expect(
+      Effect.runPromise(invoke(registered, 'files', { glob: '*', path: 'blocked' })),
+    ).rejects.toMatchObject(failure)
+  },
+)
+
+test.skipIf(process.platform === 'win32')(
   'interrupting a blocked search reaps the ripgrep process',
   async () => {
     const { running, child } = await Effect.runPromise(
@@ -170,9 +210,21 @@ test.skipIf(process.platform === 'win32')(
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
         const started = yield* Deferred.make<ChildProcessHandle>()
 
-        const observing = ChildProcessSpawner.make((command) =>
-          spawner.spawn(command).pipe(Effect.tap((handle) => Deferred.succeed(started, handle))),
-        )
+        const observing = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command)) {
+            return Effect.die(new Error('Expected a ripgrep command'))
+          }
+
+          const blocked = ChildProcess.make(
+            command.command,
+            ['--json', 'needle', '--', join(workingDirectory, 'blocked')],
+            command.options,
+          )
+
+          return spawner
+            .spawn(blocked)
+            .pipe(Effect.tap((handle) => Deferred.succeed(started, handle)))
+        })
 
         const registered = yield* makeSearchTools.pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observing),
@@ -180,7 +232,7 @@ test.skipIf(process.platform === 'win32')(
 
         const fiber = yield* invoke(registered, 'search', {
           pattern: 'needle',
-          path: 'blocked',
+          path: 'src',
         }).pipe(Effect.forkScoped)
 
         const child = yield* Deferred.await(started)
