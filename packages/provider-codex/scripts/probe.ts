@@ -74,6 +74,7 @@ const collectSignals = (data: Schema.Json, path = ''): ReadonlyArray<string> =>
 
 const billingObserver = () => {
   let initialBalance: string | null = null
+  let balanceSamples = 0
   let balanceChanged = false
   const statusCodes: Array<number> = []
   const headerNames = new Set<string>()
@@ -97,9 +98,13 @@ const billingObserver = () => {
 
     const balance = headers.get('x-codex-credits-balance')
 
-    initialBalance ??= balance
+    if (balance !== null) {
+      balanceSamples += 1
 
-    balanceChanged ||= balance !== null && balance !== initialBalance
+      initialBalance ??= balance
+
+      balanceChanged ||= balance !== initialBalance
+    }
 
     if (!body || !headers.get('content-type')?.includes('text/event-stream')) {
       return response
@@ -145,7 +150,8 @@ const billingObserver = () => {
     snapshot: () => ({
       statusCodes,
       headerNames: [...headerNames].sort(),
-      balanceChanged,
+      balanceSamples,
+      balanceChanged: balanceSamples < 2 ? 'unknown' : balanceChanged,
       streamSignals: [...streamSignals].sort(),
     }),
   }

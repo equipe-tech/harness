@@ -36,7 +36,7 @@ GPT-6.2 and later place top-level `instructions` after the growing input, as doc
 
 Replaying the backend's assistant message `id` and `phase: final_answer` did not improve cache reuse in a separate test on either model. The provider does not store those fields. The backend accepted `originator: harness`, and the probe recovered the tool result from a Claude-shaped history after interrupt. See [PR #8](https://github.com/equipe-tech/harness/pull/8#evidence) for the individual runs.
 
-The account's credit balance stayed unchanged across the probe's requests. That suggests the probe did not draw on usage credits, but the backend did not report per-response charges. The provider does not apply the Claude usage-credits guard to Codex. The probe prints header names and balance changes, not the balance, credentials, or turn state.
+The probe reports how many responses included a credit balance. It reports the change as `unknown` unless it can compare at least two samples. The backend does not report per-response charges. The provider does not apply the Claude usage-credits guard to Codex. The probe does not print balances, credentials, or turn state.
 
 ## Source
 
