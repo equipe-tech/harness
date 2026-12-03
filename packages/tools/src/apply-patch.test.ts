@@ -310,6 +310,21 @@ test('updates through a symlink and deletes only the link', () =>
     expect(await snapshot(cwd)).toEqual([['target', Buffer.from('new\n')]])
   }))
 
+test('creates an added file with permissions restricted by the process umask', () =>
+  withWorkspace(async (cwd) => {
+    const previous = process.umask(0o077)
+
+    try {
+      const result = await applyBody('*** Add File: private.txt\n+contents', cwd)
+
+      expect(result._tag).toBe('Success')
+
+      expect((await stat(join(cwd, 'private.txt'))).mode & 0o777).toBe(0o600)
+    } finally {
+      process.umask(previous)
+    }
+  }))
+
 const movePatch = (source: string, destination: string) =>
   `*** Update File: ${source}\n*** Move to: ${destination}\n@@\n-old\n+new`
 
