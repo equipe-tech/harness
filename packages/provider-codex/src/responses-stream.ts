@@ -211,6 +211,16 @@ export const responsesStream = (response: HttpClientResponse.HttpClientResponse,
     Stream.decodeText(),
     Stream.pipeThroughChannel(Sse.decode()),
     Stream.mapError((error) => (error._tag === 'ProviderError' ? error : invalid('SSE event'))),
+    Stream.timeoutOrElse({
+      duration: '2 minutes',
+      orElse: () =>
+        Stream.fail(
+          new ProviderError({
+            reason: 'InactivityTimeout',
+            message: 'ChatGPT Responses sent no events for two minutes.',
+          }),
+        ),
+    }),
     Stream.mapAccumEffect(
       () => false,
       (calledTool, { data }) =>

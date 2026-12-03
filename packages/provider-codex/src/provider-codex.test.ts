@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ResponseId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Queue, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import {
   accessToken,
@@ -24,12 +25,12 @@ import type { Endpoint } from './provider-codex.fixture.ts'
 const collect = (provider: typeof ModelProvider.Service, input = request) =>
   Stream.runCollect(provider.stream(input))
 
-const invoke = (respond: Endpoint, input = request) =>
-  execute(
-    Effect.gen(function* () {
-      return yield* collect(yield* ModelProvider, input).pipe(Effect.result)
-    }).pipe(Effect.provide(backendLayer(respond))),
-  )
+const runRequest = (respond: Endpoint, input = request) =>
+  Effect.gen(function* () {
+    return yield* collect(yield* ModelProvider, input).pipe(Effect.result)
+  }).pipe(Effect.provide(backendLayer(respond)))
+
+const invoke = (respond: Endpoint, input = request) => execute(runRequest(respond, input))
 
 const encoder = new TextEncoder()
 
@@ -247,6 +248,118 @@ test('aborts the HTTP request when a pending stream is interrupted', async () =>
   )
 
   expect(signal).toBe(true)
+})
+
+test('fails and aborts when ChatGPT does not send headers within the connect deadline', async () => {
+  const observed = await execute(
+    Effect.gen(function* () {
+      const connecting = yield* Deferred.make<AbortSignal>()
+
+      const reading = yield* runRequest((incoming) =>
+        Deferred.succeed(connecting, incoming.signal).pipe(Effect.andThen(Effect.never)),
+      ).pipe(Effect.forkChild)
+
+      const signal = yield* Deferred.await(connecting)
+
+      yield* TestClock.adjust('30 seconds')
+
+      const result = yield* Fiber.join(reading)
+
+      return { result, aborted: signal.aborted }
+    }),
+  )
+
+  expect(observed).toMatchObject({
+    result: { _tag: 'Failure', failure: { _tag: 'ProviderError', reason: 'TransportFailed' } },
+    aborted: true,
+  })
+})
+
+test('resets the timeout on stream activity and aborts after two minutes of silence', async () => {
+  const observed = await execute(
+    Effect.gen(function* () {
+      const frames = yield* Queue.unbounded<string>()
+      const deltas = yield* Queue.unbounded<string>()
+      const connected = yield* Deferred.make<AbortSignal>()
+
+      const body = yield* Stream.fromQueue(frames).pipe(
+        Stream.map((value) => encoder.encode(value)),
+        Stream.toReadableStreamEffect(),
+      )
+
+      const layer = backendLayer((incoming) =>
+        Deferred.succeed(connected, incoming.signal).pipe(Effect.as(sse(body))),
+      )
+
+      const reading = yield* Effect.gen(function* () {
+        const provider = yield* ModelProvider
+
+        return yield* provider.stream(request).pipe(
+          Stream.runForEach((event) =>
+            event._tag === 'TextDelta' ? Queue.offer(deltas, event.text) : Effect.void,
+          ),
+          Effect.result,
+        )
+      }).pipe(Effect.provide(layer), Effect.forkChild)
+
+      const signal = yield* Deferred.await(connected)
+
+      yield* Queue.offer(frames, text('first'))
+
+      const first = yield* Queue.take(deltas)
+
+      yield* TestClock.adjust('90 seconds')
+
+      yield* Queue.offer(frames, text('second'))
+
+      const second = yield* Queue.take(deltas)
+
+      yield* TestClock.adjust('119 seconds')
+
+      const open = reading.pollUnsafe() === undefined
+
+      yield* TestClock.adjust('1 second')
+
+      const result = yield* Fiber.join(reading)
+
+      return { first, second, open, result, aborted: signal.aborted }
+    }),
+  )
+
+  expect(observed).toMatchObject({
+    first: 'first',
+    second: 'second',
+    open: true,
+    result: { _tag: 'Failure', failure: { _tag: 'ProviderError', reason: 'InactivityTimeout' } },
+    aborted: true,
+  })
+})
+
+test('keeps the HTTP status classification when the error body stalls', async () => {
+  const observed = await execute(
+    Effect.gen(function* () {
+      const waiting = yield* Deferred.make<void>()
+
+      const body = yield* Stream.fromEffect(
+        Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+      ).pipe(Stream.toReadableStreamEffect())
+
+      const reading = yield* runRequest(() =>
+        Effect.succeed(new Response(body, { status: 503 })),
+      ).pipe(Effect.forkChild)
+
+      yield* Deferred.await(waiting)
+
+      yield* TestClock.adjust('30 seconds')
+
+      return yield* Fiber.join(reading)
+    }),
+  )
+
+  expect(observed).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'ProviderUnavailable' },
+  })
 })
 
 const renewedToken = accessToken('acct-fixture')

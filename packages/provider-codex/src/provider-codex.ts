@@ -11,6 +11,7 @@ import { responsesRequest } from './responses-request.ts'
 import { responsesStream } from './responses-stream.ts'
 
 const endpoint = 'https://chatgpt.com/backend-api/codex/responses'
+const httpDeadline = '30 seconds'
 
 class Unauthorized extends Data.TaggedError('Unauthorized') {}
 
@@ -31,6 +32,7 @@ const rejectResponse = Effect.fnUntraced(function* (
 
   const body = yield* response.json.pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(ErrorBody)),
+    Effect.timeout(httpDeadline),
     Effect.option,
   )
 
@@ -64,11 +66,15 @@ const makeProvider = Effect.gen(function* () {
       client.execute,
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'error' }),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.timeout(httpDeadline),
       Effect.mapError(
-        () =>
+        (error) =>
           new ProviderError({
             reason: 'TransportFailed',
-            message: 'Could not reach ChatGPT Responses.',
+            message:
+              error._tag === 'TimeoutError'
+                ? 'ChatGPT Responses sent no headers within 30 seconds.'
+                : 'Could not reach ChatGPT Responses.',
           }),
       ),
     )
