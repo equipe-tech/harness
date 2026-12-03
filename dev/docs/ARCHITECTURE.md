@@ -19,6 +19,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Proposed |
 | [0013](adr/0013-compact-the-history-in-phases.md) | The agent loop compacts before, during, and after a run | Proposed |
 | [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
+| [0015](adr/0015-correlate-claude-tool-replies-and-retire-interrupted-processes.md) | Claude tool replies wait for a matching MCP request, and interrupted processes retire | Proposed |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -41,7 +42,7 @@ harness CLI ──────local socket───┘        │              �
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compaction and automated retries are later steps |
 | Code mode | Runs model scripts in an isolated runtime whose only reach is nested tool calls |
 | Tools | File, command, and orchestration operations that the agent loop runs for a model, with approvals and a read-write lock per run |
-| Providers | Turn a model request into a streamed response, and keep a pool of provider sessions |
+| Providers (`packages/provider-claude`) | Turn a model request into a streamed response. Claude caches one live CLI process per thread, scoped to its provider layer |
 | Web app | Renders projects, threads, the run timeline, and approval requests with Effect UI |
 | CLI | Calls the RPC group for people and scripts |
 
@@ -53,7 +54,9 @@ The remaining package names are decided when each component lands.
 
 The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
 
-The target flow adds the server, outbox, compaction, and provider sessions:
+The Claude provider reuses a CLI process only when the request extends the acknowledged history and matches the process launch settings. The agent loop receives each closed tool call and supplies committed results in the next request. The provider matches those results to the CLI's in-band MCP requests. On interrupt, the provider retires the process and the next request imports the committed history.
+
+The target flow adds the server, outbox, and compaction:
 
 1. A client sends a command, such as a user message for a thread.
 2. The decider produces events and a side-effect intent to start a run. One transaction commits both.

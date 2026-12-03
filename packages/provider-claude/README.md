@@ -1,0 +1,21 @@
+# Claude provider
+
+`claudeLayer()` provides `ModelProvider` through the Claude Code CLI and the Bun platform. It requires Claude Code 2.1.265 or later and a CLI sign-in. Harness does not access the sign-in credentials. The layer removes subscription overrides when it launches the CLI.
+
+The application provides `ModelSettings` to `AgentLoop`. Pass `cwd` to `claudeLayer` to set the CLI working directory. It defaults to the current directory. Usage credits are not allowed by default. Pass `{ allowUsageCredits: true }` only when the user has opted in. The CLI reports an overage after the call, so the guard cannot prevent the first charge.
+
+The provider keeps one disposable process per thread. It sends tool results over the MCP control channel and imports history when a process cannot be reused. Structured import requires CLI 2.1.292 or later. If the CLI does not acknowledge a held import frame, the provider starts a new process and sends one labeled text message.
+
+## Check the CLI protocol
+
+Run the probe from the repository root with the signed-in `claude` CLI on `PATH`:
+
+```sh
+bun packages/provider-claude/scripts/probe.ts
+```
+
+The probe makes live requests to Claude Haiku. It prints JSON lines for tool timing, outstanding MCP requests, and interrupt recovery. Reuse time starts at the next user input. Fresh time includes process launch and history import. Both end at the first text delta. The probe is not part of CI or `bun run test`.
+
+## Source
+
+The launch settings, stream-json frames, in-band MCP, and replay behavior are adapted from [`pi-claude-cli` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/tree/b4102609d865b688cb2885e0c7dd73a3206f9b67) by Rebecca Chernoff. See the [MIT license](LICENSE.pi-claude-cli). Harness does not depend on pi at runtime.
