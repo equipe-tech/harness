@@ -9,6 +9,7 @@ import { Effect, Schema } from 'effect'
 import { fileErrorMessage, hasFileErrorCode } from './file-error.ts'
 
 const readLineLimit = 2000
+const scanLimit = 8 * 1024 * 1024
 const lineNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
 const readArguments = Schema.Struct({
@@ -40,57 +41,19 @@ const requireRegularFile = async (path: string) => {
   }
 }
 
-const continuation = (next: number, total: number) =>
-  next <= total ? ` Use offset=${next} to continue.` : ''
-
-const renderWindow = (
-  offset: number,
-  total: number,
-  lines: Array<Line>,
-  bytes: number,
-  firstLineBytes: number,
-) => {
-  if (offset > Math.max(1, total)) {
-    throw new Error(`Offset ${offset} is beyond the end of the file (${total} lines).`)
-  }
-
-  let next = offset + lines.length
-
-  if (next > total) {
-    return lines.map(({ text }) => text).join('')
-  }
-
-  const notice = () => {
-    const remaining = total - next + 1
-
-    return `\n[${remaining} more ${remaining === 1 ? 'line' : 'lines'} in file.${continuation(next, total)}]`
-  }
-
-  while (lines.length > 0 && bytes + Buffer.byteLength(notice()) > toolOutputLimit) {
-    bytes -= lines.pop()?.bytes ?? 0
-
-    next -= 1
-  }
-
-  if (lines.length === 0) {
-    return `[Line ${offset} is ${firstLineBytes} bytes and cannot fit the 50 KiB read limit.${continuation(offset + 1, total)}]`
-  }
-
-  return lines.map(({ text }) => text).join('') + notice()
-}
+const nextOffset = (next: number) => `Use offset=${next} to continue.`
 
 class ReadWindow {
   private readonly lines: Array<Line> = []
   private readonly maxLines: number
   private readonly offset: number
   private readonly lineNumbers: boolean
-  private current = ''
+  private current: Array<Buffer> = []
   private currentBytes = 0
   private total = 0
   private outputBytes = 0
-  private firstLineBytes = 0
-  private hasText = false
-  private full = false
+  private oversized = 0
+  private omitted = false
 
   constructor({ offset = 1, limit = readLineLimit, lineNumbers = false }: ReadOptions) {
     this.offset = offset
@@ -98,78 +61,124 @@ class ReadWindow {
     this.lineNumbers = lineNumbers
   }
 
-  private get selected() {
-    return !this.full && this.total + 1 >= this.offset && this.lines.length < this.maxLines
-  }
+  private append(bytes: Buffer) {
+    this.currentBytes += bytes.length
 
-  private append(text: string) {
-    this.hasText ||= text.length > 0
-
-    if (!this.selected) {
-      return
-    }
-
-    this.currentBytes += Buffer.byteLength(text)
-
-    if (this.currentBytes <= toolOutputLimit) {
-      this.current += text
+    if (this.total + 1 >= this.offset && this.currentBytes <= toolOutputLimit) {
+      this.current.push(bytes)
     }
   }
 
   private endLine() {
-    if (this.selected) {
-      const prefix = this.lineNumbers ? `${this.total + 1}: ` : ''
+    this.total += 1
+
+    if (this.total >= this.offset) {
+      const prefix = this.lineNumbers ? `${this.total}: ` : ''
       const bytes = this.currentBytes + Buffer.byteLength(prefix)
 
-      if (this.total + 1 === this.offset) {
-        this.firstLineBytes = this.currentBytes
-      }
+      if (this.outputBytes + bytes > toolOutputLimit) {
+        this.omitted = true
+        this.oversized = this.currentBytes
+      } else {
+        const raw = Buffer.concat(this.current, this.currentBytes)
 
-      this.full = this.outputBytes + bytes > toolOutputLimit
-
-      if (!this.full) {
-        this.lines.push({ text: prefix + this.current, bytes })
+        this.lines.push({ text: prefix + decodeText(raw), bytes })
 
         this.outputBytes += bytes
       }
     }
 
-    this.total += 1
-    this.current = ''
+    this.current = []
     this.currentBytes = 0
-    this.hasText = false
   }
 
-  push(text: string) {
+  push(chunk: Buffer) {
     let start = 0
 
-    for (let end = text.indexOf('\n'); end !== -1; end = text.indexOf('\n', start)) {
-      this.append(text.slice(start, end + 1))
+    while (start < chunk.length) {
+      if (
+        this.omitted ||
+        this.lines.length === this.maxLines ||
+        this.outputBytes === toolOutputLimit
+      ) {
+        return true
+      }
+
+      const end = chunk.indexOf(10, start)
+
+      if (end === -1) {
+        this.append(chunk.subarray(start))
+
+        break
+      }
+
+      this.append(chunk.subarray(start, end + 1))
 
       this.endLine()
 
       start = end + 1
     }
 
-    this.append(text.slice(start))
+    return this.omitted && this.lines.length > 0
   }
 
-  finish() {
-    if (this.hasText) {
+  private validateEnd(end: 'eof' | 'window' | 'budget') {
+    if (this.offset > Math.max(1, this.total) && end === 'eof') {
+      throw new Error(`Offset ${this.offset} is beyond the end of the file (${this.total} lines).`)
+    }
+
+    if (end === 'budget' && !this.lines.length) {
+      throw new Error(
+        `Read reached the 8 MiB scan limit before completing line ${this.offset}. Use a smaller offset or a smaller file.`,
+      )
+    }
+  }
+
+  finish(end: 'eof' | 'window' | 'budget') {
+    if (end === 'eof' && this.currentBytes > 0) {
       this.endLine()
     }
 
-    return renderWindow(this.offset, this.total, this.lines, this.outputBytes, this.firstLineBytes)
+    this.validateEnd(end)
+
+    if (this.oversized && !this.lines.length) {
+      const next = end === 'eof' ? '' : ` ${nextOffset(this.offset + 1)}`
+
+      return `[Line ${this.offset} is ${this.oversized} bytes and cannot fit the 50 KiB read limit.${next}]`
+    }
+
+    return end === 'eof' && !this.omitted ? this.content() : this.continueFrom(end)
+  }
+
+  private continueFrom(end: 'eof' | 'window' | 'budget') {
+    const notice = () =>
+      `\n[${end === 'budget' ? 'Scan limit reached.' : 'More lines exist.'} ${nextOffset(this.offset + this.lines.length)}]`
+
+    while (
+      this.lines.length > 1 &&
+      this.outputBytes + Buffer.byteLength(notice()) > toolOutputLimit
+    ) {
+      this.outputBytes -= this.lines.pop()?.bytes ?? 0
+    }
+
+    return (
+      this.content() +
+      (this.outputBytes + Buffer.byteLength(notice()) <= toolOutputLimit ? notice() : '')
+    )
+  }
+
+  private content() {
+    return this.lines.map(({ text }) => text).join('')
   }
 }
 
-const decodeText = (decoder: TextDecoder, chunk?: Uint8Array) => {
+const decodeText = (bytes: Buffer) => {
   try {
-    if (chunk?.includes(0)) {
+    if (bytes.includes(0)) {
       throw new Error('NUL byte')
     }
 
-    return decoder.decode(chunk, { stream: chunk !== undefined })
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   } catch (error) {
     throw new Error('File is binary or not UTF-8 text.', { cause: error })
   }
@@ -178,23 +187,31 @@ const decodeText = (decoder: TextDecoder, chunk?: Uint8Array) => {
 const readText = async (path: string, options: ReadOptions, signal: AbortSignal) => {
   await requireRegularFile(path)
 
-  const chunks: AsyncIterable<Uint8Array> = createReadStream(path, { signal })
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  const chunks: AsyncIterable<Buffer> = createReadStream(path, { signal, end: scanLimit })
   const window = new ReadWindow(options)
+  let scanned = 0
 
   for await (const chunk of chunks) {
-    window.push(decodeText(decoder, chunk))
+    const remaining = scanLimit - scanned
+
+    if (window.push(chunk.subarray(0, remaining))) {
+      return window.finish('window')
+    }
+
+    if (chunk.length > remaining) {
+      return window.finish('budget')
+    }
+
+    scanned += chunk.length
   }
 
-  window.push(decodeText(decoder))
-
-  return window.finish()
+  return window.finish('eof')
 }
 
 export const read = defineTool({
   name: 'read',
   description:
-    'Read a UTF-8 text file by relative or absolute path. Use offset and limit for line ranges, and lineNumbers to show line numbers. Continue from the offset in a truncated result.',
+    'Read a UTF-8 text file by relative or absolute path. Use offset and limit for line ranges, and lineNumbers to show line numbers. Continue from the offset in a truncated result. A line that fills the byte budget can be returned without a continuation notice.',
   inputSchema: readArguments,
   lockMode: 'shared',
   run: (args, { workingDirectory }) =>

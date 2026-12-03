@@ -6,9 +6,10 @@ Register `read` from `@harness/tools/read` and the result of `makeApplyPatch` fr
 
 ## File access and output
 
-- `read` returns at most 2,000 lines and 50 KiB. When it omits lines, it names the next offset. If a line does not fit, the tool names the line and, when available, the offset after it. `read` never relies on a spill file to continue.
-- `apply_patch` stages changes before modifying targets. It plans all operations before staging and rolls back earlier changes if a later installation fails. The same `FileMutationLocks` service serializes patches to overlapping resolved file paths. The lock does not cover commands, `read` in another run, or external processes.
-- A successful patch can update different files at different times. A process crash can leave partial changes and `.harness-patch-*` staging directories beside targets or in an existing ancestor of a new directory. Inspect their `old` backups before deleting them. A rollback error reports retained backups. Replacement uses new filesystem entries and does not preserve hard-link identity.
+- `read` returns at most 2,000 lines and 50 KiB. It stops when the window fills and scans no more than 8 MiB, including bytes skipped to reach the offset. It gives the next offset unless the line itself fills the byte budget. It never spills.
+- `apply_patch` validates the plan before writing. It accepts at most 4 MiB per input or file and holds at most 16 MiB of original and final file bytes in the plan. It updates existing file inodes in place, retaining owner, group, access ACLs, and hard links. A move to a new file uses the source permissions and ownership, but does not clone extended ACLs. A move over an existing file fails if its mode, owner, or group could expose the data to more users.
+- `apply_patch` checks directory and file identities and writes through verified file handles. The file mutation service serializes overlapping paths and file identities among patches that share it. Commands, reads from another run, and external processes do not take these locks. This is not a sandbox or a guarantee against concurrent directory-entry changes by another process.
+- If a write fails, Harness rolls back earlier operations from the in-memory plan. A restored deletion gets its bytes, mode, and ownership back, but may have a new inode and cannot recover its original ACL. The patch is not crash-atomic, and rollback can fail if an external process changes an affected path.
 - The direct response runner projects oversized text results with `ToolOutputSpill.layer(parent)`. The default parent is the OS temp directory. One private `harness-tool-output-*` directory per layer instance groups files by thread, with the call ID in each filename. The operator owns cleanup: remove that thread's spill directory when its history no longer needs the files, or let the OS temp retention policy purge it. A failed spill still returns the original outcome status and a bounded preview. Structured content is preserved. Nested callers can omit the projection and receive the full result.
 
 ## Codex conformance
@@ -19,7 +20,9 @@ Harness takes a JSON `input` argument, as in the [older Codex JSON tool](https:/
 | --- | --- |
 | Upstream scenarios, including CRLF and mixed endings in 023 and 024 | Matches the expected bytes except in scenario 015. |
 | Scenario 015, a late validation failure | Touches no targets. Codex leaves the first added file. |
-| Move to the same source path | Rejects without changes. Codex reports success and removes the source. |
+| Move to the same source path or through a destination link that would dangle | Rejects without changes. Codex can report success after removing the source. |
+| Empty trailing-blank fallback at EOF | Anchors the insertion at the end rather than the current cursor. |
+| Moves that would expose contents to broader mode bits or different ownership | Rejects before writing. |
 | Delete a file and then add a child under its former path | Matches Codex. |
 | Valid UTF-8 with NUL bytes | Matches Codex. Updates reject invalid UTF-8. |
 | Whitespace around chunks and lone CR | Matches the pinned binary: a blank update line is context, as is a space-prefixed whitespace line. The patch transport splits on LF or CRLF. In the source file, lone CR is a line ending. |

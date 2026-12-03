@@ -8,19 +8,25 @@ import { Effect, Schema } from 'effect'
 
 import { read } from './read.ts'
 
-const readFrom = (workingDirectory: string, offset = 1) =>
+const readFrom = (workingDirectory: string, offset = 1, limit?: number) =>
   Effect.runPromise(
-    read.prepare({ path: 'fixture.txt', offset }).pipe(
-      Effect.flatMap((invoke) =>
-        invoke({
-          workingDirectory,
-          threadId: ThreadId.make('read'),
-          runId: RunId.make('run'),
-          toolCallId: ToolCallId.make('read'),
-        }),
+    read
+      .prepare(
+        limit === undefined
+          ? { path: 'fixture.txt', offset }
+          : { path: 'fixture.txt', offset, limit },
+      )
+      .pipe(
+        Effect.flatMap((invoke) =>
+          invoke({
+            workingDirectory,
+            threadId: ThreadId.make('read'),
+            runId: RunId.make('run'),
+            toolCallId: ToolCallId.make('read'),
+          }),
+        ),
+        Effect.map(Schema.decodeUnknownSync(Schema.String)),
       ),
-      Effect.map(Schema.decodeUnknownSync(Schema.String)),
-    ),
   )
 
 const withFile = async (contents: string, run: (directory: string) => Promise<void>) => {
@@ -39,9 +45,7 @@ test('caps the number of displayed lines and resumes at the omitted line', () =>
   withFile('line\n'.repeat(2000) + 'last\n', async (directory) => {
     const first = await readFrom(directory)
 
-    expect(first).toBe(
-      'line\n'.repeat(2000) + '\n[1 more line in file. Use offset=2001 to continue.]',
-    )
+    expect(first).toBe('line\n'.repeat(2000) + '\n[More lines exist. Use offset=2001 to continue.]')
 
     expect(await readFrom(directory, 2001)).toBe('last\n')
   }))
@@ -52,7 +56,7 @@ test('caps UTF-8 output at a complete line and returns the next offset', () => {
   return withFile(`${row}${row}end`, async (directory) => {
     const first = await readFrom(directory)
 
-    expect(first).toBe(`${row}\n[2 more lines in file. Use offset=2 to continue.]`)
+    expect(first).toBe(`${row}\n[More lines exist. Use offset=2 to continue.]`)
 
     expect(await readFrom(directory, 2)).toBe(`${row}end`)
   })
@@ -65,4 +69,28 @@ test('reports an oversized first line without spilling and can continue past it'
     )
 
     expect(await readFrom(directory, 2)).toBe('next\n')
+  }))
+
+test('returns a full exact-fit line even when a continuation notice would not fit', () => {
+  const line = 'x'.repeat(51_199) + '\n'
+
+  return withFile(`${line}next\n`, async (directory) => {
+    expect(await readFrom(directory, 1, 1)).toBe(line)
+
+    expect(await readFrom(directory, 2)).toBe('next\n')
+  })
+})
+
+test('stops after a bounded window instead of decoding later binary bytes', () =>
+  withFile(`first\n${'x'.repeat(2 * 1024 * 1024)}\u0000`, async (directory) => {
+    expect(await readFrom(directory, 1, 1)).toBe(
+      'first\n\n[More lines exist. Use offset=2 to continue.]',
+    )
+  }))
+
+test('bounds scanning past a long line when seeking to an offset', () =>
+  withFile(`${'x'.repeat(9 * 1024 * 1024)}\nnext\n`, async (directory) => {
+    await expect(readFrom(directory, 2)).rejects.toThrow(
+      /8 MiB scan limit before completing line 2/,
+    )
   }))
