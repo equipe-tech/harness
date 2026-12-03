@@ -1,5 +1,5 @@
 import { BunRuntime } from '@effect/platform-bun'
-import { Console, DateTime, Effect, Redacted } from 'effect'
+import { Cause, Console, DateTime, Effect, Redacted } from 'effect'
 
 import { ChatGptAuth } from '../src/chatgpt-auth.ts'
 import type { ChatGptSignInPrompt } from '../src/chatgpt-auth.ts'
@@ -50,7 +50,11 @@ BunRuntime.runMain(
   run.pipe(
     Effect.tapError((error) => {
       if (error._tag === 'StoreUnavailable') {
-        return Console.error(`Could not access the OS credential store (${error.reason}).`)
+        return error.reason === 'InvalidCredential'
+          ? Console.error(
+              'The saved ChatGPT credential is unreadable. Sign in again to replace it.',
+            )
+          : Console.error(`Could not access the OS credential store (${error.reason}).`)
       }
 
       if (error.reason === 'CallbackUnavailable') {
@@ -59,9 +63,18 @@ BunRuntime.runMain(
         )
       }
 
+      if (error.reason === 'DeviceUnavailable') {
+        return Console.error(
+          'ChatGPT device sign-in is unavailable. Check your ChatGPT security settings or use browser sign-in.',
+        )
+      }
+
       return Console.error(`ChatGPT sign-in failed (${error.reason}).`)
     }),
     Effect.provide(ChatGptAuth.layerBun),
+    Effect.tapCause((cause) =>
+      Cause.hasDies(cause) ? Console.error(Cause.pretty(cause)) : Effect.void,
+    ),
   ),
   { disableErrorReporting: true },
 )
