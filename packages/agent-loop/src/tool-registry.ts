@@ -29,11 +29,15 @@ export class ToolWorkingDirectory extends Context.Service<
     Layer.succeed(ToolWorkingDirectory, { forThread: () => Effect.succeed(directory) })
 }
 
-type ToolExecution = (context: ToolContext) => Effect.Effect<ToolOutput, ToolFailure>
+type ToolExecution = (
+  context: ToolContext,
+  yieldRequested?: Effect.Effect<void>,
+) => Effect.Effect<ToolOutput, ToolFailure>
 
 export type Tool = {
   readonly definition: ToolDefinition
   readonly lockMode: ToolLockMode
+  readonly yieldOnStop?: boolean
   readonly prepare: (input: Schema.Json) => Effect.Effect<ToolExecution, ToolFailure>
 }
 
@@ -42,13 +46,19 @@ export const defineTool = <A>({
   description,
   inputSchema,
   lockMode,
+  yieldOnStop = false,
   run,
 }: {
   readonly name: string
   readonly description: string
   readonly inputSchema: Schema.Codec<A, unknown>
   readonly lockMode: ToolLockMode
-  readonly run: (args: A, context: ToolContext) => Effect.Effect<ToolOutput, ToolFailure>
+  readonly yieldOnStop?: boolean
+  readonly run: (
+    args: A,
+    context: ToolContext,
+    yieldRequested?: Effect.Effect<void>,
+  ) => Effect.Effect<ToolOutput, ToolFailure>
 }): Tool => {
   const { schema, definitions } = Schema.toJsonSchemaDocument(inputSchema)
   const jsonSchema = Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema
@@ -61,6 +71,7 @@ export const defineTool = <A>({
       inputSchema: Schema.decodeUnknownSync(Schema.Json)(jsonSchema),
     },
     lockMode,
+    yieldOnStop,
     prepare: (input) =>
       decode(input).pipe(
         Effect.mapError(
@@ -71,8 +82,8 @@ export const defineTool = <A>({
         ),
         Effect.map(
           (args): ToolExecution =>
-            (context) =>
-              run(args, context),
+            (context, yieldRequested) =>
+              run(args, context, yieldRequested),
         ),
       ),
   }

@@ -37,7 +37,11 @@ export type AgentLoopError = ProviderError | ThreadStoreError
 
 type Idle = { readonly _tag: 'Idle' }
 
-type Settling = { readonly _tag: 'Settling'; readonly run: Run }
+type Settling = {
+  readonly _tag: 'Settling'
+  readonly run: Run
+  readonly stop: Streaming['stop']
+}
 
 type RunPhase = Idle | Streaming | Settling
 
@@ -255,7 +259,7 @@ export class AgentLoop extends Context.Service<
             const settled = yield* runResponse(
               streaming,
               Effect.sync(() => {
-                control.phase = { _tag: 'Settling', run: streaming.run }
+                control.phase = { _tag: 'Settling', run: streaming.run, stop: streaming.stop }
               }),
             )
 
@@ -287,7 +291,7 @@ export class AgentLoop extends Context.Service<
 
                     yield* store.append(threadId, { _tag: 'InputQueued', inputId, text, delivery })
 
-                    if (delivery === 'Interrupt' && control.phase._tag === 'Streaming') {
+                    if (delivery === 'Interrupt' && control.phase._tag !== 'Idle') {
                       yield* Deferred.succeed(control.phase.stop, undefined)
                     }
 
@@ -325,9 +329,7 @@ export class AgentLoop extends Context.Service<
 
                       yield* Deferred.succeed(phase.run.cancel, undefined)
 
-                      if (phase._tag === 'Streaming') {
-                        yield* Deferred.succeed(phase.stop, undefined)
-                      }
+                      yield* Deferred.succeed(phase.stop, undefined)
                     }
 
                     return Option.some(phase.run.done)
