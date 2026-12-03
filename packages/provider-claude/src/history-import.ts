@@ -82,6 +82,15 @@ const replayIds = (messages: ReadonlyArray<ModelMessage>) => {
   return (id: ToolCallId) => rewritten.get(id) ?? id
 }
 
+export const hasDifferentSigner = (messages: ReadonlyArray<ModelMessage>, model: string) =>
+  messages.some(
+    (message) =>
+      message._tag === 'ModelResponse' &&
+      message.items.some(
+        (item) => item._tag === 'Reasoning' && item.signature && item.signature.model !== model,
+      ),
+  )
+
 const thinkingBlock = (
   item: Extract<ResponseItem, { _tag: 'Reasoning' }>,
   model: string,

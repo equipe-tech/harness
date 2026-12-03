@@ -303,7 +303,8 @@ test('records cancellation once and tells the next model request', async () => {
 
 test('cancels a run left open by a provider failure', async () => {
   const provider = scriptedProvider([
-    () => Stream.fail(new ProviderError({ reason: 'StreamFailed' })),
+    () =>
+      Stream.fail(new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' })),
     stop,
   ])
 
@@ -432,7 +433,11 @@ test('resumes a failed provider response from committed items', async () => {
         _tag: 'TextDelta',
         text: 'incomplete',
       } satisfies ProviderEvent).pipe(
-        Stream.concat(Stream.fail(new ProviderError({ reason: 'StreamFailed' }))),
+        Stream.concat(
+          Stream.fail(
+            new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+          ),
+        ),
       ),
     stop,
   ])

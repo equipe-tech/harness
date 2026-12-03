@@ -1,16 +1,16 @@
 import { expect, test } from 'bun:test'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Option } from 'effect'
+import { Effect } from 'effect'
 
 import { decodeLine } from './cli-protocol.ts'
 import { reduceEvent, startResponse } from './response-reducer.ts'
 
 const run = (lines: ReadonlyArray<string>) => {
-  let state = startResponse('requested-model')
+  let state = startResponse()
 
   return lines.flatMap((line) => {
-    const message = Option.getOrThrow(decodeLine(line))
+    const message = Effect.runSync(decodeLine(line))
 
     if (message.type !== 'stream_event') {
       throw new Error('Expected stream event')

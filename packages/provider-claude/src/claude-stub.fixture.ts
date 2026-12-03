@@ -12,6 +12,7 @@ const decode = Schema.decodeUnknownOption(
       response: Schema.optionalKey(
         Schema.Struct({
           request_id: Schema.String,
+          subtype: Schema.String,
           response: Schema.optionalKey(
             Schema.Struct({
               behavior: Schema.optionalKey(Schema.String),
@@ -135,10 +136,10 @@ const thinking = () => {
 
 const toolName = 'mcp__custom-tools__sample'
 
-const toolBlock = (index: number) => {
+const toolBlock = (index: number, name = toolName) => {
   event('content_block_start', {
     index,
-    content_block: { type: 'tool_use', id: `toolu_${index}`, name: toolName, input: {} },
+    content_block: { type: 'tool_use', id: `toolu_${index}`, name, input: {} },
   })
 
   event('content_block_delta', { index, delta: { partial_json: JSON.stringify({ index }) } })
@@ -146,9 +147,9 @@ const toolBlock = (index: number) => {
   event('content_block_stop', { index })
 }
 
-const call = (index: number) =>
+const call = (index: number, name = 'sample') =>
   rpc(10 + index, 'tools/call', {
-    name: 'sample',
+    name,
     arguments: { index },
     _meta: { 'claudecode/toolUseId': `toolu_${index}` },
   })
@@ -162,7 +163,7 @@ let pending: Array<string> = []
 let listed = false
 let turns = 0
 
-const tools = (count: number, overage: boolean, delivery: 'serial' | 'parallel' = 'parallel') => {
+const tools = (count: number, delivery: 'serial' | 'parallel' = 'parallel') => {
   serial = delivery === 'serial'
 
   remaining = count
@@ -183,9 +184,9 @@ const tools = (count: number, overage: boolean, delivery: 'serial' | 'parallel' 
 
   end('tool_use')
 
-  limit(overage)
-
   if (count === 1) {
+    limit(false)
+
     control('permission', {
       subtype: 'can_use_tool',
       tool_name: toolName,
@@ -195,12 +196,84 @@ const tools = (count: number, overage: boolean, delivery: 'serial' | 'parallel' 
   }
 }
 
+let chargeOnClose = false
+
+const lateCredits = () => {
+  chargeOnClose = true
+
+  tools(2, 'serial')
+}
+
+const unknownTool = () => {
+  remaining = 1
+
+  messageStart()
+
+  toolBlock(0, 'mcp__custom-tools__unlisted')
+
+  call(0, 'unlisted')
+
+  end('tool_use')
+}
+
 const scenarios = new Map<string, () => void>([
   ['think', thinking],
-  ['tool', () => tools(1, false)],
-  ['parallel', () => tools(2, false)],
-  ['serial', () => tools(2, false, 'serial')],
-  ['credits', () => tools(2, true, 'serial')],
+  ['unknown-tool', unknownTool],
+  [
+    'unclaimed-tool',
+    () => {
+      messageStart()
+
+      toolBlock(0, 'mcp__custom-tools__unlisted')
+
+      end('tool_use')
+
+      result()
+    },
+  ],
+  [
+    'unmatched-claim',
+    () => {
+      messageStart()
+
+      toolBlock(0)
+
+      call(1)
+
+      end('tool_use')
+    },
+  ],
+  ['tool', () => tools(1)],
+  ['parallel', () => tools(2)],
+  ['serial', () => tools(2, 'serial')],
+  [
+    'credits',
+    () => {
+      limit(true)
+
+      tools(2, 'serial')
+    },
+  ],
+  ['late-credits', lateCredits],
+  ['unknown-control', () => control('future', { subtype: 'future_request' })],
+  ['bad-result', () => emit({ type: 'result', subtype: 12 })],
+  [
+    'bad-tool',
+    () =>
+      event('content_block_start', {
+        index: 0,
+        content_block: { type: 'tool_use', id: 'toolu_bad', name: 42 },
+      }),
+  ],
+  ['bad-mcp', () => control('broken', { subtype: 'mcp_message', server_name: 'custom-tools' })],
+  [
+    'future-event',
+    () => {
+      event('future_event', { index: 'unrelated', usage: true })
+
+      reply('forward compatible')
+    },
+  ],
   ['follow-up', () => reply(`turn ${turns}`)],
   ['import', () => reply(JSON.stringify(imported))],
   [
@@ -278,6 +351,8 @@ const controlResponse = ({ response }: Frame) => {
       pending = []
 
       return
+    case 'future':
+      return reply(response.subtype)
     case 'permission':
       return permission(body?.behavior)
     case 'mcp-10':
@@ -325,9 +400,27 @@ const interrupt = (requestId: string) => {
   return result('error_during_execution')
 }
 
+const initialize = (requestId = '') =>
+  emit({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: requestId,
+      response: {
+        models: [
+          { value: 'stub-alias', resolvedModel: process.env.STUB_RESOLVED_MODEL ?? 'stub-model' },
+        ],
+      },
+    },
+  })
+
 const receive = (frame: Frame) => {
   if (frame.type === 'control_response') {
     return controlResponse(frame)
+  }
+
+  if (frame.request?.subtype === 'initialize') {
+    return initialize(frame.request_id)
   }
 
   if (frame.request?.subtype === 'interrupt') {
@@ -346,13 +439,18 @@ const receive = (frame: Frame) => {
 }
 
 if (process.argv.includes('--version')) {
-  process.stdout.write(`${process.env.STUB_VERSION ?? '2.1.332'} (Claude Code stub)\n`)
+  const version = process.env.STUB_VERSION_FILE
+    ? readFileSync(process.env.STUB_VERSION_FILE, 'utf8')
+    : '2.1.332'
+
+  process.stdout.write(`${version} (Claude Code stub)\n`)
 } else {
   const promptFile = process.argv[process.argv.indexOf('--system-prompt-file') + 1] ?? ''
 
   record({
     launch: process.pid,
     prompt: readFileSync(promptFile, 'utf8'),
+    mcpTimeout: process.env.MCP_TOOL_TIMEOUT ?? '',
     model: process.argv[process.argv.indexOf('--model') + 1] ?? '',
     override: ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK'].filter((key) =>
       Object.hasOwn(process.env, key),
@@ -367,5 +465,9 @@ if (process.argv.includes('--version')) {
     if (Option.isSome(frame)) {
       receive(frame.value)
     }
+  }
+
+  if (chargeOnClose) {
+    limit(true)
   }
 }

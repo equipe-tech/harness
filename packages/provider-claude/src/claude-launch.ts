@@ -35,6 +35,7 @@ export const launchEnvironment = (env: Readonly<Record<string, string | undefine
   DISABLE_ERROR_REPORTING: '1',
   CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off',
   CLAUDE_CODE_SILENT_TURN_REMINDER: '0',
+  MCP_TOOL_TIMEOUT: '3600000',
   MAX_MCP_OUTPUT_TOKENS: '999999999',
 })
 

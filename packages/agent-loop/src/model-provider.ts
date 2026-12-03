@@ -43,13 +43,17 @@ export type ProviderEvent =
     }
 
 export class ProviderError extends Data.TaggedError('ProviderError')<{
+  readonly message: string
   readonly reason:
     | 'StreamFailed'
     | 'MissingResponseEnd'
     | 'DuplicateToolCall'
-    | 'ProcessFailed'
-    | 'UnsupportedCli'
-    | 'UsageCredits'
+    | 'TransportFailed'
+    | 'ProviderUnavailable'
+    | 'BillingRestricted'
+    | 'InvalidResponse'
+    | 'InactivityTimeout'
+    | 'ThreadBusy'
 }> {}
 
 export class ModelProvider extends Context.Service<

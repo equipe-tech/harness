@@ -20,7 +20,7 @@ type Draft =
 export type ResponseEnd = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
 type ResponseState = {
-  readonly model: string
+  readonly model: string | undefined
   readonly drafts: ReadonlyMap<number, Draft>
   readonly stopReason: ResponseEnd['stopReason']
   readonly usage: ModelUsage
@@ -41,7 +41,7 @@ export const readUsage = (usage: WireUsage | null | undefined, previous = noUsag
   cacheWrite: usage?.cache_creation_input_tokens ?? previous.cacheWrite,
 })
 
-export const startResponse = (model: string): ResponseState => ({
+export const startResponse = (model?: string): ResponseState => ({
   model,
   drafts: new Map(),
   stopReason: 'Stop',
@@ -90,7 +90,7 @@ const applyDelta = (draft: Draft, delta: NonNullable<ApiEvent['delta']>): Draft 
   }
 }
 
-const closeBlock = (draft: Draft, model: string): Option.Option<ResponseItem> => {
+const closeBlock = (draft: Draft, model: string | undefined): Option.Option<ResponseItem> => {
   switch (draft._tag) {
     case 'AssistantText':
       return Option.some(draft)
@@ -98,7 +98,7 @@ const closeBlock = (draft: Draft, model: string): Option.Option<ResponseItem> =>
       const item = { _tag: draft._tag, text: draft.text }
 
       return Option.some(
-        draft.signature ? { ...item, signature: { model, value: draft.signature } } : item,
+        draft.signature && model ? { ...item, signature: { model, value: draft.signature } } : item,
       )
     }
     case 'ToolCall': {
@@ -188,7 +188,7 @@ export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition =
     case 'message_start':
       return {
         state: {
-          ...startResponse(event.message?.model ?? state.model),
+          ...startResponse(event.message?.model),
           usage: readUsage(event.message?.usage),
         },
       }
@@ -203,6 +203,10 @@ export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition =
     case 'message_stop':
       return { state, event: endResponse(state) }
     default:
-      return event.index === undefined ? { state } : blockTransition(state, event, event.index)
+      if (event.index !== undefined) {
+        return blockTransition(state, event, event.index)
+      }
+
+      return event.content_block?.type === 'tool_use' ? { state, invalid: true } : { state }
   }
 }

@@ -182,7 +182,10 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (Option.isNone(ended) && !interrupted) {
-                  return yield* new ProviderError({ reason: 'MissingResponseEnd' })
+                  return yield* new ProviderError({
+                    reason: 'MissingResponseEnd',
+                    message: 'The provider stream ended without a response end.',
+                  })
                 }
 
                 const history = yield* store.read(threadId)

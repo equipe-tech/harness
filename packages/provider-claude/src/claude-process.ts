@@ -1,7 +1,7 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
-import type { FileSystem } from 'effect'
-import { Effect, Exit, Filter, Queue, Scope, Stream } from 'effect'
+import type { Cause, FileSystem } from 'effect'
+import { Effect, Exit, Fiber, Option, Queue, Scope, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
 
@@ -21,14 +21,15 @@ export type ClaudeCommand = {
   readonly env: Readonly<Record<string, string | undefined>>
 }
 
-export const processFailed = new ProviderError({ reason: 'ProcessFailed' })
+const transportFailed = (message: string) =>
+  new ProviderError({ reason: 'TransportFailed', message })
 
-export const checkCli = (
-  spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
-  command: ClaudeCommand,
-) =>
-  spawner
-    .string(
+const unavailable = (message: string) =>
+  new ProviderError({ reason: 'ProviderUnavailable', message })
+
+export const checkCli = Effect.fnUntraced(
+  function* (spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], command: ClaudeCommand) {
+    const child = yield* spawner.spawn(
       ChildProcess.make(command.command, [...command.args, '--version'], {
         extendEnv: true,
         env: launchEnvironment(command.env),
@@ -39,17 +40,36 @@ export const checkCli = (
         killSignal: 'SIGKILL',
       }),
     )
-    .pipe(
-      Effect.timeout('5 seconds'),
-      Effect.mapError(() => processFailed),
-      Effect.flatMap((output) => {
-        const version = readCliVersion(output)
 
-        return version && Bun.semver.satisfies(version, `>=${minimumCliVersion}`)
-          ? Effect.succeed(version)
-          : Effect.fail(new ProviderError({ reason: 'UnsupportedCli' }))
+    const output = yield* Stream.mkString(child.stdout.pipe(Stream.decodeText()))
+    const code = yield* child.exitCode
+
+    if (code !== 0) {
+      return yield* unavailable(`Claude CLI version check exited with code ${code}.`)
+    }
+
+    const version = readCliVersion(output)
+
+    if (!version || !Bun.semver.satisfies(version, `>=${minimumCliVersion}`)) {
+      return yield* unavailable(
+        `Claude CLI ${minimumCliVersion} or later is required; detected ${version ?? 'no version'}.`,
+      )
+    }
+
+    return version
+  },
+  (effect) =>
+    effect.pipe(
+      Effect.scoped,
+      Effect.catchTag('PlatformError', (error) =>
+        Effect.fail(unavailable(`Could not read the Claude CLI version (${error.reason._tag}).`)),
+      ),
+      Effect.timeoutOrElse({
+        duration: '5 seconds',
+        orElse: () => Effect.fail(unavailable('Claude CLI version check timed out.')),
       }),
-    )
+    ),
+)
 
 export const startProcess = Effect.fnUntraced(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
@@ -57,6 +77,7 @@ export const startProcess = Effect.fnUntraced(function* (
   owner: Scope.Scope,
   command: ClaudeCommand,
   settings: Pick<ModelRequest, 'model' | 'thinking' | 'systemPrompt'>,
+  observe: (message: CliMessage) => void = () => {},
 ) {
   const scope = yield* Scope.fork(owner)
 
@@ -65,7 +86,7 @@ export const startProcess = Effect.fnUntraced(function* (
 
     yield* fs.writeFileString(file, settings.systemPrompt)
 
-    const input = yield* Queue.unbounded<string>()
+    const input = yield* Queue.unbounded<string, Cause.Done>()
     const output = yield* Queue.unbounded<CliMessage, ProviderError>()
 
     const handle = yield* spawner.spawn(
@@ -80,13 +101,30 @@ export const startProcess = Effect.fnUntraced(function* (
       }),
     )
 
-    yield* handle.stdout.pipe(
+    const reader = yield* handle.stdout.pipe(
       Stream.decodeText(),
       Stream.splitLines,
-      Stream.filterMap(Filter.fromPredicateOption(decodeLine)),
-      Stream.runForEach((message) => Queue.offer(output, message)),
-      Effect.ignore,
-      Effect.ensuring(Queue.fail(output, processFailed)),
+      Stream.mapError((error) =>
+        transportFailed(`Could not read Claude CLI stdout (${error.reason._tag}).`),
+      ),
+      Stream.mapEffect(decodeLine),
+      Stream.runForEach((message) => {
+        observe(message)
+
+        return Queue.offer(output, message)
+      }),
+      Effect.andThen(
+        Effect.match(handle.exitCode, {
+          onSuccess: (code) =>
+            transportFailed(`Claude CLI exited before the response completed (exit code ${code}).`),
+          onFailure: () =>
+            transportFailed('Claude CLI closed stdout before the response completed.'),
+        }),
+      ),
+      Effect.matchEffect({
+        onSuccess: (error) => Queue.fail(output, error),
+        onFailure: (error) => Queue.fail(output, error),
+      }),
       Effect.forkScoped,
     )
 
@@ -107,16 +145,36 @@ export const startProcess = Effect.fnUntraced(function* (
       }
     }).pipe(Effect.timeout('500 millis'), Effect.ignore)
 
+    const close = Scope.close(scope, Exit.void)
+
+    const drained = Fiber.await(reader)
+
+    const retire = Effect.gen(function* () {
+      yield* interrupt
+
+      yield* Queue.end(input)
+
+      const graceful = yield* drained.pipe(Effect.timeoutOption('500 millis'))
+
+      if (Option.isNone(graceful)) {
+        yield* handle.kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore)
+
+        yield* drained.pipe(Effect.timeoutOption('500 millis'))
+      }
+    }).pipe(Effect.ensuring(close))
+
     return {
       write,
       read,
-      interrupt,
       isRunning: handle.isRunning.pipe(Effect.orElseSucceed(() => false)),
-      close: Scope.close(scope, Exit.void),
+      close,
+      retire,
     }
   }).pipe(
     Scope.provide(scope),
-    Effect.mapError(() => processFailed),
+    Effect.mapError((error) =>
+      transportFailed(`Could not start the Claude CLI (${error.reason._tag}).`),
+    ),
     Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
   )
 })

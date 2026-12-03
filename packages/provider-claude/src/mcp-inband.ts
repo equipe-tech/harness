@@ -5,7 +5,12 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 import type { Schema } from 'effect'
 
-import { controlResponseLine, decodeCancelledCall, decodeToolCall } from './cli-protocol.ts'
+import {
+  controlErrorLine,
+  controlResponseLine,
+  decodeCancelledCall,
+  decodeToolCall,
+} from './cli-protocol.ts'
 import type { ControlRequest, RpcId } from './cli-protocol.ts'
 
 export const mcpServer = 'custom-tools'
@@ -36,6 +41,7 @@ export type McpCall = Address & {
 type McpAction =
   | { readonly _tag: 'Reply'; readonly line: string }
   | { readonly _tag: 'Cancel'; readonly id: RpcId; readonly line: string }
+  | { readonly _tag: 'Malformed'; readonly line: string }
   | McpCall
 
 const rpcReply = ({ requestId, id }: Address, result: Schema.Json) =>
@@ -97,7 +103,9 @@ const mcpControl = (
   }
 
   if (id === undefined) {
-    return reply(ack)
+    return method === 'tools/call'
+      ? { _tag: 'Malformed', line: controlErrorLine(requestId, 'Missing tools/call ID.') }
+      : reply(ack)
   }
 
   return mcpRequest({ requestId, id }, method, params, tools)
@@ -140,7 +148,7 @@ const mcpRequest = (
             name: call.value.name,
             toolUseId: call.value._meta?.['claudecode/toolUseId'],
           }
-        : reply(toolReply(address, 'Malformed tool call.', true))
+        : { _tag: 'Malformed', line: toolReply(address, 'Malformed tool call.', true) }
     }
     case 'ping':
       return reply(rpcReply(address, {}))
@@ -166,6 +174,15 @@ export const respondToControl = (
 
   if (request.subtype === 'mcp_message') {
     return mcpControl({ ...message, request }, tools)
+  }
+
+  if (request.subtype === 'unknown') {
+    return reply(
+      controlErrorLine(
+        message.request_id,
+        `Unsupported control request: ${request.requestedSubtype}`,
+      ),
+    )
   }
 
   const allowed =

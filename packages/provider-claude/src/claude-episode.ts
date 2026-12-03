@@ -3,37 +3,96 @@ import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-prov
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { Effect, Filter, Option, Stream } from 'effect'
 
-import { processFailed } from './claude-process.ts'
 import type { ClaudeProcess } from './claude-process.ts'
-import { assistantLine, userLine } from './cli-protocol.ts'
+import {
+  assistantLine,
+  initializeLine,
+  invalidResponse,
+  resolvedModelFrom,
+  userLine,
+} from './cli-protocol.ts'
 import type { ApiEvent, CliMessage, CliResult, ControlRequest } from './cli-protocol.ts'
-import type { ReplayFrame } from './history-import.ts'
+import { hasDifferentSigner, structuredHistory } from './history-import.ts'
 import { endResponse, readUsage, reduceEvent, startResponse } from './response-reducer.ts'
 import type { ResponseEnd } from './response-reducer.ts'
 import type { ToolExchange } from './tool-exchange.ts'
 
-const credits = new ProviderError({ reason: 'UsageCredits' })
-
 const creditsRejected =
   /third-party apps now draw from your extra usage|out of extra usage|draws? from your usage credits/i
 
-const resultError = (result: CliResult) => {
-  const messages = [result.result, result.error, ...(result.errors ?? [])]
+export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {
+  if (message.type === 'result') {
+    const details = [message.result, message.error, ...(message.errors ?? [])]
 
-  if (messages.some((message) => typeof message === 'string' && creditsRejected.test(message))) {
-    return credits
+    if (details.some((detail) => typeof detail === 'string' && creditsRejected.test(detail))) {
+      return new ProviderError({
+        reason: 'BillingRestricted',
+        message: 'Claude rejected the request on plan limits and requires usage credits.',
+      })
+    }
   }
 
-  return result.is_error || result.subtype !== 'success' ? processFailed : undefined
+  if (
+    message.type === 'rate_limit_event' &&
+    message.rate_limit_info.isUsingOverage &&
+    !allowUsageCredits
+  ) {
+    return new ProviderError({
+      reason: 'BillingRestricted',
+      message:
+        'Claude charged this request to usage credits. Further requests in this run stopped.',
+    })
+  }
+
+  return undefined
 }
+
+const isSuccess = (result: CliResult) => !result.is_error && result.subtype === 'success'
+
+const resolveReplayModel = Effect.fnUntraced(
+  function* (process: ClaudeProcess, exchange: ToolExchange, model: string) {
+    const id = crypto.randomUUID()
+
+    yield* process.write(initializeLine(id))
+
+    while (true) {
+      const message = yield* process.read
+
+      if (message.type === 'control_request') {
+        yield* exchange.control(message)
+      } else if (message.type === 'control_response' && message.response.request_id === id) {
+        return message.response.subtype === 'success'
+          ? resolvedModelFrom(message.response.response, model)
+          : undefined
+      }
+    }
+  },
+  (effect, _process, _exchange, model) =>
+    effect.pipe(
+      Effect.timeoutOption('3 seconds'),
+      Effect.map((resolution) => Option.getOrUndefined(resolution) ?? model),
+    ),
+)
 
 export const importHistory = Effect.fnUntraced(function* (
   process: ClaudeProcess,
   exchange: ToolExchange,
-  frames: ReadonlyArray<ReplayFrame>,
-  model: string,
-  allowUsageCredits: boolean,
+  request: ModelRequest,
+  checkBilling: Effect.Effect<void, ProviderError>,
 ) {
+  const model = hasDifferentSigner(request.messages, request.model)
+    ? yield* resolveReplayModel(process, exchange, request.model)
+    : request.model
+
+  const frames = structuredHistory(request.messages, model)
+  const last = frames?.at(-1)
+
+  if (!frames || last?._tag !== 'User') {
+    return 'Unavailable'
+  }
+
+  yield* checkBilling
+
   for (const frame of frames.slice(0, -1)) {
     if (frame._tag === 'Assistant') {
       yield* process.write(assistantLine(model, frame.content))
@@ -44,50 +103,35 @@ export const importHistory = Effect.fnUntraced(function* (
     yield* process.write(userLine(frame.content, true))
 
     if (
-      !(yield* confirmImport(process, exchange, allowUsageCredits).pipe(
+      !(yield* confirmImport(process, exchange, checkBilling).pipe(
         Effect.timeoutOption('3 seconds'),
         Effect.map(Option.getOrElse(() => false)),
       ))
     ) {
-      return false
+      return 'Rejected'
     }
   }
 
-  const last = frames.at(-1)
-
-  if (last?._tag !== 'User') {
-    return false
-  }
+  yield* checkBilling
 
   yield* process.write(userLine(last.content))
 
-  return true
+  return 'Imported'
 })
 
 const confirmImport = Effect.fnUntraced(function* (
   process: ClaudeProcess,
   exchange: ToolExchange,
-  allowUsageCredits: boolean,
+  checkBilling: Effect.Effect<void, ProviderError>,
 ) {
   while (true) {
     const message = yield* process.read
 
+    yield* checkBilling
+
     switch (message.type) {
-      case 'result': {
-        const error = resultError(message)
-
-        if (error === credits) {
-          return yield* credits
-        }
-
-        return !error && !message.result
-      }
-      case 'rate_limit_event':
-        if (message.rate_limit_info.isUsingOverage && !allowUsageCredits) {
-          return yield* credits
-        }
-
-        break
+      case 'result':
+        return isSuccess(message) && !message.result
       case 'stream_event':
         return false
       case 'control_request':
@@ -102,29 +146,28 @@ const confirmImport = Effect.fnUntraced(function* (
 
 export const streamEpisode = (
   process: ClaudeProcess,
-  request: ModelRequest,
   exchange: ToolExchange,
   previous: ToolExchange | undefined,
-  allowUsageCredits: boolean,
-  park: (items: ReadonlyArray<ResponseItem>, held: ToolExchange | undefined) => void,
+  checkBilling: Effect.Effect<void, ProviderError>,
+  park: (items: ReadonlyArray<ResponseItem>, held: ToolExchange | undefined) => Effect.Effect<void>,
 ) => {
-  let response = startResponse(request.model)
+  let response = startResponse()
   let candidate: ResponseEnd | undefined
   let hasClaim = false
   let pending = previous
   const items: Array<ResponseItem> = []
 
-  const finish = (event: ResponseEnd, held?: ToolExchange) => {
-    park(items, held)
+  const finish = (event: ResponseEnd, held?: ToolExchange) =>
+    checkBilling.pipe(Effect.andThen(park(items, held)), Effect.as(event))
 
-    return event
-  }
+  const handoff = () =>
+    candidate && hasClaim ? finish(candidate, exchange) : Effect.succeed(undefined)
 
   const closeItem = (item: ResponseItem) => {
     const closed = item._tag === 'ToolCall' ? exchange.register(item) : item
 
     if (!closed) {
-      return Effect.fail(processFailed)
+      return Effect.fail(invalidResponse('Claude repeated a streamed tool call ID.'))
     }
 
     items.push(closed)
@@ -135,7 +178,9 @@ export const streamEpisode = (
   const translate = Effect.fnUntraced(function* (api: ApiEvent) {
     if (api.type === 'message_start' && pending) {
       if (!pending.allAnswered()) {
-        return yield* processFailed
+        return yield* invalidResponse(
+          'Claude started another response before receiving all held tool results.',
+        )
       }
 
       pending = undefined
@@ -146,7 +191,7 @@ export const streamEpisode = (
     response = step.state
 
     if (step.invalid) {
-      return yield* processFailed
+      return yield* invalidResponse('Malformed Claude CLI streamed tool block.')
     }
 
     const { event } = step
@@ -165,7 +210,7 @@ export const streamEpisode = (
 
     candidate = event
 
-    return undefined
+    return yield* handoff()
   })
 
   const control = Effect.fnUntraced(function* (message: ControlRequest) {
@@ -177,31 +222,26 @@ export const streamEpisode = (
 
     hasClaim = true
 
-    return candidate ? finish(candidate, exchange) : undefined
+    return yield* handoff()
   })
 
-  const checkCredits = (
-    info: Extract<CliMessage, { type: 'rate_limit_event' }>['rate_limit_info'],
-  ) => {
-    if (info.isUsingOverage && !allowUsageCredits) {
-      return Effect.fail(credits)
-    }
-
-    return Effect.succeed(candidate && hasClaim ? finish(candidate, exchange) : undefined)
-  }
-
   const complete = (result: CliResult) => {
-    const error = resultError(result)
-
-    if (error) {
-      return Effect.fail(error)
+    if (!isSuccess(result)) {
+      return Effect.fail(
+        new ProviderError({
+          reason: 'StreamFailed',
+          message: 'Claude CLI returned an unsuccessful result.',
+        }),
+      )
     }
 
-    if (exchange.ids().size || pending) {
-      return Effect.fail(processFailed)
+    if (exchange.requiresHandoff() || pending) {
+      return Effect.fail(
+        invalidResponse('Claude completed without handing off the streamed tool calls.'),
+      )
     }
 
-    return Effect.succeed(finish(candidate ?? endResponse(response, readUsage(result.usage))))
+    return finish(candidate ?? endResponse(response, readUsage(result.usage)))
   }
 
   const handle = (message: CliMessage): Effect.Effect<ProviderEvent | undefined, ProviderError> => {
@@ -210,8 +250,6 @@ export const streamEpisode = (
         return translate(message.event)
       case 'control_request':
         return control(message)
-      case 'rate_limit_event':
-        return checkCredits(message.rate_limit_info)
       case 'result':
         return complete(message)
       default:
@@ -220,8 +258,17 @@ export const streamEpisode = (
   }
 
   const read = process.read.pipe(
-    Effect.timeout('2 minutes'),
-    Effect.mapError(() => processFailed),
+    Effect.timeoutOrElse({
+      duration: '2 minutes',
+      orElse: () =>
+        Effect.fail(
+          new ProviderError({
+            reason: 'InactivityTimeout',
+            message: 'Claude CLI sent no output for two minutes.',
+          }),
+        ),
+    }),
+    Effect.tap(() => checkBilling),
     Effect.flatMap(handle),
   )
 

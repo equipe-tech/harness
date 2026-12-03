@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, Stream } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 
 import { claudeLayer } from './provider-claude.ts'
 import type { ClaudeOptions } from './provider-claude.ts'
@@ -20,8 +21,8 @@ export const definition = {
   inputSchema: { type: 'object', properties: { index: { type: 'integer' } } },
 }
 
-export const stubLayer = (options: ClaudeOptions = {}) =>
-  claudeLayer({ ...options, command: process.execPath, args: [stub] })
+export const stubLayer = (options: ClaudeOptions = {}, platform = BunServices.layer) =>
+  claudeLayer({ ...options, command: process.execPath, args: [stub] }).pipe(Layer.provide(platform))
 
 export const readEvents = (request: ModelRequest) =>
   Effect.gen(function* () {

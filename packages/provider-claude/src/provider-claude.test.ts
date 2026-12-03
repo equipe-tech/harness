@@ -36,6 +36,12 @@ let exited: ProviderError
 let denied: ProviderError
 let allowed: ReadonlyArray<ProviderEvent>
 let interrupted: Awaited<ReturnType<typeof interruptScenario>>
+let switchedAlias: ReadonlyArray<ProviderEvent>
+let aliasReplay: ReadonlyArray<ProviderEvent>
+let freshCharge: ProviderError
+let protocol: Awaited<ReturnType<typeof protocolScenario>>
+let unclaimed: ReadonlyArray<ProviderEvent>
+let unmatched: ProviderError
 
 const read = (prompt: string) => readEvents(request([user(prompt)]))
 
@@ -102,6 +108,33 @@ const importScenario = Effect.gen(function* () {
   )
 })
 
+const aliasScenario = Effect.gen(function* () {
+  const first = request([user('think')], { model: 'stub-alias' })
+  const events = yield* readEvents(first)
+  const items = events.flatMap((event) => (event._tag === 'ItemClosed' ? [event.item] : []))
+
+  return yield* readEvents(
+    request([user('edited'), assistant(first, items), user('import')], {
+      model: 'stub-alias',
+    }),
+  )
+})
+
+const freshCredits = Effect.gen(function* () {
+  yield* read('late-credits')
+
+  return yield* read('follow-up').pipe(Effect.flip)
+})
+
+const protocolScenario = () =>
+  Promise.all([
+    run(read('unknown-control')),
+    run(read('future-event')),
+    run(read('bad-result').pipe(Effect.flip)),
+    run(read('bad-tool').pipe(Effect.flip)),
+    run(read('bad-mcp').pipe(Effect.flip)),
+  ])
+
 const interruptScenario = () =>
   withStubLog((path) =>
     run(
@@ -137,6 +170,12 @@ beforeAll(async () => {
     run(read('credits').pipe(Effect.flip)),
     run(read('credits'), stubLayer({ allowUsageCredits: true })),
     interruptScenario(),
+    run(aliasScenario),
+    run(freshCredits),
+    protocolScenario(),
+    run(read('unclaimed-tool')),
+    run(read('unmatched-claim').pipe(Effect.flip)),
+    run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
   ])
 
   thinking = results[0]
@@ -160,6 +199,18 @@ beforeAll(async () => {
   allowed = results[9]
 
   interrupted = results[10]
+
+  aliasReplay = results[11]
+
+  freshCharge = results[12]
+
+  protocol = results[13]
+
+  unclaimed = results[14]
+
+  unmatched = results[15]
+
+  switchedAlias = results[16]
 })
 
 test('streams deltas and signed reasoning and reports usage once', () => {
@@ -228,11 +279,12 @@ test('relaunches with one labeled message when the CLI refuses structured import
 })
 
 test('reports a process that exits without completing the response', () => {
-  expect(exited.reason).toBe('ProcessFailed')
+  expect(exited.reason).toBe('TransportFailed')
+  expect(exited.message).toContain('exit code 3')
 })
 
 test('stops a tool handoff when the CLI reports an overage charge unless allowed', () => {
-  expect(denied.reason).toBe('UsageCredits')
+  expect(denied.reason).toBe('BillingRestricted')
 
   expect(allowed.at(-1)).toEqual({
     _tag: 'ResponseEnded',
@@ -240,6 +292,58 @@ test('stops a tool handoff when the CLI reports an overage charge unless allowed
     unfinished: false,
     usage,
   })
+})
+
+test('replays thinking signed by the concrete model selected by an alias', () => {
+  expect(aliasReplay).toContainEqual(
+    text(
+      '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"private thought","signature":"signature-token"},{"type":"text","text":"Hello there"}]}]',
+    ),
+  )
+})
+
+test('imports thinking as text when the alias now resolves to another model', () => {
+  expect(switchedAlias).toContainEqual(
+    text(
+      '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there"}]}]',
+    ),
+  )
+})
+
+test('rejects a charge received while retiring a parked process for a fresh request', () => {
+  expect(freshCharge.reason).toBe('BillingRestricted')
+})
+
+test('answers an unknown control request with an error', () => {
+  expect(protocol[0]).toContainEqual(text('error'))
+})
+
+test('ignores unrelated fields on an unknown stream event', () => {
+  expect(protocol[1]).toContainEqual(text('forward compatible'))
+})
+
+test('reports a malformed result without waiting for more input', () => {
+  expect(protocol[2].reason).toBe('InvalidResponse')
+})
+
+test('reports a malformed tool block without waiting for more input', () => {
+  expect(protocol[3].reason).toBe('InvalidResponse')
+})
+
+test('reports a malformed MCP request without waiting for more input', () => {
+  expect(protocol[4].reason).toBe('InvalidResponse')
+})
+
+test('ends when the CLI skips the MCP claim for an unlisted tool', () => {
+  expect(unclaimed).toMatchObject([
+    { _tag: 'ItemClosed', item: { _tag: 'ToolCall', name: 'unlisted' } },
+    { _tag: 'ResponseEnded', stopReason: 'ToolUse' },
+  ])
+})
+
+test('fails an MCP claim that does not match the streamed tool call', () => {
+  expect(unmatched.reason).toBe('InvalidResponse')
+  expect(unmatched.message).toContain('did not match')
 })
 
 describe('interrupt', () => {
@@ -253,6 +357,7 @@ describe('interrupt', () => {
   test('passes the launch prompt and tool schemas without subscription overrides', () => {
     expect(interrupted.log).toContain('"model":"stub-model","override":[]')
     expect(interrupted.log).toContain('"prompt":"Fixture system prompt"')
+    expect(interrupted.log).toContain('"mcpTimeout":"3600000"')
 
     expect(interrupted.log).toContain(
       '{"tools":[{"name":"sample","description":"Return a sample","inputSchema":{"type":"object","properties":{"index":{"type":"integer"}}}}]}',

@@ -1,4 +1,5 @@
-import { Schema } from 'effect'
+import { ProviderError } from '@harness/agent-loop/model-provider'
+import { Effect, Option, Schema } from 'effect'
 
 const TokenCount = Schema.optionalKey(Schema.NullOr(Schema.Number))
 
@@ -63,7 +64,20 @@ const PermissionRequest = Schema.Struct({
   input: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
 })
 
-const CliMessage = Schema.Union([
+const ControlEnvelope = Schema.Struct({
+  type: Schema.Literal('control_request'),
+  request_id: Schema.String,
+  request: Schema.Unknown,
+})
+
+export type ControlRequest = Omit<typeof ControlEnvelope.Type, 'request'> & {
+  readonly request:
+    | typeof McpRequest.Type
+    | typeof PermissionRequest.Type
+    | { readonly subtype: 'unknown'; readonly requestedSubtype: string }
+}
+
+const KnownMessage = Schema.Union([
   Schema.Struct({ type: Schema.Literal('stream_event'), event: ApiEvent }),
   Schema.Struct({
     type: Schema.Literal('result'),
@@ -81,13 +95,12 @@ const CliMessage = Schema.Union([
     }),
   }),
   Schema.Struct({
-    type: Schema.Literal('control_request'),
-    request_id: Schema.String,
-    request: Schema.Union([McpRequest, PermissionRequest]),
-  }),
-  Schema.Struct({
     type: Schema.Literal('control_response'),
-    response: Schema.Struct({ subtype: Schema.String, request_id: Schema.String }),
+    response: Schema.Struct({
+      subtype: Schema.String,
+      request_id: Schema.String,
+      response: Schema.optionalKey(Schema.Unknown),
+    }),
   }),
   Schema.Struct({
     type: Schema.Literal('assistant'),
@@ -102,13 +115,109 @@ const CliMessage = Schema.Union([
   }),
 ])
 
-export type CliMessage = typeof CliMessage.Type
+export type CliMessage = typeof KnownMessage.Type | ControlRequest | { readonly type: 'other' }
 
 export type CliResult = Extract<CliMessage, { type: 'result' }>
 
-export type ControlRequest = Extract<CliMessage, { type: 'control_request' }>
+const decodeJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json))
+const decodeEnvelope = Schema.decodeUnknownOption(Schema.Struct({ type: Schema.String }))
 
-export const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(CliMessage))
+const decodeEventEnvelope = Schema.decodeUnknownOption(
+  Schema.Struct({ event: Schema.Struct({ type: Schema.String }) }),
+)
+
+const decodeControlEnvelope = Schema.decodeUnknownOption(ControlEnvelope)
+const decodeSubtype = Schema.decodeUnknownOption(Schema.Struct({ subtype: Schema.String }))
+const decodeMcp = Schema.decodeUnknownOption(McpRequest)
+const decodePermission = Schema.decodeUnknownOption(PermissionRequest)
+const decodeKnown = Schema.decodeUnknownOption(KnownMessage)
+
+const knownTypes = new Set([
+  'stream_event',
+  'result',
+  'rate_limit_event',
+  'control_response',
+  'assistant',
+  'user',
+])
+
+const knownEvents = new Set([
+  'message_start',
+  'content_block_start',
+  'content_block_delta',
+  'content_block_stop',
+  'message_delta',
+  'message_stop',
+])
+
+export const invalidResponse = (message: string) =>
+  new ProviderError({ reason: 'InvalidResponse', message })
+
+const malformed = (frame: string) => Effect.fail(invalidResponse(`Malformed Claude CLI ${frame}.`))
+
+const decodeControl = (json: Schema.Json): Effect.Effect<ControlRequest, ProviderError> => {
+  const envelope = Option.getOrUndefined(decodeControlEnvelope(json))
+
+  if (!envelope) {
+    return malformed('control request')
+  }
+
+  const tag = Option.getOrUndefined(decodeSubtype(envelope.request))
+
+  if (!tag) {
+    return malformed('control request subtype')
+  }
+
+  const { subtype } = tag
+
+  const request: Option.Option<ControlRequest['request']> =
+    subtype === 'mcp_message'
+      ? decodeMcp(envelope.request)
+      : subtype === 'can_use_tool'
+        ? decodePermission(envelope.request)
+        : Option.some({ subtype: 'unknown', requestedSubtype: subtype })
+
+  return Option.isSome(request)
+    ? Effect.succeed({ ...envelope, request: request.value })
+    : malformed(subtype)
+}
+
+export const decodeLine = (line: string): Effect.Effect<CliMessage, ProviderError> => {
+  const json = Option.getOrUndefined(decodeJson(line))
+  const envelope = Option.getOrUndefined(decodeEnvelope(json))
+
+  if (!envelope || json === undefined) {
+    return malformed('message envelope')
+  }
+
+  const { type } = envelope
+
+  if (type === 'control_request') {
+    return decodeControl(json)
+  }
+
+  let frame = type
+
+  if (type === 'stream_event') {
+    const event = Option.getOrUndefined(decodeEventEnvelope(json))
+
+    if (!event) {
+      return malformed('stream event envelope')
+    }
+
+    frame = event.event.type
+
+    if (!knownEvents.has(frame)) {
+      return Effect.succeed({ type: 'other' })
+    }
+  } else if (!knownTypes.has(type)) {
+    return Effect.succeed({ type: 'other' })
+  }
+
+  const message = Option.getOrUndefined(decodeKnown(json))
+
+  return message ? Effect.succeed(message) : malformed(frame)
+}
 
 export const decodeToolArguments = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
@@ -161,11 +270,33 @@ export const userLine = (content: ReadonlyArray<UserBlock>, hold = false) => {
 export const assistantLine = (model: string, content: ReadonlyArray<AssistantBlock>) =>
   line({ type: 'assistant', message: { role: 'assistant', model, content } })
 
-export const interruptLine = (requestId: string) =>
-  line({ type: 'control_request', request_id: requestId, request: { subtype: 'interrupt' } })
+const requestLine = (requestId: string, subtype: 'interrupt' | 'initialize') =>
+  line({ type: 'control_request', request_id: requestId, request: { subtype } })
+
+export const interruptLine = (requestId: string) => requestLine(requestId, 'interrupt')
+
+export const initializeLine = (requestId: string) => requestLine(requestId, 'initialize')
+
+const decodeModels = Schema.decodeUnknownOption(
+  Schema.Struct({
+    models: Schema.Array(
+      Schema.Struct({
+        value: Schema.String,
+        resolvedModel: Schema.optionalKey(Schema.NonEmptyString),
+      }),
+    ),
+  }),
+)
+
+export const resolvedModelFrom = (response: unknown, requested: string) =>
+  Option.getOrUndefined(decodeModels(response))?.models.find(({ value }) => value === requested)
+    ?.resolvedModel
 
 export const controlResponseLine = (requestId: string, response: Schema.Json) =>
   line({
     type: 'control_response',
     response: { subtype: 'success', request_id: requestId, response },
   })
+
+export const controlErrorLine = (requestId: string, error: string) =>
+  line({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error } })

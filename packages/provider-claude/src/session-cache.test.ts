@@ -1,0 +1,308 @@
+import { beforeAll, expect, test } from 'bun:test'
+
+import { BunServices } from '@effect/platform-bun'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { ThreadId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import { TestClock } from 'effect/testing'
+
+import {
+  assistant,
+  definition,
+  readEvents,
+  request,
+  stubLayer,
+  user,
+  withStubLog,
+} from './provider-claude.fixture.ts'
+
+const next = (previous: ModelRequest, answer: string, patch: Partial<ModelRequest> = {}) =>
+  request(
+    [
+      ...previous.messages,
+      assistant(previous, [{ _tag: 'AssistantText', text: answer }]),
+      user('follow-up'),
+    ],
+    { threadId: previous.threadId, ...patch },
+  )
+
+const at = (id: string) => request([user('follow-up')], { threadId: ThreadId.make(id) })
+
+const hasText = (events: ReadonlyArray<ProviderEvent>, text: string) =>
+  events.some(
+    (event) =>
+      event._tag === 'ItemClosed' &&
+      event.item._tag === 'AssistantText' &&
+      event.item.text === text,
+  )
+
+const observeChildren = () => {
+  const children: Array<ChildProcessSpawner.ChildProcessHandle> = []
+
+  const platform = Layer.effect(
+    ChildProcessSpawner.ChildProcessSpawner,
+    Effect.gen(function* () {
+      const real = yield* ChildProcessSpawner.ChildProcessSpawner
+
+      return ChildProcessSpawner.make((command) =>
+        real.spawn(command).pipe(
+          Effect.tap((child) =>
+            Effect.sync(() => {
+              if (ChildProcess.isStandardCommand(command) && !command.args.includes('--version')) {
+                children.push(child)
+              }
+            }),
+          ),
+        ),
+      )
+    }),
+  ).pipe(Layer.provideMerge(BunServices.layer))
+
+  const childAt = (index: number) =>
+    Effect.sync(() => {
+      const child = children[index]
+
+      if (!child) {
+        throw new Error(`No Claude child at index ${index}.`)
+      }
+
+      return child
+    })
+
+  const run = <A, E>(scenario: Effect.Effect<A, E, ModelProvider>) =>
+    Effect.runPromise(
+      scenario.pipe(Effect.provide(stubLayer({}, platform)), Effect.provide(TestClock.layer())),
+    )
+
+  return { childAt, run }
+}
+
+const signatureChange = (patch: Partial<ModelRequest>) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const first = at('signature')
+
+      yield* readEvents(first)
+
+      return yield* readEvents(next(first, 'turn 1', patch))
+    }).pipe(Effect.provide(stubLayer())),
+  )
+
+const interruptedProcess = () => {
+  const { childAt, run } = observeChildren()
+
+  return run(
+    Effect.gen(function* () {
+      const provider = yield* ModelProvider
+
+      yield* provider.stream(request([user('hang')])).pipe(Stream.take(1), Stream.runDrain)
+
+      const child = yield* childAt(0)
+
+      return yield* child.isRunning
+    }),
+  )
+}
+
+const busyThread = () => {
+  const { run } = observeChildren()
+
+  return run(
+    Effect.gen(function* () {
+      const provider = yield* ModelProvider
+      const started = yield* Deferred.make<void>()
+      const first = request([user('hang')])
+
+      const fiber = yield* provider.stream(first).pipe(
+        Stream.tap(() => Deferred.succeed(started, undefined)),
+        Stream.runDrain,
+        Effect.forkChild,
+      )
+
+      yield* Deferred.await(started)
+
+      const error = yield* readEvents(first).pipe(Effect.flip)
+
+      yield* Fiber.interrupt(fiber)
+
+      return error
+    }),
+  )
+}
+
+const deadProcess = () => {
+  const { childAt, run } = observeChildren()
+
+  return run(
+    Effect.gen(function* () {
+      const first = at('dead')
+
+      yield* readEvents(first)
+
+      const child = yield* childAt(0)
+
+      yield* child.kill({ killSignal: 'SIGKILL' })
+
+      yield* Effect.exit(child.exitCode)
+
+      return yield* readEvents(next(first, 'turn 1'))
+    }),
+  )
+}
+
+const expiry = () => {
+  const { childAt, run } = observeChildren()
+
+  return run(
+    Effect.gen(function* () {
+      const first = at('expiry')
+
+      yield* readEvents(first)
+
+      const child = yield* childAt(0)
+
+      yield* TestClock.adjust('59 minutes')
+
+      const before = yield* child.isRunning
+
+      yield* TestClock.adjust('1 minute')
+
+      yield* Effect.exit(child.exitCode)
+
+      return { before, followUp: yield* readEvents(next(first, 'turn 1')) }
+    }),
+  )
+}
+
+const capacity = () => {
+  const { childAt, run } = observeChildren()
+
+  return run(
+    Effect.gen(function* () {
+      const first = at('first')
+      const second = at('second')
+
+      yield* Effect.forEach([first, second, at('third'), at('fourth')], readEvents, {
+        discard: true,
+      })
+
+      const reused = next(first, 'turn 1')
+
+      yield* readEvents(reused)
+
+      yield* readEvents(at('fifth'))
+
+      const oldest = yield* childAt(1)
+      const recent = yield* childAt(0)
+
+      return { oldest: yield* oldest.isRunning, recent: yield* recent.isRunning }
+    }),
+  )
+}
+
+const versionRetry = () =>
+  withStubLog((path) => {
+    const versionFile = `${path}.version`
+
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
+
+        const before = yield* readEvents(at('version')).pipe(Effect.flip)
+
+        yield* Effect.promise(() => Bun.write(versionFile, '2.1.332'))
+
+        const after = yield* readEvents(at('version'))
+
+        yield* Effect.promise(() => Bun.write(versionFile, '0.1.0'))
+
+        return { before, after, cached: yield* readEvents(at('cached-version')) }
+      }).pipe(
+        Effect.provide(stubLayer({ env: { STUB_VERSION_FILE: versionFile, STUB_LOG: path } })),
+      ),
+    )
+  })
+
+let responses: ReadonlyArray<ReadonlyArray<ProviderEvent>>
+let interruptedRunning: boolean
+let busy: ProviderError
+let recovered: ReadonlyArray<ProviderEvent>
+let idle: Awaited<ReturnType<typeof expiry>>
+let lru: Awaited<ReturnType<typeof capacity>>
+
+let version: {
+  before: ProviderError
+  after: ReadonlyArray<ProviderEvent>
+  cached: ReadonlyArray<ProviderEvent>
+}
+
+beforeAll(async () => {
+  const results = await Promise.all([
+    Promise.all([
+      signatureChange({ systemPrompt: 'A different system prompt' }),
+      signatureChange({ thinking: 'medium' }),
+      signatureChange({ tools: [{ ...definition, description: 'A new schema description' }] }),
+    ]),
+    interruptedProcess(),
+    busyThread(),
+    deadProcess(),
+    expiry(),
+    capacity(),
+    versionRetry(),
+  ])
+
+  responses = results[0]
+
+  interruptedRunning = results[1]
+
+  busy = results[2]
+
+  recovered = results[3]
+
+  idle = results[4]
+
+  lru = results[5]
+
+  version = results[6].output
+})
+
+test('starts a new process when the system prompt changes', () => {
+  expect(hasText(responses[0] ?? [], 'turn 1')).toBe(true)
+})
+
+test('starts a new process when the thinking level changes', () => {
+  expect(hasText(responses[1] ?? [], 'turn 1')).toBe(true)
+})
+
+test('starts a new process when tool definitions change', () => {
+  expect(hasText(responses[2] ?? [], 'turn 1')).toBe(true)
+})
+
+test('closes the child before an interrupted stream returns', () => {
+  expect(interruptedRunning).toBe(false)
+})
+
+test('starts a new process when a parked child dies', () => {
+  expect(hasText(recovered, 'turn 1')).toBe(true)
+})
+
+test('closes an idle child and starts a replacement after expiration', () => {
+  expect(idle.before).toBe(true)
+  expect(hasText(idle.followUp, 'turn 1')).toBe(true)
+})
+
+test('evicts the least recently used child rather than the first one launched', () => {
+  expect(lru).toEqual({ oldest: false, recent: true })
+})
+
+test('retries a failed CLI version check and retains a successful check', () => {
+  expect(version.before.reason).toBe('ProviderUnavailable')
+  expect(hasText(version.after, 'turn 1')).toBe(true)
+  expect(hasText(version.cached, 'turn 1')).toBe(true)
+})
+
+test('reports a second stream on a busy thread as a conflict', () => {
+  expect(busy.reason).toBe('ThreadBusy')
+})

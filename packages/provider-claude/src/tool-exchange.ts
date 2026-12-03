@@ -3,8 +3,8 @@ import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
-import { processFailed } from './claude-process.ts'
 import type { ClaudeProcess } from './claude-process.ts'
+import { invalidResponse } from './cli-protocol.ts'
 import type { ControlRequest } from './cli-protocol.ts'
 import { mcpName, mcpPrefix, respondToControl, toolReply, toolResult } from './mcp-inband.ts'
 import type { McpCall } from './mcp-inband.ts'
@@ -18,22 +18,43 @@ type CallState =
   | { readonly _tag: 'Supplied'; readonly result: ToolResult }
   | { readonly _tag: 'Answered' }
 
-type ExpectedCall = { readonly name: string; state: CallState }
+type ExpectedCall = {
+  readonly name: string | undefined
+  readonly advertised: boolean
+  state: CallState
+}
 
 export const makeExchange = (process: ClaudeProcess, tools: ModelRequest['tools']) => {
   const names = new Map(tools.map(({ name }) => [mcpPrefix + mcpName(name), name]))
+  const registered = new Set(names.values())
   const calls = new Map<ToolCallId, ExpectedCall>()
 
   const register = (item: ToolCall) => {
-    const name = names.get(item.name)
-
-    if (name === undefined || calls.has(item.toolCallId)) {
+    if (calls.has(item.toolCallId)) {
       return undefined
     }
 
-    calls.set(item.toolCallId, { name: mcpName(name), state: { _tag: 'Waiting' } })
+    const wireName = item.name.startsWith(mcpPrefix) ? item.name.slice(mcpPrefix.length) : undefined
 
-    return { ...item, name }
+    const known = names.get(item.name)
+
+    calls.set(item.toolCallId, {
+      name: wireName,
+      advertised: known !== undefined,
+      state: { _tag: 'Waiting' },
+    })
+
+    if (known !== undefined) {
+      return { ...item, name: known }
+    }
+
+    let unknown = wireName || item.name
+
+    while (registered.has(unknown)) {
+      unknown = mcpPrefix + unknown
+    }
+
+    return { ...item, name: unknown }
   }
 
   const lookup = (name: string, id: string | undefined): ExpectedCall | undefined => {
@@ -58,7 +79,9 @@ export const makeExchange = (process: ClaudeProcess, tools: ModelRequest['tools'
     if (!entry || entry.state._tag === 'Claimed' || entry.state._tag === 'Answered') {
       yield* process.write(toolReply(action, 'No matching streamed tool call.', true))
 
-      return yield* processFailed
+      return yield* invalidResponse(
+        'Claude MCP tools/call did not match a unique streamed tool call.',
+      )
     }
 
     if (entry.state._tag === 'Supplied') {
@@ -79,13 +102,17 @@ export const makeExchange = (process: ClaudeProcess, tools: ModelRequest['tools'
 
     yield* process.write(action.line)
 
+    if (action._tag === 'Malformed') {
+      return yield* invalidResponse('Malformed Claude CLI MCP tools/call.')
+    }
+
     if (
       action._tag === 'Cancel' &&
       [...calls.values()].some(
         ({ state }) => state._tag === 'Claimed' && state.call.id === action.id,
       )
     ) {
-      return yield* processFailed
+      return yield* invalidResponse('Claude cancelled a held MCP tool call.')
     }
 
     return false
@@ -96,7 +123,7 @@ export const makeExchange = (process: ClaudeProcess, tools: ModelRequest['tools'
       const entry = calls.get(result.toolCallId)
 
       if (!entry) {
-        return yield* processFailed
+        return yield* invalidResponse('A tool result did not match a streamed Claude tool call.')
       }
 
       if (entry.state._tag === 'Claimed') {
@@ -112,7 +139,12 @@ export const makeExchange = (process: ClaudeProcess, tools: ModelRequest['tools'
     control,
     supply,
     ids: () => new Set(calls.keys()),
-    allAnswered: () => [...calls.values()].every(({ state }) => state._tag === 'Answered'),
+    requiresHandoff: () => [...calls.values()].some(({ advertised }) => advertised),
+    allAnswered: () =>
+      [...calls.values()].every(
+        ({ advertised, state }) =>
+          state._tag === 'Answered' || (!advertised && state._tag !== 'Claimed'),
+      ),
   }
 }
 

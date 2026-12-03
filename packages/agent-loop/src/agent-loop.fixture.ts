@@ -24,7 +24,12 @@ export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
 
       requests.push(request)
 
-      return script?.(request) ?? Stream.fail(new ProviderError({ reason: 'StreamFailed' }))
+      return (
+        script?.(request) ??
+        Stream.fail(
+          new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+        )
+      )
     },
   })
 

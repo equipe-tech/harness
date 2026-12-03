@@ -247,7 +247,10 @@ test('keeps queued follow-up input out of a resumed run', async () => {
   const observed = await withDatabase(async (database) => {
     const before = scriptedProvider([
       () => Stream.make(responseEnded('Stop', true)),
-      () => Stream.fail(new ProviderError({ reason: 'StreamFailed' })),
+      () =>
+        Stream.fail(
+          new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+        ),
     ])
 
     const queued = await runWithLoop(
@@ -324,7 +327,11 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
     const before = scriptedProvider([
       () =>
         Stream.make(call).pipe(
-          Stream.concat(Stream.fail(new ProviderError({ reason: 'StreamFailed' }))),
+          Stream.concat(
+            Stream.fail(
+              new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+            ),
+          ),
         ),
     ])
 
