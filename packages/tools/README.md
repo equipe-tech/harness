@@ -2,7 +2,18 @@
 
 [ADR-0019](../../dev/docs/adr/0019-run-tools-without-approvals-or-a-sandbox.md) defines the tool execution policy.
 
-Register `read` from `@harness/tools/read` and the result of `makeApplyPatch` from `@harness/tools/apply-patch` in `ToolRegistry`. Use `Layer.effect(ToolRegistry, makeApplyPatch.pipe(Effect.map((applyPatch) => ToolRegistry.make([read, applyPatch]))))` and provide `FileMutationLocks.layer` from `@harness/tools/file-mutation-locks` once for all threads in the process. Supply `ToolWorkingDirectory` and `ToolOutputSpill` at the agent loop boundary. Both file tools accept paths relative to the thread's working directory or absolute paths. Neither tool is sandboxed.
+Register `read` from `@harness/tools/read`, the result of `makeApplyPatch` from `@harness/tools/apply-patch`, and the tools from `makeSearchTools` in `@harness/tools/search-tools`.
+
+```ts
+const toolRegistry = Layer.effect(
+	ToolRegistry,
+	Effect.all([makeApplyPatch, makeSearchTools]).pipe(
+		Effect.map(([applyPatch, searchTools]) => ToolRegistry.make([read, applyPatch, ...searchTools])),
+	),
+).pipe(Layer.provide([FileMutationLocks.layer, BunServices.layer]))
+```
+
+Share `FileMutationLocks.layer` from `@harness/tools/file-mutation-locks` across threads in the process. `BunServices.layer` from `@effect/platform-bun` supplies the process spawner. Supply `ToolWorkingDirectory` and `ToolOutputSpill` at the agent loop boundary. All four tools accept paths relative to the thread's working directory or absolute paths. The tools are not sandboxed.
 
 ## File access and output
 
@@ -11,6 +22,18 @@ Register `read` from `@harness/tools/read` and the result of `makeApplyPatch` fr
 - `apply_patch` checks directory and file identities and writes through verified file handles. The file mutation service serializes overlapping paths and file identities among patches that share it. Commands, reads from another run, and external processes do not take these locks. This is not a sandbox or a guarantee against concurrent directory-entry changes by another process.
 - Until writes succeed, Harness keeps removed entries in private directories beside the original paths. Rollback restores those original entries and replays the saved bytes for in-place edits. The patch is not crash-atomic, and rollback can fail if an external process changes an affected path. If cleanup fails after a successful commit, the result identifies the backup directory to inspect.
 - The direct response runner projects oversized text results with `ToolOutputSpill.layer(parent)`. The default parent is the OS temp directory. One private `harness-tool-output-*` directory per layer instance groups files by thread, with the call ID in each filename. The operator owns cleanup: remove that thread's spill directory when its history no longer needs the files, or let the OS temp retention policy purge it. A failed spill still returns the original outcome status and a bounded preview. Structured content is preserved. Nested callers can omit the projection and receive the full result.
+
+## Search and file discovery
+
+- `search` takes a regex `pattern` by default. Set `literal` for plain text or `ignoreCase` to ignore case. Use `context` for up to 20 lines on each side. The tool returns `path:line: text` for matches and uses `-` separators for context. It marks shortened lines and reports the exact number of undisplayed matching lines.
+- `files` takes exactly one of `query` or `glob`. A query ranks exact basenames first, path substrings second, and close names last. The fuzzy rank uses edit distance with adjacent transpositions over path segments or a path suffix. Queries ignore case. Shallower paths break score ties, then paths sort lexically.
+- Both tools default to 100 results, accept `limit` up to 1,000, and cap the response below 50 KiB. A supplied `glob` uses ripgrep syntax relative to the search root. Ripgrep's ignore rules apply, including its precedence for explicit paths and globs. The tools include hidden files and exclude `.git` metadata. Output paths are relative to the thread's working directory. Both tools hold a shared run lock and interrupt their ripgrep subprocess when cancelled.
+
+### Ripgrep installation
+
+Harness pins [`@vscode/ripgrep` 1.18.0](https://github.com/microsoft/vscode-ripgrep/tree/v1.18.0), the Microsoft-maintained npm package. Its platform-specific optional dependencies ship ripgrep, licensed under [MIT or the Unlicense](https://github.com/BurntSushi/ripgrep/tree/15.0.0#license). The macOS arm64 binary reports ripgrep 15.0.0. See the [upstream platform map](https://github.com/microsoft/vscode-ripgrep/blob/v1.18.0/build/platforms.js) for the release tags used to build other targets.
+
+Bun checks each downloaded package against `bun.lock`. Before its first subprocess, Harness checks the installed binary against its platform SHA-256 pin in `src/ripgrep-binary.ts`. A missing binary or mismatch returns a tool error. Rerun `bun install --frozen-lockfile` with optional dependencies enabled to install the bundle. Harness does not look on `PATH`, run an install script for ripgrep, or download anything at tool runtime. When updating the package, refresh the binary hashes from the verified platform npm tarballs.
 
 ## Codex conformance
 
