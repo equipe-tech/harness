@@ -1,4 +1,15 @@
-import { Cache, Context, DateTime, Duration, Effect, Equal, Layer, Option, Semaphore } from 'effect'
+import {
+  Cache,
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Equal,
+  Fiber,
+  Layer,
+  Option,
+  Semaphore,
+} from 'effect'
 import type { Redacted } from 'effect'
 import { FetchHttpClient, HttpClient } from 'effect/http'
 
@@ -66,6 +77,7 @@ const signInTimeout = {
 const makeAuth = Effect.fn(function* (port: number) {
   const store = yield* CredentialStore
   const oauth = codexOAuth(yield* HttpClient.HttpClient)
+  const scope = yield* Effect.scope
   const writes = yield* Semaphore.make(1)
   let unsaved: ChatGptCredential | undefined
   let signOutVersion = 0
@@ -238,7 +250,8 @@ const makeAuth = Effect.fn(function* (port: number) {
       Option.match({ onNone: (): ChatGptSignInState => ({ _tag: 'SignedOut' }), onSome: signedIn }),
     ),
     credential: Cache.get(inFlight, null),
-    refreshRejectedAccess: (rejected) => writes.withPermit(resolve(rejected)),
+    refreshRejectedAccess: (rejected) =>
+      writes.withPermit(resolve(rejected)).pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
     signOut: writes.withPermit(
       Effect.gen(function* () {
         yield* store.delete

@@ -3,9 +3,11 @@ import { expect, test } from 'bun:test'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ResponseId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Queue, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Option, Queue, Redacted, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { ChatGptAuth } from './chatgpt-auth.ts'
+import { CredentialStore } from './credential-store.ts'
 import {
   accessToken,
   backendLayer,
@@ -440,6 +442,62 @@ test('refreshes a still-valid credential on HTTP 401 and replays the same reques
 
   expect(requests[1]?.body).toEqual(requests[0]?.body)
   expect(requests.map(({ signal }) => signal.aborted)).toEqual([true, true])
+})
+
+test('interrupts a stream waiting for a 401 refresh and still saves the rotation', async () => {
+  const observed = await execute(
+    Effect.gen(function* () {
+      const refreshing = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const { respond, requests } = refreshScenario(sse(terminal))
+
+      const backend = backendLayer((incoming) =>
+        incoming.url === 'https://auth.openai.com/oauth/token'
+          ? Deferred.succeed(refreshing, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(respond(incoming)),
+            )
+          : respond(incoming),
+      )
+
+      return yield* Effect.gen(function* () {
+        const provider = yield* ModelProvider
+        const auth = yield* ChatGptAuth
+        const store = yield* CredentialStore
+        const reading = yield* collect(provider).pipe(Effect.forkChild)
+
+        yield* Deferred.await(refreshing)
+
+        const interrupt = yield* Fiber.interrupt(reading).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+        yield* TestClock.adjust('1 second')
+
+        const cancelledWhileRefreshing = interrupt.pollUnsafe() !== undefined
+
+        yield* Deferred.succeed(release, undefined)
+
+        yield* Fiber.join(interrupt)
+
+        yield* auth.credential
+
+        const saved = yield* store.get
+
+        return {
+          cancelledWhileRefreshing,
+          attempts: requests.length,
+          savedRefresh: Option.map(saved, (credential) => Redacted.value(credential.refreshToken)),
+        }
+      }).pipe(Effect.provide(backend))
+    }),
+  )
+
+  expect(observed).toEqual({
+    cancelledWhileRefreshing: true,
+    attempts: 1,
+    savedRefresh: Option.some('rotated-refresh'),
+  })
 })
 
 test('does not refresh or replay a second HTTP 401', async () => {
