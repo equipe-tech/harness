@@ -28,6 +28,7 @@ const run = <A, E>(program: Effect.Effect<A, E, ModelProvider>, layer = stubLaye
 let thinking: ReadonlyArray<ProviderEvent>
 let late: ReadonlyArray<ProviderEvent>
 let parallel: ReadonlyArray<ProviderEvent>
+let serial: ReadonlyArray<ProviderEvent>
 let ready: ReadonlyArray<ProviderEvent>
 let imported: ReadonlyArray<ProviderEvent>
 let fallback: ReadonlyArray<ProviderEvent>
@@ -51,19 +52,20 @@ const lateScenario = Effect.gen(function* () {
   return [...output, ...(yield* readEvents(next))]
 })
 
-const parallelScenario = Effect.gen(function* () {
-  const first = request([user('parallel')])
-  const output = yield* readEvents(first)
+const multipleCalls = (prompt: 'parallel' | 'serial') =>
+  Effect.gen(function* () {
+    const first = request([user(prompt)])
+    const output = yield* readEvents(first)
 
-  const next = request([
-    ...first.messages,
-    assistant(first, [toolResponse(0), toolResponse(1)]),
-    outcome(1, 'second'),
-    outcome(0, 'first'),
-  ])
+    const next = request([
+      ...first.messages,
+      assistant(first, [toolResponse(0), toolResponse(1)]),
+      outcome(1, 'second'),
+      outcome(0, 'first'),
+    ])
 
-  return [...output, ...(yield* readEvents(next))]
-})
+    return [...output, ...(yield* readEvents(next))]
+  })
 
 const readyScenario = Effect.gen(function* () {
   const first = request([user('start')])
@@ -126,7 +128,8 @@ beforeAll(async () => {
   const results = await Promise.all([
     run(read('think')),
     run(lateScenario),
-    run(parallelScenario),
+    run(multipleCalls('parallel')),
+    run(multipleCalls('serial')),
     run(readyScenario),
     run(importScenario),
     run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
@@ -142,19 +145,21 @@ beforeAll(async () => {
 
   parallel = results[2]
 
-  ready = results[3]
+  serial = results[3]
 
-  imported = results[4]
+  ready = results[4]
 
-  fallback = results[5]
+  imported = results[5]
 
-  exited = results[6]
+  fallback = results[6]
 
-  denied = results[7]
+  exited = results[7]
 
-  allowed = results[8]
+  denied = results[8]
 
-  interrupted = results[9]
+  allowed = results[9]
+
+  interrupted = results[10]
 })
 
 test('streams deltas and signed reasoning and reports usage once', () => {
@@ -190,6 +195,16 @@ test('correlates concurrent same-name calls when results arrive in reverse order
     { _tag: 'ItemClosed', item: toolResponse(1) },
     text(
       '[{"id":"mcp-11","value":"second","failed":false},{"id":"mcp-10","value":"first","failed":false}]',
+    ),
+  ])
+})
+
+test('queues a result until the CLI issues its matching serial tools/call', () => {
+  expect(serial.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
+    { _tag: 'ItemClosed', item: toolResponse(0) },
+    { _tag: 'ItemClosed', item: toolResponse(1) },
+    text(
+      '[{"id":"mcp-10","value":"first","failed":false},{"id":"mcp-11","value":"second","failed":false}]',
     ),
   ])
 })

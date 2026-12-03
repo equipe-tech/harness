@@ -156,12 +156,15 @@ const call = (index: number) =>
 const parseUser = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))
 const responses: Array<Schema.Json> = []
 let remaining = 0
+let serial = false
 const imported: Array<Schema.Json> = []
 let pending: Array<string> = []
 let listed = false
 let turns = 0
 
-const tools = (count: number, overage: boolean) => {
+const tools = (count: number, overage: boolean, delivery: 'serial' | 'parallel' = 'parallel') => {
+  serial = delivery === 'serial'
+
   remaining = count
 
   messageStart()
@@ -173,7 +176,9 @@ const tools = (count: number, overage: boolean) => {
   if (count > 1) {
     call(0)
 
-    call(1)
+    if (!serial) {
+      call(1)
+    }
   }
 
   end('tool_use')
@@ -194,7 +199,8 @@ const scenarios = new Map<string, () => void>([
   ['think', thinking],
   ['tool', () => tools(1, false)],
   ['parallel', () => tools(2, false)],
-  ['credits', () => tools(1, true)],
+  ['serial', () => tools(2, false, 'serial')],
+  ['credits', () => tools(2, true, 'serial')],
   ['follow-up', () => reply(`turn ${turns}`)],
   ['import', () => reply(JSON.stringify(imported))],
   [
@@ -231,10 +237,16 @@ const acceptToolReply = (id: string, response: ControlBody) => {
 
   responses.push({ id, value: item?.text ?? '', failed: body?.isError ?? false })
 
+  advanceTools()
+}
+
+const advanceTools = () => {
   remaining--
 
   if (remaining === 0) {
     reply(JSON.stringify(responses.splice(0)))
+  } else if (serial) {
+    call(1)
   }
 }
 
