@@ -159,6 +159,46 @@ test('interrupts a response without discarding closed items or stopping started 
   ])
 })
 
+test('ends a billing-restricted run and waits for new input before calling the model', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.fail(
+        new ProviderError({ reason: 'BillingRestricted', message: 'Usage credits denied' }),
+      ),
+    stop,
+  ])
+
+  const { failure, retry, events } = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'first input', 'Interrupt')
+
+      const failure = yield* loop.run(thread).pipe(Effect.flip)
+      const retry = yield* loop.run(thread).pipe(Effect.result)
+
+      yield* loop.submit(thread, 'new input', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return { failure, retry, events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'BillingRestricted' })
+  expect(retry._tag).toBe('Success')
+  expect(provider.requests).toHaveLength(2)
+  expect(provider.requestAt(1).messages.at(-1)).toEqual({ _tag: 'UserMessage', text: 'new input' })
+  expect(provider.requestAt(1).runId).not.toBe(provider.requestAt(0).runId)
+
+  expect(events).toContainEqual(
+    expect.objectContaining({ _tag: 'RunEnded', runId: provider.requestAt(0).runId }),
+  )
+})
+
 test('holds follow-up input until the previous run ends', async () => {
   const waiting = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()

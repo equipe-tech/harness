@@ -157,6 +157,15 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
+        const failRun = (runId: RunId, error: AgentLoopError) =>
+          Effect.gen(function* () {
+            if (error._tag === 'ProviderError' && error.reason === 'BillingRestricted') {
+              yield* store.append(threadId, { _tag: 'RunEnded', runId })
+            }
+
+            return yield* error
+          })
+
         const advance = (
           phase: Streaming,
           settled: Effect.Success<ReturnType<typeof runResponse>>,
@@ -178,7 +187,7 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (Result.isFailure(response)) {
-                  return yield* response.failure
+                  return yield* failRun(run.id, response.failure)
                 }
 
                 if (Option.isNone(ended) && !interrupted) {
