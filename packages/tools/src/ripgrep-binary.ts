@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import { Effect } from 'effect'
+import { Effect, FileSystem } from 'effect'
 
 const checksums = new Map(
   Object.entries({
@@ -21,12 +20,18 @@ const checksums = new Map(
   }),
 )
 
-export const verifyRipgrepBinary = Effect.fnUntraced(function* (path: string, checksum: string) {
-  const bytes = yield* Effect.tryPromise({
-    try: (signal) => readFile(path, { signal }),
-    catch: () =>
-      new ToolFailure({ message: 'Cannot read bundled ripgrep. Reinstall dependencies.' }),
-  })
+const unreadableBinary = () =>
+  new ToolFailure({ message: 'Cannot read bundled ripgrep. Reinstall dependencies.' })
+
+const verifyRipgrepBinary = Effect.fnUntraced(function* (path: string, checksum: string) {
+  const fs = yield* FileSystem.FileSystem
+  const info = yield* fs.stat(path).pipe(Effect.mapError(unreadableBinary))
+
+  if (info.type !== 'File') {
+    return yield* unreadableBinary()
+  }
+
+  const bytes = yield* fs.readFile(path).pipe(Effect.mapError(unreadableBinary))
 
   if (createHash('sha256').update(bytes).digest('hex') !== checksum) {
     return yield* new ToolFailure({
@@ -37,7 +42,7 @@ export const verifyRipgrepBinary = Effect.fnUntraced(function* (path: string, ch
   return path
 })
 
-export const resolveRipgrepBinary = Effect.gen(function* () {
+export const readVerifiedRipgrepPath = Effect.gen(function* () {
   const platform = `${process.platform}-${process.arch}`
   const checksum = checksums.get(platform)
 

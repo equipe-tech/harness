@@ -8,12 +8,11 @@ import { promisify } from 'node:util'
 import { BunServices } from '@effect/platform-bun'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 import type { Schema } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import type { ChildProcessHandle } from 'effect/process/ChildProcessSpawner'
 
-import { verifyRipgrepBinary } from './ripgrep-binary.ts'
 import { makeSearchTools } from './search-tools.ts'
 
 let directory: string
@@ -270,13 +269,35 @@ test('files caps its own output by bytes and counts every omitted path', async (
   expect(Buffer.byteLength(output)).toBeLessThanOrEqual(50 * 1024)
 })
 
-test('provisioning rejects a binary whose checksum differs from the pin', async () => {
-  const verification = verifyRipgrepBinary(
-    join(directory, 'corrupt-rg'),
-    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+test('search rejects a changed bundled binary after an earlier successful launch', async () => {
+  const registered = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      let binaryChanged = false
+
+      const tools = yield* makeSearchTools.pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readFile: (path) => fs.readFile(binaryChanged ? join(directory, 'corrupt-rg') : path),
+        }),
+      )
+
+      const first = yield* invoke(tools, 'files', {
+        query: 'external.txt',
+        path: join(directory, 'external.txt'),
+      })
+
+      binaryChanged = true
+
+      return { first, tools }
+    }).pipe(Effect.provide(BunServices.layer)),
   )
 
-  await expect(Effect.runPromise(verification)).rejects.toMatchObject({
+  expect(registered.first).toBe('../external.txt')
+
+  await expect(
+    Effect.runPromise(invoke(registered.tools, 'search', { pattern: 'unlisted token' })),
+  ).rejects.toMatchObject({
     _tag: 'ToolFailure',
     message: expect.stringContaining('checksum mismatch'),
   })
@@ -298,6 +319,7 @@ test.skipIf(process.platform === 'win32')(
             Effect.die(new Error('Started a subprocess for the FIFO')),
           ),
         ),
+        Effect.provide(BunServices.layer),
       ),
     )
 

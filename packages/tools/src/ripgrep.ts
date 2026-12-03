@@ -2,11 +2,11 @@ import { realpath, stat } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import { Effect, Schema, Stream } from 'effect'
+import { Effect, FileSystem, Schema, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { fileErrorMessage } from './file-error.ts'
-import { resolveRipgrepBinary } from './ripgrep-binary.ts'
+import { readVerifiedRipgrepPath } from './ripgrep-binary.ts'
 
 const ignoreFlags = [
   '--no-config',
@@ -93,7 +93,8 @@ export type Ripgrep = <A>(
 
 export const makeRipgrep = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const binary = yield* Effect.cached(resolveRipgrepBinary)
+  const fs = yield* FileSystem.FileSystem
+  const binary = readVerifiedRipgrepPath.pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
   const run: Ripgrep = Effect.fnUntraced(
     function* (target, flags, consume) {
