@@ -9,5 +9,8 @@
   "dependencies": {
     "@harness/agent-loop": "workspace:*",
     "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@harness/contracts": "workspace:*"
   }
 }
