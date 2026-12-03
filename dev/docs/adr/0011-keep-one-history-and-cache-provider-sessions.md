@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Supersedes:** [ADR-0008](0008-separate-threads-from-provider-threads.md)
 
