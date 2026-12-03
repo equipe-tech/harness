@@ -1,0 +1,13 @@
+{
+  "name": "@harness/provider-codex",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./chatgpt-auth": "./src/chatgpt-auth.ts",
+    "./credential-store": "./src/credential-store.ts"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:"
+  }
+}

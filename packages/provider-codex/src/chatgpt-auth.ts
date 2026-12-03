@@ -1,0 +1,223 @@
+import { Cache, Context, DateTime, Duration, Effect, Equal, Layer, Option, Semaphore } from 'effect'
+import type { Redacted } from 'effect'
+import { FetchHttpClient, HttpClient } from 'effect/http'
+
+import { RefreshFailed, SignedOut, SignInFailed } from './chatgpt-auth-error.ts'
+import { chatGptCallback } from './chatgpt-callback.ts'
+import {
+  browserAuthorization,
+  browserRedirect,
+  callbackPort,
+  codexOAuth,
+  deviceRedirect,
+  deviceVerificationUrl,
+} from './chatgpt-oauth.ts'
+import { CredentialStore } from './credential-store.ts'
+import type { ChatGptCredential, StoreUnavailable } from './credential-store.ts'
+
+export { RefreshFailed, SignedOut, SignInFailed } from './chatgpt-auth-error.ts'
+
+export type ChatGptAccess = Pick<ChatGptCredential, 'accessToken' | 'accountId'>
+
+type SignedIn = Pick<ChatGptCredential, 'accountId' | 'expiresAt'> & { readonly _tag: 'SignedIn' }
+
+export type ChatGptSignInState = { readonly _tag: 'SignedOut' } | SignedIn
+
+export type ChatGptSignInPrompt =
+  | { readonly _tag: 'Browser'; readonly url: string }
+  | { readonly _tag: 'Device'; readonly url: string; readonly userCode: Redacted.Redacted<string> }
+
+export interface ChatGptSignIn {
+  readonly method: ChatGptSignInPrompt['_tag']
+  readonly onPrompt: (prompt: ChatGptSignInPrompt) => Effect.Effect<void>
+}
+
+interface ChatGptAuthService {
+  readonly signIn: (
+    options: ChatGptSignIn,
+  ) => Effect.Effect<SignedIn, SignInFailed | StoreUnavailable>
+  readonly status: Effect.Effect<ChatGptSignInState, StoreUnavailable>
+  readonly credential: Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
+  readonly signOut: Effect.Effect<void, StoreUnavailable>
+}
+
+const signedIn = ({ accountId, expiresAt }: ChatGptCredential): SignedIn => ({
+  _tag: 'SignedIn',
+  accountId,
+  expiresAt,
+})
+
+const signInTimeout = {
+  duration: Duration.minutes(15),
+  orElse: () => Effect.fail(new SignInFailed({ reason: 'TimedOut' })),
+}
+
+const makeAuth = Effect.fn(function* (port: number) {
+  const store = yield* CredentialStore
+  const oauth = codexOAuth(yield* HttpClient.HttpClient)
+  const writes = yield* Semaphore.make(1)
+  let unsaved: ChatGptCredential | undefined
+  let signOutVersion = 0
+
+  const forgetRotation = Effect.sync(() => {
+    unsaved = undefined
+  })
+
+  const browser = Effect.fn(function* (onPrompt: ChatGptSignIn['onPrompt']) {
+    const { state, verifier, url } = browserAuthorization()
+    const callback = yield* chatGptCallback(state, port)
+    const redirectUri = browserRedirect(callback.port)
+
+    yield* onPrompt({ _tag: 'Browser', url: url(redirectUri) })
+
+    return yield* oauth.exchange(yield* callback.code, verifier, redirectUri)
+  })
+
+  const device = Effect.fn(function* (onPrompt: ChatGptSignIn['onPrompt']) {
+    const code = yield* oauth.start
+
+    yield* onPrompt({ _tag: 'Device', url: deviceVerificationUrl, userCode: code.user_code })
+
+    const grant = yield* oauth.awaitDeviceGrant(code)
+
+    return yield* oauth.exchange(grant.authorization_code, grant.code_verifier, deviceRedirect)
+  })
+
+  const signIn = Effect.fn(function* ({ method, onPrompt }: ChatGptSignIn) {
+    const version = yield* writes.withPermit(
+      store.get.pipe(
+        Effect.asVoid,
+        Effect.catchIf(
+          ({ reason }) => reason === 'InvalidCredential',
+          () => Effect.void,
+        ),
+        Effect.map(() => signOutVersion),
+      ),
+    )
+
+    const credential = yield* (method === 'Browser' ? browser(onPrompt) : device(onPrompt)).pipe(
+      Effect.catchTag('OAuthFailure', ({ reason }) => Effect.fail(new SignInFailed({ reason }))),
+      Effect.timeoutOrElse(signInTimeout),
+    )
+
+    yield* writes.withPermit(
+      Effect.gen(function* () {
+        if (version !== signOutVersion) {
+          return yield* Effect.fail(new SignInFailed({ reason: 'Superseded' }))
+        }
+
+        yield* store.set(credential)
+
+        yield* forgetRotation
+      }).pipe(Effect.uninterruptible),
+    )
+
+    return signedIn(credential)
+  }, Effect.scoped)
+
+  const persistRotation = Effect.fn(function* (credential: ChatGptCredential) {
+    const saved = yield* Effect.result(store.set(credential))
+
+    unsaved = saved._tag === 'Failure' ? credential : undefined
+  })
+
+  const recoverRejected = Effect.fn(function* (rejected: ChatGptCredential) {
+    yield* forgetRotation
+
+    const current = yield* store.get
+
+    if (Option.isSome(current)) {
+      if (!Equal.equals(current.value.refreshToken, rejected.refreshToken)) {
+        return current.value
+      }
+
+      yield* store.delete
+    }
+
+    return yield* Effect.fail(new SignedOut({ reason: 'RefreshRejected' }))
+  })
+
+  const refresh = Effect.fn(function* (stored: ChatGptCredential) {
+    const result = yield* Effect.result(oauth.refresh(stored.refreshToken))
+
+    if (result._tag === 'Failure') {
+      const { reason } = result.failure
+
+      return reason === 'Rejected'
+        ? yield* recoverRejected(stored)
+        : yield* Effect.fail(new RefreshFailed({ reason }))
+    }
+
+    yield* persistRotation(result.success)
+
+    return result.success
+  }, Effect.uninterruptible)
+
+  const readCredential = Effect.gen(function* () {
+    if (unsaved === undefined) {
+      return yield* store.get
+    }
+
+    const credential = unsaved
+
+    yield* Effect.uninterruptible(persistRotation(credential))
+
+    return Option.some(credential)
+  })
+
+  const resolve = Effect.gen(function* () {
+    const stored = yield* readCredential
+
+    if (Option.isNone(stored)) {
+      return yield* Effect.fail(new SignedOut({ reason: 'NoCredential' }))
+    }
+
+    const now = yield* DateTime.now
+
+    const credential = DateTime.isGreaterThan(
+      stored.value.expiresAt,
+      DateTime.addDuration(now, '1 minute'),
+    )
+      ? stored.value
+      : yield* refresh(stored.value)
+
+    return { accessToken: credential.accessToken, accountId: credential.accountId }
+  })
+
+  const inFlight = yield* Cache.make({
+    capacity: 1,
+    timeToLive: 0,
+    lookup: (_key: null) => writes.withPermit(resolve),
+  })
+
+  return ChatGptAuth.of({
+    signIn,
+    status: Effect.map(
+      store.get,
+      Option.match({ onNone: (): ChatGptSignInState => ({ _tag: 'SignedOut' }), onSome: signedIn }),
+    ),
+    credential: Cache.get(inFlight, null),
+    signOut: writes.withPermit(
+      Effect.gen(function* () {
+        yield* store.delete
+
+        yield* forgetRotation
+
+        signOutVersion += 1
+      }).pipe(Effect.uninterruptible),
+    ),
+  })
+})
+
+export class ChatGptAuth extends Context.Service<ChatGptAuth, ChatGptAuthService>()(
+  '@harness/provider-codex/ChatGptAuth',
+) {
+  static layerWithCallbackPort(port: number) {
+    return Layer.effect(ChatGptAuth, makeAuth(port))
+  }
+
+  static readonly layer = ChatGptAuth.layerWithCallbackPort(callbackPort)
+  static readonly layerBun = ChatGptAuth.layer.pipe(
+    Layer.provide([CredentialStore.layerBun, FetchHttpClient.layer]),
+  )
+}

@@ -1,0 +1,552 @@
+import { expect, test } from 'bun:test'
+
+import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import {
+  accessToken,
+  accountId,
+  authLayer,
+  entry,
+  form,
+  nextRefresh,
+  oldAccess,
+  oldAccountId,
+  oldRefresh,
+  run,
+  tokenResponse,
+  unexpected,
+} from './chatgpt-auth.fixture.ts'
+import { ChatGptAuth } from './chatgpt-auth.ts'
+import {
+  ChatGptAccountId,
+  ChatGptCredential,
+  CredentialStore,
+  StoreUnavailable,
+} from './credential-store.ts'
+
+const renewalScenario = () =>
+  run(
+    Effect.gen(function* () {
+      const requests: Array<Record<string, string>> = []
+
+      const layer = authLayer(
+        (request) =>
+          Effect.sync(() => {
+            requests.push(form(request))
+
+            return tokenResponse()
+          }),
+        CredentialStore.layerMemory(entry),
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const store = yield* CredentialStore
+        const fresh = yield* auth.credential
+        const callsWhileFresh = requests.length
+
+        yield* TestClock.adjust('61 seconds')
+
+        const nearExpiry = yield* auth.status
+        const callsAfterStatus = requests.length
+        const renewed = yield* auth.credential
+        const saved = yield* store.get
+
+        yield* auth.signOut
+
+        return {
+          fresh,
+          callsWhileFresh,
+          nearExpiry,
+          callsAfterStatus,
+          renewed,
+          saved,
+          requests,
+          signedOut: yield* auth.status,
+        }
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
+test('returns a fresh token without a refresh and keeps status read-only near expiry', async () => {
+  const renewal = await renewalScenario()
+
+  expect(renewal.fresh).toEqual({ accountId: oldAccountId, accessToken: Redacted.make(oldAccess) })
+  expect(renewal.callsWhileFresh).toBe(0)
+
+  expect(renewal.nearExpiry).toEqual({
+    _tag: 'SignedIn',
+    accountId: oldAccountId,
+    expiresAt: DateTime.makeUnsafe(120_000),
+  })
+
+  expect(renewal.callsAfterStatus).toBe(0)
+})
+
+test('refreshes a still-valid token near expiry and stores its replacement', async () => {
+  const renewal = await renewalScenario()
+
+  expect(renewal.requests).toEqual([
+    {
+      client_id: 'app_EMoamEEZ73f0CkXaXp7hrann',
+      grant_type: 'refresh_token',
+      refresh_token: oldRefresh,
+    },
+  ])
+
+  expect(renewal.renewed).toEqual({ accountId, accessToken: Redacted.make(accessToken) })
+
+  expect(Option.getOrUndefined(renewal.saved)).toMatchObject({
+    expiresAt: DateTime.makeUnsafe(661_000),
+    refreshToken: Redacted.make(nextRefresh),
+  })
+})
+
+test('signs out by removing the saved credential', async () => {
+  const renewal = await renewalScenario()
+
+  expect(renewal.signedOut).toEqual({ _tag: 'SignedOut' })
+})
+
+const together = (response: () => Response) =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const complete = yield* Deferred.make<void>()
+      let requests = 0
+
+      const layer = authLayer(
+        Effect.fn(function* () {
+          requests += 1
+
+          yield* Deferred.succeed(entered, undefined)
+
+          yield* Deferred.await(complete)
+
+          return response()
+        }),
+        CredentialStore.layerMemory(entry),
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+
+        yield* TestClock.setTime(120_000)
+
+        const first = yield* auth.credential.pipe(
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+        yield* Deferred.await(entered)
+
+        const second = yield* auth.credential.pipe(
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+        const third = yield* auth.credential.pipe(
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+        yield* Deferred.succeed(complete, undefined)
+
+        const results = yield* Effect.all([
+          Fiber.join(first),
+          Fiber.join(second),
+          Fiber.join(third),
+        ])
+
+        return { results, requests, status: yield* auth.status }
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
+const describeError = (result: Exit.Exit<unknown, unknown>) =>
+  Exit.isFailure(result) ? Cause.pretty(result.cause) : ''
+
+test('shares a single refresh across concurrent callers', async () => {
+  const parallelSuccess = await together(tokenResponse)
+
+  const success = Exit.succeed({ accountId, accessToken: Redacted.make(accessToken) })
+
+  expect(parallelSuccess.requests).toBe(1)
+  expect(parallelSuccess.results).toEqual([success, success, success])
+})
+
+test('shares a malformed refresh failure, preserves the credential, and redacts diagnostics', async () => {
+  const malformed = await together(() =>
+    Response.json({ access_token: oldAccess, refresh_token: oldRefresh, expires_in: oldRefresh }),
+  )
+
+  const failure = Option.some({ _tag: 'RefreshFailed', reason: 'InvalidResponse' })
+
+  const errors = malformed.results.map((result) =>
+    Exit.isFailure(result) ? Cause.findErrorOption(result.cause) : Option.none(),
+  )
+
+  const diagnostics = malformed.results.map(describeError).join('\n')
+
+  expect(malformed.requests).toBe(1)
+  expect(errors).toMatchObject([failure, failure, failure])
+
+  expect(malformed.status).toEqual({
+    _tag: 'SignedIn',
+    accountId: oldAccountId,
+    expiresAt: DateTime.makeUnsafe(120_000),
+  })
+
+  expect(diagnostics).not.toContain(oldAccess)
+  expect(diagnostics).not.toContain(oldRefresh)
+})
+
+const rejectRefresh = () =>
+  run(
+    Effect.gen(function* () {
+      const auth = yield* ChatGptAuth
+
+      yield* TestClock.setTime(120_000)
+
+      const denied = yield* Effect.flip(auth.credential)
+      const later = yield* Effect.flip(auth.credential)
+
+      return { denied, later, status: yield* auth.status }
+    }).pipe(
+      Effect.provide(
+        authLayer(
+          () =>
+            Effect.sync(() =>
+              Response.json({ error: 'invalid_grant', description: oldRefresh }, { status: 401 }),
+            ),
+          CredentialStore.layerMemory(entry),
+        ),
+      ),
+    ),
+  )
+
+test('removes the credential after the server rejects a refresh', async () => {
+  const rejected = await rejectRefresh()
+
+  expect(rejected.denied).toMatchObject({ _tag: 'SignedOut', reason: 'RefreshRejected' })
+  expect(rejected.later).toMatchObject({ _tag: 'SignedOut', reason: 'NoCredential' })
+  expect(rejected.status).toEqual({ _tag: 'SignedOut' })
+})
+
+test.each([
+  [400, 'changed format', () => Response.json({ message: 'invalid_grant' }, { status: 400 })],
+  [401, 'client error', () => Response.json({ error: 'invalid_client' }, { status: 401 })],
+  [403, 'edge challenge', () => new Response('<html>challenge</html>', { status: 403 })],
+  [503, 'service outage', () => new Response(null, { status: 503 })],
+] as const)(
+  'preserves the saved credential after HTTP %i (%s)',
+  async (_status, _case, response) => {
+    const outcome = await run(
+      Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const store = yield* CredentialStore
+        const before = yield* store.get
+
+        yield* TestClock.setTime(120_000)
+
+        return { error: yield* Effect.flip(auth.credential), before, after: yield* store.get }
+      }).pipe(
+        Effect.provide(authLayer(() => Effect.sync(response), CredentialStore.layerMemory(entry))),
+      ),
+    )
+
+    expect(outcome.error).toMatchObject({ _tag: 'RefreshFailed', reason: 'UnexpectedStatus' })
+    expect(outcome.after).toEqual(outcome.before)
+  },
+)
+
+test('returns the replacement another process saved before refresh rejection', async () => {
+  const replacement = ChatGptCredential.make({
+    accessToken: Redacted.make('other-access'),
+    refreshToken: Redacted.make('other-refresh'),
+    expiresAt: DateTime.makeUnsafe(600_000),
+    accountId: ChatGptAccountId.make('other-account'),
+  })
+
+  const outcome = await run(
+    Effect.gen(function* () {
+      const store = yield* CredentialStore
+
+      const layer = authLayer(
+        () =>
+          store
+            .set(replacement)
+            .pipe(
+              Effect.orDie,
+              Effect.as(
+                Response.json({ error: { code: 'refresh_token_reused' } }, { status: 401 }),
+              ),
+            ),
+        Layer.succeed(CredentialStore, store),
+      )
+
+      yield* TestClock.setTime(120_000)
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+
+        return { access: yield* auth.credential, saved: yield* store.get }
+      }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(CredentialStore.layerMemory(entry))),
+  )
+
+  expect(outcome.access).toMatchObject({ accountId: 'other-account' })
+  expect(Redacted.value(outcome.access.accessToken)).toBe('other-access')
+  expect(outcome.saved).toEqual(Option.some(replacement))
+})
+
+test('saves a rotated credential when the last caller leaves and the request deadline passes', async () => {
+  const saved = await run(
+    Effect.gen(function* () {
+      const writing = yield* Deferred.make<void>()
+      const finish = yield* Deferred.make<void>()
+
+      const delayedStore = Layer.effect(
+        CredentialStore,
+        Effect.gen(function* () {
+          const store = yield* CredentialStore
+
+          return CredentialStore.of({
+            ...store,
+            set: (credential) =>
+              Deferred.succeed(writing, undefined).pipe(
+                Effect.andThen(Deferred.await(finish)),
+                Effect.andThen(store.set(credential)),
+              ),
+          })
+        }),
+      ).pipe(Layer.provide(CredentialStore.layerMemory(entry)))
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const store = yield* CredentialStore
+
+        yield* TestClock.setTime(120_000)
+
+        const request = yield* auth.credential.pipe(Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.await(writing)
+
+        const interrupted = yield* Fiber.interrupt(request).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+        yield* TestClock.adjust('21 seconds')
+
+        yield* Deferred.succeed(finish, undefined)
+
+        yield* Fiber.join(interrupted)
+
+        return yield* store.get
+      }).pipe(Effect.provide(authLayer(() => Effect.sync(tokenResponse), delayedStore)))
+    }),
+  )
+
+  expect(Option.map(saved, (credential) => Redacted.value(credential.refreshToken))).toEqual(
+    Option.some(nextRefresh),
+  )
+})
+
+test('returns the rotation on write failure and retries saving it before reusing the store', async () => {
+  const outcome = await run(
+    Effect.gen(function* () {
+      const attempted: Array<string | undefined> = []
+      let writable = false
+
+      const recoveredStore = Layer.effect(
+        CredentialStore,
+        Effect.gen(function* () {
+          const store = yield* CredentialStore
+
+          return CredentialStore.of({
+            ...store,
+            set: (credential) =>
+              Effect.suspend(() =>
+                writable
+                  ? store.set(credential)
+                  : Effect.fail(new StoreUnavailable({ reason: 'Write' })),
+              ),
+          })
+        }),
+      ).pipe(Layer.provide(CredentialStore.layerMemory(entry)))
+
+      const layer = authLayer(
+        (request) =>
+          Effect.sync(() => {
+            attempted.push(form(request).refresh_token)
+
+            return tokenResponse()
+          }),
+        recoveredStore,
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const store = yield* CredentialStore
+
+        yield* TestClock.setTime(120_000)
+
+        const first = yield* auth.credential
+        const fromMemory = yield* auth.credential
+        const beforeRecovery = yield* store.get
+
+        writable = true
+
+        return {
+          first,
+          fromMemory,
+          beforeRecovery,
+          recovered: yield* auth.credential,
+          saved: yield* store.get,
+          attempted,
+        }
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
+  const expected = { accountId, accessToken: Redacted.make(accessToken) }
+
+  expect(outcome.first).toEqual(expected)
+  expect(outcome.fromMemory).toEqual(expected)
+  expect(outcome.recovered).toEqual(expected)
+  expect(outcome.attempted).toEqual([oldRefresh])
+
+  expect(
+    Option.map(outcome.beforeRecovery, (credential) => Redacted.value(credential.refreshToken)),
+  ).toEqual(Option.some(oldRefresh))
+
+  expect(
+    Option.map(outcome.saved, (credential) => Redacted.value(credential.refreshToken)),
+  ).toEqual(Option.some(nextRefresh))
+})
+
+test('times out an unanswered refresh without deleting the stored credential', async () => {
+  const outcome = await run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+
+      const layer = authLayer(
+        () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+        CredentialStore.layerMemory(entry),
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const store = yield* CredentialStore
+
+        yield* TestClock.setTime(120_000)
+
+        const result = yield* Effect.flip(auth.credential).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+        yield* Deferred.await(entered)
+
+        yield* TestClock.adjust('20 seconds')
+
+        return { error: yield* Fiber.join(result), saved: yield* store.get }
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
+  expect(outcome.error).toMatchObject({ _tag: 'RefreshFailed', reason: 'RequestTimeout' })
+
+  expect(Option.getOrUndefined(outcome.saved)).toMatchObject({
+    refreshToken: Redacted.make(oldRefresh),
+  })
+})
+
+test('reports unreadable credentials without deleting them', async () => {
+  const corrupt = await run(
+    Effect.gen(function* () {
+      const auth = yield* ChatGptAuth
+
+      return {
+        status: yield* Effect.flip(auth.status),
+        access: yield* Effect.flip(auth.credential),
+      }
+    }).pipe(
+      Effect.provide(
+        authLayer(unexpected, CredentialStore.layerMemory(Redacted.make('{"unreadable":'))),
+      ),
+    ),
+  )
+
+  const invalid = { _tag: 'StoreUnavailable', reason: 'InvalidCredential' }
+
+  expect(corrupt.status).toMatchObject(invalid)
+  expect(corrupt.access).toMatchObject(invalid)
+})
+
+test('does not begin either authorization flow when the credential store is unavailable', async () => {
+  const unavailable = new StoreUnavailable({ reason: 'Read' })
+
+  const layer = authLayer(
+    unexpected,
+    Layer.succeed(CredentialStore, {
+      get: Effect.fail(unavailable),
+      set: unexpected,
+      delete: unexpected(),
+    }),
+  )
+
+  const errors = await run(
+    Effect.gen(function* () {
+      const auth = yield* ChatGptAuth
+
+      return yield* Effect.all([
+        Effect.flip(auth.signIn({ method: 'Browser', onPrompt: unexpected })),
+        Effect.flip(auth.signIn({ method: 'Device', onPrompt: unexpected })),
+      ])
+    }).pipe(Effect.provide(layer)),
+  )
+
+  expect(errors).toEqual([unavailable, unavailable])
+})
+
+test('keeps sign-out final when a refresh is in progress', async () => {
+  const outcome = await run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const complete = yield* Deferred.make<void>()
+
+      const layer = authLayer(
+        () =>
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(complete)),
+            Effect.map(tokenResponse),
+          ),
+        CredentialStore.layerMemory(entry),
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+
+        yield* TestClock.setTime(120_000)
+
+        const refresh = yield* auth.credential.pipe(Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.await(entered)
+
+        const signOut = yield* auth.signOut.pipe(Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.succeed(complete, undefined)
+
+        yield* Fiber.join(refresh)
+
+        yield* Fiber.join(signOut)
+
+        return { status: yield* auth.status, access: yield* Effect.flip(auth.credential) }
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
+  expect(outcome.status).toEqual({ _tag: 'SignedOut' })
+  expect(outcome.access).toMatchObject({ _tag: 'SignedOut', reason: 'NoCredential' })
+})
