@@ -28,6 +28,7 @@ export const WorkerMessage = Schema.TaggedUnion({
   Output: { text: Schema.String },
   Done: { value: Schema.optionalKey(Schema.String) },
   Error: { message: Schema.String, line: Schema.optionalKey(ScriptLine) },
+  Stopped: {},
 })
 
 export type HostMessage = typeof HostMessage.Type

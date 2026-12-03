@@ -12,7 +12,7 @@
 
 Add the MIT-licensed `quickjs-wasi` 3.6.2 dependency under [ADR-0001](0001-build-on-effect-and-effect-ui.md). Compile the WebAssembly module once per service and instantiate a new QuickJS context in a Bun Worker for each cell. Do not install a module loader, network APIs, filesystem APIs, or process APIs. Allow only `tools` and `text` to cross the boundary. Decode both directions of the worker protocol with Effect Schema.
 
-Use QuickJS's async global evaluator for top-level `await` and the last expression. Capture the caller line in the worker before each nested tool call. Only the agent loop can invoke the tool registry. Yield stops observation, not the worker. Termination signals the QuickJS interrupt handler through a shared atomic flag, requests worker termination, and cancels pending nested calls.
+Use QuickJS's async global evaluator for top-level `await` and the last expression. Capture the caller line in the worker before each nested tool call. Only the agent loop can invoke the tool registry. Yield stops observation, not the worker. Termination cancels pending nested calls and signals the QuickJS interrupt handler through a shared atomic flag. The host stops the worker when it acknowledges shutdown, with forced termination as a fallback.
 
 ## Evidence
 
@@ -39,7 +39,7 @@ These are prototype timings, not production latency or a claim about relative sp
 
 ## Consequences
 
-QuickJS can allocate up to 32 MiB per cell in production. The service bounds live workers and uncollected cells, and it stops cells after five minutes. QuickJS results travel through a bounded worker protocol, then through the same direct output cap as other model tool results. The QuickJS interrupt handler stops busy script execution; Bun may take longer to stop a native built-in that does not poll it. Such a worker keeps its slot until it exits.
+QuickJS can allocate up to 32 MiB per cell in production. Each thread has its own limits of eight live workers and 64 uncollected cells. The service stops cells after five minutes. QuickJS results travel through a bounded worker protocol, then through the same direct output cap as other model tool results. The QuickJS interrupt handler stops busy script execution; Bun may take longer to stop a native built-in that does not poll it. Such a worker keeps its slot until it exits.
 
 A cell belongs to one thread and one run. Persist the start before launching it, and persist the terminal status after pending tool calls settle. On restart, the agent loop marks unmatched starts as interrupted rather than replaying the script. The event log retains nested calls for the timeline; the model receives no nested arguments or results unless the script explicitly outputs them.
 

@@ -1,3 +1,4 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Option, Queue, Schema } from 'effect'
 
 import { HostMessage, WorkerMessage } from './cell-protocol.ts'
@@ -6,7 +7,9 @@ import { ToolFailure } from './tool-registry.ts'
 const decodeWorker = Schema.decodeUnknownOption(WorkerMessage)
 const workerUrl = new URL('./cell-worker.ts', import.meta.url)
 
-const workerError = (message: string): WorkerMessage => ({ _tag: 'Error', message })
+type CellMessage = Exclude<WorkerMessage, { readonly _tag: 'Stopped' }>
+
+const workerError = (message: string): CellMessage => ({ _tag: 'Error', message })
 
 export const compileCellRuntime = Effect.tryPromise({
   try: async () =>
@@ -18,60 +21,78 @@ export const compileCellRuntime = Effect.tryPromise({
 
 export const openCellWorker = (
   start: Omit<Extract<HostMessage, { _tag: 'Start' }>, '_tag' | 'interrupt'>,
-  capacity: Set<Worker>,
+  workers: Map<ThreadId, Set<Worker>>,
+  threadId: ThreadId,
 ) =>
   Effect.gen(function* () {
-    const inbox = yield* Queue.unbounded<WorkerMessage>()
+    const inbox = yield* Queue.unbounded<CellMessage>()
     const interrupt = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)
     const flag = new Int32Array(interrupt)
 
     const worker = yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => {
-          if (capacity.size >= 8) {
-            throw new Error('No JavaScript cell workers available.')
-          }
+      Effect.gen(function* () {
+        const capacity = workers.get(threadId) ?? new Set<Worker>()
 
-          const instance = new Worker(workerUrl, { smol: true })
+        if (capacity.size >= 8) {
+          return yield* new ToolFailure({ message: 'No JavaScript cell workers available.' })
+        }
 
-          capacity.add(instance)
+        const instance = yield* Effect.try({
+          try: () => new Worker(workerUrl, { smol: true }),
+          catch: () => new ToolFailure({ message: 'Could not start a JavaScript cell worker.' }),
+        })
 
-          instance.addEventListener(
-            'close',
-            () => {
-              capacity.delete(instance)
+        capacity.add(instance)
 
-              Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker stopped.'))
-            },
-            { once: true },
+        workers.set(threadId, capacity)
+
+        instance.addEventListener(
+          'close',
+          () => {
+            capacity.delete(instance)
+
+            if (capacity.size === 0) {
+              workers.delete(threadId)
+            }
+
+            Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker stopped.'))
+          },
+          { once: true },
+        )
+
+        instance.addEventListener('error', (event) => {
+          event.preventDefault()
+
+          Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker failed.'))
+        })
+
+        instance.addEventListener('message', (event: MessageEvent<unknown>) => {
+          const message = Option.getOrElse(decodeWorker(event.data), () =>
+            workerError('Invalid cell worker message.'),
           )
 
-          instance.addEventListener('error', (event) => {
-            event.preventDefault()
+          if (message._tag === 'Stopped') {
+            instance.terminate()
+          } else {
+            Queue.offerUnsafe(inbox, message)
+          }
+        })
 
-            Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker failed.'))
-          })
-
-          instance.addEventListener('message', (event: MessageEvent<unknown>) => {
-            Queue.offerUnsafe(
-              inbox,
-              Option.getOrElse(decodeWorker(event.data), () =>
-                workerError('Invalid cell worker message.'),
-              ),
-            )
-          })
-
-          return instance
-        },
-        catch: () => new ToolFailure({ message: 'Could not start a JavaScript cell worker.' }),
+        return instance
       }),
       (instance) =>
         Effect.sync(() => {
+          if (!workers.get(threadId)?.has(instance)) {
+            return
+          }
+
           Atomics.store(flag, 0, 1)
 
           instance.postMessage(HostMessage.make({ _tag: 'Cancel' }))
 
-          instance.terminate()
+          const fallback = setTimeout(() => instance.terminate(), 5000).unref()
+
+          instance.addEventListener('close', () => clearTimeout(fallback), { once: true })
 
           instance.unref()
         }).pipe(Effect.ensuring(Queue.shutdown(inbox))),

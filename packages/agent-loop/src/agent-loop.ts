@@ -130,11 +130,21 @@ export class AgentLoop extends Context.Service<
             const stop = Deferred.makeUnsafe<void>()
             const owner = { threadId, runId: run.id }
 
+            const restarted = new Set(
+              events.flatMap((event) =>
+                event._tag === 'CellEnded' &&
+                event.runId === run.id &&
+                event.status === 'InterruptedByRestart'
+                  ? [event.cellId]
+                  : [],
+              ),
+            )
+
             const modelTools =
               settings.toolMode === 'direct'
                 ? registry
                 : ToolRegistry.make(
-                    codeModeTools(cells, owner, registry.definitions, (cellId, call) =>
+                    codeModeTools(cells, owner, restarted, registry.definitions, (cellId, call) =>
                       nested(threadId, run, {
                         toolCallId: ToolCallId.make(crypto.randomUUID()),
                         name: call.name,
@@ -240,7 +250,7 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (Deferred.isDoneUnsafe(run.cancel)) {
-                  yield* cells.closeRun({ threadId, runId: run.id })
+                  yield* cells.closeRun({ threadId, runId: run.id }, 'Cancelled')
 
                   control.phase = idle
 
@@ -273,7 +283,7 @@ export class AgentLoop extends Context.Service<
                   return yield* openResponse(run, history, step.input)
                 }
 
-                yield* cells.closeRun({ threadId, runId: run.id })
+                yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
 
                 yield* store.append(threadId, { _tag: 'RunEnded', runId: run.id })
 
@@ -315,7 +325,10 @@ export class AgentLoop extends Context.Service<
                   if (pausedRuns.get(threadId) !== run || Deferred.isDoneUnsafe(run.cancel)) {
                     pausedRuns.delete(threadId)
 
-                    yield* cells.closeRun({ threadId, runId: run.id })
+                    yield* cells.closeRun(
+                      { threadId, runId: run.id },
+                      Deferred.isDoneUnsafe(run.cancel) ? 'Cancelled' : 'Interrupted',
+                    )
                   }
                 }
 
@@ -376,7 +389,11 @@ export class AgentLoop extends Context.Service<
 
                         pausedRuns.delete(threadId)
 
-                        yield* cells.closeRun({ threadId, runId: runId.value })
+                        if (paused?.id === runId.value) {
+                          yield* Deferred.succeed(paused.cancel, undefined)
+                        }
+
+                        yield* cells.closeRun({ threadId, runId: runId.value }, 'Cancelled')
                       }
 
                       return Option.none()

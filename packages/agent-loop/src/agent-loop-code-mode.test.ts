@@ -426,7 +426,7 @@ describe('after a cell host crash', () => {
     recovered = await recoverCrashedCell()
   })
 
-  test('retires the live cell and its nested call without replaying them', () => {
+  test('retires a live cell and only its unfinished nested call after restart', () => {
     const { beforeRecovery, events, provider, marker, signal } = recovered
     const cellId = handle(provider.requestAt(0).messages)
 
@@ -441,9 +441,24 @@ describe('after a cell host crash', () => {
       { _tag: 'CellEnded', cellId, status: 'InterruptedByRestart' },
     ])
 
-    expect(
-      events.filter((event) => event._tag === 'ToolCallFinished' && event.nested),
-    ).toMatchObject([{ nested: { cellId, line: 2 }, outcome: { _tag: 'InterruptedByRestart' } }])
+    const completed = beforeRecovery.filter(
+      (event) => event._tag === 'ToolCallFinished' && event.nested,
+    )
+
+    expect(completed).toMatchObject([
+      {
+        nested: { cellId, line: 2 },
+        outcome: { _tag: 'Completed', content: 'recorded before crash' },
+      },
+    ])
+
+    expect(events.filter((event) => event._tag === 'ToolCallFinished' && event.nested)).toEqual([
+      ...completed,
+      expect.objectContaining({
+        nested: { cellId, line: 3 },
+        outcome: { _tag: 'InterruptedByRestart' },
+      }),
+    ])
 
     expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
       _tag: 'ToolResult',

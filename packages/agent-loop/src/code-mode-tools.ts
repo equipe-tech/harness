@@ -185,8 +185,21 @@ const present = ({ cellId, state, output }: CellObservation) => {
       return Effect.succeed(lines(`Script running with cell ID ${cellId}`))
     case 'Completed':
       return Effect.succeed(lines('Script completed.', state.value))
-    case 'Interrupted':
-      return Effect.succeed(lines(`Script interrupted (cell ID ${cellId}).`))
+    case 'Interrupted': {
+      const reasons = {
+        Cancelled: 'the run was cancelled',
+        RunEnded: 'the run ended',
+        Terminated: 'a wait call requested termination',
+        TimedOut: 'it reached the five-minute limit',
+        Interrupted: 'execution was interrupted',
+      }
+
+      return Effect.succeed(
+        lines(
+          `Script stopped (cell ID ${cellId}) because ${reasons[state.reason]}. Its tools may have partly run.`,
+        ),
+      )
+    }
     case 'Failed': {
       const location = state.line === undefined ? '' : ` on line ${state.line}`
 
@@ -200,6 +213,7 @@ const present = ({ cellId, state, output }: CellObservation) => {
 export const codeModeTools = (
   cells: typeof CodeModeCells.Service,
   owner: CellOwner,
+  restarted: ReadonlySet<CellId>,
   definitions: ReadonlyArray<ToolDefinition>,
   invoke: Parameters<typeof CodeModeCells.Service.start>[0]['invoke'],
 ): ReadonlyArray<Tool> => [
@@ -241,6 +255,12 @@ export const codeModeTools = (
       Effect.gen(function* () {
         if (stop) {
           yield* stop.commit(() => Effect.void)
+        }
+
+        if (restarted.has(cell_id)) {
+          return yield* new ToolFailure({
+            message: `Restart interrupted cell ${cell_id}. Work may have partly run; the cell was not replayed.`,
+          })
         }
 
         const observation = yield* cells.observe(owner, cell_id, {

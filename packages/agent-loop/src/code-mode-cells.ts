@@ -1,7 +1,7 @@
 import { CellId } from '@harness/contracts/ids'
 import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Context, Deferred, Effect, Layer, Result, Scope } from 'effect'
+import { Context, Deferred, Duration, Effect, Exit, Layer, Result, Scope } from 'effect'
 
 import type { WorkerMessage } from './cell-protocol.ts'
 import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
@@ -19,18 +19,21 @@ type Start = CellOwner & {
   readonly invoke: (cellId: CellId, call: Call) => Effect.Effect<ToolOutcome, ToolFailure>
 }
 
+type Closure = 'Cancelled' | 'RunEnded' | 'Terminated' | 'Interrupted'
+
 type Terminal =
   | { readonly _tag: 'Completed'; readonly value?: string }
   | { readonly _tag: 'Failed'; readonly message: string; readonly line?: number }
-  | { readonly _tag: 'Interrupted' }
+  | { readonly _tag: 'Interrupted'; readonly reason: Closure | 'TimedOut' }
 
 type CellState = { readonly _tag: 'Running' } | { readonly _tag: 'Yielded' } | Terminal
 
 type Cell = CellOwner & {
   readonly id: CellId
   readonly output: Array<string>
-  readonly stop: Deferred.Deferred<void>
+  readonly stop: Deferred.Deferred<Closure>
   readonly done: Deferred.Deferred<void, ToolFailure>
+  observing: boolean
   state: CellState
 }
 
@@ -46,7 +49,7 @@ type ObservationOptions = {
   readonly terminate?: boolean
 }
 
-const interrupted: Terminal = { _tag: 'Interrupted' }
+const interrupted = (reason: Closure | 'TimedOut'): Terminal => ({ _tag: 'Interrupted', reason })
 
 const nestedResult = (outcome: ToolOutcome) => {
   switch (outcome._tag) {
@@ -68,11 +71,13 @@ const playCell = (
   cell: Cell,
   { source, tools, invoke }: Start,
   wasm: WebAssembly.Module,
-  workers: Set<Worker>,
+  workers: Map<ThreadId, Set<Worker>>,
 ): Effect.Effect<Terminal, ToolFailure> =>
   Effect.scopedWith((scope) =>
     Effect.gen(function* () {
-      const worker = yield* Scope.provide(scope)(openCellWorker({ wasm, source, tools }, workers))
+      const worker = yield* Scope.provide(scope)(
+        openCellWorker({ wasm, source, tools }, workers, cell.threadId),
+      )
 
       while (true) {
         const message = yield* worker.receive
@@ -115,7 +120,10 @@ export class CodeModeCells extends Context.Service<
       options: ObservationOptions,
     ) => Effect.Effect<CellObservation, ToolFailure>
     readonly hasRun: (owner: CellOwner) => Effect.Effect<boolean>
-    readonly closeRun: (owner: CellOwner) => Effect.Effect<void>
+    readonly closeRun: (
+      owner: CellOwner,
+      reason: Exclude<Closure, 'Terminated'>,
+    ) => Effect.Effect<void>
   }
 >()('@harness/agent-loop/CodeModeCells') {
   static readonly layer = Layer.effect(
@@ -123,19 +131,33 @@ export class CodeModeCells extends Context.Service<
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const scope = yield* Effect.scope
-      const runtime = yield* Effect.cached(compileCellRuntime)
-      const cells = new Map<CellId, Cell>()
-      const workers = new Set<Worker>()
+
+      const runtime = yield* Effect.cachedWithTTL(compileCellRuntime, (exit) =>
+        Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
+      )
+
+      const threads = new Map<ThreadId, Map<CellId, Cell>>()
+      const workers = new Map<ThreadId, Set<Worker>>()
+
+      const remove = ({ threadId, id }: Cell) => {
+        const cells = threads.get(threadId)
+
+        cells?.delete(id)
+
+        if (cells?.size === 0) {
+          threads.delete(threadId)
+        }
+      }
 
       const drive = (cell: Cell, input: Start) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             const execute = runtime.pipe(
               Effect.flatMap((wasm) => playCell(cell, input, wasm, workers)),
-              Effect.raceFirst(Deferred.await(cell.stop).pipe(Effect.as(interrupted))),
+              Effect.raceFirst(Deferred.await(cell.stop).pipe(Effect.map(interrupted))),
               Effect.timeoutOrElse({
                 duration: '5 minutes',
-                orElse: () => Effect.succeed(interrupted),
+                orElse: () => Effect.succeed(interrupted('TimedOut')),
               }),
               Effect.catchTag('ToolFailure', ({ message }) =>
                 Effect.succeed({ _tag: 'Failed', message } as const),
@@ -143,7 +165,7 @@ export class CodeModeCells extends Context.Service<
             )
 
             const exit = yield* Effect.exit(restore(execute))
-            const state = exit._tag === 'Success' ? exit.value : interrupted
+            const state = exit._tag === 'Success' ? exit.value : interrupted('Interrupted')
 
             const persisted = yield* Effect.result(
               store
@@ -169,12 +191,16 @@ export class CodeModeCells extends Context.Service<
       const start = (input: Start) =>
         Effect.uninterruptible(
           Effect.gen(function* () {
+            const { threadId, runId, toolCallId } = input
+            const cells = threads.get(threadId) ?? new Map<CellId, Cell>()
+
             if (cells.size >= 64) {
-              return yield* new ToolFailure({ message: 'Too many uncollected JavaScript cells.' })
+              return yield* new ToolFailure({
+                message: 'Too many uncollected JavaScript cells in this thread.',
+              })
             }
 
             const id = CellId.make(crypto.randomUUID())
-            const { threadId, runId, toolCallId } = input
 
             const cell: Cell = {
               id,
@@ -184,9 +210,12 @@ export class CodeModeCells extends Context.Service<
               output: [],
               stop: Deferred.makeUnsafe(),
               done: Deferred.makeUnsafe(),
+              observing: false,
             }
 
             cells.set(id, cell)
+
+            threads.set(threadId, cells)
 
             yield* store
               .append(threadId, { _tag: 'CellStarted', runId, cellId: id, toolCallId })
@@ -194,7 +223,7 @@ export class CodeModeCells extends Context.Service<
                 Effect.mapError(journalFailure),
                 Effect.tapError((error) =>
                   Effect.gen(function* () {
-                    cells.delete(id)
+                    remove(cell)
 
                     yield* Deferred.fail(cell.done, error)
                   }),
@@ -209,64 +238,63 @@ export class CodeModeCells extends Context.Service<
           }),
         )
 
-      const missing = (owner: CellOwner, cellId: CellId) =>
+      const observe = (owner: CellOwner, cellId: CellId, options: ObservationOptions) =>
         Effect.gen(function* () {
-          const history = yield* store.read(owner.threadId).pipe(Effect.mapError(journalFailure))
+          const cell = threads.get(owner.threadId)?.get(cellId)
 
-          const end = history.find(
-            (event) =>
-              event._tag === 'CellEnded' && event.cellId === cellId && event.runId === owner.runId,
-          )
-
-          if (end?._tag === 'CellEnded' && end.status === 'InterruptedByRestart') {
+          if (!cell || !sameOwner(cell, owner)) {
             return yield* new ToolFailure({
-              message: `Restart interrupted cell ${cellId}. Work may have partly run; the cell was not replayed.`,
+              message: `No result available for cell ${cellId} in this run.`,
             })
           }
 
-          return yield* new ToolFailure({
-            message: `No result available for cell ${cellId} in this run.`,
-          })
+          if (cell.observing) {
+            return yield* new ToolFailure({
+              message: `Cell ${cellId} already has an active observer.`,
+            })
+          }
+
+          cell.observing = true
+
+          return yield* Effect.gen(function* () {
+            const finished = Deferred.await(cell.done)
+
+            if (options.terminate) {
+              yield* Deferred.succeed(cell.stop, 'Terminated')
+
+              yield* finished
+            } else {
+              yield* finished.pipe(
+                Effect.raceFirst(options.yieldRequested),
+                Effect.timeoutOption(options.yieldTimeMs),
+              )
+            }
+
+            if (cell.state._tag === 'Running') {
+              cell.state = { _tag: 'Yielded' }
+            }
+
+            if (cell.state._tag !== 'Yielded') {
+              remove(cell)
+            }
+
+            return { cellId, state: cell.state, output: cell.output.splice(0).join('\n') }
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                cell.observing = false
+              }),
+            ),
+          )
         })
 
-      const observe = (owner: CellOwner, cellId: CellId, options: ObservationOptions) =>
+      const closeRun = (owner: CellOwner, reason: Exclude<Closure, 'Terminated'>) =>
         Effect.gen(function* () {
-          const cell = cells.get(cellId)
-
-          if (!cell || !sameOwner(cell, owner)) {
-            return yield* missing(owner, cellId)
-          }
-
-          if (options.terminate) {
-            yield* Deferred.succeed(cell.stop, undefined)
-          }
-
-          yield* Deferred.await(cell.done).pipe(
-            Effect.raceFirst(options.yieldRequested),
-            Effect.timeoutOption(options.yieldTimeMs),
-            Effect.asVoid,
+          const owned = Array.from(threads.get(owner.threadId)?.values() ?? []).filter((cell) =>
+            sameOwner(cell, owner),
           )
 
-          if (cells.get(cellId) !== cell) {
-            return yield* missing(owner, cellId)
-          }
-
-          if (cell.state._tag === 'Running') {
-            cell.state = { _tag: 'Yielded' }
-          }
-
-          if (cell.state._tag !== 'Yielded') {
-            cells.delete(cellId)
-          }
-
-          return { cellId, state: cell.state, output: cell.output.splice(0).join('\n') }
-        })
-
-      const closeRun = (owner: CellOwner) =>
-        Effect.gen(function* () {
-          const owned = Array.from(cells.values()).filter((cell) => sameOwner(cell, owner))
-
-          yield* Effect.forEach(owned, (cell) => Deferred.succeed(cell.stop, undefined), {
+          yield* Effect.forEach(owned, (cell) => Deferred.succeed(cell.stop, reason), {
             discard: true,
           })
 
@@ -275,14 +303,21 @@ export class CodeModeCells extends Context.Service<
           })
 
           for (const cell of owned) {
-            cells.delete(cell.id)
+            remove(cell)
           }
         })
 
       return CodeModeCells.of({
         start,
         observe,
-        hasRun: (owner) => Effect.sync(() => cells.values().some((cell) => sameOwner(cell, owner))),
+        hasRun: (owner) =>
+          Effect.sync(
+            () =>
+              threads
+                .get(owner.threadId)
+                ?.values()
+                .some((cell) => sameOwner(cell, owner)) ?? false,
+          ),
         closeRun,
       })
     }),

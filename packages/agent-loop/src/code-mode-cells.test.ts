@@ -1,18 +1,21 @@
 import { expect, test } from 'bun:test'
 
-import { RunId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Layer } from 'effect'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 
 import { signal, thread } from './agent-loop.fixture.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
-import { ThreadStore } from './thread-store.ts'
+import { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
 const owner = { threadId: thread, runId: RunId.make('cell-run') }
 
-const withCells = <A, E>(effect: Effect.Effect<A, E, CodeModeCells>) =>
+const withCells = <A, E>(
+  effect: Effect.Effect<A, E, CodeModeCells>,
+  store: Layer.Layer<ThreadStore, ThreadStoreError> = ThreadStore.sqlite(':memory:'),
+) =>
   Effect.runPromise(
     effect.pipe(
-      Effect.provide(CodeModeCells.layer.pipe(Layer.provide(ThreadStore.sqlite(':memory:')))),
+      Effect.provide(CodeModeCells.layer.pipe(Layer.provide(store))),
       Effect.timeout('2 seconds'),
     ),
   )
@@ -35,7 +38,7 @@ test('runs isolated JavaScript and returns the last expression', async () => {
       const cellId = yield* cells.start(
         start(`text([typeof fetch, typeof Bun, typeof process, typeof require]);
       const moduleLoaded = await import('node:fs').then(() => true, () => false);
-      ({ moduleLoaded })`),
+      ({ moduleLoaded, atomics: 'Atomics' in globalThis, sharedBuffer: 'SharedArrayBuffer' in globalThis })`),
       )
 
       return yield* cells.observe(owner, cellId, observationOptions)
@@ -43,7 +46,10 @@ test('runs isolated JavaScript and returns the last expression', async () => {
   )
 
   expect(observation).toMatchObject({
-    state: { _tag: 'Completed', value: '{"moduleLoaded":false}' },
+    state: {
+      _tag: 'Completed',
+      value: '{"moduleLoaded":false,"atomics":false,"sharedBuffer":false}',
+    },
     output: '["undefined","undefined","undefined","undefined"]',
   })
 })
@@ -134,38 +140,106 @@ test('yields a cell with a pending nested call and collects it later', async () 
   expect(next).toEqual({ cellId, state: { _tag: 'Completed', value: '17' }, output: '' })
 })
 
-test('terminates a cell that enters a busy loop', async () => {
-  const { yielded, stopped, subsequent } = await withCells(
+test('waits for nested cleanup when terminating, even with zero yield time', async () => {
+  const { stopped, competing } = await withCells(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cells = yield* CodeModeCells
+        const entered = yield* Deferred.make<void>()
+        const cleaning = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+
+        const cellId = yield* cells.start({
+          ...start('await tools.hold({})'),
+          tools: ['hold'],
+          invoke: () =>
+            signal(entered).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                signal(cleaning).pipe(Effect.andThen(Deferred.await(release))),
+              ),
+            ),
+        })
+
+        yield* Deferred.await(entered)
+
+        const termination = yield* cells
+          .observe(owner, cellId, {
+            yieldTimeMs: 0,
+            yieldRequested: Effect.void,
+            terminate: true,
+          })
+          .pipe(Effect.forkScoped)
+
+        yield* Deferred.await(cleaning)
+
+        const competing = yield* Effect.result(
+          cells.observe(owner, cellId, { ...observationOptions, yieldTimeMs: 0 }),
+        )
+
+        yield* signal(release)
+
+        return { stopped: yield* Fiber.join(termination), competing }
+      }),
+    ),
+  )
+
+  expect(stopped.state).toEqual({ _tag: 'Interrupted', reason: 'Terminated' })
+
+  expect(competing).toMatchObject({
+    _tag: 'Failure',
+    failure: {
+      _tag: 'ToolFailure',
+      message: expect.stringContaining('already has an active observer'),
+    },
+  })
+})
+
+test('does not report completion if the terminal event cannot be committed', async () => {
+  const store = Layer.effect(
+    ThreadStore,
+    Effect.map(ThreadStore, (store) => ({
+      ...store,
+      append: (threadId, event) =>
+        event._tag === 'CellEnded'
+          ? Effect.fail(
+              new ThreadStoreError({ operation: 'append', cause: 'Refused terminal event.' }),
+            )
+          : store.append(threadId, event),
+    })),
+  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+
+  const observed = await withCells(
     Effect.gen(function* () {
       const cells = yield* CodeModeCells
-      const entered = yield* Deferred.make<void>()
+      const cellId = yield* cells.start(start('6 * 7'))
 
-      const cellId = yield* cells.start({
-        ...start('tools.enter({}); while (true) {}'),
-        tools: ['enter'],
-        invoke: () => signal(entered).pipe(Effect.as({ _tag: 'Completed', content: null })),
-      })
+      return yield* Effect.result(cells.observe(owner, cellId, observationOptions))
+    }),
+    store,
+  )
 
-      yield* Deferred.await(entered)
+  expect(observed).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ToolFailure' } })
+})
 
-      const yielded = yield* cells.observe(owner, cellId, {
-        ...observationOptions,
-        yieldTimeMs: 0,
-      })
+test('keeps uncollected cells in one thread from blocking another thread', async () => {
+  const other = { ...owner, threadId: ThreadId.make('other-thread') }
 
-      const stopped = yield* cells.observe(owner, cellId, {
-        ...observationOptions,
-        terminate: true,
-      })
+  const { saturated, observed } = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
 
-      const next = yield* cells.start(start('6 * 7'))
-      const subsequent = yield* cells.observe(owner, next, observationOptions)
+      for (let i = 0; i < 64; i++) {
+        yield* cells.start(start('1'))
+      }
 
-      return { yielded, stopped, subsequent }
+      const saturated = yield* Effect.result(cells.start(start('2')))
+      const next = yield* cells.start({ ...start('6 * 7'), ...other })
+
+      return { saturated, observed: yield* cells.observe(other, next, observationOptions) }
     }),
   )
 
-  expect(yielded.state).toEqual({ _tag: 'Yielded' })
-  expect(stopped.state).toEqual({ _tag: 'Interrupted' })
-  expect(subsequent.state).toEqual({ _tag: 'Completed', value: '42' })
+  expect(saturated).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ToolFailure' } })
+  expect(observed.state).toEqual({ _tag: 'Completed', value: '42' })
 })

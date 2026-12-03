@@ -16,6 +16,13 @@ if (!parentPort) {
 
 const port = parentPort
 const send = (message: WorkerMessage) => port.postMessage(message)
+
+const stop = () => {
+  send({ _tag: 'Stopped' })
+
+  port.close()
+}
+
 const memoryLimit = 32 * 1024 * 1024
 const callLimit = 256
 const pendingLimit = 32
@@ -53,6 +60,8 @@ const prelude = `(invoke, print, names) => {
       return response.value;
     };
   }
+  delete globalThis.Atomics;
+  delete globalThis.SharedArrayBuffer;
   Object.defineProperties(globalThis, {
     tools: { value: Object.freeze(tools) },
     text: { value: (value) => print(render(value) ?? 'undefined') },
@@ -111,7 +120,7 @@ const makeBridge = (vm: QuickJS) => {
 
   const receive = (message: HostMessage) => {
     if (message._tag === 'Cancel') {
-      port.close()
+      stop()
 
       return
     }
@@ -257,6 +266,8 @@ listen((message) => {
   if (message._tag === 'Start') {
     void runCell(message)
       .catch(() => send(formatError('Could not start the JavaScript runtime.')))
-      .finally(() => port.close())
+      .finally(stop)
+  } else if (message._tag === 'Cancel') {
+    stop()
   }
 })
