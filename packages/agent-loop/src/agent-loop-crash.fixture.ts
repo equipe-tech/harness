@@ -2,6 +2,7 @@ import { Deferred, Effect, Schema, Stream } from 'effect'
 
 import {
   loopLayer,
+  responseEnded,
   scriptedProvider,
   signal,
   thread,
@@ -12,12 +13,18 @@ import {
 import { AgentLoop } from './agent-loop.ts'
 
 const [database, marker] = Schema.decodeUnknownSync(Schema.Tuple([Schema.String, Schema.String]))(
-  Bun.argv.slice(2),
+  Bun.argv.slice(2, 4),
 )
 
 const started = Deferred.makeUnsafe<void>()
 
-const provider = scriptedProvider([
+const crash = Stream.fromEffect(Effect.sync(() => process.kill(process.pid, 'SIGKILL'))).pipe(
+  Stream.drain,
+)
+
+const mode = Bun.argv[4] === 'code-mode' ? 'code-mode' : 'direct'
+
+const direct = [
   () =>
     Stream.make(toolCall('write-marker', 'started')).pipe(
       Stream.concat(
@@ -25,13 +32,22 @@ const provider = scriptedProvider([
           Deferred.await(started).pipe(Effect.as(toolCall('write-marker', 'waiting'))),
         ),
       ),
-      Stream.concat(
-        Stream.fromEffect(Effect.sync(() => process.kill(process.pid, 'SIGKILL'))).pipe(
-          Stream.drain,
-        ),
-      ),
+      Stream.concat(crash),
     ),
-])
+]
+
+const codeMode = [
+  () =>
+    Stream.make(
+      toolCall('exec', 'cell', {
+        code: '// @exec: {"yield_time_ms":0}\nawait tools["write-marker"]({})',
+      }),
+      responseEnded('ToolUse'),
+    ),
+  () => Stream.fromEffect(Deferred.await(started)).pipe(Stream.drain, Stream.concat(crash)),
+]
+
+const provider = scriptedProvider(mode === 'code-mode' ? codeMode : direct)
 
 const tools = [
   testTool('write-marker', {
@@ -48,5 +64,5 @@ await Effect.runPromise(
     yield* loop.submit(thread, 'write a marker', 'Interrupt')
 
     yield* loop.run(thread)
-  }).pipe(Effect.provide(loopLayer(provider.layer, tools, database))),
+  }).pipe(Effect.provide(loopLayer(provider.layer, tools, database, undefined, undefined, mode))),
 )

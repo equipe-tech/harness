@@ -56,6 +56,7 @@ const loopLayer = (
         thinking: 'off',
         speed: 'standard',
         systemPrompt: 'Work on fixture.txt.',
+        toolMode: 'direct',
       }),
       Layer.effect(
         ToolRegistry,

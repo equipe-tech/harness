@@ -21,7 +21,12 @@ export const TurnItem = Schema.TaggedUnion({
       Schema.Struct({ model: Schema.NonEmptyString, value: Schema.NonEmptyString }),
     ),
   },
-  ToolCall: { toolCallId: ToolCallId, name: Schema.NonEmptyString, arguments: Schema.Json },
+  ToolCall: {
+    toolCallId: ToolCallId,
+    name: Schema.NonEmptyString,
+    arguments: Schema.Json,
+    format: Schema.optionalKey(Schema.Literal('freeform')),
+  },
   ToolResult: { toolCallId: ToolCallId, outcome: ToolOutcome },
 })
 

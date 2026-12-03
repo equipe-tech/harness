@@ -91,7 +91,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
           ThreadStore.sqlite(':memory:'),
           ToolWorkingDirectory.layer(process.cwd()),
           ToolOutputSpill.layer(),
-          Layer.succeed(ModelSettings, request),
+          Layer.succeed(ModelSettings, { ...request, toolMode: 'direct' }),
         ]),
       )
 
@@ -177,7 +177,7 @@ const accountLoop = (
       ToolWorkingDirectory.layer(process.cwd()),
       ToolOutputSpill.layer(),
       store,
-      Layer.succeed(ModelSettings, request),
+      Layer.succeed(ModelSettings, { ...request, toolMode: 'direct' }),
     ]),
     Layer.provideMerge(codex),
   )

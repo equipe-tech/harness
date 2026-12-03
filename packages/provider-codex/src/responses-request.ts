@@ -25,6 +25,18 @@ const assistantText = (text: string): Schema.Json => ({
   content: [{ type: 'output_text', text }],
 })
 
+const freeformSource = (item: Extract<ResponseItem, { _tag: 'ToolCall' }>) => {
+  const args = item.arguments
+
+  return item.format === 'freeform' &&
+    args !== null &&
+    typeof args === 'object' &&
+    'code' in args &&
+    typeof args.code === 'string'
+    ? args.code
+    : undefined
+}
+
 const responseInput = (item: ResponseItem, model: string): ReadonlyArray<Schema.Json> => {
   switch (item._tag) {
     case 'AssistantText':
@@ -41,7 +53,15 @@ const responseInput = (item: ResponseItem, model: string): ReadonlyArray<Schema.
           summary: item.text ? [{ type: 'summary_text', text: item.text }] : [],
         },
       ]
-    case 'ToolCall':
+    case 'ToolCall': {
+      const source = freeformSource(item)
+
+      if (source !== undefined) {
+        return [
+          { type: 'custom_tool_call', call_id: item.toolCallId, name: item.name, input: source },
+        ]
+      }
+
       return [
         {
           type: 'function_call',
@@ -51,6 +71,7 @@ const responseInput = (item: ResponseItem, model: string): ReadonlyArray<Schema.
           status: 'completed',
         },
       ]
+    }
   }
 }
 
@@ -64,7 +85,7 @@ const messageInput = (message: ModelMessage, model: string): ReadonlyArray<Schem
     case 'ToolResult':
       return [
         {
-          type: 'function_call_output',
+          type: message.format === 'freeform' ? 'custom_tool_call_output' : 'function_call_output',
           call_id: message.toolCallId,
           output: outcomeText(message.outcome),
         },
@@ -102,13 +123,11 @@ export const responsesRequest = ({
         { role: 'developer', content: systemPrompt },
         ...messages.flatMap((message) => messageInput(message, model)),
       ],
-      tools: tools.map(({ name, description, inputSchema }) => ({
-        type: 'function',
-        name,
-        description,
-        parameters: inputSchema,
-        strict: false,
-      })),
+      tools: tools.map(({ name, description, inputSchema, format }) =>
+        format === 'freeform'
+          ? { type: 'custom', name, description, format: { type: 'text' } }
+          : { type: 'function', name, description, parameters: inputSchema, strict: false },
+      ),
       tool_choice: 'auto',
       parallel_tool_calls: true,
       text: { verbosity: 'low' },

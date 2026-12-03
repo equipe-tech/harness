@@ -26,6 +26,7 @@ const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
           thinking: 'off',
           speed: 'standard',
           systemPrompt: 'Fixture',
+          toolMode: 'direct',
         }),
         ToolWorkingDirectory.layer(dirname(database)),
         ToolOutputSpill.layer(),

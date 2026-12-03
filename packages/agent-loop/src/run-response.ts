@@ -28,6 +28,7 @@ export type Streaming = {
   readonly run: Run
   readonly request: ModelRequest
   readonly stop: Deferred.Deferred<void>
+  readonly executeCall: ReturnType<typeof makeToolPipeline>
 }
 
 type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
@@ -37,11 +38,14 @@ type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 export const makeResponseRunner = (
   store: typeof ThreadStore.Service,
   provider: typeof ModelProvider.Service,
-  executeCall: ReturnType<typeof makeToolPipeline>,
   project: ToolOutcomeProjection,
   deltas: PubSub.PubSub<TextDelta>,
 ) => {
-  const closeItem = ({ run, request, stop }: Streaming, item: ResponseItem, scope: Scope.Scope) =>
+  const closeItem = (
+    { run, request, stop, executeCall }: Streaming,
+    item: ResponseItem,
+    scope: Scope.Scope,
+  ) =>
     Effect.gen(function* () {
       const { threadId, runId, responseId } = request
 

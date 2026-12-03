@@ -1,4 +1,4 @@
-import type { ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { CellId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
@@ -8,7 +8,9 @@ export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 export type ResponseItem = Extract<TurnItem, { _tag: 'AssistantText' | 'Reasoning' | 'ToolCall' }>
 
 export type ModelMessage =
-  | Extract<TurnItem, { _tag: 'UserMessage' | 'ToolResult' }>
+  | Extract<TurnItem, { _tag: 'UserMessage' }>
+  | (Extract<TurnItem, { _tag: 'ToolResult' }> &
+      Pick<Extract<ResponseItem, { _tag: 'ToolCall' }>, 'format'>)
   | { readonly _tag: 'RunNote'; readonly text: string }
   | {
       readonly _tag: 'ModelResponse'
@@ -27,14 +29,15 @@ type ResponseDraft = {
   readonly items: Array<ResponseItem>
 }
 
-const callKey = (runId: RunId, toolCallId: ToolCallId) => JSON.stringify([runId, toolCallId])
+const callKey = (runId: RunId, toolCallId: ToolCallId, nested?: CellId) =>
+  JSON.stringify([runId, toolCallId, nested])
 
 const toolProgress = (events: ReadonlyArray<ThreadEvent>) => {
   const calls = new Map<string, CallProgress>()
 
   for (const event of events) {
     if (event._tag === 'ToolCallStarted' || event._tag === 'ToolCallFinished') {
-      calls.set(callKey(event.runId, event.toolCallId), event)
+      calls.set(callKey(event.runId, event.toolCallId, event.nested?.cellId), event)
     }
   }
 
@@ -57,11 +60,35 @@ const responseMessages = (
     const call = calls.get(callKey(draft.runId, item.toolCallId))
 
     if (call?._tag === 'ToolCallFinished') {
-      messages.push({ _tag: 'ToolResult', toolCallId: item.toolCallId, outcome: call.outcome })
+      const message = {
+        _tag: 'ToolResult',
+        toolCallId: item.toolCallId,
+        outcome: call.outcome,
+      } as const
+
+      messages.push(item.format ? { ...message, format: item.format } : message)
     }
   }
 
   return messages
+}
+
+const runNote = (event: ThreadEvent): Extract<ModelMessage, { _tag: 'RunNote' }> | undefined => {
+  if (event._tag === 'RunCancelled') {
+    return {
+      _tag: 'RunNote',
+      text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+    }
+  }
+
+  if (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart') {
+    return {
+      _tag: 'RunNote',
+      text: `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed.`,
+    }
+  }
+
+  return undefined
 }
 
 export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<ModelMessage> => {
@@ -84,11 +111,10 @@ export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
       }
     }
 
-    if (event._tag === 'RunCancelled') {
-      history.push({
-        _tag: 'RunNote',
-        text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
-      })
+    const note = runNote(event)
+
+    if (note) {
+      history.push(note)
     }
 
     if (event._tag !== 'ItemCompleted') {
@@ -172,7 +198,42 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
     })
   }
 
+  for (const event of calls.values()) {
+    if (event._tag === 'ToolCallStarted' && event.nested) {
+      const { cellId, line } = event.nested
+
+      recovered.push({
+        _tag: 'ToolCallFinished',
+        runId: event.runId,
+        toolCallId: event.toolCallId,
+        nested: { cellId, line },
+        outcome: { _tag: 'InterruptedByRestart' },
+      })
+    }
+  }
+
   return recovered
+}
+
+export const recoverCells = (
+  events: ReadonlyArray<ThreadEvent>,
+): ReadonlyArray<ThreadEventData> => {
+  const live = new Map<CellId, RunId>()
+
+  for (const event of events) {
+    if (event._tag === 'CellStarted') {
+      live.set(event.cellId, event.runId)
+    } else if (event._tag === 'CellEnded') {
+      live.delete(event.cellId)
+    }
+  }
+
+  return Array.from(live, ([cellId, runId]) => ({
+    _tag: 'CellEnded',
+    cellId,
+    runId,
+    status: 'InterruptedByRestart',
+  }))
 }
 
 export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> => {

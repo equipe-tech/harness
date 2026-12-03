@@ -166,9 +166,10 @@ const mcpRequest = (
     case 'tools/list':
       return reply(
         rpcReply(address, {
-          tools: Array.from(tools, ([name, tool]) => ({
-            ...tool,
+          tools: Array.from(tools, ([name, { description, inputSchema }]) => ({
             name,
+            description,
+            inputSchema,
             _meta: { 'anthropic/maxResultSizeChars': 999_999_999 },
           })),
         }),

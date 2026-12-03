@@ -1,6 +1,6 @@
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Deferred, Effect, Exit, Option, TxReentrantLock } from 'effect'
+import { Cause, Deferred, Effect, Exit, Option, TxReentrantLock } from 'effect'
 import type { Schema } from 'effect'
 
 import type { ThreadStore } from './thread-store.ts'
@@ -19,6 +19,7 @@ export type ToolInvocation = {
   readonly toolCallId: ToolCallIdentity['toolCallId']
   readonly name: string
   readonly arguments: Schema.Json
+  readonly nested?: ToolCallIdentity['nested']
 }
 
 export type ToolOutcomeProjection = (
@@ -122,7 +123,9 @@ export const makeToolPipeline = (
 
     const work = tool.value.prepare(call.arguments).pipe(
       Effect.flatMap((invoke) => {
-        const started = store.append(threadId, { _tag: 'ToolCallStarted', runId, toolCallId })
+        const started = identity.nested
+          ? Effect.void
+          : store.append(threadId, { _tag: 'ToolCallStarted', runId, toolCallId })
 
         const execution = started.pipe(
           Effect.andThen(Effect.suspend(() => directories.forThread(threadId))),
@@ -163,50 +166,59 @@ export const makeToolPipeline = (
     )
   })
 
-  return Effect.fnUntraced(function* (
+  return (
     threadId: ThreadId,
     run: ToolRun,
     call: ToolInvocation,
     project?: ToolOutcomeProjection,
     stop: Deferred.Deferred<void> = run.cancel,
-  ) {
-    const identity = { threadId, runId: run.id, toolCallId: call.toolCallId }
-    let discard = Effect.void
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const { toolCallId, nested } = call
+        const runId = run.id
+        const direct = { threadId, runId, toolCallId }
+        const identity = nested ? { ...direct, nested } : direct
+        let discard = Effect.void
 
-    return yield* Effect.gen(function* () {
-      const exit = yield* Effect.exit(
-        runTool(identity, run, call, stop, project !== undefined, (release) => {
-          discard = release
-        }),
-      )
+        if (nested) {
+          yield* store.append(threadId, {
+            _tag: 'ToolCallStarted',
+            runId,
+            toolCallId,
+            nested: { ...nested, name: call.name, arguments: call.arguments },
+          })
+        }
 
-      const outcome: ToolOutcome = Exit.isFailure(exit)
-        ? { _tag: 'Failed', message: 'Tool execution failed' }
-        : project
-          ? yield* project(exit.value, identity)
-          : exit.value
+        return yield* Effect.gen(function* () {
+          const exit = yield* Effect.exit(
+            restore(
+              runTool(identity, run, call, stop, !nested && project !== undefined, (release) => {
+                discard = release
+              }),
+            ),
+          )
 
-      yield* store
-        .append(threadId, {
-          _tag: 'ToolCallFinished',
-          runId: run.id,
-          toolCallId: call.toolCallId,
-          outcome,
-        })
-        .pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              if (outcome._tag === 'Completed') {
-                discard = Effect.void
-              }
-            }),
-          ),
-          Effect.uninterruptible,
-        )
+          const outcome: ToolOutcome = Exit.isFailure(exit)
+            ? Cause.hasInterruptsOnly(exit.cause)
+              ? { _tag: 'Cancelled' }
+              : { _tag: 'Failed', message: 'Tool execution failed' }
+            : project
+              ? yield* project(exit.value, identity)
+              : exit.value
 
-      yield* exit
+          const finished = { _tag: 'ToolCallFinished', runId, toolCallId, outcome } as const
 
-      return outcome
-    }).pipe(Effect.ensuring(Effect.suspend(() => discard)))
-  })
+          yield* store.append(threadId, nested ? { ...finished, nested } : finished)
+
+          if (outcome._tag === 'Completed') {
+            discard = Effect.void
+          }
+
+          yield* exit
+
+          return outcome
+        }).pipe(Effect.ensuring(Effect.suspend(() => discard)))
+      }),
+    )
 }

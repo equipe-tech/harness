@@ -33,6 +33,13 @@ const FunctionCallItem = Schema.Struct({
   status: ItemStatus,
 })
 
+const CustomCallItem = Schema.Struct({
+  call_id: ToolCallId,
+  name: Schema.NonEmptyString,
+  input: Schema.String,
+  status: ItemStatus,
+})
+
 const ItemDone = Schema.Struct({ item: Schema.Unknown, output_index: OutputIndex })
 
 const Usage = Schema.NullishOr(
@@ -126,6 +133,20 @@ const closeReasoning = Effect.fnUntraced(function* (item: unknown, model: string
   return text ? Option.some<ResponseItem>({ _tag: 'Reasoning', text }) : Option.none<ResponseItem>()
 })
 
+const closeCustomCall = Effect.fnUntraced(function* (item: unknown) {
+  const call = yield* decode(CustomCallItem, item, 'free-form tool call item')
+
+  return call.status === 'incomplete' || call.status === 'in_progress'
+    ? Option.none<ResponseItem>()
+    : Option.some<ResponseItem>({
+        _tag: 'ToolCall',
+        name: call.name,
+        toolCallId: call.call_id,
+        arguments: { code: call.input },
+        format: 'freeform',
+      })
+})
+
 const closeItem = Effect.fnUntraced(function* (item: unknown, model: string) {
   const { type } = yield* decode(Envelope, item, 'closed item type')
 
@@ -155,6 +176,8 @@ const closeItem = Effect.fnUntraced(function* (item: unknown, model: string) {
         arguments: yield* decode(ToolArguments, call.arguments, 'tool arguments'),
       })
     }
+    case 'custom_tool_call':
+      return yield* closeCustomCall(item)
     default:
       return Option.none<ResponseItem>()
   }

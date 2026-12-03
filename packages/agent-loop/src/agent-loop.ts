@@ -1,5 +1,5 @@
-import { InputId, ResponseId, RunId } from '@harness/contracts/ids'
-import type { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import {
   Context,
@@ -15,6 +15,8 @@ import {
   TxReentrantLock,
 } from 'effect'
 
+import { CodeModeCells } from './code-mode-cells.ts'
+import { codeModeTools } from './code-mode-tools.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
@@ -23,6 +25,7 @@ import {
   modelHistory,
   nextStep,
   pendingInput,
+  recoverCells,
   recoveryEvents,
   runAccount,
 } from './thread-projections.ts'
@@ -31,7 +34,7 @@ import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
-import { ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
+import { ToolFailure, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
 export type AgentLoopError = ProviderError | ThreadStoreError
 
@@ -96,19 +99,17 @@ export class AgentLoop extends Context.Service<
       const directories = yield* ToolWorkingDirectory
       const output = yield* ToolOutputSpill
       const settings = yield* ModelSettings
+      const cells = yield* CodeModeCells
       const deltas = yield* Effect.acquireRelease(PubSub.sliding<TextDelta>(256), PubSub.shutdown)
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
 
-      const runResponse = makeResponseRunner(
-        store,
-        provider,
-        makeToolPipeline(store, registry, directories),
-        output.project,
-        deltas,
-      )
+      const nested = makeToolPipeline(store, registry, directories)
+      const runResponse = makeResponseRunner(store, provider, output.project, deltas)
 
-      const recoverCalls = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
-        Effect.forEach(recoveryEvents(events), (event) => store.append(threadId, event))
+      const recover = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
+        Effect.forEach([...recoveryEvents(events), ...recoverCells(events)], (event) =>
+          store.append(threadId, event),
+        )
 
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
         const { gate } = control
@@ -125,6 +126,27 @@ export class AgentLoop extends Context.Service<
             )
 
             const events = [...history, ...accepted]
+            const stop = Deferred.makeUnsafe<void>()
+            const owner = { threadId, runId: run.id }
+
+            const modelTools =
+              settings.toolMode === 'direct'
+                ? registry
+                : ToolRegistry.make(
+                    codeModeTools(cells, owner, stop, registry.definitions, (cellId, call) =>
+                      nested(threadId, run, {
+                        toolCallId: ToolCallId.make(crypto.randomUUID()),
+                        name: call.name,
+                        arguments: call.arguments,
+                        nested: { cellId, line: call.line },
+                      }).pipe(
+                        Effect.mapError(
+                          () =>
+                            new ToolFailure({ message: 'Could not record the nested tool call.' }),
+                        ),
+                      ),
+                    ),
+                  )
 
             const phase: Streaming = {
               _tag: 'Streaming',
@@ -136,9 +158,10 @@ export class AgentLoop extends Context.Service<
                 responseId: ResponseId.make(crypto.randomUUID()),
                 account: runAccount(events, run.id),
                 messages: modelHistory(events),
-                tools: registry.definitions,
+                tools: modelTools.definitions,
               },
-              stop: Deferred.makeUnsafe(),
+              stop,
+              executeCall: makeToolPipeline(store, modelTools, directories),
             }
 
             control.phase = phase
@@ -150,7 +173,7 @@ export class AgentLoop extends Context.Service<
           Effect.uninterruptible(
             Effect.gen(function* () {
               const events = yield* store.read(threadId)
-              const recovered = yield* recoverCalls(threadId, events)
+              const recovered = yield* recover(threadId, events)
 
               const history = [...events, ...recovered]
               const id = activeRun(history)
@@ -235,6 +258,8 @@ export class AgentLoop extends Context.Service<
                   return yield* openResponse(run, history, step.input)
                 }
 
+                yield* cells.closeRun({ threadId, runId: run.id })
+
                 yield* store.append(threadId, { _tag: 'RunEnded', runId: run.id })
 
                 if (step._tag === 'FollowUp') {
@@ -269,6 +294,10 @@ export class AgentLoop extends Context.Service<
           Effect.ensuring(
             gate.withPermit(
               Effect.gen(function* () {
+                if (control.phase._tag !== 'Idle') {
+                  yield* cells.closeRun({ threadId, runId: control.phase.run.id })
+                }
+
                 control.phase = idle
 
                 yield* Deferred.succeed(done, undefined)
@@ -316,7 +345,7 @@ export class AgentLoop extends Context.Service<
                       const runId = activeRun(events)
 
                       if (Option.isSome(runId)) {
-                        yield* recoverCalls(threadId, events)
+                        yield* recover(threadId, events)
 
                         yield* store.append(threadId, { _tag: 'RunCancelled', runId: runId.value })
                       }
@@ -330,6 +359,8 @@ export class AgentLoop extends Context.Service<
                       yield* Deferred.succeed(phase.run.cancel, undefined)
 
                       yield* Deferred.succeed(phase.stop, undefined)
+
+                      yield* cells.closeRun({ threadId, runId: phase.run.id })
                     }
 
                     return Option.some(phase.run.done)
@@ -353,5 +384,5 @@ export class AgentLoop extends Context.Service<
         deltas: Stream.fromPubSub(deltas),
       })
     }),
-  )
+  ).pipe(Layer.provide(CodeModeCells.layer))
 }

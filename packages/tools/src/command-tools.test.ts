@@ -499,6 +499,7 @@ const loopLayer = (
         thinking: 'off',
         speed: 'standard',
         systemPrompt: 'Run a test command.',
+        toolMode: 'direct',
       }),
       ThreadStore.sqlite(':memory:'),
       directories,
