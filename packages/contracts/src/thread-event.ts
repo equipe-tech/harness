@@ -17,6 +17,7 @@ export const ThreadEventData = Schema.Union([
     toolCallId: ToolCallId,
     outcome: ToolOutcome,
   }),
+  Schema.TaggedStruct('ProviderAccountBound', { runId: RunId, account: Schema.NonEmptyString }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
   Schema.TaggedStruct('RunEnded', { runId: RunId }),
 ]).pipe(Schema.toTaggedUnion('_tag'))

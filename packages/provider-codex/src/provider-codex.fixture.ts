@@ -1,19 +1,20 @@
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { Effect, Layer, Redacted, Schema } from 'effect'
+import { DateTime, Effect, Layer, Option, Redacted, Schema } from 'effect'
 import { Base64Url } from 'effect/encoding'
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialLock } from './credential-lock.ts'
-import { CredentialStore } from './credential-store.ts'
+import { ChatGptAccountId, ChatGptCredential, CredentialStore } from './credential-store.ts'
 import { codexLayer } from './provider-codex.ts'
 
 export const request: ModelRequest = {
   threadId: ThreadId.make('test-thread'),
   responseId: ResponseId.make('test-response'),
   runId: RunId.make('test-run'),
+  account: Option.some('acct-fixture'),
   model: 'gpt-6-luna',
   thinking: 'off',
   speed: 'standard',
@@ -38,6 +39,19 @@ export const accessToken = (accountId: string) =>
       'https://api.openai.com/auth': { chatgpt_account_id: accountId },
     }),
   )}.signature`
+
+export const switchAccount = Effect.fnUntraced(function* (accountId: string) {
+  const store = yield* CredentialStore
+
+  yield* store.set(
+    ChatGptCredential.make({
+      accountId: ChatGptAccountId.make(accountId),
+      accessToken: Redacted.make(accessToken(accountId)),
+      refreshToken: Redacted.make(`${accountId}-refresh`),
+      expiresAt: DateTime.makeUnsafe(3_600_000),
+    }),
+  )
+})
 
 export const storedSignInLayer = ChatGptAuth.layer.pipe(
   Layer.provideMerge(CredentialStore.layerMemory(credential)),

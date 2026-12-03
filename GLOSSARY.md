@@ -36,6 +36,10 @@ _Avoid_: Snippet, job
 A tool call that a cell makes instead of the model.
 _Avoid_: Subcall, inner call
 
+**Provider account**:
+The account at a provider that serves a run, such as a ChatGPT account. A run keeps the account that served its first model request.
+_Avoid_: User, login, profile
+
 **Capability**:
 A behavior that a model declares it supports, such as image input, a thinking level, or a speed.
 _Avoid_: Feature flag

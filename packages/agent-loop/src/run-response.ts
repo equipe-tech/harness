@@ -144,6 +144,17 @@ export const makeResponseRunner = (
             }
 
             switch (event._tag) {
+              case 'AccountBound': {
+                if (Option.isNone(request.account)) {
+                  yield* store.append(request.threadId, {
+                    _tag: 'ProviderAccountBound',
+                    runId: request.runId,
+                    account: event.account,
+                  })
+                }
+
+                return true
+              }
               case 'TextDelta': {
                 const { threadId, runId, responseId } = request
 

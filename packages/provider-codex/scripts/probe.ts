@@ -38,6 +38,7 @@ const makeRequest = (
   threadId,
   runId: RunId.make('probe'),
   responseId: ResponseId.make(crypto.randomUUID()),
+  account: Option.none(),
   systemPrompt,
   model,
   thinking: 'low',

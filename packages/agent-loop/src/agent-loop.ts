@@ -24,6 +24,7 @@ import {
   nextStep,
   pendingInput,
   recoveryEvents,
+  runAccount,
 } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -108,6 +109,8 @@ export class AgentLoop extends Context.Service<
               store.append(threadId, { _tag: 'InputAccepted', inputId, runId: run.id }),
             )
 
+            const events = [...history, ...accepted]
+
             const phase: Streaming = {
               _tag: 'Streaming',
               run,
@@ -116,7 +119,8 @@ export class AgentLoop extends Context.Service<
                 threadId,
                 runId: run.id,
                 responseId: ResponseId.make(crypto.randomUUID()),
-                messages: modelHistory([...history, ...accepted]),
+                account: runAccount(events, run.id),
+                messages: modelHistory(events),
                 tools: registry.definitions,
               },
               stop: Deferred.makeUnsafe(),
@@ -159,7 +163,10 @@ export class AgentLoop extends Context.Service<
 
         const failRun = (runId: RunId, error: AgentLoopError) =>
           Effect.gen(function* () {
-            if (error._tag === 'ProviderError' && error.reason === 'BillingRestricted') {
+            if (
+              error._tag === 'ProviderError' &&
+              (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged')
+            ) {
               yield* store.append(threadId, { _tag: 'RunEnded', runId })
             }
 

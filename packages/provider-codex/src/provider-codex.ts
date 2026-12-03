@@ -1,4 +1,5 @@
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
+import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { Data, Effect, Layer, Option, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import type { HttpClientResponse } from 'effect/http'
@@ -19,6 +20,24 @@ const authError = (error: { readonly _tag: string; readonly reason: string }) =>
   new ProviderError({
     reason: 'ProviderUnavailable',
     message: `ChatGPT access failed (${error._tag}: ${error.reason}).`,
+  })
+
+const accountBinding = (
+  request: ModelRequest,
+  access: ChatGptAccess,
+): Stream.Stream<ProviderEvent, ProviderError> =>
+  Option.match(request.account, {
+    onNone: () => Stream.make({ _tag: 'AccountBound', account: access.accountId }),
+    onSome: (account) =>
+      account === access.accountId
+        ? Stream.empty
+        : Stream.fail(
+            new ProviderError({
+              reason: 'AccountChanged',
+              message:
+                'The ChatGPT account changed during the run. Submit new input to continue with the current account.',
+            }),
+          ),
   })
 
 const rejectResponse = Effect.fnUntraced(function* (
@@ -93,7 +112,7 @@ const makeProvider = Effect.gen(function* () {
         Effect.map(auth.credential, (access) => {
           const wire = responsesRequest(request)
 
-          return Stream.unwrap(send(wire, access)).pipe(
+          const response = Stream.unwrap(send(wire, access)).pipe(
             Stream.catchTag('Unauthorized', () =>
               Stream.unwrap(
                 auth.refreshRejectedAccess(access).pipe(
@@ -112,6 +131,8 @@ const makeProvider = Effect.gen(function* () {
               ),
             ),
           )
+
+          return accountBinding(request, access).pipe(Stream.concat(response))
         }).pipe(Effect.mapError(authError)),
       ),
   })

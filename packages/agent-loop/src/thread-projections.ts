@@ -177,6 +177,17 @@ export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<Run
   return last?._tag === 'InputAccepted' ? Option.some(last.runId) : Option.none()
 }
 
+export const runAccount = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+): Option.Option<string> =>
+  Option.fromUndefinedOr(
+    events.find(
+      (event): event is Extract<ThreadEvent, { _tag: 'ProviderAccountBound' }> =>
+        event._tag === 'ProviderAccountBound' && event.runId === runId,
+    )?.account,
+  )
+
 export type NextStep =
   | { readonly _tag: 'Continue'; readonly input: ReadonlyArray<PendingInput> }
   | { readonly _tag: 'FollowUp'; readonly input: PendingInput }

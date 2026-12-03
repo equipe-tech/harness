@@ -28,7 +28,7 @@ type ResponseState = {
 
 type Transition = {
   readonly state: ResponseState
-  readonly event?: ProviderEvent
+  readonly event?: Exclude<ProviderEvent, { _tag: 'AccountBound' }>
   readonly invalid?: true
 }
 

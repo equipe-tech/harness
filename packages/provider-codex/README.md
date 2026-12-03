@@ -10,6 +10,8 @@ Codex sends the system prompt as the first `developer` input item and replays th
 
 A tool call is available when its SSE output item closes. At the output limit, the provider keeps closed text but discards unfinished tool calls. Unknown item and content part types are skipped. If a successful terminal event has no usage, the provider returns zero usage counters. An unfinished turn with no replayable items fails instead of repeating the same request. The request fails if response headers take more than 30 seconds or the stream sends no events for two minutes. An interrupt aborts the request.
 
+The first request of a run emits `AccountBound` with the signed-in ChatGPT account. Later requests of the run must use that account. After a switch to another account, the provider fails with `AccountChanged` before it sends a request. Submit new input to start a run under the current account.
+
 HTTP 401 forces one credential refresh and at most one retry on the same ChatGPT account. HTTP 429 and usage limits return `RateLimited`. If the plan does not include Codex, the provider returns `ProviderUnavailable`.
 
 `ChatGptAuth.layerBun` provides ChatGPT sign-in and access token refresh through the OS credential store. `credential` returns a redacted access token and an account ID for the Codex provider. Keep one auth layer per running provider so concurrent requests share refreshes. `status` reads the saved account and expiry without refreshing. `signOut` removes the local credential without ending the ChatGPT browser session.

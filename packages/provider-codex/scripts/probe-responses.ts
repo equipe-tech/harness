@@ -117,6 +117,8 @@ export const collect = Effect.fnUntraced(function* (
             }
 
             break
+          case 'AccountBound':
+            break
           case 'ResponseEnded':
             terminal = { event, at: now }
 
