@@ -16,7 +16,7 @@ interface CredentialLockService {
 const pollInterval = Duration.millis(25)
 const defaultWait = Duration.minutes(1)
 
-const lockUnavailable = () => new StoreUnavailable({ reason: 'Lock' })
+const lockFailed = () => new StoreUnavailable({ reason: 'LockFailed' })
 
 const isBusy = (error: unknown) => error instanceof SQLiteError && error.code === 'SQLITE_BUSY'
 
@@ -31,7 +31,7 @@ const openDatabase = (filename: string) =>
 
       return database
     },
-    catch: lockUnavailable,
+    catch: lockFailed,
   })
 
 const begin = (database: Database) =>
@@ -41,7 +41,7 @@ const begin = (database: Database) =>
   }).pipe(
     Effect.as(true),
     Effect.catchIf(isBusy, () => Effect.succeed(false)),
-    Effect.mapError(lockUnavailable),
+    Effect.mapError(lockFailed),
   )
 
 const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Duration.Input) {
@@ -71,7 +71,7 @@ const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Durati
 
     while (!(yield* begin(target))) {
       if ((yield* Clock.currentTimeMillis) >= deadline) {
-        return yield* lockUnavailable()
+        return yield* new StoreUnavailable({ reason: 'LockTimeout' })
       }
 
       yield* restore(Effect.sleep(pollInterval))

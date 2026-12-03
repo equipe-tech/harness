@@ -12,7 +12,7 @@ export const ChatGptCredential = Schema.TaggedStruct('ChatGptCredential', {
 export type ChatGptCredential = typeof ChatGptCredential.Type
 
 export class StoreUnavailable extends Data.TaggedError('StoreUnavailable')<{
-  readonly reason: 'Read' | 'Write' | 'Delete' | 'Lock' | 'InvalidCredential'
+  readonly reason: 'Read' | 'Write' | 'Delete' | 'LockTimeout' | 'LockFailed' | 'InvalidCredential'
 }> {}
 
 interface CredentialStoreService {
