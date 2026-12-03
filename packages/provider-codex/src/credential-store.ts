@@ -12,7 +12,7 @@ export const ChatGptCredential = Schema.TaggedStruct('ChatGptCredential', {
 export type ChatGptCredential = typeof ChatGptCredential.Type
 
 export class StoreUnavailable extends Data.TaggedError('StoreUnavailable')<{
-  readonly reason: 'Read' | 'Write' | 'Delete'
+  readonly reason: 'Read' | 'Write' | 'Delete' | 'InvalidCredential'
 }> {}
 
 interface CredentialStoreService {
@@ -34,9 +34,16 @@ const encode = Schema.encodeEffect(encoded)
 
 const credentialStore = (secret: SecretEntry): CredentialStoreService => ({
   get: secret.get.pipe(
-    Effect.map((value) =>
-      Option.flatMap(Option.fromNullishOr(value), (raw) => decode(Redacted.value(raw))),
-    ),
+    Effect.flatMap((value) => {
+      if (value === null) {
+        return Effect.succeed(Option.none())
+      }
+
+      return Option.match(decode(Redacted.value(value)), {
+        onNone: () => Effect.fail(new StoreUnavailable({ reason: 'InvalidCredential' })),
+        onSome: (credential) => Effect.succeed(Option.some(credential)),
+      })
+    }),
   ),
   set: (credential) =>
     encode(credential).pipe(

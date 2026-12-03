@@ -11,7 +11,14 @@ export class SignedOut extends Data.TaggedError('SignedOut')<{
 }> {}
 
 export class SignInFailed extends Data.TaggedError('SignInFailed')<{
-  readonly reason: OAuthFailureReason | 'Rejected' | 'CallbackUnavailable' | 'Denied' | 'TimedOut'
+  readonly reason:
+    | OAuthFailureReason
+    | 'Rejected'
+    | 'CallbackUnavailable'
+    | 'Denied'
+    | 'DeviceUnavailable'
+    | 'TimedOut'
+    | 'Superseded'
 }> {}
 
 export class RefreshFailed extends Data.TaggedError('RefreshFailed')<{
