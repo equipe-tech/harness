@@ -98,3 +98,14 @@ test('rejects an unsupported thinking level before reaching a provider', async (
 
   expect(calls).toEqual([])
 })
+
+test('rejects an unsupported speed before reaching a provider', async () => {
+  const { calls, send } = fixture()
+
+  expect(await send({ ...request, speed: 'ultrafast' })).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'InvalidRequest' },
+  })
+
+  expect(calls).toEqual([])
+})

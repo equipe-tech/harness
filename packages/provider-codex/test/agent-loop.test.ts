@@ -18,13 +18,8 @@ import {
   terminal,
 } from '../src/provider-codex.fixture.ts'
 
-test.each([
-  ['minimal thinking for GPT-5.6 Luna', { ...request, model: 'gpt-5.6-luna', thinking: 'minimal' }],
-  [
-    'ultrafast for GPT-6.2 Astra',
-    { ...request, model: 'gpt-6.2-astra', thinking: 'low', speed: 'ultrafast' },
-  ],
-] as const)('rejects %s without sending a request', async (_selection, input) => {
+test('rejects minimal thinking for GPT-5.6 Luna without sending a request', async () => {
+  const input = { ...request, model: 'gpt-5.6-luna', thinking: 'minimal' } as const
   const layer = modelRouterLayer([backendLayer(() => Effect.die('Unexpected Codex request.'))])
 
   const result = await execute(
