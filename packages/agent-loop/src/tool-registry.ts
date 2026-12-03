@@ -9,7 +9,11 @@ export type ToolDefinition = {
   readonly name: string
   readonly description: string
   readonly inputSchema: Schema.Json
-  readonly format?: 'freeform'
+  readonly format?:
+    | { readonly type: 'text' }
+    | { readonly type: 'grammar'; readonly syntax: 'lark'; readonly definition: string }
+    | undefined
+  readonly scriptInputKey?: string | undefined
 }
 
 export type ToolCallIdentity = {
@@ -57,7 +61,10 @@ type ToolExecution = {
 export type Tool = {
   readonly definition: ToolDefinition
   readonly yieldOnStop?: boolean
-  readonly prepare: (input: Schema.Json) => Effect.Effect<ToolExecution, ToolFailure>
+  readonly prepare: (
+    input: Schema.Json,
+    nested?: boolean,
+  ) => Effect.Effect<ToolExecution, ToolFailure>
 }
 
 export const defineTool = <A, O extends ToolOutput>({
@@ -67,6 +74,8 @@ export const defineTool = <A, O extends ToolOutput>({
   lockMode,
   yieldOnStop = false,
   format,
+  scriptInputKey,
+  allowExtraArguments = false,
   run,
   renderDirect,
 }: {
@@ -76,6 +85,8 @@ export const defineTool = <A, O extends ToolOutput>({
   readonly lockMode: ToolLockMode | ((args: A) => ToolLockMode)
   readonly yieldOnStop?: boolean
   readonly format?: ToolDefinition['format']
+  readonly scriptInputKey?: keyof A & string
+  readonly allowExtraArguments?: boolean
   readonly run: (
     args: A,
     context: ToolContext,
@@ -85,19 +96,26 @@ export const defineTool = <A, O extends ToolOutput>({
 }): Tool => {
   const { schema, definitions } = Schema.toJsonSchemaDocument(inputSchema)
   const jsonSchema = Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema
-  const decode = Schema.decodeUnknownEffect(inputSchema, { onExcessProperty: 'error' })
+
+  const decode = Schema.decodeUnknownEffect(inputSchema, {
+    onExcessProperty: allowExtraArguments ? 'ignore' : 'error',
+  })
 
   const definition = {
     name,
     description,
     inputSchema: Schema.decodeUnknownSync(Schema.Json)(jsonSchema),
+    format,
+    scriptInputKey,
   }
 
   return {
-    definition: format === undefined ? definition : { ...definition, format },
+    definition,
     yieldOnStop,
-    prepare: (input) =>
-      decode(input).pipe(
+    prepare: (input, nested) =>
+      decode(
+        nested && scriptInputKey && typeof input === 'string' ? { [scriptInputKey]: input } : input,
+      ).pipe(
         Effect.mapError(
           (error) =>
             new ToolFailure({

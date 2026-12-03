@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
@@ -28,18 +31,18 @@ const ended: ProviderEvent = {
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 }
 
-const exec: ProviderEvent = {
-  _tag: 'ItemClosed',
-  item: {
-    _tag: 'ToolCall',
-    name: 'exec',
-    toolCallId: ToolCallId.make('run-command'),
-    arguments: { code },
-  },
-}
+const runCell = async (code: string, cwd = process.cwd()) => {
+  const exec: ProviderEvent = {
+    _tag: 'ItemClosed',
+    item: {
+      _tag: 'ToolCall',
+      name: 'exec',
+      toolCallId: ToolCallId.make('run-command'),
+      arguments: { code },
+    },
+  }
 
-test('passes a command session between nested tools inside one cell', async () => {
-  const threadId = ThreadId.make('nested-command')
+  const threadId = ThreadId.make('nested-work')
   const offered: Array<ReadonlyArray<string>> = []
 
   const registry = workToolsLayer.pipe(
@@ -50,7 +53,7 @@ test('passes a command session between nested tools inside one cell', async () =
   const layer = AgentLoop.layer.pipe(
     Layer.provideMerge([
       registry,
-      ToolWorkingDirectory.layer(process.cwd()),
+      ToolWorkingDirectory.layer(cwd),
       ToolOutputSpill.layer(),
       ThreadStore.sqlite(':memory:'),
       Layer.succeed(ModelSettings, {
@@ -85,6 +88,12 @@ test('passes a command session between nested tools inside one cell', async () =
     }).pipe(Effect.provide(layer), Effect.timeout('4 seconds')),
   )
 
+  return { events, offered }
+}
+
+test('passes a command session between nested tools inside one cell', async () => {
+  const { events, offered } = await runCell(code)
+
   expect(offered).toEqual([
     ['exec', 'wait'],
     ['exec', 'wait'],
@@ -105,4 +114,38 @@ test('passes a command session between nested tools inside one cell', async () =
         'Script completed.\n{"exit_code":0,"output":"received:fixture","truncated_tokens":0}',
     },
   })
+})
+
+test('applies a multiline raw patch from a cell', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-cell-patch-'))
+
+  try {
+    const left = join(directory, 'left.txt')
+    const right = join(directory, 'right.txt')
+
+    await Bun.write(left, 'old left\n')
+
+    await Bun.write(right, 'old right\n')
+
+    await runCell(
+      `await tools.apply_patch(\`*** Begin Patch
+*** Update File: left.txt
+@@
+-old left
++new left
+*** Update File: right.txt
+@@
+-old right
++new right
+*** End Patch
+\`)`,
+      directory,
+    )
+
+    expect(await Bun.file(left).text()).toBe('new left\n')
+
+    expect(await Bun.file(right).text()).toBe('new right\n')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

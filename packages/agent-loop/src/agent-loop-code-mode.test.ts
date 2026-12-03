@@ -194,7 +194,14 @@ test('yields a pending wait on interrupt input and returns the same cell ID', as
     ({ messages }) =>
       Stream.fromEffect(
         signal(release).pipe(
-          Effect.as(toolCall('wait', 'last-wait', { cell_id: handle(messages) })),
+          Effect.as(
+            toolCall('wait', 'last-wait', {
+              cell_id: handle(messages),
+              yield_time_ms: 30_000,
+              max_tokens: 1,
+              unknown: true,
+            }),
+          ),
         ),
       ).pipe(Stream.concat(Stream.make(responseEnded('ToolUse')))),
     stop,
@@ -234,7 +241,7 @@ test('yields a pending wait on interrupt input and returns the same cell ID', as
   expect(requests.requestAt(3).messages.at(-1)).toMatchObject({
     _tag: 'ToolResult',
     toolCallId: 'last-wait',
-    outcome: { _tag: 'Completed', content: 'Script completed.\ncollected' },
+    outcome: { _tag: 'Completed', content: 'Script completed.\ncoll\n[Cell output truncated.]' },
   })
 })
 

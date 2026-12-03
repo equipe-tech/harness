@@ -4,6 +4,13 @@ import { Schema } from 'effect'
 export const cellOutputLimit = 1024 * 1024
 export const cellTransportLimit = 4 * 1024 * 1024 + 1024
 
+export const clipCellText = (text: string, limit: number) =>
+  Buffer.byteLength(text) <= limit
+    ? text
+    : new TextDecoder('utf-8', { ignoreBOM: true }).decode(Buffer.from(text).subarray(0, limit), {
+        stream: true,
+      })
+
 const CallId = Schema.Int.check(Schema.isGreaterThan(0))
 
 export const HostMessage = Schema.TaggedUnion({

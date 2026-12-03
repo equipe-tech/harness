@@ -4,7 +4,7 @@ import { Option, Schema } from 'effect'
 import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
 import type { Deferred, JSValueHandle } from 'quickjs-wasi'
 
-import { cellOutputLimit, cellTransportLimit, HostMessage } from './cell-protocol.ts'
+import { cellOutputLimit, cellTransportLimit, clipCellText, HostMessage } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
 
 const decodeHost = Schema.decodeUnknownOption(HostMessage)
@@ -38,7 +38,7 @@ const lineIn = (stack: string | undefined) => {
 const formatError = (message: string, stack?: string): WorkerMessage => {
   const line = lineIn(stack)
 
-  const error = { _tag: 'Error', message: message.slice(0, 8192) } as const
+  const error = { _tag: 'Error', message: clipCellText(message, 8192) } as const
 
   return line === undefined ? error : { ...error, line }
 }
@@ -66,7 +66,7 @@ const prelude = `(invoke, print, names) => {
     tools: { value: Object.freeze(tools) },
     text: { value: (value) => print(render(value) ?? 'undefined') },
   });
-  return result => render(result.value)?.slice(0, ${cellOutputLimit});
+  return result => render(result.value);
 }`
 
 const makeBridge = (vm: QuickJS) => {
@@ -108,9 +108,9 @@ const makeBridge = (vm: QuickJS) => {
 
   const print = (value?: JSValueHandle) => {
     if (value?.isString && budget > 0) {
-      const text = value.toString().slice(0, budget)
+      const text = clipCellText(value.toString(), budget)
 
-      budget -= text.length + 128
+      budget -= Buffer.byteLength(text) + 128
 
       send({ _tag: 'Output', text })
     }
@@ -182,7 +182,7 @@ const sendResult = (
 
   send(
     value.isString
-      ? { _tag: 'Done', value: value.toString().slice(0, cellOutputLimit) }
+      ? { _tag: 'Done', value: clipCellText(value.toString(), cellOutputLimit) }
       : { _tag: 'Done' },
   )
 }

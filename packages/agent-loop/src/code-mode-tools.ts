@@ -1,19 +1,42 @@
 import { CellId } from '@harness/contracts/ids'
 import { Effect, Option, Schema } from 'effect'
 
-import { cellTransportLimit } from './cell-protocol.ts'
+import { cellOutputLimit, cellTransportLimit, clipCellText } from './cell-protocol.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
 import { defineTool, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolDefinition } from './tool-registry.ts'
 
 const defaultYieldMs = 10_000
-const YieldTime = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: defaultYieldMs }))
+const defaultMaxTokens = 10_000
+const observationLimitMs = 300_000
+const bytesPerToken = 4
+
+const SafeNatural = Schema.Natural.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
+
+const grammar = String.raw`
+start: pragma_source | plain_source
+pragma_source: PRAGMA_LINE NEWLINE SOURCE
+plain_source: SOURCE
+
+PRAGMA_LINE: /[ \t]*\/\/ @exec:[^\r\n]*/
+NEWLINE: /\r?\n/
+SOURCE: /[\s\S]+/
+`
 
 const yieldTime = Schema.optionalKey(
-  YieldTime.annotate({
+  SafeNatural.annotate({
     description: 'Milliseconds to wait before yielding again. Defaults to 10000.',
   }),
 )
+
+const maxTokens = Schema.optionalKey(
+  Schema.NullOr(SafeNatural).annotate({
+    description: 'Output token budget for this observation. Defaults to 10000.',
+  }),
+)
+
+const observationTime = (yieldMs: number | null | undefined) =>
+  Math.min(yieldMs ?? defaultYieldMs, observationLimitMs)
 
 const ExecInput = Schema.Struct({
   code: Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)).annotate({
@@ -24,21 +47,34 @@ const ExecInput = Schema.Struct({
 const WaitInput = Schema.Struct({
   cell_id: CellId.annotate({ description: 'Cell ID returned by exec or wait.' }),
   yield_time_ms: yieldTime,
+  max_tokens: maxTokens,
   terminate: Schema.optionalKey(
     Schema.Boolean.annotate({ description: 'Stop the cell and cancel its pending tool calls.' }),
   ),
 })
 
 const decodeOptions = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ yield_time_ms: yieldTime })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      yield_time_ms: Schema.optionalKey(Schema.NullOr(SafeNatural)),
+      max_output_tokens: maxTokens,
+    }),
+  ),
   { onExcessProperty: 'error' },
 )
 
 const parseSource = (code: string) => {
-  const pragma = /^[ \t]*\/\/ @exec:([^\r\n]*)/.exec(code)
+  const pragma = /^[^\S\r\n]*\/\/ @exec:([^\r\n]*)(?:\r?\n|$)/.exec(code)
+  const source = pragma ? '\n' + code.slice(pragma[0].length) : code
 
-  if (pragma === null) {
-    return Effect.succeed({ source: code, yieldTimeMs: defaultYieldMs })
+  if (!source.trim()) {
+    return Effect.fail(
+      new ToolFailure({ message: 'Provide non-empty JavaScript after any @exec pragma.' }),
+    )
+  }
+
+  if (!pragma) {
+    return Effect.succeed({ source, yieldTimeMs: defaultYieldMs, maxTokens: undefined })
   }
 
   return Option.match(decodeOptions(pragma[1]), {
@@ -46,13 +82,14 @@ const parseSource = (code: string) => {
       Effect.fail(
         new ToolFailure({
           message:
-            'The first-line @exec options must be JSON with an optional yield_time_ms from 0 to 10000.',
+            'The first-line @exec options accept only yield_time_ms and max_output_tokens as non-negative safe integers or null.',
         }),
       ),
-    onSome: ({ yield_time_ms }) =>
+    onSome: ({ yield_time_ms, max_output_tokens }) =>
       Effect.succeed({
-        source: code.slice(pragma[0].length),
-        yieldTimeMs: yield_time_ms ?? defaultYieldMs,
+        source,
+        yieldTimeMs: observationTime(yield_time_ms),
+        maxTokens: max_output_tokens,
       }),
   })
 }
@@ -145,7 +182,7 @@ const describeType = (
   }
 }
 
-const declaration = ({ name, description, inputSchema }: ToolDefinition) => {
+const declaration = ({ name, description, inputSchema, scriptInputKey }: ToolDefinition) => {
   const schema = Option.getOrUndefined(object(inputSchema))
   const definitions = Option.getOrUndefined(object(schema?.$defs))
   const fields = Option.getOrElse(object(schema?.properties), () => ({}))
@@ -160,7 +197,7 @@ const declaration = ({ name, description, inputSchema }: ToolDefinition) => {
     /^[\w$]+$/.test(name) && !/^\d/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`
 
   return [
-    `tools${accessor}(args: ${describe(inputSchema, definitions)}): Promise<unknown>`,
+    `tools${accessor}(args: ${scriptInputKey ? 'string | ' : ''}${describe(inputSchema, definitions)}): Promise<unknown>`,
     description,
     ...notes,
   ].join('\n')
@@ -171,14 +208,23 @@ const execDescription = (tools: ReadonlyArray<ToolDefinition>) =>
     'Run JavaScript to compose tool calls in a fresh isolated cell. Use raw JavaScript for free-form input or put the same source in the code field for JSON input. Do not use Markdown fences.',
     'Call tools as await tools.name(args). Tool failures reject the promise. Use Promise.all for independent calls. There is no filesystem, network, process, module loader, or timer in the cell.',
     'Use text(value) to print results you need. Only printed values and the last expression are returned. Await all tool calls you want to finish.',
-    'If the cell is still running after 10000 ms, exec returns its cell ID. Use wait with that ID. An optional first line // @exec: {"yield_time_ms": 1000} changes the time before yielding.',
+    'If the cell is still running after 10000 ms, exec returns its cell ID. Use wait with that ID. Use a first-line pragma such as // @exec: {"yield_time_ms": 1000, "max_output_tokens": 2000} to set the observation time and output budget.',
     '\nAvailable tools:',
     ...tools.map(declaration),
   ].join('\n\n')
 
-const present = ({ cellId, state, output }: CellObservation) => {
-  const lines = (heading: string, value?: string) =>
-    [heading, output, value].filter((entry) => entry !== undefined && entry !== '').join('\n')
+const present = ({ cellId, state, output }: CellObservation, maxTokens?: number | null) => {
+  const lines = (heading: string, value?: string) => {
+    const body = [output, value].filter((entry) => entry !== undefined && entry !== '').join('\n')
+
+    const budget =
+      Math.min(maxTokens ?? defaultMaxTokens, cellOutputLimit / bytesPerToken) * bytesPerToken
+
+    const preview = clipCellText(body, budget)
+    const notice = preview.length < body.length ? '\n[Cell output truncated.]' : ''
+
+    return heading + (preview ? '\n' + preview : '') + notice
+  }
 
   switch (state._tag) {
     case 'Yielded':
@@ -223,10 +269,10 @@ export const codeModeTools = (
     inputSchema: ExecInput,
     lockMode: 'none',
     yieldOnStop: true,
-    format: 'freeform',
+    format: { type: 'grammar', syntax: 'lark', definition: grammar },
     run: ({ code }, { toolCallId }, stop) =>
       Effect.gen(function* () {
-        const { source, yieldTimeMs } = yield* parseSource(code)
+        const { source, yieldTimeMs, maxTokens } = yield* parseSource(code)
 
         const start = () =>
           cells.start({
@@ -241,7 +287,7 @@ export const codeModeTools = (
         const yieldRequested = stop?.requested.pipe(Effect.asVoid) ?? Effect.never
         const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, yieldRequested })
 
-        return yield* present(observation)
+        return yield* present(observation, maxTokens)
       }),
   }),
   defineTool({
@@ -251,7 +297,8 @@ export const codeModeTools = (
     inputSchema: WaitInput,
     lockMode: 'none',
     yieldOnStop: true,
-    run: ({ cell_id, yield_time_ms, terminate }, _context, stop) =>
+    allowExtraArguments: true,
+    run: ({ cell_id, yield_time_ms, max_tokens, terminate }, _context, stop) =>
       Effect.gen(function* () {
         if (stop) {
           yield* stop.commit(() => Effect.void)
@@ -265,11 +312,11 @@ export const codeModeTools = (
 
         const observation = yield* cells.observe(owner, cell_id, {
           yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
-          yieldTimeMs: yield_time_ms ?? defaultYieldMs,
+          yieldTimeMs: observationTime(yield_time_ms),
           terminate: terminate === true,
         })
 
-        return yield* present(observation)
+        return yield* present(observation, max_tokens)
       }),
   }),
 ]

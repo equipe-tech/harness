@@ -124,8 +124,8 @@ export const responsesRequest = ({
         ...messages.flatMap((message) => messageInput(message, model)),
       ],
       tools: tools.map(({ name, description, inputSchema, format }) =>
-        format === 'freeform'
-          ? { type: 'custom', name, description, format: { type: 'text' } }
+        format !== undefined
+          ? { type: 'custom', name, description, format }
           : { type: 'function', name, description, parameters: inputSchema, strict: false },
       ),
       tool_choice: 'auto',

@@ -121,7 +121,7 @@ export const makeToolPipeline = (
         }
       : undefined
 
-    const work = tool.value.prepare(call.arguments).pipe(
+    const work = tool.value.prepare(call.arguments, identity.nested !== undefined).pipe(
       Effect.flatMap((invoke) => {
         const started = identity.nested
           ? Effect.void

@@ -16,6 +16,7 @@ import {
   backendLayer,
   call,
   execute,
+  item,
   message,
   request,
   requestJson,
@@ -141,6 +142,83 @@ test('runs a tool before the Codex response ends and replays the committed resul
     },
     { _tag: 'ModelResponse', items: [{ _tag: 'AssistantText', text: 'The value is teal.' }] },
   ])
+})
+
+test('advertises a grammar and replays a multiline Codex call with its custom output', async () => {
+  const requests: Array<Schema.Json> = []
+  const source = '// @exec: {"max_output_tokens":2}\ntext("abcde😀hidden")\n'
+
+  const provider = backendLayer((input) =>
+    Effect.gen(function* () {
+      requests.push(yield* requestJson(input))
+
+      return sse(
+        requests.length === 1
+          ? item({
+              type: 'custom_tool_call',
+              name: 'exec',
+              call_id: 'call_script',
+              input: source,
+              status: 'completed',
+            }) + terminal
+          : message('Done.') + terminal,
+      )
+    }),
+  )
+
+  const layer = AgentLoop.layer.pipe(
+    Layer.provide([
+      provider,
+      ToolRegistry.layer([]),
+      ThreadStore.sqlite(':memory:'),
+      ToolWorkingDirectory.layer(process.cwd()),
+      ToolOutputSpill.layer(),
+      Layer.succeed(ModelSettings, request),
+    ]),
+  )
+
+  await execute(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(request.threadId, 'Run the script.', 'Interrupt')
+
+      yield* loop.run(request.threadId)
+    }).pipe(Effect.provide(layer)),
+  )
+
+  expect(requests[0]).toMatchObject({
+    tools: [
+      {
+        type: 'custom',
+        name: 'exec',
+        format: {
+          type: 'grammar',
+          syntax: 'lark',
+          definition: expect.stringContaining('pragma_source: PRAGMA_LINE NEWLINE SOURCE'),
+        },
+      },
+      {
+        type: 'function',
+        name: 'wait',
+        strict: false,
+        parameters: { properties: { max_tokens: expect.any(Object) } },
+      },
+    ],
+  })
+
+  expect(requests[1]).toMatchObject({
+    input: [
+      { role: 'developer' },
+      { role: 'user' },
+      { type: 'custom_tool_call', name: 'exec', call_id: 'call_script', input: source },
+      {
+        type: 'custom_tool_call_output',
+        call_id: 'call_script',
+        output: 'Script completed.\nabcde\n[Cell output truncated.]',
+      },
+    ],
+  })
 })
 
 const accountLoop = (
