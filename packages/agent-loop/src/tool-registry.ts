@@ -85,12 +85,15 @@ export class ToolRegistry extends Context.Service<
     readonly get: (name: string) => Option.Option<Tool>
   }
 >()('@harness/agent-loop/ToolRegistry') {
-  static readonly layer = (tools: ReadonlyArray<Tool>) => {
+  static readonly make = (tools: ReadonlyArray<Tool>) => {
     const byName = new Map(tools.map((tool) => [tool.definition.name, tool]))
 
-    return Layer.succeed(ToolRegistry, {
+    return ToolRegistry.of({
       definitions: Array.from(byName.values(), ({ definition }) => definition),
       get: (name) => Option.fromUndefinedOr(byName.get(name)),
     })
   }
+
+  static readonly layer = (tools: ReadonlyArray<Tool>) =>
+    Layer.succeed(ToolRegistry, ToolRegistry.make(tools))
 }

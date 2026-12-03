@@ -2,9 +2,9 @@ import { isUtf8 } from 'node:buffer'
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
+import type { PatchHunk } from '../codex-patch/patch-parser.ts'
+import { patchText } from '../codex-patch/patch-text.ts'
 import { fileErrorMessage, hasFileErrorCode } from '../file-error.ts'
-import type { PatchHunk } from './patch-parser.ts'
-import { patchText } from './patch-text.ts'
 
 type Missing = { readonly kind: 'missing' }
 

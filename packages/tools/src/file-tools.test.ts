@@ -11,7 +11,8 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { applyPatch } from '@harness/tools/apply-patch'
+import { makeApplyPatch } from '@harness/tools/apply-patch'
+import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
 import { read } from '@harness/tools/read'
 import { Effect, Layer, Stream } from 'effect'
 import type { Schema } from 'effect'
@@ -100,7 +101,10 @@ test('reads and patches a thread file and replays both committed tool results', 
       }),
       ToolWorkingDirectory.layer(directory),
       ToolOutputSpill.layer(),
-      ToolRegistry.layer([read, applyPatch]),
+      Layer.effect(
+        ToolRegistry,
+        makeApplyPatch.pipe(Effect.map((applyPatch) => ToolRegistry.make([read, applyPatch]))),
+      ).pipe(Layer.provide(FileMutationLocks.layer)),
       ThreadStore.sqlite(':memory:'),
       replay(requests),
     ]),

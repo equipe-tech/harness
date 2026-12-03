@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./apply-patch": "./src/apply-patch.ts",
+    "./file-mutation-locks": "./src/file-mutation-locks.ts",
     "./read": "./src/read.ts"
   },
   "dependencies": {

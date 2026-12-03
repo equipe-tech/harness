@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
-import { applyPatch } from './apply-patch.ts'
+import { makeApplyPatch } from './apply-patch.ts'
+import { FileMutationLocks } from './file-mutation-locks.ts'
 
 const scenarios = join(import.meta.dir, 'codex-patch/fixtures/scenarios')
 const partialFailure = '015_failure_after_partial_success_leaves_changes'
@@ -25,7 +26,8 @@ const codexErrors = {
 
 const apply = (patch: string, cwd: string) =>
   Effect.runPromise(
-    applyPatch.prepare({ input: patch }).pipe(
+    makeApplyPatch.pipe(
+      Effect.flatMap((tool) => tool.prepare({ input: patch })),
       Effect.flatMap((invoke) =>
         invoke({
           workingDirectory: cwd,
@@ -34,6 +36,7 @@ const apply = (patch: string, cwd: string) =>
           toolCallId: ToolCallId.make('patch'),
         }),
       ),
+      Effect.provide(FileMutationLocks.layer),
       Effect.result,
     ),
   )
@@ -194,6 +197,15 @@ test('preserves lone carriage returns as source file endings', async () => {
   expect(contents).toBe('keep\rnew\r')
 })
 
+test('does not split patch input on a lone carriage return', () =>
+  withWorkspace(async (cwd) => {
+    const result = await applyBody('*** Add File: fixture.txt\n+a\rb', cwd)
+
+    expect(result._tag).toBe('Success')
+
+    expect(await readFile(join(cwd, 'fixture.txt'), 'utf8')).toBe('a\rb\n')
+  }))
+
 test('patches valid UTF-8 containing NUL without losing it', async () => {
   const { result, contents } = await patchFixture(
     'anchor\u0000keep\nold\n',
@@ -203,6 +215,23 @@ test('patches valid UTF-8 containing NUL without losing it', async () => {
   expect(result._tag).toBe('Success')
   expect(contents).toBe('anchor\u0000keep\nnew\n')
 })
+
+test('rejects invalid UTF-8 without changing the file', () =>
+  withWorkspace(async (cwd) => {
+    const path = join(cwd, 'fixture.txt')
+    const original = Buffer.from([255, 10])
+
+    await writeFile(path, original)
+
+    const result = await applyBody(update('@@\n+new'), cwd)
+
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { message: expect.stringContaining('stream did not contain valid UTF-8') },
+    })
+
+    expect(await readFile(path)).toEqual(original)
+  }))
 
 test('rejects a move to the source and leaves it unchanged', async () => {
   const { result, contents } = await patchFixture(

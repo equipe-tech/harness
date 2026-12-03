@@ -1,12 +1,12 @@
 import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema } from 'effect'
 
-import { withFileMutationLocks } from './codex-patch/file-mutation-lock.ts'
-import { commitPatch } from './codex-patch/patch-commit.ts'
 import { parsePatch } from './codex-patch/patch-parser.ts'
 import type { PatchHunk } from './codex-patch/patch-parser.ts'
-import { patchLockKeys, patchPaths, planPatch } from './codex-patch/patch-plan.ts'
 import { fileErrorMessage } from './file-error.ts'
+import { FileMutationLocks } from './file-mutation-locks.ts'
+import { commitPatch } from './patch-files/patch-commit.ts'
+import { patchLockKeys, patchPaths, planPatch } from './patch-files/patch-plan.ts'
 
 const description = `Create, update, move, or delete text files using a Codex patch. Put one patch in the input argument, without Markdown fences or commentary.
 
@@ -48,37 +48,39 @@ const summary = (hunks: ReadonlyArray<PatchHunk>, warnings: ReadonlyArray<string
   ].join('\n')
 }
 
-export const applyPatch = defineTool({
-  name: 'apply_patch',
-  description,
-  inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
-  lockMode: 'exclusive',
-  run: ({ input }, { workingDirectory }) =>
-    Effect.gen(function* () {
-      const hunks = yield* Effect.try({ try: () => parsePatch(input), catch: patchFailure })
+export const makeApplyPatch = Effect.map(FileMutationLocks, (locks) =>
+  defineTool({
+    name: 'apply_patch',
+    description,
+    inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
+    lockMode: 'exclusive',
+    run: ({ input }, { workingDirectory }) =>
+      Effect.gen(function* () {
+        const hunks = yield* Effect.try({ try: () => parsePatch(input), catch: patchFailure })
 
-      const keys = yield* Effect.tryPromise({
-        try: () => patchLockKeys(patchPaths(hunks, workingDirectory)),
-        catch: patchFailure,
-      })
+        const keys = yield* Effect.tryPromise({
+          try: () => patchLockKeys(patchPaths(hunks, workingDirectory)),
+          catch: patchFailure,
+        })
 
-      return yield* withFileMutationLocks(
-        keys,
-        Effect.gen(function* () {
-          const plan = yield* Effect.tryPromise({
-            try: (signal) => planPatch(hunks, workingDirectory, signal),
-            catch: patchFailure,
-          })
-
-          const warnings = yield* Effect.uninterruptible(
-            Effect.tryPromise({
-              try: () => commitPatch(plan),
+        return yield* locks.withPaths(
+          keys,
+          Effect.gen(function* () {
+            const plan = yield* Effect.tryPromise({
+              try: (signal) => planPatch(hunks, workingDirectory, signal),
               catch: patchFailure,
-            }),
-          )
+            })
 
-          return summary(hunks, warnings)
-        }),
-      )
-    }),
-})
+            const warnings = yield* Effect.uninterruptible(
+              Effect.tryPromise({
+                try: () => commitPatch(plan),
+                catch: patchFailure,
+              }),
+            )
+
+            return summary(hunks, warnings)
+          }),
+        )
+      }),
+  }),
+)
