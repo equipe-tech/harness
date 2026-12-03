@@ -21,7 +21,7 @@
 
 The credential stays in macOS Keychain, libsecret on Linux, or Windows Credential Manager. There is no file fallback. Headless Linux still needs an available and unlocked Secret Service even when the operator signs in with a device code. Tests use an in-memory store, so CI needs neither a credential service nor a ChatGPT account.
 
-Refreshes share one operation within an auth layer. If the OS credential store rejects a write, Harness keeps the rotation in memory and retries the write on the next access request. On a refresh rejection, Harness re-reads the store and deletes the saved credential only if it still has the rejected refresh token. `Bun.secrets` does not coordinate token rotation across processes. Avoid changing the sign-in from multiple processes at once.
+Refreshes share one operation within an auth layer. If the OS credential store rejects a write, Harness keeps the rotation in memory and retries the write on the next access request only if the saved credential still matches the one the rotation replaced. On a refresh rejection, Harness re-reads the store and deletes the saved credential only if it still has the rejected refresh token. `Bun.secrets` does not coordinate token rotation across processes. Avoid changing the sign-in from multiple processes at once.
 
 ## References
 

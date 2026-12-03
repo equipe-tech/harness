@@ -503,6 +503,77 @@ test('returns the rotation on write failure and retries saving it before reusing
   ).toEqual(Option.some(nextRefresh))
 })
 
+test('drops an unsaved rotation when 401 recovery finds a newer same-account credential', async () => {
+  const rotatedAccess = `${oldAccess}-rotated`
+
+  const replacement = ChatGptCredential.make({
+    accountId: oldAccountId,
+    accessToken: Redacted.make('newer-access'),
+    refreshToken: Redacted.make(oldRefresh),
+    expiresAt: DateTime.makeUnsafe(600_000),
+  })
+
+  const observed = await run(
+    Effect.gen(function* () {
+      const saved = yield* CredentialStore
+      let rejectWrite = true
+
+      const store = Layer.succeed(CredentialStore, {
+        ...saved,
+        set: (credential) =>
+          Effect.suspend(() =>
+            rejectWrite
+              ? Effect.fail(new StoreUnavailable({ reason: 'Write' }))
+              : saved.set(credential),
+          ),
+      })
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const rejected = yield* auth.credential
+
+        const rotation = yield* auth.refreshRejectedAccess(rejected)
+
+        yield* saved.set(replacement)
+
+        rejectWrite = false
+
+        return {
+          rotation,
+          recovered: yield* auth.refreshRejectedAccess(rejected),
+          saved: yield* saved.get,
+        }
+      }).pipe(
+        Effect.provide(
+          authLayer(
+            () =>
+              Effect.sync(() =>
+                Response.json({
+                  access_token: rotatedAccess,
+                  refresh_token: nextRefresh,
+                  expires_in: 600,
+                }),
+              ),
+            store,
+          ),
+        ),
+      )
+    }).pipe(Effect.provide(CredentialStore.layerMemory(entry))),
+  )
+
+  expect(Redacted.value(observed.rotation.accessToken)).toBe(rotatedAccess)
+  expect(observed.recovered.accountId).toBe(oldAccountId)
+  expect(Redacted.value(observed.recovered.accessToken)).toBe('newer-access')
+
+  expect(Option.map(observed.saved, (value) => Redacted.value(value.refreshToken))).toEqual(
+    Option.some(oldRefresh),
+  )
+
+  expect(Option.map(observed.saved, (value) => Redacted.value(value.accessToken))).toEqual(
+    Option.some('newer-access'),
+  )
+})
+
 test('times out an unanswered refresh without deleting the stored credential', async () => {
   const outcome = await run(
     Effect.gen(function* () {

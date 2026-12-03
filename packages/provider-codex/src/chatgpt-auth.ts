@@ -32,6 +32,11 @@ export type ChatGptAccess = Pick<ChatGptCredential, 'accessToken' | 'accountId'>
 
 type SignedIn = Pick<ChatGptCredential, 'accountId' | 'expiresAt'> & { readonly _tag: 'SignedIn' }
 
+type Rotation = {
+  readonly replaces: ChatGptCredential
+  readonly credential: ChatGptCredential
+}
+
 export type ChatGptSignInState = { readonly _tag: 'SignedOut' } | SignedIn
 
 export type ChatGptSignInPrompt =
@@ -79,7 +84,7 @@ const makeAuth = Effect.fn(function* (port: number) {
   const oauth = codexOAuth(yield* HttpClient.HttpClient)
   const scope = yield* Effect.scope
   const writes = yield* Semaphore.make(1)
-  let unsaved: ChatGptCredential | undefined
+  let unsaved: Rotation | undefined
   let signOutVersion = 0
 
   const forgetRotation = Effect.sync(() => {
@@ -138,17 +143,16 @@ const makeAuth = Effect.fn(function* (port: number) {
     return signedIn(credential)
   }, Effect.scoped)
 
-  const persistRotation = Effect.fn(function* (credential: ChatGptCredential) {
-    const saved = yield* Effect.result(store.set(credential))
+  const persistRotation = Effect.fn(function* (rotation: Rotation) {
+    const saved = yield* Effect.result(store.set(rotation.credential))
 
-    unsaved = saved._tag === 'Failure' ? credential : undefined
+    unsaved = saved._tag === 'Failure' ? rotation : undefined
   })
 
-  const savedCredential = Effect.fnUntraced(function* (
+  const requireSaved = Effect.fnUntraced(function* (
+    stored: Option.Option<ChatGptCredential>,
     accountId: ChatGptAccess['accountId'] | undefined,
   ) {
-    const stored = yield* store.get
-
     if (Option.isNone(stored)) {
       return yield* new SignedOut({ reason: 'NoCredential' })
     }
@@ -194,10 +198,10 @@ const makeAuth = Effect.fn(function* (port: number) {
     const renewed = yield* requireAccount(result.success, accountId)
 
     if (accountId !== undefined) {
-      yield* savedCredential(accountId)
+      yield* requireSaved(yield* store.get, accountId)
     }
 
-    yield* persistRotation(renewed)
+    yield* persistRotation({ replaces: unsaved?.replaces ?? stored, credential: renewed })
 
     return renewed
   }, Effect.uninterruptible)
@@ -205,19 +209,20 @@ const makeAuth = Effect.fn(function* (port: number) {
   const readCredential = Effect.fnUntraced(function* (
     accountId: ChatGptAccess['accountId'] | undefined,
   ) {
+    const saved = yield* store.get
     const pending = unsaved
 
-    if (!pending || accountId !== undefined) {
-      const saved = yield* savedCredential(accountId)
+    if (!pending || !Equal.equals(saved, Option.some(pending.replaces))) {
+      yield* forgetRotation
 
-      if (!pending) {
-        return saved
-      }
+      return yield* requireSaved(saved, accountId)
     }
 
-    const credential = yield* requireAccount(pending, accountId)
+    yield* requireAccount(pending.replaces, accountId)
 
-    yield* Effect.uninterruptible(persistRotation(credential))
+    const credential = yield* requireAccount(pending.credential, accountId)
+
+    yield* Effect.uninterruptible(persistRotation(pending))
 
     return credential
   })
