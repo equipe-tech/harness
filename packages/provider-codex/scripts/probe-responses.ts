@@ -96,6 +96,7 @@ export const collect = Effect.fnUntraced(function* (
   const toolTimes: Array<number> = []
   let firstDelta: number | undefined
   let terminal: { event: Ended; at: number } | undefined
+  let account = Option.none<string>()
 
   yield* provider.stream(request).pipe(
     Stream.runForEach((event) =>
@@ -117,6 +118,10 @@ export const collect = Effect.fnUntraced(function* (
             }
 
             break
+          case 'AccountBound':
+            account = Option.some(event.account)
+
+            break
           case 'ResponseEnded':
             terminal = { event, at: now }
 
@@ -129,6 +134,7 @@ export const collect = Effect.fnUntraced(function* (
   const end = yield* requireValue(terminal, 'The request did not finish.')
 
   return {
+    account,
     end: end.event,
     toolToEndMs: toolTimes.map((time) => millis(end.at - time)),
     firstDelta,

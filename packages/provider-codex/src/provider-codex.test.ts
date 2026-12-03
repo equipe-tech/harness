@@ -19,6 +19,7 @@ import {
   request,
   requestJson,
   sse,
+  switchAccount,
   terminal,
   text,
 } from './provider-codex.fixture.ts'
@@ -629,12 +630,12 @@ test('does not refresh or replay a second HTTP 401', async () => {
   expect(requests).toHaveLength(2)
 })
 
-test('does not replay a request under a different ChatGPT account', async () => {
+test('stops the run without a replay when 401 recovery finds another ChatGPT account', async () => {
   const { respond, requests } = refreshScenario(sse(terminal), accessToken('acct-other'))
 
   expect(await invoke(respond)).toMatchObject({
     _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'ProviderUnavailable' },
+    failure: { _tag: 'ProviderError', reason: 'AccountChanged' },
   })
 
   expect(requests).toHaveLength(1)
@@ -833,4 +834,33 @@ test('rejects an unfinished turn when replaying the request cannot advance it', 
     _tag: 'Success',
     success: [{ _tag: 'ItemClosed' }, { _tag: 'ResponseEnded', unfinished: true }],
   })
+})
+
+test('stops a bound run before refreshing the credential of another ChatGPT account', async () => {
+  const calls: Array<string> = []
+
+  const result = await execute(
+    Effect.gen(function* () {
+      yield* switchAccount('acct-other', 0)
+
+      return yield* collect(yield* ModelProvider).pipe(Effect.result)
+    }).pipe(
+      Effect.provide(
+        backendLayer((incoming) =>
+          Effect.sync(() => {
+            calls.push(incoming.url)
+
+            return new Response(null, { status: 500 })
+          }),
+        ),
+      ),
+    ),
+  )
+
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'AccountChanged' },
+  })
+
+  expect(calls).toEqual([])
 })

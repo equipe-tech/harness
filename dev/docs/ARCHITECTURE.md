@@ -21,6 +21,8 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
 | [0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | An interrupt retires the Claude process, and a late overage can allow one more charged call | Accepted |
 | [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Accepted |
+| [0017](adr/0017-serialize-chatgpt-credential-changes-across-processes.md) | Harness processes serialize ChatGPT credential changes through one lock file | Accepted |
+| [0018](adr/0018-bind-each-run-to-its-provider-account.md) | The thread history binds each run to the provider account that served it | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -53,13 +55,15 @@ The remaining package names are decided when each component lands.
 
 ### ChatGPT sign-in
 
-The developer sign-in script checks the OS credential store before starting browser or device authorization. The Codex auth service exchanges the authorization code and saves the credential. When the Codex provider needs access, the auth service refreshes an expiring token and saves the replacement. If the write fails, the auth layer keeps the replacement in memory and retries the write on the next access request. A rejected refresh removes the saved credential only if the store still has the rejected refresh token. The agent loop and thread database do not access the sign-in.
+The developer sign-in script checks the OS credential store before starting browser or device authorization. The Codex auth service exchanges the authorization code and saves the credential. When the Codex provider needs access, the auth service refreshes an expiring token and saves the replacement. Each store check, save, refresh, and sign-out runs inside a SQLite file lock that every Harness process shares, so a sign-out or a new sign-in cannot interleave with a refresh in another process. If the write fails, the auth layer keeps the replacement in memory and retries the write on the next access request. A rejected refresh removes the saved credential only if the store still has the rejected refresh token. The agent loop and thread database do not access the sign-in.
 
 ### A run
 
-The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. If the provider reports a billing restriction, `run` commits `RunEnded` before returning the error. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
+The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. If the provider reports a billing restriction or an account change, `run` commits `RunEnded` before returning the error. An account change also commits `ProviderAccountChanged` first. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
 
 The loop carries the configured thinking level and speed from `ModelSettings` into each model request. `modelRouterLayer` builds one index from the providers' static model catalogs. Each model declares its thinking levels and speeds, including standard speed. The router selects the provider by model ID and rejects unknown IDs, unsupported thinking levels, and unsupported speeds before dispatch. The loop consumes the same `ModelProvider` stream for all models.
+
+Each request carries the provider account bound to its run. On the first request of a run, a provider with accounts reports the serving account, and the loop commits `ProviderAccountBound`. Later requests of the run, including those after a restart, carry that account. The provider fails with `AccountChanged` before it sends a request under another account. Only input queued after `ProviderAccountChanged` starts a new run under the current account. That run carries the input queued before the change.
 
 The Codex provider translates the requested speed to its backend request. It puts the system prompt first, replays committed history on each request, and uses a stable prompt cache key per thread. It passes tool calls to the loop as each SSE output item closes. An interrupt aborts the HTTP request. After HTTP 401, the provider waits for credential recovery before retrying once on the same account. An interrupt stops the wait without stopping a refresh in progress in the auth layer. There is no process or held tool exchange.
 

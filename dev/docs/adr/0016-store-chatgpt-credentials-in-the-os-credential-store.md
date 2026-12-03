@@ -28,3 +28,7 @@ Refreshes share one operation within an auth layer. If the OS credential store r
 - [ADR-0009](0009-own-the-agent-loop-and-call-providers-as-models.md), item 9.
 - [Credential store](../../../packages/provider-codex/src/credential-store.ts).
 - [pi's Codex OAuth flow at `d1b37c4`](https://github.com/earendil-works/pi/blob/d1b37c4a9e473203244dec74d1beb49cf35bf85a/packages/ai/src/auth/oauth/openai-codex.ts).
+
+## Notes
+
+- 2026-12-03: [ADR-0017](0017-serialize-chatgpt-credential-changes-across-processes.md) serializes credential changes across processes with a lock file. The advice to avoid concurrent changes no longer applies.

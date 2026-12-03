@@ -1,5 +1,6 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Context, Data, Effect, Layer, Stream } from 'effect'
+import type { Option } from 'effect'
 
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
@@ -32,6 +33,7 @@ export type ModelRequest = ModelConfiguration & {
   readonly threadId: ThreadId
   readonly runId: RunId
   readonly responseId: ResponseId
+  readonly account: Option.Option<string>
   readonly messages: ReadonlyArray<ModelMessage>
   readonly tools: ReadonlyArray<ToolDefinition>
 }
@@ -44,6 +46,7 @@ export type ModelUsage = {
 }
 
 export type ProviderEvent =
+  | { readonly _tag: 'AccountBound'; readonly account: string }
   | { readonly _tag: 'TextDelta'; readonly text: string }
   | { readonly _tag: 'ItemClosed'; readonly item: ResponseItem }
   | {
@@ -62,6 +65,7 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
     | 'TransportFailed'
     | 'ProviderUnavailable'
     | 'BillingRestricted'
+    | 'AccountChanged'
     | 'RateLimited'
     | 'InvalidRequest'
     | 'InvalidResponse'

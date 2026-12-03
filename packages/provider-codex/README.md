@@ -10,11 +10,15 @@ Codex sends the system prompt as the first `developer` input item and replays th
 
 A tool call is available when its SSE output item closes. At the output limit, the provider keeps closed text but discards unfinished tool calls. Unknown item and content part types are skipped. If a successful terminal event has no usage, the provider returns zero usage counters. An unfinished turn with no replayable items fails instead of repeating the same request. The request fails if response headers take more than 30 seconds or the stream sends no events for two minutes. An interrupt aborts the request.
 
+The first request of a run emits `AccountBound` with the signed-in ChatGPT account. Later requests of the run must use that account. After a switch to another account, the provider fails with `AccountChanged` before it sends a request. 401 recovery that finds another account fails the same way. Submit new input to start a run under the current account. Input queued before the switch waits for that new input.
+
 HTTP 401 forces one credential refresh and at most one retry on the same ChatGPT account. HTTP 429 and usage limits return `RateLimited`. If the plan does not include Codex, the provider returns `ProviderUnavailable`.
 
-`ChatGptAuth.layerBun` provides ChatGPT sign-in and access token refresh through the OS credential store. `credential` returns a redacted access token and an account ID for the Codex provider. Keep one auth layer per running provider so concurrent requests share refreshes. `status` reads the saved account and expiry without refreshing. `signOut` removes the local credential without ending the ChatGPT browser session.
+`ChatGptAuth.layerBun` provides ChatGPT sign-in and access token refresh through the OS credential store. `credential` returns a redacted access token and an account ID for the Codex provider. `accountCredential` does the same only for a given account and fails with `RefreshFailed` and the reason `AccountChanged` before any refresh when another account is saved. Keep one auth layer per running provider so concurrent requests share refreshes. `status` reads the saved account and expiry without refreshing. `signOut` removes the local credential without ending the ChatGPT browser session.
 
-Tests compose `ChatGptAuth.layerWithCallbackPort(0)` with `CredentialStore.layerMemory()` and a local OAuth HTTP fake. Port `0` lets the OS assign a free loopback port. The production layer uses port 1455.
+`CredentialLock.layerBun` serializes sign-in, refresh, and sign-out across Harness processes through `~/.harness/chatgpt.lock`. If another process holds the lock for more than one minute, the operation fails with `StoreUnavailable` and the reason `LockTimeout`. If the lock file cannot be opened or used, the reason is `LockFailed`.
+
+Tests compose `ChatGptAuth.layerWithCallbackPort(0)` with `CredentialStore.layerMemory()`, `CredentialLock.layerMemory`, and a local OAuth HTTP fake. Cross-process tests use `CredentialLock.layerFile` on a temporary lock file. Port `0` lets the OS assign a free loopback port. The production layer uses port 1455.
 
 ## Sign in for development
 

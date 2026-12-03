@@ -1,11 +1,16 @@
 import { expect, test } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
 import { ToolRegistry } from '@harness/agent-loop/tool-registry'
-import { Deferred, Effect, Layer, Stream } from 'effect'
+import type { Tool } from '@harness/agent-loop/tool-registry'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 
 import {
   backendLayer,
@@ -15,6 +20,7 @@ import {
   request,
   requestJson,
   sse,
+  switchAccount,
   terminal,
 } from '../src/provider-codex.fixture.ts'
 
@@ -126,4 +132,232 @@ test('runs a tool before the Codex response ends and replays the committed resul
     },
     { _tag: 'ModelResponse', items: [{ _tag: 'AssistantText', text: 'The value is teal.' }] },
   ])
+})
+
+const accountLoop = (
+  accounts: Array<string | null>,
+  toolRun: Tool['run'],
+  store: Layer.Layer<ThreadStore, ThreadStoreError> = ThreadStore.sqlite(':memory:'),
+  bodies: Array<string> = [],
+) => {
+  const codex = backendLayer((input) =>
+    Effect.gen(function* () {
+      accounts.push(input.headers.get('chatgpt-account-id'))
+
+      bodies.push(yield* Effect.promise(() => input.text()))
+
+      return accounts.length === 1
+        ? sse(call('call_switch', '{}') + terminal)
+        : sse(message('Done.') + terminal)
+    }),
+  )
+
+  return AgentLoop.layer.pipe(
+    Layer.provideMerge([
+      modelRouterLayer([codex]),
+      ToolRegistry.layer(
+        request.tools.map((definition) => ({ ...definition, parallel: true, run: toolRun })),
+      ),
+      store,
+      Layer.succeed(ModelSettings, request),
+    ]),
+    Layer.provideMerge(codex),
+  )
+}
+
+const runEvents = (events: ReadonlyArray<ThreadEvent>) =>
+  events.flatMap((event) =>
+    event._tag === 'ProviderAccountBound' ||
+    event._tag === 'ProviderAccountChanged' ||
+    event._tag === 'RunEnded'
+      ? [event._tag]
+      : [],
+  )
+
+test('stops the next Codex request after the ChatGPT account changes during a tool call', async () => {
+  const accounts: Array<string | null> = []
+  const bodies: Array<string> = []
+
+  const observed = await execute(
+    Effect.gen(function* () {
+      const called = yield* Deferred.make<void>()
+      const switched = yield* Deferred.make<void>()
+
+      const toolRun = () =>
+        Deferred.succeed(called, undefined).pipe(
+          Effect.andThen(Deferred.await(switched)),
+          Effect.as(null),
+        )
+
+      return yield* Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.submit(request.threadId, 'Run the tool.', 'Interrupt')
+
+        const running = yield* loop
+          .run(request.threadId)
+          .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.await(called)
+
+        yield* loop.submit(request.threadId, 'Follow-up before the switch.', 'FollowUp')
+
+        yield* loop.submit(request.threadId, 'Interrupt before the switch.', 'Interrupt')
+
+        yield* switchAccount('acct-other')
+
+        yield* Deferred.succeed(switched, undefined)
+
+        const failure = yield* Fiber.join(running)
+        const stopped = yield* store.read(request.threadId)
+
+        yield* loop.run(request.threadId)
+
+        const requestsBeforeNewInput = accounts.length
+
+        yield* loop.submit(request.threadId, 'Continue with this account.', 'Interrupt')
+
+        yield* loop.run(request.threadId)
+
+        return {
+          failure,
+          stopped,
+          requestsBeforeNewInput,
+          resumed: yield* store.read(request.threadId),
+        }
+      }).pipe(
+        Effect.provide(accountLoop(accounts, toolRun, ThreadStore.sqlite(':memory:'), bodies)),
+      )
+    }),
+  )
+
+  expect(observed.failure).toMatchObject({ _tag: 'ProviderError', reason: 'AccountChanged' })
+  expect(observed.requestsBeforeNewInput).toBe(1)
+  expect(accounts).toEqual(['acct-fixture', 'acct-other'])
+
+  expect(runEvents(observed.stopped)).toEqual([
+    'ProviderAccountBound',
+    'ProviderAccountChanged',
+    'RunEnded',
+  ])
+
+  expect(
+    [
+      'Interrupt before the switch.',
+      'Follow-up before the switch.',
+      'Continue with this account.',
+    ].map((text) => bodies[1]?.includes(text)),
+  ).toEqual([true, true, true])
+
+  expect(observed.resumed.filter((event) => event._tag === 'ProviderAccountBound')).toMatchObject([
+    { account: 'acct-fixture' },
+    { account: 'acct-other' },
+  ])
+})
+
+test('refuses to continue a run after a restart under another ChatGPT account', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'codex-account-'))
+
+  const database = join(directory, 'thread.sqlite')
+  const beforeRestart: Array<string | null> = []
+  const afterRestart: Array<string | null> = []
+
+  try {
+    const observed = await execute(
+      Effect.gen(function* () {
+        const called = yield* Deferred.make<void>()
+
+        yield* Effect.gen(function* () {
+          const loop = yield* AgentLoop
+
+          yield* loop.submit(request.threadId, 'Run the tool.', 'Interrupt')
+
+          const running = yield* loop
+            .run(request.threadId)
+            .pipe(Effect.forkChild({ startImmediately: true }))
+
+          yield* Deferred.await(called)
+
+          yield* Fiber.interrupt(running)
+        }).pipe(
+          Effect.provide(
+            accountLoop(
+              beforeRestart,
+              () => Deferred.succeed(called, undefined).pipe(Effect.andThen(Effect.never)),
+              ThreadStore.sqlite(database),
+            ),
+          ),
+        )
+
+        return yield* Effect.gen(function* () {
+          const loop = yield* AgentLoop
+          const store = yield* ThreadStore
+
+          yield* switchAccount('acct-other')
+
+          return {
+            failure: yield* Effect.flip(loop.run(request.threadId)),
+            events: yield* store.read(request.threadId),
+          }
+        }).pipe(
+          Effect.provide(
+            accountLoop(
+              afterRestart,
+              () => Effect.die('Unexpected tool run.'),
+              ThreadStore.sqlite(database),
+            ),
+          ),
+        )
+      }),
+    )
+
+    expect(observed.failure).toMatchObject({ _tag: 'ProviderError', reason: 'AccountChanged' })
+    expect(beforeRestart).toEqual(['acct-fixture'])
+    expect(afterRestart).toEqual([])
+
+    expect(runEvents(observed.events)).toEqual([
+      'ProviderAccountBound',
+      'ProviderAccountChanged',
+      'RunEnded',
+    ])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+const refuseBinding = Layer.effect(
+  ThreadStore,
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+
+    return ThreadStore.of({
+      ...store,
+      append: (threadId, event) =>
+        event._tag === 'ProviderAccountBound'
+          ? Effect.fail(new ThreadStoreError({ operation: 'append', cause: 'Refused binding.' }))
+          : store.append(threadId, event),
+    })
+  }),
+).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+
+test('sends no Codex request when the account binding cannot be committed', async () => {
+  const accounts: Array<string | null> = []
+
+  const failure = await execute(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(request.threadId, 'Run the tool.', 'Interrupt')
+
+      return yield* Effect.flip(loop.run(request.threadId))
+    }).pipe(
+      Effect.provide(
+        accountLoop(accounts, () => Effect.die('Unexpected tool run.'), refuseBinding),
+      ),
+    ),
+  )
+
+  expect(failure).toMatchObject({ _tag: 'ThreadStoreError', operation: 'append' })
+  expect(accounts).toEqual([])
 })

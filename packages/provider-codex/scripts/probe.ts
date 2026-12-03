@@ -38,6 +38,7 @@ const makeRequest = (
   threadId,
   runId: RunId.make('probe'),
   responseId: ResponseId.make(crypto.randomUUID()),
+  account: Option.none(),
   systemPrompt,
   model,
   thinking: 'low',
@@ -146,13 +147,16 @@ const cacheAndTools = Effect.fnUntraced(function* (
     'The model did not call lookup.',
   )
 
-  const second = makeRequest(
-    thread,
-    [prefix, modelResponse(first.responseId, initial.items), result(call.toolCallId, 'VIOLET')],
-    [lookup],
-    model,
-    systemPrompt,
-  )
+  const second = {
+    ...makeRequest(
+      thread,
+      [prefix, modelResponse(first.responseId, initial.items), result(call.toolCallId, 'VIOLET')],
+      [lookup],
+      model,
+      systemPrompt,
+    ),
+    account: initial.account,
+  }
 
   const continued = yield* collect(provider, second)
 
@@ -213,8 +217,16 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
   }
 
   const start = performance.now()
+  let account = Option.none<string>()
 
   const firstDelta = yield* provider.stream(makeRequest(thread, history, [lookup])).pipe(
+    Stream.tap((event) =>
+      Effect.sync(() => {
+        if (event._tag === 'AccountBound') {
+          account = Option.some(event.account)
+        }
+      }),
+    ),
     Stream.filter((event) => event._tag === 'TextDelta' && event.text.length > 0),
     Stream.map(() => performance.now() - start),
     Stream.runHead,
@@ -237,14 +249,14 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
     return yield* Effect.fail('Fetch did not abort before replay.')
   }
 
-  const resumed = yield* collect(
-    provider,
-    makeRequest(
+  const resumed = yield* collect(provider, {
+    ...makeRequest(
       thread,
       [...history, user('Ignore the list. Reply with the earlier lookup result only.')],
       [lookup],
     ),
-  )
+    account,
+  })
 
   const resumedDelta = yield* requireValue(
     resumed.firstDelta,

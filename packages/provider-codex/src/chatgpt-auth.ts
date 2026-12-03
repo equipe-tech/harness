@@ -1,15 +1,4 @@
-import {
-  Cache,
-  Context,
-  DateTime,
-  Duration,
-  Effect,
-  Equal,
-  Fiber,
-  Layer,
-  Option,
-  Semaphore,
-} from 'effect'
+import { Cache, Context, DateTime, Duration, Effect, Equal, Fiber, Layer, Option } from 'effect'
 import type { Redacted } from 'effect'
 import { FetchHttpClient, HttpClient } from 'effect/http'
 
@@ -23,6 +12,7 @@ import {
   deviceRedirect,
   deviceVerificationUrl,
 } from './chatgpt-oauth.ts'
+import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
 import type { ChatGptCredential, StoreUnavailable } from './credential-store.ts'
 
@@ -54,6 +44,9 @@ interface ChatGptAuthService {
   ) => Effect.Effect<SignedIn, SignInFailed | StoreUnavailable>
   readonly status: Effect.Effect<ChatGptSignInState, StoreUnavailable>
   readonly credential: Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
+  readonly accountCredential: (
+    accountId: ChatGptAccess['accountId'],
+  ) => Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
   readonly refreshRejectedAccess: (
     rejected: ChatGptAccess,
   ) => Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
@@ -81,11 +74,10 @@ const signInTimeout = {
 
 const makeAuth = Effect.fn(function* (port: number) {
   const store = yield* CredentialStore
+  const lock = yield* CredentialLock
   const oauth = codexOAuth(yield* HttpClient.HttpClient)
   const scope = yield* Effect.scope
-  const writes = yield* Semaphore.make(1)
   let unsaved: Rotation | undefined
-  let signOutVersion = 0
 
   const forgetRotation = Effect.sync(() => {
     unsaved = undefined
@@ -112,14 +104,14 @@ const makeAuth = Effect.fn(function* (port: number) {
   })
 
   const signIn = Effect.fn(function* ({ method, onPrompt }: ChatGptSignIn) {
-    const version = yield* writes.withPermit(
+    const signOuts = yield* lock.exclusive(
       store.get.pipe(
         Effect.asVoid,
         Effect.catchIf(
           ({ reason }) => reason === 'InvalidCredential',
           () => Effect.void,
         ),
-        Effect.map(() => signOutVersion),
+        Effect.andThen(lock.signOuts),
       ),
     )
 
@@ -128,9 +120,9 @@ const makeAuth = Effect.fn(function* (port: number) {
       Effect.timeoutOrElse(signInTimeout),
     )
 
-    yield* writes.withPermit(
+    yield* lock.exclusive(
       Effect.gen(function* () {
-        if (version !== signOutVersion) {
+        if ((yield* lock.signOuts) !== signOuts) {
           return yield* Effect.fail(new SignInFailed({ reason: 'Superseded' }))
         }
 
@@ -227,8 +219,10 @@ const makeAuth = Effect.fn(function* (port: number) {
     return credential
   })
 
-  const resolve = Effect.fnUntraced(function* (rejected?: ChatGptAccess) {
-    const accountId = rejected?.accountId
+  const resolve = Effect.fnUntraced(function* (
+    accountId: ChatGptAccess['accountId'] | undefined,
+    rejected?: ChatGptAccess,
+  ) {
     const stored = yield* readCredential(accountId)
     const now = yield* DateTime.now
     const stillAccepted = !rejected || !Equal.equals(stored.accessToken, rejected.accessToken)
@@ -243,9 +237,10 @@ const makeAuth = Effect.fn(function* (port: number) {
   })
 
   const inFlight = yield* Cache.make({
-    capacity: 1,
+    capacity: 16,
     timeToLive: 0,
-    lookup: (_key: null) => writes.withPermit(resolve()),
+    lookup: (accountId: ChatGptAccess['accountId'] | null) =>
+      lock.exclusive(resolve(accountId ?? undefined)),
   })
 
   return ChatGptAuth.of({
@@ -255,17 +250,16 @@ const makeAuth = Effect.fn(function* (port: number) {
       Option.match({ onNone: (): ChatGptSignInState => ({ _tag: 'SignedOut' }), onSome: signedIn }),
     ),
     credential: Cache.get(inFlight, null),
+    accountCredential: (accountId) => Cache.get(inFlight, accountId),
     refreshRejectedAccess: (rejected) =>
-      writes.withPermit(resolve(rejected)).pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
-    signOut: writes.withPermit(
-      Effect.gen(function* () {
-        yield* store.delete
+      lock
+        .exclusive(resolve(rejected.accountId, rejected))
+        .pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
+    signOut: Effect.gen(function* () {
+      yield* lock.exclusive(lock.recordSignOut)
 
-        yield* forgetRotation
-
-        signOutVersion += 1
-      }).pipe(Effect.uninterruptible),
-    ),
+      yield* lock.exclusive(Effect.andThen(store.delete, forgetRotation))
+    }).pipe(Effect.uninterruptible),
   })
 })
 
@@ -278,6 +272,6 @@ export class ChatGptAuth extends Context.Service<ChatGptAuth, ChatGptAuthService
 
   static readonly layer = ChatGptAuth.layerWithCallbackPort(callbackPort)
   static readonly layerBun = ChatGptAuth.layer.pipe(
-    Layer.provide([CredentialStore.layerBun, FetchHttpClient.layer]),
+    Layer.provide([CredentialStore.layerBun, CredentialLock.layerBun, FetchHttpClient.layer]),
   )
 }

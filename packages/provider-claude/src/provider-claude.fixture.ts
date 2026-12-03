@@ -8,7 +8,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, Layer, Stream } from 'effect'
+import { Effect, Layer, Option, Stream } from 'effect'
 
 import { claudeLayer } from './provider-claude.ts'
 import type { ClaudeOptions } from './provider-claude.ts'
@@ -58,6 +58,7 @@ export const request = (
   threadId: ThreadId.make('thread'),
   runId: RunId.make('run'),
   responseId: ResponseId.make(crypto.randomUUID()),
+  account: Option.none(),
   systemPrompt: 'Fixture system prompt',
   model: 'stub-model',
   thinking: 'low',

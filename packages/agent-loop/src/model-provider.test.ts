@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { Effect, Layer, Stream } from 'effect'
+import { Effect, Layer, Option, Stream } from 'effect'
 
 import { ModelProvider, modelRouterLayer } from './model-provider.ts'
 import type { ModelRequest, ProviderEvent } from './model-provider.ts'
@@ -10,6 +10,7 @@ const request: ModelRequest = {
   threadId: ThreadId.make('routing'),
   runId: RunId.make('run'),
   responseId: ResponseId.make('response'),
+  account: Option.none(),
   model: 'sample-b',
   thinking: 'low',
   speed: 'standard',
