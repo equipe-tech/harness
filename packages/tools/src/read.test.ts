@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,25 +8,19 @@ import { Effect, Schema } from 'effect'
 
 import { read } from './read.ts'
 
-const readFrom = (workingDirectory: string, offset = 1, limit?: number) =>
+const readFrom = (workingDirectory: string, offset = 1, limit?: number, path = 'fixture.txt') =>
   Effect.runPromise(
-    read
-      .prepare(
-        limit === undefined
-          ? { path: 'fixture.txt', offset }
-          : { path: 'fixture.txt', offset, limit },
-      )
-      .pipe(
-        Effect.flatMap((invoke) =>
-          invoke({
-            workingDirectory,
-            threadId: ThreadId.make('read'),
-            runId: RunId.make('run'),
-            toolCallId: ToolCallId.make('read'),
-          }),
-        ),
-        Effect.map(Schema.decodeUnknownSync(Schema.String)),
+    read.prepare(limit === undefined ? { path, offset } : { path, offset, limit }).pipe(
+      Effect.flatMap((invoke) =>
+        invoke({
+          workingDirectory,
+          threadId: ThreadId.make('read'),
+          runId: RunId.make('run'),
+          toolCallId: ToolCallId.make('read'),
+        }),
       ),
+      Effect.map(Schema.decodeUnknownSync(Schema.String)),
+    ),
   )
 
 const withFile = async (contents: string, run: (directory: string) => Promise<void>) => {
@@ -85,6 +79,37 @@ test('stops after a bounded window instead of decoding later binary bytes', () =
   withFile(`first\n${'x'.repeat(2 * 1024 * 1024)}\u0000`, async (directory) => {
     expect(await readFrom(directory, 1, 1)).toBe(
       'first\n\n[More lines exist. Use offset=2 to continue.]',
+    )
+  }))
+
+test('follows a directory symlink before applying a parent component', () =>
+  withFile('lexical\n', async (directory) => {
+    await mkdir(join(directory, 'nested/deep'), { recursive: true })
+
+    await writeFile(join(directory, 'nested/fixture.txt'), 'physical\n')
+
+    await symlink('nested/deep', join(directory, 'alias'))
+
+    expect(await readFrom(directory, 1, undefined, 'alias/../fixture.txt')).toBe('physical\n')
+
+    await expect(readFrom(directory, 1, undefined, 'fixture.txt/')).rejects.toThrow()
+  }))
+
+test('only returns the last byte at the scan cap when it is the end of the file', () =>
+  withFile(`${'x'.repeat(8 * 1024 * 1024 - 2)}\nx`, async (directory) => {
+    expect(await readFrom(directory, 2)).toBe('x')
+
+    await appendFile(join(directory, 'fixture.txt'), 'y')
+
+    await expect(readFrom(directory, 2)).rejects.toThrow(
+      /8 MiB scan limit before completing line 2/,
+    )
+  }))
+
+test('does not advertise the start of a line it cannot finish within the scan limit', () =>
+  withFile(`first\n${'x'.repeat(8 * 1024 * 1024)}`, async (directory) => {
+    expect(await readFrom(directory)).toBe(
+      'first\n\n[8 MiB scan limit reached. No further line offset is available.]',
     )
   }))
 

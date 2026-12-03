@@ -1,12 +1,12 @@
 import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { realpath, stat } from 'node:fs/promises'
 
 import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema } from 'effect'
 
 import { fileErrorMessage, hasFileErrorCode } from './file-error.ts'
+import { filePath } from './file-path.ts'
 
 const readLineLimit = 2000
 const scanLimit = 8 * 1024 * 1024
@@ -152,7 +152,9 @@ class ReadWindow {
 
   private continueFrom(end: 'eof' | 'window' | 'budget') {
     const notice = () =>
-      `\n[${end === 'budget' ? 'Scan limit reached.' : 'More lines exist.'} ${nextOffset(this.offset + this.lines.length)}]`
+      end === 'budget'
+        ? '\n[8 MiB scan limit reached. No further line offset is available.]'
+        : `\n[More lines exist. ${nextOffset(this.offset + this.lines.length)}]`
 
     while (
       this.lines.length > 1 &&
@@ -185,27 +187,32 @@ const decodeText = (bytes: Buffer) => {
 }
 
 const readText = async (path: string, options: ReadOptions, signal: AbortSignal) => {
-  await requireRegularFile(path)
+  const target = await realpath(path)
 
-  const chunks: AsyncIterable<Buffer> = createReadStream(path, { signal, end: scanLimit })
+  await requireRegularFile(target)
+
+  const chunks: AsyncIterable<Buffer> = createReadStream(target, { signal, end: scanLimit })
   const window = new ReadWindow(options)
   let scanned = 0
+  let complete = false
 
   for await (const chunk of chunks) {
     const remaining = scanLimit - scanned
 
-    if (window.push(chunk.subarray(0, remaining))) {
-      return window.finish('window')
-    }
+    complete ||= window.push(chunk.subarray(0, remaining))
+
+    scanned += Math.min(chunk.length, remaining)
 
     if (chunk.length > remaining) {
       return window.finish('budget')
     }
 
-    scanned += chunk.length
+    if (complete && scanned < scanLimit) {
+      return window.finish('window')
+    }
   }
 
-  return window.finish('eof')
+  return window.finish(complete ? 'window' : 'eof')
 }
 
 export const read = defineTool({
@@ -216,7 +223,7 @@ export const read = defineTool({
   lockMode: 'shared',
   run: (args, { workingDirectory }) =>
     Effect.tryPromise({
-      try: (signal) => readText(resolve(workingDirectory, args.path), args, signal),
+      try: (signal) => readText(filePath(workingDirectory, args.path), args, signal),
       catch: (error) => {
         const reason =
           hasFileErrorCode(error, 'ENOENT') || hasFileErrorCode(error, 'ENOTDIR')
