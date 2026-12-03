@@ -6,10 +6,10 @@ import { Effect } from 'effect'
 import { decodeLine } from './cli-protocol.ts'
 import { reduceEvent, startResponse } from './response-reducer.ts'
 
-const run = (lines: ReadonlyArray<string>) => {
+const transitions = (lines: ReadonlyArray<string>) => {
   let state = startResponse()
 
-  return lines.flatMap((line) => {
+  return lines.map((line) => {
     const message = Effect.runSync(decodeLine(line))
 
     if (message.type !== 'stream_event') {
@@ -20,9 +20,23 @@ const run = (lines: ReadonlyArray<string>) => {
 
     state = transition.state
 
-    return transition.event ? [transition.event] : []
+    return transition
   })
 }
+
+const run = (lines: ReadonlyArray<string>) =>
+  transitions(lines).flatMap(({ event }) => (event ? [event] : []))
+
+test('rejects truncated arguments on tool block close without emitting a call', () => {
+  const closed = transitions([
+    '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_truncated","name":"sample","input":{}}}}',
+    String.raw`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"partial_json":"{\"n\":"}}}`,
+    '{"type":"stream_event","event":{"type":"content_block_stop","index":0}}',
+  ]).at(-1)
+
+  expect(closed?.invalid).toBe(true)
+  expect(closed?.event).toBeUndefined()
+})
 
 test('reconstructs fragmented tool arguments by block index and merges sampling usage', () => {
   expect(

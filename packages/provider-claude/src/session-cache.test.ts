@@ -39,7 +39,10 @@ const hasText = (events: ReadonlyArray<ProviderEvent>, text: string) =>
   )
 
 const observeChildren = () => {
-  const children: Array<ChildProcessSpawner.ChildProcessHandle> = []
+  const children: Array<{
+    readonly child: ChildProcessSpawner.ChildProcessHandle
+    readonly promptFile: string | undefined
+  }> = []
 
   const platform = Layer.effect(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -51,7 +54,12 @@ const observeChildren = () => {
           Effect.tap((child) =>
             Effect.sync(() => {
               if (ChildProcess.isStandardCommand(command) && !command.args.includes('--version')) {
-                children.push(child)
+                const promptFile = command.args[command.args.indexOf('--system-prompt-file') + 1]
+
+                children.push({
+                  child,
+                  promptFile: typeof promptFile === 'string' ? promptFile : undefined,
+                })
               }
             }),
           ),
@@ -60,7 +68,7 @@ const observeChildren = () => {
     }),
   ).pipe(Layer.provideMerge(BunServices.layer))
 
-  const childAt = (index: number) =>
+  const launchAt = (index: number) =>
     Effect.sync(() => {
       const child = children[index]
 
@@ -76,7 +84,11 @@ const observeChildren = () => {
       scenario.pipe(Effect.provide(stubLayer({}, platform)), Effect.provide(TestClock.layer())),
     )
 
-  return { childAt, run }
+  return {
+    childAt: (index: number) => Effect.map(launchAt(index), ({ child }) => child),
+    launchAt,
+    run,
+  }
 }
 
 const signatureChange = (patch: Partial<ModelRequest>) =>
@@ -91,7 +103,7 @@ const signatureChange = (patch: Partial<ModelRequest>) =>
   )
 
 const interruptedProcess = () => {
-  const { childAt, run } = observeChildren()
+  const { launchAt, run } = observeChildren()
 
   return run(
     Effect.gen(function* () {
@@ -99,9 +111,16 @@ const interruptedProcess = () => {
 
       yield* provider.stream(request([user('hang')])).pipe(Stream.take(1), Stream.runDrain)
 
-      const child = yield* childAt(0)
+      const { child, promptFile } = yield* launchAt(0)
 
-      return yield* child.isRunning
+      if (!promptFile) {
+        throw new Error('Expected a scoped Claude prompt file.')
+      }
+
+      return {
+        running: yield* child.isRunning,
+        promptExists: yield* Effect.promise(() => Bun.file(promptFile).exists()),
+      }
     }),
   )
 }
@@ -226,7 +245,7 @@ const versionRetry = () =>
   })
 
 let responses: ReadonlyArray<ReadonlyArray<ProviderEvent>>
-let interruptedRunning: boolean
+let interrupted: Awaited<ReturnType<typeof interruptedProcess>>
 let busy: ProviderError
 let recovered: ReadonlyArray<ProviderEvent>
 let idle: Awaited<ReturnType<typeof expiry>>
@@ -255,7 +274,7 @@ beforeAll(async () => {
 
   responses = results[0]
 
-  interruptedRunning = results[1]
+  interrupted = results[1]
 
   busy = results[2]
 
@@ -280,8 +299,8 @@ test('starts a new process when tool definitions change', () => {
   expect(hasText(responses[2] ?? [], 'turn 1')).toBe(true)
 })
 
-test('closes the child before an interrupted stream returns', () => {
-  expect(interruptedRunning).toBe(false)
+test('closes the child and removes its prompt before an interrupted stream returns', () => {
+  expect(interrupted).toEqual({ running: false, promptExists: false })
 })
 
 test('starts a new process when a parked child dies', () => {
