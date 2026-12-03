@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./apply-patch": "./src/apply-patch.ts",
     "./read": "./src/read.ts"
   },
   "dependencies": {

@@ -1,0 +1,84 @@
+import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
+import { Effect, Schema } from 'effect'
+
+import { withFileMutationLocks } from './codex-patch/file-mutation-lock.ts'
+import { commitPatch } from './codex-patch/patch-commit.ts'
+import { parsePatch } from './codex-patch/patch-parser.ts'
+import type { PatchHunk } from './codex-patch/patch-parser.ts'
+import { patchLockKeys, patchPaths, planPatch } from './codex-patch/patch-plan.ts'
+import { fileErrorMessage } from './file-error.ts'
+
+const description = `Create, update, move, or delete text files using a Codex patch. Put one patch in the patch argument, without Markdown fences or commentary. Do not call apply_patch in parallel with another tool.
+
+Start with *** Begin Patch and end with *** End Patch. Use LF in the patch and explicit paths, relative to the thread's working directory or absolute. Edit only files within the requested scope. Read affected files before editing, preserve unrelated changes, and keep each patch focused.
+
+*** Begin Patch
+*** Add File: src/new.txt
++new file contents
+*** Update File: src/current.txt
+*** Move to: src/renamed.txt
+@@
+ existing context
+-old contents
++new contents
+*** End of File
+*** Delete File: src/obsolete.txt
+*** End Patch
+
+- Add File: prefix every content line with +, including empty lines. Use Update File to edit an existing file.
+- Delete File: provide only the header and exact path, with no body.
+- Update File: use @@ or @@ <locator> to start each chunk. Prefix context with a space, deletions with -, and insertions with +. Supply enough context to locate the change uniquely. An optional *** Move to: <path> follows the update header and still requires a chunk. Use *** End of File when the chunk must match the end of the file.
+
+Harness validates the entire patch before changing files. If it fails, read the error and check the affected files before retrying. After success, inspect the changes and run the relevant checks.`
+
+const patchFailure = (error: unknown) => new ToolFailure({ message: fileErrorMessage(error) })
+
+const summary = (hunks: ReadonlyArray<PatchHunk>, warnings: ReadonlyArray<string>) => {
+  const touched = [
+    ...hunks.flatMap((hunk) => (hunk.kind === 'add' ? [`A ${hunk.path}`] : [])),
+    ...hunks.flatMap((hunk) => (hunk.kind === 'update' ? [`M ${hunk.moveTo ?? hunk.path}`] : [])),
+    ...hunks.flatMap((hunk) => (hunk.kind === 'delete' ? [`D ${hunk.path}`] : [])),
+  ]
+
+  return [
+    'Success. Updated the following files:',
+    ...touched,
+    ...warnings.map((warning) => `Cleanup warning: ${warning}`),
+    '',
+  ].join('\n')
+}
+
+export const applyPatch = defineTool({
+  name: 'apply_patch',
+  description,
+  inputSchema: Schema.Struct({ patch: Schema.NonEmptyString }),
+  parallel: false,
+  run: ({ patch }, { workingDirectory }) =>
+    Effect.gen(function* () {
+      const hunks = yield* Effect.try({ try: () => parsePatch(patch), catch: patchFailure })
+
+      const keys = yield* Effect.tryPromise({
+        try: () => patchLockKeys(patchPaths(hunks, workingDirectory)),
+        catch: patchFailure,
+      })
+
+      return yield* withFileMutationLocks(
+        keys,
+        Effect.gen(function* () {
+          const plan = yield* Effect.tryPromise({
+            try: (signal) => planPatch(hunks, workingDirectory, signal),
+            catch: patchFailure,
+          })
+
+          const warnings = yield* Effect.uninterruptible(
+            Effect.tryPromise({
+              try: () => commitPatch(plan),
+              catch: patchFailure,
+            }),
+          )
+
+          return summary(hunks, warnings)
+        }),
+      )
+    }),
+})
