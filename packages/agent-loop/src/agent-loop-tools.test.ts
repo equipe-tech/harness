@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test'
+import { readFile, rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
 
 import {
   assistantText,
@@ -11,12 +13,98 @@ import {
   signal,
   stop,
   thread,
-  testToolDefinition,
+  testTool,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { ThreadStore } from './thread-store.ts'
+import { defineTool } from './tool-registry.ts'
 import type { Tool } from './tool-registry.ts'
+
+test('reports invalid arguments to the model without starting the tool', async () => {
+  let invoked = false
+
+  const provider = scriptedProvider([
+    () => Stream.make(toolCall('lookup', 'lookup', { path: 42 }), responseEnded('ToolUse')),
+    stop,
+  ])
+
+  const events = await runWithLoop(
+    provider.layer,
+    [
+      defineTool({
+        name: 'lookup',
+        description: 'Look up a file.',
+        inputSchema: Schema.Struct({ path: Schema.String }),
+        parallel: true,
+        run: ({ path }) => {
+          invoked = true
+
+          return Effect.succeed(path)
+        },
+      }),
+    ],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'find a file', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  expect(invoked).toBe(false)
+  expect(events.some((event) => event._tag === 'ToolCallStarted')).toBe(false)
+
+  expect(provider.requestAt(1).messages.find(({ _tag }) => _tag === 'ToolResult')).toMatchObject({
+    outcome: {
+      _tag: 'Failed',
+      message: expect.stringMatching(/Invalid arguments for lookup:.*path/s),
+    },
+  })
+})
+
+test('saves the complete oversized output and gives the model a bounded preview', async () => {
+  const output = '📘'.repeat(20_000)
+
+  const provider = scriptedProvider([
+    () => Stream.make(toolCall('dump'), responseEnded('ToolUse')),
+    stop,
+  ])
+
+  await runWithLoop(
+    provider.layer,
+    [testTool('dump', { parallel: true, run: () => Effect.succeed(output) })],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(thread, 'dump the output', 'Interrupt')
+
+      yield* loop.run(thread)
+    }),
+  )
+
+  const result = provider.requestAt(1).messages.find((message) => message._tag === 'ToolResult')
+  const content = result?.outcome._tag === 'Completed' ? result.outcome.content : null
+  const preview = Schema.decodeUnknownSync(Schema.String)(content)
+  const path = /\[Output truncated\. Full output: ([^\n]+)\]$/.exec(preview)?.[1]
+
+  if (!path) {
+    throw new Error('Expected a full output path.')
+  }
+
+  try {
+    expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(51_200)
+    expect(preview).toMatch(/^📘+\n\[Output truncated/u)
+
+    expect(await readFile(path, 'utf8')).toBe(output)
+  } finally {
+    await rm(dirname(path), { recursive: true, force: true })
+  }
+})
 
 test('starts a tool before its response ends', async () => {
   const storeForTool = Deferred.makeUnsafe<typeof ThreadStore.Service>()
@@ -34,8 +122,7 @@ test('starts a tool before its response ends', async () => {
   ])
 
   const tools: Array<Tool> = [
-    {
-      ...testToolDefinition('read'),
+    testTool('read', {
       parallel: true,
       run: () =>
         Effect.gen(function* () {
@@ -52,7 +139,7 @@ test('starts a tool before its response ends', async () => {
 
           return 'contents'
         }),
-    },
+    }),
   ]
 
   const { events, committed } = await runWithLoop(
@@ -102,24 +189,24 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
     parallel: boolean,
     started: Deferred.Deferred<void>,
     release: Effect.Effect<void>,
-  ): Tool => ({
-    ...testToolDefinition(name),
-    parallel,
-    run: () =>
-      Effect.gen(function* () {
-        seen.set(name, [...active])
+  ): Tool =>
+    testTool(name, {
+      parallel,
+      run: () =>
+        Effect.gen(function* () {
+          seen.set(name, [...active])
 
-        active.add(name)
+          active.add(name)
 
-        yield* signal(started)
+          yield* signal(started)
 
-        yield* release
+          yield* release
 
-        active.delete(name)
+          active.delete(name)
 
-        return name
-      }),
-  })
+          return name
+        }),
+    })
 
   const provider = scriptedProvider([
     () =>
@@ -193,21 +280,19 @@ test('completes sibling tool calls after a tool defects', async () => {
   ])
 
   const tools: Array<Tool> = [
-    {
-      ...testToolDefinition('defective'),
+    testTool('defective', {
       parallel: true,
       run: () =>
         Deferred.await(siblingStarted).pipe(Effect.andThen(Effect.die(new Error('Tool defect')))),
-    },
-    {
-      ...testToolDefinition('sibling'),
+    }),
+    testTool('sibling', {
       parallel: true,
       run: () =>
         signal(siblingStarted).pipe(
           Effect.andThen(Deferred.await(siblingRelease)),
           Effect.as('sibling result'),
         ),
-    },
+    }),
   ]
 
   const events = await runWithLoop(
@@ -269,17 +354,15 @@ test('delivers tool results in call order after reverse completion', async () =>
   ])
 
   const tools: Array<Tool> = [
-    {
-      ...testToolDefinition('first'),
+    testTool('first', {
       parallel: true,
       run: () =>
         signal(firstStarted).pipe(Effect.andThen(Deferred.await(firstRelease)), Effect.as('one')),
-    },
-    {
-      ...testToolDefinition('second'),
+    }),
+    testTool('second', {
       parallel: true,
       run: () => signal(secondReturned).pipe(Effect.as('two')),
-    },
+    }),
   ]
 
   const events = await runWithLoop(
@@ -327,8 +410,8 @@ test('delivers tool results in call order after reverse completion', async () =>
 
   expect(messages?.find((message) => message._tag === 'ModelResponse')?.items).toEqual([
     { _tag: 'AssistantText', text: 'reading' },
-    { _tag: 'ToolCall', toolCallId: ToolCallId.make('first'), name: 'first', arguments: null },
-    { _tag: 'ToolCall', toolCallId: ToolCallId.make('second'), name: 'second', arguments: null },
+    { _tag: 'ToolCall', toolCallId: ToolCallId.make('first'), name: 'first', arguments: {} },
+    { _tag: 'ToolCall', toolCallId: ToolCallId.make('second'), name: 'second', arguments: {} },
   ])
 
   expect(messages?.filter((message) => message._tag === 'ToolResult')).toEqual([

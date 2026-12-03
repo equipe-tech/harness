@@ -16,7 +16,7 @@ import {
   signal,
   stop,
   thread,
-  testToolDefinition,
+  testTool,
   toolCall,
   writeMarker,
 } from './agent-loop.fixture.ts'
@@ -48,11 +48,10 @@ test('commits cancellation before tool results and keeps the run closed', async 
     const events = await runWithLoop(
       before.layer,
       [
-        {
-          ...testToolDefinition('wait'),
+        testTool('wait', {
           parallel: true,
           run: () => signal(started).pipe(Effect.andThen(Effect.never)),
-        },
+        }),
       ],
       Effect.gen(function* () {
         const loop = yield* AgentLoop
@@ -123,8 +122,7 @@ test('acknowledges durable cancellation when the run fails while settling', asyn
     const { run, cancel, events } = await runWithLoop(
       provider.layer,
       [
-        {
-          ...testToolDefinition('wait'),
+        testTool('wait', {
           parallel: true,
           run: () =>
             signal(started).pipe(
@@ -133,7 +131,7 @@ test('acknowledges durable cancellation when the run fails while settling', asyn
                 signal(interrupting).pipe(Effect.andThen(Deferred.await(release))),
               ),
             ),
-        },
+        }),
       ],
       Effect.gen(function* () {
         const loop = yield* AgentLoop
@@ -317,11 +315,10 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
     const call = toolCall('write-marker', 'write-once')
 
     const tools = [
-      {
-        ...testToolDefinition('write-marker'),
+      testTool('write-marker', {
         parallel: false,
         run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
-      },
+      }),
     ]
 
     const before = scriptedProvider([
@@ -421,11 +418,10 @@ const recoverAfterCrash = () =>
     const provider = scriptedProvider([stop])
 
     const tools = [
-      {
-        ...testToolDefinition('write-marker'),
+      testTool('write-marker', {
         parallel: false,
         run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
-      },
+      }),
     ]
 
     const recovered = await runWithLoop(

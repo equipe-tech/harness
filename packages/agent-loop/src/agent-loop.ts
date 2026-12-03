@@ -29,7 +29,8 @@ import {
 import type { PendingInput } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
-import { ToolRegistry } from './tool-registry.ts'
+import { makeToolPipeline } from './tool-pipeline.ts'
+import { ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
 export type AgentLoopError = ProviderError | ThreadStoreError
 
@@ -87,10 +88,17 @@ export class AgentLoop extends Context.Service<
       const store = yield* ThreadStore
       const provider = yield* ModelProvider
       const registry = yield* ToolRegistry
+      const directories = yield* ToolWorkingDirectory
       const settings = yield* ModelSettings
       const deltas = yield* Effect.acquireRelease(PubSub.sliding<TextDelta>(256), PubSub.shutdown)
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
-      const runResponse = makeResponseRunner(store, provider, registry, deltas)
+
+      const runResponse = makeResponseRunner(
+        store,
+        provider,
+        makeToolPipeline(store, registry, directories),
+        deltas,
+      )
 
       const recoverCalls = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
         Effect.forEach(recoveryEvents(events), (event) => store.append(threadId, event))

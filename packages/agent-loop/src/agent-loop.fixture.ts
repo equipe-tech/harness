@@ -1,14 +1,14 @@
 import { appendFile } from 'node:fs/promises'
 
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Layer, Stream } from 'effect'
-import type { Schema, Scope } from 'effect'
+import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
+import type { Scope } from 'effect'
 
 import { AgentLoop } from './agent-loop.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import type { ModelRequest, ProviderEvent } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
-import { ToolFailure, ToolRegistry } from './tool-registry.ts'
+import { defineTool, ToolFailure, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 import type { Tool } from './tool-registry.ts'
 
 export const thread = ThreadId.make('thread')
@@ -60,12 +60,14 @@ export const loopLayer = (
   provider: Layer.Layer<ModelProvider>,
   tools: ReadonlyArray<Tool>,
   filename = ':memory:',
+  directories = ToolWorkingDirectory.layer(process.cwd()),
 ) =>
   AgentLoop.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         provider,
         ToolRegistry.layer(tools),
+        directories,
         ThreadStore.sqlite(filename),
         Layer.succeed(ModelSettings, {
           model: 'stub',
@@ -82,22 +84,31 @@ export const runWithLoop = <A, E>(
   tools: ReadonlyArray<Tool>,
   program: Effect.Effect<A, E, AgentLoop | ThreadStore | Scope.Scope>,
   filename?: string,
+  directories?: Layer.Layer<ToolWorkingDirectory>,
 ) =>
   Effect.runPromise(
     program.pipe(
       Effect.scoped,
-      Effect.provide(loopLayer(provider, tools, filename)),
+      Effect.provide(loopLayer(provider, tools, filename, directories)),
       Effect.timeout('2 seconds'),
     ),
   )
 
-export const testToolDefinition = (name: string) => ({
-  name,
-  description: `Run ${name}`,
-  inputSchema: { type: 'object' },
-})
+export const testTool = (
+  name: string,
+  options: {
+    readonly parallel: boolean
+    readonly run: () => Effect.Effect<Schema.Json, ToolFailure>
+  },
+) =>
+  defineTool({
+    name,
+    description: `Run ${name}`,
+    inputSchema: Schema.Record(Schema.String, Schema.Json),
+    ...options,
+  })
 
-export const toolCall = (name: string, id = name, args: Schema.Json = null): ProviderEvent => ({
+export const toolCall = (name: string, id = name, args: Schema.Json = {}): ProviderEvent => ({
   _tag: 'ItemClosed',
   item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
 })

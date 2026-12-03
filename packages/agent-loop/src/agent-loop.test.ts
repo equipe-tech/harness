@@ -12,7 +12,7 @@ import {
   signal,
   stop,
   thread,
-  testToolDefinition,
+  testTool,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
@@ -43,12 +43,11 @@ test('interrupts a response without discarding closed items or stopping started 
   ])
 
   const tools: Array<Tool> = [
-    {
-      ...testToolDefinition('read'),
+    testTool('read', {
       parallel: true,
       run: () =>
         signal(started).pipe(Effect.andThen(Deferred.await(release)), Effect.as('contents')),
-    },
+    }),
   ]
 
   const { queued, beforeRelease, events, published } = await runWithLoop(
@@ -132,7 +131,7 @@ test('interrupts a response without discarding closed items or stopping started 
   ).toEqual([
     { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
     { _tag: 'AssistantText', text: 'saved text' },
-    { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: null },
+    { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: {} },
   ])
 
   expect(events.find((event) => event._tag === 'ToolCallFinished')).toMatchObject({
@@ -148,7 +147,7 @@ test('interrupts a response without discarding closed items or stopping started 
       items: [
         { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
         { _tag: 'AssistantText', text: 'saved text' },
-        { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: null },
+        { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: {} },
       ],
     },
     {
@@ -278,15 +277,14 @@ test('records cancellation once and tells the next model request', async () => {
   ])
 
   const tools: Array<Tool> = [
-    {
-      ...testToolDefinition('wait'),
+    testTool('wait', {
       parallel: false,
       run: () =>
         signal(started).pipe(
           Effect.andThen(Effect.never),
           Effect.onInterrupt(() => signal(interrupted)),
         ),
-    },
+    }),
   ]
 
   const { events, toolInterrupted } = await runWithLoop(
@@ -390,7 +388,7 @@ test('discards an open item at the output limit and runs closed tool calls', asy
 
   const events = await runWithLoop(
     provider.layer,
-    [{ ...testToolDefinition('read'), parallel: true, run: () => Effect.succeed('kept') }],
+    [testTool('read', { parallel: true, run: () => Effect.succeed('kept') })],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
@@ -413,7 +411,7 @@ test('discards an open item at the output limit and runs closed tool calls', asy
       _tag: 'ModelResponse',
       responseId: provider.requestAt(0).responseId,
       items: [
-        { _tag: 'ToolCall', name: 'read', toolCallId: ToolCallId.make('read'), arguments: null },
+        { _tag: 'ToolCall', name: 'read', toolCallId: ToolCallId.make('read'), arguments: {} },
       ],
     },
     {
@@ -485,7 +483,7 @@ test('resumes a failed provider response from committed items', async () => {
 
   const { failure, events } = await runWithLoop(
     provider.layer,
-    [{ ...testToolDefinition('read'), parallel: true, run: () => Effect.succeed('kept') }],
+    [testTool('read', { parallel: true, run: () => Effect.succeed('kept') })],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
@@ -515,7 +513,7 @@ test('resumes a failed provider response from committed items', async () => {
       responseId: provider.requestAt(0).responseId,
       items: [
         { _tag: 'AssistantText', text: 'saved' },
-        { _tag: 'ToolCall', name: 'read', toolCallId: ToolCallId.make('read'), arguments: null },
+        { _tag: 'ToolCall', name: 'read', toolCallId: ToolCallId.make('read'), arguments: {} },
       ],
     },
     {

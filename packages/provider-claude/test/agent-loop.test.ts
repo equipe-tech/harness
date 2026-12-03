@@ -6,9 +6,9 @@ import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolRegistry } from '@harness/agent-loop/tool-registry'
+import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 
 import { definition, stubLayer, withStubLog } from '../src/provider-claude.fixture.ts'
 
@@ -26,8 +26,14 @@ const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
           speed: 'standard',
           systemPrompt: 'Fixture',
         }),
+        ToolWorkingDirectory.layer(dirname(database)),
         ToolRegistry.layer([
-          { ...definition, parallel: true, run: (args) => Effect.succeed({ echoed: args }) },
+          defineTool({
+            ...definition,
+            inputSchema: Schema.Struct({ index: Schema.Int }),
+            parallel: true,
+            run: (args) => Effect.succeed({ echoed: args }),
+          }),
         ]),
         ThreadStore.sqlite(database),
         provider,

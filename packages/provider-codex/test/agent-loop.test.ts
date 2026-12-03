@@ -7,10 +7,9 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
 import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
-import { ToolRegistry } from '@harness/agent-loop/tool-registry'
-import type { Tool } from '@harness/agent-loop/tool-registry'
+import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 
 import {
   backendLayer,
@@ -44,6 +43,7 @@ test('rejects minimal thinking for GPT-5.6 Luna without sending a request', asyn
 
 test('runs a tool before the Codex response ends and replays the committed result through the router', async () => {
   const requests: Array<unknown> = []
+  const accounts: Array<string | null> = []
 
   const history = await execute(
     Effect.gen(function* () {
@@ -52,6 +52,8 @@ test('runs a tool before the Codex response ends and replays the committed resul
 
       const codex = backendLayer(
         Effect.fnUntraced(function* (input) {
+          accounts.push(input.headers.get('chatgpt-account-id'))
+
           requests.push(yield* requestJson(input))
 
           if (requests.length !== 1) {
@@ -71,11 +73,14 @@ test('runs a tool before the Codex response ends and replays the committed resul
       const router = modelRouterLayer([codex])
 
       const tool = ToolRegistry.layer(
-        request.tools.map((definition) => ({
-          ...definition,
-          parallel: true,
-          run: (args) => Deferred.succeed(called, undefined).pipe(Effect.as({ seen: args })),
-        })),
+        request.tools.map((definition) =>
+          defineTool({
+            ...definition,
+            inputSchema: Schema.Struct({ color: Schema.String }),
+            parallel: true,
+            run: (args) => Deferred.succeed(called, undefined).pipe(Effect.as({ seen: args })),
+          }),
+        ),
       )
 
       const layer = AgentLoop.layer.pipe(
@@ -83,6 +88,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
           router,
           tool,
           ThreadStore.sqlite(':memory:'),
+          ToolWorkingDirectory.layer(process.cwd()),
           Layer.succeed(ModelSettings, request),
         ]),
       )
@@ -100,6 +106,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
     }),
   )
 
+  expect(accounts).toEqual(['acct-fixture', 'acct-fixture'])
   expect(requests).toHaveLength(2)
 
   expect(requests[1]).toMatchObject({
@@ -136,7 +143,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
 
 const accountLoop = (
   accounts: Array<string | null>,
-  toolRun: Tool['run'],
+  toolRun: () => Effect.Effect<null>,
   store: Layer.Layer<ThreadStore, ThreadStoreError> = ThreadStore.sqlite(':memory:'),
   bodies: Array<string> = [],
 ) => {
@@ -156,8 +163,16 @@ const accountLoop = (
     Layer.provideMerge([
       modelRouterLayer([codex]),
       ToolRegistry.layer(
-        request.tools.map((definition) => ({ ...definition, parallel: true, run: toolRun })),
+        request.tools.map((definition) =>
+          defineTool({
+            ...definition,
+            inputSchema: Schema.Struct({}),
+            parallel: true,
+            run: toolRun,
+          }),
+        ),
       ),
+      ToolWorkingDirectory.layer(process.cwd()),
       store,
       Layer.succeed(ModelSettings, request),
     ]),

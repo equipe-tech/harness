@@ -1,5 +1,5 @@
-import { Context, Data, Layer, Option } from 'effect'
-import type { Effect, Schema } from 'effect'
+import type { ThreadId } from '@harness/contracts/ids'
+import { Context, Data, Effect, Layer, Option, Schema, SchemaIssue } from 'effect'
 
 export type ToolOutput = Schema.Json
 
@@ -11,9 +11,63 @@ export type ToolDefinition = {
   readonly inputSchema: Schema.Json
 }
 
-export type Tool = ToolDefinition & {
+export type ToolContext = { readonly workingDirectory: string }
+
+export class ToolWorkingDirectory extends Context.Service<
+  ToolWorkingDirectory,
+  { readonly forThread: (threadId: ThreadId) => string }
+>()('@harness/agent-loop/ToolWorkingDirectory') {
+  static readonly layer = (directory: string) =>
+    Layer.succeed(ToolWorkingDirectory, { forThread: () => directory })
+}
+
+type ToolExecution = (context: ToolContext) => Effect.Effect<ToolOutput, ToolFailure>
+
+export type Tool = {
+  readonly definition: ToolDefinition
   readonly parallel: boolean
-  readonly run: (args: Schema.Json) => Effect.Effect<ToolOutput, ToolFailure>
+  readonly prepare: (input: Schema.Json) => Effect.Effect<ToolExecution, ToolFailure>
+}
+
+export const defineTool = <A>({
+  name,
+  description,
+  inputSchema,
+  parallel,
+  run,
+}: {
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: Schema.Codec<A, unknown>
+  readonly parallel: boolean
+  readonly run: (args: A, context: ToolContext) => Effect.Effect<ToolOutput, ToolFailure>
+}): Tool => {
+  const { schema, definitions } = Schema.toJsonSchemaDocument(inputSchema)
+  const jsonSchema = Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema
+  const decode = Schema.decodeUnknownEffect(inputSchema, { onExcessProperty: 'error' })
+
+  return {
+    definition: {
+      name,
+      description,
+      inputSchema: Schema.decodeUnknownSync(Schema.Json)(jsonSchema),
+    },
+    parallel,
+    prepare: (input) =>
+      decode(input).pipe(
+        Effect.mapError(
+          (error) =>
+            new ToolFailure({
+              message: `Invalid arguments for ${name}: ${SchemaIssue.makeFormatterDefault()(error.issue)}`,
+            }),
+        ),
+        Effect.map(
+          (args): ToolExecution =>
+            (context) =>
+              run(args, context),
+        ),
+      ),
+  }
 }
 
 export class ToolRegistry extends Context.Service<
@@ -24,14 +78,10 @@ export class ToolRegistry extends Context.Service<
   }
 >()('@harness/agent-loop/ToolRegistry') {
   static readonly layer = (tools: ReadonlyArray<Tool>) => {
-    const byName = new Map(tools.map((tool) => [tool.name, tool]))
+    const byName = new Map(tools.map((tool) => [tool.definition.name, tool]))
 
     return Layer.succeed(ToolRegistry, {
-      definitions: Array.from(byName.values(), ({ name, description, inputSchema }) => ({
-        name,
-        description,
-        inputSchema,
-      })),
+      definitions: Array.from(byName.values(), ({ definition }) => definition),
       get: (name) => Option.fromUndefinedOr(byName.get(name)),
     })
   }
