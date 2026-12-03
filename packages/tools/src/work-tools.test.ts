@@ -44,6 +44,7 @@ const runCell = async (code: string, cwd = process.cwd()) => {
 
   const threadId = ThreadId.make('nested-work')
   const offered: Array<ReadonlyArray<string>> = []
+  let execDescription = ''
 
   const registry = workToolsLayer.pipe(
     Layer.provide([FileMutationLocks.layer, CommandSessions.layer]),
@@ -67,6 +68,8 @@ const runCell = async (code: string, cwd = process.cwd()) => {
         stream: ({ messages, tools }) => {
           offered.push(tools.map(({ name }) => name))
 
+          execDescription = tools.find(({ name }) => name === 'exec')?.description ?? ''
+
           return messages.some((message) => message._tag === 'ToolResult')
             ? Stream.make(ended)
             : Stream.make(exec, ended)
@@ -88,11 +91,14 @@ const runCell = async (code: string, cwd = process.cwd()) => {
     }).pipe(Effect.provide(layer), Effect.timeout('4 seconds')),
   )
 
-  return { events, offered }
+  return { events, offered, execDescription }
 }
 
 test('passes a command session between nested tools inside one cell', async () => {
-  const { events, offered } = await runCell(code)
+  const { events, offered, execDescription } = await runCell(code)
+
+  expect(Buffer.byteLength(execDescription)).toBeLessThanOrEqual(4096)
+  expect(execDescription).toContain('tools.write_stdin(')
 
   expect(offered).toEqual([
     ['exec', 'wait'],

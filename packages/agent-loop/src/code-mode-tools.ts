@@ -185,13 +185,6 @@ const describeType = (
 const declaration = ({ name, description, inputSchema, scriptInputKey }: ToolDefinition) => {
   const schema = Option.getOrUndefined(object(inputSchema))
   const definitions = Option.getOrUndefined(object(schema?.$defs))
-  const fields = Option.getOrElse(object(schema?.properties), () => ({}))
-
-  const notes = Object.entries(fields).flatMap(([key, field]) => {
-    const note = Option.getOrUndefined(object(field))?.description
-
-    return typeof note === 'string' ? [`- ${key}: ${note}`] : []
-  })
 
   const accessor =
     /^[\w$]+$/.test(name) && !/^\d/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`
@@ -199,16 +192,14 @@ const declaration = ({ name, description, inputSchema, scriptInputKey }: ToolDef
   return [
     `tools${accessor}(args: ${scriptInputKey ? 'string | ' : ''}${describe(inputSchema, definitions)}): Promise<unknown>`,
     description,
-    ...notes,
   ].join('\n')
 }
 
 const execDescription = (tools: ReadonlyArray<ToolDefinition>) =>
   [
-    'Run JavaScript to compose tool calls in a fresh isolated cell. Use raw JavaScript for free-form input or put the same source in the code field for JSON input. Do not use Markdown fences.',
-    'Call tools as await tools.name(args). Tool failures reject the promise. Use Promise.all for independent calls. There is no filesystem, network, process, module loader, or timer in the cell.',
-    'Use text(value) to print results you need. Only printed values and the last expression are returned. Await all tool calls you want to finish.',
-    'If the cell is still running after 10000 ms, exec returns its cell ID. Use wait with that ID. Use a first-line pragma such as // @exec: {"yield_time_ms": 1000, "max_output_tokens": 2000} to set the observation time and output budget.',
+    'Run JavaScript in a fresh isolated cell. Send raw source or use the JSON code field, without Markdown fences.',
+    'Await tools.name(args). Failures reject the promise. Use Promise.all for independent calls. Only text(value) and the last expression return output. There are no timers or imports.',
+    'After 10000 ms, an unfinished cell yields its ID. Use wait to collect it without rerunning the script. A first-line pragma such as // @exec: {"yield_time_ms": 1000, "max_output_tokens": 2000} sets the yield time and output budget.',
     '\nAvailable tools:',
     ...tools.map(declaration),
   ].join('\n\n')
