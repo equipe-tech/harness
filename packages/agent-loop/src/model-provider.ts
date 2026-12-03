@@ -74,6 +74,10 @@ export class ModelProvider extends Context.Service<ModelProvider, ModelProviderS
   '@harness/agent-loop/ModelProvider',
 ) {}
 
+class DuplicateModelDeclaration extends Data.TaggedError('DuplicateModelDeclaration')<{
+  readonly modelId: string
+}> {}
+
 const invalidRequest = (message: string) => new ProviderError({ reason: 'InvalidRequest', message })
 
 const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelProviderService>) {
@@ -82,7 +86,7 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
   for (const provider of providers) {
     for (const model of provider.models) {
       if (routes.has(model.id)) {
-        return yield* invalidRequest(`Multiple declarations for model ${model.id}.`)
+        return yield* new DuplicateModelDeclaration({ modelId: model.id })
       }
 
       routes.set(model.id, { model, provider })

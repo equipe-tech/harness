@@ -2,7 +2,11 @@
 
 `codexLayerBun` provides `ModelProvider` through the ChatGPT Responses endpoint. Compose it with `claudeLayer()` using `modelRouterLayer([claudeLayer(), codexLayerBun])`. Supply `BunServices.layer` for Claude. The router selects a provider by model ID and rejects unsupported thinking levels before sending a request. The catalog is static. Access to individual models still depends on the signed-in account.
 
-Codex sends the committed history on every request with `store: false` and a stable `prompt_cache_key` per thread. It sends a reasoning signature only to the model that produced it. It replays other reasoning as text and preserves tool call IDs. A tool call is available when its SSE output item closes. An interrupt aborts the request. HTTP 401 forces one credential refresh and one retry on the same ChatGPT account. HTTP 429 and plan-limit errors return `RateLimited`.
+Codex sends the system prompt as the first `developer` input item and replays the committed history with `store: false` and a stable `prompt_cache_key` per thread. It sends a reasoning signature only to the model that produced it. It replays other reasoning as text and preserves tool call IDs.
+
+A tool call is available when its SSE output item closes. Unknown item and content part types are skipped. If the terminal event has no usage, the provider returns zero usage counters. The request fails if response headers take more than 30 seconds or the stream sends no events for two minutes. An interrupt aborts the request.
+
+HTTP 401 forces one credential refresh and at most one retry on the same ChatGPT account. HTTP 429 and usage limits return `RateLimited`. If the plan does not include Codex, the provider returns `ProviderUnavailable`.
 
 `ChatGptAuth.layerBun` provides ChatGPT sign-in and access token refresh through the OS credential store. `credential` returns a redacted access token and an account ID for the Codex provider. Keep one auth layer per running provider so concurrent requests share refreshes. `status` reads the saved account and expiry without refreshing. `signOut` removes the local credential without ending the ChatGPT browser session.
 
@@ -22,17 +26,27 @@ Use `status` to show the saved account ID and access token expiry. Use `sign-out
 
 ## Probe the ChatGPT backend
 
-Run the probe with a stored sign-in. It makes four live requests to GPT-6 Luna, the lowest-priced model in the pinned catalog. It does not run in CI.
+Run the probe with a stored sign-in. It makes two two-turn cache and tool checks each on GPT-6.2 Sol and GPT-6 Luna, the lowest-priced model in the pinned catalog. It also checks interrupt and cross-provider replay on GPT-6 Luna. It does not run in CI.
 
 ```sh
 bun packages/provider-codex/scripts/probe.ts
 ```
 
-Two runs each sent 3,150 input tokens on the first turn and 3,176 on the second. The first turn read 0 cached tokens on both runs. Each run used a fresh thread and a unique prefix. The second turn read 2,944 cached tokens on one run and 0 on the other. The prefix was above the 1,024-token cache minimum, and both turns carried the same cache key. The backend did not explain the warm miss or report any cache writes. SSE can reuse the prefix, so the provider does not need a WebSocket continuation to get a cache hit.
+Each cache check used a fresh thread and a unique system prompt. The first turn sent 3,134 to 3,141 input tokens, above the 1,024-token cache minimum. The second turn kept the prompt and key and appended the tool exchange. Each pair below lists cached input tokens on turn 1 and turn 2.
 
-Tool item close preceded response end by 5.82 ms and 10.65 ms. The first text delta on the next request after an interrupt took 717.82 ms and 886.81 ms. These are single samples per run, not estimates of typical latency. Both next requests returned the tool result from a Claude-shaped history with the original `toolu_` ID and reasoning replayed as text.
+| Prompt placement | GPT-6.2 Sol | GPT-6 Luna |
+| --- | --- | --- |
+| Top-level `instructions`, `originator: pi` | 0 / 0, 0 / 0 | 0 / 2,944, 0 / 2,944 |
+| Leading `developer` item, first probe | 0 / 2,816, 0 / 0 | 0 / 0, 0 / 2,944 |
+| Leading `developer` item, repeat probe | 0 / 0, 0 / 2,816 | 0 / 2,944, 0 / 2,944 |
 
-The backend exposed `x-codex-credits-*` and quota headers. It reported the account balance, not a charge for a response. The balance did not change and no stream event reported a charge. The provider does not infer a charge from an account-level balance or apply the Claude usage-credits guard to Codex. The probe reports header names and balance changes without printing the balance, credentials, or turn state.
+GPT-6.2 and later place top-level `instructions` after the growing input, as documented by pi. The leading `developer` item keeps the system prompt in the shared prefix. Both models reused the prefix over SSE without WebSocket continuation. The backend did not report cache writes or explain the warm misses. A prior GPT-6 Luna run with `instructions` also missed on both turns despite a byte-identical prefix and the same key. Cache hits are not guaranteed.
+
+A separate two-turn check replayed a real assistant message with and without the backend's `id` and `phase: final_answer`, with three fresh threads per variant on each model. Without those fields, both models read 2,944 cached tokens on every second turn. With the fields, both models read 2,944, 2,944, and 0. All first turns read 0. Preserving those fields did not improve cache reuse in this check, so the provider does not store them.
+
+The backend accepted `originator: harness` on all ten requests in each probe using the leading `developer` item. The repeat probe also returned the tool result from a Claude-shaped history after interrupt, with the original `toolu_` ID and reasoning replayed as text.
+
+The account's credit balance stayed unchanged across the probe's requests. That suggests the probe did not draw on usage credits, but the backend did not report per-response charges. The provider does not apply the Claude usage-credits guard to Codex. The probe prints header names and balance changes, not the balance, credentials, or turn state.
 
 ## Source
 

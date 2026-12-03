@@ -17,10 +17,10 @@ const request: ModelRequest = {
   tools: [],
 }
 
-const fixture = () => {
+const fixture = (models = ['sample-a', 'sample-b']) => {
   const calls: Array<string> = []
 
-  const providers = ['sample-a', 'sample-b'].map((id) =>
+  const providers = models.map((id) =>
     Layer.succeed(ModelProvider, {
       models: [{ id, name: id, thinkingLevels: ['low'], imageInput: false, contextWindow: 1024 }],
       stream: (input) => {
@@ -31,16 +31,18 @@ const fixture = () => {
     }),
   )
 
+  const layer = modelRouterLayer(providers)
+
   const send = (input: ModelRequest) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const router = yield* ModelProvider
 
         return yield* router.stream(input).pipe(Stream.runCollect, Effect.result)
-      }).pipe(Effect.provide(modelRouterLayer(providers))),
+      }).pipe(Effect.provide(layer)),
     )
 
-  return { calls, send }
+  return { calls, layer, send }
 }
 
 test('routes by the model declared by a provider', async () => {
@@ -52,6 +54,17 @@ test('routes by the model declared by a provider', async () => {
   })
 
   expect(calls).toEqual(['sample-b:sample-b'])
+})
+
+test('fails router composition when two providers declare the same model', async () => {
+  const { layer } = fixture(['shared', 'shared'])
+
+  expect(
+    await Effect.runPromise(Layer.build(layer).pipe(Effect.scoped, Effect.result)),
+  ).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'DuplicateModelDeclaration', modelId: 'shared' },
+  })
 })
 
 test('rejects an unknown model before reaching a provider', async () => {
