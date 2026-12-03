@@ -18,9 +18,8 @@ const code = `
 const started = await tools.exec_command({
   cmd: 'read word; printf "received:%s" "$word"', shell: '/bin/sh', login: false, yield_time_ms: 250,
 });
-const session_id = Number(started.match(/session ID (\\d+)/)[1]);
-const result = await tools.write_stdin({ session_id, chars: 'fixture\\n', yield_time_ms: 1000 });
-text(result.split('Output:\\n')[1]);`
+const result = await tools.write_stdin({ session_id: started.session_id, chars: 'fixture\\n', yield_time_ms: 30000 });
+text({exit_code: result.exit_code, output: result.output, truncated_tokens: result.truncated_tokens});`
 
 const ended: ProviderEvent = {
   _tag: 'ResponseEnded',
@@ -100,6 +99,10 @@ test('passes a command session between nested tools inside one cell', async () =
   expect(
     events.find((event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'run-command'),
   ).toMatchObject({
-    outcome: { _tag: 'Completed', content: 'Script completed.\nreceived:fixture' },
+    outcome: {
+      _tag: 'Completed',
+      content:
+        'Script completed.\n{"exit_code":0,"output":"received:fixture","truncated_tokens":0}',
+    },
   })
 })

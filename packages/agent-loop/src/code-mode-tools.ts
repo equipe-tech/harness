@@ -210,18 +210,21 @@ export const codeModeTools = (
     lockMode: 'none',
     yieldOnStop: true,
     format: 'freeform',
-    run: ({ code }, { toolCallId }, yieldRequested = Effect.never) =>
+    run: ({ code }, { toolCallId }, stop) =>
       Effect.gen(function* () {
         const { source, yieldTimeMs } = yield* parseSource(code)
 
-        const cellId = yield* cells.start({
-          ...owner,
-          toolCallId,
-          source,
-          tools: definitions.map(({ name }) => name),
-          invoke,
-        })
+        const start = () =>
+          cells.start({
+            ...owner,
+            toolCallId,
+            source,
+            tools: definitions.map(({ name }) => name),
+            invoke,
+          })
 
+        const cellId = yield* stop ? stop.commit(start) : start()
+        const yieldRequested = stop?.requested.pipe(Effect.asVoid) ?? Effect.never
         const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, yieldRequested })
 
         return yield* present(observation)
@@ -234,13 +237,19 @@ export const codeModeTools = (
     inputSchema: WaitInput,
     lockMode: 'none',
     yieldOnStop: true,
-    run: ({ cell_id, yield_time_ms, terminate }, _context, yieldRequested = Effect.never) =>
-      cells
-        .observe(owner, cell_id, {
-          yieldRequested,
+    run: ({ cell_id, yield_time_ms, terminate }, _context, stop) =>
+      Effect.gen(function* () {
+        if (stop) {
+          yield* stop.commit(() => Effect.void)
+        }
+
+        const observation = yield* cells.observe(owner, cell_id, {
+          yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
           yieldTimeMs: yield_time_ms ?? defaultYieldMs,
           terminate: terminate === true,
         })
-        .pipe(Effect.flatMap(present)),
+
+        return yield* present(observation)
+      }),
   }),
 ]
