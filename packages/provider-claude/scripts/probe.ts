@@ -9,7 +9,7 @@ import type { ClaudeProcess } from '../src/claude-process.ts'
 import { interruptLine, userLine } from '../src/cli-protocol.ts'
 import type { ApiEvent, CliMessage } from '../src/cli-protocol.ts'
 import { textBlock } from '../src/history-import.ts'
-import { respondToControl, toolReply } from '../src/mcp-inband.ts'
+import { makeToolAliases, respondToControl, toolReply } from '../src/mcp-inband.ts'
 import type { McpCall } from '../src/mcp-inband.ts'
 import { readUsage } from '../src/response-reducer.ts'
 
@@ -26,6 +26,8 @@ const tools = ['alpha', 'beta'].map((label) => ({
   description: `Return the independent probe value for ${label}.`,
   inputSchema: { type: 'object', properties: {} },
 }))
+
+const noTools = new Map()
 
 const command = { command: 'claude', args: [], cwd: process.cwd(), env: {} }
 const round = (ms: number) => Number(ms.toFixed(2))
@@ -121,6 +123,7 @@ const elapsed = (start: number, end: number | undefined) =>
   end === undefined ? null : round(end - start)
 
 const toolProbe = Effect.fnUntraced(function* (child: ClaudeProcess) {
+  const aliases = yield* makeToolAliases(tools)
   const trace = toolTranscript()
   const waiting: Array<McpCall> = []
   const calls: Array<{ readonly id: string; readonly at: number }> = []
@@ -166,7 +169,7 @@ const toolProbe = Effect.fnUntraced(function* (child: ClaudeProcess) {
   ) {
     const action = respondToControl(
       message,
-      tools,
+      aliases,
       (_name, id) => id === undefined || trace.closed.has(id),
     )
 
@@ -337,7 +340,7 @@ const observeTurn = Effect.fnUntraced(function* (
 
         break
       case 'control_request': {
-        const action = respondToControl(message, [], () => false)
+        const action = respondToControl(message, noTools, () => false)
 
         if (action._tag !== 'Call') {
           yield* child.write(action.line)
@@ -375,7 +378,7 @@ const acknowledgeImport = Effect.fnUntraced(function* (child: ClaudeProcess) {
     }
 
     if (message.type === 'control_request') {
-      const action = respondToControl(message, [], () => false)
+      const action = respondToControl(message, noTools, () => false)
 
       if (action._tag !== 'Call') {
         yield* child.write(action.line)

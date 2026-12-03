@@ -10,6 +10,8 @@ import { checkCli, startProcess } from './claude-process.ts'
 import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
 import { invalidResponse, userLine } from './cli-protocol.ts'
 import { labeledHistory, textBlock } from './history-import.ts'
+import { makeToolAliases } from './mcp-inband.ts'
+import type { ToolAliases } from './mcp-inband.ts'
 import { makeSessionCache } from './session-cache.ts'
 import type { Parked } from './session-cache.ts'
 import { acknowledge, launchSignature, planRequest } from './session-plan.ts'
@@ -21,7 +23,7 @@ export type ClaudeOptions = Partial<ClaudeCommand> & { readonly allowUsageCredit
 const resume = Effect.fnUntraced(function* (
   session: Parked,
   input: Extract<RequestPlan, { _tag: 'Continue' }>['input'],
-  tools: ModelRequest['tools'],
+  aliases: ToolAliases,
 ) {
   if (input._tag === 'User') {
     yield* session.process.write(userLine(input.messages.map(({ text }) => textBlock(text))))
@@ -35,7 +37,7 @@ const resume = Effect.fnUntraced(function* (
     yield* session.held.supply(input.results)
   }
 
-  return { child: session.process, exchange: makeExchange(session.process, tools) }
+  return { child: session.process, exchange: makeExchange(session.process, aliases) }
 })
 
 const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
@@ -85,6 +87,8 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     const { threadId } = request
 
     yield* acquire(threadId)
+
+    const aliases = yield* makeToolAliases(request.tools)
 
     let active: ClaudeProcess | undefined
 
@@ -138,7 +142,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
       active = child
 
-      return { child, exchange: makeExchange(child, request.tools) }
+      return { child, exchange: makeExchange(child, aliases) }
     }, Effect.uninterruptible)
 
     const start = Effect.gen(function* () {
@@ -149,7 +153,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       const session = yield* launch()
 
       const imported = supportsStructuredImport(installed)
-        ? yield* importHistory(session.child, session.exchange, request, checkBilling)
+        ? yield* importHistory(session.child, session.exchange, request, aliases, checkBilling)
         : 'Unavailable'
 
       if (imported === 'Imported') {
@@ -174,11 +178,13 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     })
 
     const continuing =
-      parked && plan._tag === 'Continue' ? { parked, input: plan.input } : undefined
+      parked && plan._tag === 'Continue' && (!parked.held || allowUsageCredits)
+        ? { parked, input: plan.input }
+        : undefined
 
     const { child, exchange } = continuing
       ? yield* checkBilling.pipe(
-          Effect.andThen(resume(continuing.parked, continuing.input, request.tools)),
+          Effect.andThen(resume(continuing.parked, continuing.input, aliases)),
         )
       : yield* start
 

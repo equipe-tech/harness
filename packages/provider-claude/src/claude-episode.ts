@@ -13,6 +13,7 @@ import {
 } from './cli-protocol.ts'
 import type { ApiEvent, CliMessage, CliResult, ControlRequest } from './cli-protocol.ts'
 import { hasDifferentSigner, structuredHistory } from './history-import.ts'
+import type { ToolAliases } from './mcp-inband.ts'
 import { endResponse, readUsage, reduceEvent, startResponse } from './response-reducer.ts'
 import type { ResponseEnd } from './response-reducer.ts'
 import type { ToolExchange } from './tool-exchange.ts'
@@ -20,11 +21,17 @@ import type { ToolExchange } from './tool-exchange.ts'
 const creditsRejected =
   /third-party apps now draw from your extra usage|out of extra usage|draws? from your usage credits/i
 
-export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {
-  if (message.type === 'result') {
-    const details = [message.result, message.error, ...(message.errors ?? [])]
+const isSuccess = (result: CliResult) => !result.is_error && result.subtype === 'success'
 
-    if (details.some((detail) => typeof detail === 'string' && creditsRejected.test(detail))) {
+export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {
+  if (message.type === 'result' && !isSuccess(message)) {
+    const details = [message.error, ...(message.errors ?? [])]
+
+    if (
+      message.api_error === 'model_requires_usage_credits' ||
+      message.api_error === 'long_context_credits_required' ||
+      details.some((detail) => typeof detail === 'string' && creditsRejected.test(detail))
+    ) {
       return new ProviderError({
         reason: 'BillingRestricted',
         message: 'Claude rejected the request on plan limits and requires usage credits.',
@@ -46,8 +53,6 @@ export const billingError = (message: CliMessage, allowUsageCredits: boolean) =>
 
   return undefined
 }
-
-const isSuccess = (result: CliResult) => !result.is_error && result.subtype === 'success'
 
 const resolveReplayModel = Effect.fnUntraced(
   function* (process: ClaudeProcess, exchange: ToolExchange, model: string) {
@@ -78,13 +83,14 @@ export const importHistory = Effect.fnUntraced(function* (
   process: ClaudeProcess,
   exchange: ToolExchange,
   request: ModelRequest,
+  aliases: ToolAliases,
   checkBilling: Effect.Effect<void, ProviderError>,
 ) {
   const model = hasDifferentSigner(request.messages, request.model)
     ? yield* resolveReplayModel(process, exchange, request.model)
     : request.model
 
-  const frames = structuredHistory(request.messages, model)
+  const frames = structuredHistory(request.messages, model, aliases)
   const last = frames?.at(-1)
 
   if (!frames || last?._tag !== 'User') {
@@ -238,6 +244,12 @@ export const streamEpisode = (
     if (exchange.requiresHandoff() || pending) {
       return Effect.fail(
         invalidResponse('Claude completed without handing off the streamed tool calls.'),
+      )
+    }
+
+    if (result.result && !items.some((item) => item._tag === 'AssistantText' && item.text)) {
+      return Effect.fail(
+        invalidResponse('Claude returned answer text without a closed text block.'),
       )
     }
 

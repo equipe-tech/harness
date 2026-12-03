@@ -14,11 +14,12 @@ After an interrupt, the same process could answer again, but the CLI emitted an 
 
 ## Decision
 
-Keep completed tool results until they can answer a matching MCP request. Retire a Claude process after an interrupt and rebuild the next process from Harness history.
+Keep completed tool results until they can answer a matching MCP request. Retire a Claude process when reuse cannot preserve history or respect the usage credits policy.
 
 1. Correlate each `tools/call` with its streamed tool call before replying. Do not require every `tools/call` before replying to the first one.
-2. Emit `ResponseEnded` on a successful `result` when no MCP handoff is due, or when both `message_stop` and the first matching MCP claim have arrived. Do not wait for `rate_limit_event`. Check billing signals while the process is active or parked. Drain its output before replacing it so a new process cannot bypass a reported charge.
-3. On interrupt, send the CLI interrupt request, discard the process, and keep only the items that the agent loop committed.
+2. Emit `ResponseEnded` on a successful `result` when no MCP handoff is due, or when both `message_stop` and the first matching MCP claim have arrived. Do not wait for `rate_limit_event`. Check billing signals while the process is active or parked.
+3. Without usage credit opt-in, do not reply to a held MCP request. A reply can start another model call, and the CLI can report overage after the handoff. Instead retire and drain the process. If no charge was reported, import the committed history and tool results into a replacement. If a charge was reported, return a billing error and end the run.
+4. On interrupt, send the CLI interrupt request, discard the process, and keep only the items that the agent loop committed.
 
 ## Alternatives considered
 
@@ -28,7 +29,7 @@ Keep completed tool results until they can answer a matching MCP request. Retire
 
 ## Consequences
 
-Tools can run in parallel even when the CLI requests their results in sequence. The provider must support that sequence without waiting for every MCP request. An interrupt pays for a new process and history import. A faster follow-up alone does not prove that reuse is safe.
+Tools can run in parallel even when the CLI requests their results in sequence. The provider must support that sequence without waiting for every MCP request. An interrupt or a tool handoff without usage credit opt-in pays for a new process and history import. The CLI does not send a billing frame for every response, so waiting for one can stall progress. A faster follow-up alone does not prove that reuse is safe.
 
 ## References
 

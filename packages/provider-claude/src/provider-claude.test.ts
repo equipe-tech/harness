@@ -2,10 +2,11 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { Effect, Stream } from 'effect'
+import { Effect, Result, Stream } from 'effect'
 
 import {
   assistant,
+  definition,
   outcome,
   readEvents,
   request,
@@ -42,6 +43,7 @@ let freshCharge: ProviderError
 let protocol: Awaited<ReturnType<typeof protocolScenario>>
 let unclaimed: ReadonlyArray<ProviderEvent>
 let unmatched: ProviderError
+let reviewCases: Awaited<ReturnType<typeof reviewScenarios>>
 
 const read = (prompt: string) => readEvents(request([user(prompt)]))
 
@@ -126,6 +128,57 @@ const freshCredits = Effect.gen(function* () {
   return yield* read('follow-up').pipe(Effect.flip)
 })
 
+const reviewScenarios = () =>
+  Promise.all([
+    run(read('The phrase is out of extra usage.').pipe(Effect.result)),
+    run(read('billing-error').pipe(Effect.result)),
+    run(read('result-only').pipe(Effect.result)),
+    run(
+      readEvents(
+        request([user('start')], {
+          tools: [
+            { ...definition, name: 'a/b' },
+            { ...definition, name: 'a_b_c14cddc0' },
+          ],
+        }),
+      ).pipe(Effect.result),
+    ),
+    run(
+      readEvents(
+        request([
+          user('original'),
+          assistant(request([]), [{ ...toolResponse(0), arguments: [1, 'keep'] }]),
+          outcome(0, 'saved'),
+          user('import'),
+        ]),
+      ).pipe(Effect.result),
+    ),
+    run(lateScenario),
+  ])
+
+const lateHandoffCharge = () =>
+  withStubLog((path) =>
+    run(
+      Effect.gen(function* () {
+        const first = request([user('late-credits')])
+
+        yield* readEvents(first)
+
+        return yield* readEvents(
+          request([
+            ...first.messages,
+            assistant(first, [toolResponse(0), toolResponse(1)]),
+            outcome(0, 'first'),
+            outcome(1, 'second'),
+          ]),
+        ).pipe(Effect.result)
+      }),
+      stubLayer({ env: { STUB_LOG: path } }),
+    ),
+  )
+
+let lateCharge: Awaited<ReturnType<typeof lateHandoffCharge>>
+
 const protocolScenario = () =>
   Promise.all([
     run(read('unknown-control')),
@@ -158,11 +211,13 @@ const interruptScenario = () =>
   )
 
 beforeAll(async () => {
+  const creditsAllowed = stubLayer({ allowUsageCredits: true })
+
   const results = await Promise.all([
     run(read('think')),
-    run(lateScenario),
-    run(multipleCalls('parallel')),
-    run(multipleCalls('serial')),
+    run(lateScenario, creditsAllowed),
+    run(multipleCalls('parallel'), creditsAllowed),
+    run(multipleCalls('serial'), creditsAllowed),
     run(readyScenario),
     run(importScenario),
     run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
@@ -176,6 +231,8 @@ beforeAll(async () => {
     run(read('unclaimed-tool')),
     run(read('unmatched-claim').pipe(Effect.flip)),
     run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
+    reviewScenarios(),
+    lateHandoffCharge(),
   ])
 
   thinking = results[0]
@@ -211,6 +268,10 @@ beforeAll(async () => {
   unmatched = results[15]
 
   switchedAlias = results[16]
+
+  reviewCases = results[17]
+
+  lateCharge = results[18]
 })
 
 test('streams deltas and signed reasoning and reports usage once', () => {
@@ -312,6 +373,49 @@ test('imports thinking as text when the alias now resolves to another model', ()
 
 test('rejects a charge received while retiring a parked process for a fresh request', () => {
   expect(freshCharge.reason).toBe('BillingRestricted')
+})
+
+test('treats a billing phrase in a successful answer as text', () => {
+  expect(Result.getOrThrow(reviewCases[0])).toContainEqual(
+    text('The phrase is out of extra usage.'),
+  )
+})
+
+test('recognizes a structured credits rejection without billing text', () => {
+  expect(reviewCases[1]).toMatchObject({
+    _tag: 'Failure',
+    failure: { reason: 'BillingRestricted' },
+  })
+})
+
+test('rejects a success that has result text but no closed text block', () => {
+  expect(reviewCases[2]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidResponse' } })
+})
+
+test('rejects colliding tool aliases at the request boundary', () => {
+  expect(reviewCases[3]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidRequest' } })
+})
+
+test('preserves array tool arguments when structured replay cannot represent them', () => {
+  expect(Result.getOrThrow(reviewCases[4])).toContainEqual(
+    text(
+      'USER: original\n\nASSISTANT:\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
+    ),
+  )
+})
+
+test('replays a held tool result after retiring a child when credits are disabled', () => {
+  expect(reviewCases[5]).toContainEqual(text('held result'))
+})
+
+test('drains late billing before sending any tool reply or launching a replacement', () => {
+  expect(lateCharge.output).toMatchObject({
+    _tag: 'Failure',
+    failure: { reason: 'BillingRestricted' },
+  })
+
+  expect(lateCharge.log.match(/"launch":/g)).toHaveLength(1)
+  expect(lateCharge.log).not.toContain('"toolReply":')
 })
 
 test('answers an unknown control request with an error', () => {

@@ -84,6 +84,7 @@ const KnownMessage = Schema.Union([
     subtype: Schema.String,
     is_error: Schema.optionalKey(Schema.Boolean),
     result: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    api_error: Schema.optionalKey(Schema.NullOr(Schema.String)),
     error: Schema.optionalKey(Schema.NullOr(Schema.String)),
     errors: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     usage: Schema.optionalKey(Schema.NullOr(Usage)),

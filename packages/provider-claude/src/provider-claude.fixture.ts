@@ -38,7 +38,7 @@ export const assistant = (
   items: ReadonlyArray<ResponseItem>,
 ): ModelMessage => ({ _tag: 'ModelResponse', responseId: request.responseId, items })
 
-export const toolResponse = (index: number): ResponseItem => ({
+export const toolResponse = (index: number): Extract<ResponseItem, { _tag: 'ToolCall' }> => ({
   _tag: 'ToolCall',
   name: 'sample',
   toolCallId: ToolCallId.make(`toolu_${index}`),

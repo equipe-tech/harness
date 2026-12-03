@@ -52,9 +52,9 @@ The remaining package names are decided when each component lands.
 
 ### A run
 
-The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
+The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. If the provider reports a billing restriction, `run` commits `RunEnded` before returning the error. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
 
-The Claude provider reuses a CLI process only when the request extends the acknowledged history and matches the process launch settings. The agent loop receives each closed tool call and supplies committed results in the next request. The provider matches those results to the CLI's in-band MCP requests. On interrupt, eviction, or one hour of inactivity while parked, the provider retires the process. The next request imports the committed history.
+The Claude provider reuses a CLI process only when the request extends the acknowledged history and matches the process launch settings. The agent loop receives each closed tool call and supplies committed results in the next request. With usage credits enabled, the provider matches those results to the CLI's in-band MCP requests. Otherwise it retires and drains a child with a held MCP exchange before using the results, so the reply cannot trigger a model call before a pending billing report arrives. The provider also retires the process on interrupt, eviction, or one hour of inactivity while parked. A replacement imports the committed history.
 
 The target flow adds the server, outbox, and compaction:
 

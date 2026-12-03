@@ -1,4 +1,3 @@
-import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
@@ -6,8 +5,8 @@ import { Effect } from 'effect'
 import type { ClaudeProcess } from './claude-process.ts'
 import { invalidResponse } from './cli-protocol.ts'
 import type { ControlRequest } from './cli-protocol.ts'
-import { mcpName, mcpPrefix, respondToControl, toolReply, toolResult } from './mcp-inband.ts'
-import type { McpCall } from './mcp-inband.ts'
+import { mcpPrefix, respondToControl, toolReply, toolResult } from './mcp-inband.ts'
+import type { McpCall, ToolAliases } from './mcp-inband.ts'
 import type { ToolResult } from './session-plan.ts'
 
 type ToolCall = Extract<ResponseItem, { _tag: 'ToolCall' }>
@@ -24,9 +23,8 @@ type ExpectedCall = {
   state: CallState
 }
 
-export const makeExchange = (process: ClaudeProcess, tools: ModelRequest['tools']) => {
-  const names = new Map(tools.map(({ name }) => [mcpPrefix + mcpName(name), name]))
-  const registered = new Set(names.values())
+export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
+  const registered = new Set(Array.from(tools.values(), ({ name }) => name))
   const calls = new Map<ToolCallId, ExpectedCall>()
 
   const register = (item: ToolCall) => {
@@ -36,7 +34,7 @@ export const makeExchange = (process: ClaudeProcess, tools: ModelRequest['tools'
 
     const wireName = item.name.startsWith(mcpPrefix) ? item.name.slice(mcpPrefix.length) : undefined
 
-    const known = names.get(item.name)
+    const known = wireName === undefined ? undefined : tools.get(wireName)?.name
 
     calls.set(item.toolCallId, {
       name: wireName,

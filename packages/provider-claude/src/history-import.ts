@@ -4,7 +4,8 @@ import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-proj
 import type { ToolCallId } from '@harness/contracts/ids'
 
 import type { AssistantBlock, Text, UserBlock } from './cli-protocol.ts'
-import { mcpName, mcpPrefix, toolResult } from './mcp-inband.ts'
+import { replayToolName, toolResult } from './mcp-inband.ts'
+import type { ToolAliases } from './mcp-inband.ts'
 
 export type ReplayFrame =
   | { readonly _tag: 'User'; readonly content: Array<UserBlock> }
@@ -106,29 +107,44 @@ const assistantBlocks = (
   items: ReadonlyArray<ResponseItem>,
   model: string,
   toWireId: (id: ToolCallId) => string,
-) =>
-  items.flatMap((item): ReadonlyArray<AssistantBlock> => {
+  aliases: ToolAliases,
+) => {
+  const blocks: Array<AssistantBlock> = []
+
+  for (const item of items) {
     switch (item._tag) {
       case 'AssistantText':
-        return item.text ? [textBlock(item.text)] : []
-      case 'Reasoning':
-        return thinkingBlock(item, model)
-      case 'ToolCall': {
-        const { arguments: args, name, toolCallId } = item
-        const input = typeof args === 'object' && args !== null && !Array.isArray(args) ? args : {}
+        if (item.text) {
+          blocks.push(textBlock(item.text))
+        }
 
-        return [
-          { type: 'tool_use', id: toWireId(toolCallId), name: mcpPrefix + mcpName(name), input },
-        ]
+        break
+      case 'Reasoning':
+        blocks.push(...thinkingBlock(item, model))
+
+        break
+      case 'ToolCall': {
+        const { arguments: input, toolCallId } = item
+        const name = replayToolName(aliases, item.name)
+
+        if (!name || typeof input !== 'object' || input === null || Array.isArray(input)) {
+          return undefined
+        }
+
+        blocks.push({ type: 'tool_use', id: toWireId(toolCallId), name, input })
+
+        break
       }
-      default:
-        return []
     }
-  })
+  }
+
+  return blocks
+}
 
 export const structuredHistory = (
   messages: ReadonlyArray<ModelMessage>,
   model: string,
+  aliases: ToolAliases,
 ): ReadonlyArray<ReplayFrame> | undefined => {
   const frames: Array<ReplayFrame> = []
   const toWireId = replayIds(messages)
@@ -145,7 +161,11 @@ export const structuredHistory = (
   }
 
   const appendAssistant = (items: ReadonlyArray<ResponseItem>) => {
-    const content = assistantBlocks(items, model, toWireId)
+    const content = assistantBlocks(items, model, toWireId, aliases)
+
+    if (!content) {
+      return false
+    }
 
     if (!content.length) {
       return true

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 
+import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Option } from 'effect'
+import { Effect, Option } from 'effect'
 import type { Schema } from 'effect'
 
 import {
@@ -20,7 +21,7 @@ export const mcpConfig = JSON.stringify({
   mcpServers: { [mcpServer]: { type: 'sdk', name: mcpServer } },
 })
 
-export const mcpName = (name: string): string => {
+const mcpName = (name: string): string => {
   if (/^[a-zA-Z0-9_-]{1,45}$/.test(name)) {
     return name
   }
@@ -28,6 +29,37 @@ export const mcpName = (name: string): string => {
   const hash = createHash('sha256').update(name).digest('hex').slice(0, 8)
 
   return `${name.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36) || 'tool'}_${hash}`
+}
+
+export type ToolAliases = ReadonlyMap<string, ToolDefinition>
+
+export const makeToolAliases = Effect.fnUntraced(function* (
+  tools: ReadonlyArray<ToolDefinition>,
+): Effect.fn.Return<ToolAliases, ProviderError> {
+  const aliases = new Map<string, ToolDefinition>()
+
+  for (const tool of tools) {
+    const alias = mcpName(tool.name)
+    const previous = aliases.get(alias)
+
+    if (previous) {
+      return yield* new ProviderError({
+        reason: 'InvalidRequest',
+        message: `Claude tools ${JSON.stringify(previous.name)} and ${JSON.stringify(tool.name)} share MCP alias ${JSON.stringify(alias)}.`,
+      })
+    }
+
+    aliases.set(alias, tool)
+  }
+
+  return aliases
+})
+
+export const replayToolName = (aliases: ToolAliases, name: string) => {
+  const alias = mcpName(name)
+  const advertised = aliases.get(alias)
+
+  return !advertised || advertised.name === name ? mcpPrefix + alias : undefined
 }
 
 type Address = { readonly requestId: string; readonly id: RpcId }
@@ -78,7 +110,7 @@ const mcpControl = (
   control: ControlRequest & {
     readonly request: Extract<ControlRequest['request'], { subtype: 'mcp_message' }>
   },
-  tools: ReadonlyArray<ToolDefinition>,
+  tools: ToolAliases,
 ): McpAction => {
   const {
     request_id: requestId,
@@ -115,7 +147,7 @@ const mcpRequest = (
   address: Address,
   method: string,
   params: unknown,
-  tools: ReadonlyArray<ToolDefinition>,
+  tools: ToolAliases,
 ): McpAction => {
   const { requestId, id } = address
 
@@ -131,9 +163,9 @@ const mcpRequest = (
     case 'tools/list':
       return reply(
         rpcReply(address, {
-          tools: tools.map((tool) => ({
+          tools: Array.from(tools, ([name, tool]) => ({
             ...tool,
-            name: mcpName(tool.name),
+            name,
             _meta: { 'anthropic/maxResultSizeChars': 999_999_999 },
           })),
         }),
@@ -167,7 +199,7 @@ const mcpRequest = (
 
 export const respondToControl = (
   message: ControlRequest,
-  tools: ReadonlyArray<ToolDefinition>,
+  tools: ToolAliases,
   expected: (name: string, id: string | undefined) => boolean,
 ): McpAction => {
   const { request } = message

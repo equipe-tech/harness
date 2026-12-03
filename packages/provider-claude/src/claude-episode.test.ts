@@ -27,7 +27,7 @@ beforeAll(async () => {
 
       const response = yield* streamEpisode(
         child,
-        makeExchange(child, []),
+        makeExchange(child, new Map()),
         undefined,
         Effect.void,
         () => Effect.void,

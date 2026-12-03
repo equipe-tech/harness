@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from 'bun:test'
+import { dirname, join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
@@ -9,13 +10,14 @@ import { ToolRegistry } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer } from 'effect'
 
-import { definition, stubLayer } from '../src/provider-claude.fixture.ts'
+import { definition, stubLayer, withStubLog } from '../src/provider-claude.fixture.ts'
 
 let history: ReadonlyArray<ModelMessage>
 let unknownHistory: ReadonlyArray<ModelMessage>
+let coldHistory: ReadonlyArray<ModelMessage>
 
-beforeAll(async () => {
-  const layer = AgentLoop.layer.pipe(
+const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
+  AgentLoop.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(ModelSettings, {
@@ -26,13 +28,19 @@ beforeAll(async () => {
         ToolRegistry.layer([
           { ...definition, parallel: true, run: (args) => Effect.succeed({ echoed: args }) },
         ]),
-        ThreadStore.sqlite(':memory:'),
-        stubLayer(),
+        ThreadStore.sqlite(database),
+        provider,
       ),
     ),
   )
 
-  const [known, unknown] = await Effect.runPromise(
+const run = <A, E>(
+  program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
+  layer: ReturnType<typeof loopLayer>,
+) => Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('5 seconds')))
+
+const roundTrip = (database: string, provider: ReturnType<typeof stubLayer>) =>
+  run(
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
@@ -52,12 +60,40 @@ beforeAll(async () => {
         modelHistory(yield* store.read(thread)),
         modelHistory(yield* store.read(unknown)),
       ] as const
-    }).pipe(Effect.provide(layer), Effect.timeout('5 seconds')),
+    }),
+    loopLayer(database, provider),
   )
 
-  history = known
+beforeAll(async () => {
+  const { output } = await withStubLog(async (path) => {
+    const database = join(dirname(path), 'thread.sqlite')
+    const env = { STUB_LOG: path }
 
-  unknownHistory = unknown
+    const [known, unknown] = await roundTrip(database, stubLayer({ env, allowUsageCredits: true }))
+
+    const cold = await run(
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+        const thread = ThreadId.make('e2e-claude')
+
+        yield* loop.submit(thread, 'import', 'Interrupt')
+
+        yield* loop.run(thread)
+
+        return modelHistory(yield* store.read(thread))
+      }),
+      loopLayer(database, stubLayer({ env })),
+    )
+
+    return { known, unknown, cold }
+  })
+
+  history = output.known
+
+  unknownHistory = output.unknown
+
+  coldHistory = output.cold
 })
 
 test('runs and commits an AgentLoop tool round through the Claude process', () => {
@@ -82,6 +118,46 @@ test('runs and commits an AgentLoop tool round through the Claude process', () =
       ],
     },
   ])
+})
+
+test('imports the committed tool result with its call ID after reopening SQLite', () => {
+  expect(coldHistory.at(-1)).toMatchObject({
+    _tag: 'ModelResponse',
+    items: [
+      {
+        _tag: 'AssistantText',
+        text: JSON.stringify([
+          { type: 'user', content: [{ type: 'text', text: 'tool' }] },
+          {
+            type: 'assistant',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'toolu_0',
+                name: 'mcp__custom-tools__sample',
+                input: { index: 0 },
+              },
+            ],
+          },
+          {
+            type: 'user',
+            content: [
+              { type: 'tool_result', tool_use_id: 'toolu_0', content: '{"echoed":{"index":0}}' },
+            ],
+          },
+          {
+            type: 'assistant',
+            content: [
+              {
+                type: 'text',
+                text: '[{"id":"mcp-10","value":"{\\"echoed\\":{\\"index\\":0}}","failed":false}]',
+              },
+            ],
+          },
+        ]),
+      },
+    ],
+  })
 })
 
 test('lets the loop answer an unlisted tool and sends that error to the matching MCP caller', () => {

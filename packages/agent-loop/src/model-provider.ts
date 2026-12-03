@@ -51,6 +51,7 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
     | 'TransportFailed'
     | 'ProviderUnavailable'
     | 'BillingRestricted'
+    | 'InvalidRequest'
     | 'InvalidResponse'
     | 'InactivityTimeout'
     | 'ThreadBusy'

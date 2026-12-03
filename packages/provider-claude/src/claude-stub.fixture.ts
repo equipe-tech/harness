@@ -155,6 +155,11 @@ const call = (index: number, name = 'sample') =>
   })
 
 const parseUser = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))
+
+const parseToolResult = Schema.decodeUnknownOption(
+  Schema.Struct({ type: Schema.Literal('tool_result'), content: Schema.String }),
+)
+
 const responses: Array<Schema.Json> = []
 let remaining = 0
 let serial = false
@@ -255,6 +260,17 @@ const scenarios = new Map<string, () => void>([
     },
   ],
   ['late-credits', lateCredits],
+  ['result-only', () => result('success', 'unstreamed answer')],
+  [
+    'billing-error',
+    () =>
+      emit({
+        type: 'result',
+        subtype: 'success',
+        is_error: true,
+        api_error: 'model_requires_usage_credits',
+      }),
+  ],
   ['unknown-control', () => control('future', { subtype: 'future_request' })],
   ['bad-result', () => emit({ type: 'result', subtype: 12 })],
   [
@@ -307,6 +323,8 @@ const acceptToolReply = (id: string, response: ControlBody) => {
   const body = response?.mcp_response?.result
 
   const item = body?.content?.[0]
+
+  record({ toolReply: id })
 
   responses.push({ id, value: item?.text ?? '', failed: body?.isError ?? false })
 
@@ -377,12 +395,14 @@ const receiveUser = (frame: Frame) => {
   }
 
   const content = Option.getOrUndefined(parseUser(blocks[0]))
+  const tool = Option.getOrUndefined(parseToolResult(blocks[0]))
+  const input = content?.text ?? tool?.content ?? ''
 
   if (listed) {
-    return run(content?.text ?? '')
+    return run(input)
   }
 
-  pending.push(content?.text ?? '')
+  pending.push(input)
 }
 
 const importFrame = (frame: Frame) => {
