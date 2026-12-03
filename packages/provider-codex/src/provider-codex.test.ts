@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ResponseId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Option, Queue, Redacted, Stream } from 'effect'
@@ -37,13 +37,22 @@ const invoke = (respond: Endpoint, input = request) => execute(runRequest(respon
 const wireRequestAtSpeed = async (speed: ModelRequest['speed']) => {
   const bodies: Array<unknown> = []
 
-  await invoke(
-    (incoming) =>
-      requestJson(incoming).pipe(
-        Effect.tap((body) => Effect.sync(() => bodies.push(body))),
-        Effect.as(sse(terminal)),
-      ),
-    { ...request, model: 'gpt-6.2-sol', speed },
+  const backend = backendLayer((incoming) =>
+    requestJson(incoming).pipe(
+      Effect.tap((body) => Effect.sync(() => bodies.push(body))),
+      Effect.as(sse(terminal)),
+    ),
+  )
+
+  await execute(
+    Effect.gen(function* () {
+      return yield* collect(yield* ModelProvider, {
+        ...request,
+        model: 'gpt-6.2-sol',
+        thinking: 'low',
+        speed,
+      })
+    }).pipe(Effect.provide(modelRouterLayer([backend]))),
   )
 
   return bodies
