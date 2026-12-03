@@ -1,0 +1,95 @@
+import { appendFile } from 'node:fs/promises'
+
+import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Layer, Stream } from 'effect'
+import type { Schema, Scope } from 'effect'
+
+import { AgentLoop } from './agent-loop.ts'
+import { ModelProvider, ProviderError } from './model-provider.ts'
+import type { ModelRequest, ProviderEvent } from './model-provider.ts'
+import { ThreadStore } from './thread-store.ts'
+import { ToolFailure, ToolRegistry } from './tool-registry.ts'
+import type { Tool } from './tool-registry.ts'
+
+export const thread = ThreadId.make('thread')
+
+type Script = (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
+
+export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
+  const requests: Array<ModelRequest> = []
+
+  const layer = Layer.succeed(ModelProvider, {
+    stream: (request) => {
+      const script = scripts[requests.length]
+
+      requests.push(request)
+
+      return script?.(request) ?? Stream.fail(new ProviderError({ reason: 'StreamFailed' }))
+    },
+  })
+
+  const requestAt = (index: number) => {
+    const request = requests[index]
+
+    if (request === undefined) {
+      throw new Error(`Expected model request ${index + 1}`)
+    }
+
+    return request
+  }
+
+  return { layer, requests, requestAt }
+}
+
+export const loopLayer = (
+  provider: Layer.Layer<ModelProvider>,
+  tools: ReadonlyArray<Tool>,
+  filename = ':memory:',
+) =>
+  AgentLoop.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(provider, ToolRegistry.layer(tools), ThreadStore.sqlite(filename)),
+    ),
+  )
+
+export const runWithLoop = <A, E>(
+  provider: Layer.Layer<ModelProvider>,
+  tools: ReadonlyArray<Tool>,
+  program: Effect.Effect<A, E, AgentLoop | ThreadStore | Scope.Scope>,
+  filename?: string,
+) =>
+  Effect.runPromise(
+    program.pipe(
+      Effect.scoped,
+      Effect.provide(loopLayer(provider, tools, filename)),
+      Effect.timeout('2 seconds'),
+    ),
+  )
+
+export const toolCall = (name: string, id = name, args: Schema.Json = null): ProviderEvent => ({
+  _tag: 'ItemClosed',
+  item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
+})
+
+export const assistantText = (text: string): ProviderEvent => ({
+  _tag: 'ItemClosed',
+  item: { _tag: 'AssistantText', text },
+})
+
+export const responseEnded = (
+  stopReason: 'Stop' | 'ToolUse' | 'Length' = 'Stop',
+  unfinished = false,
+): ProviderEvent => ({ _tag: 'ResponseEnded', stopReason, unfinished })
+
+export const stop = () => Stream.make(responseEnded())
+
+export const writeMarker = (filename: string) =>
+  Effect.tryPromise({
+    try: () => appendFile(filename, 'x'),
+    catch: () => new ToolFailure({ message: 'Could not write the marker' }),
+  })
+
+export const signal = (gate: Deferred.Deferred<void>) => Deferred.succeed(gate, undefined)
+
+export const hold = (ready: Deferred.Deferred<void>) =>
+  Stream.fromEffect(signal(ready)).pipe(Stream.drain, Stream.concat(Stream.never))

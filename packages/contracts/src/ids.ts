@@ -1,0 +1,21 @@
+import { Schema } from 'effect'
+
+export const ThreadId = Schema.NonEmptyString.pipe(Schema.brand('ThreadId'))
+
+export type ThreadId = typeof ThreadId.Type
+
+export const RunId = Schema.NonEmptyString.pipe(Schema.brand('RunId'))
+
+export type RunId = typeof RunId.Type
+
+export const ResponseId = Schema.NonEmptyString.pipe(Schema.brand('ResponseId'))
+
+export type ResponseId = typeof ResponseId.Type
+
+export const InputId = Schema.NonEmptyString.pipe(Schema.brand('InputId'))
+
+export type InputId = typeof InputId.Type
+
+export const ToolCallId = Schema.NonEmptyString.pipe(Schema.brand('ToolCallId'))
+
+export type ToolCallId = typeof ToolCallId.Type

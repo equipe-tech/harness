@@ -35,21 +35,25 @@ harness CLI ──────local socket───┘        │              �
 
 | Component | Responsibility |
 | --- | --- |
-| `packages/contracts` | The RPC group, payload schemas, and turn item schemas shared by the server and every client |
+| `packages/contracts` | Shared thread identifiers, turn items, and thread events. The server and clients will also share the RPC group and its payload schemas here |
 | Server | Owns agent loops, provider sessions, Git, worktrees, and the database. Serves the RPC group and the web app |
 | Orchestration | Deciders, the transactional commit, the outbox worker, tasks, dispatches, and mailboxes |
-| Agent loop | Builds each model request, runs tool calls as their items close, delivers input, compacts the history, and applies the retry policy |
+| `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compaction and automated retries are later steps |
 | Code mode | Runs model scripts in an isolated runtime whose only reach is nested tool calls |
 | Tools | File, command, and orchestration operations that the agent loop runs for a model, with approvals and a read-write lock per run |
 | Providers | Turn a model request into a streamed response, and keep a pool of provider sessions |
 | Web app | Renders projects, threads, the run timeline, and approval requests with Effect UI |
 | CLI | Calls the RPC group for people and scripts |
 
-Package names other than `contracts` are decided when each component lands.
+The remaining package names are decided when each component lands.
 
 ## Flows
 
 ### A run
+
+The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
+
+The target flow adds the server, outbox, compaction, and provider sessions:
 
 1. A client sends a command, such as a user message for a thread.
 2. The decider produces events and a side-effect intent to start a run. One transaction commits both.

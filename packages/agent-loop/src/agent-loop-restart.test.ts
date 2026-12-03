@@ -1,0 +1,553 @@
+import { Database } from 'bun:sqlite'
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
+
+import {
+  hold,
+  responseEnded,
+  runWithLoop,
+  scriptedProvider,
+  signal,
+  stop,
+  thread,
+  toolCall,
+  writeMarker,
+} from './agent-loop.fixture.ts'
+import { AgentLoop } from './agent-loop.ts'
+import { ProviderError } from './model-provider.ts'
+import { ThreadStore } from './thread-store.ts'
+
+const withDatabase = async <A>(
+  scenario: (database: string, marker: string) => Promise<A>,
+): Promise<A> => {
+  const directory = await mkdtemp(join(tmpdir(), 'agent-loop-'))
+
+  try {
+    return await scenario(join(directory, 'thread.sqlite'), join(directory, 'marker'))
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+test('commits cancellation before tool results and keeps the run closed', async () => {
+  const observed = await withDatabase(async (database) => {
+    const started = Deferred.makeUnsafe<void>()
+    const waiting = Deferred.makeUnsafe<void>()
+
+    const before = scriptedProvider([
+      () => Stream.make(toolCall('wait')).pipe(Stream.concat(hold(waiting))),
+    ])
+
+    const events = await runWithLoop(
+      before.layer,
+      [
+        {
+          name: 'wait',
+          parallel: true,
+          run: () => signal(started).pipe(Effect.andThen(Effect.never)),
+        },
+      ],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.submit(thread, 'wait here', 'Interrupt')
+
+        yield* loop.run(thread).pipe(Effect.forkScoped)
+
+        yield* Deferred.await(started)
+
+        yield* Deferred.await(waiting)
+
+        yield* loop.cancel(thread)
+
+        return yield* store.read(thread)
+      }),
+      database,
+    )
+
+    const after = scriptedProvider([stop])
+
+    const reopened = await runWithLoop(
+      after.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.run(thread)
+
+        return yield* store.read(thread)
+      }),
+      database,
+    )
+
+    return { events, reopened, runId: before.requestAt(0).runId, requests: after.requests }
+  })
+
+  expect(
+    observed.events.filter(
+      (event) => event._tag === 'RunCancelled' || event._tag === 'ToolCallFinished',
+    ),
+  ).toMatchObject([
+    { _tag: 'RunCancelled', runId: observed.runId },
+    {
+      _tag: 'ToolCallFinished',
+      runId: observed.runId,
+      toolCallId: 'wait',
+      outcome: { _tag: 'Cancelled' },
+    },
+  ])
+
+  expect(observed.reopened).toEqual(observed.events)
+  expect(observed.requests).toEqual([])
+})
+
+test('acknowledges durable cancellation when the run fails while settling', async () => {
+  const observed = await withDatabase(async (database) => {
+    const started = Deferred.makeUnsafe<void>()
+    const interrupting = Deferred.makeUnsafe<void>()
+    const release = Deferred.makeUnsafe<void>()
+
+    const provider = scriptedProvider([
+      () => Stream.make(toolCall('wait'), responseEnded('ToolUse')),
+    ])
+
+    const { run, cancel, events } = await runWithLoop(
+      provider.layer,
+      [
+        {
+          name: 'wait',
+          parallel: true,
+          run: () =>
+            signal(started).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                signal(interrupting).pipe(Effect.andThen(Deferred.await(release))),
+              ),
+            ),
+        },
+      ],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* Effect.sync(() => {
+          using sqlite = new Database(database)
+
+          sqlite.run(`
+            CREATE TRIGGER reject_tool_result BEFORE INSERT ON thread_events
+            WHEN json_extract(NEW.payload, '$._tag') = 'ToolCallFinished'
+            BEGIN SELECT RAISE(ABORT, 'tool result write failed'); END
+          `)
+        })
+
+        yield* loop.submit(thread, 'wait here', 'Interrupt')
+
+        const running = yield* loop.run(thread).pipe(Effect.result, Effect.forkScoped)
+
+        yield* Deferred.await(started)
+
+        const cancelling = yield* loop.cancel(thread).pipe(Effect.result, Effect.forkScoped)
+
+        yield* Deferred.await(interrupting)
+
+        yield* signal(release)
+
+        const cancel = yield* Fiber.join(cancelling)
+        const run = yield* Fiber.join(running)
+
+        return { run, cancel, events: yield* store.read(thread) }
+      }),
+      database,
+    )
+
+    return { run, cancel, events, runId: provider.requestAt(0).runId }
+  })
+
+  expect(observed.run).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ThreadStoreError', operation: 'append' },
+  })
+
+  expect(observed.cancel._tag).toBe('Success')
+
+  expect(observed.events.filter((event) => event._tag === 'RunCancelled')).toMatchObject([
+    { _tag: 'RunCancelled', runId: observed.runId },
+  ])
+})
+
+test('delivers input queued before restart exactly once', async () => {
+  const observed = await withDatabase(async (database) => {
+    const before = scriptedProvider([])
+
+    const queued = await runWithLoop(
+      before.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+        const inputId = yield* loop.submit(thread, 'queued before restart', 'Interrupt')
+
+        return { inputId, events: yield* store.read(thread) }
+      }),
+      database,
+    )
+
+    const after = scriptedProvider([stop])
+
+    const events = await runWithLoop(
+      after.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.run(thread)
+
+        yield* loop.run(thread)
+
+        return yield* store.read(thread)
+      }),
+      database,
+    )
+
+    return { queued, events, requests: after.requests }
+  })
+
+  expect(observed.queued.events).toEqual([
+    {
+      _tag: 'InputQueued',
+      sequence: 1,
+      inputId: observed.queued.inputId,
+      delivery: 'Interrupt',
+      text: 'queued before restart',
+    },
+  ])
+
+  expect(observed.events).toMatchObject([
+    { _tag: 'InputQueued', sequence: 1 },
+    { _tag: 'InputAccepted', sequence: 2, inputId: observed.queued.inputId },
+    { _tag: 'RunEnded', sequence: 3 },
+  ])
+
+  expect(observed.requests.map((request) => request.messages)).toEqual([
+    [{ _tag: 'UserMessage', text: 'queued before restart' }],
+  ])
+})
+
+test('keeps queued follow-up input out of a resumed run', async () => {
+  const observed = await withDatabase(async (database) => {
+    const before = scriptedProvider([
+      () => Stream.make(responseEnded('Stop', true)),
+      () => Stream.fail(new ProviderError({ reason: 'StreamFailed' })),
+    ])
+
+    const queued = await runWithLoop(
+      before.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const initial = yield* loop.submit(thread, 'initial input', 'Interrupt')
+        const failure = yield* loop.run(thread).pipe(Effect.flip)
+        const followUp = yield* loop.submit(thread, 'older follow-up', 'FollowUp')
+        const interrupt = yield* loop.submit(thread, 'newer interrupt', 'Interrupt')
+
+        return { initial, failure, followUp, interrupt }
+      }),
+      database,
+    )
+
+    const after = scriptedProvider([stop, stop])
+
+    const events = await runWithLoop(
+      after.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.run(thread)
+
+        return yield* store.read(thread)
+      }),
+      database,
+    )
+
+    return { queued, events, initialRun: before.requestAt(0).runId, after }
+  })
+
+  const { queued, events, initialRun, after } = observed
+  const resumed = after.requestAt(0)
+
+  expect(queued.failure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(resumed.runId).toBe(initialRun)
+
+  expect(resumed.messages).toEqual([
+    { _tag: 'UserMessage', text: 'initial input' },
+    { _tag: 'UserMessage', text: 'newer interrupt' },
+  ])
+
+  const next = after.requestAt(1)
+
+  expect(next.runId).not.toBe(initialRun)
+  expect(next.messages.at(-1)).toEqual({ _tag: 'UserMessage', text: 'older follow-up' })
+
+  expect(events.filter((event) => event._tag !== 'InputQueued')).toMatchObject([
+    { _tag: 'InputAccepted', inputId: queued.initial, runId: initialRun },
+    { _tag: 'InputAccepted', inputId: queued.interrupt, runId: initialRun },
+    { _tag: 'RunEnded', runId: initialRun },
+    { _tag: 'InputAccepted', inputId: queued.followUp, runId: next.runId },
+    { _tag: 'RunEnded', runId: next.runId },
+  ])
+})
+
+test('rejects a repeated tool call ID after reopening SQLite', async () => {
+  const observed = await withDatabase(async (database, marker) => {
+    const call = toolCall('write-marker', 'write-once')
+
+    const tools = [
+      {
+        name: 'write-marker',
+        parallel: false,
+        run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
+      },
+    ]
+
+    const before = scriptedProvider([
+      () =>
+        Stream.make(call).pipe(
+          Stream.concat(Stream.fail(new ProviderError({ reason: 'StreamFailed' }))),
+        ),
+    ])
+
+    const initialFailure = await runWithLoop(
+      before.layer,
+      tools,
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+
+        yield* loop.submit(thread, 'write once', 'Interrupt')
+
+        return yield* loop.run(thread).pipe(Effect.flip)
+      }),
+      database,
+    )
+
+    const after = scriptedProvider([() => Stream.make(call, responseEnded('ToolUse')), stop])
+
+    const { retry, events } = await runWithLoop(
+      after.layer,
+      tools,
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+        const retry = yield* loop.run(thread).pipe(Effect.result)
+
+        return { retry, events: yield* store.read(thread) }
+      }),
+      database,
+    )
+
+    return {
+      initialFailure,
+      retry,
+      events,
+      marker: await readFile(marker, 'utf8'),
+      initialRun: before.requestAt(0).runId,
+      resumedRun: after.requestAt(0).runId,
+    }
+  })
+
+  expect(observed.initialFailure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(observed.resumedRun).toBe(observed.initialRun)
+
+  expect(observed.retry).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'DuplicateToolCall' },
+  })
+
+  expect(observed.events.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
+    {
+      runId: observed.initialRun,
+      toolCallId: 'write-once',
+      outcome: { _tag: 'Completed', content: 'wrote marker' },
+    },
+  ])
+
+  expect(observed.marker).toBe('x')
+})
+
+const crashChild = async (database: string, marker: string) => {
+  const fixture = fileURLToPath(new URL('./agent-loop-crash.fixture.ts', import.meta.url))
+
+  const child = Bun.spawn([process.execPath, fixture, database, marker], {
+    stdin: 'pipe',
+    stdout: 'pipe',
+    stderr: 'inherit',
+  })
+
+  const output = child.stdout.getReader()
+
+  try {
+    const ready = await Effect.runPromise(
+      Effect.promise(() => output.read()).pipe(Effect.timeout('2 seconds')),
+    )
+
+    if (ready.done || new TextDecoder().decode(ready.value) !== '!') {
+      throw new Error('The child exited before the tool wrote its marker')
+    }
+
+    const beforeKill = await readFile(marker, 'utf8')
+
+    child.kill('SIGKILL')
+
+    await child.exited
+
+    return { beforeKill, signal: child.signalCode }
+  } finally {
+    if (child.exitCode === null) {
+      child.kill('SIGKILL')
+    }
+
+    await child.exited
+
+    await output.cancel()
+  }
+}
+
+const recoverAfterCrash = () =>
+  withDatabase(async (database, marker) => {
+    const crashed = await crashChild(database, marker)
+
+    const beforeRestart = await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        return yield* store.read(thread)
+      }).pipe(Effect.provide(ThreadStore.sqlite(database))),
+    )
+
+    const provider = scriptedProvider([stop])
+
+    const tools = [
+      {
+        name: 'write-marker',
+        parallel: false,
+        run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
+      },
+    ]
+
+    const recovered = await runWithLoop(
+      provider.layer,
+      tools,
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.run(thread)
+
+        return yield* store.read(thread)
+      }),
+      database,
+    )
+
+    const markerAfterRecovery = await readFile(marker, 'utf8')
+
+    const thirdProvider = scriptedProvider([])
+
+    const third = await runWithLoop(
+      thirdProvider.layer,
+      tools,
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+        const result = yield* loop.run(thread).pipe(Effect.result)
+
+        return { result, events: yield* store.read(thread) }
+      }),
+      database,
+    )
+
+    return {
+      crashed,
+      beforeRestart,
+      recovered,
+      markerAfterRecovery,
+      requests: provider.requests,
+      third,
+      thirdRequests: thirdProvider.requests,
+    }
+  })
+
+describe('after a process crash', () => {
+  let observed: Awaited<ReturnType<typeof recoverAfterCrash>>
+
+  beforeAll(async () => {
+    observed = await recoverAfterCrash()
+  })
+
+  test('retires started and unstarted calls after SIGKILL without running them again', () => {
+    expect(observed.crashed).toEqual({ beforeKill: 'x', signal: 'SIGKILL' })
+
+    expect(
+      observed.beforeRestart
+        .filter((event) => event._tag === 'ToolCallStarted')
+        .map((event) => String(event.toolCallId)),
+    ).toEqual(['started'])
+
+    expect(observed.beforeRestart.filter((event) => event._tag === 'ToolCallFinished')).toEqual([])
+
+    expect(observed.recovered.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
+      { toolCallId: ToolCallId.make('started'), outcome: { _tag: 'InterruptedByRestart' } },
+      { toolCallId: ToolCallId.make('waiting'), outcome: { _tag: 'NotRunAfterRestart' } },
+    ])
+
+    expect(observed.markerAfterRecovery).toBe('x')
+    expect(observed.requests).toHaveLength(1)
+
+    expect(
+      observed.requests[0]?.messages.filter((message) => message._tag === 'ToolResult'),
+    ).toEqual([
+      {
+        _tag: 'ToolResult',
+        toolCallId: ToolCallId.make('started'),
+        outcome: { _tag: 'InterruptedByRestart' },
+      },
+      {
+        _tag: 'ToolResult',
+        toolCallId: ToolCallId.make('waiting'),
+        outcome: { _tag: 'NotRunAfterRestart' },
+      },
+    ])
+  })
+
+  test('recovers a call waiting for the exclusive lock as not run', () => {
+    expect(
+      observed.beforeRestart.find(
+        (event) =>
+          event._tag === 'ItemCompleted' &&
+          event.item._tag === 'ToolCall' &&
+          event.item.toolCallId === 'waiting',
+      ),
+    ).toMatchObject({ item: { _tag: 'ToolCall', toolCallId: 'waiting' } })
+
+    expect(
+      observed.recovered.filter(
+        (event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'waiting',
+      ),
+    ).toMatchObject([{ outcome: { _tag: 'NotRunAfterRestart' } }])
+  })
+
+  test('appends no recovery events on a third loop instance', () => {
+    expect(observed.third.result._tag).toBe('Success')
+    expect(observed.third.events).toEqual(observed.recovered)
+    expect(observed.thirdRequests).toEqual([])
+  })
+})
