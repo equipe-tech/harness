@@ -254,6 +254,62 @@ test('replays only the same model signature and preserves foreign call IDs on bo
   expect(sent[2]?.session).not.toBe(session)
 })
 
+test.each([
+  ['failed', { _tag: 'Failed', message: 'Lookup denied' }, 'Tool failed: Lookup denied'],
+  ['cancelled', { _tag: 'Cancelled' }, 'The tool call was cancelled.'],
+  [
+    'not run after restart',
+    { _tag: 'NotRunAfterRestart' },
+    'Restart stopped the tool before it ran.',
+  ],
+  [
+    'interrupted by restart',
+    { _tag: 'InterruptedByRestart' },
+    'Restart interrupted the tool. It may have partly run.',
+  ],
+] as const)(
+  'replays the %s tool outcome with its original call ID',
+  async (_name, outcome, output) => {
+    const toolCallId = ToolCallId.make('toolu_replay')
+
+    const input: ModelRequest = {
+      ...request,
+      messages: [
+        {
+          _tag: 'ModelResponse',
+          responseId: request.responseId,
+          items: [{ _tag: 'ToolCall', name: 'lookup', toolCallId, arguments: {} }],
+        },
+        { _tag: 'ToolResult', toolCallId, outcome },
+      ],
+    }
+
+    const sent: Array<unknown> = []
+
+    await invoke(
+      (incoming) =>
+        requestJson(incoming).pipe(
+          Effect.map((body) => {
+            sent.push(body)
+
+            return sse(terminal)
+          }),
+        ),
+      input,
+    )
+
+    expect(sent).toMatchObject([
+      {
+        input: [
+          { role: 'developer', content: 'Test prompt' },
+          { type: 'function_call', call_id: 'toolu_replay' },
+          { type: 'function_call_output', call_id: 'toolu_replay', output },
+        ],
+      },
+    ])
+  },
+)
+
 test('aborts the HTTP request when a pending stream is interrupted', async () => {
   const signal = await execute(
     Effect.gen(function* () {
