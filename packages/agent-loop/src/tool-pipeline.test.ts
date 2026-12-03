@@ -21,7 +21,7 @@ const invokeNested = (output: (path: string, context: ToolContext) => ToolOutput
     const cancel = yield* Deferred.make<void>()
     const execute = makeToolPipeline(store, registry, cwd)
 
-    return yield* execute(
+    const result = yield* execute(
       ThreadId.make('worker'),
       { id: RunId.make('run'), lock, cancel },
       {
@@ -30,6 +30,8 @@ const invokeNested = (output: (path: string, context: ToolContext) => ToolOutput
         arguments: { path: 'output.txt' },
       },
     )
+
+    return { result, events: yield* store.read(ThreadId.make('worker')) }
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -53,7 +55,7 @@ const invokeNested = (output: (path: string, context: ToolContext) => ToolOutput
 test('runs a nested invocation without a response item or direct output projection', async () => {
   const content = 'complete\n'.repeat(10_000)
 
-  const result = await Effect.runPromise(
+  const { result, events } = await Effect.runPromise(
     invokeNested((path, context) => ({ path, content, ...context })),
   )
 
@@ -68,6 +70,13 @@ test('runs a nested invocation without a response item or direct output projecti
       workingDirectory: '/fixture/worker',
     },
   })
+
+  expect(events.map(({ _tag }) => _tag)).toEqual(['ToolCallStarted', 'ToolCallFinished'])
+
+  expect(events).toMatchObject([
+    { runId: 'run', toolCallId: 'cell-call' },
+    { runId: 'run', toolCallId: 'cell-call', outcome: result },
+  ])
 })
 
 test('returns all oversized nested text without creating a spill file', async () => {
@@ -76,7 +85,7 @@ test('returns all oversized nested text without creating a spill file', async ()
   const directory = await mkdtemp(join(tmpdir(), 'harness-nested-output-'))
 
   try {
-    const result = await Effect.runPromise(
+    const { result } = await Effect.runPromise(
       invokeNested(() => content).pipe(Effect.provide(ToolOutputSpill.layer(directory))),
     )
 
