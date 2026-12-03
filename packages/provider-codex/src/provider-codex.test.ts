@@ -551,11 +551,16 @@ test.each([
   })
 })
 
-test('does not commit an incomplete tool call on an output limit', async () => {
+test('keeps closed text but discards an incomplete tool call on an output limit', async () => {
   const result = await invoke(() =>
     Effect.succeed(
       sse(
         [
+          item({
+            type: 'message',
+            status: 'incomplete',
+            content: [{ type: 'output_text', text: 'The first two results are' }],
+          }),
           item({
             type: 'function_call',
             call_id: 'call_partial',
@@ -577,6 +582,39 @@ test('does not commit an incomplete tool call on an output limit', async () => {
 
   expect(result).toMatchObject({
     _tag: 'Success',
-    success: [{ _tag: 'ResponseEnded', stopReason: 'Length', unfinished: false }],
+    success: [
+      { _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'The first two results are' } },
+      { _tag: 'ResponseEnded', stopReason: 'Length', unfinished: false },
+    ],
+  })
+})
+
+test('classifies a failed response.done before reading usage', async () => {
+  const data = frame('response.done', {
+    response: {
+      status: 'failed',
+      error: { code: 'usage_limit_reached' },
+      usage: { input_tokens: -1 },
+    },
+  })
+
+  expect(await invoke(() => Effect.succeed(sse(data)))).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'RateLimited' },
+  })
+})
+
+test('rejects an unfinished turn when replaying the request cannot advance it', async () => {
+  const unfinished = frame('response.completed', { response: { end_turn: false } })
+  const transient = text('Transient output') + item({ type: 'reasoning', summary: [] })
+
+  expect(await invoke(() => Effect.succeed(sse(transient + unfinished)))).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'InvalidResponse' },
+  })
+
+  expect(await invoke(() => Effect.succeed(sse(message('Saved') + unfinished)))).toMatchObject({
+    _tag: 'Success',
+    success: [{ _tag: 'ItemClosed' }, { _tag: 'ResponseEnded', unfinished: true }],
   })
 })

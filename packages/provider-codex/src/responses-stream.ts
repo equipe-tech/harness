@@ -34,29 +34,30 @@ const FunctionCallItem = Schema.Struct({
 
 const ItemDone = Schema.Struct({ item: Schema.Unknown })
 
-const Usage = Schema.Struct({
-  input_tokens: Schema.Natural,
-  output_tokens: Schema.Natural,
-  input_tokens_details: Schema.optionalKey(
-    Schema.NullOr(
-      Schema.Struct({
-        cached_tokens: Schema.optionalKey(Schema.Natural),
-        cache_write_tokens: Schema.optionalKey(Schema.Natural),
-      }),
+const Usage = Schema.NullishOr(
+  Schema.Struct({
+    input_tokens: Schema.Natural,
+    output_tokens: Schema.Natural,
+    input_tokens_details: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          cached_tokens: Schema.optionalKey(Schema.Natural),
+          cache_write_tokens: Schema.optionalKey(Schema.Natural),
+        }),
+      ),
     ),
-  ),
-})
+  }),
+)
 
 const Terminal = Schema.Struct({
   response: Schema.Struct({
     status: Schema.optionalKey(Schema.Literals(['completed', 'incomplete', 'failed', 'cancelled'])),
     end_turn: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
     incomplete_details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ reason: Schema.String }))),
-    usage: Schema.optionalKey(Schema.NullOr(Usage)),
+    error: Schema.optionalKey(Schema.NullOr(ErrorBody.fields.error)),
+    usage: Schema.optionalKey(Schema.Unknown),
   }),
 })
-
-const Failed = Schema.Struct({ response: ErrorBody })
 
 const ErrorEvent = Schema.Struct({
   code: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -102,8 +103,27 @@ const readParts = (
 ) =>
   Effect.forEach(parts ?? [], (part) => readPart(part, textType)).pipe(Effect.map(Array.getSomes))
 
-const partial = (status: typeof ItemStatus.Type | undefined) =>
-  status === 'incomplete' || status === 'in_progress'
+const closeReasoning = Effect.fnUntraced(function* (item: unknown, model: string) {
+  const { summary, content, encrypted_content } = yield* decode(
+    ReasoningItem,
+    item,
+    'reasoning item',
+  )
+
+  const summaryText = yield* readParts(summary, 'summary_text')
+  const contentText = yield* readParts(content, 'reasoning_text')
+  const text = summaryText.join('\n\n') || contentText.join('\n\n')
+
+  if (encrypted_content) {
+    return Option.some<ResponseItem>({
+      _tag: 'Reasoning',
+      text,
+      signature: { model, value: encrypted_content },
+    })
+  }
+
+  return text ? Option.some<ResponseItem>({ _tag: 'Reasoning', text }) : Option.none<ResponseItem>()
+})
 
 const closeItem = Effect.fnUntraced(function* (item: unknown, model: string) {
   const { type } = yield* decode(Envelope, item, 'closed item type')
@@ -112,32 +132,18 @@ const closeItem = Effect.fnUntraced(function* (item: unknown, model: string) {
     case 'message': {
       const { content, status } = yield* decode(MessageItem, item, 'message item')
       const parts = yield* readParts(content, 'output_text')
+      const text = parts.join('')
 
-      return partial(status) || parts.length === 0
+      return status === 'in_progress' || !text
         ? Option.none<ResponseItem>()
-        : Option.some<ResponseItem>({ _tag: 'AssistantText', text: parts.join('') })
+        : Option.some<ResponseItem>({ _tag: 'AssistantText', text })
     }
-    case 'reasoning': {
-      const { summary, content, encrypted_content } = yield* decode(
-        ReasoningItem,
-        item,
-        'reasoning item',
-      )
-
-      const summaryText = yield* readParts(summary, 'summary_text')
-      const contentText = yield* readParts(content, 'reasoning_text')
-      const text = summaryText.join('\n\n') || contentText.join('\n\n')
-
-      return Option.some<ResponseItem>(
-        encrypted_content
-          ? { _tag: 'Reasoning', text, signature: { model, value: encrypted_content } }
-          : { _tag: 'Reasoning', text },
-      )
-    }
+    case 'reasoning':
+      return yield* closeReasoning(item, model)
     case 'function_call': {
       const call = yield* decode(FunctionCallItem, item, 'function call item')
 
-      if (partial(call.status)) {
+      if (call.status === 'incomplete' || call.status === 'in_progress') {
         return Option.none<ResponseItem>()
       }
 
@@ -153,7 +159,7 @@ const closeItem = Effect.fnUntraced(function* (item: unknown, model: string) {
   }
 })
 
-const readUsage = (usage: typeof Terminal.Type.response.usage) => {
+const readUsage = (usage: typeof Usage.Type) => {
   if (!usage) {
     return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   }
@@ -169,27 +175,61 @@ const readUsage = (usage: typeof Terminal.Type.response.usage) => {
   }
 }
 
+type ResponseProgress = 'Empty' | 'Output' | 'ToolCall'
+
+const advanceProgress = (
+  progress: ResponseProgress,
+  event: Option.Option<ProviderEvent>,
+): ResponseProgress => {
+  if (Option.isNone(event) || event.value._tag !== 'ItemClosed') {
+    return progress
+  }
+
+  if (event.value.item._tag === 'ToolCall') {
+    return 'ToolCall'
+  }
+
+  return progress === 'Empty' ? 'Output' : progress
+}
+
+const terminalFailure = (
+  { status, error, incomplete_details }: typeof Terminal.Type.response,
+  type: string,
+) => {
+  if (status === 'failed' || type === 'response.failed') {
+    return responsesFailure(undefined, error?.code ?? error?.type)
+  }
+
+  if (status === 'cancelled' || incomplete_details?.reason === 'content_filter') {
+    return responsesFailure()
+  }
+}
+
 const endResponse = Effect.fnUntraced(function* (
   data: Schema.Json,
   type: string,
-  calledTool: boolean,
+  progress: ResponseProgress,
 ) {
   const { response } = yield* decode(Terminal, data, 'terminal event')
-  const { status, usage, end_turn, incomplete_details } = response
-  const incomplete = type === 'response.incomplete' || status === 'incomplete'
+  const failure = terminalFailure(response, type)
 
-  if (
-    status === 'failed' ||
-    status === 'cancelled' ||
-    incomplete_details?.reason === 'content_filter'
-  ) {
-    return yield* responsesFailure()
+  if (failure) {
+    return yield* failure
   }
+
+  const incomplete = type === 'response.incomplete' || response.status === 'incomplete'
+  const unfinished = !incomplete && response.end_turn === false
+
+  if (unfinished && progress === 'Empty') {
+    return yield* invalid('unfinished response with no replayable items')
+  }
+
+  const usage = yield* decode(Usage, response.usage, 'usage')
 
   return Option.some<ProviderEvent>({
     _tag: 'ResponseEnded',
-    stopReason: incomplete ? 'Length' : calledTool ? 'ToolUse' : 'Stop',
-    unfinished: !incomplete && end_turn === false,
+    stopReason: incomplete ? 'Length' : progress === 'ToolCall' ? 'ToolUse' : 'Stop',
+    unfinished,
     usage: readUsage(usage),
   })
 })
@@ -200,7 +240,11 @@ const streamError = Effect.fnUntraced(function* (data: Schema.Json) {
   return yield* responsesFailure(undefined, code ?? error?.code ?? error?.type)
 })
 
-const translate = Effect.fnUntraced(function* (raw: string, model: string, calledTool: boolean) {
+const translate = Effect.fnUntraced(function* (
+  raw: string,
+  model: string,
+  progress: ResponseProgress,
+) {
   const data = yield* decode(EventData, raw, 'SSE data')
   const { type } = yield* decode(Envelope, data, 'event envelope')
 
@@ -220,16 +264,10 @@ const translate = Effect.fnUntraced(function* (raw: string, model: string, calle
     case 'response.completed':
     case 'response.done':
     case 'response.incomplete':
-      return yield* endResponse(data, type, calledTool)
+    case 'response.failed':
+      return yield* endResponse(data, type, progress)
     case 'error':
       return yield* streamError(data)
-    case 'response.failed': {
-      const {
-        response: { error },
-      } = yield* decode(Failed, data, 'failure event')
-
-      return yield* responsesFailure(undefined, error.code ?? error.type)
-    }
     default:
       return Option.none<ProviderEvent>()
   }
@@ -258,20 +296,10 @@ export const responsesStream = (response: HttpClientResponse.HttpClientResponse,
         ),
     }),
     Stream.mapAccumEffect(
-      () => false,
-      (calledTool, { data }) =>
-        translate(data, model, calledTool).pipe(
-          Effect.map(
-            (event) =>
-              [
-                calledTool ||
-                  Option.exists(
-                    event,
-                    (value) => value._tag === 'ItemClosed' && value.item._tag === 'ToolCall',
-                  ),
-                Option.toArray(event),
-              ] as const,
-          ),
+      (): ResponseProgress => 'Empty',
+      (progress, { data }) =>
+        translate(data, model, progress).pipe(
+          Effect.map((event) => [advanceProgress(progress, event), Option.toArray(event)] as const),
         ),
     ),
     Stream.concat(
