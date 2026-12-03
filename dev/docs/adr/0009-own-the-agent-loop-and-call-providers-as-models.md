@@ -47,7 +47,7 @@ This amends the dependency rule of [ADR-0001](0001-build-on-effect-and-effect-ui
 
 ## Later decision
 
-2026-12-03: [ADR-0019](0019-run-tools-without-approvals-or-a-sandbox.md) proposes that the agent loop run tools without approvals. The loop still owns tool execution and would own approvals if a later decision adds them.
+2026-12-03: [ADR-0019](0019-run-tools-without-approvals-or-a-sandbox.md) sets the policy that the agent loop runs tools without approvals. The loop still owns tool execution and would own approvals if a later decision adds them.
 
 ## References
 

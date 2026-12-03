@@ -27,6 +27,10 @@ The agent loop still owns execution. It validates arguments, applies the declare
 - The worktree is the main operational safety boundary, but it does not enforce access. Concurrent agents can still read and modify the same files or reach other worktrees. The run lock and file mutation lock coordinate specific tool calls, not all agent activity.
 - No provider's permission settings authorize Harness tools. Revisit this policy if approval or containment becomes necessary.
 
+## Later clarification
+
+2026-12-03: `exec_command` keeps the exclusive run lock until it returns. `write_stdin` selects its lock mode after decoding the call. A nonempty write takes the exclusive lock. An empty poll takes no lock. Cancel and interrupt prevent a pending launch or write. Once a process is launched and registered, or input is submitted, either stop requests the running result instead of killing the session. If the loop cannot record a new session handle, it releases the unpublished session.
+
 ## References
 
 - [ADR-0009](0009-own-the-agent-loop-and-call-providers-as-models.md), [ADR-0012](0012-run-the-agent-loop-item-by-item.md), and [ADR-0014](0014-work-through-code-mode.md).

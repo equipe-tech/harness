@@ -94,7 +94,10 @@ export const toolResult = (outcome: ToolOutcome) => {
     case 'NotRunAfterRestart':
       return { text: 'Restart stopped the tool before it ran.', isError: true }
     case 'InterruptedByRestart':
-      return { text: 'Restart interrupted the tool. It may have partly run.', isError: true }
+      return {
+        text: 'Restart interrupted the tool. It may have partly run, and a command process may still be running.',
+        isError: true,
+      }
   }
 }
 
