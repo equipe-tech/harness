@@ -22,5 +22,5 @@ export class SignInFailed extends Data.TaggedError('SignInFailed')<{
 }> {}
 
 export class RefreshFailed extends Data.TaggedError('RefreshFailed')<{
-  readonly reason: OAuthFailureReason
+  readonly reason: OAuthFailureReason | 'AccountChanged'
 }> {}

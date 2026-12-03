@@ -1,6 +1,18 @@
 import { expect, test } from 'bun:test'
 
-import { Cause, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from 'effect'
+import {
+  Cause,
+  DateTime,
+  Deferred,
+  Effect,
+  Equal,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Result,
+} from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -261,6 +273,102 @@ test.each([
   },
 )
 
+const replacementCredential = ChatGptCredential.make({
+  accountId,
+  accessToken: Redacted.make(accessToken),
+  refreshToken: Redacted.make(nextRefresh),
+  expiresAt: DateTime.makeUnsafe(20_000),
+})
+
+const recoverAccess = (
+  respond: (store: typeof CredentialStore.Service) => Effect.Effect<Response, StoreUnavailable>,
+  beforeRefresh: (
+    store: typeof CredentialStore.Service,
+  ) => Effect.Effect<void, StoreUnavailable> = () => Effect.void,
+) =>
+  run(
+    Effect.gen(function* () {
+      const store = yield* CredentialStore
+
+      const layer = authLayer(
+        () => respond(store).pipe(Effect.orDie),
+        Layer.succeed(CredentialStore, store),
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const initial = yield* auth.credential
+        const before = yield* store.get
+
+        yield* beforeRefresh(store)
+
+        const result = yield* auth.refreshRejectedAccess(initial).pipe(Effect.result)
+
+        return { result, before, after: yield* store.get }
+      }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(CredentialStore.layerMemory(entry))),
+  )
+
+test('does not refresh a different account that replaced the rejected credential', async () => {
+  const observed = await recoverAccess(unexpected, (store) => store.set(replacementCredential))
+
+  expect(observed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'RefreshFailed', reason: 'AccountChanged' },
+  })
+
+  expect(observed.after).toEqual(Option.some(replacementCredential))
+})
+
+test('reuses a fresh same-account credential saved before 401 recovery without a refresh grant', async () => {
+  const replacement = ChatGptCredential.make({
+    ...replacementCredential,
+    accountId: oldAccountId,
+    expiresAt: DateTime.makeUnsafe(600_000),
+  })
+
+  const observed = await recoverAccess(unexpected, (store) => store.set(replacement))
+
+  expect(
+    Result.map(observed.result, ({ accountId, accessToken }) => [
+      accountId,
+      Redacted.value(accessToken),
+    ]),
+  ).toEqual(Result.succeed([oldAccountId, accessToken]))
+
+  expect(Equal.equals(observed.after, Option.some(replacement))).toBe(true)
+})
+
+test('does not save a refresh response for a different account after a 401', async () => {
+  const observed = await recoverAccess(() => Effect.succeed(tokenResponse()))
+
+  expect(observed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'RefreshFailed', reason: 'AccountChanged' },
+  })
+
+  expect(observed.after).toEqual(observed.before)
+})
+
+test('does not overwrite another account saved while 401 recovery is refreshing', async () => {
+  const observed = await recoverAccess((store) =>
+    store
+      .set(replacementCredential)
+      .pipe(
+        Effect.as(
+          Response.json({ access_token: oldAccess, refresh_token: 'renewed', expires_in: 600 }),
+        ),
+      ),
+  )
+
+  expect(observed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'RefreshFailed', reason: 'AccountChanged' },
+  })
+
+  expect(observed.after).toEqual(Option.some(replacementCredential))
+})
+
 test('returns the replacement another process saved before refresh rejection', async () => {
   const replacement = ChatGptCredential.make({
     accessToken: Redacted.make('other-access'),
@@ -424,6 +532,77 @@ test('returns the rotation on write failure and retries saving it before reusing
   expect(
     Option.map(outcome.saved, (credential) => Redacted.value(credential.refreshToken)),
   ).toEqual(Option.some(nextRefresh))
+})
+
+test('drops an unsaved rotation when 401 recovery finds a newer same-account credential', async () => {
+  const rotatedAccess = `${oldAccess}-rotated`
+
+  const replacement = ChatGptCredential.make({
+    accountId: oldAccountId,
+    accessToken: Redacted.make('newer-access'),
+    refreshToken: Redacted.make(oldRefresh),
+    expiresAt: DateTime.makeUnsafe(600_000),
+  })
+
+  const observed = await run(
+    Effect.gen(function* () {
+      const saved = yield* CredentialStore
+      let rejectWrite = true
+
+      const store = Layer.succeed(CredentialStore, {
+        ...saved,
+        set: (credential) =>
+          Effect.suspend(() =>
+            rejectWrite
+              ? Effect.fail(new StoreUnavailable({ reason: 'Write' }))
+              : saved.set(credential),
+          ),
+      })
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const rejected = yield* auth.credential
+
+        const rotation = yield* auth.refreshRejectedAccess(rejected)
+
+        yield* saved.set(replacement)
+
+        rejectWrite = false
+
+        return {
+          rotation,
+          recovered: yield* auth.refreshRejectedAccess(rejected),
+          saved: yield* saved.get,
+        }
+      }).pipe(
+        Effect.provide(
+          authLayer(
+            () =>
+              Effect.sync(() =>
+                Response.json({
+                  access_token: rotatedAccess,
+                  refresh_token: nextRefresh,
+                  expires_in: 600,
+                }),
+              ),
+            store,
+          ),
+        ),
+      )
+    }).pipe(Effect.provide(CredentialStore.layerMemory(entry))),
+  )
+
+  expect(Redacted.value(observed.rotation.accessToken)).toBe(rotatedAccess)
+  expect(observed.recovered.accountId).toBe(oldAccountId)
+  expect(Redacted.value(observed.recovered.accessToken)).toBe('newer-access')
+
+  expect(Option.map(observed.saved, (value) => Redacted.value(value.refreshToken))).toEqual(
+    Option.some(oldRefresh),
+  )
+
+  expect(Option.map(observed.saved, (value) => Redacted.value(value.accessToken))).toEqual(
+    Option.some('newer-access'),
+  )
 })
 
 test('times out an unanswered refresh without deleting the stored credential', async () => {

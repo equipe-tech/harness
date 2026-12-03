@@ -41,6 +41,8 @@
       "name": "@harness/provider-codex",
       "dependencies": {
         "@effect/platform-bun": "catalog:",
+        "@harness/agent-loop": "workspace:*",
+        "@harness/contracts": "workspace:*",
         "effect": "catalog:",
       },
     },
