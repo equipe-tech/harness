@@ -1,0 +1,205 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+
+import { BunServices } from '@effect/platform-bun'
+import type { Tool } from '@harness/agent-loop/tool-registry'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber } from 'effect'
+import type { Schema } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
+import type { ChildProcessHandle } from 'effect/process/ChildProcessSpawner'
+
+import { verifyRipgrepBinary } from './ripgrep-binary.ts'
+import { makeSearchTools } from './search-tools.ts'
+
+let directory: string
+let workingDirectory: string
+let tools: ReadonlyArray<Tool>
+
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'harness-search-'))
+
+  workingDirectory = join(directory, 'worktree')
+
+  await Promise.all([
+    mkdir(join(workingDirectory, '.git'), { recursive: true }),
+    mkdir(join(workingDirectory, 'src', 'service'), { recursive: true }),
+    mkdir(join(workingDirectory, 'src', 'z-library'), { recursive: true }),
+  ])
+
+  await Promise.all([
+    writeFile(join(workingDirectory, '.gitignore'), 'ignored.txt\n'),
+    writeFile(join(workingDirectory, 'ignored.txt'), 'unlisted token\n'),
+    writeFile(join(workingDirectory, '.git', 'metadata.txt'), 'unlisted token\n'),
+    writeFile(join(workingDirectory, '.index.txt'), 'unlisted token\n'),
+    writeFile(
+      join(workingDirectory, 'src', 'service', 'handler.ts'),
+      'title\nparse[1]\ntail\nparse[2]\nagain parse[3]\n',
+    ),
+    writeFile(join(workingDirectory, 'src', 'service', 'helper.ts'), 'side effect\n'),
+    writeFile(join(workingDirectory, 'src', 'template.ts'), 'template\n'),
+    writeFile(join(workingDirectory, 'src', 'shell.sh'), 'PARSE[2]\n'),
+    writeFile(join(workingDirectory, 'src', 'z-library', 'hbdnler.ts'), 'alternate\n'),
+    writeFile(join(workingDirectory, 'legacy-handler.ts'), 'deprecated\n'),
+    writeFile(join(workingDirectory, 'src', 'unrelated.ts'), 'highlight '.repeat(150)),
+    writeFile(join(directory, 'external.txt'), 'External definition\n'),
+    writeFile(join(directory, 'corrupt-rg'), 'abd'),
+  ])
+
+  if (process.platform !== 'win32') {
+    await promisify(execFile)('mkfifo', [join(workingDirectory, 'blocked')])
+  }
+
+  tools = await Effect.runPromise(makeSearchTools.pipe(Effect.provide(BunServices.layer)))
+})
+
+afterAll(() => rm(directory, { recursive: true, force: true }))
+
+const invoke = (registered: ReadonlyArray<Tool>, name: string, args: Schema.Json) => {
+  const tool = registered.find(({ definition }) => definition.name === name)
+
+  if (tool === undefined) {
+    return Effect.die(new Error(`Missing tool ${name}`))
+  }
+
+  return tool.prepare(args).pipe(
+    Effect.flatMap((execute) =>
+      execute({
+        workingDirectory,
+        threadId: ThreadId.make('search-thread'),
+        runId: RunId.make('search-run'),
+        toolCallId: ToolCallId.make(name),
+      }),
+    ),
+  )
+}
+
+const run = (name: string, args: Schema.Json) => Effect.runPromise(invoke(tools, name, args))
+
+test('search respects ignore rules and finds hidden files outside .git', async () => {
+  expect(await run('search', { pattern: 'unlisted token' })).toBe('.index.txt:1: unlisted token')
+})
+
+test('files respects ignore rules and finds hidden files outside .git', async () => {
+  expect(await run('files', { query: '.txt' })).toBe('.index.txt')
+})
+
+test('search uses regex by default and reports the exact number of undisplayed matches', async () => {
+  expect(
+    await run('search', { pattern: 'parse\\[\\d\\]', path: 'src', limit: 1, context: 1 }),
+  ).toBe(
+    'src/service/handler.ts-1- title\nsrc/service/handler.ts:2: parse[1]\nsrc/service/handler.ts-3- tail\n[2 more matching lines. Narrow pattern, path, or glob.]',
+  )
+})
+
+test('search treats a literal pattern as text and filters by glob', async () => {
+  expect(
+    await run('search', {
+      pattern: 'PARSE[2]',
+      glob: 'src/**/*.ts',
+      ignoreCase: true,
+      literal: true,
+    }),
+  ).toBe('src/service/handler.ts:4: parse[2]')
+})
+
+test('search marks a shortened line', async () => {
+  expect(await run('search', { pattern: '^highlight' })).toBe(
+    `src/unrelated.ts:1: ${'highlight '.repeat(50)} [line truncated]`,
+  )
+})
+
+test('search distinguishes no matches from an invalid regex', async () => {
+  expect(await run('search', { pattern: 'missing symbol' })).toBe('No matches found.')
+
+  await expect(run('search', { pattern: '(' })).rejects.toMatchObject({
+    _tag: 'ToolFailure',
+    message: expect.stringContaining('unclosed group'),
+  })
+})
+
+test('search and files accept an absolute target outside the working directory', async () => {
+  const path = join(directory, 'external.txt')
+
+  expect(await run('search', { pattern: 'External', path })).toBe(
+    '../external.txt:1: External definition',
+  )
+
+  expect(await run('files', { query: 'external.txt', path })).toBe('../external.txt')
+})
+
+test('files ranks exact basenames above path substrings and fuzzy matches', async () => {
+  expect(await run('files', { query: 'handler.ts' })).toBe(
+    'src/service/handler.ts\nlegacy-handler.ts\nsrc/z-library/hbdnler.ts',
+  )
+})
+
+test('files ranks a transposed basename above other candidates', async () => {
+  expect(await run('files', { query: 'hadnler.ts' })).toBe(
+    'src/service/handler.ts\nsrc/z-library/hbdnler.ts',
+  )
+})
+
+test('files lets ripgrep resolve a glob under the scoped directory', async () => {
+  expect(await run('files', { glob: './service/**', path: 'src', limit: 1 })).toBe(
+    'src/service/handler.ts\n[1 more file. Narrow query, path, or glob.]',
+  )
+})
+
+test('provisioning rejects a binary whose checksum differs from the pin', async () => {
+  const verification = verifyRipgrepBinary(
+    join(directory, 'corrupt-rg'),
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  )
+
+  await expect(Effect.runPromise(verification)).rejects.toMatchObject({
+    _tag: 'ToolFailure',
+    message: expect.stringContaining('checksum mismatch'),
+  })
+})
+
+test.skipIf(process.platform === 'win32')(
+  'interrupting a blocked search reaps the ripgrep process',
+  async () => {
+    const { running, child } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        const started = yield* Deferred.make<ChildProcessHandle>()
+
+        const observing = ChildProcessSpawner.make((command) =>
+          spawner.spawn(command).pipe(Effect.tap((handle) => Deferred.succeed(started, handle))),
+        )
+
+        const registered = yield* makeSearchTools.pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observing),
+        )
+
+        const fiber = yield* invoke(registered, 'search', {
+          pattern: 'needle',
+          path: 'blocked',
+        }).pipe(Effect.forkScoped)
+
+        const child = yield* Deferred.await(started)
+
+        const running = yield* child.isRunning
+
+        yield* Fiber.interrupt(fiber)
+
+        return { running, child }
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    )
+
+    try {
+      expect(running).toBe(true)
+      expect(() => process.kill(child.pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+    } finally {
+      if (await Effect.runPromise(child.isRunning)) {
+        await Effect.runPromise(child.kill({ killSignal: 'SIGKILL' }))
+      }
+    }
+  },
+)
