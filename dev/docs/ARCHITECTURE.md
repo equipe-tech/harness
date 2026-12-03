@@ -45,7 +45,7 @@ harness CLI ──────local socket───┘        │              �
 | Orchestration | Deciders, the transactional commit, the outbox worker, tasks, dispatches, and mailboxes |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compaction and automated retries are later steps |
 | Code mode | Runs model scripts in an isolated runtime whose only reach is nested tool calls |
-| Tools | File, command, and orchestration operations that the agent loop runs for a model, without approvals or an OS sandbox and with a read-write lock per run |
+| `packages/tools` | File operations that the agent loop runs for a model, without approvals or an OS sandbox and with a read-write lock per run. Command and orchestration tools are later steps |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items and usage. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
 | Web app | Renders projects, threads, and the run timeline with Effect UI |
 | CLI | Calls the RPC group for people and scripts |

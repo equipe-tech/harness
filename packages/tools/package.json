@@ -1,0 +1,12 @@
+{
+  "name": "@harness/tools",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./read": "./src/read.ts"
+  },
+  "dependencies": {
+    "@harness/agent-loop": "workspace:*",
+    "effect": "catalog:"
+  }
+}
