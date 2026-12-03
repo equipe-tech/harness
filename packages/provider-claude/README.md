@@ -6,6 +6,15 @@ The application provides `ModelSettings` to `AgentLoop`. Pass `cwd` to `claudeLa
 
 The provider keeps at most one parked process per thread and four parked processes in total. It closes the least recently used process when the cache fills and closes an unused process after an hour. When a parked process can continue, the provider checks for reported billing restrictions before sending tool results over the MCP control channel. When a process cannot continue, its replacement imports the committed history. Structured import requires CLI 2.1.292 or later. Signed thinking is replayed only to the concrete model that signed it. The provider asks the CLI which model an alias selects and uses text when it cannot confirm a match. If the CLI does not acknowledge a held import frame, the provider starts a new process and sends one labeled text message. It also uses labeled text when structured import would change the recorded tool arguments.
 
+## Tool exchange
+
+The agent loop starts a tool when its block closes. The CLI asks for each result through an in-band MCP `tools/call`, one request at a time.
+
+- The provider sends a result only in reply to the matching `tools/call`. The CLI ignores a result that arrives before its request.
+- The provider does not wait for every `tools/call` before it replies to the first one.
+- A tool response ends when both `message_stop` and the first matching `tools/call` arrive, in either order. A response without a tool handoff ends at a successful `result`.
+- The provider never waits for a `rate_limit_event`, because the CLI does not send one for every response.
+
 ## Check the CLI protocol
 
 Run the probe from the repository root with the signed-in `claude` CLI on `PATH`:

@@ -19,7 +19,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Proposed |
 | [0013](adr/0013-compact-the-history-in-phases.md) | The agent loop compacts before, during, and after a run | Proposed |
 | [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
-| [0015](adr/0015-correlate-claude-tool-replies-and-retire-interrupted-processes.md) | Claude tool replies wait for a matching MCP request, and interrupted processes retire | Proposed |
+| [0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | An interrupt retires the Claude process, and a late overage can allow one more charged call | Proposed |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -54,7 +54,7 @@ The remaining package names are decided when each component lands.
 
 The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. If the provider reports a billing restriction, `run` commits `RunEnded` before returning the error. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
 
-The Claude provider reuses a CLI process only when the request extends the acknowledged history and matches the process launch settings. The agent loop receives each closed tool call and supplies committed results in the next request. On reuse, the provider checks for reported billing restrictions before matching those results to the CLI's in-band MCP requests. The CLI can report a charge after the reply has started another model call. [ADR-0015](adr/0015-correlate-claude-tool-replies-and-retire-interrupted-processes.md) describes this window. The provider also retires the process on interrupt, eviction, or one hour of inactivity while parked. A replacement imports the committed history.
+The Claude provider reuses a CLI process only when the request extends the acknowledged history and matches the process launch settings. The agent loop receives each closed tool call and supplies committed results in the next request. On reuse, the provider checks for reported billing restrictions before matching those results to the CLI's in-band MCP requests. The CLI can report a charge after the reply has started another model call. [ADR-0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) describes this window. The provider also retires the process on interrupt, eviction, or one hour of inactivity while parked. A replacement imports the committed history.
 
 The target flow adds the server, outbox, and compaction:
 
