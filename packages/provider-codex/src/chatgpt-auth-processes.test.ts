@@ -10,7 +10,14 @@ import type { HttpClientRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
 import { fileStore, startRefreshProcess } from './chatgpt-auth-process.fixture.ts'
-import { accessToken, authLayer, entry, run, unexpected } from './chatgpt-auth.fixture.ts'
+import {
+  accessToken,
+  authLayer,
+  entry,
+  nextRefresh,
+  run,
+  unexpected,
+} from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
@@ -33,25 +40,22 @@ const withFiles = async <A, E>(
   }
 }
 
-const deviceSignIn = (exchanged: Deferred.Deferred<void>) =>
-  Effect.fn(function* (request: HttpClientRequest.HttpClientRequest) {
-    switch (new URL(request.url).pathname) {
-      case '/api/accounts/deviceauth/usercode':
-        return Response.json({ device_auth_id: 'device-id', user_code: 'DEV-CODE', interval: '2' })
-      case '/api/accounts/deviceauth/token':
-        return Response.json({ authorization_code: 'grant', code_verifier: 'verifier' })
-      case '/oauth/token':
-        yield* Deferred.succeed(exchanged, undefined)
-
-        return Response.json({
-          access_token: accessToken,
-          refresh_token: signedInRefresh,
-          expires_in: 600,
-        })
-      default:
-        return yield* unexpected()
-    }
-  })
+const deviceSignIn = Effect.fn(function* (request: HttpClientRequest.HttpClientRequest) {
+  switch (new URL(request.url).pathname) {
+    case '/api/accounts/deviceauth/usercode':
+      return Response.json({ device_auth_id: 'device-id', user_code: 'DEV-CODE', interval: '2' })
+    case '/api/accounts/deviceauth/token':
+      return Response.json({ authorization_code: 'grant', code_verifier: 'verifier' })
+    case '/oauth/token':
+      return Response.json({
+        access_token: accessToken,
+        refresh_token: signedInRefresh,
+        expires_in: 600,
+      })
+    default:
+      return yield* unexpected()
+  }
+})
 
 const signOutDuringRefresh = () =>
   withFiles((credentialFile, lockFile) =>
@@ -83,48 +87,42 @@ const signInDuringRefresh = () =>
   withFiles((credentialFile, lockFile) =>
     Effect.gen(function* () {
       const prompted = yield* Deferred.make<void>()
-      const exchanged = yield* Deferred.make<void>()
+      const auth = yield* ChatGptAuth
+      const store = yield* CredentialStore
 
-      return yield* Effect.gen(function* () {
-        const auth = yield* ChatGptAuth
-        const store = yield* CredentialStore
+      const signIn = yield* auth
+        .signIn({ method: 'Device', onPrompt: () => Deferred.succeed(prompted, undefined) })
+        .pipe(Effect.result, Effect.forkChild({ startImmediately: true }))
 
-        const signIn = yield* auth
-          .signIn({ method: 'Device', onPrompt: () => Deferred.succeed(prompted, undefined) })
-          .pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.await(prompted)
 
-        yield* Deferred.await(prompted)
+      const refresh = yield* startRefreshProcess(credentialFile, lockFile)
 
-        const refresh = yield* startRefreshProcess(credentialFile, lockFile)
+      yield* refresh.printed('refreshing')
 
-        yield* refresh.printed('refreshing')
+      yield* TestClock.adjust('2 seconds')
 
-        yield* TestClock.adjust('2 seconds')
+      const signInResult = yield* Fiber.join(signIn)
 
-        yield* Deferred.await(exchanged)
+      yield* refresh.release
 
-        yield* refresh.release
+      yield* refresh.printed('done')
 
-        yield* refresh.printed('done')
-
-        yield* TestClock.adjust('1 second')
-
-        return {
-          signedIn: yield* Fiber.join(signIn),
-          saved: Option.map(yield* store.get, ({ refreshToken }) => Redacted.value(refreshToken)),
-          refreshExit: yield* refresh.exitCode,
-        }
-      }).pipe(
-        Effect.provide(
-          authLayer(
-            deviceSignIn(exchanged),
-            fileStore(credentialFile),
-            0,
-            CredentialLock.layerFile(lockFile),
-          ),
+      return {
+        signInResult,
+        saved: Option.map(yield* store.get, ({ refreshToken }) => Redacted.value(refreshToken)),
+        refreshExit: yield* refresh.exitCode,
+      }
+    }).pipe(
+      Effect.provide(
+        authLayer(
+          deviceSignIn,
+          fileStore(credentialFile),
+          0,
+          CredentialLock.layerFile(lockFile, 0),
         ),
-      )
-    }),
+      ),
+    ),
   )
 
 describe('while another process refreshes the ChatGPT credential', () => {
@@ -142,9 +140,14 @@ describe('while another process refreshes the ChatGPT credential', () => {
     expect(signedOut.status).toEqual({ _tag: 'SignedOut' })
   })
 
-  test('keeps a new sign-in instead of the delayed refresh rotation', () => {
+  test('refuses to save a new sign-in while the delayed refresh holds the lock', () => {
     expect(signedIn.refreshExit).toBe(0)
-    expect(signedIn.signedIn).toMatchObject({ _tag: 'SignedIn', accountId: 'acct-test' })
-    expect(signedIn.saved).toEqual(Option.some(signedInRefresh))
+
+    expect(signedIn.signInResult).toMatchObject({
+      _tag: 'Failure',
+      failure: { _tag: 'StoreUnavailable', reason: 'LockTimeout' },
+    })
+
+    expect(signedIn.saved).toEqual(Option.some(nextRefresh))
   })
 })
