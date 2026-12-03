@@ -80,6 +80,27 @@ test('reports the script line when JavaScript throws', async () => {
   })
 })
 
+test('reports the script line when a nested tool rejects', async () => {
+  const observation = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+
+      const cellId = yield* cells.start({
+        ...start('text("before");\nawait tools.check({});'),
+        tools: ['check'],
+        invoke: () => Effect.succeed({ _tag: 'Failed', message: 'invalid argument' }),
+      })
+
+      return yield* cells.observe(owner, cellId, observationOptions)
+    }),
+  )
+
+  expect(observation).toMatchObject({
+    state: { _tag: 'Failed', message: 'invalid argument', line: 2 },
+    output: 'before',
+  })
+})
+
 test('yields a cell with a pending nested call and collects it later', async () => {
   const { first, next, cellId } = await withCells(
     Effect.gen(function* () {

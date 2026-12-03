@@ -44,8 +44,12 @@ const prelude = `(invoke, print, names) => {
   const tools = Object.create(null);
   for (const name of parse(names)) {
     tools[name] = async (args) => {
-      const response = parse(await invoke(name, stringify(args ?? {}), new ScriptError().stack));
-      if (response._tag === 'Failure') throw new ScriptError(response.message);
+      const error = new ScriptError();
+      const response = parse(await invoke(name, stringify(args ?? {}), error.stack));
+      if (response._tag === 'Failure') {
+        error.message = response.message;
+        throw error;
+      }
       return response.value;
     };
   }
