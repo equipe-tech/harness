@@ -26,6 +26,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0016](0016-store-chatgpt-credentials-in-the-os-credential-store.md) | Store ChatGPT credentials in the OS credential store | Accepted |
 | [0017](0017-serialize-chatgpt-credential-changes-across-processes.md) | Serialize ChatGPT credential changes across processes | Accepted |
 | [0018](0018-bind-each-run-to-its-provider-account.md) | Bind each run to its provider account | Accepted |
+| [0019](0019-run-tools-without-approvals-or-a-sandbox.md) | Run tools without approvals or a sandbox | Proposed |
 
 ## When to write an ADR
 
