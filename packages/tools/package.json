@@ -4,17 +4,19 @@
   "type": "module",
   "exports": {
     "./apply-patch": "./src/apply-patch.ts",
+    "./command-sessions": "./src/command-sessions.ts",
+    "./command-tools": "./src/command-tools.ts",
     "./file-mutation-locks": "./src/file-mutation-locks.ts",
     "./read": "./src/read.ts",
     "./search-tools": "./src/search-tools.ts"
   },
   "dependencies": {
     "@harness/agent-loop": "workspace:*",
+    "@harness/contracts": "workspace:*",
     "@vscode/ripgrep": "1.18.0",
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/platform-bun": "catalog:",
-    "@harness/contracts": "workspace:*"
+    "@effect/platform-bun": "catalog:"
   }
 }
