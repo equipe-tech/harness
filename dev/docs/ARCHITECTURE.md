@@ -43,7 +43,7 @@ harness CLI ──────local socket───┘        │              �
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compaction and automated retries are later steps |
 | Code mode | Runs model scripts in an isolated runtime whose only reach is nested tool calls |
 | Tools | File, command, and orchestration operations that the agent loop runs for a model, with approvals and a read-write lock per run |
-| Providers (`packages/provider-claude`, `packages/provider-codex`) | Turn a model request into a streamed response. Claude parks up to four CLI processes, at most one per thread. Codex owns the ChatGPT sign-in and credential refresh. Codex model requests are not implemented yet |
+| Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items and usage. Claude parks up to four CLI processes. Codex uses ChatGPT sign-in and streams Responses over HTTP |
 | Web app | Renders projects, threads, the run timeline, and approval requests with Effect UI |
 | CLI | Calls the RPC group for people and scripts |
 
@@ -58,6 +58,10 @@ The developer sign-in script checks the OS credential store before starting brow
 ### A run
 
 The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. If the provider reports a billing restriction, `run` commits `RunEnded` before returning the error. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
+
+`modelRouterLayer` builds one index from the providers' static model catalogs. It selects the provider by model ID and rejects unknown IDs and unsupported thinking levels before sending a request. The loop consumes the same `ModelProvider` stream for all models.
+
+The Codex provider replays committed history on each request and uses a stable prompt cache key per thread. It passes tool calls to the loop as each SSE output item closes. An interrupt aborts the HTTP request. There is no process or held tool exchange.
 
 The Claude provider reuses a CLI process only when the request extends the acknowledged history and matches the process launch settings. The agent loop receives each closed tool call and supplies committed results in the next request. On reuse, the provider checks for reported billing restrictions before matching those results to the CLI's in-band MCP requests. The CLI can report a charge after the reply has started another model call. [ADR-0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) describes this window. The provider also retires the process on interrupt, eviction, or one hour of inactivity while parked. A replacement imports the committed history.
 
