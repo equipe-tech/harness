@@ -3,18 +3,19 @@ import { createHash, randomBytes } from 'node:crypto'
 import { Clock, Data, DateTime, Duration, Effect, Option, Redacted, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 
+import { SignInFailed } from './chatgpt-auth-error.ts'
 import type { OAuthFailureReason } from './chatgpt-auth-error.ts'
 import { ChatGptAccountId, ChatGptCredential } from './credential-store.ts'
 
 const clientId = 'app_EMoamEEZ73f0CkXaXp7hrann'
 const origin = 'https://auth.openai.com'
 const tokenUrl = `${origin}/oauth/token`
-const deviceRedirect = `${origin}/deviceauth/callback`
+export const deviceRedirect = `${origin}/deviceauth/callback`
 const accountClaim = 'https://api.openai.com/auth'
 
 export const callbackPort = 1455
 export const callbackPath = '/auth/callback'
-const browserRedirect = `http://localhost:${callbackPort}${callbackPath}`
+export const browserRedirect = (port: number) => `http://localhost:${port}${callbackPath}`
 export const deviceVerificationUrl = `${origin}/codex/device`
 
 const secret = Schema.RedactedFromValue(Schema.NonEmptyString)
@@ -47,7 +48,7 @@ const deviceCode = Schema.Struct({
 
 const deviceGrant = Schema.Struct({ authorization_code: secret, code_verifier: secret })
 
-const deviceError = Schema.Struct({
+const oauthError = Schema.Struct({
   error: Schema.Union([Schema.String, Schema.Struct({ code: Schema.String })]),
 })
 
@@ -103,6 +104,38 @@ const readJson =
       Effect.mapError(() => failure('InvalidResponse')),
     )
 
+const readErrorCode = (response: HttpClientResponse.HttpClientResponse) =>
+  readJson(oauthError)(response).pipe(
+    Effect.map(({ error }) => (typeof error === 'string' ? error : error.code)),
+    Effect.option,
+  )
+
+const refreshRejections = new Set([
+  'invalid_grant',
+  'refresh_token_expired',
+  'refresh_token_invalidated',
+  'refresh_token_reused',
+])
+
+const readTokenFailure = Effect.fn(function* (
+  response: HttpClientResponse.HttpClientResponse,
+  grant: 'authorization_code' | 'refresh_token',
+) {
+  if (rejected(response.status)) {
+    if (grant === 'authorization_code') {
+      return yield* Effect.fail(failure('Rejected'))
+    }
+
+    const code = yield* readErrorCode(response)
+
+    if (Option.isSome(code) && refreshRejections.has(code.value)) {
+      return yield* Effect.fail(failure('Rejected'))
+    }
+  }
+
+  return yield* Effect.fail(failure('UnexpectedStatus'))
+})
+
 const readPoll = Effect.fn(function* (
   response: HttpClientResponse.HttpClientResponse,
 ): Effect.fn.Return<DevicePoll, OAuthFailure> {
@@ -114,19 +147,14 @@ const readPoll = Effect.fn(function* (
     return { _tag: 'Pending' }
   }
 
-  const detail = yield* readJson(deviceError)(response).pipe(Effect.option)
+  const code = Option.getOrUndefined(yield* readErrorCode(response))
 
-  if (Option.isSome(detail)) {
-    const { error } = detail.value
-    const code = typeof error === 'string' ? error : error.code
+  if (code === 'deviceauth_authorization_pending') {
+    return { _tag: 'Pending' }
+  }
 
-    if (code === 'deviceauth_authorization_pending') {
-      return { _tag: 'Pending' }
-    }
-
-    if (code === 'slow_down') {
-      return { _tag: 'SlowDown' }
-    }
+  if (code === 'slow_down') {
+    return { _tag: 'SlowDown' }
   }
 
   return yield* Effect.fail(failure(rejected(response.status) ? 'Rejected' : 'UnexpectedStatus'))
@@ -135,30 +163,37 @@ const readPoll = Effect.fn(function* (
 export const browserAuthorization = () => {
   const verifier = randomBytes(32).toString('base64url')
   const state = randomBytes(32).toString('base64url')
-  const url = new URL(`${origin}/oauth/authorize`)
 
-  url.search = new URLSearchParams({
-    response_type: 'code',
-    client_id: clientId,
-    redirect_uri: browserRedirect,
-    scope: 'openid profile email offline_access',
-    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
-    code_challenge_method: 'S256',
+  return {
     state,
-    id_token_add_organizations: 'true',
-    codex_cli_simplified_flow: 'true',
-    originator: 'harness',
-  }).toString()
+    verifier: Redacted.make(verifier),
+    url: (redirectUri: string) => {
+      const url = new URL(`${origin}/oauth/authorize`)
 
-  return { url: url.href, state, verifier: Redacted.make(verifier) }
+      url.search = new URLSearchParams({
+        response_type: 'code',
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        scope: 'openid profile email offline_access',
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+        code_challenge_method: 'S256',
+        state,
+        id_token_add_organizations: 'true',
+        codex_cli_simplified_flow: 'true',
+        originator: 'harness',
+      }).toString()
+
+      return url.href
+    },
+  }
 }
 
 export const codexOAuth = (transport: HttpClient.HttpClient) => {
   const client = HttpClient.withScope(transport)
 
-  const send = <A>(
+  const send = <A, E>(
     request: HttpClientRequest.HttpClientRequest,
-    read: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, OAuthFailure>,
+    read: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, E>,
   ) =>
     client.execute(request).pipe(
       Effect.mapError(() => failure('Unavailable')),
@@ -172,40 +207,41 @@ export const codexOAuth = (transport: HttpClient.HttpClient) => {
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'error' }),
     )
 
-  const token = (params: Record<string, string>) =>
+  const token = (grant: 'authorization_code' | 'refresh_token', params: Record<string, string>) =>
     send(
       HttpClientRequest.post(tokenUrl).pipe(
-        HttpClientRequest.bodyUrlParams({ client_id: clientId, ...params }),
+        HttpClientRequest.bodyUrlParams({ client_id: clientId, grant_type: grant, ...params }),
       ),
-      (response) => {
-        if (received(response.status)) {
-          return readJson(tokenResponse)(response).pipe(Effect.flatMap(readToken))
-        }
-
-        return Effect.fail(failure(rejected(response.status) ? 'Rejected' : 'UnexpectedStatus'))
-      },
+      (response) =>
+        received(response.status)
+          ? readJson(tokenResponse)(response).pipe(Effect.flatMap(readToken))
+          : readTokenFailure(response, grant),
     )
 
   const exchange = (
-    method: 'Browser' | 'Device',
     code: Redacted.Redacted<string>,
     verifier: Redacted.Redacted<string>,
+    redirectUri: string,
   ) =>
-    token({
-      grant_type: 'authorization_code',
+    token('authorization_code', {
       code: Redacted.value(code),
       code_verifier: Redacted.value(verifier),
-      redirect_uri: method === 'Browser' ? browserRedirect : deviceRedirect,
+      redirect_uri: redirectUri,
     })
 
   const start = send(
     HttpClientRequest.post(`${origin}/api/accounts/deviceauth/usercode`).pipe(
       HttpClientRequest.bodyJsonUnsafe({ client_id: clientId }),
     ),
-    (response) =>
-      received(response.status)
-        ? readJson(deviceCode)(response)
-        : Effect.fail(failure('UnexpectedStatus')),
+    Effect.fn(function* (response) {
+      if (response.status === 404) {
+        return yield* Effect.fail(new SignInFailed({ reason: 'DeviceUnavailable' }))
+      }
+
+      return received(response.status)
+        ? yield* readJson(deviceCode)(response)
+        : yield* Effect.fail(failure('UnexpectedStatus'))
+    }),
   )
 
   const poll = (device: DeviceCode) =>
@@ -242,6 +278,6 @@ export const codexOAuth = (transport: HttpClient.HttpClient) => {
     start,
     awaitDeviceGrant,
     refresh: (refresh: Redacted.Redacted<string>) =>
-      token({ grant_type: 'refresh_token', refresh_token: Redacted.value(refresh) }),
+      token('refresh_token', { refresh_token: Redacted.value(refresh) }),
   }
 }

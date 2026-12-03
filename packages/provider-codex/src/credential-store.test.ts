@@ -11,44 +11,49 @@ const credential = ChatGptCredential.make({
   accountId: ChatGptAccountId.make('store-account'),
 })
 
-const roundTrip = await Effect.runPromise(
-  Effect.gen(function* () {
-    const store = yield* CredentialStore
+const roundTrip = () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* CredentialStore
 
-    yield* store.set(credential)
+      yield* store.set(credential)
 
-    const saved = yield* store.get
+      const saved = yield* store.get
 
-    yield* store.delete
+      yield* store.delete
 
-    yield* store.delete
+      yield* store.delete
 
-    return { saved, deleted: yield* store.get }
-  }).pipe(Effect.provide(CredentialStore.layerMemory())),
-)
+      return { saved, deleted: yield* store.get }
+    }).pipe(Effect.provide(CredentialStore.layerMemory())),
+  )
 
 const readEntry = (raw: string) =>
   Effect.runPromise(
     Effect.gen(function* () {
-      return yield* (yield* CredentialStore).get
+      return yield* Effect.flip((yield* CredentialStore).get)
     }).pipe(Effect.provide(CredentialStore.layerMemory(Redacted.make(raw)))),
   )
 
-const corrupt = await readEntry('not JSON')
+test('stores and deletes a credential through the JSON boundary', async () => {
+  const { saved, deleted } = await roundTrip()
 
-const foreign = await readEntry(
-  '{"_tag":"OtherCredential","accessToken":"foreign-access","refreshToken":"foreign-refresh","accountId":"foreign-account","expiresAt":1800000000000}',
-)
+  expect(Option.map(saved, (value) => Redacted.value(value.accessToken))).toEqual(
+    Option.some('store-access-fixture'),
+  )
 
-test('stores and deletes a credential through the JSON boundary', () => {
-  expect(roundTrip.saved).toEqual(Option.some(credential))
-  expect(roundTrip.deleted).toEqual(Option.none())
+  expect(Option.map(saved, (value) => Redacted.value(value.refreshToken))).toEqual(
+    Option.some('store-refresh-fixture'),
+  )
+
+  expect(saved).toEqual(Option.some(credential))
+  expect(deleted).toEqual(Option.none())
 })
 
-test('reads corrupt JSON as no credential', () => {
-  expect(corrupt).toEqual(Option.none())
-})
+test('rejects a foreign credential in the saved entry', async () => {
+  const foreign = await readEntry(
+    '{"_tag":"OtherCredential","accessToken":"foreign-access","refreshToken":"foreign-refresh","accountId":"foreign-account","expiresAt":1800000000000}',
+  )
 
-test('reads a foreign credential as no credential', () => {
-  expect(foreign).toEqual(Option.none())
+  expect(foreign).toMatchObject({ _tag: 'StoreUnavailable', reason: 'InvalidCredential' })
 })

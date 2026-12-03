@@ -1,7 +1,7 @@
-import { Deferred, Effect, Redacted } from 'effect'
+import { Deferred, Effect, Exit, Redacted, Schema } from 'effect'
 
 import { SignInFailed } from './chatgpt-auth-error.ts'
-import { callbackPath, callbackPort } from './chatgpt-oauth.ts'
+import { callbackPath } from './chatgpt-oauth.ts'
 
 const page = (status: number, body: string) =>
   new Response(body, {
@@ -16,7 +16,8 @@ const page = (status: number, body: string) =>
 const handleCallback = (
   request: Request,
   state: string,
-  result: Deferred.Deferred<Redacted.Redacted<string>, SignInFailed>,
+  authorization: Deferred.Deferred<Redacted.Redacted<string>, SignInFailed>,
+  completed: Deferred.Deferred<boolean>,
 ) => {
   const url = new URL(request.url)
 
@@ -29,9 +30,14 @@ const handleCallback = (
   }
 
   if (url.searchParams.has('error')) {
-    Deferred.doneUnsafe(result, Effect.fail(new SignInFailed({ reason: 'Denied' })))
+    const denied = Deferred.doneUnsafe(
+      authorization,
+      Effect.fail(new SignInFailed({ reason: 'Denied' })),
+    )
 
-    return page(400, 'ChatGPT denied sign-in. Return to Harness.')
+    return denied
+      ? page(400, 'ChatGPT denied sign-in. Return to Harness.')
+      : page(409, 'Authorization already received.')
   }
 
   const code = url.searchParams.get('code')
@@ -40,29 +46,67 @@ const handleCallback = (
     return page(400, 'Missing authorization code.')
   }
 
-  if (!Deferred.doneUnsafe(result, Effect.succeed(Redacted.make(code)))) {
+  if (!Deferred.doneUnsafe(authorization, Effect.succeed(Redacted.make(code)))) {
     return page(409, 'Authorization already received.')
   }
 
-  return page(200, 'Authorization received. Return to Harness to finish sign-in.')
+  return Effect.runPromise(Deferred.await(completed)).then((success) =>
+    success
+      ? page(200, 'Signed in to ChatGPT. Return to Harness.')
+      : page(502, 'Could not complete ChatGPT sign-in. Return to Harness.'),
+  )
 }
 
-export const chatGptCallback = Effect.fn(function* (state: string) {
-  const result = yield* Deferred.make<Redacted.Redacted<string>, SignInFailed>()
+const ipv6Unavailable = Schema.is(
+  Schema.Struct({
+    code: Schema.Literals(['EAFNOSUPPORT', 'EADDRNOTAVAIL']),
+  }),
+)
 
-  yield* Effect.acquireRelease(
-    Effect.try({
-      try: () =>
-        Bun.serve({
-          hostname: '127.0.0.1',
-          port: callbackPort,
-          reusePort: false,
-          fetch: (request) => handleCallback(request, state, result),
-        }),
-      catch: () => new SignInFailed({ reason: 'CallbackUnavailable' }),
+const unavailable = () => new SignInFailed({ reason: 'CallbackUnavailable' })
+
+const flushCallback = Effect.promise(
+  () =>
+    new Promise<void>((resolve) => {
+      setImmediate(resolve)
     }),
-    (server) => Effect.promise(() => server.stop()),
+)
+
+export const chatGptCallback = Effect.fn(function* (state: string, port: number) {
+  const authorization = yield* Deferred.make<Redacted.Redacted<string>, SignInFailed>()
+  const completed = yield* Deferred.make<boolean>()
+
+  const listen = (hostname: '127.0.0.1' | '::1', port: number) =>
+    Effect.acquireRelease(
+      Effect.try({
+        try: () =>
+          Bun.serve({
+            hostname,
+            port,
+            reusePort: false,
+            fetch: (request) => handleCallback(request, state, authorization, completed),
+          }),
+        catch: (error) => error,
+      }),
+      (server) => Effect.promise(() => server.stop(true)),
+    )
+
+  const ipv4 = yield* listen('127.0.0.1', port).pipe(Effect.mapError(unavailable))
+  const boundPort = ipv4.port
+
+  if (boundPort === undefined) {
+    return yield* Effect.fail(unavailable())
+  }
+
+  yield* listen('::1', boundPort).pipe(
+    Effect.asVoid,
+    Effect.catchIf(ipv6Unavailable, () => Effect.void),
+    Effect.mapError(unavailable),
   )
 
-  return Deferred.await(result)
+  yield* Effect.addFinalizer((exit) =>
+    Deferred.succeed(completed, Exit.isSuccess(exit)).pipe(Effect.andThen(flushCallback)),
+  )
+
+  return { port: boundPort, code: Deferred.await(authorization) }
 })

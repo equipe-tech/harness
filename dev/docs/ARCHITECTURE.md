@@ -53,7 +53,7 @@ The remaining package names are decided when each component lands.
 
 ### ChatGPT sign-in
 
-The developer sign-in script starts browser authorization with a loopback callback or uses a device code. The Codex auth service exchanges the authorization code and saves the credential in the OS credential store. When the Codex provider needs access, the auth service refreshes an expiring token and saves the replacement. A rejected refresh removes the saved credential. The agent loop and thread database do not access the sign-in.
+The developer sign-in script checks the OS credential store before starting browser or device authorization. The Codex auth service exchanges the authorization code and saves the credential. When the Codex provider needs access, the auth service refreshes an expiring token and saves the replacement. If the write fails, the auth layer keeps the replacement in memory and retries the write on the next access request. A rejected refresh removes the saved credential only if the store still has the rejected refresh token. The agent loop and thread database do not access the sign-in.
 
 ### A run
 

@@ -15,12 +15,13 @@
 ## Alternatives considered
 
 - **A file with mode `0600`.** A file works in headless environments without a credential service. Harness would have to manage file permissions and would leave raw tokens in a file that could be copied or included in backups.
+- **Share the Codex CLI's `~/.codex/auth.json`.** Both clients would rotate the same refresh token. Either client could invalidate the other's saved credential.
 
 ## Consequences
 
 The credential stays in macOS Keychain, libsecret on Linux, or Windows Credential Manager. There is no file fallback. Headless Linux still needs an available and unlocked Secret Service even when the operator signs in with a device code. Tests use an in-memory store, so CI needs neither a credential service nor a ChatGPT account.
 
-Refreshes share one operation within an auth layer. `Bun.secrets` does not coordinate token rotation across processes. Avoid changing the sign-in from multiple processes at once.
+Refreshes share one operation within an auth layer. If the OS credential store rejects a write, Harness keeps the rotation in memory and retries the write on the next access request. On a refresh rejection, Harness re-reads the store and deletes the saved credential only if it still has the rejected refresh token. `Bun.secrets` does not coordinate token rotation across processes. Avoid changing the sign-in from multiple processes at once.
 
 ## References
 
