@@ -5,6 +5,7 @@ import {
   scriptedProvider,
   signal,
   thread,
+  testToolDefinition,
   toolCall,
   writeMarker,
 } from './agent-loop.fixture.ts'
@@ -33,7 +34,7 @@ const provider = scriptedProvider([
 
 const tools = [
   {
-    name: 'write-marker',
+    ...testToolDefinition('write-marker'),
     parallel: false,
     run: () =>
       writeMarker(marker).pipe(

@@ -3,13 +3,33 @@ import { Context, Data } from 'effect'
 import type { Stream } from 'effect'
 
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
+import type { ToolDefinition } from './tool-registry.ts'
 
-export type ModelRequest = {
+export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+type ModelConfiguration = {
+  readonly model: string
+  readonly thinking: ThinkingLevel
+  readonly systemPrompt: string
+}
+
+export class ModelSettings extends Context.Service<ModelSettings, ModelConfiguration>()(
+  '@harness/agent-loop/ModelSettings',
+) {}
+
+export type ModelRequest = ModelConfiguration & {
   readonly threadId: ThreadId
   readonly runId: RunId
   readonly responseId: ResponseId
   readonly messages: ReadonlyArray<ModelMessage>
-  readonly tools: ReadonlyArray<string>
+  readonly tools: ReadonlyArray<ToolDefinition>
+}
+
+export type ModelUsage = {
+  readonly input: number
+  readonly output: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
 }
 
 export type ProviderEvent =
@@ -19,10 +39,17 @@ export type ProviderEvent =
       readonly _tag: 'ResponseEnded'
       readonly stopReason: 'Stop' | 'ToolUse' | 'Length'
       readonly unfinished: boolean
+      readonly usage: ModelUsage
     }
 
 export class ProviderError extends Data.TaggedError('ProviderError')<{
-  readonly reason: 'StreamFailed' | 'MissingResponseEnd' | 'DuplicateToolCall'
+  readonly reason:
+    | 'StreamFailed'
+    | 'MissingResponseEnd'
+    | 'DuplicateToolCall'
+    | 'ProcessFailed'
+    | 'UnsupportedCli'
+    | 'UsageCredits'
 }> {}
 
 export class ModelProvider extends Context.Service<

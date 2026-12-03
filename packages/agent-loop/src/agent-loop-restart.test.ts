@@ -16,6 +16,7 @@ import {
   signal,
   stop,
   thread,
+  testToolDefinition,
   toolCall,
   writeMarker,
 } from './agent-loop.fixture.ts'
@@ -48,7 +49,7 @@ test('commits cancellation before tool results and keeps the run closed', async 
       before.layer,
       [
         {
-          name: 'wait',
+          ...testToolDefinition('wait'),
           parallel: true,
           run: () => signal(started).pipe(Effect.andThen(Effect.never)),
         },
@@ -123,7 +124,7 @@ test('acknowledges durable cancellation when the run fails while settling', asyn
       provider.layer,
       [
         {
-          name: 'wait',
+          ...testToolDefinition('wait'),
           parallel: true,
           run: () =>
             signal(started).pipe(
@@ -314,7 +315,7 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
 
     const tools = [
       {
-        name: 'write-marker',
+        ...testToolDefinition('write-marker'),
         parallel: false,
         run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
       },
@@ -438,7 +439,7 @@ const recoverAfterCrash = () =>
 
     const tools = [
       {
-        name: 'write-marker',
+        ...testToolDefinition('write-marker'),
         parallel: false,
         run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
       },

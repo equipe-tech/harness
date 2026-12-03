@@ -11,6 +11,7 @@ import {
   signal,
   stop,
   thread,
+  testToolDefinition,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
@@ -34,7 +35,7 @@ test('starts a tool before its response ends', async () => {
 
   const tools: Array<Tool> = [
     {
-      name: 'read',
+      ...testToolDefinition('read'),
       parallel: true,
       run: () =>
         Effect.gen(function* () {
@@ -102,7 +103,7 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
     started: Deferred.Deferred<void>,
     release: Effect.Effect<void>,
   ): Tool => ({
-    name,
+    ...testToolDefinition(name),
     parallel,
     run: () =>
       Effect.gen(function* () {
@@ -193,13 +194,13 @@ test('completes sibling tool calls after a tool defects', async () => {
 
   const tools: Array<Tool> = [
     {
-      name: 'defective',
+      ...testToolDefinition('defective'),
       parallel: true,
       run: () =>
         Deferred.await(siblingStarted).pipe(Effect.andThen(Effect.die(new Error('Tool defect')))),
     },
     {
-      name: 'sibling',
+      ...testToolDefinition('sibling'),
       parallel: true,
       run: () =>
         signal(siblingStarted).pipe(
@@ -269,12 +270,16 @@ test('delivers tool results in call order after reverse completion', async () =>
 
   const tools: Array<Tool> = [
     {
-      name: 'first',
+      ...testToolDefinition('first'),
       parallel: true,
       run: () =>
         signal(firstStarted).pipe(Effect.andThen(Deferred.await(firstRelease)), Effect.as('one')),
     },
-    { name: 'second', parallel: true, run: () => signal(secondReturned).pipe(Effect.as('two')) },
+    {
+      ...testToolDefinition('second'),
+      parallel: true,
+      run: () => signal(secondReturned).pipe(Effect.as('two')),
+    },
   ]
 
   const events = await runWithLoop(

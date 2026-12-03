@@ -12,6 +12,7 @@ import {
   signal,
   stop,
   thread,
+  testToolDefinition,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
@@ -27,9 +28,14 @@ test('interrupts a response without discarding closed items or stopping started 
   const stopped = Deferred.makeUnsafe<void>()
   const openDraft: ProviderEvent = { _tag: 'TextDelta', text: 'unfinished draft' }
 
+  const reasoning: ProviderEvent = {
+    _tag: 'ItemClosed',
+    item: { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
+  }
+
   const provider = scriptedProvider([
     () =>
-      Stream.make(assistantText('saved text'), toolCall('read'), openDraft).pipe(
+      Stream.make(reasoning, assistantText('saved text'), toolCall('read'), openDraft).pipe(
         Stream.concat(hold(waiting)),
         Stream.ensuring(signal(stopped)),
       ),
@@ -38,7 +44,7 @@ test('interrupts a response without discarding closed items or stopping started 
 
   const tools: Array<Tool> = [
     {
-      name: 'read',
+      ...testToolDefinition('read'),
       parallel: true,
       run: () =>
         signal(started).pipe(Effect.andThen(Deferred.await(release)), Effect.as('contents')),
@@ -88,6 +94,15 @@ test('interrupts a response without discarding closed items or stopping started 
   const initial = provider.requestAt(0)
   const next = provider.requestAt(1)
 
+  expect(initial).toMatchObject({
+    model: 'stub',
+    thinking: 'low',
+    systemPrompt: 'Fixture prompt',
+    tools: [{ name: 'read', description: 'Run read', inputSchema: { type: 'object' } }],
+  })
+
+  expect(Object.keys(initial.tools[0] ?? {}).sort()).toEqual(['description', 'inputSchema', 'name'])
+
   expect(published).toEqual([
     {
       threadId: thread,
@@ -114,6 +129,7 @@ test('interrupts a response without discarding closed items or stopping started 
   expect(
     events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item),
   ).toEqual([
+    { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
     { _tag: 'AssistantText', text: 'saved text' },
     { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: null },
   ])
@@ -129,6 +145,7 @@ test('interrupts a response without discarding closed items or stopping started 
       _tag: 'ModelResponse',
       responseId: initial.responseId,
       items: [
+        { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
         { _tag: 'AssistantText', text: 'saved text' },
         { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: null },
       ],
@@ -221,7 +238,7 @@ test('records cancellation once and tells the next model request', async () => {
 
   const tools: Array<Tool> = [
     {
-      name: 'wait',
+      ...testToolDefinition('wait'),
       parallel: false,
       run: () =>
         signal(started).pipe(
@@ -331,7 +348,7 @@ test('discards an open item at the output limit and runs closed tool calls', asy
 
   const events = await runWithLoop(
     provider.layer,
-    [{ name: 'read', parallel: true, run: () => Effect.succeed('kept') }],
+    [{ ...testToolDefinition('read'), parallel: true, run: () => Effect.succeed('kept') }],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
@@ -422,7 +439,7 @@ test('resumes a failed provider response from committed items', async () => {
 
   const { failure, events } = await runWithLoop(
     provider.layer,
-    [{ name: 'read', parallel: true, run: () => Effect.succeed('kept') }],
+    [{ ...testToolDefinition('read'), parallel: true, run: () => Effect.succeed('kept') }],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore

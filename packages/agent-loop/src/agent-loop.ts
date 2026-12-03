@@ -15,7 +15,7 @@ import {
   TxReentrantLock,
 } from 'effect'
 
-import { ModelProvider, ProviderError } from './model-provider.ts'
+import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import {
@@ -86,6 +86,7 @@ export class AgentLoop extends Context.Service<
       const store = yield* ThreadStore
       const provider = yield* ModelProvider
       const registry = yield* ToolRegistry
+      const settings = yield* ModelSettings
       const deltas = yield* Effect.acquireRelease(PubSub.sliding<TextDelta>(256), PubSub.shutdown)
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const runResponse = makeResponseRunner(store, provider, registry, deltas)
@@ -111,11 +112,12 @@ export class AgentLoop extends Context.Service<
               _tag: 'Streaming',
               run,
               request: {
+                ...settings,
                 threadId,
                 runId: run.id,
                 responseId: ResponseId.make(crypto.randomUUID()),
                 messages: modelHistory([...history, ...accepted]),
-                tools: registry.names,
+                tools: registry.definitions,
               },
               stop: Deferred.makeUnsafe(),
             }

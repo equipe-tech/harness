@@ -15,6 +15,12 @@ export type ToolOutcome = typeof ToolOutcome.Type
 export const TurnItem = Schema.TaggedUnion({
   UserMessage: { text: Schema.String },
   AssistantText: { text: Schema.String },
+  Reasoning: {
+    text: Schema.String,
+    signature: Schema.optionalKey(
+      Schema.Struct({ model: Schema.NonEmptyString, value: Schema.NonEmptyString }),
+    ),
+  },
   ToolCall: { toolCallId: ToolCallId, name: Schema.NonEmptyString, arguments: Schema.Json },
   ToolResult: { toolCallId: ToolCallId, outcome: ToolOutcome },
 })
