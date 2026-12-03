@@ -1,0 +1,258 @@
+import { parentPort } from 'node:worker_threads'
+
+import { Option, Schema } from 'effect'
+import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
+import type { Deferred, JSValueHandle } from 'quickjs-wasi'
+
+import { cellOutputLimit, cellTransportLimit, HostMessage } from './cell-protocol.ts'
+import type { WorkerMessage } from './cell-protocol.ts'
+
+const decodeHost = Schema.decodeUnknownOption(HostMessage)
+const decodeArguments = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
+
+if (!parentPort) {
+  throw new Error('Expected a cell worker port.')
+}
+
+const port = parentPort
+const send = (message: WorkerMessage) => port.postMessage(message)
+const memoryLimit = 32 * 1024 * 1024
+const callLimit = 256
+const pendingLimit = 32
+const filename = 'cell.js'
+
+const lineIn = (stack: string | undefined) => {
+  const match = /\bcell\.js:(\d+)/.exec(stack ?? '')
+  const line = Number(match?.[1])
+
+  return Number.isSafeInteger(line) && line > 0 ? line : undefined
+}
+
+const formatError = (message: string, stack?: string): WorkerMessage => {
+  const line = lineIn(stack)
+
+  const error = { _tag: 'Error', message: message.slice(0, 8192) } as const
+
+  return line === undefined ? error : { ...error, line }
+}
+
+const prelude = `(invoke, print, names) => {
+  const stringify = JSON.stringify;
+  const parse = JSON.parse;
+  const ScriptError = Error;
+  const render = value => typeof value === 'string' ? value : stringify(value);
+  const tools = Object.create(null);
+  for (const name of parse(names)) {
+    tools[name] = async (args) => {
+      const response = parse(await invoke(name, stringify(args ?? {}), new ScriptError().stack));
+      if (response._tag === 'Failure') throw new ScriptError(response.message);
+      return response.value;
+    };
+  }
+  Object.defineProperties(globalThis, {
+    tools: { value: Object.freeze(tools) },
+    text: { value: (value) => print(render(value) ?? 'undefined') },
+  });
+  return result => render(result.value)?.slice(0, ${cellOutputLimit});
+}`
+
+const makeBridge = (vm: QuickJS) => {
+  const pending = new Map<number, Deferred>()
+  let issued = 0
+  let budget = cellOutputLimit
+
+  const invoke = (name: JSValueHandle, args: JSValueHandle, stack: JSValueHandle) => {
+    if (!name.isString || !args.isString || !stack.isString) {
+      throw new Error('Nested tool arguments must be JSON values.')
+    }
+
+    if (issued >= callLimit || pending.size >= pendingLimit) {
+      throw new Error('Cell nested tool call limit reached.')
+    }
+
+    const json = args.toString()
+
+    if (json.length > cellTransportLimit) {
+      throw new Error('Nested tool arguments exceed the cell transport limit.')
+    }
+
+    const argsValue = decodeArguments(json)
+    const deferred = vm.newPromise()
+    const id = ++issued
+
+    pending.set(id, deferred)
+
+    send({
+      _tag: 'Call',
+      id,
+      name: name.toString(),
+      arguments: argsValue,
+      line: lineIn(stack.toString()) ?? 1,
+    })
+
+    return deferred.handle
+  }
+
+  const print = (value?: JSValueHandle) => {
+    if (value?.isString && budget > 0) {
+      const text = value.toString().slice(0, budget)
+
+      budget -= text.length + 128
+
+      send({ _tag: 'Output', text })
+    }
+
+    return vm.undefined
+  }
+
+  const receive = (message: HostMessage) => {
+    if (message._tag === 'Cancel') {
+      port.close()
+
+      return
+    }
+
+    if (message._tag !== 'Result') {
+      throw new Error('Unexpected cell worker message.')
+    }
+
+    const deferred = pending.get(message.id)
+
+    if (deferred) {
+      pending.delete(message.id)
+
+      using value = vm.newString(JSON.stringify(message.result))
+
+      deferred.resolve(value)
+
+      deferred.handle.dispose()
+    }
+  }
+
+  const drain = () => {
+    vm.executePendingJobs()
+
+    return pending.size === 0
+  }
+
+  return { invoke, print, receive, drain, pending }
+}
+
+const sendResult = (
+  vm: QuickJS,
+  render: JSValueHandle,
+  result: Awaited<ReturnType<QuickJS['resolvePromise']>> | void,
+) => {
+  if (result === undefined) {
+    send(formatError('The cell is waiting on a promise with no pending tool calls.'))
+
+    return
+  }
+
+  if ('error' in result) {
+    using error = result.error
+    using message = error.getProp('message')
+    using stack = error.getProp('stack')
+
+    send(
+      formatError(
+        message.isString ? message.toString() : error.toString(),
+        stack.isString ? stack.toString() : undefined,
+      ),
+    )
+
+    return
+  }
+
+  using completion = result.value
+  using value = vm.callFunction(render, vm.undefined, completion)
+
+  send(
+    value.isString
+      ? { _tag: 'Done', value: value.toString().slice(0, cellOutputLimit) }
+      : { _tag: 'Done' },
+  )
+}
+
+const runCell = async ({
+  wasm,
+  interrupt,
+  source,
+  tools,
+}: Extract<HostMessage, { _tag: 'Start' }>) => {
+  const flag = new Int32Array(interrupt)
+
+  const vm = await QuickJS.create({
+    wasm,
+    memoryLimit,
+    interruptHandler: () => Atomics.load(flag, 0) !== 0,
+  })
+
+  const { invoke, print, receive, drain, pending } = makeBridge(vm)
+
+  try {
+    using install = vm.evalCode(prelude, 'cell-prelude.js')
+    using call = vm.newFunction('invoke', invoke)
+    using output = vm.newFunction('print', print)
+    using names = vm.newString(JSON.stringify(tools))
+    using render = vm.callFunction(install, vm.undefined, call, output, names)
+    using script = vm.evalCode(source, filename, EvalFlags.ASYNC | EvalFlags.STRICT)
+
+    const settled = vm.resolvePromise(script)
+    const idle = Promise.withResolvers<void>()
+
+    listen((message) => {
+      try {
+        receive(message)
+
+        if (drain()) {
+          idle.resolve()
+        }
+      } catch (error) {
+        idle.reject(error)
+      }
+    })
+
+    if (drain()) {
+      idle.resolve()
+    }
+
+    sendResult(vm, render, await Promise.race([settled, idle.promise]))
+  } catch (error) {
+    if (error instanceof JSException) {
+      send(formatError(error.message, error.stack))
+    } else {
+      send(formatError(error instanceof Error ? error.message : 'JavaScript cell failed.'))
+    }
+  } finally {
+    for (const deferred of pending.values()) {
+      deferred.handle.dispose()
+    }
+
+    vm.dispose()
+  }
+}
+
+const listen = (receive: (message: HostMessage) => void) => {
+  port.removeAllListeners('message')
+
+  port.on('message', (data: unknown) => {
+    const message = decodeHost(data)
+
+    if (Option.isNone(message)) {
+      send(formatError('Invalid cell worker message.'))
+
+      port.close()
+    } else {
+      receive(message.value)
+    }
+  })
+}
+
+listen((message) => {
+  if (message._tag === 'Start') {
+    void runCell(message)
+      .catch(() => send(formatError('Could not start the JavaScript runtime.')))
+      .finally(() => port.close())
+  }
+})
