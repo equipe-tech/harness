@@ -14,24 +14,28 @@ After an interrupt, the same process could answer again, but the CLI emitted an 
 
 ## Decision
 
-Keep completed tool results until they can answer a matching MCP request. Retire a Claude process when reuse cannot preserve history or respect the usage credits policy.
+Keep completed tool results until they can answer a matching MCP request. Reuse a parked Claude process when the request meets the prefix and launch requirements in [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md).
 
 1. Correlate each `tools/call` with its streamed tool call before replying. Do not require every `tools/call` before replying to the first one.
 2. Emit `ResponseEnded` on a successful `result` when no MCP handoff is due, or when both `message_stop` and the first matching MCP claim have arrived. Do not wait for `rate_limit_event`. Check billing signals while the process is active or parked.
-3. Without usage credit opt-in, do not reply to a held MCP request. A reply can start another model call, and the CLI can report overage after the handoff. Instead retire and drain the process. If no charge was reported, import the committed history and tool results into a replacement. If a charge was reported, return a billing error and end the run.
+3. Continue a held MCP exchange even without usage credit opt-in. Check the billing failures the reader has recorded before sending tool replies. If the reader has recorded an overage and credits are not allowed, send no tool reply, return a billing error, and end the run.
 4. On interrupt, send the CLI interrupt request, discard the process, and keep only the items that the agent loop committed.
 
 ## Alternatives considered
 
 - **Write a tool result before `tools/call`.** The CLI ignored the unmatched control reply. Wait for the control request, not to start the tool, but to answer it.
+- **Restart after every tool round without usage credit opt-in.** A cold restart adds process launch latency and requires a full history import. Draining the old process only catches late billing frames within its 500 ms drain window.
 - **Reuse the process after an interrupt.** The next request can start without a process launch, but the CLI may have recorded text that Harness discarded.
 - **Keep the process if the CLI's recorded content matches the committed items.** This could save a launch after a clean interrupt. A streamed assistant record is not proof of the prefix the CLI will use for its next call. Defer reuse until the CLI can expose that prefix, including thinking and pending tool calls, for comparison.
 
 ## Consequences
 
-Tools can run in parallel even when the CLI requests their results in sequence. The provider must support that sequence without waiting for every MCP request. An interrupt or a tool handoff without usage credit opt-in pays for a new process and history import. The CLI does not send a billing frame for every response, so waiting for one can stall progress. A faster follow-up alone does not prove that reuse is safe.
+Tools can run in parallel even when the CLI requests their results in sequence. The provider must support that sequence without waiting for every MCP request. An interrupt pays for a new process and history import.
+
+The CLI does not send a billing frame for every response, so waiting for one can stall progress. An overage frame reports a call that was already charged. If the frame arrives after the provider writes the tool reply, the CLI can make one more charged call before the run stops.
 
 ## References
 
 - [ADR-0009](0009-own-the-agent-loop-and-call-providers-as-models.md), [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md), and [ADR-0012](0012-run-the-agent-loop-item-by-item.md).
 - [Claude CLI probe](../../../packages/provider-claude/scripts/probe.ts).
+- [`pi-claude-cli` usage credits guard at `b410260`](https://github.com/dmmulroy/pi-claude-cli/blob/b4102609d865b688cb2885e0c7dd73a3206f9b67/src/usage-credits.ts).

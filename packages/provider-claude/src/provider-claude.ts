@@ -178,9 +178,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     })
 
     const continuing =
-      parked && plan._tag === 'Continue' && (!parked.held || allowUsageCredits)
-        ? { parked, input: plan.input }
-        : undefined
+      parked && plan._tag === 'Continue' ? { parked, input: plan.input } : undefined
 
     const { child, exchange } = continuing
       ? yield* checkBilling.pipe(

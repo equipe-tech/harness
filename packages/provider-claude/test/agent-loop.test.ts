@@ -69,7 +69,7 @@ beforeAll(async () => {
     const database = join(dirname(path), 'thread.sqlite')
     const env = { STUB_LOG: path }
 
-    const [known, unknown] = await roundTrip(database, stubLayer({ env, allowUsageCredits: true }))
+    const [known, unknown] = await roundTrip(database, stubLayer({ env }))
 
     const cold = await run(
       Effect.gen(function* () {

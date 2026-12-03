@@ -1,8 +1,10 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 
+import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { Effect, Result, Stream } from 'effect'
+import { Deferred, Effect, Layer, Result, Stream } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
 
 import {
   assistant,
@@ -27,7 +29,7 @@ const run = <A, E>(program: Effect.Effect<A, E, ModelProvider>, layer = stubLaye
   Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('6 seconds')))
 
 let thinking: ReadonlyArray<ProviderEvent>
-let late: ReadonlyArray<ProviderEvent>
+let held: ReadonlyArray<ProviderEvent>
 let parallel: ReadonlyArray<ProviderEvent>
 let serial: ReadonlyArray<ProviderEvent>
 let ready: ReadonlyArray<ProviderEvent>
@@ -47,7 +49,7 @@ let reviewCases: Awaited<ReturnType<typeof reviewScenarios>>
 
 const read = (prompt: string) => readEvents(request([user(prompt)]))
 
-const lateScenario = Effect.gen(function* () {
+const heldScenario = Effect.gen(function* () {
   const first = request([user('tool')])
   const output = yield* readEvents(first)
 
@@ -153,16 +155,56 @@ const reviewScenarios = () =>
         ]),
       ).pipe(Effect.result),
     ),
-    run(lateScenario),
   ])
 
-const lateHandoffCharge = () =>
-  withStubLog((path) =>
-    run(
+const parkedHandoffCharge = () =>
+  withStubLog((path) => {
+    const releaseOverage = Deferred.makeUnsafe<void>()
+    const overageRead = Deferred.makeUnsafe<void>()
+
+    const line = JSON.stringify({
+      type: 'rate_limit_event',
+      rate_limit_info: { isUsingOverage: true },
+    })
+
+    const frame = Stream.succeed(`${line}\n`).pipe(
+      Stream.concat(Stream.fromEffectDrain(Deferred.succeed(overageRead, undefined))),
+    )
+
+    const overage = Stream.fromEffect(Effect.as(Deferred.await(releaseOverage), frame))
+
+    const platform = Layer.effect(
+      ChildProcessSpawner.ChildProcessSpawner,
+      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+        ChildProcessSpawner.make((command) =>
+          spawner.spawn(command).pipe(
+            Effect.map((child) =>
+              ChildProcessSpawner.makeHandle({
+                ...child,
+                stdout: child.stdout.pipe(
+                  Stream.decodeText(),
+                  Stream.splitLines,
+                  Stream.map((entry) => Stream.succeed(`${entry}\n`)),
+                  Stream.merge(overage, { haltStrategy: 'left' }),
+                  Stream.flatten,
+                  Stream.encodeText,
+                ),
+              }),
+            ),
+          ),
+        ),
+      ),
+    ).pipe(Layer.provideMerge(BunServices.layer))
+
+    return run(
       Effect.gen(function* () {
-        const first = request([user('late-credits')])
+        const first = request([user('serial')])
 
         yield* readEvents(first)
+
+        yield* Deferred.succeed(releaseOverage, undefined)
+
+        yield* Deferred.await(overageRead)
 
         return yield* readEvents(
           request([
@@ -173,11 +215,11 @@ const lateHandoffCharge = () =>
           ]),
         ).pipe(Effect.result)
       }),
-      stubLayer({ env: { STUB_LOG: path } }),
-    ),
-  )
+      stubLayer({ env: { STUB_LOG: path } }, platform),
+    )
+  })
 
-let lateCharge: Awaited<ReturnType<typeof lateHandoffCharge>>
+let parkedCharge: Awaited<ReturnType<typeof parkedHandoffCharge>>
 
 const protocolScenario = () =>
   Promise.all([
@@ -211,13 +253,11 @@ const interruptScenario = () =>
   )
 
 beforeAll(async () => {
-  const creditsAllowed = stubLayer({ allowUsageCredits: true })
-
   const results = await Promise.all([
     run(read('think')),
-    run(lateScenario, creditsAllowed),
-    run(multipleCalls('parallel'), creditsAllowed),
-    run(multipleCalls('serial'), creditsAllowed),
+    run(heldScenario),
+    run(multipleCalls('parallel')),
+    run(multipleCalls('serial')),
     run(readyScenario),
     run(importScenario),
     run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
@@ -232,12 +272,12 @@ beforeAll(async () => {
     run(read('unmatched-claim').pipe(Effect.flip)),
     run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
     reviewScenarios(),
-    lateHandoffCharge(),
+    parkedHandoffCharge(),
   ])
 
   thinking = results[0]
 
-  late = results[1]
+  held = results[1]
 
   parallel = results[2]
 
@@ -271,7 +311,7 @@ beforeAll(async () => {
 
   reviewCases = results[17]
 
-  lateCharge = results[18]
+  parkedCharge = results[18]
 })
 
 test('streams deltas and signed reasoning and reports usage once', () => {
@@ -291,8 +331,8 @@ test('streams deltas and signed reasoning and reports usage once', () => {
   ])
 })
 
-test('answers a held MCP invocation on the same process in the next request', () => {
-  expect(late).toMatchObject([
+test('answers a held MCP invocation on the same process without usage credit opt-in', () => {
+  expect(held).toMatchObject([
     { _tag: 'ItemClosed', item: toolResponse(0) },
     { _tag: 'ResponseEnded', stopReason: 'ToolUse', usage },
     { _tag: 'TextDelta', text: '[{"id":"mcp-10","value":"held result","failed":false}]' },
@@ -404,18 +444,14 @@ test('preserves array tool arguments when structured replay cannot represent the
   )
 })
 
-test('replays a held tool result after retiring a child when credits are disabled', () => {
-  expect(reviewCases[5]).toContainEqual(text('held result'))
-})
+test('blocks a held tool reply when overage was read before the next request', () => {
+  expect(parkedCharge.log).not.toContain('"toolReply":')
+  expect(parkedCharge.log.match(/"launch":/g)).toHaveLength(1)
 
-test('drains late billing before sending any tool reply or launching a replacement', () => {
-  expect(lateCharge.output).toMatchObject({
+  expect(parkedCharge.output).toMatchObject({
     _tag: 'Failure',
     failure: { reason: 'BillingRestricted' },
   })
-
-  expect(lateCharge.log.match(/"launch":/g)).toHaveLength(1)
-  expect(lateCharge.log).not.toContain('"toolReply":')
 })
 
 test('answers an unknown control request with an error', () => {
