@@ -41,7 +41,7 @@ const replay = (history: Array<ModelRequest>) => {
 
     return readResult?._tag === 'ToolResult' &&
       readResult.outcome._tag === 'Completed' &&
-      readResult.outcome.content === '2: old\n'
+      readResult.outcome.content === '2: old\n\n[1 more line in file. Use offset=3 to continue.]'
       ? Stream.make(patchCall, close('ToolUse'))
       : Stream.fail(
           new ProviderError({
@@ -133,7 +133,10 @@ test('reads and patches a thread file and replays both committed tool results', 
       {
         _tag: 'ToolResult',
         toolCallId: 'call_read',
-        outcome: { _tag: 'Completed', content: '2: old\n' },
+        outcome: {
+          _tag: 'Completed',
+          content: '2: old\n\n[1 more line in file. Use offset=3 to continue.]',
+        },
       },
       {
         _tag: 'ModelResponse',
