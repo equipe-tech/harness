@@ -309,7 +309,9 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
     'The next request did not emit text.',
   )
 
-  if (outputText(resumed.items) !== 'AMBER') {
+  const replayedToolResult = outputText(resumed.items)
+
+  if (replayedToolResult !== 'AMBER') {
     return yield* Effect.fail('The model did not replay the Claude-shaped lookup result.')
   }
 
@@ -317,8 +319,7 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
     model: cheapModel,
     initialFirstTokenMs: millis(elapsed),
     nextRequestFirstTokenMs: millis(resumedDelta),
-    foreignToolIdAccepted: true,
-    foreignReasoningReplayedAsText: true,
+    replayedToolResult,
   })
 })
 

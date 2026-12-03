@@ -1,10 +1,10 @@
 # Codex provider
 
-`codexLayerBun` provides `ModelProvider` through the ChatGPT Responses endpoint. Compose it with `claudeLayer()` using `modelRouterLayer([claudeLayer(), codexLayerBun])`. Supply `BunServices.layer` for Claude. The router selects a provider by model ID and rejects unsupported thinking levels before sending a request. The catalog is static. Access to individual models still depends on the signed-in account.
+`codexLayerBun` provides `ModelProvider` through the ChatGPT Responses endpoint. Compose it with `claudeLayer()` using `modelRouterLayer([claudeLayer(), codexLayerBun])`. Supply `BunServices.layer` for Claude. The router selects a provider by model ID and rejects unsupported thinking levels before sending a request. The catalog is static. Access to individual models still depends on the signed-in account. Provider requests currently carry text, not images.
 
 Codex sends the system prompt as the first `developer` input item and replays the committed history with `store: false` and a stable `prompt_cache_key` per thread. It sends a reasoning signature only to the model that produced it. It replays other reasoning as text and preserves tool call IDs.
 
-A tool call is available when its SSE output item closes. Unknown item and content part types are skipped. If the terminal event has no usage, the provider returns zero usage counters. The request fails if response headers take more than 30 seconds or the stream sends no events for two minutes. An interrupt aborts the request.
+A tool call is available when its SSE output item closes. At the output limit, the provider keeps closed text but discards unfinished tool calls. Unknown item and content part types are skipped. If a successful terminal event has no usage, the provider returns zero usage counters. An unfinished turn with no replayable items fails instead of repeating the same request. The request fails if response headers take more than 30 seconds or the stream sends no events for two minutes. An interrupt aborts the request.
 
 HTTP 401 forces one credential refresh and at most one retry on the same ChatGPT account. HTTP 429 and usage limits return `RateLimited`. If the plan does not include Codex, the provider returns `ProviderUnavailable`.
 
@@ -32,19 +32,9 @@ Run the probe with a stored sign-in. It makes two two-turn cache and tool checks
 bun packages/provider-codex/scripts/probe.ts
 ```
 
-Each cache check used a fresh thread and a unique system prompt. The first turn sent 3,134 to 3,141 input tokens, above the 1,024-token cache minimum. The second turn kept the prompt and key and appended the tool exchange. Each pair below lists cached input tokens on turn 1 and turn 2.
+GPT-6.2 and later place top-level `instructions` after the growing input, as documented by pi. The leading `developer` item keeps the system prompt in the shared prefix. With a prefix above the 1,024-token cache minimum, both tested models reused it over SSE without WebSocket continuation. Warm misses still occurred with an unchanged prefix and cache key. The backend did not report cache writes or explain the misses.
 
-| Prompt placement | GPT-6.2 Sol | GPT-6 Luna |
-| --- | --- | --- |
-| Top-level `instructions`, `originator: pi` | 0 / 0, 0 / 0 | 0 / 2,944, 0 / 2,944 |
-| Leading `developer` item, first probe | 0 / 2,816, 0 / 0 | 0 / 0, 0 / 2,944 |
-| Leading `developer` item, repeat probe | 0 / 0, 0 / 2,816 | 0 / 2,944, 0 / 2,944 |
-
-GPT-6.2 and later place top-level `instructions` after the growing input, as documented by pi. The leading `developer` item keeps the system prompt in the shared prefix. Both models reused the prefix over SSE without WebSocket continuation. The backend did not report cache writes or explain the warm misses. A prior GPT-6 Luna run with `instructions` also missed on both turns despite a byte-identical prefix and the same key. Cache hits are not guaranteed.
-
-A separate two-turn check replayed a real assistant message with and without the backend's `id` and `phase: final_answer`, with three fresh threads per variant on each model. Without those fields, both models read 2,944 cached tokens on every second turn. With the fields, both models read 2,944, 2,944, and 0. All first turns read 0. Preserving those fields did not improve cache reuse in this check, so the provider does not store them.
-
-The backend accepted `originator: harness` on all ten requests in each probe using the leading `developer` item. The repeat probe also returned the tool result from a Claude-shaped history after interrupt, with the original `toolu_` ID and reasoning replayed as text.
+Replaying the backend's assistant message `id` and `phase: final_answer` did not improve cache reuse in a separate test on either model. The provider does not store those fields. The backend accepted `originator: harness`, and the probe recovered the tool result from a Claude-shaped history after interrupt. See [PR #8](https://github.com/equipe-tech/harness/pull/8#evidence) for the individual runs.
 
 The account's credit balance stayed unchanged across the probe's requests. That suggests the probe did not draw on usage credits, but the backend did not report per-response charges. The provider does not apply the Claude usage-credits guard to Codex. The probe prints header names and balance changes, not the balance, credentials, or turn state.
 

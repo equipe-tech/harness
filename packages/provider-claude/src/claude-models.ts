@@ -10,7 +10,7 @@ const model = (
   name: string,
   thinkingLevels: ReadonlyArray<ThinkingLevel>,
   contextWindow = 1_000_000,
-): ModelCapability => ({ id, name, thinkingLevels, imageInput: true, contextWindow })
+): ModelCapability => ({ id, name, thinkingLevels, imageInput: false, contextWindow })
 
 export const claudeModels = [
   model('default', 'Default', adaptive),

@@ -8,7 +8,7 @@ const model = (
   name: string,
   thinkingLevels: ReadonlyArray<ThinkingLevel>,
   contextWindow = 272_000,
-): ModelCapability => ({ id, name, thinkingLevels, imageInput: true, contextWindow })
+): ModelCapability => ({ id, name, thinkingLevels, imageInput: false, contextWindow })
 
 export const codexModels = [
   model('gpt-6.2-astra', 'GPT-6.2 Astra', efforts),
