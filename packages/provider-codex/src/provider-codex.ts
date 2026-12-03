@@ -22,6 +22,18 @@ const authError = (error: { readonly _tag: string; readonly reason: string }) =>
     message: `ChatGPT access failed (${error._tag}: ${error.reason}).`,
   })
 
+const accountChanged = () =>
+  new ProviderError({
+    reason: 'AccountChanged',
+    message:
+      'The ChatGPT account changed during the run. Submit new input to continue with the current account.',
+  })
+
+const recoveryError = (error: Parameters<typeof authError>[0]) =>
+  error._tag === 'RefreshFailed' && error.reason === 'AccountChanged'
+    ? accountChanged()
+    : authError(error)
+
 const accountBinding = (
   request: ModelRequest,
   access: ChatGptAccess,
@@ -29,15 +41,7 @@ const accountBinding = (
   Option.match(request.account, {
     onNone: () => Stream.make({ _tag: 'AccountBound', account: access.accountId }),
     onSome: (account) =>
-      account === access.accountId
-        ? Stream.empty
-        : Stream.fail(
-            new ProviderError({
-              reason: 'AccountChanged',
-              message:
-                'The ChatGPT account changed during the run. Submit new input to continue with the current account.',
-            }),
-          ),
+      account === access.accountId ? Stream.empty : Stream.fail(accountChanged()),
   })
 
 const rejectResponse = Effect.fnUntraced(function* (
@@ -116,14 +120,10 @@ const makeProvider = Effect.gen(function* () {
             Stream.catchTag('Unauthorized', () =>
               Stream.unwrap(
                 auth.refreshRejectedAccess(access).pipe(
-                  Effect.mapError(authError),
+                  Effect.mapError(recoveryError),
                   Effect.filterOrFail(
                     (renewed) => renewed.accountId === access.accountId,
-                    () =>
-                      new ProviderError({
-                        reason: 'ProviderUnavailable',
-                        message: 'The ChatGPT account changed before the request could be retried.',
-                      }),
+                    accountChanged,
                   ),
                   Effect.flatMap((renewed) => send(wire, renewed)),
                   Effect.catchTag('Unauthorized', () => Effect.fail(responsesFailure(401))),
