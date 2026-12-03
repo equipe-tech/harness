@@ -20,7 +20,7 @@ import {
 import { AgentLoop } from './agent-loop.ts'
 import { ThreadStore } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
-import { defineTool } from './tool-registry.ts'
+import { defineTool, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolLockMode } from './tool-registry.ts'
 
 test('reports invalid arguments to the model without starting the tool', async () => {
@@ -69,7 +69,7 @@ test('reports invalid arguments to the model without starting the tool', async (
   })
 })
 
-const dumpOutputs = async (parent: string, content: Schema.Json) => {
+const dumpOutputs = async (parent: string, run: () => Effect.Effect<Schema.Json, ToolFailure>) => {
   const provider = scriptedProvider([
     () =>
       Stream.make(
@@ -82,7 +82,7 @@ const dumpOutputs = async (parent: string, content: Schema.Json) => {
 
   await runWithLoop(
     provider.layer,
-    [testTool('dump', { lockMode: 'shared', run: () => Effect.succeed(content) })],
+    [testTool('dump', { lockMode: 'shared', run })],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
 
@@ -116,7 +116,7 @@ test('saves complete oversized outputs in one thread directory and gives the mod
   const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
 
   try {
-    const [first, second] = await dumpOutputs(parent, output)
+    const [first, second] = await dumpOutputs(parent, () => Effect.succeed(output))
 
     const { path, preview } = spillPath(first)
     const other = spillPath(second)
@@ -144,7 +144,7 @@ test('reports a successful preview when the full output cannot be saved', async 
   try {
     await writeFile(blocked, 'do not overwrite')
 
-    const [first] = await dumpOutputs(blocked, output)
+    const [first] = await dumpOutputs(blocked, () => Effect.succeed(output))
 
     expect(first?.outcome).toMatchObject({
       _tag: 'Completed',
@@ -159,13 +159,43 @@ test('reports a successful preview when the full output cannot be saved', async 
   }
 })
 
+test('keeps an oversized tool failure failed when its spill cannot be saved', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'harness-failed-spill-test-'))
+
+  const blocked = join(parent, 'not-a-directory')
+
+  try {
+    await writeFile(blocked, 'unchanged')
+
+    const [first] = await dumpOutputs(blocked, () =>
+      Effect.fail(new ToolFailure({ message: '📘'.repeat(20_000) })),
+    )
+
+    const outcome = first?.outcome
+
+    if (outcome?._tag !== 'Failed') {
+      throw new Error('Expected the tool result to remain failed.')
+    }
+
+    expect(outcome.message).toMatch(
+      /^📘+\n\[Output truncated\. Could not save the full output\.\]$/u,
+    )
+
+    expect(Buffer.byteLength(outcome.message)).toBeLessThanOrEqual(51_200)
+
+    expect(await readFile(blocked, 'utf8')).toBe('unchanged')
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
 test('keeps structured tool output structured even above the text cap', async () => {
   const output = { rows: ['data'.repeat(20_000)] }
 
   const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
 
   try {
-    const [first] = await dumpOutputs(parent, output)
+    const [first] = await dumpOutputs(parent, () => Effect.succeed(output))
 
     expect(first?.outcome).toEqual({ _tag: 'Completed', content: output })
   } finally {
