@@ -1,0 +1,11 @@
+{
+  "name": "@harness/provider-codex",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./credential-store": "./src/credential-store.ts"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  }
+}
