@@ -1,11 +1,28 @@
 import { expect, test } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
-import { cp, lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  cp,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  truncate,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 
 import { makeApplyPatch } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
@@ -24,7 +41,7 @@ const codexErrors = {
   '012_delete_directory_fails': /^Failed to delete file .*dir$/,
 }
 
-const apply = (patch: string, cwd: string) =>
+const apply = (patch: string, cwd: string, locks = FileMutationLocks.layer) =>
   Effect.runPromise(
     makeApplyPatch.pipe(
       Effect.flatMap((tool) => tool.prepare({ input: patch })),
@@ -36,7 +53,7 @@ const apply = (patch: string, cwd: string) =>
           toolCallId: ToolCallId.make('patch'),
         }),
       ),
-      Effect.provide(FileMutationLocks.layer),
+      Effect.provide(locks),
       Effect.result,
     ),
   )
@@ -283,4 +300,203 @@ test('updates through a symlink and deletes only the link', () =>
     expect(deleteResult._tag).toBe('Success')
 
     expect(await snapshot(cwd)).toEqual([['target', Buffer.from('new\n')]])
+  }))
+
+const movePatch = (source: string, destination: string) =>
+  `*** Update File: ${source}\n*** Move to: ${destination}\n@@\n-old\n+new`
+
+test('moves private contents with the source mode', () =>
+  withWorkspace(async (cwd) => {
+    const source = join(cwd, 'private')
+    const destination = join(cwd, 'moved')
+
+    await writeFile(source, 'old\n', { mode: 0o600 })
+
+    const result = await applyBody(movePatch('private', 'moved'), cwd)
+
+    expect(result._tag).toBe('Success')
+
+    expect(await readFile(destination, 'utf8')).toBe('new\n')
+
+    expect((await stat(destination)).mode & 0o777).toBe(0o600)
+  }))
+
+test('rejects an overwrite that would widen moved file permissions', () =>
+  withWorkspace(async (cwd) => {
+    const source = join(cwd, 'private')
+    const destination = join(cwd, 'public')
+
+    await writeFile(source, 'old\n', { mode: 0o600 })
+
+    await writeFile(destination, 'public\n')
+
+    await chmod(destination, 0o644)
+
+    const result = await applyBody(movePatch('private', 'public'), cwd)
+
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { message: expect.stringContaining('different access permissions') },
+    })
+
+    expect(await snapshot(cwd)).toEqual([
+      ['private', Buffer.from('old\n')],
+      ['public', Buffer.from('public\n')],
+    ])
+  }))
+
+test('updates an owner-only executable in place so its hard link still sees the edit', () =>
+  withWorkspace(async (cwd) => {
+    const file = join(cwd, 'fixture.txt')
+    const alias = join(cwd, 'alias')
+
+    await writeFile(file, 'old\n', { mode: 0o700 })
+
+    await link(file, alias)
+
+    const result = await applyBody(update('@@\n-old\n+new'), cwd)
+
+    expect(result._tag).toBe('Success')
+
+    expect((await stat(file)).mode & 0o777).toBe(0o700)
+
+    expect(await readFile(alias, 'utf8')).toBe('new\n')
+  }))
+
+test('rejects a move whose symlink destination would be left dangling', () =>
+  withWorkspace(async (cwd) => {
+    await writeFile(join(cwd, 'source'), 'old\n')
+
+    await symlink('source', join(cwd, 'destination'))
+
+    const result = await applyBody(movePatch('source', 'destination'), cwd)
+
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { message: expect.stringContaining('Move destination is the source') },
+    })
+
+    expect(await readFile(join(cwd, 'source'), 'utf8')).toBe('old\n')
+
+    expect(await readlink(join(cwd, 'destination'))).toBe('source')
+  }))
+
+test('follows a directory symlink before resolving its parent component', () =>
+  withWorkspace(async (cwd) => {
+    await mkdir(join(cwd, 'nested', 'deep'), { recursive: true })
+
+    await writeFile(join(cwd, 'nested', 'fixture.txt'), 'old\n')
+
+    await writeFile(join(cwd, 'fixture.txt'), 'old\n')
+
+    await symlink('nested/deep', join(cwd, 'directory-link'))
+
+    await symlink('directory-link/../fixture.txt', join(cwd, 'target-link'))
+
+    const result = await applyBody('*** Update File: target-link\n@@\n-old\n+new', cwd)
+
+    expect(result._tag).toBe('Success')
+
+    expect(await readFile(join(cwd, 'nested', 'fixture.txt'), 'utf8')).toBe('new\n')
+
+    expect(await readFile(join(cwd, 'fixture.txt'), 'utf8')).toBe('old\n')
+  }))
+
+test('deletes a symlink loop entry without following its target', () =>
+  withWorkspace(async (cwd) => {
+    await symlink('loop', join(cwd, 'loop'))
+
+    const result = await applyBody('*** Delete File: loop', cwd)
+
+    expect(result._tag).toBe('Success')
+
+    expect(await readdir(cwd)).toEqual([])
+  }))
+
+test('anchors an empty EOF fallback at the end rather than the start', async () => {
+  const { result, contents } = await patchFixture('original\n', '@@\n \n+tail\n*** End of File')
+
+  expect(result._tag).toBe('Success')
+  expect(contents).toBe('original\n\ntail\n')
+})
+
+test('rejects an oversized patch target before changing any file', () =>
+  withWorkspace(async (cwd) => {
+    await writeFile(join(cwd, 'large'), '')
+
+    await truncate(join(cwd, 'large'), 5 * 1024 * 1024)
+
+    const result = await applyBody(
+      '*** Add File: new.txt\n+new\n*** Update File: large\n@@\n+extra',
+      cwd,
+    )
+
+    expect(result).toMatchObject({
+      _tag: 'Failure',
+      failure: { message: expect.stringContaining('Patch byte budget exceeded reading') },
+    })
+
+    expect(await readdir(cwd)).toEqual(['large'])
+
+    expect((await stat(join(cwd, 'large'))).size).toBe(5 * 1024 * 1024)
+  }))
+
+test('reacquires locks if a waiting patch resolves to a different file', () =>
+  withWorkspace(async (cwd) => {
+    const alias = join(cwd, 'alias')
+    const before = join(cwd, 'before')
+    const after = join(cwd, 'after')
+
+    await writeFile(before, 'old\n')
+
+    await writeFile(after, 'old\n')
+
+    await symlink('before', alias)
+
+    const target = await realpath(after)
+
+    const reacquired = new Array<string>()
+    let swapped = false
+
+    const locks = Layer.effect(
+      FileMutationLocks,
+      Effect.map(FileMutationLocks, (underlying) => ({
+        withPaths: (keys, work) =>
+          underlying.withPaths(
+            keys,
+            Effect.gen(function* () {
+              if (!swapped) {
+                swapped = true
+
+                yield* Effect.promise(async () => {
+                  await unlink(alias)
+
+                  await symlink('after', alias)
+                })
+              }
+
+              const outcome = yield* work
+
+              if (!keys.includes(target)) {
+                reacquired.push(yield* Effect.promise(() => readFile(after, 'utf8')))
+              }
+
+              return outcome
+            }),
+          ),
+      })),
+    ).pipe(Layer.provide(FileMutationLocks.layer))
+
+    const result = await apply(
+      '*** Begin Patch\n*** Update File: alias\n@@\n-old\n+new\n*** End Patch',
+      cwd,
+      locks,
+    )
+
+    expect(result._tag).toBe('Success')
+    expect(reacquired).toEqual(['old\n'])
+
+    expect(await readFile(after, 'utf8')).toBe('new\n')
+
+    expect(await readFile(before, 'utf8')).toBe('old\n')
   }))

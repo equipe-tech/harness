@@ -1,165 +1,229 @@
-import {
-  chmod,
-  link,
-  lstat,
-  mkdir,
-  mkdtemp,
-  rename,
-  rm,
-  rmdir,
-  stat,
-  unlink,
-  writeFile,
-} from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { constants } from 'node:fs'
+import { lstat, mkdir, open, rmdir, symlink, unlink } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
-import { fileErrorMessage, hasFileErrorCode } from '../file-error.ts'
-import type { FileChange, PatchPlan } from './patch-plan.ts'
+import { fileErrorMessage } from '../file-error.ts'
+import { checkFile, inspect, sameIdentity } from './patch-entry.ts'
+import type { FileMetadata, Identity, Original, PatchPlan } from './patch-entry.ts'
 
-type Stage = {
-  readonly change: FileChange
-  readonly directory: string
-  readonly replacement: string
-  readonly backup: string
+type Undo = Array<() => Promise<void>>
+
+const writeBytes = async (file: FileHandle, bytes: Buffer) => {
+  await file.writeFile(bytes)
+
+  await file.truncate(bytes.length)
 }
 
-const createDirectory = async (path: string) => {
-  try {
-    await mkdir(path)
+const openExisting = (path: string) =>
+  open(path, constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
 
-    return true
-  } catch (error) {
-    if (hasFileErrorCode(error, 'EEXIST') && (await stat(path)).isDirectory()) {
-      return false
-    }
+const verifyEntry = async (path: string, expected: Identity, directory = false) => {
+  const info = await lstat(path)
 
-    throw error
+  if (!sameIdentity(expected, info) || (directory && !info.isDirectory())) {
+    throw new Error(`Filesystem identity changed after patch planning: ${path}`)
   }
 }
 
-const writeReplacement = async ({ change, replacement }: Stage) => {
-  if (change.kind === 'write') {
-    await writeFile(replacement, change.contents, { flag: 'wx' })
+const verifyParents = async (path: string, parents: ReadonlyMap<string, Identity>) => {
+  let directory = dirname(path)
 
-    if (change.mode !== undefined) {
-      await chmod(replacement, change.mode)
+  for (;;) {
+    const identity = parents.get(directory)
+
+    if (!identity) {
+      throw new Error(`Missing validated parent for ${path}: ${directory}`)
     }
+
+    await verifyEntry(directory, identity, true)
+
+    const parent = dirname(directory)
+
+    if (parent === directory) {
+      return
+    }
+
+    directory = parent
   }
 }
 
-const installChange = async (
-  { change, replacement, backup }: Stage,
-  undo: Array<() => Promise<void>>,
+const removeNewFile = async (path: string, identity: Identity) => {
+  await verifyEntry(path, identity)
+
+  await unlink(path)
+}
+
+const createFile = async (
+  path: string,
+  bytes: Buffer,
+  mode: number | undefined,
+  checkParent: () => Promise<void>,
+  undo: Undo,
+  owner?: FileMetadata,
 ) => {
-  if (change.kind === 'delete') {
-    if ((await lstat(change.path)).isDirectory()) {
-      throw new Error(`Cannot delete directory: ${change.path}`)
-    }
+  await checkParent()
 
-    await rename(change.path, backup)
-
-    undo.push(() => rename(backup, change.path))
-  } else if (change.existed) {
-    await link(change.path, backup)
-
-    await rename(replacement, change.path)
-
-    undo.push(() => rename(backup, change.path))
-  } else {
-    await link(replacement, change.path)
-
-    undo.push(() => unlink(change.path))
-  }
-}
-
-const runCleanup = async (actions: ReadonlyArray<() => Promise<void>>) => {
-  const errors: Array<string> = []
-
-  for (const action of actions) {
-    try {
-      await action()
-    } catch (error) {
-      errors.push(fileErrorMessage(error))
-    }
-  }
-
-  return errors
-}
-
-const stageParent = (path: string, directories: PatchPlan['directories']) => {
-  let parent = dirname(path)
-
-  while (directories.has(parent)) {
-    parent = dirname(parent)
-  }
-
-  return parent
-}
-
-export const commitPatch = async ({ directories, changes }: PatchPlan) => {
-  const stages: Array<Stage> = []
-  const undo: Array<() => Promise<void>> = []
-
-  const parentsToReplace: ReadonlyArray<FileChange> = [...directories].flatMap(([path, existed]) =>
-    existed ? [{ kind: 'delete', path }] : [],
-  )
-
-  const removeStages = () =>
-    runCleanup(
-      stages.flatMap(({ backup, directory, replacement }) => [
-        () => rm(replacement, { force: true }),
-        () => rm(backup, { force: true }),
-        () => rmdir(directory),
-      ]),
-    )
+  const file = await open(path, 'wx', 0o600)
 
   try {
-    for (const change of [...parentsToReplace, ...changes]) {
-      const directory = await mkdtemp(
-        join(stageParent(change.path, directories), '.harness-patch-'),
-      )
+    const identity = await file.stat()
 
-      const stage = {
-        change,
-        directory,
-        replacement: join(directory, 'new'),
-        backup: join(directory, 'old'),
+    undo.push(async () => {
+      await checkParent()
+
+      await removeNewFile(path, identity)
+    })
+
+    await checkParent()
+
+    await verifyEntry(path, identity)
+
+    if (owner && (owner.uid !== identity.uid || owner.gid !== identity.gid)) {
+      await file.chown(owner.uid, owner.gid)
+    }
+
+    await writeBytes(file, bytes)
+
+    await checkParent()
+
+    await verifyEntry(path, identity)
+
+    await file.chmod(mode ?? 0o666 & ~process.umask())
+  } finally {
+    await file.close()
+  }
+}
+
+const rewrite = async (
+  path: string,
+  before: Extract<Original, { kind: 'file' }>,
+  bytes: Buffer,
+  checkParent: () => Promise<void>,
+  undo: Undo,
+) => {
+  const file = await openExisting(path)
+
+  try {
+    checkFile(path, before.identity, await file.stat())
+
+    undo.push(async () => {
+      await checkParent()
+
+      const target = await openExisting(path)
+
+      try {
+        if (!sameIdentity(before.identity, await target.stat())) {
+          throw new Error(`Cannot restore changed file: ${path}`)
+        }
+
+        await writeBytes(target, before.bytes)
+      } finally {
+        await target.close()
       }
+    })
 
-      stages.push(stage)
+    await writeBytes(file, bytes)
+  } finally {
+    await file.close()
+  }
+}
 
-      await writeReplacement(stage)
+const remove = async (
+  path: string,
+  before: Exclude<Original, { kind: 'missing' }>,
+  checkParent: () => Promise<void>,
+  undo: Undo,
+) => {
+  await verifyEntry(path, before.identity)
+
+  await unlink(path)
+
+  undo.push(async () => {
+    await checkParent()
+
+    if (before.kind === 'link') {
+      await symlink(before.target, path)
+    } else {
+      await createFile(path, before.bytes, before.identity.mode, checkParent, [], before.identity)
     }
+  })
+}
 
-    for (const stage of stages.slice(0, parentsToReplace.length)) {
-      await installChange(stage, undo)
-    }
+const install = async (
+  { path, before, after }: PatchPlan['changes'][number],
+  parents: Map<string, Identity>,
+  undo: Undo,
+) => {
+  const checkParent = () => verifyParents(path, parents)
 
-    for (const path of directories.keys()) {
-      if (await createDirectory(path)) {
-        undo.push(() => rmdir(path))
-      }
-    }
+  await checkParent()
 
-    for (const stage of stages.slice(parentsToReplace.length)) {
-      await installChange(stage, undo)
-    }
-  } catch (error) {
-    const rollbackErrors = await runCleanup(undo.reverse())
+  if (before.kind === 'file' && after.kind === 'text') {
+    await rewrite(path, before, after.bytes, checkParent, undo)
 
-    if (rollbackErrors.length) {
-      throw new Error(
-        `Patch failed: ${fileErrorMessage(error)}. Rollback failed: ${rollbackErrors.join('; ')}. Backups remain in ${stages.map(({ directory }) => directory).join(', ')}.`,
-        { cause: error },
-      )
-    }
-
-    const cleanupErrors = await removeStages()
-
-    const detail = cleanupErrors.length ? ` Cleanup failed: ${cleanupErrors.join('; ')}.` : ''
-
-    throw new Error(`Patch failed: ${fileErrorMessage(error)}.${detail}`, { cause: error })
+    return
   }
 
-  return removeStages()
+  if (before.kind !== 'missing') {
+    await remove(path, before, checkParent, undo)
+  }
+
+  switch (after.kind) {
+    case 'text':
+      await createFile(path, after.bytes, after.mode, checkParent, undo, after.owner)
+
+      break
+    case 'directory': {
+      await mkdir(path)
+
+      const entry = await inspect(path)
+
+      if (entry.kind !== 'directory') {
+        throw new Error(`Directory changed during patch: ${path}`)
+      }
+
+      parents.set(path, entry.identity)
+
+      undo.push(async () => {
+        await checkParent()
+
+        await verifyEntry(path, entry.identity, true)
+
+        await rmdir(path)
+
+        parents.delete(path)
+      })
+
+      break
+    }
+    case 'missing':
+      break
+  }
+}
+
+export const commitPatch = async ({ parents, changes }: PatchPlan) => {
+  const undo: Undo = []
+  const verifiedParents = new Map(parents)
+  const order = { directory: 0, text: 1, missing: 2 }
+
+  try {
+    for (const change of changes.toSorted((a, b) => order[a.after.kind] - order[b.after.kind])) {
+      await install(change, verifiedParents, undo)
+    }
+  } catch (error) {
+    const failures: Array<string> = []
+
+    for (const restore of undo.reverse()) {
+      try {
+        await restore()
+      } catch (error) {
+        failures.push(fileErrorMessage(error))
+      }
+    }
+
+    const rollback = failures.length ? ` Rollback failed: ${failures.join('; ')}` : ''
+
+    throw new Error(`Patch failed: ${fileErrorMessage(error)}.${rollback}`, { cause: error })
+  }
 }

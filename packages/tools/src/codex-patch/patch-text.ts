@@ -22,7 +22,7 @@ const seekSequence = (
   endOfFile: boolean,
 ) => {
   if (pattern.length === 0) {
-    return start
+    return endOfFile ? lines.length : start
   }
 
   const last = lines.length - pattern.length

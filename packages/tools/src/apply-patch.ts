@@ -6,7 +6,8 @@ import type { PatchHunk } from './codex-patch/patch-parser.ts'
 import { fileErrorMessage } from './file-error.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
 import { commitPatch } from './patch-files/patch-commit.ts'
-import { patchLockKeys, patchPaths, planPatch } from './patch-files/patch-plan.ts'
+import { maxPatchFileBytes } from './patch-files/patch-entry.ts'
+import { patchLockKeys, planPatch } from './patch-files/patch-plan.ts'
 
 const description = `Create, update, move, or delete text files using a Codex patch. Put one patch in the input argument, without Markdown fences or commentary.
 
@@ -33,19 +34,14 @@ Harness validates the entire patch before changing files. If it fails, read the 
 
 const patchFailure = (error: unknown) => new ToolFailure({ message: fileErrorMessage(error) })
 
-const summary = (hunks: ReadonlyArray<PatchHunk>, warnings: ReadonlyArray<string>) => {
+const summary = (hunks: ReadonlyArray<PatchHunk>) => {
   const touched = [
     ...hunks.flatMap((hunk) => (hunk.kind === 'add' ? [`A ${hunk.path}`] : [])),
     ...hunks.flatMap((hunk) => (hunk.kind === 'update' ? [`M ${hunk.moveTo ?? hunk.path}`] : [])),
     ...hunks.flatMap((hunk) => (hunk.kind === 'delete' ? [`D ${hunk.path}`] : [])),
   ]
 
-  return [
-    'Success. Updated the following files:',
-    ...touched,
-    ...warnings.map((warning) => `Cleanup warning: ${warning}`),
-    '',
-  ].join('\n')
+  return ['Success. Updated the following files:', ...touched, ''].join('\n')
 }
 
 export const makeApplyPatch = Effect.map(FileMutationLocks, (locks) =>
@@ -56,31 +52,56 @@ export const makeApplyPatch = Effect.map(FileMutationLocks, (locks) =>
     lockMode: 'exclusive',
     run: ({ input }, { workingDirectory }) =>
       Effect.gen(function* () {
+        if (Buffer.byteLength(input) > maxPatchFileBytes) {
+          return yield* new ToolFailure({
+            message: 'Patch input exceeds 4 MiB. Split the patch into smaller edits.',
+          })
+        }
+
         const hunks = yield* Effect.try({ try: () => parsePatch(input), catch: patchFailure })
 
-        const keys = yield* Effect.tryPromise({
-          try: () => patchLockKeys(patchPaths(hunks, workingDirectory)),
-          catch: patchFailure,
-        })
-
-        return yield* locks.withPaths(
-          keys,
-          Effect.gen(function* () {
-            const plan = yield* Effect.tryPromise({
-              try: (signal) => planPatch(hunks, workingDirectory, signal),
-              catch: patchFailure,
-            })
-
-            const warnings = yield* Effect.uninterruptible(
-              Effect.tryPromise({
-                try: () => commitPatch(plan),
-                catch: patchFailure,
-              }),
-            )
-
-            return summary(hunks, warnings)
+        const keys = new Set(
+          yield* Effect.tryPromise({
+            try: () => patchLockKeys(hunks, workingDirectory),
+            catch: patchFailure,
           }),
         )
+
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const missingKeys = yield* locks.withPaths(
+            [...keys],
+            Effect.gen(function* () {
+              const plan = yield* Effect.tryPromise({
+                try: (signal) => planPatch(hunks, workingDirectory, signal),
+                catch: patchFailure,
+              })
+
+              const missingKeys = [...plan.lockKeys].filter((key) => !keys.has(key))
+
+              if (missingKeys.length) {
+                return missingKeys
+              }
+
+              yield* Effect.uninterruptible(
+                Effect.tryPromise({ try: () => commitPatch(plan), catch: patchFailure }),
+              )
+
+              return missingKeys
+            }),
+          )
+
+          if (!missingKeys.length) {
+            return summary(hunks)
+          }
+
+          for (const key of missingKeys) {
+            keys.add(key)
+          }
+        }
+
+        return yield* new ToolFailure({
+          message: 'Patch paths changed while acquiring locks. Read the affected files and retry.',
+        })
       }),
   }),
 )
