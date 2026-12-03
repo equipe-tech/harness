@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect, Option, Queue, Schema } from 'effect'
+import { Deferred, Effect, Option, Queue, Schema } from 'effect'
 
 import { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -26,6 +26,7 @@ export const openCellWorker = (
 ) =>
   Effect.gen(function* () {
     const inbox = yield* Queue.unbounded<CellMessage>()
+    const closed = yield* Deferred.make<void>()
     const interrupt = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)
     const flag = new Int32Array(interrupt)
 
@@ -56,6 +57,8 @@ export const openCellWorker = (
             }
 
             Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker stopped.'))
+
+            Deferred.doneUnsafe(closed, Effect.void)
           },
           { once: true },
         )
@@ -102,5 +105,5 @@ export const openCellWorker = (
 
     yield* send({ _tag: 'Start', interrupt, ...start })
 
-    return { receive: Queue.take(inbox), send }
+    return { receive: Queue.take(inbox), send, closed: Deferred.await(closed) }
   })

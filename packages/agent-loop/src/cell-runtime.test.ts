@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Scope } from 'effect'
+import { Effect, Scope } from 'effect'
 
 import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
 
@@ -13,9 +13,8 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
   const occupied = await Effect.runPromise(
     Effect.gen(function* () {
       const wasm = yield* compileCellRuntime
-      const closed = yield* Deferred.make<void>()
 
-      yield* Effect.scoped(
+      const closed = yield* Effect.scoped(
         Effect.gen(function* () {
           const worker = yield* openCellWorker(
             { wasm, source: 'tools.enter({}); while (true) {}', tools: ['enter'] },
@@ -24,19 +23,16 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
           )
 
           const entered = yield* worker.receive
-          const instance = workers.get(thread)?.values().next().value
 
-          if (entered._tag !== 'Call' || !instance) {
+          if (entered._tag !== 'Call') {
             return yield* Effect.die('The busy cell did not send its entry signal.')
           }
 
-          instance.addEventListener('close', () => Deferred.doneUnsafe(closed, Effect.void), {
-            once: true,
-          })
+          return worker.closed
         }),
       )
 
-      yield* Deferred.await(closed)
+      yield* closed
 
       return workers.has(thread)
     }).pipe(Effect.timeout('2 seconds')),

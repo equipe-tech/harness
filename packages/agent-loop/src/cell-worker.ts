@@ -85,7 +85,7 @@ const makeBridge = (vm: QuickJS) => {
 
     const json = args.toString()
 
-    if (json.length > cellTransportLimit) {
+    if (Buffer.byteLength(json) > cellTransportLimit) {
       throw new Error('Nested tool arguments exceed the cell transport limit.')
     }
 

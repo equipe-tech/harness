@@ -75,9 +75,10 @@ test('runs a tool before the Codex response ends and replays the committed resul
       const router = modelRouterLayer([codex])
 
       const tool = ToolRegistry.layer(
-        request.tools.map((definition) =>
+        request.tools.map(({ name, description }) =>
           defineTool({
-            ...definition,
+            name,
+            description,
             inputSchema: Schema.Struct({ color: Schema.String }),
             lockMode: 'shared',
             run: (args) => Deferred.succeed(called, undefined).pipe(Effect.as({ seen: args })),
@@ -243,9 +244,10 @@ const accountLoop = (
     Layer.provideMerge([
       modelRouterLayer([codex]),
       ToolRegistry.layer(
-        request.tools.map((definition) =>
+        request.tools.map(({ name, description }) =>
           defineTool({
-            ...definition,
+            name,
+            description,
             inputSchema: Schema.Struct({}),
             lockMode: 'shared',
             run: toolRun,

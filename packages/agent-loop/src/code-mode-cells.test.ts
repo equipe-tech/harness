@@ -107,6 +107,27 @@ test('reports the script line when a nested tool rejects', async () => {
   })
 })
 
+test('reports an oversized host result without sending its value to QuickJS', async () => {
+  const observed = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+
+      const cellId = yield* cells.start({
+        ...start('await tools.read({})'),
+        tools: ['read'],
+        invoke: () => Effect.succeed({ _tag: 'Completed', content: '😃'.repeat(1_200_000) }),
+      })
+
+      return yield* cells.observe(owner, cellId, observationOptions)
+    }),
+  )
+
+  expect(observed.state).toMatchObject({
+    _tag: 'Failed',
+    message: expect.stringContaining('exceeded the cell transport limit'),
+  })
+})
+
 test('yields a cell with a pending nested call and collects it later', async () => {
   const { first, next, cellId } = await withCells(
     Effect.gen(function* () {
@@ -141,13 +162,14 @@ test('yields a cell with a pending nested call and collects it later', async () 
 })
 
 test('waits for nested cleanup when terminating, even with zero yield time', async () => {
-  const { stopped, competing } = await withCells(
+  const { stopped, competing, preempted } = await withCells(
     Effect.scoped(
       Effect.gen(function* () {
         const cells = yield* CodeModeCells
         const entered = yield* Deferred.make<void>()
         const cleaning = yield* Deferred.make<void>()
         const release = yield* Deferred.make<void>()
+        const preempted = yield* Deferred.make<void>()
 
         const cellId = yield* cells.start({
           ...start('await tools.hold({})'),
@@ -166,7 +188,7 @@ test('waits for nested cleanup when terminating, even with zero yield time', asy
         const termination = yield* cells
           .observe(owner, cellId, {
             yieldTimeMs: 0,
-            yieldRequested: Effect.void,
+            yieldRequested: signal(preempted).pipe(Effect.asVoid),
             terminate: true,
           })
           .pipe(Effect.forkScoped)
@@ -179,12 +201,15 @@ test('waits for nested cleanup when terminating, even with zero yield time', asy
 
         yield* signal(release)
 
-        return { stopped: yield* Fiber.join(termination), competing }
+        const stopped = yield* Fiber.join(termination)
+
+        return { stopped, competing, preempted: Deferred.isDoneUnsafe(preempted) }
       }),
     ),
   )
 
   expect(stopped.state).toEqual({ _tag: 'Interrupted', reason: 'Terminated' })
+  expect(preempted).toBe(false)
 
   expect(competing).toMatchObject({
     _tag: 'Failure',

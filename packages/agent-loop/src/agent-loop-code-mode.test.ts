@@ -245,6 +245,62 @@ test('yields a pending wait on interrupt input and returns the same cell ID', as
   })
 })
 
+test('bounds the nested arguments and results committed by one cell', async () => {
+  const code = [
+    'const payload = "x".repeat(3 * 1024 * 1024);',
+    'await tools.write({ payload });',
+    'await tools.write({ payload });',
+    'text(await tools.write({ payload }).catch(error => error.message));',
+    'text(await tools.read({}).catch(error => error.message));',
+  ].join('\n')
+
+  const provider = scriptedProvider([
+    () => Stream.make(toolCall('exec', 'bounded', { code }), responseEnded('ToolUse')),
+    stop,
+  ])
+
+  const write = testTool('write', { lockMode: 'none', run: () => Effect.succeed(null) })
+
+  const read = testTool('read', {
+    lockMode: 'none',
+    run: () => Effect.succeed('y'.repeat(3 * 1024 * 1024)),
+  })
+
+  const events = await withLoop(
+    provider,
+    [write, read],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Run the bounded cell.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallStarted' && event.nested ? [event.nested.line] : [],
+    ),
+  ).toEqual([2, 3, 5])
+
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallFinished' && event.nested ? [event.outcome._tag] : [],
+    ),
+  ).toEqual(['Completed', 'Completed', 'Failed'])
+
+  expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+    outcome: {
+      _tag: 'Completed',
+      content: expect.stringContaining('arguments exceed the cell journal budget'),
+    },
+  })
+})
+
 test('collects a yielded cell after retrying a failed provider response', async () => {
   const entered = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()

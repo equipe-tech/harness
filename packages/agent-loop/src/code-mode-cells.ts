@@ -3,9 +3,11 @@ import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Context, Deferred, Duration, Effect, Exit, Layer, Result, Scope } from 'effect'
 
+import { cellTransportLimit } from './cell-protocol.ts'
 import type { WorkerMessage } from './cell-protocol.ts'
 import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
 import { ThreadStore } from './thread-store.ts'
+import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 export type CellOwner = { readonly threadId: ThreadId; readonly runId: RunId }
@@ -16,7 +18,11 @@ type Start = CellOwner & {
   readonly toolCallId: ToolCallId
   readonly source: string
   readonly tools: ReadonlyArray<string>
-  readonly invoke: (cellId: CellId, call: Call) => Effect.Effect<ToolOutcome, ToolFailure>
+  readonly invoke: (
+    cellId: CellId,
+    call: Call,
+    project: ToolOutcomeProjection,
+  ) => Effect.Effect<ToolOutcome, ToolFailure>
 }
 
 type Closure = 'Cancelled' | 'RunEnded' | 'Terminated' | 'Interrupted'
@@ -34,6 +40,7 @@ type Cell = CellOwner & {
   readonly stop: Deferred.Deferred<Closure>
   readonly done: Deferred.Deferred<void, ToolFailure>
   observing: boolean
+  workerClosed: Effect.Effect<void>
   state: CellState
 }
 
@@ -51,14 +58,25 @@ type ObservationOptions = {
 
 const interrupted = (reason: Closure | 'TimedOut'): Terminal => ({ _tag: 'Interrupted', reason })
 
+const cellJournalLimit = 8 * 1024 * 1024
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
+const nestedFailure = (message: string) => ({ _tag: 'Failure', message }) as const
+
+const oversizedResult =
+  'The nested tool result exceeded the cell transport limit. Its actions may have run.'
+
 const nestedResult = (outcome: ToolOutcome) => {
   switch (outcome._tag) {
     case 'Completed':
-      return { _tag: 'Success', value: outcome.content } as const
+      return jsonBytes(outcome.content) <= cellTransportLimit
+        ? ({ _tag: 'Success', value: outcome.content } as const)
+        : nestedFailure(oversizedResult)
     case 'Failed':
-      return { _tag: 'Failure', message: outcome.message } as const
+      return nestedFailure(
+        jsonBytes(outcome.message) <= cellTransportLimit ? outcome.message : oversizedResult,
+      )
     default:
-      return { _tag: 'Failure', message: 'The nested tool call was interrupted.' } as const
+      return nestedFailure('The nested tool call was interrupted.')
   }
 }
 
@@ -77,26 +95,72 @@ const playCell = (
     Effect.gen(function* () {
       const worker = yield* Scope.provide(scope)(
         openCellWorker({ wasm, source, tools }, workers, cell.threadId),
+      ).pipe(
+        Effect.tap((worker) =>
+          Effect.sync(() => {
+            cell.workerClosed = worker.closed
+          }),
+        ),
+        Effect.uninterruptible,
       )
+
+      let remaining = cellJournalLimit
+
+      const reserve = (value: unknown) => {
+        const size = jsonBytes(value)
+
+        if (size > remaining) {
+          return false
+        }
+
+        remaining -= size
+
+        return true
+      }
+
+      const project: ToolOutcomeProjection = (outcome) =>
+        Effect.sync(() =>
+          reserve(outcome)
+            ? outcome
+            : {
+                _tag: 'Failed',
+                message:
+                  'The nested tool result exceeded the cell journal budget. Its actions may have run.',
+              },
+        )
 
       while (true) {
         const message = yield* worker.receive
 
         switch (message._tag) {
-          case 'Call':
-            yield* Effect.forkIn(
-              invoke(cell.id, message).pipe(
-                Effect.map(nestedResult),
-                Effect.catchTag('ToolFailure', ({ message }) =>
-                  Effect.succeed({ _tag: 'Failure', message } as const),
+          case 'Call': {
+            const sendResult = (result: ReturnType<typeof nestedResult>) =>
+              worker.send({ _tag: 'Result', id: message.id, result })
+
+            if (!reserve(message.arguments)) {
+              yield* sendResult(
+                nestedFailure(
+                  'Nested tool call not run: arguments exceed the cell journal budget.',
                 ),
-                Effect.flatMap((result) => worker.send({ _tag: 'Result', id: message.id, result })),
+              )
+
+              break
+            }
+
+            yield* Effect.forkIn(
+              invoke(cell.id, message, project).pipe(
+                Effect.catchTag('ToolFailure', ({ message }) =>
+                  Effect.succeed({ _tag: 'Failed', message } as const),
+                ),
+                Effect.map(nestedResult),
+                Effect.flatMap(sendResult),
               ),
               scope,
               { startImmediately: true },
             )
 
             break
+          }
           case 'Output':
             cell.output.push(message.text)
 
@@ -211,6 +275,7 @@ export class CodeModeCells extends Context.Service<
               stop: Deferred.makeUnsafe(),
               done: Deferred.makeUnsafe(),
               observing: false,
+              workerClosed: Effect.void,
             }
 
             cells.set(id, cell)
@@ -263,6 +328,8 @@ export class CodeModeCells extends Context.Service<
               yield* Deferred.succeed(cell.stop, 'Terminated')
 
               yield* finished
+
+              yield* cell.workerClosed
             } else {
               yield* finished.pipe(
                 Effect.raceFirst(options.yieldRequested),

@@ -12,8 +12,7 @@ export type ToolDefinition = {
   readonly format?:
     | { readonly type: 'text' }
     | { readonly type: 'grammar'; readonly syntax: 'lark'; readonly definition: string }
-    | undefined
-  readonly scriptInputKey?: string | undefined
+  readonly scriptInputKey?: string
 }
 
 export type ToolCallIdentity = {
@@ -105,12 +104,12 @@ export const defineTool = <A, O extends ToolOutput>({
     name,
     description,
     inputSchema: Schema.decodeUnknownSync(Schema.Json)(jsonSchema),
-    format,
-    scriptInputKey,
   }
 
+  const formatted = format === undefined ? definition : { ...definition, format }
+
   return {
-    definition,
+    definition: scriptInputKey === undefined ? formatted : { ...formatted, scriptInputKey },
     yieldOnStop,
     prepare: (input, nested) =>
       decode(

@@ -144,18 +144,30 @@ export class AgentLoop extends Context.Service<
               settings.toolMode === 'direct'
                 ? registry
                 : ToolRegistry.make(
-                    codeModeTools(cells, owner, restarted, registry.definitions, (cellId, call) =>
-                      nested(threadId, run, {
-                        toolCallId: ToolCallId.make(crypto.randomUUID()),
-                        name: call.name,
-                        arguments: call.arguments,
-                        nested: { cellId, line: call.line },
-                      }).pipe(
-                        Effect.mapError(
-                          () =>
-                            new ToolFailure({ message: 'Could not record the nested tool call.' }),
+                    codeModeTools(
+                      cells,
+                      owner,
+                      restarted,
+                      registry.definitions,
+                      (cellId, call, project) =>
+                        nested(
+                          threadId,
+                          run,
+                          {
+                            toolCallId: ToolCallId.make(crypto.randomUUID()),
+                            name: call.name,
+                            arguments: call.arguments,
+                            nested: { cellId, line: call.line },
+                          },
+                          project,
+                        ).pipe(
+                          Effect.mapError(
+                            () =>
+                              new ToolFailure({
+                                message: 'Could not record the nested tool call.',
+                              }),
+                          ),
                         ),
-                      ),
                     ),
                   )
 
@@ -244,9 +256,10 @@ export class AgentLoop extends Context.Service<
               Effect.gen(function* () {
                 const { run } = phase
                 const { response, ended, toolsRan, interrupted } = settled
+                const failure = Result.isFailure(response) ? response.failure : undefined
 
-                if (Result.isFailure(response) && response.failure._tag === 'ThreadStoreError') {
-                  return yield* response.failure
+                if (failure?._tag === 'ThreadStoreError') {
+                  return yield* failure
                 }
 
                 if (Deferred.isDoneUnsafe(run.cancel)) {
@@ -257,8 +270,8 @@ export class AgentLoop extends Context.Service<
                   return idle
                 }
 
-                if (Result.isFailure(response)) {
-                  return yield* failRun(run, response.failure)
+                if (failure) {
+                  return yield* failRun(run, failure)
                 }
 
                 if (Option.isNone(ended) && !interrupted) {
