@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Deferred, Effect, Fiber, Option, Redacted } from 'effect'
+import type { Scope } from 'effect'
 import type { HttpClientRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
@@ -16,8 +17,8 @@ import { CredentialStore } from './credential-store.ts'
 
 const signedInRefresh = 'signed-in-refresh-fixture'
 
-const withFiles = async <A>(
-  scenario: (credentialFile: string, lockFile: string) => Promise<A>,
+const withFiles = async <A, E>(
+  scenario: (credentialFile: string, lockFile: string) => Effect.Effect<A, E, Scope.Scope>,
 ): Promise<A> => {
   const directory = await mkdtemp(join(tmpdir(), 'chatgpt-auth-'))
 
@@ -26,7 +27,7 @@ const withFiles = async <A>(
   writeFileSync(credentialFile, Redacted.value(entry))
 
   try {
-    return await scenario(credentialFile, join(directory, 'chatgpt.lock'))
+    return await run(Effect.scoped(scenario(credentialFile, join(directory, 'chatgpt.lock'))))
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -54,14 +55,53 @@ const deviceSignIn = (exchanged: Deferred.Deferred<void>) =>
 
 const signOutDuringRefresh = () =>
   withFiles((credentialFile, lockFile) =>
-    run(
-      Effect.gen(function* () {
-        const refresh = startRefreshProcess(credentialFile, lockFile)
+    Effect.gen(function* () {
+      const refresh = yield* startRefreshProcess(credentialFile, lockFile)
+
+      yield* refresh.printed('refreshing')
+
+      const auth = yield* ChatGptAuth
+      const signOut = yield* auth.signOut.pipe(Effect.forkChild({ startImmediately: true }))
+
+      yield* refresh.release
+
+      yield* refresh.printed('done')
+
+      yield* TestClock.adjust('1 second')
+
+      yield* Fiber.join(signOut)
+
+      return { status: yield* auth.status, refreshExit: yield* refresh.exitCode }
+    }).pipe(
+      Effect.provide(
+        authLayer(unexpected, fileStore(credentialFile), 0, CredentialLock.layerFile(lockFile)),
+      ),
+    ),
+  )
+
+const signInDuringRefresh = () =>
+  withFiles((credentialFile, lockFile) =>
+    Effect.gen(function* () {
+      const prompted = yield* Deferred.make<void>()
+      const exchanged = yield* Deferred.make<void>()
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const store = yield* CredentialStore
+
+        const signIn = yield* auth
+          .signIn({ method: 'Device', onPrompt: () => Deferred.succeed(prompted, undefined) })
+          .pipe(Effect.forkChild({ startImmediately: true }))
+
+        yield* Deferred.await(prompted)
+
+        const refresh = yield* startRefreshProcess(credentialFile, lockFile)
 
         yield* refresh.printed('refreshing')
 
-        const auth = yield* ChatGptAuth
-        const signOut = yield* auth.signOut.pipe(Effect.forkChild({ startImmediately: true }))
+        yield* TestClock.adjust('2 seconds')
+
+        yield* Deferred.await(exchanged)
 
         yield* refresh.release
 
@@ -69,65 +109,22 @@ const signOutDuringRefresh = () =>
 
         yield* TestClock.adjust('1 second')
 
-        yield* Fiber.join(signOut)
-
-        return { status: yield* auth.status, refreshExit: yield* refresh.exitCode }
+        return {
+          signedIn: yield* Fiber.join(signIn),
+          saved: Option.map(yield* store.get, ({ refreshToken }) => Redacted.value(refreshToken)),
+          refreshExit: yield* refresh.exitCode,
+        }
       }).pipe(
         Effect.provide(
-          authLayer(unexpected, fileStore(credentialFile), 0, CredentialLock.layerFile(lockFile)),
-        ),
-      ),
-    ),
-  )
-
-const signInDuringRefresh = () =>
-  withFiles((credentialFile, lockFile) =>
-    run(
-      Effect.gen(function* () {
-        const prompted = yield* Deferred.make<void>()
-        const exchanged = yield* Deferred.make<void>()
-
-        return yield* Effect.gen(function* () {
-          const auth = yield* ChatGptAuth
-          const store = yield* CredentialStore
-
-          const signIn = yield* auth
-            .signIn({ method: 'Device', onPrompt: () => Deferred.succeed(prompted, undefined) })
-            .pipe(Effect.forkChild({ startImmediately: true }))
-
-          yield* Deferred.await(prompted)
-
-          const refresh = startRefreshProcess(credentialFile, lockFile)
-
-          yield* refresh.printed('refreshing')
-
-          yield* TestClock.adjust('2 seconds')
-
-          yield* Deferred.await(exchanged)
-
-          yield* refresh.release
-
-          yield* refresh.printed('done')
-
-          yield* TestClock.adjust('1 second')
-
-          return {
-            signedIn: yield* Fiber.join(signIn),
-            saved: Option.map(yield* store.get, ({ refreshToken }) => Redacted.value(refreshToken)),
-            refreshExit: yield* refresh.exitCode,
-          }
-        }).pipe(
-          Effect.provide(
-            authLayer(
-              deviceSignIn(exchanged),
-              fileStore(credentialFile),
-              0,
-              CredentialLock.layerFile(lockFile),
-            ),
+          authLayer(
+            deviceSignIn(exchanged),
+            fileStore(credentialFile),
+            0,
+            CredentialLock.layerFile(lockFile),
           ),
-        )
-      }),
-    ),
+        ),
+      )
+    }),
   )
 
 describe('while another process refreshes the ChatGPT credential', () => {

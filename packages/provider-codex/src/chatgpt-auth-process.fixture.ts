@@ -14,12 +14,28 @@ export const fileStore = (path: string) =>
 
 const refreshScript = fileURLToPath(new URL('./chatgpt-auth-refresh.fixture.ts', import.meta.url))
 
-export const startRefreshProcess = (credentialFile: string, lockFile: string) => {
-  const child = Bun.spawn([process.execPath, refreshScript, credentialFile, lockFile], {
-    stdin: 'pipe',
-    stdout: 'pipe',
-    stderr: 'inherit',
-  })
+const spawn = (credentialFile: string, lockFile: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.spawn([process.execPath, refreshScript, credentialFile, lockFile], {
+        stdin: 'pipe',
+        stdout: 'pipe',
+        stderr: 'inherit',
+      }),
+    ),
+    (child) =>
+      Effect.promise(async () => {
+        child.kill()
+
+        await child.exited
+      }),
+  )
+
+export const startRefreshProcess = Effect.fnUntraced(function* (
+  credentialFile: string,
+  lockFile: string,
+) {
+  const child = yield* spawn(credentialFile, lockFile)
 
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
   let output = ''
@@ -47,4 +63,4 @@ export const startRefreshProcess = (credentialFile: string, lockFile: string) =>
     }),
     exitCode: Effect.promise(() => child.exited),
   }
-}
+})
