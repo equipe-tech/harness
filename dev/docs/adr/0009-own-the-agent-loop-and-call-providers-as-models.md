@@ -19,7 +19,7 @@ Users want to work through the Claude and ChatGPT subscriptions that they alread
 Harness runs its own agent loop, and a provider only turns a model request into a streamed assistant message.
 
 1. The agent loop owns the system prompt, the tool set, tool execution, approvals, the thread history, compaction, and retries.
-2. A model request carries the system prompt, the messages, the tool definitions, and the thinking level. A response streams text, thinking, and tool calls, and ends with one stop reason and the usage.
+2. A model request carries the system prompt, the messages, the tool definitions, the thinking level, and the speed. A response streams text, thinking, and tool calls, and ends with one stop reason and the usage.
 3. A provider declares its models and their capabilities, such as images or thinking levels. The loop never branches on a provider name.
 4. The Claude provider runs `claude -p` with `stream-json` input and output through the Effect `ChildProcessSpawner` service, with the Bun implementation from `@effect/platform-bun`. It never uses the Agent SDK.
 5. Harness disables the CLI's own agent: its prompt, built-in tools, settings sources, `CLAUDE.md` discovery, slash commands, compaction, retries, and session persistence.

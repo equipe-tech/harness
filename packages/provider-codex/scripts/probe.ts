@@ -1,12 +1,24 @@
 import { ModelProvider } from '@harness/agent-loop/model-provider'
-import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, Option, Schema, Stream } from 'effect'
-import { Sse } from 'effect/encoding'
+import { Effect, Option, Stream } from 'effect'
+import type { Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
 import { codexLayerBun } from '../src/provider-codex.ts'
+import {
+  billingName,
+  collect,
+  inputTokens,
+  isRecord,
+  millis,
+  observeResponses,
+  outputText,
+  report,
+  requireValue,
+} from './probe-responses.ts'
+import { runSpeeds } from './probe-speed.ts'
 
 const cheapModel = 'gpt-6-luna'
 
@@ -29,6 +41,7 @@ const makeRequest = (
   systemPrompt,
   model,
   thinking: 'low',
+  speed: 'standard',
   messages,
   tools,
 })
@@ -50,19 +63,6 @@ const modelResponse = (
   items,
 })
 
-const report = (section: string, data: Readonly<Record<string, Schema.Json>>) =>
-  process.stdout.write(`${JSON.stringify({ section, ...data })}\n`)
-
-const millis = (time: number) => Math.round(time * 100) / 100
-
-const requireValue = <A>(value: A | undefined, message: string) =>
-  value === undefined ? Effect.fail(message) : Effect.succeed(value)
-
-const record = Schema.Record(Schema.String, Schema.Json)
-const eventJson = Schema.decodeUnknownOption(Schema.fromJsonString(record))
-const isRecord = Schema.is(record)
-const billingName = /credit|billing|rate.limit|overage|charge/i
-
 const collectSignals = (data: Schema.Json, path = ''): ReadonlyArray<string> =>
   isRecord(data)
     ? Object.entries(data).flatMap(([name, value]) => {
@@ -80,73 +80,39 @@ const billingObserver = () => {
   const headerNames = new Set<string>()
   const streamSignals = new Set<string>()
 
-  const observe = async (
-    input: Parameters<typeof fetch>[0],
-    init?: Parameters<typeof fetch>[1],
-  ) => {
-    const response = await fetch(input, init)
+  const observe = observeResponses(
+    ({ status, headers }) => {
+      statusCodes.push(status)
 
-    const { status, headers, body } = response
-
-    statusCodes.push(status)
-
-    for (const name of headers.keys()) {
-      if (name.startsWith('x-codex-') && name !== 'x-codex-turn-state') {
-        headerNames.add(name)
-      }
-    }
-
-    const balance = headers.get('x-codex-credits-balance')
-
-    if (balance !== null) {
-      balanceSamples += 1
-
-      initialBalance ??= balance
-
-      balanceChanged ||= balance !== initialBalance
-    }
-
-    if (!body || !headers.get('content-type')?.includes('text/event-stream')) {
-      return response
-    }
-
-    const parser = Sse.makeParser((event) => {
-      if (event._tag !== 'Event') {
-        return
-      }
-
-      const decoded = eventJson(event.data)
-
-      if (Option.isSome(decoded) && typeof decoded.value.type === 'string') {
-        const { type, ...data } = decoded.value
-
-        if (billingName.test(type)) {
-          streamSignals.add(type)
-        }
-
-        for (const field of collectSignals(data)) {
-          streamSignals.add(`${type}:${field}`)
+      for (const name of headers.keys()) {
+        if (name.startsWith('x-codex-') && name !== 'x-codex-turn-state') {
+          headerNames.add(name)
         }
       }
-    })
 
-    const decoder = new TextDecoder()
+      const balance = headers.get('x-codex-credits-balance')
 
-    const stream = body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) {
-          parser.feed(decoder.decode(chunk, { stream: true }))
+      if (balance !== null) {
+        balanceSamples += 1
 
-          controller.enqueue(chunk)
-        },
-      }),
-    )
+        initialBalance ??= balance
 
-    return new Response(stream, { status, headers })
-  }
+        balanceChanged ||= balance !== initialBalance
+      }
+    },
+    (type, data) => {
+      if (billingName.test(type)) {
+        streamSignals.add(type)
+      }
+
+      for (const field of collectSignals(data)) {
+        streamSignals.add(`${type}:${field}`)
+      }
+    },
+  )
 
   return {
-    observe: Object.assign(observe, { preconnect: fetch.preconnect }),
+    observe,
     snapshot: () => ({
       statusCodes,
       headerNames: [...headerNames].sort(),
@@ -157,62 +123,11 @@ const billingObserver = () => {
   }
 }
 
-type Ended = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
-
-const collect = Effect.fnUntraced(function* (
-  provider: typeof ModelProvider.Service,
-  request: ModelRequest,
-) {
-  const start = performance.now()
-  const items: Array<ResponseItem> = []
-  const toolTimes: Array<number> = []
-  let firstDelta: number | undefined
-  let terminal: { event: Ended; at: number } | undefined
-
-  yield* provider.stream(request).pipe(
-    Stream.runForEach((event) =>
-      Effect.sync(() => {
-        const now = performance.now()
-
-        switch (event._tag) {
-          case 'TextDelta':
-            firstDelta ??= now - start
-
-            break
-          case 'ItemClosed':
-            items.push(event.item)
-
-            if (event.item._tag === 'ToolCall') {
-              toolTimes.push(now)
-            }
-
-            break
-          case 'ResponseEnded':
-            terminal = { event, at: now }
-
-            break
-        }
-      }),
-    ),
-  )
-
-  const end = yield* requireValue(terminal, 'The request did not finish.')
-
-  return {
-    end: end.event,
-    toolToEndMs: toolTimes.map((time) => millis(end.at - time)),
-    firstDelta,
-    items,
-  }
-})
-
-const inputTokens = ({ usage }: Ended) => usage.input + usage.cacheWrite + usage.cacheRead
-
-const outputText = (items: ReadonlyArray<ResponseItem>) =>
-  items
-    .flatMap((item) => (item._tag === 'AssistantText' ? [item.text] : []))
-    .join('')
-    .trim()
+const inventory = () =>
+  Array.from(
+    { length: 210 },
+    (_, i) => `Shelf ${i}: inventory item ${17 * i + 11}, quantity ${29 * i + 5}.`,
+  ).join('\n')
 
 const cacheAndTools = Effect.fnUntraced(function* (
   provider: typeof ModelProvider.Service,
@@ -221,12 +136,7 @@ const cacheAndTools = Effect.fnUntraced(function* (
 ) {
   const thread = ThreadId.make(crypto.randomUUID())
 
-  const rows = Array.from(
-    { length: 210 },
-    (_, i) => `Shelf ${i}: inventory item ${17 * i + 11}, quantity ${29 * i + 5}.`,
-  ).join('\n')
-
-  const systemPrompt = `Synthetic inventory fixture ${crypto.randomUUID()}\n${rows}\nReturn only the lookup result.`
+  const systemPrompt = `Synthetic inventory fixture ${crypto.randomUUID()}\n${inventory()}\nReturn only the lookup result.`
   const prefix = user('Call lookup now, then reply with its result.')
   const first = makeRequest(thread, [prefix], [lookup], model, systemPrompt)
   const initial = yield* collect(provider, first)
@@ -249,7 +159,7 @@ const cacheAndTools = Effect.fnUntraced(function* (
   if (
     call.name !== lookup.name ||
     initial.end.stopReason !== 'ToolUse' ||
-    outputText(continued.items) !== 'VIOLET'
+    outputText(continued.items).trim() !== 'VIOLET'
   ) {
     return yield* Effect.fail('The model did not finish the lookup round as requested.')
   }
@@ -341,7 +251,7 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
     'The next request did not emit text.',
   )
 
-  const replayedToolResult = outputText(resumed.items)
+  const replayedToolResult = outputText(resumed.items).trim()
 
   if (replayedToolResult !== 'AMBER') {
     return yield* Effect.fail('The model did not replay the Claude-shaped lookup result.')
@@ -356,10 +266,15 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
   })
 })
 
+const speedMode = process.argv[2] === 'speed'
 const billing = billingObserver()
 
 const program = Effect.gen(function* () {
   const provider = yield* ModelProvider
+
+  if (speedMode) {
+    return yield* runSpeeds(provider, makeRequest(ThreadId.make(crypto.randomUUID()), [], []))
+  }
 
   for (const run of [1, 2]) {
     yield* cacheAndTools(provider, 'gpt-6.2-sol', run)
@@ -371,13 +286,15 @@ const program = Effect.gen(function* () {
 }).pipe(
   Effect.provide(codexLayerBun),
   Effect.provideService(FetchHttpClient.Fetch, billing.observe),
-  Effect.timeout('60 seconds'),
+  Effect.timeout(speedMode ? '3 minutes' : '60 seconds'),
   Effect.result,
 )
 
 const outcome = await Effect.runPromise(program)
 
-report('billing', billing.snapshot())
+if (!speedMode) {
+  report('billing', billing.snapshot())
+}
 
 if (outcome._tag === 'Failure') {
   process.stderr.write(`${outcome.failure}\n`)

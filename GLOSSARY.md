@@ -37,7 +37,7 @@ A tool call that a cell makes instead of the model.
 _Avoid_: Subcall, inner call
 
 **Capability**:
-A behavior that a model declares it supports, such as images or a thinking level.
+A behavior that a model declares it supports, such as image input, a thinking level, or a speed.
 _Avoid_: Feature flag
 
 ## Work and conversation

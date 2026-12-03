@@ -8,11 +8,12 @@ const model = (
   name: string,
   thinkingLevels: ReadonlyArray<ThinkingLevel>,
   contextWindow = 272_000,
-): ModelCapability => ({ id, name, thinkingLevels, imageInput: false, contextWindow })
+  speeds: ModelCapability['speeds'] = ['standard', 'fast'],
+): ModelCapability => ({ id, name, thinkingLevels, speeds, imageInput: false, contextWindow })
 
 export const codexModels = [
   model('gpt-6.2-astra', 'GPT-6.2 Astra', efforts),
-  model('gpt-6.2-sol', 'GPT-6.2 Sol', efforts, 500_000),
+  model('gpt-6.2-sol', 'GPT-6.2 Sol', efforts, 500_000, ['standard', 'fast', 'ultrafast']),
   model('gpt-6.1-sol', 'GPT-6.1 Sol', efforts, 500_000),
   model('gpt-6.1-terra', 'GPT-6.1 Terra', withOff, 500_000),
   model('gpt-6-astra', 'GPT-6 Astra', efforts),

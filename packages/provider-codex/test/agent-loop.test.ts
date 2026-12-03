@@ -19,15 +19,14 @@ import {
 } from '../src/provider-codex.fixture.ts'
 
 test('rejects minimal thinking for GPT-5.6 Luna without sending a request', async () => {
+  const input = { ...request, model: 'gpt-5.6-luna', thinking: 'minimal' } as const
   const layer = modelRouterLayer([backendLayer(() => Effect.die('Unexpected Codex request.'))])
 
   const result = await execute(
     Effect.gen(function* () {
       const provider = yield* ModelProvider
 
-      return yield* provider
-        .stream({ ...request, model: 'gpt-5.6-luna', thinking: 'minimal' })
-        .pipe(Stream.runDrain, Effect.result)
+      return yield* provider.stream(input).pipe(Stream.runDrain, Effect.result)
     }).pipe(Effect.provide(layer)),
   )
 

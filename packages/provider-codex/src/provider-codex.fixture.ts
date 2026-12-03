@@ -15,6 +15,7 @@ export const request: ModelRequest = {
   runId: RunId.make('test-run'),
   model: 'gpt-6-luna',
   thinking: 'off',
+  speed: 'standard',
   systemPrompt: 'Test prompt',
   messages: [{ _tag: 'UserMessage', text: 'Look up a value.' }],
   tools: [{ name: 'lookup', description: 'Look up a value.', inputSchema: { type: 'object' } }],
@@ -37,6 +38,10 @@ export const accessToken = (accountId: string) =>
     }),
   )}.signature`
 
+export const storedSignInLayer = ChatGptAuth.layer.pipe(
+  Layer.provideMerge(CredentialStore.layerMemory(credential)),
+)
+
 export type Endpoint = (request: Request) => Effect.Effect<Response>
 
 export const backendLayer = (respond: Endpoint) => {
@@ -51,9 +56,7 @@ export const backendLayer = (respond: Endpoint) => {
     ),
   )
 
-  const auth = ChatGptAuth.layer.pipe(Layer.provideMerge(CredentialStore.layerMemory(credential)))
-
-  return codexLayer.pipe(Layer.provideMerge(auth), Layer.provide(backend))
+  return codexLayer.pipe(Layer.provideMerge(storedSignInLayer), Layer.provide(backend))
 }
 
 export const execute = <A, E>(program: Effect.Effect<A, E>) =>

@@ -1,6 +1,10 @@
 # Codex provider
 
-`codexLayerBun` provides `ModelProvider` through the ChatGPT Responses endpoint. Compose it with `claudeLayer()` using `modelRouterLayer([claudeLayer(), codexLayerBun])`. Supply `BunServices.layer` for Claude. The router selects a provider by model ID and rejects unsupported thinking levels before sending a request. The catalog is static. Access to individual models still depends on the signed-in account. Provider requests currently carry text, not images.
+`codexLayerBun` provides `ModelProvider` through the ChatGPT Responses endpoint. Compose it with `claudeLayer()` using `modelRouterLayer([claudeLayer(), codexLayerBun])`. Supply `BunServices.layer` for Claude. The router selects a provider by model ID and rejects unsupported thinking levels and speeds before sending a request. Provider requests currently carry text, not images.
+
+`ModelSettings.speed` is `standard`, `fast`, or `ultrafast`. Standard omits `service_tier`. Every model in the static Codex catalog declares Fast, which sends `service_tier: "priority"`. Only `gpt-6.2-sol` declares Ultrafast, which sends `service_tier: "ultrafast"`. The Ultrafast list reflects the tested account's catalog and the [2026-12-03 probe](https://github.com/equipe-tech/harness/pull/12#live-codex-speed-probe). Sol accelerated, but Astra showed no measurable acceleration.
+
+Model and tier access depend on the signed-in account. Harness sends the requested speed, but the backend may silently serve another tier. It reported `service_tier: "default"` even for accelerated responses, so you cannot tell from a response whether the backend downgraded it.
 
 Codex sends the system prompt as the first `developer` input item and replays the committed history with `store: false` and a stable `prompt_cache_key` per thread. It sends a reasoning signature only to the model that produced it. It replays other reasoning as text and preserves tool call IDs.
 
@@ -37,6 +41,10 @@ GPT-6.2 and later place top-level `instructions` after the growing input, as doc
 Replaying the backend's assistant message `id` and `phase: final_answer` did not improve cache reuse in a separate test on either model. The provider does not store those fields. The backend accepted `originator: harness`, and the probe recovered the tool result from a Claude-shaped history after interrupt. See [PR #8](https://github.com/equipe-tech/harness/pull/8#evidence) for the individual runs.
 
 The probe reports how many responses included a credit balance. It reports the change as `unknown` unless it can compare at least two samples. The backend does not report per-response charges. The provider does not apply the Claude usage-credits guard to Codex. The probe does not print balances, credentials, or turn state.
+
+To compare speeds, run `bun packages/provider-codex/scripts/probe.ts speed`. Every probe request goes directly to the Codex provider, bypassing the router. Speed mode interleaves up to 12 calls. It asks Sol at standard, fast, and ultrafast and Astra at standard and ultrafast to copy the same 40 lines with low thinking. All speed rows share one `prompt_cache_key`. Request order can affect cache reuse even with a shared key.
+
+Each row reports HTTP status, output verification, timing, token usage, and the names of changed billing or rate-limit headers. Treat the reported tier as informational, not proof of the served tier. The summary gives the median and range for first-text latency, generation time, and output tokens per second. First-text latency starts when Fetch sends the Responses request, after credential checks. Generation time runs between the arrivals of the chunks carrying the first nonempty text delta and the terminal event. The summary excludes inexact copies, samples without a measurable generation interval, and responses without a confirmed zero reasoning token count. Rate-limit headers do not establish the quota cost per tier.
 
 ## Source
 

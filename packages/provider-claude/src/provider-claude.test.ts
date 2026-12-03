@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { Deferred, Effect, Layer, Result, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
@@ -27,6 +27,25 @@ const text = (value: string): ProviderEvent => ({
 
 const run = <A, E>(program: Effect.Effect<A, E, ModelProvider>, layer = stubLayer()) =>
   Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('6 seconds')))
+
+test('rejects fast on Claude before launching the CLI', async () => {
+  const platform = Layer.succeed(
+    ChildProcessSpawner.ChildProcessSpawner,
+    ChildProcessSpawner.make(() => Effect.die('Unexpected Claude CLI launch.')),
+  ).pipe(Layer.provideMerge(BunServices.layer))
+
+  const router = modelRouterLayer([stubLayer({}, platform)])
+  const input = request([user('Respond briefly.')], { model: 'claude-opus-5-5', speed: 'fast' })
+
+  const result = await Effect.runPromise(
+    readEvents(input).pipe(Effect.result, Effect.provide(router)),
+  )
+
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'InvalidRequest' },
+  })
+})
 
 const read = (prompt: string) => readEvents(request([user(prompt)]))
 

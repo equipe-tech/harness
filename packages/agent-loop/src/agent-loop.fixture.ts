@@ -24,6 +24,7 @@ export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
         id: 'stub',
         name: 'Fixture',
         thinkingLevels: ['low'],
+        speeds: ['standard', 'fast'],
         imageInput: false,
         contextWindow: 1024,
       },
@@ -69,6 +70,7 @@ export const loopLayer = (
         Layer.succeed(ModelSettings, {
           model: 'stub',
           thinking: 'low',
+          speed: 'fast',
           systemPrompt: 'Fixture prompt',
         }),
       ),

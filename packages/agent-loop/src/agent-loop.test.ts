@@ -97,6 +97,7 @@ test('interrupts a response without discarding closed items or stopping started 
   expect(initial).toMatchObject({
     model: 'stub',
     thinking: 'low',
+    speed: 'fast',
     systemPrompt: 'Fixture prompt',
     tools: [{ name: 'read', description: 'Run read', inputSchema: { type: 'object' } }],
   })
