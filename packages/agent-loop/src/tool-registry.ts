@@ -1,4 +1,4 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Context, Data, Effect, Layer, Option, Schema, SchemaIssue } from 'effect'
 
 export type ToolOutput = Schema.Json
@@ -11,21 +11,29 @@ export type ToolDefinition = {
   readonly inputSchema: Schema.Json
 }
 
-export type ToolContext = { readonly workingDirectory: string }
+export type ToolCallIdentity = {
+  readonly threadId: ThreadId
+  readonly runId: RunId
+  readonly toolCallId: ToolCallId
+}
+
+export type ToolContext = ToolCallIdentity & { readonly workingDirectory: string }
+
+export type ToolLockMode = 'shared' | 'exclusive' | 'none'
 
 export class ToolWorkingDirectory extends Context.Service<
   ToolWorkingDirectory,
-  { readonly forThread: (threadId: ThreadId) => string }
+  { readonly forThread: (threadId: ThreadId) => Effect.Effect<string, ToolFailure> }
 >()('@harness/agent-loop/ToolWorkingDirectory') {
   static readonly layer = (directory: string) =>
-    Layer.succeed(ToolWorkingDirectory, { forThread: () => directory })
+    Layer.succeed(ToolWorkingDirectory, { forThread: () => Effect.succeed(directory) })
 }
 
 type ToolExecution = (context: ToolContext) => Effect.Effect<ToolOutput, ToolFailure>
 
 export type Tool = {
   readonly definition: ToolDefinition
-  readonly parallel: boolean
+  readonly lockMode: ToolLockMode
   readonly prepare: (input: Schema.Json) => Effect.Effect<ToolExecution, ToolFailure>
 }
 
@@ -33,13 +41,13 @@ export const defineTool = <A>({
   name,
   description,
   inputSchema,
-  parallel,
+  lockMode,
   run,
 }: {
   readonly name: string
   readonly description: string
   readonly inputSchema: Schema.Codec<A, unknown>
-  readonly parallel: boolean
+  readonly lockMode: ToolLockMode
   readonly run: (args: A, context: ToolContext) => Effect.Effect<ToolOutput, ToolFailure>
 }): Tool => {
   const { schema, definitions } = Schema.toJsonSchemaDocument(inputSchema)
@@ -52,7 +60,7 @@ export const defineTool = <A>({
       description,
       inputSchema: Schema.decodeUnknownSync(Schema.Json)(jsonSchema),
     },
-    parallel,
+    lockMode,
     prepare: (input) =>
       decode(input).pipe(
         Effect.mapError(

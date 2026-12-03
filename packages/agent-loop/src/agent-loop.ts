@@ -29,6 +29,7 @@ import {
 import type { PendingInput } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
+import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
@@ -89,6 +90,7 @@ export class AgentLoop extends Context.Service<
       const provider = yield* ModelProvider
       const registry = yield* ToolRegistry
       const directories = yield* ToolWorkingDirectory
+      const output = yield* ToolOutputSpill
       const settings = yield* ModelSettings
       const deltas = yield* Effect.acquireRelease(PubSub.sliding<TextDelta>(256), PubSub.shutdown)
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
@@ -97,6 +99,7 @@ export class AgentLoop extends Context.Service<
         store,
         provider,
         makeToolPipeline(store, registry, directories),
+        output.project,
         deltas,
       )
 

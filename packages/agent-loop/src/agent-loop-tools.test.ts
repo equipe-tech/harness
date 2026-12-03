@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
-import { readFile, rm } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 
 import { ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
@@ -18,8 +19,9 @@ import {
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { ThreadStore } from './thread-store.ts'
+import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool } from './tool-registry.ts'
-import type { Tool } from './tool-registry.ts'
+import type { Tool, ToolLockMode } from './tool-registry.ts'
 
 test('reports invalid arguments to the model without starting the tool', async () => {
   let invoked = false
@@ -36,7 +38,7 @@ test('reports invalid arguments to the model without starting the tool', async (
         name: 'lookup',
         description: 'Look up a file.',
         inputSchema: Schema.Struct({ path: Schema.String }),
-        parallel: true,
+        lockMode: 'shared',
         run: ({ path }) => {
           invoked = true
 
@@ -67,17 +69,20 @@ test('reports invalid arguments to the model without starting the tool', async (
   })
 })
 
-test('saves the complete oversized output and gives the model a bounded preview', async () => {
-  const output = '📘'.repeat(20_000)
-
+const dumpOutputs = async (parent: string, content: Schema.Json) => {
   const provider = scriptedProvider([
-    () => Stream.make(toolCall('dump'), responseEnded('ToolUse')),
+    () =>
+      Stream.make(
+        toolCall('dump', 'first_dump'),
+        toolCall('dump', 'second_dump'),
+        responseEnded('ToolUse'),
+      ),
     stop,
   ])
 
   await runWithLoop(
     provider.layer,
-    [testTool('dump', { parallel: true, run: () => Effect.succeed(output) })],
+    [testTool('dump', { lockMode: 'shared', run: () => Effect.succeed(content) })],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
 
@@ -85,9 +90,15 @@ test('saves the complete oversized output and gives the model a bounded preview'
 
       yield* loop.run(thread)
     }),
+    undefined,
+    undefined,
+    ToolOutputSpill.layer(parent),
   )
 
-  const result = provider.requestAt(1).messages.find((message) => message._tag === 'ToolResult')
+  return provider.requestAt(1).messages.filter((message) => message._tag === 'ToolResult')
+}
+
+const spillPath = (result: Awaited<ReturnType<typeof dumpOutputs>>[number] | undefined) => {
   const content = result?.outcome._tag === 'Completed' ? result.outcome.content : null
   const preview = Schema.decodeUnknownSync(Schema.String)(content)
   const path = /\[Output truncated\. Full output: ([^\n]+)\]$/.exec(preview)?.[1]
@@ -96,13 +107,69 @@ test('saves the complete oversized output and gives the model a bounded preview'
     throw new Error('Expected a full output path.')
   }
 
+  return { path, preview }
+}
+
+test('saves complete oversized outputs in one thread directory and gives the model bounded previews', async () => {
+  const output = '📘'.repeat(20_000)
+
+  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+
   try {
+    const [first, second] = await dumpOutputs(parent, output)
+
+    const { path, preview } = spillPath(first)
+    const other = spillPath(second)
+
     expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(51_200)
     expect(preview).toMatch(/^📘+\n\[Output truncated/u)
+    expect(dirname(path)).toBe(dirname(other.path))
+    expect(basename(path)).toMatch(/^first_dump-/)
+    expect(basename(other.path)).toMatch(/^second_dump-/)
 
     expect(await readFile(path, 'utf8')).toBe(output)
+
+    expect(await readFile(other.path, 'utf8')).toBe(output)
   } finally {
-    await rm(dirname(path), { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test('reports a successful preview when the full output cannot be saved', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+
+  const blocked = join(parent, 'not-a-directory')
+  const output = 'line\n'.repeat(20_000)
+
+  try {
+    await writeFile(blocked, 'do not overwrite')
+
+    const [first] = await dumpOutputs(blocked, output)
+
+    expect(first?.outcome).toMatchObject({
+      _tag: 'Completed',
+      content: expect.stringMatching(
+        /^line\n[\s\S]+\[Output truncated\. Could not save the full output\.\]$/,
+      ),
+    })
+
+    expect(await readFile(blocked, 'utf8')).toBe('do not overwrite')
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test('keeps structured tool output structured even above the text cap', async () => {
+  const output = { rows: ['data'.repeat(20_000)] }
+
+  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+
+  try {
+    const [first] = await dumpOutputs(parent, output)
+
+    expect(first?.outcome).toEqual({ _tag: 'Completed', content: output })
+  } finally {
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
@@ -123,7 +190,7 @@ test('starts a tool before its response ends', async () => {
 
   const tools: Array<Tool> = [
     testTool('read', {
-      parallel: true,
+      lockMode: 'shared',
       run: () =>
         Effect.gen(function* () {
           const store = yield* Deferred.await(storeForTool)
@@ -186,12 +253,12 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
 
   const tracked = (
     name: string,
-    parallel: boolean,
+    lockMode: ToolLockMode,
     started: Deferred.Deferred<void>,
     release: Effect.Effect<void>,
   ): Tool =>
     testTool(name, {
-      parallel,
+      lockMode,
       run: () =>
         Effect.gen(function* () {
           seen.set(name, [...active])
@@ -234,10 +301,10 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
   ])
 
   const tools = [
-    tracked('first', true, firstStarted, Deferred.await(readers)),
-    tracked('second', true, secondStarted, Deferred.await(readers)),
-    tracked('exclusive', false, exclusiveStarted, Deferred.await(exclusive)),
-    tracked('late', true, Deferred.makeUnsafe(), Effect.void),
+    tracked('first', 'shared', firstStarted, Deferred.await(readers)),
+    tracked('second', 'shared', secondStarted, Deferred.await(readers)),
+    tracked('exclusive', 'exclusive', exclusiveStarted, Deferred.await(exclusive)),
+    tracked('late', 'shared', Deferred.makeUnsafe(), Effect.void),
   ]
 
   await runWithLoop(
@@ -281,12 +348,12 @@ test('completes sibling tool calls after a tool defects', async () => {
 
   const tools: Array<Tool> = [
     testTool('defective', {
-      parallel: true,
+      lockMode: 'shared',
       run: () =>
         Deferred.await(siblingStarted).pipe(Effect.andThen(Effect.die(new Error('Tool defect')))),
     }),
     testTool('sibling', {
-      parallel: true,
+      lockMode: 'shared',
       run: () =>
         signal(siblingStarted).pipe(
           Effect.andThen(Deferred.await(siblingRelease)),
@@ -355,12 +422,12 @@ test('delivers tool results in call order after reverse completion', async () =>
 
   const tools: Array<Tool> = [
     testTool('first', {
-      parallel: true,
+      lockMode: 'shared',
       run: () =>
         signal(firstStarted).pipe(Effect.andThen(Deferred.await(firstRelease)), Effect.as('one')),
     }),
     testTool('second', {
-      parallel: true,
+      lockMode: 'shared',
       run: () => signal(secondReturned).pipe(Effect.as('two')),
     }),
   ]

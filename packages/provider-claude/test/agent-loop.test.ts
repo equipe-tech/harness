@@ -6,6 +6,7 @@ import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Schema } from 'effect'
@@ -27,11 +28,12 @@ const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
           systemPrompt: 'Fixture',
         }),
         ToolWorkingDirectory.layer(dirname(database)),
+        ToolOutputSpill.layer(),
         ToolRegistry.layer([
           defineTool({
             ...definition,
             inputSchema: Schema.Struct({ index: Schema.Int }),
-            parallel: true,
+            lockMode: 'shared',
             run: (args) => Effect.succeed({ echoed: args }),
           }),
         ]),

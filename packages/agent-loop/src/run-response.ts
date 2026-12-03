@@ -6,7 +6,7 @@ import { ProviderError } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
-import type { makeToolPipeline } from './tool-pipeline.ts'
+import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
 
 export type TextDelta = {
   readonly threadId: ThreadId
@@ -38,6 +38,7 @@ export const makeResponseRunner = (
   store: typeof ThreadStore.Service,
   provider: typeof ModelProvider.Service,
   executeCall: ReturnType<typeof makeToolPipeline>,
+  project: ToolOutcomeProjection,
   deltas: PubSub.PubSub<TextDelta>,
 ) => {
   const closeItem = ({ run, request }: Streaming, item: ResponseItem, scope: Scope.Scope) =>
@@ -57,10 +58,18 @@ export const makeResponseRunner = (
         return Option.none<ToolFiber>()
       }
 
-      run.callIds.add(item.toolCallId)
+      const { toolCallId, name, arguments: args } = item
+
+      run.callIds.add(toolCallId)
 
       return Option.some(
-        yield* Effect.forkIn(executeCall(threadId, run, item), scope, { startImmediately: true }),
+        yield* Effect.forkIn(
+          executeCall(threadId, run, { toolCallId, name, arguments: args }, project).pipe(
+            Effect.asVoid,
+          ),
+          scope,
+          { startImmediately: true },
+        ),
       )
     })
 

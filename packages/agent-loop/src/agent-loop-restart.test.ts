@@ -49,7 +49,7 @@ test('commits cancellation before tool results and keeps the run closed', async 
       before.layer,
       [
         testTool('wait', {
-          parallel: true,
+          lockMode: 'shared',
           run: () => signal(started).pipe(Effect.andThen(Effect.never)),
         }),
       ],
@@ -123,7 +123,7 @@ test('acknowledges durable cancellation when the run fails while settling', asyn
       provider.layer,
       [
         testTool('wait', {
-          parallel: true,
+          lockMode: 'shared',
           run: () =>
             signal(started).pipe(
               Effect.andThen(Effect.never),
@@ -316,7 +316,7 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
 
     const tools = [
       testTool('write-marker', {
-        parallel: false,
+        lockMode: 'exclusive',
         run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
       }),
     ]
@@ -419,7 +419,7 @@ const recoverAfterCrash = () =>
 
     const tools = [
       testTool('write-marker', {
-        parallel: false,
+        lockMode: 'exclusive',
         run: () => writeMarker(marker).pipe(Effect.as('wrote marker')),
       }),
     ]

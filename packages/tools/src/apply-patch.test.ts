@@ -4,6 +4,7 @@ import { cp, lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
 import { applyPatch } from './apply-patch.ts'
@@ -25,7 +26,14 @@ const codexErrors = {
 const apply = (patch: string, cwd: string) =>
   Effect.runPromise(
     applyPatch.prepare({ input: patch }).pipe(
-      Effect.flatMap((invoke) => invoke({ workingDirectory: cwd })),
+      Effect.flatMap((invoke) =>
+        invoke({
+          workingDirectory: cwd,
+          threadId: ThreadId.make('scenario'),
+          runId: RunId.make('run'),
+          toolCallId: ToolCallId.make('patch'),
+        }),
+      ),
       Effect.result,
     ),
   )

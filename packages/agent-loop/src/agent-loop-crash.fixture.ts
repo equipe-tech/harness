@@ -35,7 +35,7 @@ const provider = scriptedProvider([
 
 const tools = [
   testTool('write-marker', {
-    parallel: false,
+    lockMode: 'exclusive',
     run: () =>
       writeMarker(marker).pipe(Effect.andThen(signal(started)), Effect.andThen(Effect.never)),
   }),

@@ -44,7 +44,7 @@ test('interrupts a response without discarding closed items or stopping started 
 
   const tools: Array<Tool> = [
     testTool('read', {
-      parallel: true,
+      lockMode: 'shared',
       run: () =>
         signal(started).pipe(Effect.andThen(Deferred.await(release)), Effect.as('contents')),
     }),
@@ -278,7 +278,7 @@ test('records cancellation once and tells the next model request', async () => {
 
   const tools: Array<Tool> = [
     testTool('wait', {
-      parallel: false,
+      lockMode: 'exclusive',
       run: () =>
         signal(started).pipe(
           Effect.andThen(Effect.never),
@@ -388,7 +388,7 @@ test('discards an open item at the output limit and runs closed tool calls', asy
 
   const events = await runWithLoop(
     provider.layer,
-    [testTool('read', { parallel: true, run: () => Effect.succeed('kept') })],
+    [testTool('read', { lockMode: 'shared', run: () => Effect.succeed('kept') })],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
@@ -483,7 +483,7 @@ test('resumes a failed provider response from committed items', async () => {
 
   const { failure, events } = await runWithLoop(
     provider.layer,
-    [testTool('read', { parallel: true, run: () => Effect.succeed('kept') })],
+    [testTool('read', { lockMode: 'shared', run: () => Effect.succeed('kept') })],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore

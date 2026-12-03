@@ -67,7 +67,7 @@ export const read = defineTool({
   description:
     'Read a UTF-8 text file by relative or absolute path. Use offset and limit for line ranges and lineNumbers to show line numbers.',
   inputSchema: readArguments,
-  parallel: true,
+  lockMode: 'shared',
   run: (args, { workingDirectory }) =>
     Effect.tryPromise({
       try: async (signal) =>

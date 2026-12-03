@@ -8,6 +8,7 @@ import { ModelProvider, ModelSettings, ProviderError } from '@harness/agent-loop
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { applyPatch } from '@harness/tools/apply-patch'
@@ -98,6 +99,7 @@ test('reads and patches a thread file and replays both committed tool results', 
         systemPrompt: 'Edit the requested file.',
       }),
       ToolWorkingDirectory.layer(directory),
+      ToolOutputSpill.layer(),
       ToolRegistry.layer([read, applyPatch]),
       ThreadStore.sqlite(':memory:'),
       replay(requests),

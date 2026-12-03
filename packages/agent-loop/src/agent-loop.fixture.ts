@@ -8,8 +8,9 @@ import { AgentLoop } from './agent-loop.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import type { ModelRequest, ProviderEvent } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
+import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool, ToolFailure, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
-import type { Tool } from './tool-registry.ts'
+import type { Tool, ToolLockMode } from './tool-registry.ts'
 
 export const thread = ThreadId.make('thread')
 
@@ -61,6 +62,7 @@ export const loopLayer = (
   tools: ReadonlyArray<Tool>,
   filename = ':memory:',
   directories = ToolWorkingDirectory.layer(process.cwd()),
+  spill = ToolOutputSpill.layer(),
 ) =>
   AgentLoop.layer.pipe(
     Layer.provideMerge(
@@ -68,6 +70,7 @@ export const loopLayer = (
         provider,
         ToolRegistry.layer(tools),
         directories,
+        spill,
         ThreadStore.sqlite(filename),
         Layer.succeed(ModelSettings, {
           model: 'stub',
@@ -85,11 +88,12 @@ export const runWithLoop = <A, E>(
   program: Effect.Effect<A, E, AgentLoop | ThreadStore | Scope.Scope>,
   filename?: string,
   directories?: Layer.Layer<ToolWorkingDirectory>,
+  spill?: Layer.Layer<ToolOutputSpill>,
 ) =>
   Effect.runPromise(
     program.pipe(
       Effect.scoped,
-      Effect.provide(loopLayer(provider, tools, filename, directories)),
+      Effect.provide(loopLayer(provider, tools, filename, directories, spill)),
       Effect.timeout('2 seconds'),
     ),
   )
@@ -97,7 +101,7 @@ export const runWithLoop = <A, E>(
 export const testTool = (
   name: string,
   options: {
-    readonly parallel: boolean
+    readonly lockMode: ToolLockMode
     readonly run: () => Effect.Effect<Schema.Json, ToolFailure>
   },
 ) =>

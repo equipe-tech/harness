@@ -52,7 +52,7 @@ export const applyPatch = defineTool({
   name: 'apply_patch',
   description,
   inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
-  parallel: false,
+  lockMode: 'exclusive',
   run: ({ input }, { workingDirectory }) =>
     Effect.gen(function* () {
       const hunks = yield* Effect.try({ try: () => parsePatch(input), catch: patchFailure })

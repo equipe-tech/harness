@@ -7,6 +7,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
 import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
+import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
@@ -77,7 +78,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
           defineTool({
             ...definition,
             inputSchema: Schema.Struct({ color: Schema.String }),
-            parallel: true,
+            lockMode: 'shared',
             run: (args) => Deferred.succeed(called, undefined).pipe(Effect.as({ seen: args })),
           }),
         ),
@@ -89,6 +90,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
           tool,
           ThreadStore.sqlite(':memory:'),
           ToolWorkingDirectory.layer(process.cwd()),
+          ToolOutputSpill.layer(),
           Layer.succeed(ModelSettings, request),
         ]),
       )
@@ -173,6 +175,7 @@ const accountLoop = (
         ),
       ),
       ToolWorkingDirectory.layer(process.cwd()),
+      ToolOutputSpill.layer(),
       store,
       Layer.succeed(ModelSettings, request),
     ]),

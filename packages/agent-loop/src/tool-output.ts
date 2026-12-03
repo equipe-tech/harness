@@ -1,41 +1,81 @@
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Effect } from 'effect'
+import { Context, Effect, Layer, Result } from 'effect'
 
-const outputLimit = 50 * 1024
+import type { ToolOutcomeProjection } from './tool-pipeline.ts'
+import type { ToolCallIdentity } from './tool-registry.ts'
 
-type SettledOutcome = Extract<ToolOutcome, { _tag: 'Completed' | 'Failed' }>
+export const toolOutputLimit = 50 * 1024
 
-export const limitToolOutput = (outcome: SettledOutcome): Effect.Effect<SettledOutcome> => {
-  const value = outcome._tag === 'Completed' ? outcome.content : outcome.message
-  const bytes = Buffer.from(typeof value === 'string' ? value : JSON.stringify(value))
+const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
-  if (bytes.length <= outputLimit) {
-    return Effect.succeed(outcome)
-  }
+const fileName = ({ runId, toolCallId }: ToolCallIdentity) => {
+  const label = toolCallId.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)
 
-  return Effect.tryPromise({
-    try: async (): Promise<SettledOutcome> => {
-      const path = join(await mkdtemp(join(tmpdir(), 'harness-tool-')), 'output.txt')
+  return `${label}-${hash(JSON.stringify([runId, toolCallId]))}.txt`
+}
 
-      await writeFile(path, bytes, { mode: 0o600 })
+export class ToolOutputSpill extends Context.Service<
+  ToolOutputSpill,
+  { readonly project: ToolOutcomeProjection }
+>()('@harness/agent-loop/ToolOutputSpill') {
+  static readonly layer = (parent = tmpdir()) =>
+    Layer.effect(
+      ToolOutputSpill,
+      Effect.gen(function* () {
+        const root = yield* Effect.cached(
+          Effect.tryPromise(() => mkdtemp(join(parent, 'harness-tool-output-'))),
+        )
 
-      const notice = `\n[Output truncated. Full output: ${path}]`
-      const head = bytes.subarray(0, Math.max(0, outputLimit - Buffer.byteLength(notice)))
-      const preview = new TextDecoder('utf-8', { ignoreBOM: true }).decode(head, { stream: true })
-      const text = preview + notice
+        const save = (identity: ToolCallIdentity, bytes: Buffer) =>
+          root.pipe(
+            Effect.flatMap((base) =>
+              Effect.tryPromise(async () => {
+                const directory = join(base, hash(identity.threadId))
+                const path = join(directory, fileName(identity))
 
-      return outcome._tag === 'Completed'
-        ? { _tag: 'Completed', content: text }
-        : { _tag: 'Failed', message: text }
-    },
-    catch: () =>
-      ({
-        _tag: 'Failed',
-        message: 'Could not save oversized tool output.',
-      }) satisfies SettledOutcome,
-  }).pipe(Effect.catch(Effect.succeed))
+                await mkdir(directory, { recursive: true, mode: 0o700 })
+
+                await writeFile(path, bytes, { mode: 0o600, flag: 'wx' })
+
+                return path
+              }),
+            ),
+          )
+
+        const project: ToolOutcomeProjection = Effect.fnUntraced(function* (outcome, identity) {
+          const value =
+            outcome._tag === 'Completed'
+              ? outcome.content
+              : outcome._tag === 'Failed'
+                ? outcome.message
+                : undefined
+
+          if (typeof value !== 'string' || Buffer.byteLength(value) <= toolOutputLimit) {
+            return outcome
+          }
+
+          const bytes = Buffer.from(value)
+          const saved = yield* Effect.result(save(identity, bytes))
+
+          const notice = Result.isSuccess(saved)
+            ? `\n[Output truncated. Full output: ${saved.success}]`
+            : '\n[Output truncated. Could not save the full output.]'
+
+          const head = bytes.subarray(0, Math.max(0, toolOutputLimit - Buffer.byteLength(notice)))
+
+          const preview =
+            new TextDecoder('utf-8', { ignoreBOM: true }).decode(head, { stream: true }) + notice
+
+          return outcome._tag === 'Completed'
+            ? { _tag: 'Completed', content: preview }
+            : { _tag: 'Failed', message: preview }
+        })
+
+        return { project }
+      }),
+    )
 }
