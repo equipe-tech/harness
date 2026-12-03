@@ -288,18 +288,44 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
     user('Write the numbers from one to two hundred, one per line.'),
   ]
 
+  const fetch = yield* FetchHttpClient.Fetch
+  let initialSignal: AbortSignal | null | undefined
+
+  const observeInitial = (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ) => {
+    if (new Headers(init?.headers).get('accept') === 'text/event-stream') {
+      initialSignal = init?.signal
+    }
+
+    return fetch(input, init)
+  }
+
   const start = performance.now()
 
   const firstDelta = yield* provider.stream(makeRequest(thread, history, [lookup])).pipe(
     Stream.filter((event) => event._tag === 'TextDelta' && event.text.length > 0),
     Stream.map(() => performance.now() - start),
     Stream.runHead,
+    Effect.provideService(
+      FetchHttpClient.Fetch,
+      Object.assign(observeInitial, { preconnect: fetch.preconnect }),
+    ),
   )
 
   const elapsed = yield* requireValue(
     Option.getOrUndefined(firstDelta),
     'The interrupted request did not emit text.',
   )
+
+  const initialRequestAborted = initialSignal?.aborted === true
+
+  if (!initialRequestAborted) {
+    report('interrupt-and-replay', { model: cheapModel, initialRequestAborted })
+
+    return yield* Effect.fail('Fetch did not abort before replay.')
+  }
 
   const resumed = yield* collect(
     provider,
@@ -323,6 +349,7 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
 
   report('interrupt-and-replay', {
     model: cheapModel,
+    initialRequestAborted,
     initialFirstTokenMs: millis(elapsed),
     nextRequestFirstTokenMs: millis(resumedDelta),
     replayedToolResult,

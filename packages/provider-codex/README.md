@@ -26,7 +26,7 @@ Use `status` to show the saved account ID and access token expiry. Use `sign-out
 
 ## Probe the ChatGPT backend
 
-Run the probe with a stored sign-in. It makes two two-turn cache and tool checks each on GPT-6.2 Sol and GPT-6 Luna, the lowest-priced model in the pinned catalog. It also checks interrupt and cross-provider replay on GPT-6 Luna. It does not run in CI.
+Run the probe with a stored sign-in. It makes two two-turn cache and tool checks each on GPT-6.2 Sol and GPT-6 Luna, the lowest-priced model in the pinned catalog. On GPT-6 Luna, it checks the first request's Fetch abort signal before replaying a Claude-shaped history. It does not run in CI.
 
 ```sh
 bun packages/provider-codex/scripts/probe.ts
