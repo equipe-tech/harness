@@ -169,7 +169,7 @@ const accountLoop = (
           defineTool({
             ...definition,
             inputSchema: Schema.Struct({}),
-            parallel: true,
+            lockMode: 'shared',
             run: toolRun,
           }),
         ),
