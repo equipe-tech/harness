@@ -32,6 +32,9 @@ beforeAll(async () => {
     mkdir(join(workingDirectory, 'ties', 'a', 'deep'), { recursive: true }),
     mkdir(join(workingDirectory, 'ties', 'z'), { recursive: true }),
     mkdir(join(workingDirectory, 'wide'), { recursive: true }),
+    ...['z-last', 'b-second', 'a-first'].map((path) =>
+      mkdir(join(workingDirectory, 'ordered', path), { recursive: true }),
+    ),
   ])
 
   await Promise.all([
@@ -52,6 +55,21 @@ beforeAll(async () => {
     writeFile(join(workingDirectory, 'src', 'unrelated.ts'), 'highlight '.repeat(150)),
     writeFile(join(directory, 'external.txt'), 'External definition\n'),
     writeFile(join(directory, 'corrupt-rg'), 'abd'),
+    writeFile(
+      join(workingDirectory, 'wide', 'byte-search.data'),
+      `${'日'.repeat(500)}\n`.repeat(40),
+    ),
+    writeFile(
+      join(workingDirectory, 'wide', 'context-search.data'),
+      `${'日'.repeat(500)}\n`.repeat(20) +
+        'needle one\n' +
+        `${'日'.repeat(500)}\n`.repeat(40) +
+        'needle two\n' +
+        `${'日'.repeat(500)}\n`.repeat(20),
+    ),
+    ...['z-last', 'b-second', 'a-first'].map((path) =>
+      writeFile(join(workingDirectory, 'ordered', path, 'match.log'), 'stable\nstable\n'),
+    ),
     writeFile(join(workingDirectory, 'ties', 'a', 'deep', 'shared.ts'), ''),
     writeFile(join(workingDirectory, 'ties', 'z', 'shared.ts'), ''),
     ...Array.from({ length: 300 }, (_, index) =>
@@ -112,6 +130,47 @@ test('search uses regex by default and reports the exact number of undisplayed m
   ).toBe(
     'src/service/handler.ts-1- title\nsrc/service/handler.ts:2: parse[1]\nsrc/service/handler.ts-3- tail\n[2 more matching lines. Narrow pattern, path, or glob.]',
   )
+})
+
+test('search picks the same first matches in path and line order across files', async () => {
+  const args = { pattern: 'stable', path: 'ordered', limit: 3 }
+
+  const expected =
+    'ordered/a-first/match.log:1: stable\nordered/a-first/match.log:2: stable\nordered/b-second/match.log:1: stable\n[3 more matching lines. Narrow pattern, path, or glob.]'
+
+  expect(await run('search', args)).toBe(expected)
+
+  expect(await run('search', args)).toBe(expected)
+})
+
+test('search counts matches omitted by its own UTF-8 byte cap', async () => {
+  const output = String(
+    await run('search', { pattern: '^日', path: 'wide/byte-search.data', limit: 100 }),
+  )
+
+  const rows = output.split('\n')
+
+  expect(rows).toHaveLength(34)
+  expect(rows.at(-2)).toBe(`wide/byte-search.data:33: ${'日'.repeat(500)}`)
+  expect(rows.at(-1)).toBe('[7 more matching lines. Narrow pattern, path, or glob.]')
+  expect(Buffer.byteLength(output)).toBeLessThanOrEqual(50 * 1024)
+})
+
+test('search drops context before any match when its byte budget fills', async () => {
+  const output = String(
+    await run('search', { pattern: 'needle', path: 'wide/context-search.data', context: 20 }),
+  )
+
+  const rows = output.split('\n')
+
+  expect(rows.filter((row) => row.includes(': needle'))).toEqual([
+    'wide/context-search.data:21: needle one',
+    'wide/context-search.data:62: needle two',
+  ])
+
+  expect(rows.at(-1)).toBe('[Context truncated. Reduce context or narrow the search.]')
+  expect(rows.some((row) => row.includes('more matching'))).toBe(false)
+  expect(Buffer.byteLength(output)).toBeLessThanOrEqual(50 * 1024)
 })
 
 test('search treats a literal pattern as text and filters by glob', async () => {

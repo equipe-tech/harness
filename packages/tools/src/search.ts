@@ -72,61 +72,98 @@ const linePreview = (text: string) => {
 const formatLine = ({ path, number, text }: SearchLine, separator: ':' | '-') =>
   `${formatRipgrepPath(path)}${separator}${number}${separator} ${text}`
 
+type SearchRow = { readonly text: string; readonly order: number }
+
+const previewBudget = toolOutputLimit - 200
+
 class SearchWindow {
-  private readonly rows: Array<string> = []
+  private readonly matches: Array<SearchRow> = []
+  private readonly contexts: Array<SearchRow & { readonly bytes: number }> = []
   private pending: Array<SearchLine> = []
   private lastMatch: SearchLine | undefined
-  private matches = 0
-  private shown = 0
-  private bytes = 0
-  private full = false
+  private totalMatches = 0
+  private matchBytes = 0
+  private contextBytes = 0
+  private order = 0
+  private matchesFull = false
+  private contextTruncated = false
 
   constructor(
     private readonly limit: number,
     private readonly context: number,
   ) {}
 
-  private append(rows: ReadonlyArray<string>) {
-    const bytes = rows.reduce((total, row) => total + Buffer.byteLength(row) + 1, 0)
+  private appendContext(line: SearchLine) {
+    const text = formatLine(line, '-')
+    const bytes = Buffer.byteLength(text) + 1
 
-    if (this.full || this.bytes + bytes > toolOutputLimit - 200) {
-      this.full = true
+    if (this.matchBytes + this.contextBytes + bytes > previewBudget) {
+      this.contextTruncated = true
+
+      return
+    }
+
+    this.contextBytes += bytes
+
+    this.contexts.push({ text, bytes, order: this.order++ })
+  }
+
+  private reserveMatch(bytes: number) {
+    if (this.matchBytes + bytes > previewBudget) {
+      this.matchesFull = true
 
       return false
     }
 
-    this.rows.push(...rows)
+    this.matchBytes += bytes
 
-    this.bytes += bytes
+    while (this.matchBytes + this.contextBytes > previewBudget) {
+      const removed = this.contexts.pop()
+
+      if (removed === undefined) {
+        break
+      }
+
+      this.contextBytes -= removed.bytes
+      this.contextTruncated = true
+    }
 
     return true
   }
 
   addMatch(line: SearchLine) {
-    this.matches += 1
+    this.totalMatches += 1
 
-    if (this.shown >= this.limit || this.full) {
+    if (this.matches.length >= this.limit || this.matchesFull) {
       return
     }
 
-    const leading = this.pending.filter(
-      (row) => row.path === line.path && row.number >= line.number - this.context,
-    )
+    const text = formatLine(line, ':')
+    const bytes = Buffer.byteLength(text) + 1
+
+    if (!this.reserveMatch(bytes)) {
+      return
+    }
+
+    for (const row of this.pending) {
+      if (row.path === line.path && row.number >= line.number - this.context) {
+        this.appendContext(row)
+      }
+    }
 
     this.pending = []
 
-    if (this.append([...leading.map((row) => formatLine(row, '-')), formatLine(line, ':')])) {
-      this.shown += 1
-      this.lastMatch = line
-    }
+    this.matches.push({ text, order: this.order++ })
+
+    this.lastMatch = line
   }
 
   addContext(line: SearchLine) {
     const last = this.lastMatch
 
     if (last && last.path === line.path && line.number - last.number <= this.context) {
-      this.append([formatLine(line, '-')])
-    } else if (this.shown < this.limit && !this.full) {
+      this.appendContext(line)
+    } else if (this.matches.length < this.limit && !this.matchesFull) {
       this.pending.push(line)
 
       if (this.pending.length > this.context) {
@@ -136,21 +173,27 @@ class SearchWindow {
   }
 
   render() {
-    if (this.matches === 0) {
+    if (this.totalMatches === 0) {
       return 'No matches found.'
     }
 
-    const more = this.matches - this.shown
+    const rows = [...this.matches, ...this.contexts]
+      .sort((a, b) => a.order - b.order)
+      .map(({ text }) => text)
+
+    const more = this.totalMatches - this.matches.length
 
     if (more > 0) {
-      this.rows.push(
+      rows.push(
         `[${more} more ${more === 1 ? 'matching line' : 'matching lines'}. Narrow pattern, path, or glob.]`,
       )
-    } else if (this.full) {
-      this.rows.push('[Context truncated. Reduce context or narrow the search.]')
     }
 
-    return this.rows.join('\n')
+    if (this.contextTruncated) {
+      rows.push('[Context truncated. Reduce context or narrow the search.]')
+    }
+
+    return rows.join('\n')
   }
 }
 
@@ -170,6 +213,7 @@ export const makeSearch = (ripgrep: Ripgrep): Tool =>
 
         const flags = [
           '--json',
+          '--sort=path',
           `--context=${context}`,
           `--regexp=${pattern}`,
           ...(ignoreCase ? ['--ignore-case'] : []),
