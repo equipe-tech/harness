@@ -133,7 +133,7 @@ export class AgentLoop extends Context.Service<
               settings.toolMode === 'direct'
                 ? registry
                 : ToolRegistry.make(
-                    codeModeTools(cells, owner, stop, registry.definitions, (cellId, call) =>
+                    codeModeTools(cells, owner, registry.definitions, (cellId, call) =>
                       nested(threadId, run, {
                         toolCallId: ToolCallId.make(crypto.randomUUID()),
                         name: call.name,
@@ -230,6 +230,8 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (Deferred.isDoneUnsafe(run.cancel)) {
+                  yield* cells.closeRun({ threadId, runId: run.id })
+
                   control.phase = idle
 
                   return idle
@@ -359,8 +361,6 @@ export class AgentLoop extends Context.Service<
                       yield* Deferred.succeed(phase.run.cancel, undefined)
 
                       yield* Deferred.succeed(phase.stop, undefined)
-
-                      yield* cells.closeRun({ threadId, runId: phase.run.id })
                     }
 
                     return Option.some(phase.run.done)

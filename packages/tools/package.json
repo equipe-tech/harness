@@ -8,7 +8,8 @@
     "./command-tools": "./src/command-tools.ts",
     "./file-mutation-locks": "./src/file-mutation-locks.ts",
     "./read": "./src/read.ts",
-    "./search-tools": "./src/search-tools.ts"
+    "./search-tools": "./src/search-tools.ts",
+    "./work-tools": "./src/work-tools.ts"
   },
   "dependencies": {
     "@harness/agent-loop": "workspace:*",

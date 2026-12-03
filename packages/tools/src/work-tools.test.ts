@@ -1,0 +1,105 @@
+import { expect, test } from 'bun:test'
+
+import { BunServices } from '@effect/platform-bun'
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
+import type { ProviderEvent } from '@harness/agent-loop/model-provider'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
+import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Effect, Layer, Stream } from 'effect'
+
+import { CommandSessions } from './command-sessions.ts'
+import { FileMutationLocks } from './file-mutation-locks.ts'
+import { workToolsLayer } from './work-tools.ts'
+
+const code = `
+const started = await tools.exec_command({
+  cmd: 'read word; printf "received:%s" "$word"', shell: '/bin/sh', login: false, yield_time_ms: 250,
+});
+const session_id = Number(started.match(/session ID (\\d+)/)[1]);
+const result = await tools.write_stdin({ session_id, chars: 'fixture\\n', yield_time_ms: 1000 });
+text(result.split('Output:\\n')[1]);`
+
+const ended: ProviderEvent = {
+  _tag: 'ResponseEnded',
+  stopReason: 'Stop',
+  unfinished: false,
+  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+}
+
+const exec: ProviderEvent = {
+  _tag: 'ItemClosed',
+  item: {
+    _tag: 'ToolCall',
+    name: 'exec',
+    toolCallId: ToolCallId.make('run-command'),
+    arguments: { code },
+  },
+}
+
+test('passes a command session between nested tools inside one cell', async () => {
+  const threadId = ThreadId.make('nested-command')
+  const offered: Array<ReadonlyArray<string>> = []
+
+  const registry = workToolsLayer.pipe(
+    Layer.provide([FileMutationLocks.layer, CommandSessions.layer]),
+    Layer.provide(BunServices.layer),
+  )
+
+  const layer = AgentLoop.layer.pipe(
+    Layer.provideMerge([
+      registry,
+      ToolWorkingDirectory.layer(process.cwd()),
+      ToolOutputSpill.layer(),
+      ThreadStore.sqlite(':memory:'),
+      Layer.succeed(ModelSettings, {
+        model: 'fixture',
+        thinking: 'off',
+        speed: 'standard',
+        systemPrompt: 'Run the command fixture.',
+      }),
+      Layer.succeed(ModelProvider, {
+        models: [],
+        stream: ({ messages, tools }) => {
+          offered.push(tools.map(({ name }) => name))
+
+          return messages.some((message) => message._tag === 'ToolResult')
+            ? Stream.make(ended)
+            : Stream.make(exec, ended)
+        },
+      }),
+    ]),
+  )
+
+  const events = await Effect.runPromise(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(threadId, 'Run the command.', 'Interrupt')
+
+      yield* loop.run(threadId)
+
+      return yield* store.read(threadId)
+    }).pipe(Effect.provide(layer), Effect.timeout('4 seconds')),
+  )
+
+  expect(offered).toEqual([
+    ['exec', 'wait'],
+    ['exec', 'wait'],
+  ])
+
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallStarted' && event.nested ? [event.nested.name] : [],
+    ),
+  ).toEqual(['exec_command', 'write_stdin'])
+
+  expect(
+    events.find((event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'run-command'),
+  ).toMatchObject({
+    outcome: { _tag: 'Completed', content: 'Script completed.\nreceived:fixture' },
+  })
+})

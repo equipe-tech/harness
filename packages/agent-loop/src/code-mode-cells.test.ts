@@ -17,7 +17,7 @@ const withCells = <A, E>(effect: Effect.Effect<A, E, CodeModeCells>) =>
     ),
   )
 
-const observationOptions = () => ({ interrupt: Deferred.makeUnsafe<void>(), yieldTimeMs: 10_000 })
+const observationOptions = { yieldRequested: Effect.never, yieldTimeMs: 10_000 }
 
 const start = (source: string) => ({
   ...owner,
@@ -38,7 +38,7 @@ test('runs isolated JavaScript and returns the last expression', async () => {
       ({ moduleLoaded })`),
       )
 
-      return yield* cells.observe(owner, cellId, observationOptions())
+      return yield* cells.observe(owner, cellId, observationOptions)
     }),
   )
 
@@ -54,7 +54,7 @@ test('rejects allocations above the cell heap limit', async () => {
       const cells = yield* CodeModeCells
       const cellId = yield* cells.start(start('new ArrayBuffer(64 * 1024 * 1024)'))
 
-      return yield* cells.observe(owner, cellId, observationOptions())
+      return yield* cells.observe(owner, cellId, observationOptions)
     }),
   )
 
@@ -70,7 +70,7 @@ test('reports the script line when JavaScript throws', async () => {
         start('const x = 1;\ntext(x);\nthrow new Error("bad cell");'),
       )
 
-      return yield* cells.observe(owner, cellId, observationOptions())
+      return yield* cells.observe(owner, cellId, observationOptions)
     }),
   )
 
@@ -99,11 +99,11 @@ test('yields a cell with a pending nested call and collects it later', async () 
 
       yield* Deferred.await(entered)
 
-      const first = yield* cells.observe(owner, cellId, { ...observationOptions(), yieldTimeMs: 0 })
+      const first = yield* cells.observe(owner, cellId, { ...observationOptions, yieldTimeMs: 0 })
 
       yield* signal(release)
 
-      const next = yield* cells.observe(owner, cellId, observationOptions())
+      const next = yield* cells.observe(owner, cellId, observationOptions)
 
       return { first, next, cellId }
     }),
@@ -128,17 +128,17 @@ test('terminates a cell that enters a busy loop', async () => {
       yield* Deferred.await(entered)
 
       const yielded = yield* cells.observe(owner, cellId, {
-        ...observationOptions(),
+        ...observationOptions,
         yieldTimeMs: 0,
       })
 
       const stopped = yield* cells.observe(owner, cellId, {
-        ...observationOptions(),
+        ...observationOptions,
         terminate: true,
       })
 
       const next = yield* cells.start(start('6 * 7'))
-      const subsequent = yield* cells.observe(owner, next, observationOptions())
+      const subsequent = yield* cells.observe(owner, next, observationOptions)
 
       return { yielded, stopped, subsequent }
     }),

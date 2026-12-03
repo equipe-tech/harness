@@ -1,6 +1,5 @@
 import { CellId } from '@harness/contracts/ids'
 import { Effect, Option, Schema } from 'effect'
-import type { Deferred } from 'effect'
 
 import { cellTransportLimit } from './cell-protocol.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
@@ -201,7 +200,6 @@ const present = ({ cellId, state, output }: CellObservation) => {
 export const codeModeTools = (
   cells: typeof CodeModeCells.Service,
   owner: CellOwner,
-  interrupt: Deferred.Deferred<void>,
   definitions: ReadonlyArray<ToolDefinition>,
   invoke: Parameters<typeof CodeModeCells.Service.start>[0]['invoke'],
 ): ReadonlyArray<Tool> => [
@@ -210,8 +208,9 @@ export const codeModeTools = (
     description: execDescription(definitions),
     inputSchema: ExecInput,
     lockMode: 'none',
+    yieldOnStop: true,
     format: 'freeform',
-    run: ({ code }, { toolCallId }) =>
+    run: ({ code }, { toolCallId }, yieldRequested = Effect.never) =>
       Effect.gen(function* () {
         const { source, yieldTimeMs } = yield* parseSource(code)
 
@@ -223,7 +222,7 @@ export const codeModeTools = (
           invoke,
         })
 
-        const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, interrupt })
+        const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, yieldRequested })
 
         return yield* present(observation)
       }),
@@ -234,10 +233,11 @@ export const codeModeTools = (
       'Wait for a yielded exec cell. Pass its cell_id. Returns new output and completion, or yields the same ID again after 10000 ms by default. Set terminate to stop the cell and cancel its pending calls.',
     inputSchema: WaitInput,
     lockMode: 'none',
-    run: ({ cell_id, yield_time_ms, terminate }) =>
+    yieldOnStop: true,
+    run: ({ cell_id, yield_time_ms, terminate }, _context, yieldRequested = Effect.never) =>
       cells
         .observe(owner, cell_id, {
-          interrupt,
+          yieldRequested,
           yieldTimeMs: yield_time_ms ?? defaultYieldMs,
           terminate: terminate === true,
         })

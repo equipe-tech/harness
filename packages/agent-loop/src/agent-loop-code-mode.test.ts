@@ -175,6 +175,68 @@ test('yields on input, preserves nested locks and events, and replays only cell 
   })
 })
 
+test('yields a pending wait on interrupt input and returns the same cell ID', async () => {
+  const waiting = Deferred.makeUnsafe<void>()
+  const entered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  const requests = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('exec', 'cell', { code: '// @exec: {"yield_time_ms":0}\nawait tools.hold({})' }),
+        responseEnded('ToolUse'),
+      ),
+    ({ messages }) =>
+      Stream.make(toolCall('wait', 'first-wait', { cell_id: handle(messages) })).pipe(
+        Stream.concat(Stream.fromEffect(signal(waiting).pipe(Effect.as(responseEnded('ToolUse'))))),
+      ),
+    ({ messages }) =>
+      Stream.fromEffect(
+        signal(release).pipe(
+          Effect.as(toolCall('wait', 'last-wait', { cell_id: handle(messages) })),
+        ),
+      ).pipe(Stream.concat(Stream.make(responseEnded('ToolUse')))),
+    stop,
+  ])
+
+  const nested = testTool('hold', {
+    lockMode: 'shared',
+    run: () =>
+      signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as('collected')),
+  })
+
+  await withLoop(
+    requests,
+    [nested],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(thread, 'Run a cell.', 'Interrupt')
+
+      const run = yield* loop.run(thread).pipe(Effect.forkScoped)
+
+      yield* Deferred.await(entered)
+
+      yield* Deferred.await(waiting)
+
+      yield* loop.submit(thread, 'Keep waiting.', 'Interrupt')
+
+      yield* Fiber.join(run)
+    }),
+  )
+
+  const first = handle(requests.requestAt(1).messages)
+  const yielded = handle(requests.requestAt(2).messages)
+
+  expect(yielded).toBe(first)
+
+  expect(requests.requestAt(3).messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    toolCallId: 'last-wait',
+    outcome: { _tag: 'Completed', content: 'Script completed.\ncollected' },
+  })
+})
+
 test('cancels a yielded cell and finishes its pending nested call once', async () => {
   const entered = Deferred.makeUnsafe<void>()
   const cancelled = Deferred.makeUnsafe<void>()

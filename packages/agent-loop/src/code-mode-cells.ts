@@ -42,7 +42,7 @@ export type CellObservation = {
 
 type ObservationOptions = {
   readonly yieldTimeMs: number
-  readonly interrupt: Deferred.Deferred<void>
+  readonly yieldRequested: Effect.Effect<void>
   readonly terminate?: boolean
 }
 
@@ -241,7 +241,7 @@ export class CodeModeCells extends Context.Service<
           }
 
           yield* Deferred.await(cell.done).pipe(
-            Effect.raceFirst(Deferred.await(options.interrupt)),
+            Effect.raceFirst(options.yieldRequested),
             Effect.timeoutOption(options.yieldTimeMs),
             Effect.asVoid,
           )
