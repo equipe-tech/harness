@@ -12,28 +12,39 @@ export const billingName = /credit|billing|rate.?limit|overage|charge/i
 export const report = (section: string, data: Readonly<Record<string, Schema.Json>>) =>
   process.stdout.write(`${JSON.stringify({ section, ...data })}\n`)
 
+interface ResponseChunkTiming {
+  readonly sentAt: number
+  readonly arrivedAt: number
+}
+
 export const observeResponses = (
-  onHeaders: (response: Response) => void,
-  onEvent: (type: string, data: Readonly<Record<string, Schema.Json>>) => void,
+  onHeaders: (response: Response, sse: boolean) => void,
+  onEvent: (
+    type: string,
+    data: Readonly<Record<string, Schema.Json>>,
+    timing: ResponseChunkTiming,
+  ) => void,
   send = fetch,
+  now = () => performance.now(),
 ) => {
   const observe = async (
     input: Parameters<typeof fetch>[0],
     init?: Parameters<typeof fetch>[1],
   ) => {
+    const sentAt = now()
+
     const response = await send(input, init)
 
-    if (new Headers(init?.headers).get('accept') !== 'text/event-stream') {
-      return response
-    }
-
-    onHeaders(response)
-
+    const sse = new Headers(init?.headers).get('accept') === 'text/event-stream'
     const { status, headers, body } = response
 
-    if (!body || status !== 200) {
+    onHeaders(response, sse)
+
+    if (!sse || !body || status !== 200) {
       return response
     }
+
+    let arrivedAt = sentAt
 
     const parser = Sse.makeParser((event) => {
       if (event._tag !== 'Event') {
@@ -45,7 +56,7 @@ export const observeResponses = (
       if (Option.isSome(decoded) && typeof decoded.value.type === 'string') {
         const { type, ...data } = decoded.value
 
-        onEvent(type, data)
+        onEvent(type, data, { sentAt, arrivedAt })
       }
     })
 
@@ -54,6 +65,8 @@ export const observeResponses = (
     const stream = body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
+          arrivedAt = now()
+
           parser.feed(decoder.decode(chunk, { stream: true }))
 
           controller.enqueue(chunk)
@@ -81,7 +94,7 @@ export const collect = Effect.fnUntraced(function* (
   const start = performance.now()
   const items: Array<ResponseItem> = []
   const toolTimes: Array<number> = []
-  let firstTextAt: number | undefined
+  let firstDelta: number | undefined
   let terminal: { event: Ended; at: number } | undefined
 
   yield* provider.stream(request).pipe(
@@ -92,7 +105,7 @@ export const collect = Effect.fnUntraced(function* (
         switch (event._tag) {
           case 'TextDelta':
             if (event.text) {
-              firstTextAt ??= now
+              firstDelta ??= now - start
             }
 
             break
@@ -118,8 +131,7 @@ export const collect = Effect.fnUntraced(function* (
   return {
     end: end.event,
     toolToEndMs: toolTimes.map((time) => millis(end.at - time)),
-    firstDelta: firstTextAt === undefined ? undefined : firstTextAt - start,
-    generationMs: firstTextAt === undefined ? undefined : end.at - firstTextAt,
+    firstDelta,
     items,
   }
 })
@@ -127,7 +139,4 @@ export const collect = Effect.fnUntraced(function* (
 export const inputTokens = ({ usage }: Ended) => usage.input + usage.cacheWrite + usage.cacheRead
 
 export const outputText = (items: ReadonlyArray<ResponseItem>) =>
-  items
-    .flatMap((item) => (item._tag === 'AssistantText' ? [item.text] : []))
-    .join('')
-    .trim()
+  items.flatMap((item) => (item._tag === 'AssistantText' ? [item.text] : [])).join('')

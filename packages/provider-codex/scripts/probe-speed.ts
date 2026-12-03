@@ -1,18 +1,10 @@
 import type { ModelProvider, ModelRequest } from '@harness/agent-loop/model-provider'
 import { ResponseId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
-import { FetchHttpClient } from 'effect/http'
 
-import {
-  billingName,
-  collect,
-  inputTokens,
-  isRecord,
-  millis,
-  observeResponses,
-  outputText,
-  report,
-} from './probe-responses.ts'
+import { millis, report } from './probe-responses.ts'
+import { measureSpeed } from './probe-speed-sample.ts'
+import type { RateLimitHeaders, SpeedSample } from './probe-speed-sample.ts'
 
 const speedCases = {
   solStandard: ['gpt-6.2-sol', 'standard'],
@@ -41,12 +33,6 @@ const speedSchedule = [
 
 const maxSpeedCalls = 12
 
-interface SpeedSample {
-  readonly firstTextMs: number
-  readonly generationMs: number
-  readonly outputTokensPerSecond: number
-}
-
 const speedStats = (values: ReadonlyArray<number>) => {
   const sorted = values.toSorted((a, b) => a - b)
   const lower = sorted[Math.floor((sorted.length - 1) / 2)]
@@ -61,18 +47,6 @@ const speedStats = (values: ReadonlyArray<number>) => {
       }
 }
 
-const readRateLimitHeaders = (headers: Headers) =>
-  new Map(
-    Array.from(headers).filter(
-      ([name]) =>
-        billingName.test(name) ||
-        /^x-codex-(primary|secondary)-/.test(name) ||
-        name === 'retry-after',
-    ),
-  )
-
-type RateLimitHeaders = ReturnType<typeof readRateLimitHeaders>
-
 const changedRateLimitHeaders = (
   previous: RateLimitHeaders | undefined,
   current: RateLimitHeaders,
@@ -82,111 +56,6 @@ const changedRateLimitHeaders = (
         .filter((name) => previous.get(name) !== current.get(name))
         .sort()
     : null
-
-const terminalTypes = new Set([
-  'response.completed',
-  'response.done',
-  'response.incomplete',
-  'response.failed',
-])
-
-const measureSpeed = Effect.fnUntraced(function* (
-  provider: typeof ModelProvider.Service,
-  request: ModelRequest,
-  send: typeof fetch,
-) {
-  const httpStatuses: Array<number> = []
-  let headers: RateLimitHeaders | undefined
-  let reportedTier: string | null = null
-  let reasoningTokens: number | null = null
-
-  const observe = observeResponses(
-    (response) => {
-      httpStatuses.push(response.status)
-
-      headers = readRateLimitHeaders(response.headers)
-    },
-    (type, { response }) => {
-      if (!terminalTypes.has(type) || !isRecord(response)) {
-        return
-      }
-
-      reportedTier = typeof response.service_tier === 'string' ? response.service_tier : null
-
-      const usage = response.usage
-      const details = isRecord(usage) ? usage.output_tokens_details : undefined
-
-      reasoningTokens =
-        isRecord(details) && typeof details.reasoning_tokens === 'number'
-          ? details.reasoning_tokens
-          : null
-    },
-    send,
-  )
-
-  const result = yield* collect(provider, request).pipe(
-    Effect.provideService(FetchHttpClient.Fetch, observe),
-    Effect.result,
-  )
-
-  return { result, headers, httpStatuses, reportedTier, reasoningTokens }
-})
-
-type SpeedMeasurement = Effect.Success<ReturnType<typeof measureSpeed>>
-
-const speedSample = (
-  response: Effect.Success<ReturnType<typeof collect>>,
-  outputMatches: boolean,
-): SpeedSample | null => {
-  const { end, firstDelta, generationMs } = response
-
-  if (
-    !outputMatches ||
-    end.stopReason !== 'Stop' ||
-    end.unfinished ||
-    end.usage.output === 0 ||
-    firstDelta === undefined ||
-    generationMs === undefined ||
-    generationMs <= 0
-  ) {
-    return null
-  }
-
-  return {
-    firstTextMs: firstDelta,
-    generationMs,
-    outputTokensPerSecond: (end.usage.output * 1000) / generationMs,
-  }
-}
-
-const rounded = (value: number | undefined) => (value === undefined ? null : millis(value))
-
-const speedUsage = (response: Effect.Success<ReturnType<typeof collect>> | null) => ({
-  outputTokens: response?.end.usage.output ?? null,
-  inputTokens: response === null ? null : inputTokens(response.end),
-  cachedInputTokens: response?.end.usage.cacheRead ?? null,
-  firstTextMs: rounded(response?.firstDelta),
-  generationMs: rounded(response?.generationMs),
-})
-
-const speedReading = (measurement: SpeedMeasurement, answer: string) => {
-  const { result, httpStatuses, reasoningTokens } = measurement
-  const response = result._tag === 'Success' ? result.success : null
-  const outputMatches = response === null ? null : outputText(response.items) === answer
-
-  const sample =
-    response && httpStatuses.length === 1 && (reasoningTokens ?? 0) === 0
-      ? speedSample(response, outputMatches === true)
-      : null
-
-  return {
-    sample,
-    outputMatches,
-    failure: result._tag === 'Failure' ? String(result.failure) : null,
-    ...speedUsage(response),
-    outputTokensPerSecond: rounded(sample?.outputTokensPerSecond),
-  }
-}
 
 export const runSpeeds = Effect.fnUntraced(function* (
   provider: typeof ModelProvider.Service,
@@ -234,14 +103,12 @@ export const runSpeeds = Effect.fnUntraced(function* (
   for (const testCase of speedSchedule) {
     const [model, speed] = testCase
 
-    const measurement = yield* measureSpeed(
+    const { headers, httpStatuses, sample, reading } = yield* measureSpeed(
       provider,
       { ...request, responseId: ResponseId.make(crypto.randomUUID()), model, speed },
-      send,
+      answer,
+      { send },
     )
-
-    const { headers, httpStatuses, reportedTier, reasoningTokens } = measurement
-    const { sample, ...reading } = speedReading(measurement, answer)
 
     if (sample) {
       samples.get(testCase)?.push(sample)
@@ -253,8 +120,6 @@ export const runSpeeds = Effect.fnUntraced(function* (
       model,
       speed,
       httpStatuses,
-      reportedTier,
-      reasoningTokens,
       ...reading,
       validSample: sample !== null,
       rateLimitOrCreditsHeaders: [...(headers?.keys() ?? [])].sort(),

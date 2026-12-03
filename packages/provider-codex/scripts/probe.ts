@@ -159,7 +159,7 @@ const cacheAndTools = Effect.fnUntraced(function* (
   if (
     call.name !== lookup.name ||
     initial.end.stopReason !== 'ToolUse' ||
-    outputText(continued.items) !== 'VIOLET'
+    outputText(continued.items).trim() !== 'VIOLET'
   ) {
     return yield* Effect.fail('The model did not finish the lookup round as requested.')
   }
@@ -251,7 +251,7 @@ const interruptAndReplay = Effect.fnUntraced(function* (provider: typeof ModelPr
     'The next request did not emit text.',
   )
 
-  const replayedToolResult = outputText(resumed.items)
+  const replayedToolResult = outputText(resumed.items).trim()
 
   if (replayedToolResult !== 'AMBER') {
     return yield* Effect.fail('The model did not replay the Claude-shaped lookup result.')
