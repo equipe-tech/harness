@@ -20,7 +20,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0013](adr/0013-compact-the-history-in-phases.md) | The agent loop compacts before, during, and after a run | Proposed |
 | [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
 | [0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | An interrupt retires the Claude process, and a late overage can allow one more charged call | Accepted |
-| [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Proposed |
+| [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
