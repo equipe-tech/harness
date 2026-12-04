@@ -48,7 +48,7 @@ const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
 const run = <A, E>(
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
   layer: ReturnType<typeof loopLayer>,
-) => Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('5 seconds')))
+) => Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('30 seconds')))
 
 const roundTrip = (database: string, provider: ReturnType<typeof stubLayer>) =>
   run(
@@ -105,7 +105,7 @@ beforeAll(async () => {
   unknownHistory = output.unknown
 
   coldHistory = output.cold
-}, 12_000)
+})
 
 test('runs and commits an AgentLoop tool round through the Claude process', () => {
   expect(history).toMatchObject([

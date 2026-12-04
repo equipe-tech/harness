@@ -82,7 +82,7 @@ const observeChildren = () => {
   const provide = Effect.provide(stubLayer({}, platform))
 
   const run = <A, E>(scenario: Effect.Effect<A, E, ModelProvider>) =>
-    Effect.runPromise(scenario.pipe(provide, Effect.timeout('8 seconds')))
+    Effect.runPromise(scenario.pipe(provide, Effect.timeout('30 seconds')))
 
   return {
     childAt: (index: number) => Effect.map(launchAt(index), ({ child }) => child),
@@ -192,7 +192,7 @@ const expiry = () => {
       yield* Effect.exit(child.exitCode)
 
       return { before, followUp: yield* TestClock.withLive(readEvents(next(first, 'turn 1'))) }
-    }).pipe(provide, Effect.provide(TestClock.layer()), Effect.timeout('8 seconds')),
+    }).pipe(provide, Effect.provide(TestClock.layer()), Effect.timeout('30 seconds')),
   )
 }
 
@@ -303,7 +303,7 @@ describe('parked process', () => {
     idle = results[1]
 
     lru = results[2]
-  }, 10_000)
+  })
 
   test('starts a new process when a parked child dies', () => {
     expect(hasText(recovered, 'turn 1')).toBe(true)

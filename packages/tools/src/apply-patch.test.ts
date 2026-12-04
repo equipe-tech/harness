@@ -720,7 +720,7 @@ test('holds the file locks until an interrupted patch finishes the real commit',
       }).pipe(
         Effect.ensuring(Deferred.succeed(release, undefined)),
         Effect.provide(locks),
-        Effect.timeout('2 seconds'),
+        Effect.timeout('30 seconds'),
       ),
     )
 

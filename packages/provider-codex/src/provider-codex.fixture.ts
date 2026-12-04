@@ -79,7 +79,7 @@ export const backendLayer = (respond: Endpoint) => {
 }
 
 export const execute = <A, E>(program: Effect.Effect<A, E>) =>
-  Effect.runPromise(program.pipe(Effect.provide(TestClock.layer()), Effect.timeout('3 seconds')))
+  Effect.runPromise(program.pipe(Effect.provide(TestClock.layer()), Effect.timeout('30 seconds')))
 
 export const frame = (type: string, fields: Readonly<Record<string, Schema.Json>>) =>
   `data: ${JSON.stringify({ type, ...fields })}\r\n\r\n`

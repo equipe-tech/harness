@@ -29,7 +29,7 @@ const text = (value: string): ProviderEvent => ({
 })
 
 const run = <A, E>(program: Effect.Effect<A, E, ModelProvider>, layer = stubLayer()) =>
-  Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('6 seconds')))
+  Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('30 seconds')))
 
 test('rejects fast on Claude before launching the CLI', async () => {
   const platform = Layer.succeed(

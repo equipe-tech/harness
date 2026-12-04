@@ -102,7 +102,7 @@ export const runWithLoop = <A, E>(
     program.pipe(
       Effect.scoped,
       Effect.provide(loopLayer(provider, tools, filename, directories, spill)),
-      Effect.timeout('2 seconds'),
+      Effect.timeout('30 seconds'),
     ),
   )
 

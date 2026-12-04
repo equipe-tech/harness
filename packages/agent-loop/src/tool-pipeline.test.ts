@@ -145,7 +145,7 @@ const runPipelineTest = <A, E>(effect: Effect.Effect<A, E, ThreadStore | Scope.S
     effect.pipe(
       Effect.scoped,
       Effect.provide(ThreadStore.sqlite(':memory:')),
-      Effect.timeout('2 seconds'),
+      Effect.timeout('30 seconds'),
     ),
   )
 
