@@ -17,6 +17,14 @@ The agent loop starts a tool when its block closes. The CLI asks for each result
 - A tool response ends when both `message_stop` and the first matching `tools/call` arrive, in either order. A response without a tool handoff ends at a successful `result`.
 - The provider never waits for a `rate_limit_event`, because the CLI does not send one for every response.
 
+## Failure reasons
+
+On a failed result, the provider checks the CLI's terminal reason and API error code before the HTTP status. A subscription usage limit is `UsageLimitReached`, not `RateLimited`, even when the API returns HTTP 429. A connection failure is `TransportFailed`. A prompt that is too long is `ContextOverflow` and keeps the existing compaction path.
+
+Without a matching code, HTTP 429 is `RateLimited`, a status of 500 or above is `ProviderFailed`, and HTTP 401, 403, and 404 are `ProviderUnavailable`. Other 4xx statuses are `InvalidRequest`. An unclassified failure, including a result without any of these signals, remains `StreamFailed`. The existing usage-credits guard takes precedence.
+
+The provider shows the first line of the CLI's result text, up to 300 characters, after the failure summary. For a subscription limit, that line can include the reset time. The CLI does not report `Retry-After` in its result.
+
 ## Check the CLI protocol
 
 Run the probe from the repository root with the signed-in `claude` CLI on `PATH`:
@@ -26,6 +34,15 @@ bun packages/provider-claude/scripts/probe.ts
 ```
 
 The probe makes live requests to Claude Haiku. It prints JSON lines for tool timing, rate-limit reports, outstanding MCP requests, and interrupt recovery. Reuse time starts at the next user input. Fresh time includes process launch and history import. Both end at the first text delta. The probe is not part of CI or `bun run test`.
+
+Use the failure probe to check which fields a CLI version reports:
+
+```sh
+claude --version
+bun packages/provider-claude/scripts/failure-probe.ts
+```
+
+By default the probe runs the real CLI against a loopback server with fake credentials. It prints one JSON line per case with the CLI exit code, the server's model request count, and the result fields used to inspect the failure. Pass a case name such as `usage-limit` to run it alone. Pass `dead-proxy` to check connection failure, or `unknown-model` to send a live request for an invalid model with the CLI's sign-in. The failure probe is not part of CI or `bun run test`.
 
 ## Source
 

@@ -25,18 +25,61 @@ const promptTooLong = /prompt is too long/i
 
 const isSuccess = (result: CliResult) => !result.is_error && result.subtype === 'success'
 
+const failureMessages = {
+  ContextOverflow: 'Claude rejected the request because the prompt is too long.',
+  UsageLimitReached: 'The Claude account has reached its usage limit.',
+  TransportFailed: 'Could not connect to Claude.',
+  RateLimited: 'Claude temporarily limited the request rate.',
+  ProviderFailed: 'Claude failed to process the request on its side.',
+  ProviderUnavailable: 'Claude could not authenticate or access the requested model.',
+  InvalidRequest: 'Claude rejected the request as invalid.',
+  StreamFailed: 'Claude CLI returned an unsuccessful result.',
+}
+
+const apiErrorReasons = new Map<string, keyof typeof failureMessages>([
+  ['usage_limit_reached', 'UsageLimitReached'],
+  ['connection_failed', 'TransportFailed'],
+])
+
+const statusReason = (status: CliResult['api_error_status']) => {
+  if (status === 429) {
+    return 'RateLimited'
+  }
+
+  if (status === 401 || status === 403 || status === 404) {
+    return 'ProviderUnavailable'
+  }
+
+  if (status !== undefined && status !== null) {
+    if (status >= 500) {
+      return 'ProviderFailed'
+    }
+
+    if (status >= 400 && status < 500) {
+      return 'InvalidRequest'
+    }
+  }
+
+  return 'StreamFailed'
+}
+
 const resultFailure = (result: CliResult) => {
   const details = [result.result, result.error, result.api_error, ...(result.errors ?? [])]
 
-  return details.some((detail) => typeof detail === 'string' && promptTooLong.test(detail))
-    ? new ProviderError({
-        reason: 'ContextOverflow',
-        message: 'Claude rejected the request because the prompt is too long.',
-      })
-    : new ProviderError({
-        reason: 'StreamFailed',
-        message: 'Claude CLI returned an unsuccessful result.',
-      })
+  const reason =
+    result.terminal_reason === 'prompt_too_long' ||
+    details.some((detail) => typeof detail === 'string' && promptTooLong.test(detail))
+      ? 'ContextOverflow'
+      : (apiErrorReasons.get(result.api_error ?? '') ?? statusReason(result.api_error_status))
+
+  const detail = result.result
+    ?.split(/[\r\n]/, 1)[0]
+    ?.trim()
+    .slice(0, 300)
+
+  const summary = failureMessages[reason]
+
+  return new ProviderError({ reason, message: detail ? `${summary} ${detail}` : summary })
 }
 
 export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {

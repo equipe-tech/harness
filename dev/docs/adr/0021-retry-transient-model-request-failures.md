@@ -86,10 +86,13 @@ A failure that lasts reaches the user after at most 40 seconds of waits, or up t
 A retry after a failed response with output continues from that output, so the model can repeat text that a discarded open item already streamed. A client that showed those deltas must handle the repeat.
 Each retry sends the request again, and a provider can charge for a request that failed.
 A Claude retry starts a new CLI process and imports the history, as [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) states.
-The Claude CLI reports most failures as one unsuccessful result. The Claude provider reports it as `StreamFailed`, so the loop also retries a terminal failure such as a reached usage limit. A finer reason needs a check against the real CLI.
 The Codex provider reports a failed response with an unknown code as `StreamFailed`, so the loop also retries a policy rejection of the request.
 No general event records a failure that ends `run`. An account change still commits `ProviderAccountChanged` and `RunEnded`, and a billing restriction still commits `RunEnded`. The server of [ADR-0003](0003-run-agents-through-one-local-server.md) needs a general event before a client can read another failure from the history.
 The steps, the budget, and the limit for a requested wait are tuning choices in the owning module.
+
+## Later clarification
+
+2026-12-04: The Claude provider reads the terminal reason, API error code, and HTTP status from failed CLI results. A subscription usage limit is `UsageLimitReached` even with HTTP 429, so the loop does not retry it. An unclassified result remains `StreamFailed`. The CLI does not expose `Retry-After` in its result. The [failure probe](../../../packages/provider-claude/scripts/failure-probe.ts) checks these fields with the real CLI. The CLI can repeat a request internally even when the agent loop does not retry it.
 
 ## References
 
