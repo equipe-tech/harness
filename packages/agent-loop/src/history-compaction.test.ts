@@ -404,3 +404,47 @@ test('keeps the first request when a category exceeds its limit', () => {
 
   expect(compaction.summary).toContain('## User requests\n- [1] request 0\n')
 })
+
+test('reapplies the latest cut to release the input that an earlier run held', () => {
+  const earlier = RunId.make('run-earlier')
+  const first = InputId.make('input-0')
+  const second = InputId.make('input-1')
+
+  const events = sequenced([
+    { _tag: 'InputQueued', inputId: first, text: answer(0, 3000), delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId: first, runId: earlier },
+    {
+      _tag: 'ItemCompleted',
+      runId: earlier,
+      responseId: ResponseId.make('response-0'),
+      item: { _tag: 'AssistantText', text: 'done' },
+    },
+    {
+      _tag: 'HistoryCompacted',
+      runId: earlier,
+      reason: 'Overflow',
+      firstKept: 3,
+      summary: 'summary',
+      excerpts: [],
+      dropped: 0,
+    },
+    { _tag: 'InputQueued', inputId: second, text: 'next request', delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId: second, runId },
+  ])
+
+  const compaction = plan(events, 'Overflow')
+
+  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(3))
+
+  const committed = Option.getOrThrow(compaction)
+
+  expect(modelHistory(sequenced([...events, committed]))).toEqual([
+    { _tag: 'RunNote', text: committed.summary },
+    {
+      _tag: 'ModelResponse',
+      responseId: ResponseId.make('response-0'),
+      items: [{ _tag: 'AssistantText', text: 'done' }],
+    },
+    { _tag: 'UserMessage', text: 'next request' },
+  ])
+})

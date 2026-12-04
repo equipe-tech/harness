@@ -99,11 +99,12 @@ const cutCandidates = (
   tail: ReadonlyArray<HistoryEntry>,
   size: (entry: HistoryEntry) => number,
   retained: number,
+  releasesHeld: boolean,
 ): ReadonlyArray<HistoryEntry> => {
   const lastResponse = tail.findLastIndex(({ _tag }) => _tag === 'Response')
   const latest = tail[lastResponse]
 
-  if (lastResponse < 1 || !latest) {
+  if (!latest || (lastResponse === 0 && !releasesHeld)) {
     return []
   }
 
@@ -183,6 +184,7 @@ export const planCompaction = (input: CompactionInput): Option.Option<HistoryCom
       context.tail,
       (entry) => (held(entry) ? 0 : entryTokens(entry)),
       retained - heldTokens,
+      context.held.some((entry) => !held(entry)),
     )
       .values()
       .map(compact),
