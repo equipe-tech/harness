@@ -1,7 +1,10 @@
+import type { ResponseId } from '@harness/contracts/ids'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
+
+import type { RunOutput } from './harness-runtime.ts'
 
 const preview = (value: Schema.Json) => {
   const text = (typeof value === 'string' ? value : JSON.stringify(value))
@@ -55,7 +58,7 @@ const itemLine = Match.type<TurnItem>().pipe(
   }),
 )
 
-export const eventLine = Match.type<ThreadEvent>().pipe(
+const eventLine = Match.type<ThreadEvent>().pipe(
   Match.tagsExhaustive({
     InputQueued: () => undefined,
     InputAccepted: () => 'Input accepted.',
@@ -75,3 +78,40 @@ export const eventLine = Match.type<ThreadEvent>().pipe(
     RunEnded: () => undefined,
   }),
 )
+
+type TimelineWriter = {
+  readonly text: (text: string) => void
+  readonly line: (line: string) => void
+}
+
+export const makeTimeline = (writer: TimelineWriter): ((entry: RunOutput) => void) => {
+  let streamedResponse: ResponseId | undefined
+
+  return (entry) => {
+    if (entry._tag === 'TextDelta') {
+      if (entry.text) {
+        writer.text(entry.text)
+
+        streamedResponse = entry.responseId
+      }
+
+      return
+    }
+
+    const { event } = entry
+
+    if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
+      if (event.responseId !== streamedResponse) {
+        writer.text(event.item.text)
+      }
+
+      return
+    }
+
+    const line = eventLine(event)
+
+    if (line) {
+      writer.line(line)
+    }
+  }
+}

@@ -33,7 +33,7 @@ import {
   withThreadLock,
 } from './harness-runtime.ts'
 import type { RunOutput, StoredThread, ThreadSettings } from './harness-runtime.ts'
-import { eventLine } from './timeline.ts'
+import { makeTimeline } from './timeline.ts'
 
 type RunOptions = Omit<typeof ModelSettings.Service, 'systemPrompt' | 'toolMode'> &
   Pick<ThreadSettings, 'toolMode'>
@@ -176,6 +176,11 @@ const reportError = (message: string) => {
 const terminalText = (text: string) =>
   text.replaceAll(/\p{Cc}/gu, (char) => (char === '\n' || char === '\t' ? char : ''))
 
+const terminalPath = (path: string) =>
+  path.replaceAll(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (char) =>
+    char === '\n' ? String.raw`\n` : `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
+
 const makeWriter = () => {
   let lineOpen = false
 
@@ -244,22 +249,12 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
     const writer = makeWriter()
     const started = yield* Clock.monotonicTimeNanos
 
+    const renderEntry = makeTimeline(writer)
+
     const render = (entry: RunOutput) =>
       Effect.sync(() => {
-        if (entry.threadId !== id) {
-          return
-        }
-
-        if (entry._tag === 'TextDelta') {
-          writer.text(entry.text)
-
-          return
-        }
-
-        const line = eventLine(entry.event)
-
-        if (line) {
-          writer.line(line)
+        if (entry.threadId === id) {
+          renderEntry(entry)
         }
       })
 
@@ -372,7 +367,7 @@ const runConfiguredThread = (
       yield* saveSettings(id, stored, options)
     }
 
-    writeLine(`Thread ${id} in ${terminalText(cwd)}`)
+    writeLine(`Thread ${id} in ${terminalPath(cwd)}`)
 
     yield* runThread(id, input)
   }).pipe(

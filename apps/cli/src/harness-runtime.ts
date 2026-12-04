@@ -10,6 +10,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
+import type { ResponseId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { claudeLayer } from '@harness/provider-claude/provider-claude'
 import { CredentialLock } from '@harness/provider-codex/credential-lock'
@@ -181,7 +182,12 @@ export const withThreadLock = <A, E, R>(
 }
 
 export type RunOutput =
-  | { readonly _tag: 'TextDelta'; readonly threadId: ThreadId; readonly text: string }
+  | {
+      readonly _tag: 'TextDelta'
+      readonly threadId: ThreadId
+      readonly responseId: ResponseId
+      readonly text: string
+    }
   | { readonly _tag: 'EventAppended'; readonly threadId: ThreadId; readonly event: ThreadEvent }
 
 type RunUsage = ModelUsage & { readonly requests: number }
@@ -238,6 +244,7 @@ const observeRun = Layer.effectContext(
                         return PubSub.publish(output, {
                           ...event,
                           threadId: request.threadId,
+                          responseId: request.responseId,
                         }).pipe(Effect.asVoid)
                       case 'ResponseEnded':
                         return Ref.update(usage, (total) => ({

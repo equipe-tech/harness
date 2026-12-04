@@ -14,7 +14,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { harnessRuntimeLayer, RunObservation } from './harness-runtime.ts'
-import { eventLine } from './timeline.ts'
+import { makeTimeline } from './timeline.ts'
 
 const project = await mkdtemp(join(tmpdir(), 'harness-runtime-'))
 
@@ -27,15 +27,11 @@ const scenario = async () => {
     () =>
       Stream.make(
         { _tag: 'TextDelta', text: 'Reading the marker.' },
+        assistantText('Reading the marker.'),
         toolCall('read', 'read-marker', { path: 'marker.txt' }),
         { ...responseEnded('ToolUse'), usage },
       ),
-    () =>
-      Stream.make(
-        { _tag: 'TextDelta', text: 'Found the marker.' },
-        assistantText('Found the marker.'),
-        { ...responseEnded(), usage },
-      ),
+    () => Stream.make(assistantText('Found the marker.'), { ...responseEnded(), usage }),
   ])
 
   const runtime = harnessRuntimeLayer(join(project, 'threads.sqlite'), project, {
@@ -85,18 +81,6 @@ test('runs a work tool in the project and exposes committed events and usage', (
     }),
   )
 
-  expect(
-    observed.output.flatMap((entry) =>
-      entry._tag === 'TextDelta' ? entry.text : (eventLine(entry.event) ?? []),
-    ),
-  ).toEqual([
-    'Input accepted.',
-    'Reading the marker.',
-    'Call read (read-marker): {"path":"marker.txt"}',
-    'Result (read-marker) Completed: marker from the project',
-    'Found the marker.',
-  ])
-
   expect(observed.events.at(-1)?._tag).toBe('RunEnded')
 
   expect(observed.usage).toEqual({
@@ -106,4 +90,22 @@ test('runs a work tool in the project and exposes committed events and usage', (
     cacheRead: 10,
     cacheWrite: 6,
   })
+})
+
+test('prints committed assistant text only when no delta was printed for its response', () => {
+  const printed: Array<string> = []
+
+  const write = (text: string) => {
+    printed.push(text)
+  }
+
+  observed.output.forEach(makeTimeline({ text: write, line: write }))
+
+  expect(printed).toEqual([
+    'Input accepted.',
+    'Reading the marker.',
+    'Call read (read-marker): {"path":"marker.txt"}',
+    'Result (read-marker) Completed: marker from the project',
+    'Found the marker.',
+  ])
 })
