@@ -221,7 +221,7 @@ const toolExcerpts = (
       ? fileOperations(call).map(({ operation, path }): SummaryExcerpt => ({
           category: 'File',
           source: event.sequence,
-          text: `${operation === 'Read' ? 'read' : 'changed'}: ${path}`,
+          text: `${operation === 'Read' ? 'read' : 'changed'}: ${JSON.stringify(path)}`,
         }))
       : []
 
@@ -270,7 +270,8 @@ const eventExcerpts = (
     })
     .flatMap((event) => eventExcerpt(event, sources))
     .flatMap((excerpt) => {
-      const text = clipExcerpt(excerpt.text, excerptLimit)
+      const text =
+        excerpt.category === 'File' ? excerpt.text : clipExcerpt(excerpt.text, excerptLimit)
 
       return text ? [{ ...excerpt, text }] : []
     })

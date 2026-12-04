@@ -78,3 +78,90 @@ test('names a tool call without its arguments or output and follows the call to 
     },
   ])
 })
+
+const fileOperations = ({ name, arguments: input }: { name: string; arguments: unknown }) =>
+  typeof input === 'string'
+    ? [{ operation: name === 'read' ? ('Read' as const) : ('Changed' as const), path: input }]
+    : []
+
+test('keeps the latest operation of each exact path across cuts', () => {
+  const fileEvents: ReadonlyArray<ThreadEvent> = (
+    [
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId: ToolCallId.make('nested-1'),
+        nested: { cellId, line: 1, name: 'apply_patch', arguments: 'config.ts' },
+      },
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId: ToolCallId.make('nested-2'),
+        nested: { cellId, line: 2, name: 'read', arguments: 'notes.txt' },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: ToolCallId.make('nested-2'),
+        nested: { cellId, line: 2 },
+        outcome: { _tag: 'Completed', content: 'notes' },
+      },
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId: ToolCallId.make('nested-3'),
+        nested: { cellId, line: 3, name: 'apply_patch', arguments: 'config.ts' },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: ToolCallId.make('nested-3'),
+        nested: { cellId, line: 3 },
+        outcome: { _tag: 'Completed', content: 'patched' },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: ToolCallId.make('nested-1'),
+        nested: { cellId, line: 1 },
+        outcome: { _tag: 'Completed', content: 'patched' },
+      },
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId: ToolCallId.make('nested-4'),
+        nested: { cellId, line: 4, name: 'read', arguments: 'notes.txt \n# Heading' },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: ToolCallId.make('nested-4'),
+        nested: { cellId, line: 4 },
+        outcome: { _tag: 'Completed', content: 'other notes' },
+      },
+    ] satisfies ReadonlyArray<ThreadEventData>
+  ).map((event, index) => ({ ...event, sequence: index + 1 }))
+
+  const first = compileSummary({
+    ...summarized,
+    fileOperations,
+    events: fileEvents,
+    from: 1,
+    until: 6,
+  })
+
+  const second = compileSummary({
+    ...summarized,
+    fileOperations,
+    events: fileEvents,
+    from: 6,
+    until: 9,
+    stored: first,
+  })
+
+  expect(second.excerpts).toEqual([
+    { category: 'File', source: 3, text: 'read: "notes.txt"' },
+    { category: 'File', source: 6, text: 'changed: "config.ts"' },
+    { category: 'File', source: 8, text: 'read: "notes.txt \\n# Heading"' },
+  ])
+})

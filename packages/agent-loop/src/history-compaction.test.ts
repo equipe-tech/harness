@@ -533,13 +533,13 @@ test('records the latest read and change of each file from completed calls', () 
 
   expect(compaction.excerpts.filter(({ category }) => category !== 'Request')).toEqual([
     { category: 'Result', source: 5, text: 'read: completed' },
-    { category: 'File', source: 7, text: 'changed: config.ts' },
+    { category: 'File', source: 7, text: 'changed: "config.ts"' },
     { category: 'Result', source: 12, text: 'exec: completed' },
     { category: 'Result', source: 15, text: 'read: completed' },
-    { category: 'File', source: 15, text: 'read: config.ts' },
+    { category: 'File', source: 15, text: 'read: "config.ts"' },
   ])
 
   expect(compaction.summary).toContain(
-    '## File operations of completed tool calls\n- [7] changed: config.ts\n- [15] read: config.ts\n',
+    '## File operations of completed tool calls\n- [7] changed: "config.ts"\n- [15] read: "config.ts"\n',
   )
 })
