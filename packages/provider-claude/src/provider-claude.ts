@@ -146,7 +146,21 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       return { child, exchange: makeExchange(child, aliases) }
     }, Effect.uninterruptible)
 
+    const toolResults = request.messages.some(({ _tag }) => _tag === 'ToolResult')
+    const importUnsupported = toolResults && !supportsStructuredImport(installed)
+
+    const refuseToolHistory = (message: string) =>
+      retireActive.pipe(
+        Effect.andThen(Effect.fail(new ProviderError({ reason: 'ProviderUnavailable', message }))),
+      )
+
     const start = Effect.gen(function* () {
+      if (importUnsupported) {
+        return yield* refuseToolHistory(
+          `Claude Code ${installed} cannot import a history with tool results. Update Claude Code to 2.1.292 or later.`,
+        )
+      }
+
       yield* retireActive
 
       yield* checkBilling
@@ -159,6 +173,12 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
       if (imported === 'Imported') {
         return session
+      }
+
+      if (toolResults && imported === 'Rejected') {
+        return yield* refuseToolHistory(
+          'Claude Code refused to import this history with its tool results.',
+        )
       }
 
       const fallback =

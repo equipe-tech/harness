@@ -20,7 +20,7 @@ The thread history is the only record of a conversation. A provider session is a
 1. The history stores messages in one provider-neutral form: text, thinking, tool calls, and tool results.
 2. A provider session records a hash and the length of the history prefix that it acknowledged, and its launch signature: model, system prompt, and working directory.
 3. A model request reuses a session only when the history extends that prefix and the signature matches. Otherwise the server retires the session and builds a new one from the history.
-4. A new Claude process receives the history as structured messages. If the CLI refuses the import, it receives one labeled text message instead.
+4. A new Claude process receives the history as structured messages. If the CLI refuses the import or predates it, a history without tool results goes as one labeled text message. A history with tool results fails the request as `ProviderUnavailable`, so tool output never reaches the model as user text. A history that the structured format cannot represent, such as tool calls from another provider, still goes as one labeled text message.
 5. Signed thinking is replayed only to the model that signed it, in its original message. Other thinking is replayed as text.
 6. A tool call ID that a provider rejects is rewritten in the request only. The stored history keeps its IDs.
 7. Harness never uses a provider's own resume or compaction. A compaction appends a summary item that moves the start of the model context. Older items stay stored, and the next request starts a new session.
