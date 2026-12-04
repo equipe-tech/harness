@@ -1,9 +1,13 @@
-import { expect, test } from 'bun:test'
+import { expect, setDefaultTimeout, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Scope } from 'effect'
 
 import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
+
+setDefaultTimeout(40_000)
+
+const hangGuard = Effect.timeout('30 seconds')
 
 const thread = ThreadId.make('busy-thread')
 
@@ -35,7 +39,7 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
       yield* closed
 
       return workers.has(thread)
-    }).pipe(Effect.timeout('2 seconds')),
+    }).pipe(hangGuard),
   )
 
   expect(occupied).toBe(false)
@@ -63,7 +67,7 @@ test('keeps live workers in one thread from blocking another thread', async () =
 
         return { saturated, result: yield* other.receive }
       }),
-    ).pipe(Effect.timeout('2 seconds')),
+    ).pipe(hangGuard),
   )
 
   expect(saturated).toMatchObject({

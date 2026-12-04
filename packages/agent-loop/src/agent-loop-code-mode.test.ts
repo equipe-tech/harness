@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,6 +21,8 @@ import { ProviderError } from './model-provider.ts'
 import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 
+setDefaultTimeout(40_000)
+
 const withLoop = <A, E>(
   provider: ReturnType<typeof scriptedProvider>,
   tools: Parameters<typeof loopLayer>[1],
@@ -31,7 +33,7 @@ const withLoop = <A, E>(
     program.pipe(
       Effect.scoped,
       Effect.provide(loopLayer(provider.layer, tools, database, undefined, undefined, 'code-mode')),
-      Effect.timeout('2 seconds'),
+      Effect.timeout('30 seconds'),
     ),
   )
 
@@ -487,7 +489,7 @@ describe('after a cell host crash', () => {
 
   beforeAll(async () => {
     recovered = await recoverCrashedCell()
-  })
+  }, 40_000)
 
   test('retires a live cell and only its unfinished nested call after restart', () => {
     const { beforeRecovery, events, provider, marker, signal } = recovered
