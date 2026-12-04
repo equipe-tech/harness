@@ -346,7 +346,7 @@ export class AgentLoop extends Context.Service<
                 if (step._tag === 'FollowUp') {
                   const nextRun = yield* makeRun(RunId.make(crypto.randomUUID()), [], done)
 
-                  return yield* openResponse(nextRun, history, [step.input])
+                  return yield* openResponse(nextRun, yield* store.read(threadId), [step.input])
                 }
 
                 control.phase = idle
