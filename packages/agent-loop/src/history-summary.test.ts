@@ -62,12 +62,12 @@ const events: ReadonlyArray<ThreadEvent> = (
   ] satisfies ReadonlyArray<ThreadEventData>
 ).map((event, index) => ({ ...event, sequence: index + 1 }))
 
-test('names a tool call without its output and follows the call to a result after the cut', () => {
+test('names a tool call without its arguments or output and follows the call to a result after the cut', () => {
   expect(compileSummary({ events, from: 1, until: 12, stored, budget: 1000 }).excerpts).toEqual([
     { category: 'Request', source: 1, text: 'ship it' },
-    { category: 'Result', source: 5, text: 'exec: completed with yielded cell cell-1 (build())' },
-    { category: 'Result', source: 10, text: 'exec: completed (check())' },
-    { category: 'Failure', source: 13, text: 'exec_command: cancelled ({"command":"migrate"})' },
+    { category: 'Result', source: 5, text: 'exec: completed with yielded cell cell-1' },
+    { category: 'Result', source: 10, text: 'exec: completed' },
+    { category: 'Failure', source: 13, text: 'exec_command: cancelled' },
   ])
 
   expect(compileSummary({ events, from: 12, until: 14, stored, budget: 1000 }).excerpts).toEqual([

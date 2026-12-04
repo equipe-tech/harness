@@ -2,7 +2,6 @@ import type { CellId, ResponseId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
-import type { Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { runNote } from './thread-projections.ts'
@@ -16,7 +15,6 @@ export type StoredExcerpts = {
 }
 
 const excerptLimit = 900
-const labelLimit = 200
 const omission = '\n[excerpt omitted]\n'
 
 const categories: ReadonlyArray<Category> = [
@@ -74,8 +72,6 @@ export const clipExcerpt = (text: string, limit: number) => {
   return `${normalized.slice(0, head)}${omission}${normalized.slice(normalized.length - (room - head))}`
 }
 
-const jsonText = (value: Schema.Json) => (typeof value === 'string' ? value : JSON.stringify(value))
-
 const outcomeStatus = Match.type<ToolOutcome>().pipe(
   Match.tagsExhaustive({
     Completed: () => 'completed',
@@ -88,7 +84,6 @@ const outcomeStatus = Match.type<ToolOutcome>().pipe(
 
 type ToolCall = {
   readonly name: string
-  readonly arguments: Schema.Json
   readonly entry: number
 }
 
@@ -114,7 +109,6 @@ const responseEntries = (events: ReadonlyArray<ThreadEvent>) => {
     if (item._tag === 'ToolCall') {
       calls.set(callKey(runId, item.toolCallId), {
         name: item.name,
-        arguments: item.arguments,
         entry,
       })
     }
@@ -185,7 +179,6 @@ const toolExcerpt = (
   const key = callKey(event.runId, event.toolCallId)
   const call = calls.get(key)
   const cellId = yielded.get(key)
-  const label = call ? clipExcerpt(jsonText(call.arguments), labelLimit) : ''
 
   return {
     category: event.outcome._tag === 'Completed' ? 'Result' : 'Failure',
@@ -193,7 +186,6 @@ const toolExcerpt = (
     text: [
       `${call?.name ?? 'tool'}: ${outcomeStatus(event.outcome)}`,
       ...(cellId ? [`with yielded cell ${cellId}`] : []),
-      ...(label ? [`(${label})`] : []),
     ].join(' '),
   }
 }
