@@ -138,27 +138,21 @@ const stop = (child: HarnessProcess) => {
 
 const startStreamingThread = async (state: string) => {
   const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'])
-  const header = Promise.withResolvers<ThreadId>()
-  const delta = Promise.withResolvers<void>()
+  const accepted = Promise.withResolvers<ThreadId>()
 
   const ending = result(child, {
-    stdout: collect(child.stdout, (text) => {
-      if (text.includes('partial')) {
-        delta.resolve()
-      }
-    }),
     stderr: collect(child.stderr, (text) => {
-      if (text.startsWith('Thread ') && text.includes(' in ')) {
-        header.resolve(threadFrom(text))
+      if (text.includes('\nInput accepted.\n')) {
+        accepted.resolve(threadFrom(text))
       }
     }),
   })
 
   try {
-    const [id] = await Promise.race([
-      Promise.all([header.promise, delta.promise]),
+    const id = await Promise.race([
+      accepted.promise,
       ending.then(({ out, err }) => {
-        throw new Error(`Harness exited before it streamed a delta.\n${out}${err}`)
+        throw new Error(`Harness exited before it accepted the input.\n${out}${err}`)
       }),
     ])
 
@@ -491,7 +485,7 @@ describe('active thread', () => {
   test('records cancellation before exiting with 130 on process group SIGINT', () => {
     expect(concurrency.cancelled).toMatchObject({
       code: 130,
-      out: 'partial\n',
+      out: '',
       err: expect.stringContaining('Run cancelled.'),
     })
 
