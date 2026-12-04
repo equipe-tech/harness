@@ -23,6 +23,8 @@ import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import {
   activeRun,
+  contextMessages,
+  modelContext,
   modelHistory,
   nextStep,
   pendingInput,
@@ -187,15 +189,21 @@ export class AgentLoop extends Context.Service<
                     ),
                   )
 
+            const planned = withAcceptedInput(history, input, run.id)
+            const current = modelContext(planned)
+
             const compaction = Option.flatMap(model, (capability) =>
-              planCompaction({
-                events: withAcceptedInput(history, input, run.id),
-                runId: run.id,
-                model: capability,
-                systemPrompt: settings.systemPrompt,
-                tools: modelTools.definitions,
-                reason: overflow ? 'Overflow' : 'Trigger',
-              }),
+              planCompaction(
+                {
+                  events: planned,
+                  runId: run.id,
+                  model: capability,
+                  systemPrompt: settings.systemPrompt,
+                  tools: modelTools.definitions,
+                  reason: overflow ? 'Overflow' : 'Trigger',
+                },
+                current,
+              ),
             )
 
             if (overflow && Option.isNone(compaction)) {
@@ -221,7 +229,9 @@ export class AgentLoop extends Context.Service<
                 runId: run.id,
                 responseId: ResponseId.make(crypto.randomUUID()),
                 account: runAccount(events, run.id),
-                messages: modelHistory(context),
+                messages: Option.isSome(compaction)
+                  ? modelHistory(context)
+                  : contextMessages(current),
                 tools: modelTools.definitions,
               },
               stop,

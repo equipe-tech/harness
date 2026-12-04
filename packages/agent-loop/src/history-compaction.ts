@@ -128,9 +128,11 @@ const cutCandidates = (
   return earliest && earliest !== latest ? [earliest, latest] : [latest]
 }
 
-export const planCompaction = (input: CompactionInput): Option.Option<HistoryCompaction> => {
+export const planCompaction = (
+  input: CompactionInput,
+  context = modelContext(input.events),
+): Option.Option<HistoryCompaction> => {
   const { events, runId, model, reason } = input
-  const context = modelContext(events)
   const { tokens, charactersPerToken } = estimateContext(input, context)
   const window = model.contextWindow
 
