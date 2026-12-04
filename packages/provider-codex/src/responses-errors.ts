@@ -12,6 +12,15 @@ const rateCodes = new Set(['rate_limit_exceeded', 'usage_limit_reached'])
 
 const unavailableStatus = (status: number) => status === 401 || status === 403 || status >= 500
 
+const streamFailure = (descriptors: ReadonlyArray<string | null | undefined>) => {
+  const identifier = descriptors.find((value) => value && /^[a-z][a-z0-9_-]{0,63}$/i.test(value))
+
+  return new ProviderError({
+    reason: 'StreamFailed',
+    message: `ChatGPT Responses reported a failed response${identifier ? ` (${identifier})` : ''}.`,
+  })
+}
+
 export const responsesFailure = (
   status?: number,
   ...descriptors: ReadonlyArray<string | null | undefined>
@@ -48,10 +57,7 @@ export const responsesFailure = (
   }
 
   if (status === undefined) {
-    return new ProviderError({
-      reason: 'StreamFailed',
-      message: 'ChatGPT Responses reported a failed response.',
-    })
+    return streamFailure(descriptors)
   }
 
   return new ProviderError({
