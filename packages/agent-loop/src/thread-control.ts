@@ -1,0 +1,44 @@
+import type { RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Deferred, Effect, Semaphore, TxReentrantLock } from 'effect'
+
+import type { Run, Streaming } from './run-response.ts'
+
+type Idle = { readonly _tag: 'Idle' }
+
+type Settling = {
+  readonly _tag: 'Settling'
+  readonly run: Run
+  readonly stop: Streaming['stop']
+}
+
+type RunPhase = Idle | Streaming | Settling
+
+export type ThreadControl = {
+  readonly gate: Semaphore.Semaphore
+  readonly runner: Semaphore.Semaphore
+  phase: RunPhase
+}
+
+export const idle: Idle = { _tag: 'Idle' }
+
+export const makeControl = Effect.sync((): ThreadControl => ({
+  gate: Semaphore.makeUnsafe(1),
+  runner: Semaphore.makeUnsafe(1),
+  phase: idle,
+}))
+
+export const makeRun = (id: RunId, history: ReadonlyArray<ThreadEvent>, done: Run['done']) =>
+  Effect.gen(function* () {
+    const lock = yield* TxReentrantLock.make()
+    const cancel = yield* Deferred.make<void>()
+    const callIds = new Set<ToolCallId>()
+
+    for (const event of history) {
+      if (event._tag === 'ItemCompleted' && event.runId === id && event.item._tag === 'ToolCall') {
+        callIds.add(event.item.toolCallId)
+      }
+    }
+
+    return { id, lock, cancel, callIds, done } satisfies Run
+  })

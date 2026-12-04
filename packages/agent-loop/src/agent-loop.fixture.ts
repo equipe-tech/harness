@@ -39,7 +39,10 @@ export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
       return (
         script?.(request) ??
         Stream.fail(
-          new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+          new ProviderError({
+            reason: 'InvalidRequest',
+            message: 'The fixture has no script for this request.',
+          }),
         )
       )
     },

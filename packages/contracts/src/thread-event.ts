@@ -37,6 +37,17 @@ export const SummaryExcerpt = Schema.Struct({
 
 export type SummaryExcerpt = typeof SummaryExcerpt.Type
 
+export const RetriedFailure = Schema.Literals([
+  'TransportFailed',
+  'ProviderFailed',
+  'RateLimited',
+  'StreamFailed',
+  'MissingResponseEnd',
+  'InactivityTimeout',
+])
+
+export type RetriedFailure = typeof RetriedFailure.Type
+
 const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
 
 export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
@@ -51,6 +62,13 @@ export const ThreadEventData = Schema.Union([
     model: Schema.NonEmptyString,
     usage: ModelUsage,
     promptCharacters: Schema.Natural,
+  }),
+  Schema.TaggedStruct('ResponseRetryScheduled', {
+    runId: RunId,
+    responseId: ResponseId,
+    reason: RetriedFailure,
+    attempt: Schema.Int.check(Schema.isGreaterThan(0)),
+    retryAt: Schema.Natural,
   }),
   Schema.TaggedStruct('CellStarted', { runId: RunId, cellId: CellId, toolCallId: ToolCallId }),
   Schema.TaggedStruct('CellEnded', {

@@ -10,10 +10,13 @@ test('prints an unstreamed item even when it repeats the streamed text', () => {
   const runId = RunId.make('run')
   const chunks: Array<string> = []
 
-  const render = makeTimeline({
-    text: (text) => chunks.push(text),
-    line: (line) => chunks.push(line),
-  })
+  const render = makeTimeline(
+    {
+      text: (text) => chunks.push(text),
+      line: (line) => chunks.push(line),
+    },
+    () => 0,
+  )
 
   render({ _tag: 'TextDelta', threadId, responseId, text: 'Status: ' })
 

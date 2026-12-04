@@ -7,6 +7,7 @@ import { BunServices } from '@effect/platform-bun'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import {
   Deferred,
+  Duration,
   Effect,
   Fiber,
   Layer,
@@ -347,6 +348,8 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
           run: { ...run, done, callIds: new Set() },
           stop,
           compactedForOverflow: false,
+          retries: 0,
+          wait: Duration.zero,
           executeCall: execute,
           request: {
             threadId: thread,

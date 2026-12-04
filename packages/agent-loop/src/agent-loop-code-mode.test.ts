@@ -321,7 +321,9 @@ test('collects a yielded cell after retrying a failed provider response', async 
       Stream.fromEffect(Deferred.await(entered)).pipe(
         Stream.drain,
         Stream.concat(
-          Stream.fail(new ProviderError({ reason: 'StreamFailed', message: 'Connection lost.' })),
+          Stream.fail(
+            new ProviderError({ reason: 'ProviderUnavailable', message: 'Connection lost.' }),
+          ),
         ),
       ),
     ({ messages }) =>
@@ -353,7 +355,7 @@ test('collects a yielded cell after retrying a failed provider response', async 
     }),
   )
 
-  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'ProviderUnavailable' })
   expect(provider.requestAt(2).runId).toBe(provider.requestAt(0).runId)
 
   expect(provider.requestAt(3).messages.at(-1)).toMatchObject({
