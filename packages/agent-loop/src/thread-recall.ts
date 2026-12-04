@@ -140,37 +140,34 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<Re
   }
 }
 
-const recallableEvents = (events: ReadonlyArray<ThreadEvent>) => {
+const recallSources = (events: ReadonlyArray<ThreadEvent>): Sources => {
   const calls = new Map<string, ToolCall>()
+  const accepted = new Set<string>()
 
-  const sources = {
-    calls,
-    ownResults: recallResults(events),
-    accepted: new Set(
-      events.flatMap((event) => (event._tag === 'InputAccepted' ? [event.inputId] : [])),
-    ),
-  }
-
-  return events.flatMap((event) => {
+  for (const event of events) {
     if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
       calls.set(callKey(event.runId, event.item.toolCallId), event.item)
-    }
-
-    if (event._tag === 'ToolCallStarted' && event.nested) {
+    } else if (event._tag === 'ToolCallStarted' && event.nested) {
       calls.set(callKey(event.runId, event.toolCallId, event.nested.cellId), event.nested)
+    } else if (event._tag === 'InputAccepted') {
+      accepted.add(event.inputId)
     }
+  }
 
-    return recallableEvent(event, sources).filter(({ text }) => text.trim() !== '')
-  })
+  return { calls, ownResults: recallResults(events), accepted }
 }
 
+const withText = (event: ThreadEvent, sources: Sources) =>
+  recallableEvent(event, sources).filter(({ text }) => text.trim() !== '')
+
 const readEvent = (
-  events: ReadonlyArray<RecallableEvent>,
+  events: ReadonlyArray<ThreadEvent>,
   sequence: number,
   offset: number,
   limit: number,
 ) => {
-  const event = events.find((candidate) => candidate.sequence === sequence)
+  const stored = events.find((candidate) => candidate.sequence === sequence)
+  const [event] = stored ? withText(stored, recallSources(events)) : []
 
   if (!event) {
     return failure(`Event ${sequence} has no text to recall.`)
@@ -195,7 +192,7 @@ const readEvent = (
   )
 }
 
-const searchEvents = (events: ReadonlyArray<RecallableEvent>, query: string, page: number) => {
+const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, page: number) => {
   const terms = [...new Set(query.toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}_./:-]+/gu))]
 
   if (terms.length === 0) {
@@ -203,6 +200,8 @@ const searchEvents = (events: ReadonlyArray<RecallableEvent>, query: string, pag
   }
 
   const patterns = terms.map((term) => new RegExp(term.replaceAll('.', String.raw`\.`), 'iu'))
+  const sources = recallSources(stored)
+  const events = stored.flatMap((event) => withText(event, sources))
 
   const hits = events
     .flatMap((event) => {
@@ -253,11 +252,9 @@ export const recallEvents = (
   events: ReadonlyArray<ThreadEvent>,
   { query, sequence, page = 1, offset, limit }: RecallRequest,
 ): Result.Result<string, ToolFailure> => {
-  const recallable = recallableEvents(events)
-
   if (sequence !== undefined) {
     return query === undefined
-      ? readEvent(recallable, sequence, offset ?? 0, limit ?? defaultSlice)
+      ? readEvent(events, sequence, offset ?? 0, limit ?? defaultSlice)
       : failure('Use either sequence or query, not both.')
   }
 
@@ -265,7 +262,5 @@ export const recallEvents = (
     return failure('offset and limit require sequence.')
   }
 
-  return query === undefined
-    ? failure('Use sequence or query.')
-    : searchEvents(recallable, query, page)
+  return query === undefined ? failure('Use sequence or query.') : searchEvents(events, query, page)
 }
