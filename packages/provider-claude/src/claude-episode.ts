@@ -113,6 +113,22 @@ export const billingError = (message: CliMessage, allowUsageCredits: boolean) =>
   return undefined
 }
 
+const historyReplyDeadline = '30 seconds'
+
+const awaitHistoryReply = <A>(effect: Effect.Effect<A, ProviderError>, expected: string) =>
+  effect.pipe(
+    Effect.timeoutOrElse({
+      duration: historyReplyDeadline,
+      orElse: () =>
+        Effect.fail(
+          new ProviderError({
+            reason: 'InactivityTimeout',
+            message: `Claude Code did not ${expected} within ${historyReplyDeadline}.`,
+          }),
+        ),
+    }),
+  )
+
 const resolveReplayModel = Effect.fnUntraced(
   function* (process: ClaudeProcess, exchange: ToolExchange, model: string) {
     const id = crypto.randomUUID()
@@ -126,16 +142,12 @@ const resolveReplayModel = Effect.fnUntraced(
         yield* exchange.control(message)
       } else if (message.type === 'control_response' && message.response.request_id === id) {
         return message.response.subtype === 'success'
-          ? resolvedModelFrom(message.response.response, model)
-          : undefined
+          ? (resolvedModelFrom(message.response.response, model) ?? model)
+          : model
       }
     }
   },
-  (effect, _process, _exchange, model) =>
-    effect.pipe(
-      Effect.timeoutOption('3 seconds'),
-      Effect.map((resolution) => Option.getOrUndefined(resolution) ?? model),
-    ),
+  (effect) => awaitHistoryReply(effect, 'report the model selected by the alias'),
 )
 
 export const importHistory = Effect.fnUntraced(function* (
@@ -167,12 +179,7 @@ export const importHistory = Effect.fnUntraced(function* (
 
     yield* process.write(userLine(frame.content, true))
 
-    if (
-      !(yield* confirmImport(process, exchange, checkBilling).pipe(
-        Effect.timeoutOption('3 seconds'),
-        Effect.map(Option.getOrElse(() => false)),
-      ))
-    ) {
+    if (!(yield* confirmImport(process, exchange, checkBilling))) {
       return 'Rejected'
     }
   }
@@ -184,30 +191,33 @@ export const importHistory = Effect.fnUntraced(function* (
   return 'Imported'
 })
 
-const confirmImport = Effect.fnUntraced(function* (
-  process: ClaudeProcess,
-  exchange: ToolExchange,
-  checkBilling: Effect.Effect<void, ProviderError>,
-) {
-  while (true) {
-    const message = yield* process.read
+const confirmImport = Effect.fnUntraced(
+  function* (
+    process: ClaudeProcess,
+    exchange: ToolExchange,
+    checkBilling: Effect.Effect<void, ProviderError>,
+  ) {
+    while (true) {
+      const message = yield* process.read
 
-    yield* checkBilling
+      yield* checkBilling
 
-    switch (message.type) {
-      case 'result':
-        return isSuccess(message) && !message.result
-      case 'stream_event':
-        return false
-      case 'control_request':
-        yield* exchange.control(message)
+      switch (message.type) {
+        case 'result':
+          return isSuccess(message) && !message.result
+        case 'stream_event':
+          return false
+        case 'control_request':
+          yield* exchange.control(message)
 
-        break
-      default:
-        break
+          break
+        default:
+          break
+      }
     }
-  }
-})
+  },
+  (effect) => awaitHistoryReply(effect, 'confirm the history import'),
+)
 
 export const streamEpisode = (
   process: ClaudeProcess,
