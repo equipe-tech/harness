@@ -159,6 +159,49 @@ test('interrupts a response without discarding closed items or stopping started 
   ])
 })
 
+test('commits the usage of each ended response with its model and prompt size', async () => {
+  const usage = { input: 120, output: 30, cacheRead: 900, cacheWrite: 40 }
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(assistantText('done'), {
+        _tag: 'ResponseEnded',
+        stopReason: 'Stop',
+        unfinished: false,
+        usage,
+      }),
+  ])
+
+  const events = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'answer', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  const request = provider.requestAt(0)
+
+  expect(events.filter((event) => event._tag === 'ResponseEnded')).toEqual([
+    {
+      _tag: 'ResponseEnded',
+      sequence: 4,
+      runId: request.runId,
+      responseId: request.responseId,
+      model: 'stub',
+      usage,
+      promptCharacters: 16,
+    },
+  ])
+})
+
 test('ends a billing-restricted run and waits for new input before calling the model', async () => {
   const provider = scriptedProvider([
     () =>

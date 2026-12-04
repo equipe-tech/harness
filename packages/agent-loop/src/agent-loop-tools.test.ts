@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 
 import {
@@ -204,9 +205,13 @@ test('keeps structured tool output structured even above the text cap', async ()
   }
 })
 
+const responseEnds = (history: ReadonlyArray<ThreadEvent>) =>
+  history.flatMap((event) => (event._tag === 'ResponseEnded' ? [event.responseId] : []))
+
 test('starts a tool before its response ends', async () => {
   const storeForTool = Deferred.makeUnsafe<typeof ThreadStore.Service>()
   const commitsAtStart = Deferred.makeUnsafe<ReadonlyArray<string>>()
+  const commitsAtContinuation = Deferred.makeUnsafe<ReadonlyArray<ThreadEvent>>()
   const started = Deferred.makeUnsafe<void>()
 
   const provider = scriptedProvider([
@@ -216,7 +221,15 @@ test('starts a tool before its response ends', async () => {
           Stream.fromEffect(Deferred.await(started).pipe(Effect.as(responseEnded('ToolUse')))),
         ),
       ),
-    stop,
+    () =>
+      Stream.fromEffect(
+        Deferred.await(storeForTool).pipe(
+          Effect.flatMap((store) => store.read(thread)),
+          Effect.orDie,
+          Effect.flatMap((events) => Deferred.succeed(commitsAtContinuation, events)),
+          Effect.as(responseEnded()),
+        ),
+      ),
   ])
 
   const tools: Array<Tool> = [
@@ -240,7 +253,7 @@ test('starts a tool before its response ends', async () => {
     }),
   ]
 
-  const { events, committed } = await runWithLoop(
+  const { events, committed, continuation } = await runWithLoop(
     provider.layer,
     tools,
     Effect.gen(function* () {
@@ -253,22 +266,36 @@ test('starts a tool before its response ends', async () => {
 
       yield* loop.run(thread)
 
-      return { events: yield* store.read(thread), committed: yield* Deferred.await(commitsAtStart) }
+      return {
+        events: yield* store.read(thread),
+        committed: yield* Deferred.await(commitsAtStart),
+        continuation: yield* Deferred.await(commitsAtContinuation),
+      }
     }),
   )
 
   expect(committed).toEqual(['InputQueued', 'InputAccepted', 'ItemCompleted', 'ToolCallStarted'])
 
-  expect(events.map((event) => [event.sequence, event._tag])).toEqual([
-    [1, 'InputQueued'],
-    [2, 'InputAccepted'],
-    [3, 'ItemCompleted'],
-    [4, 'ToolCallStarted'],
-    [5, 'ToolCallFinished'],
-    [6, 'RunEnded'],
+  expect(events.map((event) => event._tag).filter((tag) => tag !== 'ResponseEnded')).toEqual([
+    'InputQueued',
+    'InputAccepted',
+    'ItemCompleted',
+    'ToolCallStarted',
+    'ToolCallFinished',
+    'RunEnded',
   ])
 
+  expect(events.map((event) => event.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+
   expect(provider.requests).toHaveLength(2)
+  expect(responseEnds(continuation)).toEqual([provider.requestAt(0).responseId])
+
+  expect(responseEnds(events)).toEqual([
+    provider.requestAt(0).responseId,
+    provider.requestAt(1).responseId,
+  ])
+
+  expect(events.slice(-2).map((event) => event._tag)).toEqual(['ResponseEnded', 'RunEnded'])
 })
 
 test('runs parallel tools together and an exclusive tool alone', async () => {

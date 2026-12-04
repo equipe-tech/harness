@@ -663,6 +663,7 @@ test('reports a bare HTTP 429 as rate limited without retrying', async () => {
 test.each([
   ['usage_not_included', 'ProviderUnavailable'],
   ['usage_limit_reached', 'RateLimited'],
+  ['context_length_exceeded', 'ContextOverflow'],
   ['insufficient_quota', 'StreamFailed'],
   ['billing_hard_limit_reached', 'StreamFailed'],
 ] as const)('maps the stream failure %s to %s', async (code, reason) => {

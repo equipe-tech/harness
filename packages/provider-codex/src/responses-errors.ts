@@ -51,7 +51,7 @@ export const responsesFailure = (
 
   if (code === 'context_length_exceeded') {
     return new ProviderError({
-      reason: 'InvalidRequest',
+      reason: 'ContextOverflow',
       message: 'ChatGPT Responses context length exceeded.',
     })
   }

@@ -302,6 +302,11 @@ const scenarios = new Map<string, () => void>([
         api_error: 'model_requires_usage_credits',
       }),
   ],
+  [
+    'overflow',
+    () =>
+      emit({ type: 'result', subtype: 'success', is_error: true, result: 'Prompt is too long' }),
+  ],
   ['unknown-control', () => control('future', { subtype: 'future_request' })],
   ['bad-result', () => emit({ type: 'result', subtype: 12 })],
   [
@@ -313,6 +318,14 @@ const scenarios = new Map<string, () => void>([
       }),
   ],
   ['bad-mcp', () => control('broken', { subtype: 'mcp_message', server_name: 'custom-tools' })],
+  [
+    'negative-usage',
+    () => {
+      messageStart()
+
+      event('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: -3 } })
+    },
+  ],
   [
     'future-event',
     () => {

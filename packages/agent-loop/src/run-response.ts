@@ -35,6 +35,12 @@ type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
 
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
+export const promptCharacters = ({
+  systemPrompt,
+  tools,
+}: Pick<ModelRequest, 'systemPrompt' | 'tools'>) =>
+  systemPrompt.length + JSON.stringify(tools).length
+
 export const makeResponseRunner = (
   store: typeof ThreadStore.Service,
   provider: typeof ModelProvider.Service,
@@ -119,6 +125,15 @@ export const makeResponseRunner = (
                 return true
               }
               case 'ResponseEnded': {
+                yield* store.append(request.threadId, {
+                  _tag: 'ResponseEnded',
+                  runId: request.runId,
+                  responseId: request.responseId,
+                  model: request.model,
+                  usage: event.usage,
+                  promptCharacters: promptCharacters(request),
+                })
+
                 ended = Option.some(event)
 
                 return false

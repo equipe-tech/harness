@@ -1,6 +1,7 @@
-import type { ModelUsage, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ToolCallId } from '@harness/contracts/ids'
+import type { ModelUsage } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
 import { decodeToolArguments } from './cli-protocol.ts'
