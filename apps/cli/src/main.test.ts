@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -19,14 +19,20 @@ const home = await realpath(await mkdtemp(join(tmpdir(), 'harness-cli-')))
 const cwd = join(home, 'project', 'subdir')
 const other = join(home, 'elsewhere')
 const bin = join(home, 'bin')
-const filename = join(home, '.harness', 'threads.sqlite')
+const resumeHome = join(home, 'resume')
+const concurrencyHome = join(home, 'concurrency')
+const filename = join(concurrencyHome, '.harness', 'threads.sqlite')
 
-const start = (directory: string, args: ReadonlyArray<string>) =>
+const start = (stateDirectory: string, directory: string, args: ReadonlyArray<string>) =>
   Bun.spawn({
     cmd: [binary, ...args],
     cwd: directory,
     detached: true,
-    env: { ...process.env, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` },
+    env: {
+      ...process.env,
+      HOME: stateDirectory,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+    },
     stdout: 'pipe',
     stderr: 'pipe',
   })
@@ -50,21 +56,23 @@ const threadFrom = (out: string) => {
 }
 
 const observeResume = async () => {
-  const created = await result(start(cwd, ['--model', 'claude-opus-5-5', 'first run']))
+  const created = await result(
+    start(resumeHome, cwd, ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'first run']),
+  )
 
   const id = threadFrom(created.out)
 
   await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
 
-  const resumed = await result(start(other, ['--thread', id, 'second run']))
+  const resumed = await result(start(resumeHome, other, ['--thread', id, 'ordered-read']))
 
-  const idle = await result(start(other, ['--thread', id]))
+  const idle = await result(start(resumeHome, other, ['--thread', id]))
 
-  const launches = await readFile(join(home, 'launches'), 'utf8')
+  const launches = await readFile(join(resumeHome, 'launches'), 'utf8')
 
-  const prompts = await readFile(join(home, 'prompts'), 'utf8')
+  const prompts = await readFile(join(resumeHome, 'prompts'), 'utf8')
 
-  const models = await readFile(join(home, 'models'), 'utf8')
+  const models = await readFile(join(resumeHome, 'models'), 'utf8')
 
   return { id, created, resumed, idle, launches, prompts, models }
 }
@@ -82,7 +90,7 @@ const collect = async (child: HarnessProcess, onText: (text: string) => void) =>
 }
 
 const observeConcurrency = async () => {
-  const child = start(cwd, ['--model', 'claude-opus-5-5', 'hang'])
+  const child = start(concurrencyHome, cwd, ['--model', 'claude-opus-5-5', 'hang'])
   const ready = Promise.withResolvers<ThreadId>()
 
   const ending = result(
@@ -102,7 +110,7 @@ const observeConcurrency = async () => {
       }),
     ])
 
-    const contender = start(other, ['--thread', id, 'must not be queued'])
+    const contender = start(concurrencyHome, other, ['--thread', id, 'must not be queued'])
 
     const duplicate = await result(
       contender,
@@ -113,7 +121,9 @@ const observeConcurrency = async () => {
       }),
     )
 
-    const different = await result(start(other, ['--model', 'claude-opus-5-5', 'different thread']))
+    const different = await result(
+      start(concurrencyHome, other, ['--model', 'claude-opus-5-5', 'different thread']),
+    )
 
     process.kill(-child.pid, 'SIGINT')
 
@@ -134,10 +144,6 @@ const observeConcurrency = async () => {
     }
   }
 }
-
-let ordered: Awaited<ReturnType<typeof result>>
-let resume: Awaited<ReturnType<typeof observeResume>>
-let concurrency: Awaited<ReturnType<typeof observeConcurrency>>
 
 beforeAll(async () => {
   await Promise.all([mkdir(cwd, { recursive: true }), mkdir(other), mkdir(bin)])
@@ -171,69 +177,74 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
       { mode: 0o700 },
     ),
   ])
-
-  resume = await observeResume()
-
-  concurrency = await observeConcurrency()
-
-  ordered = await result(
-    start(cwd, ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'ordered-read']),
-  )
 })
 
 afterAll(() => rm(home, { recursive: true, force: true }))
 
-test('resumes with the original working directory and project instructions', () => {
-  expect(resume.created.code).toBe(0)
-  expect(resume.resumed.code).toBe(0)
-  expect(resume.resumed.out).toContain(`Thread ${resume.id} in ${cwd}`)
-  expect(resume.resumed.out.match(/second run/g)).toEqual(['second run'])
-  expect(resume.idle).toMatchObject({ code: 0, out: expect.stringContaining('Nothing to run.') })
-  expect(resume.launches.trimEnd().split('\n')).toEqual([cwd, cwd])
+describe('thread resume', () => {
+  let resume: Awaited<ReturnType<typeof observeResume>>
 
-  expect(resume.prompts).toMatch(
-    /Root project instruction\.[\s\S]*Nested project instruction\.[\s\S]*Root project instruction\.[\s\S]*Nested project instruction\./,
-  )
-})
-
-test('prints all streamed text in order with tool calls and the summary', () => {
-  expect(ordered.code).toBe(0)
-
-  expect(ordered.out.trimEnd().split('\n').slice(2)).toEqual([
-    `Reading marker: ${'.'.repeat(300)}`,
-    'Call read (toolu_1): {"path":"marker.txt"}',
-    'Result (toolu_1) Completed: marker from the project',
-    '[{"id":"mcp-11","value":"marker from the project","failed":false}]',
-    expect.stringContaining(`Resume: harness --thread ${threadFrom(ordered.out)} | Requests: 2`),
-  ])
-})
-
-test('resumes with the stored model when --model is absent', () => {
-  expect(resume.models.trimEnd().split('\n')).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
-})
-
-test('refuses a second process on an active thread but runs a different thread', () => {
-  expect(concurrency.duplicate).toMatchObject({
-    code: 1,
-    err: expect.stringContaining('already open in another harness process'),
+  beforeAll(async () => {
+    resume = await observeResume()
   })
 
-  expect(concurrency.different).toMatchObject({
-    code: 0,
-    out: expect.stringContaining('different thread'),
+  test('resumes with the original working directory and project instructions', () => {
+    expect(resume.created.code).toBe(0)
+    expect(resume.resumed.code).toBe(0)
+    expect(resume.resumed.out).toContain(`Thread ${resume.id} in ${cwd}`)
+    expect(resume.idle).toMatchObject({ code: 0, out: expect.stringContaining('Nothing to run.') })
+    expect(resume.launches.trimEnd().split('\n')).toEqual([cwd, cwd])
+
+    expect(resume.prompts).toMatch(
+      /Root project instruction\.[\s\S]*Nested project instruction\.[\s\S]*Root project instruction\.[\s\S]*Nested project instruction\./,
+    )
   })
 
-  expect(
-    concurrency.history.filter((event) => event._tag === 'InputQueued').map(({ text }) => text),
-  ).toEqual(['hang'])
+  test('prints all streamed text in order with tool calls and the summary', () => {
+    expect(resume.resumed.out.trimEnd().split('\n').slice(2)).toEqual([
+      `Reading marker: ${'.'.repeat(300)}`,
+      'Call read (toolu_1): {"path":"marker.txt"}',
+      'Result (toolu_1) Completed: marker from the project',
+      '[{"id":"mcp-11","value":"marker from the project","failed":false}]',
+      expect.stringContaining(`Resume: harness --thread ${resume.id} | Requests: 2`),
+    ])
+  })
+
+  test('resumes with the stored model when --model is absent', () => {
+    expect(resume.models.trimEnd().split('\n')).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
+  })
 })
 
-test('records cancellation before exiting with 130 on process group SIGINT', () => {
-  expect(concurrency.cancelled).toMatchObject({
-    code: 130,
-    err: '',
-    out: expect.stringContaining('Run cancelled.'),
+describe('active thread', () => {
+  let concurrency: Awaited<ReturnType<typeof observeConcurrency>>
+
+  beforeAll(async () => {
+    concurrency = await observeConcurrency()
   })
 
-  expect(concurrency.history.at(-1)?._tag).toBe('RunCancelled')
+  test('refuses a second process on an active thread but runs a different thread', () => {
+    expect(concurrency.duplicate).toMatchObject({
+      code: 1,
+      err: expect.stringContaining('already open in another harness process'),
+    })
+
+    expect(concurrency.different).toMatchObject({
+      code: 0,
+      out: expect.stringContaining('different thread'),
+    })
+
+    expect(
+      concurrency.history.filter((event) => event._tag === 'InputQueued').map(({ text }) => text),
+    ).toEqual(['hang'])
+  })
+
+  test('records cancellation before exiting with 130 on process group SIGINT', () => {
+    expect(concurrency.cancelled).toMatchObject({
+      code: 130,
+      err: '',
+      out: expect.stringContaining('Run cancelled.'),
+    })
+
+    expect(concurrency.history.at(-1)?._tag).toBe('RunCancelled')
+  })
 })
