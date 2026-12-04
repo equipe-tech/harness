@@ -1,7 +1,7 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { Effect, Option, Schema } from 'effect'
 
-const TokenCount = Schema.optionalKey(Schema.NullOr(Schema.Number))
+const TokenCount = Schema.optionalKey(Schema.NullOr(Schema.Natural))
 
 const Usage = Schema.Struct({
   input_tokens: TokenCount,

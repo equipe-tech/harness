@@ -319,6 +319,14 @@ const scenarios = new Map<string, () => void>([
   ],
   ['bad-mcp', () => control('broken', { subtype: 'mcp_message', server_name: 'custom-tools' })],
   [
+    'negative-usage',
+    () => {
+      messageStart()
+
+      event('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: -3 } })
+    },
+  ],
+  [
     'future-event',
     () => {
       event('future_event', { index: 'unrelated', usage: true })

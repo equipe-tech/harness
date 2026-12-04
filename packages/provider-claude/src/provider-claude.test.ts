@@ -227,6 +227,7 @@ const protocolScenario = () =>
     run(read('bad-result').pipe(Effect.flip)),
     run(read('bad-tool').pipe(Effect.flip)),
     run(read('bad-mcp').pipe(Effect.flip)),
+    run(read('negative-usage').pipe(Effect.flip)),
   ])
 
 const interruptScenario = () =>
@@ -534,6 +535,10 @@ describe('protocol compatibility', () => {
 
   test('reports a malformed MCP request without waiting for more input', () => {
     expect(protocol[4].reason).toBe('InvalidResponse')
+  })
+
+  test('rejects a negative token count before the response ends', () => {
+    expect(protocol[5].reason).toBe('InvalidResponse')
   })
 })
 
