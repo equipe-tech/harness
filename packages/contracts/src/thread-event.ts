@@ -30,7 +30,7 @@ export type ModelUsage = typeof ModelUsage.Type
 export const ThreadSequence = Schema.Int.check(Schema.isGreaterThan(0))
 
 export const SummaryExcerpt = Schema.Struct({
-  category: Schema.Literals(['Request', 'Failure', 'Result', 'AssistantText', 'RunNote']),
+  category: Schema.Literals(['Request', 'File', 'Failure', 'Result', 'AssistantText', 'RunNote']),
   source: ThreadSequence,
   text: Schema.String,
 })

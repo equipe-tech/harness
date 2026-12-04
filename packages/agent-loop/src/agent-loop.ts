@@ -18,6 +18,7 @@ import {
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools } from './code-mode-tools.ts'
 import { planCompaction } from './history-compaction.ts'
+import type { FileOperations } from './history-summary.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
@@ -111,6 +112,13 @@ export class AgentLoop extends Context.Service<
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
 
       const nested = makeToolPipeline(store, registry, directories)
+
+      const fileOperations: FileOperations = ({ name, arguments: input, nested: inCell }) =>
+        Option.match(registry.get(name), {
+          onNone: () => [],
+          onSome: (tool) => tool.fileOperations(input, inCell),
+        })
+
       const runResponse = makeResponseRunner(store, provider, output.project, deltas)
 
       const recover = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
@@ -193,6 +201,7 @@ export class AgentLoop extends Context.Service<
                   model: capability,
                   systemPrompt: settings.systemPrompt,
                   tools: modelTools.definitions,
+                  fileOperations,
                   reason: overflow ? 'Overflow' : 'Trigger',
                 },
                 current,

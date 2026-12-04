@@ -5,6 +5,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
+import type { FileOperations } from './history-summary.ts'
 import { modelHistory, recoverCells } from './thread-projections.ts'
 
 const runId = RunId.make('run')
@@ -50,6 +51,14 @@ const turns = (from: number, until: number, size: number) =>
 const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
   events.map((event, index) => ({ ...event, sequence: index + 1 }))
 
+const fileOperations: FileOperations = ({ name, arguments: input }) => {
+  if (name === 'apply_patch' && typeof input === 'string') {
+    return [{ operation: 'Changed', path: input }]
+  }
+
+  return name === 'read' && typeof input === 'string' ? [{ operation: 'Read', path: input }] : []
+}
+
 const plan = (
   events: ReadonlyArray<ThreadEvent>,
   reason: 'Trigger' | 'Overflow' = 'Trigger',
@@ -61,6 +70,7 @@ const plan = (
     model: { id: 'stub', contextWindow },
     systemPrompt: 'prompt',
     tools: [],
+    fileOperations,
     reason,
   })
 
@@ -453,4 +463,83 @@ test('reapplies the latest cut to release the input that an earlier run held', (
     },
     { _tag: 'UserMessage', text: 'next request' },
   ])
+})
+
+test('records the latest read and change of each file from completed calls', () => {
+  const cellId = CellId.make('cell-1')
+  const inputId = InputId.make('input-0')
+
+  const call = (
+    index: number,
+    name: string,
+    input: string,
+    content: string,
+  ): ReadonlyArray<ThreadEventData> => {
+    const toolCallId = ToolCallId.make(`call-${index}`)
+
+    return [
+      {
+        _tag: 'ItemCompleted',
+        runId,
+        responseId: ResponseId.make(`response-${index}`),
+        item: { _tag: 'ToolCall', toolCallId, name, arguments: input },
+      },
+      { _tag: 'ToolCallStarted', runId, toolCallId },
+      { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'Completed', content } },
+    ]
+  }
+
+  const nested = (
+    line: number,
+    name: string,
+    input: string,
+    outcome: Extract<ThreadEventData, { _tag: 'ToolCallFinished' }>['outcome'],
+  ): ReadonlyArray<ThreadEventData> => {
+    const toolCallId = ToolCallId.make(`nested-${line}`)
+
+    return [
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId,
+        nested: { cellId, line, name, arguments: input },
+      },
+      { _tag: 'ToolCallFinished', runId, toolCallId, nested: { cellId, line }, outcome },
+    ]
+  }
+
+  const compaction = Option.getOrThrow(
+    plan(
+      sequenced([
+        { _tag: 'InputQueued', inputId, text: 'edit the config', delivery: 'Interrupt' },
+        { _tag: 'InputAccepted', inputId, runId },
+        ...call(0, 'read', 'config.ts', 'old contents'),
+        ...nested(1, 'apply_patch', 'config.ts', { _tag: 'Completed', content: 'patched' }),
+        ...nested(2, 'read', 'missing.ts', { _tag: 'Failed', message: 'File not found.' }),
+        ...call(1, 'exec', 'script', 'cell output'),
+        ...call(2, 'read', 'config.ts', 'new contents'),
+        {
+          _tag: 'ItemCompleted',
+          runId,
+          responseId: ResponseId.make('response-3'),
+          item: { _tag: 'AssistantText', text: answer(3, 2000) },
+        },
+      ]),
+      'Overflow',
+    ),
+  )
+
+  expect(compaction.firstKept).toBe(16)
+
+  expect(compaction.excerpts.filter(({ category }) => category !== 'Request')).toEqual([
+    { category: 'Result', source: 5, text: 'read: completed' },
+    { category: 'File', source: 7, text: 'changed: config.ts' },
+    { category: 'Result', source: 12, text: 'exec: completed' },
+    { category: 'Result', source: 15, text: 'read: completed' },
+    { category: 'File', source: 15, text: 'read: config.ts' },
+  ])
+
+  expect(compaction.summary).toContain(
+    '## File operations of completed tool calls\n- [7] changed: config.ts\n- [15] read: config.ts\n',
+  )
 })

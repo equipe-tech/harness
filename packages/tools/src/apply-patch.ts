@@ -1,5 +1,5 @@
 import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
-import { Effect, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 
 import { parsePatch } from './codex-patch/patch-parser.ts'
 import type { PatchHunk } from './codex-patch/patch-parser.ts'
@@ -44,6 +44,8 @@ const summary = (hunks: ReadonlyArray<PatchHunk>) => {
   return ['Success. Updated the following files:', ...touched, ''].join('\n')
 }
 
+const parsedPatch = Option.liftThrowable(parsePatch)
+
 export const makeApplyPatchWithCommit = (commit: typeof commitPatch) =>
   Effect.map(FileMutationLocks, (locks) =>
     defineTool({
@@ -52,6 +54,12 @@ export const makeApplyPatchWithCommit = (commit: typeof commitPatch) =>
       inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
       scriptInputKey: 'input',
       lockMode: 'exclusive',
+      fileOperations: ({ input }) =>
+        Option.getOrElse(parsedPatch(input), (): ReadonlyArray<PatchHunk> => []).flatMap((hunk) =>
+          (hunk.kind === 'update' && hunk.moveTo ? [hunk.path, hunk.moveTo] : [hunk.path]).map(
+            (path) => ({ operation: 'Changed', path }),
+          ),
+        ),
       run: ({ input }, { workingDirectory }) =>
         Effect.gen(function* () {
           if (Buffer.byteLength(input) > maxPatchFileBytes) {

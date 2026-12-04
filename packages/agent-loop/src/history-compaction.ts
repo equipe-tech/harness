@@ -3,6 +3,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Option } from 'effect'
 
 import { compileSummary } from './history-summary.ts'
+import type { FileOperations } from './history-summary.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { promptCharacters } from './run-response.ts'
 import {
@@ -23,6 +24,7 @@ type CompactionInput = {
   readonly model: Pick<ModelCapability, 'id' | 'contextWindow'>
   readonly systemPrompt: string
   readonly tools: ReadonlyArray<ToolDefinition>
+  readonly fileOperations: FileOperations
   readonly reason: HistoryCompaction['reason']
 }
 
@@ -57,7 +59,12 @@ const measuredMessages = (
 }
 
 export const estimateContext = (
-  { events, model, systemPrompt, tools }: Omit<CompactionInput, 'runId' | 'reason'>,
+  {
+    events,
+    model,
+    systemPrompt,
+    tools,
+  }: Pick<CompactionInput, 'events' | 'model' | 'systemPrompt' | 'tools'>,
   context = modelContext(events),
 ) => {
   const compacted = Option.match(latestCompaction(events), {
@@ -132,7 +139,7 @@ export const planCompaction = (
   input: CompactionInput,
   context = modelContext(input.events),
 ): Option.Option<HistoryCompaction> => {
-  const { events, runId, model, reason } = input
+  const { events, runId, model, reason, fileOperations } = input
   const { tokens, charactersPerToken } = estimateContext(input, context)
   const window = model.contextWindow
 
@@ -164,6 +171,7 @@ export const planCompaction = (
       events,
       from: Option.match(previous, { onNone: () => 1, onSome: (event) => event.firstKept }),
       until: firstKept,
+      fileOperations,
       stored: Option.getOrElse(previous, () => ({ excerpts: [], dropped: 0 })),
       budget: windowBudget,
     })

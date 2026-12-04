@@ -12,7 +12,7 @@ const exec = ToolCallId.make('call-exec')
 const check = ToolCallId.make('call-check')
 const checkCell = CellId.make('cell-2')
 const migrate = ToolCallId.make('call-migrate')
-const stored = { excerpts: [], dropped: 0 }
+const summarized = { stored: { excerpts: [], dropped: 0 }, budget: 1000, fileOperations: () => [] }
 
 const events: ReadonlyArray<ThreadEvent> = (
   [
@@ -63,14 +63,14 @@ const events: ReadonlyArray<ThreadEvent> = (
 ).map((event, index) => ({ ...event, sequence: index + 1 }))
 
 test('names a tool call without its arguments or output and follows the call to a result after the cut', () => {
-  expect(compileSummary({ events, from: 1, until: 12, stored, budget: 1000 }).excerpts).toEqual([
+  expect(compileSummary({ ...summarized, events, from: 1, until: 12 }).excerpts).toEqual([
     { category: 'Request', source: 1, text: 'ship it' },
     { category: 'Result', source: 5, text: 'exec: completed with yielded cell cell-1' },
     { category: 'Result', source: 10, text: 'exec: completed' },
     { category: 'Failure', source: 13, text: 'exec_command: cancelled' },
   ])
 
-  expect(compileSummary({ events, from: 12, until: 14, stored, budget: 1000 }).excerpts).toEqual([
+  expect(compileSummary({ ...summarized, events, from: 12, until: 14 }).excerpts).toEqual([
     {
       category: 'RunNote',
       source: 12,
