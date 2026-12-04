@@ -142,6 +142,28 @@ test('rejects a request that recall cannot answer', () => {
   )
 })
 
+test('leaves out input that no run accepted', () => {
+  const queued = sequenced([
+    ...input(0, 'first parser task'),
+    {
+      _tag: 'InputQueued',
+      inputId: InputId.make('input-later'),
+      text: 'later parser task',
+      delivery: 'FollowUp',
+    },
+  ])
+
+  expect(recallEvents(queued, { query: 'parser' })).toEqual(
+    Result.succeed(
+      [
+        'Page 1/1. Matching events: 1.',
+        'Snippets are parts of stored events. Pass a sequence to read the full text.',
+        '[1] user input\nfirst parser task',
+      ].join('\n\n'),
+    ),
+  )
+})
+
 test('returns the event of every excerpt in a compiled summary', () => {
   const compaction = Option.getOrThrow(
     planCompaction({

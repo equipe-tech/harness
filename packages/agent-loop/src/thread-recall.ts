@@ -93,6 +93,7 @@ const itemEvent = ({
 type Sources = {
   readonly calls: ReadonlyMap<string, ToolCall>
   readonly ownResults: ReadonlySet<string>
+  readonly accepted: ReadonlySet<string>
 }
 
 const resultEvent = (
@@ -118,7 +119,9 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<Re
 
   switch (event._tag) {
     case 'InputQueued':
-      return [{ sequence, label: 'user input', text: event.text }]
+      return sources.accepted.has(event.inputId)
+        ? [{ sequence, label: 'user input', text: event.text }]
+        : []
     case 'ItemCompleted':
       return itemEvent(event)
     case 'ToolCallFinished':
@@ -136,7 +139,14 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<Re
 
 const recallableEvents = (events: ReadonlyArray<ThreadEvent>) => {
   const calls = new Map<string, ToolCall>()
-  const sources = { calls, ownResults: recallResults(events) }
+
+  const sources = {
+    calls,
+    ownResults: recallResults(events),
+    accepted: new Set(
+      events.flatMap((event) => (event._tag === 'InputAccepted' ? [event.inputId] : [])),
+    ),
+  }
 
   return events.flatMap((event) => {
     if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
