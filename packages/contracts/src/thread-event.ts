@@ -27,6 +27,16 @@ export const ModelUsage = Schema.Struct({
 
 export type ModelUsage = typeof ModelUsage.Type
 
+export const ThreadSequence = Schema.Int.check(Schema.isGreaterThan(0))
+
+export const SummaryExcerpt = Schema.Struct({
+  category: Schema.Literals(['Request', 'Failure', 'Result', 'AssistantText', 'RunNote']),
+  source: ThreadSequence,
+  text: Schema.String,
+})
+
+export type SummaryExcerpt = typeof SummaryExcerpt.Type
+
 const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
 
 export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
@@ -62,13 +72,19 @@ export const ThreadEventData = Schema.Union([
   }),
   Schema.TaggedStruct('ProviderAccountBound', { runId: RunId, account: Schema.NonEmptyString }),
   Schema.TaggedStruct('ProviderAccountChanged', { runId: RunId }),
+  Schema.TaggedStruct('HistoryCompacted', {
+    runId: RunId,
+    reason: Schema.Literals(['Trigger', 'Overflow']),
+    firstKept: ThreadSequence,
+    summary: Schema.String,
+    excerpts: Schema.Array(SummaryExcerpt),
+    dropped: Schema.Natural,
+  }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
   Schema.TaggedStruct('RunEnded', { runId: RunId }),
 ]).pipe(Schema.toTaggedUnion('_tag'))
 
 export type ThreadEventData = typeof ThreadEventData.Type
-
-export const ThreadSequence = Schema.Int.check(Schema.isGreaterThan(0))
 
 export const ThreadEvent = ThreadEventData.mapMembers(
   Tuple.map(Schema.fieldsAssign({ sequence: ThreadSequence })),

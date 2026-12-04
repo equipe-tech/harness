@@ -28,6 +28,7 @@ export type Streaming = {
   readonly run: Run
   readonly request: ModelRequest
   readonly stop: Deferred.Deferred<void>
+  readonly compactedForOverflow: boolean
   readonly executeCall: ReturnType<typeof makeToolPipeline>
 }
 
@@ -89,6 +90,7 @@ export const makeResponseRunner = (
         const tools: Array<ToolFiber> = []
         const { request, stop } = phase
         let ended = Option.none<ResponseEnded>()
+        let produced = false
 
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
@@ -109,6 +111,8 @@ export const makeResponseRunner = (
                 return true
               }
               case 'TextDelta': {
+                produced = true
+
                 const { threadId, runId, responseId } = request
 
                 yield* PubSub.publish(deltas, { threadId, runId, responseId, text: event.text })
@@ -116,6 +120,8 @@ export const makeResponseRunner = (
                 return true
               }
               case 'ItemClosed': {
+                produced = true
+
                 const tool = yield* closeItem(phase, event.item, toolScope)
 
                 if (Option.isSome(tool)) {
@@ -155,7 +161,7 @@ export const makeResponseRunner = (
 
         yield* Fiber.joinAll(tools)
 
-        return { response, ended, toolsRan: tools.length > 0, interrupted }
+        return { response, ended, produced, toolsRan: tools.length > 0, interrupted }
       }),
     )
 }

@@ -75,6 +75,7 @@ const eventLine = Match.type<ThreadEvent>().pipe(
     },
     ProviderAccountBound: () => undefined,
     ProviderAccountChanged: () => 'Provider account changed.',
+    HistoryCompacted: () => 'History compacted.',
     RunCancelled: () => 'Run cancelled.',
     RunEnded: () => undefined,
   }),

@@ -1,6 +1,7 @@
 import { CellId } from '@harness/contracts/ids'
 import { Effect, Option, Schema } from 'effect'
 
+import { waitToolName } from './cell-collection.ts'
 import { cellOutputLimit, cellTransportLimit, clipCellText } from './cell-protocol.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
 import { defineTool, ToolFailure } from './tool-registry.ts'
@@ -282,7 +283,7 @@ export const codeModeTools = (
       }),
   }),
   defineTool({
-    name: 'wait',
+    name: waitToolName,
     description:
       'Wait for a yielded exec cell. Pass its cell_id. Returns new output and completion, or yields the same ID again after 10000 ms by default. Set terminate to stop the cell and cancel its pending calls.',
     inputSchema: WaitInput,

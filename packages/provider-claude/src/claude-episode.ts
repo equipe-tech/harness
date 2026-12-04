@@ -110,7 +110,7 @@ export const importHistory = Effect.fnUntraced(function* (
   const last = frames?.at(-1)
 
   if (!frames || last?._tag !== 'User') {
-    return 'Unavailable'
+    return 'Unrepresentable'
   }
 
   yield* checkBilling

@@ -1,7 +1,9 @@
-import type { CellId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { CellId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
+
+import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -18,19 +20,43 @@ export type ModelMessage =
       readonly items: ReadonlyArray<ResponseItem>
     }
 
+export type HistoryEntry =
+  | {
+      readonly _tag: 'Message'
+      readonly sequence: number
+      readonly runId: RunId
+      readonly message: Extract<ModelMessage, { _tag: 'UserMessage' | 'RunNote' }>
+    }
+  | {
+      readonly _tag: 'Response'
+      readonly sequence: number
+      readonly runId: RunId
+      readonly response: Extract<ModelMessage, { _tag: 'ModelResponse' }>
+      readonly results: ReadonlyArray<Extract<ModelMessage, { _tag: 'ToolResult' }>>
+    }
+
+export type HistoryCut = Pick<
+  Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>,
+  'firstKept' | 'summary' | 'runId'
+>
+
+export type ModelContext = {
+  readonly summary: Option.Option<string>
+  readonly held: ReadonlyArray<HistoryEntry>
+  readonly tail: ReadonlyArray<HistoryEntry>
+}
+
 type FinishedCall = Extract<ThreadEventData, { _tag: 'ToolCallFinished' }>
 
 type CallProgress = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
 
 type ResponseDraft = {
   readonly _tag: 'ResponseDraft'
+  readonly sequence: number
   readonly runId: RunId
   readonly responseId: ResponseId
   readonly items: Array<ResponseItem>
 }
-
-const callKey = (runId: RunId, toolCallId: ToolCallId, nested?: CellId) =>
-  JSON.stringify([runId, toolCallId, nested])
 
 const toolProgress = (events: ReadonlyArray<ThreadEvent>) => {
   const calls = new Map<string, CallProgress>()
@@ -44,13 +70,11 @@ const toolProgress = (events: ReadonlyArray<ThreadEvent>) => {
   return calls
 }
 
-const responseMessages = (
+const responseEntry = (
   draft: ResponseDraft,
   calls: ReadonlyMap<string, CallProgress>,
-): Array<ModelMessage> => {
-  const messages: Array<ModelMessage> = [
-    { _tag: 'ModelResponse', responseId: draft.responseId, items: draft.items },
-  ]
+): HistoryEntry => {
+  const results: Array<Extract<ModelMessage, { _tag: 'ToolResult' }>> = []
 
   for (const item of draft.items) {
     if (item._tag !== 'ToolCall') {
@@ -66,37 +90,58 @@ const responseMessages = (
         outcome: call.outcome,
       } as const
 
-      messages.push(item.format ? { ...message, format: item.format } : message)
+      results.push(item.format ? { ...message, format: item.format } : message)
     }
   }
 
-  return messages
+  return {
+    _tag: 'Response',
+    sequence: draft.sequence,
+    runId: draft.runId,
+    response: { _tag: 'ModelResponse', responseId: draft.responseId, items: draft.items },
+    results,
+  }
 }
 
-const runNote = (event: ThreadEvent): Extract<ModelMessage, { _tag: 'RunNote' }> | undefined => {
+export const runNote = (
+  event: ThreadEvent,
+):
+  | {
+      readonly runId: RunId
+      readonly message: Extract<ModelMessage, { _tag: 'RunNote' }>
+    }
+  | undefined => {
   if (event._tag === 'RunCancelled') {
     return {
-      _tag: 'RunNote',
-      text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+      runId: event.runId,
+      message: {
+        _tag: 'RunNote',
+        text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+      },
     }
   }
 
   if (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart') {
     return {
-      _tag: 'RunNote',
-      text: `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed.`,
+      runId: event.runId,
+      message: {
+        _tag: 'RunNote',
+        text: `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed.`,
+      },
     }
   }
 
   return undefined
 }
 
-export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<ModelMessage> => {
+const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<HistoryEntry> => {
   const inputs = new Map<PendingInput['inputId'], PendingInput>()
   const responses = new Map<ResponseId, ResponseDraft>()
-  const history: Array<ModelMessage | ResponseDraft> = []
+  const history: Array<Extract<HistoryEntry, { _tag: 'Message' }> | ResponseDraft> = []
 
   for (const event of events) {
+    const { sequence } = event
+
     if (event._tag === 'InputQueued') {
       inputs.set(event.inputId, event)
     }
@@ -105,7 +150,12 @@ export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
       const input = inputs.get(event.inputId)
 
       if (input) {
-        history.push({ _tag: 'UserMessage', text: input.text })
+        history.push({
+          _tag: 'Message',
+          sequence,
+          runId: event.runId,
+          message: { _tag: 'UserMessage', text: input.text },
+        })
 
         inputs.delete(event.inputId)
       }
@@ -114,7 +164,7 @@ export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
     const note = runNote(event)
 
     if (note) {
-      history.push(note)
+      history.push({ _tag: 'Message', sequence, runId: note.runId, message: note.message })
     }
 
     if (event._tag !== 'ItemCompleted') {
@@ -132,7 +182,13 @@ export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
     if (response) {
       response.items.push(item)
     } else {
-      const draft: ResponseDraft = { _tag: 'ResponseDraft', runId, responseId, items: [item] }
+      const draft: ResponseDraft = {
+        _tag: 'ResponseDraft',
+        sequence,
+        runId,
+        responseId,
+        items: [item],
+      }
 
       responses.set(responseId, draft)
 
@@ -142,10 +198,82 @@ export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
 
   const calls = toolProgress(events)
 
-  return history.flatMap((entry) =>
-    entry._tag === 'ResponseDraft' ? responseMessages(entry, calls) : [entry],
+  return history.map((entry) =>
+    entry._tag === 'ResponseDraft' ? responseEntry(entry, calls) : entry,
   )
 }
+
+const liveCells = (events: ReadonlyArray<ThreadEvent>) => {
+  const live = new Map<CellId, Extract<ThreadEvent, { _tag: 'CellStarted' }>>()
+
+  for (const event of events) {
+    if (event._tag === 'CellStarted') {
+      live.set(event.cellId, event)
+    } else if (event._tag === 'CellEnded') {
+      live.delete(event.cellId)
+    }
+  }
+
+  return live
+}
+
+export const latestCompaction = (events: ReadonlyArray<ThreadEvent>) =>
+  Option.fromUndefinedOr(
+    events.findLast(
+      (event): event is Extract<ThreadEvent, { _tag: 'HistoryCompacted' }> =>
+        event._tag === 'HistoryCompacted',
+    ),
+  )
+
+export const heldBeforeCut = (events: ReadonlyArray<ThreadEvent>, compacting: RunId) => {
+  const owners = collectableCells(events)
+
+  return (entry: HistoryEntry) =>
+    entry._tag === 'Response'
+      ? entry.response.items.some(
+          (item) => item._tag === 'ToolCall' && owners.has(callKey(entry.runId, item.toolCallId)),
+        )
+      : entry.message._tag === 'UserMessage' && entry.runId === compacting
+}
+
+export const modelContext = (
+  events: ReadonlyArray<ThreadEvent>,
+  cut: Option.Option<HistoryCut> = latestCompaction(events),
+): ModelContext => {
+  const entries = historyEntries(events)
+
+  if (Option.isNone(cut)) {
+    return { summary: Option.none(), held: [], tail: entries }
+  }
+
+  const { firstKept, summary, runId } = cut.value
+  const held = heldBeforeCut(events, runId)
+
+  return {
+    summary: Option.some(summary),
+    held: entries.filter((entry) => entry.sequence < firstKept && held(entry)),
+    tail: entries.filter((entry) => entry.sequence >= firstKept),
+  }
+}
+
+export const entryMessages = (entry: HistoryEntry): ReadonlyArray<ModelMessage> =>
+  entry._tag === 'Response' ? [entry.response, ...entry.results] : [entry.message]
+
+export const contextMessages = ({
+  summary,
+  held,
+  tail,
+}: ModelContext): ReadonlyArray<ModelMessage> => {
+  const messages = [...held, ...tail].flatMap(entryMessages)
+
+  return Option.match(summary, {
+    onNone: () => messages,
+    onSome: (text): ReadonlyArray<ModelMessage> => [{ _tag: 'RunNote', text }, ...messages],
+  })
+}
+
+export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<ModelMessage> =>
+  contextMessages(modelContext(events))
 
 export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
   const queued = new Map<PendingInput['inputId'], PendingInput>()
@@ -218,23 +346,48 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
 export const recoverCells = (
   events: ReadonlyArray<ThreadEvent>,
 ): ReadonlyArray<ThreadEventData> => {
-  const live = new Map<CellId, RunId>()
+  const lost = new Map(Array.from(liveCells(events), ([cellId, { runId }]) => [cellId, runId]))
 
-  for (const event of events) {
-    if (event._tag === 'CellStarted') {
-      live.set(event.cellId, event.runId)
-    } else if (event._tag === 'CellEnded') {
-      live.delete(event.cellId)
+  for (const [cellId, { runId, ended }] of uncollectedCells(events)) {
+    if (ended) {
+      lost.set(cellId, runId)
     }
   }
 
-  return Array.from(live, ([cellId, runId]) => ({
+  return Array.from(lost, ([cellId, runId]) => ({
     _tag: 'CellEnded',
     cellId,
     runId,
     status: 'InterruptedByRestart',
   }))
 }
+
+export const withAcceptedInput = (
+  history: ReadonlyArray<ThreadEvent>,
+  input: ReadonlyArray<PendingInput>,
+  runId: RunId,
+): ReadonlyArray<ThreadEvent> => {
+  const next = (history.at(-1)?.sequence ?? 0) + 1
+
+  return [
+    ...history,
+    ...input.map(({ inputId }, index): ThreadEvent => ({
+      _tag: 'InputAccepted',
+      inputId,
+      runId,
+      sequence: next + index,
+    })),
+  ]
+}
+
+export const restartedCells = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+  new Set(
+    events.flatMap((event) =>
+      event._tag === 'CellEnded' && event.runId === runId && event.status === 'InterruptedByRestart'
+        ? [event.cellId]
+        : [],
+    ),
+  )
 
 export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> => {
   const last = events.findLast(

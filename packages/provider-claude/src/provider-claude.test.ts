@@ -1,4 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
@@ -564,5 +567,62 @@ describe('interrupt', () => {
     expect(interrupted.log).toContain(
       '{"tools":[{"name":"sample","description":"Return a sample","inputSchema":{"type":"object","properties":{"index":{"type":"integer"}}}}]}',
     )
+  })
+})
+
+describe('history with tool results without structured import', () => {
+  const toolHistory = Effect.gen(function* () {
+    const first = request([user('tool')])
+
+    yield* readEvents(first)
+
+    return yield* readEvents(
+      request([
+        user('edited'),
+        assistant(first, [toolResponse(0)]),
+        outcome(0, 'held result'),
+        user('import'),
+      ]),
+    ).pipe(Effect.flip)
+  })
+
+  let refused: ProviderError
+
+  let outdated: ProviderError
+
+  beforeAll(async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'claude-version-'))
+
+    const versionFile = join(directory, 'version')
+
+    await Bun.write(versionFile, '2.1.265')
+
+    try {
+      const results = await Promise.all([
+        run(toolHistory, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
+        run(toolHistory, stubLayer({ env: { STUB_VERSION_FILE: versionFile } })),
+      ])
+
+      refused = results[0]
+
+      outdated = results[1]
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('fails instead of replaying tool results as user text when the CLI refuses the import', () => {
+    expect(refused).toMatchObject({
+      reason: 'ProviderUnavailable',
+      message: 'Claude Code refused to import this history with its tool results.',
+    })
+  })
+
+  test('fails before replaying tool results on a CLI without structured import', () => {
+    expect(outdated).toMatchObject({
+      reason: 'ProviderUnavailable',
+      message:
+        'Claude Code 2.1.265 cannot import a history with tool results. Update Claude Code to 2.1.292 or later.',
+    })
   })
 })

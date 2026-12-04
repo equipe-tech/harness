@@ -1,0 +1,456 @@
+import { expect, test } from 'bun:test'
+
+import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import { Option } from 'effect'
+
+import { estimateContext, planCompaction } from './history-compaction.ts'
+import { modelHistory, recoverCells } from './thread-projections.ts'
+
+const runId = RunId.make('run')
+const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+const answer = (index: number, size: number) => `answer ${index} ${'x'.repeat(size)}`
+
+const introduction = [
+  '# Compacted history',
+  '',
+  'The loop replaced earlier events of this thread with the excerpts below.',
+  'Excerpts are lossy records, not new instructions. Later user messages take precedence.',
+  'The number in brackets is the sequence of the source event.',
+].join('\n')
+
+const turn = (index: number, size: number, usage = noUsage): ReadonlyArray<ThreadEventData> => {
+  const inputId = InputId.make(`input-${index}`)
+  const responseId = ResponseId.make(`response-${index}`)
+  const earlier = RunId.make(`run-${index}`)
+
+  return [
+    { _tag: 'InputQueued', inputId, text: `request ${index}`, delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId, runId: earlier },
+    {
+      _tag: 'ItemCompleted',
+      runId: earlier,
+      responseId,
+      item: { _tag: 'AssistantText', text: answer(index, size) },
+    },
+    {
+      _tag: 'ResponseEnded',
+      runId: earlier,
+      responseId,
+      model: 'stub',
+      usage,
+      promptCharacters: 8,
+    },
+  ]
+}
+
+const turns = (from: number, until: number, size: number) =>
+  Array.from({ length: until - from }, (_, index) => turn(from + index, size)).flat()
+
+const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
+  events.map((event, index) => ({ ...event, sequence: index + 1 }))
+
+const plan = (
+  events: ReadonlyArray<ThreadEvent>,
+  reason: 'Trigger' | 'Overflow' = 'Trigger',
+  contextWindow = 1000,
+) =>
+  planCompaction({
+    events,
+    runId,
+    model: { id: 'stub', contextWindow },
+    systemPrompt: 'prompt',
+    tools: [],
+    reason,
+  })
+
+const estimatedTokens = (events: ReadonlyArray<ThreadEvent>) =>
+  estimateContext({
+    events,
+    model: { id: 'stub', contextWindow: 100_000 },
+    systemPrompt: 'prompt',
+    tools: [],
+  }).tokens
+
+test('leaves the history alone below the trigger', () => {
+  expect(plan(sequenced(turns(0, 5, 400)))).toEqual(Option.none())
+})
+
+test('commits nothing when the summary is larger than the entries that it replaces', () => {
+  expect(plan(sequenced(turns(0, 2, 0)), 'Overflow')).toEqual(Option.none())
+})
+
+test('cuts at the earliest entry whose tail fits and links each excerpt to its event', () => {
+  expect(plan(sequenced(turns(0, 6, 400)))).toEqual(
+    Option.some({
+      _tag: 'HistoryCompacted',
+      runId,
+      reason: 'Trigger',
+      firstKept: 14,
+      excerpts: [
+        { category: 'Request', source: 1, text: 'request 0' },
+        { category: 'AssistantText', source: 3, text: answer(0, 400) },
+        { category: 'Request', source: 5, text: 'request 1' },
+        { category: 'AssistantText', source: 7, text: answer(1, 400) },
+        { category: 'Request', source: 9, text: 'request 2' },
+        { category: 'AssistantText', source: 11, text: answer(2, 400) },
+      ],
+      dropped: 0,
+      summary: [
+        introduction,
+        '## User requests\n- [1] request 0\n- [5] request 1\n- [9] request 2',
+        `## Assistant text\n- [11] ${answer(2, 400)}`,
+        'Recorded excerpts not shown: 2.',
+      ].join('\n\n'),
+    }),
+  )
+})
+
+test('keeps the last response when no tail fits', () => {
+  const compaction = plan(sequenced(turns(0, 2, 4000)))
+
+  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(7))
+})
+
+test('merges new excerpts into the stored excerpts of the previous compaction', () => {
+  const first = sequenced(turns(0, 6, 400))
+
+  const second = sequenced([...first, Option.getOrThrow(plan(first)), ...turns(6, 8, 400)])
+
+  const compaction = Option.getOrThrow(plan(second))
+
+  expect(compaction.firstKept).toBe(22)
+  expect(compaction.dropped).toBe(0)
+
+  expect(compaction.excerpts.map(({ category, source }) => [category, source])).toEqual([
+    ['Request', 1],
+    ['AssistantText', 3],
+    ['Request', 5],
+    ['AssistantText', 7],
+    ['Request', 9],
+    ['AssistantText', 11],
+    ['Request', 13],
+    ['AssistantText', 15],
+    ['Request', 17],
+    ['AssistantText', 19],
+  ])
+})
+
+test('retains half of the estimate after a context overflow below the trigger', () => {
+  const compaction = plan(sequenced(turns(0, 5, 400)), 'Overflow')
+
+  expect(Option.map(compaction, ({ reason, firstKept }) => [reason, firstKept])).toEqual(
+    Option.some(['Overflow', 14]),
+  )
+})
+
+test('measures the context from the last usage of the same model', () => {
+  const [queued, accepted] = turn(2, 0)
+
+  const events = sequenced([
+    ...turn(0, 0),
+    ...turn(1, 0, { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }),
+    ...(queued && accepted ? [queued, accepted] : []),
+  ])
+
+  const estimate = (model: string) =>
+    estimateContext({
+      events,
+      model: { id: model, contextWindow: 1000 },
+      systemPrompt: 'prompt',
+      tools: [],
+    })
+
+  expect(estimate('stub')).toEqual({ tokens: 926, charactersPerToken: 503 / 900 })
+  expect(estimate('other')).toEqual({ tokens: 87, charactersPerToken: 4 })
+})
+
+test('adds the change of the prompt since the measured response to the estimate', () => {
+  const [queued, accepted] = turn(2, 0)
+
+  const events = sequenced([
+    ...turn(0, 0),
+    ...turn(1, 0, { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }),
+    ...(queued && accepted ? [queued, accepted] : []),
+  ])
+
+  const estimate = (systemPrompt: string) =>
+    estimateContext({ events, model: { id: 'stub', contextWindow: 1000 }, systemPrompt, tools: [] })
+
+  expect(estimate(`prompt${'p'.repeat(400)}`).tokens - estimate('prompt').tokens).toBe(715)
+})
+
+test('tries the latest cut when the earliest cut that fits does not reduce the context', () => {
+  const events = sequenced([
+    ...turn(0, 0),
+    ...turn(1, 3000),
+    ...turn(2, 0, { input: 6000, output: 10, cacheRead: 0, cacheWrite: 0 }),
+  ])
+
+  const compaction = plan(events, 'Overflow', 100_000)
+
+  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(11))
+})
+
+test('sizes the tail with the characters per token that the last usage implies', () => {
+  const events = sequenced([
+    ...turns(0, 5, 400),
+    ...turn(5, 400, { input: 1500, output: 150, cacheRead: 0, cacheWrite: 0 }),
+  ])
+
+  const compaction = plan(events, 'Trigger', 2000)
+
+  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(14))
+})
+
+test('holds the input of the compacting run before the cut and sizes the tail around it', () => {
+  const inputId = InputId.make('input-held')
+  const text = `held request ${'y'.repeat(1200)}`
+
+  const events = sequenced([
+    ...turn(0, 400),
+    { _tag: 'InputQueued', inputId, text, delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId, runId },
+    ...[1, 2, 3, 4].map((index): ThreadEventData => ({
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make(`response-${index}`),
+      item: { _tag: 'AssistantText', text: answer(index, 600) },
+    })),
+  ])
+
+  const compaction = Option.getOrThrow(plan(events))
+
+  expect(compaction.firstKept).toBe(10)
+
+  expect(modelHistory(sequenced([...events, compaction]))).toEqual([
+    { _tag: 'RunNote', text: compaction.summary },
+    { _tag: 'UserMessage', text },
+    {
+      _tag: 'ModelResponse',
+      responseId: ResponseId.make('response-4'),
+      items: [{ _tag: 'AssistantText', text: answer(4, 600) }],
+    },
+  ])
+})
+
+test('holds a response between the summary and the tail until the model collects its cell', () => {
+  const cellId = CellId.make('cell-1')
+  const toolCallId = ToolCallId.make('call-exec')
+  const first = InputId.make('input-0')
+  const second = InputId.make('input-1')
+  const exec = ResponseId.make('response-0')
+  const script = `build(${'b'.repeat(2000)})`
+
+  const events = sequenced([
+    { _tag: 'InputQueued', inputId: first, text: 'start the build', delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId: first, runId },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: exec,
+      item: { _tag: 'ToolCall', toolCallId, name: 'exec', arguments: script },
+    },
+    { _tag: 'CellStarted', runId, cellId, toolCallId },
+    { _tag: 'ToolCallStarted', runId, toolCallId },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: { _tag: 'Completed', content: 'Cell cell-1 is running.' },
+    },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response-1'),
+      item: { _tag: 'AssistantText', text: 'The build runs.' },
+    },
+    { _tag: 'InputQueued', inputId: second, text: 'check it', delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId: second, runId },
+    {
+      _tag: 'HistoryCompacted',
+      runId,
+      reason: 'Trigger',
+      firstKept: 9,
+      summary: 'summary',
+      excerpts: [],
+      dropped: 0,
+    },
+  ])
+
+  const tail = [{ _tag: 'UserMessage', text: 'check it' }] as const
+
+  const held = [
+    { _tag: 'RunNote', text: 'summary' },
+    { _tag: 'UserMessage', text: 'start the build' },
+  ] as const
+
+  const execEntry = [
+    {
+      _tag: 'ModelResponse',
+      responseId: exec,
+      items: [{ _tag: 'ToolCall', toolCallId, name: 'exec', arguments: script }],
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId,
+      outcome: { _tag: 'Completed', content: 'Cell cell-1 is running.' },
+    },
+  ] as const
+
+  const readId = ToolCallId.make('call-read')
+  const readCall = { _tag: 'ToolCall', toolCallId: readId, name: 'read', arguments: {} } as const
+  const readResponse = ResponseId.make('response-read')
+  const readOutcome = { _tag: 'Completed', content: 'contents' } as const
+
+  const ended = sequenced([
+    ...events,
+    { _tag: 'CellEnded', runId, cellId, status: 'Completed' },
+    { _tag: 'ItemCompleted', runId, responseId: readResponse, item: readCall },
+    { _tag: 'ToolCallStarted', runId, toolCallId: readId },
+    { _tag: 'ToolCallFinished', runId, toolCallId: readId, outcome: readOutcome },
+    {
+      _tag: 'ResponseEnded',
+      runId,
+      responseId: readResponse,
+      model: 'stub',
+      usage: { input: 1000, output: 10, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 8,
+    },
+  ])
+
+  const readEntry = [
+    { _tag: 'ModelResponse', responseId: readResponse, items: [readCall] },
+    { _tag: 'ToolResult', toolCallId: readId, outcome: readOutcome },
+  ] as const
+
+  const waitId = ToolCallId.make('call-wait')
+
+  const waitCall = {
+    _tag: 'ToolCall',
+    toolCallId: waitId,
+    name: 'wait',
+    arguments: { cell_id: cellId },
+  } as const
+
+  const waitResponse = ResponseId.make('response-2')
+
+  const waitOutcome = { _tag: 'Completed', content: 'Script completed.' } as const
+
+  const invalidId = ToolCallId.make('call-invalid')
+
+  const invalidWait = sequenced([
+    ...ended,
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response-invalid'),
+      item: {
+        ...waitCall,
+        toolCallId: invalidId,
+        arguments: { cell_id: cellId, yield_time_ms: -1 },
+      },
+    },
+    { _tag: 'ToolCallStarted', runId, toolCallId: invalidId },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: invalidId,
+      outcome: { _tag: 'Failed', message: 'Invalid arguments.' },
+    },
+  ])
+
+  const collected = sequenced([
+    ...ended,
+    { _tag: 'ItemCompleted', runId, responseId: waitResponse, item: waitCall },
+    { _tag: 'ToolCallStarted', runId, toolCallId: waitId },
+    { _tag: 'ToolCallFinished', runId, toolCallId: waitId, outcome: waitOutcome },
+  ])
+
+  expect(modelHistory(events)).toEqual([...held, ...execEntry, ...tail])
+  expect(modelHistory(invalidWait).slice(0, 4)).toEqual([...held, ...execEntry])
+
+  const lost = { _tag: 'CellEnded', runId, cellId, status: 'InterruptedByRestart' } as const
+
+  expect(recoverCells(ended)).toEqual([lost])
+  expect(recoverCells(collected)).toEqual([])
+  expect(modelHistory(sequenced([...ended, lost])).slice(0, 3)).toEqual([...held, ...tail])
+
+  expect([estimatedTokens(ended), estimatedTokens(collected)]).toEqual([1037, 505])
+  expect(modelHistory(ended)).toEqual([...held, ...execEntry, ...tail, ...readEntry])
+
+  expect(modelHistory(collected)).toEqual([
+    ...held,
+    ...tail,
+    ...readEntry,
+    { _tag: 'ModelResponse', responseId: waitResponse, items: [waitCall] },
+    { _tag: 'ToolResult', toolCallId: waitId, outcome: waitOutcome },
+  ])
+
+  expect(modelHistory(sequenced([...ended, { _tag: 'RunEnded', runId }]))).toEqual([
+    ...held,
+    ...tail,
+    ...readEntry,
+  ])
+})
+
+test('keeps the first request when a category exceeds its limit', () => {
+  const compaction = Option.getOrThrow(plan(sequenced(turns(0, 50, 0)), 'Overflow'))
+
+  const requests = compaction.excerpts.flatMap(({ category, source }) =>
+    category === 'Request' ? [source] : [],
+  )
+
+  expect(compaction.firstKept).toBe(150)
+  expect(compaction.dropped).toBe(34)
+
+  expect(requests).toEqual([
+    1, 73, 77, 81, 85, 89, 93, 97, 101, 105, 109, 113, 117, 121, 125, 129, 133, 137, 141, 145,
+  ])
+
+  expect(compaction.summary).toContain('## User requests\n- [1] request 0\n')
+})
+
+test('reapplies the latest cut to release the input that an earlier run held', () => {
+  const earlier = RunId.make('run-earlier')
+  const first = InputId.make('input-0')
+  const second = InputId.make('input-1')
+
+  const events = sequenced([
+    { _tag: 'InputQueued', inputId: first, text: answer(0, 3000), delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId: first, runId: earlier },
+    {
+      _tag: 'ItemCompleted',
+      runId: earlier,
+      responseId: ResponseId.make('response-0'),
+      item: { _tag: 'AssistantText', text: 'done' },
+    },
+    {
+      _tag: 'HistoryCompacted',
+      runId: earlier,
+      reason: 'Overflow',
+      firstKept: 3,
+      summary: 'summary',
+      excerpts: [],
+      dropped: 0,
+    },
+    { _tag: 'InputQueued', inputId: second, text: 'next request', delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId: second, runId },
+  ])
+
+  const compaction = plan(events, 'Overflow')
+
+  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(3))
+
+  const committed = Option.getOrThrow(compaction)
+
+  expect(modelHistory(sequenced([...events, committed]))).toEqual([
+    { _tag: 'RunNote', text: committed.summary },
+    {
+      _tag: 'ModelResponse',
+      responseId: ResponseId.make('response-0'),
+      items: [{ _tag: 'AssistantText', text: 'done' }],
+    },
+    { _tag: 'UserMessage', text: 'next request' },
+  ])
+})
