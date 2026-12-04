@@ -1,7 +1,6 @@
 import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
-import { Data, Effect, FileSystem, Schema, Stream } from 'effect'
-import type { PlatformError } from 'effect/PlatformError'
+import { Effect, Schema } from 'effect'
 
 import { fileErrorMessage, hasFileErrorCode } from './file-error.ts'
 import { filePath } from './file-path.ts'
@@ -29,10 +28,6 @@ type Line = { readonly text: string; readonly bytes: number }
 
 type ReadEnd = 'eof' | 'window' | 'budget'
 
-class UnreadableText extends Data.TaggedError('UnreadableText')<{ readonly reason: string }> {}
-
-const unreadable = (error: unknown) => new UnreadableText({ reason: fileErrorMessage(error) })
-
 const nextOffset = (next: number) => `Use offset=${next} to continue.`
 
 class ReadWindow {
@@ -53,11 +48,11 @@ class ReadWindow {
     this.lineNumbers = lineNumbers
   }
 
-  private append(bytes: Uint8Array) {
-    this.currentBytes += bytes.length
+  private append(chunk: Uint8Array, start: number, end: number) {
+    this.currentBytes += end - start
 
     if (this.total + 1 >= this.offset && this.currentBytes <= toolOutputLimit) {
-      this.current.push(bytes)
+      this.current.push(chunk.subarray(start, end))
     }
   }
 
@@ -99,12 +94,12 @@ class ReadWindow {
       const end = chunk.indexOf(10, start)
 
       if (end === -1) {
-        this.append(chunk.subarray(start))
+        this.append(chunk, start, chunk.length)
 
         break
       }
 
-      this.append(chunk.subarray(start, end + 1))
+      this.append(chunk, start, end + 1)
 
       this.endLine()
 
@@ -178,84 +173,89 @@ const decodeText = (bytes: Uint8Array) => {
   }
 }
 
-const scan = (window: ReadWindow, chunks: Stream.Stream<Uint8Array, PlatformError>) =>
-  Effect.gen(function* () {
+export const readTextStream = async (
+  chunks: ReadableStream<Uint8Array>,
+  options: ReadOptions,
+  signal: AbortSignal,
+) => {
+  const reader = chunks.getReader()
+  let cancelled: Promise<void> | undefined
+
+  const cancel = () => {
+    cancelled = reader.cancel(signal.reason)
+  }
+
+  signal.addEventListener('abort', cancel, { once: true })
+
+  try {
+    const window = new ReadWindow(options)
     let scanned = 0
     let complete = false
-    let end: ReadEnd | undefined
 
-    yield* Stream.runForEachWhile(chunks, (chunk) =>
-      Effect.try({
-        try: () => {
-          const remaining = scanLimit - scanned
+    for (;;) {
+      signal.throwIfAborted()
 
-          complete ||= window.push(chunk.subarray(0, remaining))
+      const { done, value } = await reader.read()
 
-          scanned += Math.min(chunk.length, remaining)
+      signal.throwIfAborted()
 
-          if (chunk.length > remaining) {
-            end = 'budget'
-          } else if (complete && scanned < scanLimit) {
-            end = 'window'
-          }
+      if (done) {
+        return window.finish(complete ? 'window' : 'eof')
+      }
 
-          return end === undefined
-        },
-        catch: unreadable,
-      }),
-    )
+      const remaining = scanLimit - scanned
 
-    return end ?? (complete ? 'window' : 'eof')
-  })
+      complete ||= window.push(value.subarray(0, remaining))
 
-const readText = Effect.fnUntraced(function* (
-  fs: FileSystem.FileSystem,
-  path: string,
-  options: ReadOptions,
-) {
-  const info = yield* fs.stat(path)
+      scanned += Math.min(value.length, remaining)
 
-  if (info.type === 'Directory') {
-    return yield* new UnreadableText({ reason: 'Path is a directory.' })
+      if (value.length > remaining) {
+        return window.finish('budget')
+      }
+
+      if (complete && scanned < scanLimit) {
+        return window.finish('window')
+      }
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+
+    await (cancelled ?? reader.cancel())
   }
-
-  if (info.type !== 'File') {
-    return yield* new UnreadableText({ reason: 'Path is not a regular file.' })
-  }
-
-  const window = new ReadWindow(options)
-  const end = yield* scan(window, fs.stream(path, { bytesToRead: scanLimit + 1 }))
-
-  return yield* Effect.try({ try: () => window.finish(end), catch: unreadable })
-})
-
-const failureReason = (error: PlatformError | UnreadableText) => {
-  if (error._tag === 'UnreadableText') {
-    return error.reason
-  }
-
-  const cause = error.reason.cause
-
-  return hasFileErrorCode(cause, 'ENOENT') || hasFileErrorCode(cause, 'ENOTDIR')
-    ? 'File not found.'
-    : fileErrorMessage(cause ?? error)
 }
 
-export const makeRead = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
+const readText = async (path: string, options: ReadOptions, signal: AbortSignal) => {
+  const file = Bun.file(path)
 
-  return defineTool({
-    name: 'read',
-    description:
-      'Read a UTF-8 text file by relative or absolute path. Use offset and limit for line ranges, and lineNumbers to show line numbers. Continue from the offset in a truncated result. A line that fills the byte budget can be returned without a continuation notice.',
-    inputSchema: readArguments,
-    lockMode: 'shared',
-    run: (args, { workingDirectory }) =>
-      readText(fs, filePath(workingDirectory, args.path), args).pipe(
-        Effect.mapError(
-          (error) =>
-            new ToolFailure({ message: `Cannot read ${args.path}: ${failureReason(error)}` }),
-        ),
-      ),
-  })
+  const info = await file.stat()
+
+  if (info.isDirectory()) {
+    throw new Error('Path is a directory.')
+  }
+
+  if (!info.isFile()) {
+    throw new Error('Path is not a regular file.')
+  }
+
+  return readTextStream(file.slice(0, scanLimit + 1).stream(), options, signal)
+}
+
+export const read = defineTool({
+  name: 'read',
+  description:
+    'Read a UTF-8 text file by relative or absolute path. Use offset and limit for line ranges, and lineNumbers to show line numbers. Continue from the offset in a truncated result. A line that fills the byte budget can be returned without a continuation notice.',
+  inputSchema: readArguments,
+  lockMode: 'shared',
+  run: (args, { workingDirectory }) =>
+    Effect.tryPromise({
+      try: (signal) => readText(filePath(workingDirectory, args.path), args, signal),
+      catch: (error) => {
+        const reason =
+          hasFileErrorCode(error, 'ENOENT') || hasFileErrorCode(error, 'ENOTDIR')
+            ? 'File not found.'
+            : fileErrorMessage(error)
+
+        return new ToolFailure({ message: `Cannot read ${args.path}: ${reason}` })
+      },
+    }),
 })

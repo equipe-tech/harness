@@ -16,7 +16,7 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 
 import { makeApplyPatch } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
-import { makeRead } from './read.ts'
+import { read } from './read.ts'
 
 const signal = (gate: Deferred.Deferred<void>) => Deferred.succeed(gate, undefined)
 
@@ -61,10 +61,10 @@ const loopLayer = (
       }),
       Layer.effect(
         ToolRegistry,
-        Effect.all([makeRead, makeApplyPatch]).pipe(
-          Effect.map(([read, applyPatch]) => ToolRegistry.make([read, applyPatch, ...tools])),
+        makeApplyPatch.pipe(
+          Effect.map((applyPatch) => ToolRegistry.make([read, applyPatch, ...tools])),
         ),
-      ).pipe(Layer.provide([locks, BunServices.layer])),
+      ).pipe(Layer.provide(locks)),
       ThreadStore.sqlite(':memory:'),
       ToolWorkingDirectory.layer(cwd),
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),

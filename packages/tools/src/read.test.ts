@@ -3,18 +3,14 @@ import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 
-import { makeRead } from './read.ts'
+import { read, readTextStream } from './read.ts'
 
 const readFrom = (workingDirectory: string, offset = 1, limit?: number, path = 'fixture.txt') =>
   Effect.runPromise(
-    makeRead.pipe(
-      Effect.flatMap((read) =>
-        read.prepare(limit === undefined ? { path, offset } : { path, offset, limit }),
-      ),
+    read.prepare(limit === undefined ? { path, offset } : { path, offset, limit }).pipe(
       Effect.flatMap((invoke) =>
         invoke.run({
           workingDirectory,
@@ -24,7 +20,6 @@ const readFrom = (workingDirectory: string, offset = 1, limit?: number, path = '
         }),
       ),
       Effect.map(Schema.decodeUnknownSync(Schema.String)),
-      Effect.provide(BunServices.layer),
     ),
   )
 
@@ -124,3 +119,31 @@ test('bounds scanning past a long line when seeking to an offset', () =>
       /8 MiB scan limit before completing line 2/,
     )
   }))
+
+test('cancels the file stream when the signal aborts during a pending read', async () => {
+  const pulled = Promise.withResolvers<void>()
+  const stopped = new Error('stopped')
+  const controller = new AbortController()
+  const cancellations: Array<unknown> = []
+
+  const chunks = new ReadableStream<Uint8Array>({
+    pull: () => {
+      pulled.resolve()
+
+      return Promise.withResolvers<void>().promise
+    },
+    cancel: (reason) => {
+      cancellations.push(reason)
+    },
+  })
+
+  const result = readTextStream(chunks, { path: 'pending.txt' }, controller.signal)
+
+  await pulled.promise
+
+  controller.abort(stopped)
+
+  expect(cancellations).toEqual([stopped])
+
+  await expect(result).rejects.toBe(stopped)
+})
