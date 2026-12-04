@@ -85,24 +85,34 @@ type TimelineWriter = {
 }
 
 export const makeTimeline = (writer: TimelineWriter): ((entry: RunOutput) => void) => {
-  let streamedResponse: ResponseId | undefined
+  let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
+
+  const renderDelta = (responseId: ResponseId, text: string) => {
+    if (!text) {
+      return
+    }
+
+    const previous = streamed?.responseId === responseId ? streamed.text : ''
+
+    streamed = { responseId, text: previous + text }
+
+    writer.text(text)
+  }
 
   return (entry) => {
     if (entry._tag === 'TextDelta') {
-      if (entry.text) {
-        writer.text(entry.text)
-
-        streamedResponse = entry.responseId
-      }
-
-      return
+      return renderDelta(entry.responseId, entry.text)
     }
 
     const { event } = entry
 
     if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
-      if (event.responseId !== streamedResponse) {
-        writer.text(event.item.text)
+      const { text } = event.item
+
+      if (streamed?.responseId === event.responseId && streamed.text.startsWith(text)) {
+        streamed = { ...streamed, text: streamed.text.slice(text.length) }
+      } else {
+        writer.text(text)
       }
 
       return
