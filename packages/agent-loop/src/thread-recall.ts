@@ -182,7 +182,8 @@ const readEvent = (
     return failure(`Event ${sequence} has no text to recall.`)
   }
 
-  const { length } = event.text
+  const characters = Array.from(event.text)
+  const { length } = characters
 
   if (offset >= length) {
     return failure(`Offset is outside this event (${length} characters).`)
@@ -195,26 +196,26 @@ const readEvent = (
       `[${sequence}] ${event.label}`,
       `Characters ${offset}-${end} of ${length}. ${end < length ? `Continue with offset ${end}.` : 'End of the event.'}`,
       '',
-      event.text.slice(offset, end),
+      characters.slice(offset, end).join(''),
     ].join('\n'),
   )
 }
 
 const searchEvents = (events: ReadonlyArray<RecallableEvent>, query: string, page: number) => {
-  const terms = [...new Set(query.toLocaleLowerCase().match(/[\p{L}\p{N}_./:-]+/gu))]
+  const terms = [...new Set(query.toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}_./:-]+/gu))]
 
   if (terms.length === 0) {
     return failure('Use at least one searchable keyword.')
   }
 
+  const patterns = terms.map((term) => new RegExp(term.replaceAll('.', String.raw`\.`), 'iu'))
+
   const hits = events
     .flatMap((event) => {
-      const text = event.text.toLocaleLowerCase()
+      const positions = patterns.flatMap((pattern) => {
+        const match = pattern.exec(event.text)
 
-      const positions = terms.flatMap((term) => {
-        const position = text.indexOf(term)
-
-        return position >= 0 ? [position] : []
+        return match ? [match.index] : []
       })
 
       const start = Math.max(0, Math.min(...positions) - snippetLead)

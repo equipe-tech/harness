@@ -124,6 +124,32 @@ test('reads one event in slices and reports the next offset', () => {
   )
 })
 
+test('keeps whole words and whole characters in search and slices', () => {
+  const unicode = sequenced([
+    text(0, `${'İ'.repeat(200)} plover`),
+    text(1, 'कमल'),
+    text(2, '🦕 dino'),
+  ])
+
+  expect(recallEvents(unicode, { query: 'plover' })).toEqual(
+    Result.succeed(
+      [
+        'Page 1/1. Matching events: 1.',
+        'Snippets are parts of stored events. Pass a sequence to read the full text.',
+        `[1] assistant text\n${'İ'.repeat(159)} plover`,
+      ].join('\n\n'),
+    ),
+  )
+
+  expect(recallEvents(unicode, { query: 'किताब' })).toEqual(
+    Result.succeed('No matching events in this thread.'),
+  )
+
+  expect(recallEvents(unicode, { sequence: 3, limit: 1 })).toEqual(
+    Result.succeed('[3] assistant text\nCharacters 0-1 of 6. Continue with offset 1.\n\n🦕'),
+  )
+})
+
 test('rejects a request that recall cannot answer', () => {
   const failures = [
     recallEvents(events, {}),
