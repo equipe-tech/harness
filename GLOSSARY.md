@@ -81,6 +81,10 @@ _Avoid_: Queue
 A request that ends a run and cancels its running tool calls.
 _Avoid_: Abort, interrupt, stop
 
+**Retry**:
+A new model request that the agent loop sends in a run after a transient provider failure.
+_Avoid_: Replay, resend
+
 **Approval request**:
 A question from the agent loop that only a user can answer, such as permission to run a tool call.
 _Avoid_: Prompt, permission

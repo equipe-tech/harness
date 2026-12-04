@@ -25,6 +25,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0018](adr/0018-bind-each-run-to-its-provider-account.md) | The thread history binds each run to the provider account that served it | Accepted |
 | [0019](adr/0019-run-tools-without-approvals-or-a-sandbox.md) | Tools run with the Harness process's permissions, without approvals or an OS sandbox | Accepted |
 | [0020](adr/0020-run-cells-in-quickjs-workers.md) | QuickJS runs each cell in a Bun Worker | Accepted |
+| [0021](adr/0021-retry-transient-model-request-failures.md) | The agent loop retries a model request that fails for a transient reason | Proposed |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
