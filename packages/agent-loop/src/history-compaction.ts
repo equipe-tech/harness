@@ -4,6 +4,7 @@ import { Option } from 'effect'
 
 import { compileSummary } from './history-summary.ts'
 import type { ModelCapability } from './model-provider.ts'
+import { promptCharacters } from './run-response.ts'
 import {
   contextMessages,
   entryMessages,
@@ -70,8 +71,8 @@ export const estimateContext = (
       event.usage.input + event.usage.cacheRead + event.usage.cacheWrite > 0,
   )
 
-  const request =
-    systemPrompt.length + JSON.stringify(tools).length + characters(contextMessages(context))
+  const prompt = promptCharacters({ systemPrompt, tools })
+  const request = prompt + characters(contextMessages(context))
 
   if (!measured) {
     return {
@@ -82,13 +83,13 @@ export const estimateContext = (
 
   const { input, output, cacheRead, cacheWrite } = measured.usage
   const used = input + output + cacheRead + cacheWrite
-  const later = characters(laterMessages(context, measured))
+  const later = characters(laterMessages(context, measured)) + prompt - measured.promptCharacters
   const assumed = model.contextWindow * assumedFraction
 
   const charactersPerToken =
     (request - later + assumed * assumedCharactersPerToken) / (used + assumed)
 
-  return { tokens: used + Math.ceil(later / charactersPerToken), charactersPerToken }
+  return { tokens: Math.max(0, used + Math.ceil(later / charactersPerToken)), charactersPerToken }
 }
 
 const firstKeptEntry = (

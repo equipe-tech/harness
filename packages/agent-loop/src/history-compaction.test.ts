@@ -33,7 +33,14 @@ const turn = (index: number, size: number, usage = noUsage): ReadonlyArray<Threa
       responseId,
       item: { _tag: 'AssistantText', text: answer(index, size) },
     },
-    { _tag: 'ResponseEnded', runId: earlier, responseId, model: 'stub', usage },
+    {
+      _tag: 'ResponseEnded',
+      runId: earlier,
+      responseId,
+      model: 'stub',
+      usage,
+      promptCharacters: 8,
+    },
   ]
 }
 
@@ -148,6 +155,21 @@ test('measures the context from the last usage of the same model', () => {
 
   expect(estimate('stub')).toEqual({ tokens: 928, charactersPerToken: 502 / 900 })
   expect(estimate('other')).toEqual({ tokens: 87, charactersPerToken: 4 })
+})
+
+test('adds the change of the prompt since the measured response to the estimate', () => {
+  const [queued, accepted] = turn(2, 0)
+
+  const events = sequenced([
+    ...turn(0, 0),
+    ...turn(1, 0, { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }),
+    ...(queued && accepted ? [queued, accepted] : []),
+  ])
+
+  const estimate = (systemPrompt: string) =>
+    estimateContext({ events, model: { id: 'stub', contextWindow: 1000 }, systemPrompt, tools: [] })
+
+  expect(estimate(`prompt${'p'.repeat(400)}`).tokens - estimate('prompt').tokens).toBe(717)
 })
 
 test('sizes the tail with the characters per token that the last usage implies', () => {
