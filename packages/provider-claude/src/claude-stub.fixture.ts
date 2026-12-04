@@ -521,9 +521,14 @@ record({
   prompt: readFileSync(promptFile, 'utf8'),
   mcpTimeout: process.env.MCP_TOOL_TIMEOUT ?? '',
   model: process.argv[process.argv.indexOf('--model') + 1] ?? '',
-  override: ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK'].filter((key) =>
-    Object.hasOwn(process.env, key),
-  ),
+  override: [
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_BASE_URL',
+    'CLAUDE_CODE_USE_BEDROCK',
+    'CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL',
+    'FORCE_PROMPT_CACHING_5M',
+  ].filter((key) => Object.hasOwn(process.env, key)),
+  cacheTtl: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? '',
 })
 
 rpc(1, 'initialize')
