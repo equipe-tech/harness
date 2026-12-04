@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
@@ -26,7 +24,7 @@ const mcpName = (name: string): string => {
     return name
   }
 
-  const hash = createHash('sha256').update(name).digest('hex').slice(0, 8)
+  const hash = new Bun.CryptoHasher('sha256').update(name).digest('hex').slice(0, 8)
 
   return `${name.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36) || 'tool'}_${hash}`
 }

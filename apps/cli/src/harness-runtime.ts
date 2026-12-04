@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -161,7 +160,7 @@ export const withThreadLock = <A, E, R>(
   threadId: ThreadId,
   run: Effect.Effect<A, E, R>,
 ) => {
-  const key = createHash('sha256').update(threadId).digest('hex')
+  const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
   const lock = CredentialLock.layerFile(join(dirname(filename), 'thread-locks', `${key}.lock`), 0)
 
   return Effect.gen(function* () {

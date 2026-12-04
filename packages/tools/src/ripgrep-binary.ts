@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, FileSystem } from 'effect'
 
@@ -33,7 +31,7 @@ const verifyRipgrepBinary = Effect.fnUntraced(function* (path: string, checksum:
 
   const bytes = yield* fs.readFile(path).pipe(Effect.mapError(unreadableBinary))
 
-  if (createHash('sha256').update(bytes).digest('hex') !== checksum) {
+  if (new Bun.CryptoHasher('sha256').update(bytes).digest('hex') !== checksum) {
     return yield* new ToolFailure({
       message: 'Bundled ripgrep checksum mismatch. Reinstall dependencies.',
     })

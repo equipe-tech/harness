@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +9,7 @@ import type { ToolCallIdentity } from './tool-registry.ts'
 
 export const toolOutputLimit = 50 * 1024
 
-const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+const hash = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex')
 
 const fileName = ({ runId, toolCallId }: ToolCallIdentity) => {
   const label = toolCallId.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)

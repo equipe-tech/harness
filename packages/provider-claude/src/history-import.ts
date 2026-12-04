@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 
@@ -69,7 +67,7 @@ const replayIds = (messages: ReadonlyArray<ModelMessage>) => {
     let alias: string
 
     do {
-      alias = `toolu_harness_${createHash('sha256')
+      alias = `toolu_harness_${new Bun.CryptoHasher('sha256')
         .update(JSON.stringify([id, attempt++]))
         .digest('hex')
         .slice(0, 40)}`
