@@ -60,21 +60,12 @@ export default {
       rules: { 'no-restricted-imports': runtimeImports() },
     },
     {
-      files: [
-        'packages/tools/src/patch-files/{patch-commit,patch-entry,patch-plan}.ts',
-        'packages/tools/src/read.ts',
-      ],
-      rules: {
-        'no-restricted-imports': runtimeImports('!node:fs', '!node:fs/promises', '!node:buffer'),
-      },
+      files: ['packages/tools/src/patch-files/{patch-commit,patch-entry}.ts'],
+      rules: { 'no-restricted-imports': runtimeImports('!node:fs', '!node:fs/promises') },
     },
     {
-      files: ['packages/agent-loop/src/tool-output.ts'],
-      rules: { 'no-restricted-imports': runtimeImports('!node:fs/promises') },
-    },
-    {
-      files: ['packages/provider-codex/src/credential-lock.ts'],
-      rules: { 'no-restricted-imports': runtimeImports('!node:fs') },
+      files: ['packages/tools/src/patch-files/patch-plan.ts'],
+      rules: { 'no-restricted-imports': runtimeImports('!node:fs/promises', '!node:buffer') },
     },
     {
       files: [...testFiles, '{apps,packages}/**/fixtures/**'],
