@@ -727,13 +727,13 @@ test('holds the file locks until an interrupted patch finishes the real commit',
     expect(await readFile(secondFile, 'utf8')).toBe('final\n')
   }))
 
-test('declares each path that a patch changes, including a move destination', async () => {
+test('declares the normal form of each path that a patch changes, including a move destination', async () => {
   const patch = [
     '*** Begin Patch',
     '*** Add File: added.txt',
     '+new',
-    '*** Update File: old.txt',
-    '*** Move to: moved.txt',
+    '*** Update File: ./old.txt',
+    '*** Move to: dir/../moved.txt',
     '@@',
     '-before',
     '+after',

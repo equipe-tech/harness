@@ -5,6 +5,7 @@ import { parsePatch } from './codex-patch/patch-parser.ts'
 import type { PatchHunk } from './codex-patch/patch-parser.ts'
 import { fileErrorMessage } from './file-error.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
+import { fileIdentity } from './file-path.ts'
 import { commitPatch } from './patch-files/patch-commit.ts'
 import { maxPatchFileBytes } from './patch-files/patch-entry.ts'
 import { patchLockKeys, planPatch } from './patch-files/patch-plan.ts'
@@ -57,7 +58,7 @@ export const makeApplyPatchWithCommit = (commit: typeof commitPatch) =>
       fileOperations: ({ input }) =>
         Option.getOrElse(parsedPatch(input), (): ReadonlyArray<PatchHunk> => []).flatMap((hunk) =>
           (hunk.kind === 'update' && hunk.moveTo ? [hunk.path, hunk.moveTo] : [hunk.path]).map(
-            (path) => ({ operation: 'Changed', path }),
+            (path) => ({ operation: 'Changed', path: fileIdentity(path) }),
           ),
         ),
       run: ({ input }, { workingDirectory }) =>
