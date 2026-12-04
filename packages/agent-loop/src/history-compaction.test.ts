@@ -5,7 +5,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
-import { modelHistory } from './thread-projections.ts'
+import { modelHistory, recoverCells } from './thread-projections.ts'
 
 const runId = RunId.make('run')
 const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
@@ -369,6 +369,12 @@ test('holds a response between the summary and the tail until the model collects
 
   expect(modelHistory(events)).toEqual([...held, ...execEntry, ...tail])
   expect(modelHistory(invalidWait).slice(0, 4)).toEqual([...held, ...execEntry])
+
+  const lost = { _tag: 'CellEnded', runId, cellId, status: 'InterruptedByRestart' } as const
+
+  expect(recoverCells(ended)).toEqual([lost])
+  expect(recoverCells(collected)).toEqual([])
+  expect(modelHistory(sequenced([...ended, lost])).slice(0, 3)).toEqual([...held, ...tail])
 
   expect([estimatedTokens(ended), estimatedTokens(collected)]).toEqual([1037, 505])
   expect(modelHistory(ended)).toEqual([...held, ...execEntry, ...tail, ...readEntry])

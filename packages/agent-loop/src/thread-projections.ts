@@ -3,7 +3,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
-import { callKey, collectableCells } from './cell-collection.ts'
+import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -343,13 +343,24 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
   return recovered
 }
 
-export const recoverCells = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<ThreadEventData> =>
-  Array.from(liveCells(events).values(), ({ cellId, runId }) => ({
+export const recoverCells = (
+  events: ReadonlyArray<ThreadEvent>,
+): ReadonlyArray<ThreadEventData> => {
+  const lost = new Map(Array.from(liveCells(events), ([cellId, { runId }]) => [cellId, runId]))
+
+  for (const [cellId, { runId, ended }] of uncollectedCells(events)) {
+    if (ended) {
+      lost.set(cellId, runId)
+    }
+  }
+
+  return Array.from(lost, ([cellId, runId]) => ({
     _tag: 'CellEnded',
     cellId,
     runId,
     status: 'InterruptedByRestart',
   }))
+}
 
 export const withAcceptedInput = (
   history: ReadonlyArray<ThreadEvent>,

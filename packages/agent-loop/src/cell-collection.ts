@@ -20,16 +20,20 @@ const waitedCell = ({
     ? Option.map(decodeWaitArguments(input), ({ cell_id }) => cell_id)
     : Option.none<string>()
 
-type CellHandle = { readonly owner: string; readonly runId: RunId; readonly ended: boolean }
+export type CellHandle = {
+  readonly owner: string
+  readonly runId: RunId
+  readonly ended: boolean
+}
 
 type CellTracker = {
-  readonly cells: Map<string, CellHandle>
+  readonly cells: Map<CellId, CellHandle>
   readonly waits: Map<string, string>
 }
 
 const deleteCells = (
   tracker: CellTracker,
-  matches: (cellId: string, cell: CellHandle) => boolean,
+  matches: (cellId: CellId, cell: CellHandle) => boolean,
 ) => {
   for (const [cellId, cell] of tracker.cells) {
     if (matches(cellId, cell)) {
@@ -99,12 +103,17 @@ const trackCell = (tracker: CellTracker, event: ThreadEvent) => {
   }
 }
 
-export const collectableCells = (events: ReadonlyArray<ThreadEvent>) => {
+export const uncollectedCells = (
+  events: ReadonlyArray<ThreadEvent>,
+): ReadonlyMap<CellId, CellHandle> => {
   const tracker: CellTracker = { cells: new Map(), waits: new Map() }
 
   for (const event of events) {
     trackCell(tracker, event)
   }
 
-  return new Set(Array.from(tracker.cells.values(), ({ owner }) => owner))
+  return tracker.cells
 }
+
+export const collectableCells = (events: ReadonlyArray<ThreadEvent>) =>
+  new Set(Array.from(uncollectedCells(events).values(), ({ owner }) => owner))
