@@ -4,12 +4,11 @@ import { join, relative, sep } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelSettings, ProviderError } from '@harness/agent-loop/model-provider'
 import { activeRun, pendingInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
-import { claudeModels } from '@harness/provider-claude/claude-models'
-import { codexModels } from '@harness/provider-codex/codex-models'
 import {
   Clock,
   Data,
@@ -28,16 +27,23 @@ import { Argument, Command, Flag } from 'effect/cli'
 
 import {
   harnessRuntimeLayer,
+  liveProviders,
   RunObservation,
   ThreadCatalog,
   threadCatalogLayer,
   withThreadLock,
 } from './harness-runtime.ts'
-import type { AppendedEvent } from './harness-runtime.ts'
+import type { AppendedEvent, StoredThread, ThreadSettings } from './harness-runtime.ts'
 import { eventLine } from './timeline.ts'
 
-type RunOptions = Omit<typeof ModelSettings.Service, 'systemPrompt' | 'toolMode'> & {
-  readonly toolMode: 'code' | 'direct'
+type RunOptions = Omit<typeof ModelSettings.Service, 'systemPrompt' | 'toolMode'> &
+  Pick<ThreadSettings, 'toolMode'>
+
+type SettingsFlags = { readonly [K in keyof ThreadSettings]: Option.Option<ThreadSettings[K]> }
+
+type ThreadArguments = SettingsFlags & {
+  readonly prompt: Option.Option<string>
+  readonly thread: Option.Option<string>
 }
 
 const defaults: RunOptions = {
@@ -51,60 +57,59 @@ const parameters = {
   prompt: Argument.String('prompt').pipe(Argument.optional),
   thread: Flag.String('thread').pipe(Flag.optional, Flag.withDescription('Resume a thread by id.')),
   model: Flag.String('model').pipe(
-    Flag.withDefault(defaults.model),
-    Flag.withDescription(`Model ID. Default: ${defaults.model}.`),
+    Flag.optional,
+    Flag.withDescription(`Model ID. New thread default: ${defaults.model}.`),
   ),
   thinking: Flag.String('thinking').pipe(
-    Flag.withDefault(defaults.thinking),
-    Flag.withDescription(`Thinking level. Default: ${defaults.thinking}.`),
+    Flag.optional,
+    Flag.withDescription(`Thinking level. New thread default: ${defaults.thinking}.`),
   ),
   speed: Flag.String('speed').pipe(
-    Flag.withDefault(defaults.speed),
-    Flag.withDescription(`Model speed. Default: ${defaults.speed}.`),
+    Flag.optional,
+    Flag.withDescription(`Model speed. New thread default: ${defaults.speed}.`),
   ),
   toolMode: Flag.Literals('tool-mode', ['code', 'direct']).pipe(
-    Flag.withDefault(defaults.toolMode),
-    Flag.withDescription(`Tool mode. Default: ${defaults.toolMode}.`),
+    Flag.optional,
+    Flag.withDescription(`Tool mode. New thread default: ${defaults.toolMode}.`),
   ),
 }
-
-const models = [...codexModels, ...claudeModels]
 
 const invalidOption = (flag: string, value: string, choices: ReadonlyArray<string>) =>
   new CommandError({
     message: `Invalid --${flag} ${JSON.stringify(value)}. Valid values: ${choices.join(', ')}.`,
   })
 
-const runOptions = (args: {
-  readonly model: string
-  readonly thinking: string
-  readonly speed: string
-  readonly toolMode: RunOptions['toolMode']
-}) =>
+const runOptions = (flags: SettingsFlags, stored: ThreadSettings = defaults) =>
   Effect.gen(function* () {
-    const model = models.find(({ id }) => id === args.model)
+    const { models } = yield* ModelProvider
+    const modelId = Option.getOrElse(flags.model, () => stored.model)
+    const model = models.find(({ id }) => id === modelId)
 
     if (!model) {
       return yield* invalidOption(
         'model',
-        args.model,
+        modelId,
         models.map(({ id }) => id),
       )
     }
 
-    const thinking = model.thinkingLevels.find((level) => level === args.thinking)
+    const thinkingValue = Option.getOrElse(flags.thinking, () => stored.thinking)
+    const thinking = model.thinkingLevels.find((level) => level === thinkingValue)
 
     if (!thinking) {
-      return yield* invalidOption('thinking', args.thinking, model.thinkingLevels)
+      return yield* invalidOption('thinking', thinkingValue, model.thinkingLevels)
     }
 
-    const speed = model.speeds.find((value) => value === args.speed)
+    const speedValue = Option.getOrElse(flags.speed, () => stored.speed)
+    const speed = model.speeds.find((value) => value === speedValue)
 
     if (!speed) {
-      return yield* invalidOption('speed', args.speed, model.speeds)
+      return yield* invalidOption('speed', speedValue, model.speeds)
     }
 
-    return { model: model.id, thinking, speed, toolMode: args.toolMode } satisfies RunOptions
+    const toolMode = Option.getOrElse(flags.toolMode, () => stored.toolMode)
+
+    return { model: model.id, thinking, speed, toolMode } satisfies RunOptions
   })
 
 class CommandError extends Data.TaggedError('CommandError')<{ readonly message: string }> {}
@@ -150,31 +155,6 @@ const projectPrompt = (cwd: string) =>
     )
 
     return [basePrompt, ...sections.filter(Boolean)].join('\n\n')
-  })
-
-const openThread = (thread: Option.Option<string>) =>
-  Effect.gen(function* () {
-    const catalog = yield* ThreadCatalog
-
-    if (Option.isNone(thread)) {
-      const cwd = process.cwd()
-      const systemPrompt = yield* projectPrompt(cwd)
-      const id = yield* catalog.create({ cwd, systemPrompt })
-
-      return { id, cwd, systemPrompt }
-    }
-
-    const id = yield* Schema.decodeUnknownEffect(ThreadId)(thread.value).pipe(
-      Effect.mapError(() => new CommandError({ message: '--thread must not be empty.' })),
-    )
-
-    const stored = yield* catalog.find(id)
-
-    if (Option.isNone(stored)) {
-      return yield* new CommandError({ message: `No thread found for ${JSON.stringify(id)}.` })
-    }
-
-    return { id, ...stored.value }
   })
 
 const writeLine = (line: string) => {
@@ -249,19 +229,7 @@ const showProviderError = (error: ProviderError) => {
   }
 }
 
-const resumeCommand = (id: ThreadId, options: RunOptions) => {
-  return [
-    'harness',
-    '--thread',
-    id,
-    ...(options.model === defaults.model ? [] : ['--model', options.model]),
-    ...(options.thinking === defaults.thinking ? [] : ['--thinking', options.thinking]),
-    ...(options.speed === defaults.speed ? [] : ['--speed', options.speed]),
-    ...(options.toolMode === defaults.toolMode ? [] : ['--tool-mode', options.toolMode]),
-  ].join(' ')
-}
-
-const runThread = (id: ThreadId, prompt: Option.Option<string>, options: RunOptions) =>
+const runThread = (id: ThreadId, prompt: Option.Option<string>) =>
   Effect.gen(function* () {
     const loop = yield* AgentLoop
     const store = yield* ThreadStore
@@ -341,11 +309,101 @@ const runThread = (id: ThreadId, prompt: Option.Option<string>, options: RunOpti
     const elapsed = Number((yield* Clock.monotonicTimeNanos) - started) / 1e9
 
     writer.line(
-      `Thread ${id} | Resume: ${resumeCommand(id, options)} | Requests: ${requests} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`,
+      `Thread ${id} | Resume: harness --thread ${id} | Requests: ${requests} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`,
     )
   })
 
 const database = join(homedir(), '.harness', 'threads.sqlite')
+
+const saveSettings = (id: ThreadId, stored: ThreadSettings, options: RunOptions) =>
+  Effect.gen(function* () {
+    if (stored.toolMode !== options.toolMode) {
+      const store = yield* ThreadStore
+
+      if (Option.isSome(activeRun(yield* store.read(id)))) {
+        return yield* new CommandError({
+          message: 'Cannot change --tool-mode while the thread has an open run.',
+        })
+      }
+    } else if (
+      stored.model === options.model &&
+      stored.thinking === options.thinking &&
+      stored.speed === options.speed
+    ) {
+      return
+    }
+
+    const catalog = yield* ThreadCatalog
+
+    yield* catalog.updateSettings(id, options)
+  })
+
+const runConfiguredThread = (
+  id: ThreadId,
+  { cwd, systemPrompt, ...options }: Pick<StoredThread, 'cwd' | 'systemPrompt'> & RunOptions,
+  prompt: Option.Option<string>,
+  stored?: ThreadSettings,
+) =>
+  Effect.gen(function* () {
+    if (stored) {
+      yield* saveSettings(id, stored, options)
+    }
+
+    writeLine(`Thread ${id} in ${terminalText(cwd)}`)
+
+    yield* runThread(id, prompt)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      harnessRuntimeLayer(database, cwd, {
+        ...options,
+        systemPrompt,
+        toolMode: options.toolMode === 'code' ? 'code-mode' : 'direct',
+      }),
+    ),
+  )
+
+const openThread = (args: ThreadArguments) =>
+  Effect.gen(function* () {
+    const catalog = yield* ThreadCatalog
+
+    if (Option.isNone(args.thread)) {
+      const cwd = process.cwd()
+
+      return yield* Effect.gen(function* () {
+        const options = yield* runOptions(args)
+        const systemPrompt = yield* projectPrompt(cwd)
+        const thread = { cwd, systemPrompt, ...options }
+        const id = yield* catalog.create(thread)
+
+        yield* withThreadLock(database, id, runConfiguredThread(id, thread, args.prompt))
+      }).pipe(Effect.provide(liveProviders(cwd)))
+    }
+
+    const id = yield* Schema.decodeUnknownEffect(ThreadId)(args.thread.value).pipe(
+      Effect.mapError(() => new CommandError({ message: '--thread must not be empty.' })),
+    )
+
+    yield* withThreadLock(
+      database,
+      id,
+      Effect.gen(function* () {
+        const stored = yield* catalog.find(id)
+
+        if (Option.isNone(stored)) {
+          return yield* new CommandError({ message: `No thread found for ${JSON.stringify(id)}.` })
+        }
+
+        const thread = stored.value
+
+        yield* Effect.gen(function* () {
+          const options = yield* runOptions(args, thread)
+
+          yield* runConfiguredThread(id, { ...thread, ...options }, args.prompt, thread)
+        }).pipe(Effect.provide(liveProviders(thread.cwd)))
+      }),
+    )
+  }).pipe(Effect.provide(threadCatalogLayer(database)))
 
 const command = Command.make('harness', parameters, (args) =>
   Effect.gen(function* () {
@@ -357,27 +415,7 @@ const command = Command.make('harness', parameters, (args) =>
       return yield* new CommandError({ message: 'Supply a prompt or --thread <id>.' })
     }
 
-    const options = yield* runOptions(args)
-
-    const { id, cwd, systemPrompt } = yield* openThread(args.thread).pipe(
-      Effect.provide(threadCatalogLayer(database)),
-    )
-
-    const runtime = harnessRuntimeLayer(database, cwd, {
-      ...options,
-      systemPrompt,
-      toolMode: options.toolMode === 'code' ? 'code-mode' : 'direct',
-    })
-
-    yield* withThreadLock(
-      database,
-      id,
-      Effect.gen(function* () {
-        writeLine(`Thread ${id} in ${terminalText(cwd)}`)
-
-        yield* runThread(id, args.prompt, options).pipe(Effect.scoped, Effect.provide(runtime))
-      }),
-    )
+    yield* openThread(args)
   }).pipe(
     Effect.catchTags({
       CommandError: ({ message }) => Effect.sync(() => reportError(message)),

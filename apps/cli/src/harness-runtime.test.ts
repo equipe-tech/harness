@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ThreadId } from '@harness/contracts/ids'
-import { Effect, PubSub, Stream } from 'effect'
+import { Effect, Layer, PubSub, Stream } from 'effect'
 
 import {
   assistantText,
@@ -32,18 +32,13 @@ const scenario = async () => {
     () => Stream.make(assistantText('Found the marker.'), { ...responseEnded(), usage }),
   ])
 
-  const runtime = harnessRuntimeLayer(
-    join(project, 'threads.sqlite'),
-    project,
-    {
-      model: 'stub',
-      thinking: 'low',
-      speed: 'standard',
-      systemPrompt: 'Read the marker.',
-      toolMode: 'direct',
-    },
-    provider.layer,
-  )
+  const runtime = harnessRuntimeLayer(join(project, 'threads.sqlite'), project, {
+    model: 'stub',
+    thinking: 'low',
+    speed: 'standard',
+    systemPrompt: 'Read the marker.',
+    toolMode: 'direct',
+  }).pipe(Layer.provide(provider.layer))
 
   return Effect.runPromise(
     Effect.gen(function* () {

@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./claude-models": "./src/claude-models.ts",
     "./provider-claude": "./src/provider-claude.ts"
   },
   "dependencies": {

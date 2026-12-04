@@ -32,22 +32,37 @@ import {
 import type { Option, Scope } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
-const ThreadLocation = Schema.Struct({ cwd: Schema.NonEmptyString, systemPrompt: Schema.String })
+const ThreadSettings = Schema.Struct({
+  model: Schema.NonEmptyString,
+  thinking: Schema.NonEmptyString,
+  speed: Schema.NonEmptyString,
+  toolMode: Schema.Literals(['code', 'direct']),
+})
 
-type ThreadLocation = typeof ThreadLocation.Type
+export type ThreadSettings = typeof ThreadSettings.Type
+
+const StoredThread = Schema.Struct({
+  cwd: Schema.NonEmptyString,
+  systemPrompt: Schema.String,
+  ...ThreadSettings.fields,
+})
+
+export type StoredThread = typeof StoredThread.Type
 
 class ThreadCatalogError extends Data.TaggedError('ThreadCatalogError')<{
-  readonly operation: 'open' | 'create' | 'find'
+  readonly operation: 'open' | 'create' | 'find' | 'update'
   readonly cause: unknown
 }> {}
 
 export class ThreadCatalog extends Context.Service<
   ThreadCatalog,
   {
-    readonly create: (thread: ThreadLocation) => Effect.Effect<ThreadId, ThreadCatalogError>
-    readonly find: (
+    readonly create: (thread: StoredThread) => Effect.Effect<ThreadId, ThreadCatalogError>
+    readonly find: (id: ThreadId) => Effect.Effect<Option.Option<StoredThread>, ThreadCatalogError>
+    readonly updateSettings: (
       id: ThreadId,
-    ) => Effect.Effect<Option.Option<ThreadLocation>, ThreadCatalogError>
+      settings: ThreadSettings,
+    ) => Effect.Effect<void, ThreadCatalogError>
   }
 >()('@harness/cli/ThreadCatalog') {}
 
@@ -58,28 +73,44 @@ const makeThreadCatalog = Effect.gen(function* () {
     CREATE TABLE IF NOT EXISTS threads (
       id TEXT PRIMARY KEY NOT NULL,
       cwd TEXT NOT NULL,
-      system_prompt TEXT NOT NULL
+      system_prompt TEXT NOT NULL,
+      model TEXT NOT NULL,
+      thinking TEXT NOT NULL,
+      speed TEXT NOT NULL,
+      tool_mode TEXT NOT NULL
     ) WITHOUT ROWID
   `
 
   const insert = SqlSchema.void({
-    Request: Schema.Struct({ id: ThreadId, ...ThreadLocation.fields }),
-    execute: ({ id, cwd, systemPrompt }) => sql`
-      INSERT INTO threads (id, cwd, system_prompt) VALUES (${id}, ${cwd}, ${systemPrompt})
+    Request: Schema.Struct({ id: ThreadId, ...StoredThread.fields }),
+    execute: ({ id, cwd, systemPrompt, model, thinking, speed, toolMode }) => sql`
+      INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode)
+      VALUES (${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${toolMode})
     `,
   })
 
   const find = SqlSchema.findOneOption({
     Request: ThreadId,
-    Result: ThreadLocation,
-    execute: (id) => sql`SELECT cwd, system_prompt AS systemPrompt FROM threads WHERE id = ${id}`,
+    Result: StoredThread,
+    execute: (id) => sql`
+      SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, tool_mode AS toolMode
+      FROM threads WHERE id = ${id}
+    `,
+  })
+
+  const update = SqlSchema.void({
+    Request: Schema.Struct({ id: ThreadId, ...ThreadSettings.fields }),
+    execute: ({ id, model, thinking, speed, toolMode }) => sql`
+      UPDATE threads SET model = ${model}, thinking = ${thinking}, speed = ${speed},
+        tool_mode = ${toolMode} WHERE id = ${id}
+    `,
   })
 
   return ThreadCatalog.of({
-    create: ({ cwd, systemPrompt }) => {
+    create: (thread) => {
       const id = ThreadId.make(crypto.randomUUID())
 
-      return insert({ id, cwd, systemPrompt }).pipe(
+      return insert({ id, ...thread }).pipe(
         Effect.as(id),
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )
@@ -87,6 +118,10 @@ const makeThreadCatalog = Effect.gen(function* () {
     find: (id) =>
       find(id).pipe(
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
+      ),
+    updateSettings: (id, settings) =>
+      update({ id, ...settings }).pipe(
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'update', cause })),
       ),
   })
 })
@@ -218,17 +253,16 @@ const workTools = workToolsLayer.pipe(
   Layer.provide(BunServices.layer),
 )
 
-const liveProviders = (cwd: string) =>
+export const liveProviders = (cwd: string) =>
   modelRouterLayer([codexLayerBun, claudeLayer({ cwd }).pipe(Layer.provide(BunServices.layer))])
 
 export const harnessRuntimeLayer = (
   filename: string,
   cwd: string,
   configuration: typeof ModelSettings.Service,
-  provider = liveProviders(cwd),
 ) =>
   AgentLoop.layer.pipe(
-    Layer.provideMerge(observeRun.pipe(Layer.provide([ThreadStore.sqlite(filename), provider]))),
+    Layer.provideMerge(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename)))),
     Layer.provide([
       workTools,
       Layer.succeed(ModelSettings, configuration),

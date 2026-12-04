@@ -23,7 +23,7 @@ const filename = join(home, '.harness', 'threads.sqlite')
 
 const start = (directory: string, args: ReadonlyArray<string>) =>
   Bun.spawn({
-    cmd: [binary, '--model', 'claude-opus-5-5', ...args],
+    cmd: [binary, ...args],
     cwd: directory,
     detached: true,
     env: { ...process.env, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` },
@@ -50,7 +50,7 @@ const threadFrom = (out: string) => {
 }
 
 const observeResume = async () => {
-  const created = await result(start(cwd, ['first run']))
+  const created = await result(start(cwd, ['--model', 'claude-opus-5-5', 'first run']))
 
   const id = threadFrom(created.out)
 
@@ -64,7 +64,9 @@ const observeResume = async () => {
 
   const prompts = await readFile(join(home, 'prompts'), 'utf8')
 
-  return { id, created, resumed, idle, launches, prompts }
+  const models = await readFile(join(home, 'models'), 'utf8')
+
+  return { id, created, resumed, idle, launches, prompts, models }
 }
 
 const collect = async (child: HarnessProcess, onText: (text: string) => void) => {
@@ -80,7 +82,7 @@ const collect = async (child: HarnessProcess, onText: (text: string) => void) =>
 }
 
 const observeConcurrency = async () => {
-  const child = start(cwd, ['hang'])
+  const child = start(cwd, ['--model', 'claude-opus-5-5', 'hang'])
   const ready = Promise.withResolvers<ThreadId>()
 
   const ending = result(
@@ -111,7 +113,7 @@ const observeConcurrency = async () => {
       }),
     )
 
-    const different = await result(start(other, ['different thread']))
+    const different = await result(start(other, ['--model', 'claude-opus-5-5', 'different thread']))
 
     process.kill(-child.pid, 'SIGINT')
 
@@ -157,6 +159,8 @@ for argument in "$@"; do
   if [ "$previous" = '--system-prompt-file' ]; then
     pwd -P >> "$HOME/launches"
     cat "$argument" >> "$HOME/prompts"
+  elif [ "$previous" = '--model' ]; then
+    printf '%s\\n' "$argument" >> "$HOME/models"
   fi
   previous="$argument"
 done
@@ -184,6 +188,10 @@ test('resumes with the original working directory and project instructions', () 
   expect(resume.prompts).toMatch(
     /Root project instruction\.[\s\S]*Nested project instruction\.[\s\S]*Root project instruction\.[\s\S]*Nested project instruction\./,
   )
+})
+
+test('resumes with the stored model when --model is absent', () => {
+  expect(resume.models.trimEnd().split('\n')).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
 })
 
 test('refuses a second process on an active thread but runs a different thread', () => {
