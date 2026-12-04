@@ -2,6 +2,7 @@ import { beforeAll, expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { Effect, Fiber, Layer, Queue, Result, Stream } from 'effect'
 import type { Duration } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
@@ -12,6 +13,26 @@ import { assistant, readEvents, request, stubLayer, user } from './provider-clau
 type HeldReply = {
   child: ChildProcessSpawner.ChildProcessHandle
   release: Effect.Effect<boolean>
+}
+
+const replayRequest = (model: string, middle: ReadonlyArray<ModelMessage> = []) => {
+  const first = request([user('original')])
+
+  return request(
+    [
+      ...first.messages,
+      assistant(first, [
+        {
+          _tag: 'Reasoning',
+          text: 'old thought',
+          signature: { model: 'stub-model', value: 'keep-me' },
+        },
+      ]),
+      ...middle,
+      user('import'),
+    ],
+    { model },
+  )
 }
 
 const replay = Effect.fnUntraced(function* (
@@ -65,28 +86,16 @@ const replay = Effect.fnUntraced(function* (
     ),
   ).pipe(Layer.provideMerge(BunServices.layer))
 
-  const first = request([user('original')])
   const followUp = request([user('follow-up')])
 
-  const history = request(
-    [
-      ...first.messages,
-      assistant(first, [
-        {
-          _tag: 'Reasoning',
-          text: 'old thought',
-          signature: { model: 'stub-model', value: 'keep-me' },
-        },
-      ]),
-      ...(reply === 'two'
-        ? [
-            ...followUp.messages,
-            assistant(followUp, [{ _tag: 'AssistantText', text: 'second answer' }]),
-          ]
-        : []),
-      user('import'),
-    ],
-    { model: handshake === 'import' ? 'stub-model' : 'stub-alias' },
+  const history = replayRequest(
+    handshake === 'import' ? 'stub-model' : 'stub-alias',
+    reply === 'two'
+      ? [
+          ...followUp.messages,
+          assistant(followUp, [{ _tag: 'AssistantText', text: 'second answer' }]),
+        ]
+      : [],
   )
 
   const waitForReply = Effect.fnUntraced(function* (delay: Duration.Input) {
@@ -126,6 +135,11 @@ const replayScenarios = () =>
     Effect.runPromise(replay('import', 'silent')),
     Effect.runPromise(replay('initialize', 'silent')),
     Effect.runPromise(replay('import', 'two')),
+    Effect.runPromise(
+      readEvents(replayRequest('stub-alias')).pipe(
+        Effect.provide(stubLayer({ env: { STUB_REFUSE_INITIALIZE: '1' } })),
+      ),
+    ),
   ])
 
 beforeAll(async () => {
@@ -155,7 +169,15 @@ test('fails with inactivity and retires the CLI without import confirmation at t
   })
 })
 
-test('fails with inactivity and retires the CLI without model resolution at the deadline', () => {
+test('replays thinking as text on alias refusal but times out and retires a quiet CLI', () => {
+  expect(scenarios[5]).toContainEqual({
+    _tag: 'ItemClosed',
+    item: {
+      _tag: 'AssistantText',
+      text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"text","text":"old thought"}]}]',
+    },
+  })
+
   expect(scenarios[3]).toMatchObject({
     result: { _tag: 'Failure', failure: { reason: 'InactivityTimeout' } },
     running: false,

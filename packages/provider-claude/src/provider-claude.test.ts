@@ -379,7 +379,6 @@ describe('history replay', () => {
   let fallback: ReadonlyArray<ProviderEvent>
   let aliasReplay: ReadonlyArray<ProviderEvent>
   let switchedAlias: ReadonlyArray<ProviderEvent>
-  let refusedAlias: ReadonlyArray<ProviderEvent>
 
   beforeAll(async () => {
     const results = await Promise.all([
@@ -387,7 +386,6 @@ describe('history replay', () => {
       run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
       run(aliasScenario),
       run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
-      run(aliasScenario, stubLayer({ env: { STUB_REFUSE_INITIALIZE: '1' } })),
     ])
 
     imported = results[0]
@@ -397,8 +395,6 @@ describe('history replay', () => {
     aliasReplay = results[2]
 
     switchedAlias = results[3]
-
-    refusedAlias = results[4]
   })
 
   test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
@@ -425,14 +421,6 @@ describe('history replay', () => {
 
   test('imports thinking as text when the alias now resolves to another model', () => {
     expect(switchedAlias).toContainEqual(
-      text(
-        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there"}]}]',
-      ),
-    )
-  })
-
-  test('imports thinking as text when the CLI refuses to resolve the alias', () => {
-    expect(refusedAlias).toContainEqual(
       text(
         '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there"}]}]',
       ),
