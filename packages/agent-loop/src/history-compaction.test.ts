@@ -61,6 +61,10 @@ test('leaves the history alone below the trigger', () => {
   expect(plan(sequenced(turns(0, 5, 400)))).toEqual(Option.none())
 })
 
+test('commits nothing when the summary is larger than the entries that it replaces', () => {
+  expect(plan(sequenced(turns(0, 2, 0)), 'Overflow')).toEqual(Option.none())
+})
+
 test('cuts at the earliest entry whose tail fits and links each excerpt to its event', () => {
   expect(plan(sequenced(turns(0, 6, 400)))).toEqual(
     Option.some({
