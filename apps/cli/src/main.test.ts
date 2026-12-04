@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -150,8 +151,11 @@ const collect = async (child: HarnessProcess, onText: (text: string) => void) =>
   return text
 }
 
-const observeConcurrency = async () => {
-  const child = start(concurrencyHome, cwd, ['--model', 'claude-opus-5-5', 'hang'])
+const withStreamingThread = async <A>(
+  state: string,
+  observe: (child: HarnessProcess, id: ThreadId, ending: ReturnType<typeof result>) => Promise<A>,
+) => {
+  const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'])
   const ready = Promise.withResolvers<ThreadId>()
 
   const ending = result(
@@ -171,6 +175,16 @@ const observeConcurrency = async () => {
       }),
     ])
 
+    return await observe(child, id, ending)
+  } finally {
+    if (child.exitCode === null) {
+      process.kill(-child.pid, 'SIGKILL')
+    }
+  }
+}
+
+const observeConcurrency = () =>
+  withStreamingThread(concurrencyHome, async (child, id, ending) => {
     const contender = start(concurrencyHome, other, ['--thread', id, 'must not be queued'])
 
     const duplicate = await result(
@@ -199,11 +213,31 @@ const observeConcurrency = async () => {
     )
 
     return { duplicate, different, cancelled, history }
-  } finally {
-    if (child.exitCode === null) {
-      process.kill(-child.pid, 'SIGKILL')
-    }
-  }
+  })
+
+const observeCancellationFailure = () => {
+  const state = join(home, 'cancel-write-failure')
+  const database = join(state, '.harness', 'threads.sqlite')
+
+  return withStreamingThread(state, async (child, id, ending) => {
+    using sqlite = new Database(database)
+
+    sqlite.run(`
+      CREATE TRIGGER reject_run_cancel BEFORE INSERT ON thread_events
+      WHEN json_extract(NEW.payload, '$._tag') = 'RunCancelled'
+      BEGIN SELECT RAISE(ABORT, 'cancellation write failed'); END
+    `)
+
+    child.kill('SIGINT')
+
+    const cancelled = await ending
+
+    const history = await Effect.runPromise(
+      ThreadStore.use((store) => store.read(id)).pipe(Effect.provide(ThreadStore.sqlite(database))),
+    )
+
+    return { cancelled, history }
+  })
 }
 
 beforeAll(async () => {
@@ -415,5 +449,22 @@ describe('active thread', () => {
     })
 
     expect(concurrency.history.at(-1)?._tag).toBe('RunCancelled')
+  })
+})
+
+describe('cancellation write failure', () => {
+  let cancellation: Awaited<ReturnType<typeof observeCancellationFailure>>
+
+  beforeAll(async () => {
+    cancellation = await observeCancellationFailure()
+  })
+
+  test('reports the write failure and exits with 130 without recording cancellation', () => {
+    expect(cancellation.cancelled).toMatchObject({
+      code: 130,
+      err: expect.stringContaining('Could not cancel the run: could not append thread history.'),
+    })
+
+    expect(cancellation.history.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'InputAccepted'])
   })
 })
