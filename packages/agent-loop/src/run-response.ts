@@ -1,13 +1,12 @@
 import type { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Deferred, Effect, Exit, Fiber, Option, PubSub, Stream, TxReentrantLock } from 'effect'
-import type { Scope } from 'effect'
+import { Deferred, Effect, Fiber, Option, PubSub, Stream } from 'effect'
+import type { Scope, TxReentrantLock } from 'effect'
 
 import { ProviderError } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
-import type { ToolRegistry } from './tool-registry.ts'
+import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
 
 export type TextDelta = {
   readonly threadId: ThreadId
@@ -31,8 +30,6 @@ export type Streaming = {
   readonly stop: Deferred.Deferred<void>
 }
 
-type ToolCall = Extract<ResponseItem, { _tag: 'ToolCall' }>
-
 type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
 
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
@@ -40,72 +37,10 @@ type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 export const makeResponseRunner = (
   store: typeof ThreadStore.Service,
   provider: typeof ModelProvider.Service,
-  registry: typeof ToolRegistry.Service,
+  executeCall: ReturnType<typeof makeToolPipeline>,
+  project: ToolOutcomeProjection,
   deltas: PubSub.PubSub<TextDelta>,
 ) => {
-  const runTool = (
-    threadId: ThreadId,
-    run: Run,
-    call: ToolCall,
-  ): Effect.Effect<ToolOutcome, ThreadStoreError> => {
-    const tool = registry.get(call.name)
-
-    if (Option.isNone(tool)) {
-      return Effect.succeed({ _tag: 'Failed', message: `Unknown tool: ${call.name}` })
-    }
-
-    const execute = store
-      .append(threadId, {
-        _tag: 'ToolCallStarted',
-        runId: run.id,
-        toolCallId: call.toolCallId,
-      })
-      .pipe(
-        Effect.andThen(
-          Effect.suspend(() => tool.value.run(call.arguments)).pipe(
-            Effect.match({
-              onFailure: (failure): ToolOutcome => ({ _tag: 'Failed', message: failure.message }),
-              onSuccess: (content): ToolOutcome => ({ _tag: 'Completed', content }),
-            }),
-            Effect.catchDefect(() =>
-              Effect.succeed<ToolOutcome>({ _tag: 'Failed', message: 'Tool execution failed' }),
-            ),
-          ),
-        ),
-      )
-
-    return tool.value.parallel
-      ? TxReentrantLock.withReadLock(run.lock, execute)
-      : TxReentrantLock.withWriteLock(run.lock, execute)
-  }
-
-  const executeCall = (threadId: ThreadId, run: Run, call: ToolCall) =>
-    Effect.gen(function* () {
-      const cancelled: ToolOutcome = { _tag: 'Cancelled' }
-
-      const exit = yield* Effect.exit(
-        Deferred.isDoneUnsafe(run.cancel)
-          ? Effect.succeed(cancelled)
-          : Effect.raceFirst(
-              runTool(threadId, run, call),
-              Deferred.await(run.cancel).pipe(Effect.as(cancelled)),
-            ),
-      )
-
-      const outcome: ToolOutcome = Exit.isSuccess(exit)
-        ? exit.value
-        : { _tag: 'Failed', message: 'Tool execution failed' }
-
-      yield* store.append(threadId, {
-        _tag: 'ToolCallFinished',
-        runId: run.id,
-        toolCallId: call.toolCallId,
-        outcome,
-      })
-
-      yield* exit
-    }).pipe(Effect.asVoid)
-
   const closeItem = ({ run, request }: Streaming, item: ResponseItem, scope: Scope.Scope) =>
     Effect.gen(function* () {
       const { threadId, runId, responseId } = request
@@ -123,10 +58,18 @@ export const makeResponseRunner = (
         return Option.none<ToolFiber>()
       }
 
-      run.callIds.add(item.toolCallId)
+      const { toolCallId, name, arguments: args } = item
+
+      run.callIds.add(toolCallId)
 
       return Option.some(
-        yield* Effect.forkIn(executeCall(threadId, run, item), scope, { startImmediately: true }),
+        yield* Effect.forkIn(
+          executeCall(threadId, run, { toolCallId, name, arguments: args }, project).pipe(
+            Effect.asVoid,
+          ),
+          scope,
+          { startImmediately: true },
+        ),
       )
     })
 

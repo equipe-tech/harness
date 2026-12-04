@@ -23,12 +23,12 @@ Models work through code mode as in Codex. `exec` runs JavaScript in an isolated
 2. File, command, and orchestration tools are callable only as `tools.<name>` inside a script. Each thread receives the tools of its role, as [ADR-0010](0010-give-agents-orchestration-as-native-tools.md) requires.
 3. `exec` takes raw JavaScript when the provider supports free-form tools. Otherwise it takes a JSON object with a `code` field.
 4. A script runs in an isolated runtime in a worker or a child process. It has no file system, network, process, or module access, and only nested tool calls reach the machine.
-5. A nested tool call passes through the same pipeline as a direct call: validation, approval, the lock from [ADR-0012](0012-run-the-agent-loop-item-by-item.md), and execution. `exec` and `wait` only drive a cell and hold no lock while it runs, so a nested call never waits for its own cell.
+5. A nested tool call passes through the same pipeline as a direct call: validation, the lock from [ADR-0012](0012-run-the-agent-loop-item-by-item.md), and execution. `exec` and `wait` only drive a cell and hold no lock while it runs, so a nested call never waits for its own cell.
 6. Each nested call is a turn item with its cell ID and the script line that made it. It is committed before it runs, and the timeline shows it under its cell.
 7. Nested results stay out of model requests. The model sees only the values that the script outputs and the value of its last expression.
 8. `exec` returns a running result with a cell ID after its yield time, which is 10 seconds by default as in Codex. `wait` continues a cell or ends it.
 9. Interrupt input makes the running cell yield at once.
-10. A nested call that waits for approval keeps its cell running, and the cell reports the wait to the model.
+10. Nested calls run without approvals or an OS sandbox, like direct calls under [ADR-0019](0019-run-tools-without-approvals-or-a-sandbox.md). The code mode script itself remains isolated.
 11. `store` and `load` keep JSON values for the thread between cells. A long process, such as a development server, lives in a command session of the server, never in a script.
 12. Helper functions, such as `search`, `view`, and `edit`, call nested tools and add no access of their own. A delegation helper calls the coordinator-only task tool from [ADR-0010](0010-give-agents-orchestration-as-native-tools.md). The server creates the dispatch when the task is ready, as [ADR-0007](0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md) describes.
 13. After a crash, a running cell ends as interrupted. Its committed nested calls show the model what ran, and the cell is never replayed automatically.
@@ -44,15 +44,15 @@ Models work through code mode as in Codex. `exec` runs JavaScript in an isolated
 
 - **Direct tools only, as in pi by default.** GPT-6 models would work outside the format that they were trained on, and every intermediate output would enter the context.
 - **Code mode as an option beside direct tools.** It doubles the surface that each model learns and that each profile tests.
-- **A full runtime in the server process, as in Eta.** A script could block, leak, or crash the server, and shell and network access would bypass approvals.
+- **A full runtime in the server process, as in Eta.** A script could block, leak, or crash the server, and direct shell and network access would bypass the tool pipeline.
 - **Live objects between cells, as in Eta.** They cannot be committed and disappear on a restart.
 
 ## Consequences
 
 Intermediate tool outputs stay out of the context, and a script can run independent calls in parallel.
-Approvals, the timeline, and crash recovery all have to handle nested calls.
+The timeline and crash recovery handle nested calls.
 Claude sends scripts as escaped JSON strings, so its edit error rate needs the evaluation in item 14.
-The runtime is a new runtime dependency or a new component. A later ADR chooses it after a test of yield, pending approvals, and cancellation, as [ADR-0001](0001-build-on-effect-and-effect-ui.md) requires. `@earendil-works/pi-codemode` with QuickJS is the first candidate.
+The runtime is a new runtime dependency or a new component. A later ADR chooses it after a test of yield and cancellation, as [ADR-0001](0001-build-on-effect-and-effect-ui.md) requires. `@earendil-works/pi-codemode` with QuickJS is the first candidate.
 Self-extending capabilities, such as the Eta `esmrunandkeep` tool, need a separate decision.
 
 ## References

@@ -79,6 +79,10 @@ An interrupt stops a Claude response through the CLI's interrupt request. Whethe
 Every long tool needs a yield time and a way to continue, such as a command session or a code mode cell.
 Compaction and code mode follow in [ADR-0013](0013-compact-the-history-in-phases.md) and [ADR-0014](0014-work-through-code-mode.md).
 
+## Later clarification
+
+2026-12-03: The run lock still coordinates different tools in the same run. `apply_patch` also locks affected files against other `apply_patch` calls that share the file mutation service, including across runs and threads. This lock is not an alternative to the run lock. It does not cover commands or processes outside Harness.
+
 ## References
 
 - Codex sampling loop and tool dispatch at item close: [`codex-rs/core/src/session/turn.rs` at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/session/turn.rs).

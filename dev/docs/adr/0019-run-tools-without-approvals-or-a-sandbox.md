@@ -1,0 +1,33 @@
+# ADR-0019: Run tools without approvals or a sandbox
+
+**Date:** 2026-12-03
+
+**Status:** Proposed
+
+## Context
+
+[ADR-0009](0009-own-the-agent-loop-and-call-providers-as-models.md) gives the agent loop ownership of tool execution and approvals. The first file tools need a policy that works the same way for every provider. This ADR stays Proposed until command tools land and follow the same policy.
+
+## Decision
+
+Run tools with the Harness process's OS permissions, without approval requests and without an OS sandbox, as pi does. Use the thread's worktree as the default working directory, not as a path restriction.
+
+The agent loop still owns execution. It validates arguments, applies the declared run lock mode, commits the start before invoking the tool, and records the result. Direct calls and future nested calls use this same pipeline. This changes the approval policy in ADR-0009, not its ownership rule. A later decision could add an approval step here. The proposed code mode runtime remains isolated.
+
+## Alternatives considered
+
+- **Codex sandbox with escalation.** An OS sandbox limits the files and resources a tool can reach, and a user can approve exceptions. This would add platform-specific policy and escalation to the first tools. Worktree separation and OS permissions are the initial operating model instead.
+- **Claude Code permission rules.** Allow, ask, and deny rules can limit which tools and operations an agent uses. Harness would need its own rule evaluation and approval interaction for consistent behavior across providers. Defer these until there is a reason to ship them.
+- **Restrict tool paths to the worktree.** This would constrain the file tools but not command tools, which can open paths directly through their processes. It would not enforce one boundary across the tool set without an OS sandbox.
+
+## Consequences
+
+- An agent can read, change, or delete files the Harness process can access, including files outside its worktree. There is no approval prompt to catch a mistake.
+- Prompt injection in files or tool output can cause an agent to disclose reachable credentials or other private data through model requests or future network-capable tools. Keep credentials outside the account or environment that runs Harness when the agent does not need them.
+- The worktree is the main operational safety boundary, but it does not enforce access. Concurrent agents can still read and modify the same files or reach other worktrees. The run lock and file mutation lock coordinate specific tool calls, not all agent activity.
+- No provider's permission settings authorize Harness tools. Revisit this policy if approval or containment becomes necessary.
+
+## References
+
+- [ADR-0009](0009-own-the-agent-loop-and-call-providers-as-models.md), [ADR-0012](0012-run-the-agent-loop-item-by-item.md), and [ADR-0014](0014-work-through-code-mode.md).
+- [pi safety guidance at `d1b37c4`](https://github.com/earendil-works/pi/blob/d1b37c4a9e473203244dec74d1beb49cf35bf85a/packages/coding-agent/docs/security.md).

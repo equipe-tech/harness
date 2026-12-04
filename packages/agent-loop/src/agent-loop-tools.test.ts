@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
 
 import {
   assistantText,
@@ -11,12 +14,194 @@ import {
   signal,
   stop,
   thread,
-  testToolDefinition,
+  testTool,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { ThreadStore } from './thread-store.ts'
-import type { Tool } from './tool-registry.ts'
+import { ToolOutputSpill } from './tool-output.ts'
+import { defineTool, ToolFailure } from './tool-registry.ts'
+import type { Tool, ToolLockMode } from './tool-registry.ts'
+
+test('reports invalid arguments to the model without starting the tool', async () => {
+  let invoked = false
+
+  const provider = scriptedProvider([
+    () => Stream.make(toolCall('lookup', 'lookup', { path: 42 }), responseEnded('ToolUse')),
+    stop,
+  ])
+
+  const events = await runWithLoop(
+    provider.layer,
+    [
+      defineTool({
+        name: 'lookup',
+        description: 'Look up a file.',
+        inputSchema: Schema.Struct({ path: Schema.String }),
+        lockMode: 'shared',
+        run: ({ path }) => {
+          invoked = true
+
+          return Effect.succeed(path)
+        },
+      }),
+    ],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'find a file', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  expect(invoked).toBe(false)
+  expect(events.some((event) => event._tag === 'ToolCallStarted')).toBe(false)
+
+  expect(provider.requestAt(1).messages.find(({ _tag }) => _tag === 'ToolResult')).toMatchObject({
+    outcome: {
+      _tag: 'Failed',
+      message: expect.stringMatching(/Invalid arguments for lookup:.*path/s),
+    },
+  })
+})
+
+const dumpOutputs = async (parent: string, run: () => Effect.Effect<Schema.Json, ToolFailure>) => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('dump', 'first_dump'),
+        toolCall('dump', 'second_dump'),
+        responseEnded('ToolUse'),
+      ),
+    stop,
+  ])
+
+  await runWithLoop(
+    provider.layer,
+    [testTool('dump', { lockMode: 'shared', run })],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(thread, 'dump the output', 'Interrupt')
+
+      yield* loop.run(thread)
+    }),
+    undefined,
+    undefined,
+    ToolOutputSpill.layer(parent),
+  )
+
+  return provider.requestAt(1).messages.filter((message) => message._tag === 'ToolResult')
+}
+
+const spillPath = (result: Awaited<ReturnType<typeof dumpOutputs>>[number] | undefined) => {
+  const content = result?.outcome._tag === 'Completed' ? result.outcome.content : null
+  const preview = Schema.decodeUnknownSync(Schema.String)(content)
+  const path = /\[Output truncated\. Full output: ([^\n]+)\]$/.exec(preview)?.[1]
+
+  if (!path) {
+    throw new Error('Expected a full output path.')
+  }
+
+  return { path, preview }
+}
+
+test('saves complete oversized outputs in one thread directory and gives the model bounded previews', async () => {
+  const output = '📘'.repeat(20_000)
+
+  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+
+  try {
+    const [first, second] = await dumpOutputs(parent, () => Effect.succeed(output))
+
+    const { path, preview } = spillPath(first)
+    const other = spillPath(second)
+
+    expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(51_200)
+    expect(preview).toMatch(/^📘+\n\[Output truncated/u)
+    expect(dirname(path)).toBe(dirname(other.path))
+    expect(basename(path)).toMatch(/^first_dump-/)
+    expect(basename(other.path)).toMatch(/^second_dump-/)
+
+    expect(await readFile(path, 'utf8')).toBe(output)
+
+    expect(await readFile(other.path, 'utf8')).toBe(output)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test('reports a successful preview when the full output cannot be saved', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+
+  const blocked = join(parent, 'not-a-directory')
+  const output = 'line\n'.repeat(20_000)
+
+  try {
+    await writeFile(blocked, 'do not overwrite')
+
+    const [first] = await dumpOutputs(blocked, () => Effect.succeed(output))
+
+    expect(first?.outcome).toMatchObject({
+      _tag: 'Completed',
+      content: expect.stringMatching(
+        /^line\n[\s\S]+\[Output truncated\. Could not save the full output\.\]$/,
+      ),
+    })
+
+    expect(await readFile(blocked, 'utf8')).toBe('do not overwrite')
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test('keeps an oversized tool failure failed when its spill cannot be saved', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'harness-failed-spill-test-'))
+
+  const blocked = join(parent, 'not-a-directory')
+
+  try {
+    await writeFile(blocked, 'unchanged')
+
+    const [first] = await dumpOutputs(blocked, () =>
+      Effect.fail(new ToolFailure({ message: '📘'.repeat(20_000) })),
+    )
+
+    const outcome = first?.outcome
+
+    if (outcome?._tag !== 'Failed') {
+      throw new Error('Expected the tool result to remain failed.')
+    }
+
+    expect(outcome.message).toMatch(
+      /^📘+\n\[Output truncated\. Could not save the full output\.\]$/u,
+    )
+
+    expect(Buffer.byteLength(outcome.message)).toBeLessThanOrEqual(51_200)
+
+    expect(await readFile(blocked, 'utf8')).toBe('unchanged')
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test('keeps structured tool output structured even above the text cap', async () => {
+  const output = { rows: ['data'.repeat(20_000)] }
+
+  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+
+  try {
+    const [first] = await dumpOutputs(parent, () => Effect.succeed(output))
+
+    expect(first?.outcome).toEqual({ _tag: 'Completed', content: output })
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
 
 test('starts a tool before its response ends', async () => {
   const storeForTool = Deferred.makeUnsafe<typeof ThreadStore.Service>()
@@ -34,9 +219,8 @@ test('starts a tool before its response ends', async () => {
   ])
 
   const tools: Array<Tool> = [
-    {
-      ...testToolDefinition('read'),
-      parallel: true,
+    testTool('read', {
+      lockMode: 'shared',
       run: () =>
         Effect.gen(function* () {
           const store = yield* Deferred.await(storeForTool)
@@ -52,7 +236,7 @@ test('starts a tool before its response ends', async () => {
 
           return 'contents'
         }),
-    },
+    }),
   ]
 
   const { events, committed } = await runWithLoop(
@@ -99,27 +283,27 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
 
   const tracked = (
     name: string,
-    parallel: boolean,
+    lockMode: ToolLockMode,
     started: Deferred.Deferred<void>,
     release: Effect.Effect<void>,
-  ): Tool => ({
-    ...testToolDefinition(name),
-    parallel,
-    run: () =>
-      Effect.gen(function* () {
-        seen.set(name, [...active])
+  ): Tool =>
+    testTool(name, {
+      lockMode,
+      run: () =>
+        Effect.gen(function* () {
+          seen.set(name, [...active])
 
-        active.add(name)
+          active.add(name)
 
-        yield* signal(started)
+          yield* signal(started)
 
-        yield* release
+          yield* release
 
-        active.delete(name)
+          active.delete(name)
 
-        return name
-      }),
-  })
+          return name
+        }),
+    })
 
   const provider = scriptedProvider([
     () =>
@@ -147,10 +331,10 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
   ])
 
   const tools = [
-    tracked('first', true, firstStarted, Deferred.await(readers)),
-    tracked('second', true, secondStarted, Deferred.await(readers)),
-    tracked('exclusive', false, exclusiveStarted, Deferred.await(exclusive)),
-    tracked('late', true, Deferred.makeUnsafe(), Effect.void),
+    tracked('first', 'shared', firstStarted, Deferred.await(readers)),
+    tracked('second', 'shared', secondStarted, Deferred.await(readers)),
+    tracked('exclusive', 'exclusive', exclusiveStarted, Deferred.await(exclusive)),
+    tracked('late', 'shared', Deferred.makeUnsafe(), Effect.void),
   ]
 
   await runWithLoop(
@@ -193,21 +377,19 @@ test('completes sibling tool calls after a tool defects', async () => {
   ])
 
   const tools: Array<Tool> = [
-    {
-      ...testToolDefinition('defective'),
-      parallel: true,
+    testTool('defective', {
+      lockMode: 'shared',
       run: () =>
         Deferred.await(siblingStarted).pipe(Effect.andThen(Effect.die(new Error('Tool defect')))),
-    },
-    {
-      ...testToolDefinition('sibling'),
-      parallel: true,
+    }),
+    testTool('sibling', {
+      lockMode: 'shared',
       run: () =>
         signal(siblingStarted).pipe(
           Effect.andThen(Deferred.await(siblingRelease)),
           Effect.as('sibling result'),
         ),
-    },
+    }),
   ]
 
   const events = await runWithLoop(
@@ -269,17 +451,15 @@ test('delivers tool results in call order after reverse completion', async () =>
   ])
 
   const tools: Array<Tool> = [
-    {
-      ...testToolDefinition('first'),
-      parallel: true,
+    testTool('first', {
+      lockMode: 'shared',
       run: () =>
         signal(firstStarted).pipe(Effect.andThen(Deferred.await(firstRelease)), Effect.as('one')),
-    },
-    {
-      ...testToolDefinition('second'),
-      parallel: true,
+    }),
+    testTool('second', {
+      lockMode: 'shared',
       run: () => signal(secondReturned).pipe(Effect.as('two')),
-    },
+    }),
   ]
 
   const events = await runWithLoop(
@@ -327,8 +507,8 @@ test('delivers tool results in call order after reverse completion', async () =>
 
   expect(messages?.find((message) => message._tag === 'ModelResponse')?.items).toEqual([
     { _tag: 'AssistantText', text: 'reading' },
-    { _tag: 'ToolCall', toolCallId: ToolCallId.make('first'), name: 'first', arguments: null },
-    { _tag: 'ToolCall', toolCallId: ToolCallId.make('second'), name: 'second', arguments: null },
+    { _tag: 'ToolCall', toolCallId: ToolCallId.make('first'), name: 'first', arguments: {} },
+    { _tag: 'ToolCall', toolCallId: ToolCallId.make('second'), name: 'second', arguments: {} },
   ])
 
   expect(messages?.filter((message) => message._tag === 'ToolResult')).toEqual([

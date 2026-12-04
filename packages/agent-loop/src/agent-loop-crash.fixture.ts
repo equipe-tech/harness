@@ -5,7 +5,7 @@ import {
   scriptedProvider,
   signal,
   thread,
-  testToolDefinition,
+  testTool,
   toolCall,
   writeMarker,
 } from './agent-loop.fixture.ts'
@@ -34,12 +34,11 @@ const provider = scriptedProvider([
 ])
 
 const tools = [
-  {
-    ...testToolDefinition('write-marker'),
-    parallel: false,
+  testTool('write-marker', {
+    lockMode: 'exclusive',
     run: () =>
       writeMarker(marker).pipe(Effect.andThen(signal(started)), Effect.andThen(Effect.never)),
-  },
+  }),
 ]
 
 await Effect.runPromise(

@@ -23,6 +23,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Accepted |
 | [0017](adr/0017-serialize-chatgpt-credential-changes-across-processes.md) | Harness processes serialize ChatGPT credential changes through one lock file | Accepted |
 | [0018](adr/0018-bind-each-run-to-its-provider-account.md) | The thread history binds each run to the provider account that served it | Accepted |
+| [0019](adr/0019-run-tools-without-approvals-or-a-sandbox.md) | Tools run with the Harness process's permissions, without approvals or an OS sandbox | Proposed |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -44,9 +45,9 @@ harness CLI ──────local socket───┘        │              �
 | Orchestration | Deciders, the transactional commit, the outbox worker, tasks, dispatches, and mailboxes |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compaction and automated retries are later steps |
 | Code mode | Runs model scripts in an isolated runtime whose only reach is nested tool calls |
-| Tools | File, command, and orchestration operations that the agent loop runs for a model, with approvals and a read-write lock per run |
+| `packages/tools` | File operations that run without approvals or an OS sandbox. `read` shares the run lock; `apply_patch` takes it exclusively and uses a file mutation service to coordinate patches across threads. Command and orchestration tools are later steps |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items and usage. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
-| Web app | Renders projects, threads, the run timeline, and approval requests with Effect UI |
+| Web app | Renders projects, threads, and the run timeline with Effect UI |
 | CLI | Calls the RPC group for people and scripts |
 
 The remaining package names are decided when each component lands.
@@ -65,6 +66,8 @@ The loop carries the configured thinking level and speed from `ModelSettings` in
 
 Each request carries the provider account bound to its run. On the first request of a run, a provider with accounts reports the serving account, and the loop commits `ProviderAccountBound`. Later requests of the run, including those after a restart, carry that account. The provider fails with `AccountChanged` before it sends a request under another account. Only input queued after `ProviderAccountChanged` starts a new run under the current account. That run carries the input queued before the change.
 
+The tool pipeline uses each tool's argument schema to describe the tool and validate incoming arguments. The loop supplies the thread's working directory and the call identity. Tools declare a shared, exclusive, or no run lock. The direct response runner caps text output at 50 KiB and saves the full output in a private directory for the thread. A caller can omit this projection to retain the complete result. `read` caps its own output and gives the next line offset instead of spilling.
+
 The Codex provider translates the requested speed to its backend request. It puts the system prompt first, replays committed history on each request, and uses a stable prompt cache key per thread. It passes tool calls to the loop as each SSE output item closes. An interrupt aborts the HTTP request. After HTTP 401, the provider waits for credential recovery before retrying once on the same account. An interrupt stops the wait without stopping a refresh in progress in the auth layer. There is no process or held tool exchange.
 
 The Claude provider reuses a CLI process only when the request extends the acknowledged history and matches the process launch settings. The agent loop receives each closed tool call and supplies committed results in the next request. On reuse, the provider checks for reported billing restrictions before matching those results to the CLI's in-band MCP requests. The CLI can report a charge after the reply has started another model call. [ADR-0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) describes this window. The provider also retires the process on interrupt, eviction, or one hour of inactivity while parked. A replacement imports the committed history.
@@ -75,7 +78,7 @@ The target flow adds the server, outbox, and compaction:
 2. The decider produces events and a side-effect intent to start a run. One transaction commits both.
 3. The outbox worker starts the agent loop for the thread.
 4. The loop sends a model request built from the thread history after its latest compaction. The provider reuses a provider session only when it holds a prefix of that history.
-5. A tool call from the model starts when its item closes in the stream, after any approval. A nested call starts when its code mode cell makes it. The cell sends the call to the same tool pipeline, which applies approval and the lock and commits the call before it runs.
+5. A tool call from the model starts when its item closes in the stream. A nested call starts when its code mode cell makes it. Both use the same tool pipeline, which validates arguments, takes the run lock for operations that need it, and commits the start before execution.
 6. The server commits each closed item before its effect and publishes it in sequence order. Streaming deltas are published but not stored.
 7. Input during the run arrives as an interrupt, a follow-up, or a cancel. An interrupt stops the response, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.
 8. The loop compacts the history before the run, between model requests, on a context overflow, and after the run.

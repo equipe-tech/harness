@@ -46,6 +46,16 @@
         "effect": "catalog:",
       },
     },
+    "packages/tools": {
+      "name": "@harness/tools",
+      "dependencies": {
+        "@harness/agent-loop": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@harness/contracts": "workspace:*",
+      },
+    },
   },
   "catalog": {
     "@effect/platform-bun": "4.2.0",
@@ -123,6 +133,8 @@
     "@harness/provider-claude": ["@harness/provider-claude@workspace:packages/provider-claude"],
 
     "@harness/provider-codex": ["@harness/provider-codex@workspace:packages/provider-codex"],
+
+    "@harness/tools": ["@harness/tools@workspace:packages/tools"],
 
     "@interfere/landmines": ["@interfere/landmines@0.4.0", "", { "dependencies": { "@babel/parser": "8.0.4", "@babel/types": "8.0.4", "@oxlint/plugins": "1.81.0", "jsonc-parser": "3.3.1", "oxc-resolver": "11.24.2", "zod": "4.6.6" }, "peerDependencies": { "oxlint": ">=1.81.0" } }, "sha512-/ylJn+5umWpQvnDJYtYQRq4ul1p3LevAf02r74tx0VBYJky61AQvfAjST6HVNXVWrMLg+PIKvg+fm0946GqfHg=="],
 
