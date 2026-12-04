@@ -58,6 +58,7 @@ export class ThreadCatalog extends Context.Service<
   ThreadCatalog,
   {
     readonly create: (thread: StoredThread) => Effect.Effect<ThreadId, ThreadCatalogError>
+    readonly exists: (id: ThreadId) => Effect.Effect<boolean, ThreadCatalogError>
     readonly find: (id: ThreadId) => Effect.Effect<Option.Option<StoredThread>, ThreadCatalogError>
     readonly updateSettings: (
       id: ThreadId,
@@ -115,6 +116,11 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )
     },
+    exists: (id) =>
+      sql`SELECT 1 FROM threads WHERE id = ${id}`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
+      ),
     find: (id) =>
       find(id).pipe(
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
@@ -130,8 +136,11 @@ export const threadCatalogLayer = (filename: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const directory = dirname(filename)
 
-      yield* fs.makeDirectory(dirname(filename), { recursive: true, mode: 0o700 })
+      yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+
+      yield* fs.chmod(directory, 0o700)
 
       return Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
         Layer.provide(SqliteClient.layer({ filename })),

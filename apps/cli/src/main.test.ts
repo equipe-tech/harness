@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -13,7 +14,7 @@ import type { Option } from 'effect'
 import { ThreadCatalog, threadCatalogLayer } from './harness-runtime.ts'
 import type { StoredThread } from './harness-runtime.ts'
 
-const binary = fileURLToPath(new URL('./main.ts', import.meta.url))
+const entrypoint = fileURLToPath(new URL('./main.ts', import.meta.url))
 
 const provider = fileURLToPath(
   new URL('../../../packages/provider-claude/src/claude-stub.fixture.ts', import.meta.url),
@@ -21,7 +22,10 @@ const provider = fileURLToPath(
 
 const home = await realpath(await mkdtemp(join(tmpdir(), 'harness-cli-')))
 
-const cwd = join(home, 'project', 'subdir')
+const binary = join(home, 'harness.js')
+const project = join(home, 'project ')
+const neighboringProject = join(home, 'project')
+const cwd = join(project, 'subdir')
 const other = join(home, 'elsewhere')
 const bin = join(home, 'bin')
 const resumeHome = join(home, 'resume')
@@ -30,7 +34,7 @@ const filename = join(concurrencyHome, '.harness', 'threads.sqlite')
 
 const start = (stateDirectory: string, directory: string, args: ReadonlyArray<string>) =>
   Bun.spawn({
-    cmd: [binary, ...args],
+    cmd: [process.execPath, binary, ...args],
     cwd: directory,
     detached: true,
     env: {
@@ -60,32 +64,7 @@ const threadFrom = (out: string) => {
   return ThreadId.make(id)
 }
 
-const observeResume = async () => {
-  const created = await result(
-    start(resumeHome, cwd, ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'first run']),
-  )
-
-  const id = threadFrom(created.out)
-  const promptFile = join(resumeHome, 'prompt')
-
-  const createdPrompt = await readFile(promptFile, 'utf8')
-
-  await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
-
-  const resumed = await result(start(resumeHome, other, ['--thread', id, 'ordered-read']))
-
-  const resumedPrompt = await readFile(promptFile, 'utf8')
-
-  const idle = await result(start(resumeHome, other, ['--thread', id]))
-
-  const launches = await readFile(join(resumeHome, 'launches'), 'utf8')
-
-  const models = await readFile(join(resumeHome, 'models'), 'utf8')
-
-  return { id, created, resumed, idle, launches, createdPrompt, resumedPrompt, models }
-}
-
-const seedOpenRun = async (stateDirectory: string, model: string) => {
+const seedThread = async (stateDirectory: string, model: string, directory = cwd) => {
   const database = join(stateDirectory, '.harness', 'threads.sqlite')
   const catalog = threadCatalogLayer(database)
   const store = ThreadStore.sqlite(database)
@@ -95,7 +74,7 @@ const seedOpenRun = async (stateDirectory: string, model: string) => {
       const threads = yield* ThreadCatalog
 
       return yield* threads.create({
-        cwd,
+        cwd: directory,
         systemPrompt: 'Saved instructions.',
         model,
         thinking: 'medium',
@@ -104,6 +83,12 @@ const seedOpenRun = async (stateDirectory: string, model: string) => {
       })
     }).pipe(Effect.provide(catalog)),
   )
+
+  return { id, catalog, store }
+}
+
+const seedOpenRun = async (stateDirectory: string, model: string, account?: string) => {
+  const { id, catalog, store } = await seedThread(stateDirectory, model)
 
   const inputId = InputId.make('accepted-input')
   const runId = RunId.make('open-run')
@@ -120,6 +105,10 @@ const seedOpenRun = async (stateDirectory: string, model: string) => {
       })
 
       yield* events.append(id, { _tag: 'InputAccepted', inputId, runId })
+
+      if (account) {
+        yield* events.append(id, { _tag: 'ProviderAccountBound', runId, account })
+      }
     }).pipe(Effect.provide(store)),
   )
 
@@ -138,8 +127,14 @@ const collect = async (child: HarnessProcess, onText: (text: string) => void) =>
   return text
 }
 
-const observeConcurrency = async () => {
-  const child = start(concurrencyHome, cwd, ['--model', 'claude-opus-5-5', 'hang'])
+const stop = (child: HarnessProcess) => {
+  if (child.exitCode === null) {
+    process.kill(-child.pid, 'SIGKILL')
+  }
+}
+
+const startStreamingThread = async (state: string) => {
+  const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'])
   const ready = Promise.withResolvers<ThreadId>()
 
   const ending = result(
@@ -159,45 +154,88 @@ const observeConcurrency = async () => {
       }),
     ])
 
-    const contender = start(concurrencyHome, other, ['--thread', id, 'must not be queued'])
+    return { child, id, ending }
+  } catch (error) {
+    stop(child)
 
-    const duplicate = await result(
+    throw error
+  }
+}
+
+const observeConcurrency = async ({
+  child,
+  id,
+  ending,
+}: Awaited<ReturnType<typeof startStreamingThread>>) => {
+  const contender = start(concurrencyHome, other, ['--thread', id, 'must not be queued'])
+
+  const [duplicate, different] = await Promise.all([
+    result(
       contender,
       collect(contender, (text) => {
         if (text.startsWith(`Thread ${id} in `)) {
-          process.kill(-contender.pid, 'SIGKILL')
+          stop(contender)
         }
       }),
-    )
+    ),
+    result(start(concurrencyHome, other, ['--model', 'claude-opus-5-5', 'different thread'])),
+  ])
 
-    const different = await result(
-      start(concurrencyHome, other, ['--model', 'claude-opus-5-5', 'different thread']),
-    )
+  process.kill(-child.pid, 'SIGINT')
 
-    process.kill(-child.pid, 'SIGINT')
+  const cancelled = await ending
+
+  const history = await Effect.runPromise(
+    Effect.service(ThreadStore).pipe(
+      Effect.flatMap((store) => store.read(id)),
+      Effect.provide(ThreadStore.sqlite(filename)),
+    ),
+  )
+
+  return { duplicate, different, cancelled, history }
+}
+
+const observeCancellationFailure = async () => {
+  const state = join(home, 'cancel-write-failure')
+  const database = join(state, '.harness', 'threads.sqlite')
+
+  const { child, id, ending } = await startStreamingThread(state)
+
+  try {
+    using sqlite = new Database(database)
+
+    sqlite.run(`
+      CREATE TRIGGER reject_run_cancel BEFORE INSERT ON thread_events
+      WHEN json_extract(NEW.payload, '$._tag') = 'RunCancelled'
+      BEGIN SELECT RAISE(ABORT, 'cancellation write failed'); END
+    `)
+
+    child.kill('SIGINT')
 
     const cancelled = await ending
 
     const history = await Effect.runPromise(
-      Effect.gen(function* () {
-        const store = yield* ThreadStore
-
-        return yield* store.read(id)
-      }).pipe(Effect.provide(ThreadStore.sqlite(filename))),
+      Effect.service(ThreadStore).pipe(
+        Effect.flatMap((store) => store.read(id)),
+        Effect.provide(ThreadStore.sqlite(database)),
+      ),
     )
 
-    return { duplicate, different, cancelled, history }
+    return { cancelled, history }
   } finally {
-    if (child.exitCode === null) {
-      process.kill(-child.pid, 'SIGKILL')
-    }
+    stop(child)
   }
 }
 
 beforeAll(async () => {
-  await Promise.all([mkdir(cwd, { recursive: true }), mkdir(other), mkdir(bin)])
+  await Promise.all([
+    mkdir(cwd, { recursive: true }),
+    mkdir(neighboringProject),
+    mkdir(other),
+    mkdir(bin),
+    Bun.build({ entrypoints: [entrypoint], outdir: home, target: 'bun', naming: 'harness.js' }),
+  ])
 
-  const project = join(home, 'project')
   const git = Bun.spawnSync(['git', 'init', '-q', project])
 
   if (!git.success) {
@@ -206,6 +244,7 @@ beforeAll(async () => {
 
   await Promise.all([
     writeFile(join(project, 'AGENTS.md'), 'Root project instruction.'),
+    writeFile(join(neighboringProject, 'AGENTS.md'), 'Unrelated project instruction.'),
     writeFile(join(cwd, 'AGENTS.md'), 'Nested project instruction.'),
     writeFile(join(cwd, 'marker.txt'), 'marker from the project'),
     writeFile(
@@ -231,67 +270,136 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
 afterAll(() => rm(home, { recursive: true, force: true }))
 
 describe('thread resume', () => {
-  let resume: Awaited<ReturnType<typeof observeResume>>
+  const promptFile = join(resumeHome, 'prompt')
+  let created: Awaited<ReturnType<typeof result>>
+  let id: ThreadId
+  let createdPrompt: string
+  let resumed: Awaited<ReturnType<typeof result>>
+  let resumedPrompt: string
+  let idle: Awaited<ReturnType<typeof result>>
+  let launches: string
+  let models: string
 
   beforeAll(async () => {
-    resume = await observeResume()
+    created = await result(
+      start(resumeHome, cwd, ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'first run']),
+    )
+
+    id = threadFrom(created.out)
+
+    createdPrompt = await readFile(promptFile, 'utf8')
+  })
+
+  beforeAll(async () => {
+    await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
+
+    resumed = await result(start(resumeHome, other, ['--thread', id, 'ordered-read']))
+
+    resumedPrompt = await readFile(promptFile, 'utf8')
+  })
+
+  beforeAll(async () => {
+    idle = await result(start(resumeHome, other, ['--thread', id]))
+
+    launches = await readFile(join(resumeHome, 'launches'), 'utf8')
+
+    models = await readFile(join(resumeHome, 'models'), 'utf8')
   })
 
   test('resumes with the original working directory and project instructions', () => {
-    expect(resume.created.code).toBe(0)
-    expect(resume.resumed.code).toBe(0)
-    expect(resume.resumed.out).toContain(`Thread ${resume.id} in ${cwd}`)
-    expect(resume.idle).toMatchObject({ code: 0, out: expect.stringContaining('Nothing to run.') })
-    expect(resume.launches.trimEnd().split('\n')).toEqual([cwd, cwd])
+    expect(created.code).toBe(0)
+    expect(resumed.code).toBe(0)
+    expect(resumed.out).toContain(`Thread ${id} in ${cwd}`)
+    expect(idle).toMatchObject({ code: 0, out: expect.stringContaining('Nothing to run.') })
+    expect(launches.trimEnd().split('\n')).toEqual([cwd, cwd])
 
-    expect(resume.createdPrompt).toContain('Root project instruction.')
-    expect(resume.createdPrompt).toContain('Nested project instruction.')
-    expect(resume.resumedPrompt).toBe(resume.createdPrompt)
+    expect(createdPrompt).toContain('Root project instruction.')
+    expect(createdPrompt).toContain('Nested project instruction.')
+    expect(createdPrompt).not.toContain('Unrelated project instruction.')
+    expect(resumedPrompt).toBe(createdPrompt)
   })
 
   test('prints all streamed text in order with tool calls and the summary', () => {
-    expect(resume.resumed.out.trimEnd().split('\n').slice(2)).toEqual([
+    expect(resumed.out.trimEnd().split('\n').slice(2)).toEqual([
       `Reading marker: ${'.'.repeat(300)}`,
       'Call read (toolu_1): {"path":"marker.txt"}',
       'Result (toolu_1) Completed: marker from the project',
       '[{"id":"mcp-11","value":"marker from the project","failed":false}]',
-      expect.stringContaining(`Resume: harness --thread ${resume.id} | Requests: 2`),
+      expect.stringContaining(`Resume: harness --thread ${id} | Requests: 2`),
     ])
   })
 
   test('resumes with the stored model when --model is absent', () => {
-    expect(resume.models.trimEnd().split('\n')).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
+    expect(models.trimEnd().split('\n')).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
   })
 })
 
-describe('open run settings', () => {
-  const state = join(home, 'open-settings')
-  let mode: Awaited<ReturnType<typeof result>>
-  let model: Awaited<ReturnType<typeof result>>
+describe.each([
+  ['--tool-mode', 'direct'],
+  ['--model', 'claude-opus-5-5'],
+  ['--thinking', 'high'],
+  ['--speed', 'fast'],
+])('open run settings %s', (flag, value) => {
+  const state = join(home, `open-settings${flag}`)
+  let resumed: Awaited<ReturnType<typeof result>>
   let saved: Option.Option<StoredThread>
 
   beforeAll(async () => {
-    const { id, catalog } = await seedOpenRun(state, 'gpt-6.2-sol')
+    const { id, catalog } = await seedOpenRun(state, 'gpt-6.2-sol', 'cli-settings-fixture')
 
-    mode = await result(start(state, other, ['--thread', id, '--tool-mode', 'direct']))
-
-    model = await result(start(state, other, ['--thread', id, '--model', 'claude-opus-5-5']))
+    resumed = await result(start(state, other, ['--thread', id, flag, value]))
 
     saved = await Effect.runPromise(
       ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
     )
   })
 
-  test('refuses tool mode and model changes without changing saved settings', () => {
-    const refused = {
+  test('refuses the change without changing saved settings', () => {
+    expect(resumed).toMatchObject({
       code: 1,
       out: '',
       err: expect.stringContaining('--model, --thinking, --speed, or --tool-mode'),
-    }
+    })
 
-    expect(model).toMatchObject(refused)
-    expect(mode).toMatchObject(refused)
-    expect(saved).toMatchObject({ _tag: 'Some', value: { model: 'gpt-6.2-sol', toolMode: 'code' } })
+    expect(saved).toMatchObject({
+      _tag: 'Some',
+      value: { model: 'gpt-6.2-sol', thinking: 'medium', speed: 'standard', toolMode: 'code' },
+    })
+  })
+})
+
+describe('unavailable saved directory', () => {
+  const state = join(home, 'unavailable-directory')
+  const directory = join(home, 'removed-project')
+  let resumed: Awaited<ReturnType<typeof result>>
+  let history: ReadonlyArray<ThreadEvent>
+  let saved: Option.Option<StoredThread>
+
+  beforeAll(async () => {
+    const { id, catalog, store } = await seedThread(state, 'claude-opus-5-5', directory)
+
+    resumed = await result(
+      start(state, other, ['--thread', id, '--tool-mode', 'direct', 'new input']),
+    )
+
+    history = await Effect.runPromise(
+      ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
+    )
+
+    saved = await Effect.runPromise(
+      ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
+    )
+  })
+
+  test('refuses to save settings or queue a prompt for a missing directory', () => {
+    expect(resumed).toMatchObject({
+      code: 1,
+      out: '',
+      err: expect.stringContaining(`saved working directory ${JSON.stringify(directory)}`),
+    })
+
+    expect(history).toEqual([])
+    expect(saved).toMatchObject({ _tag: 'Some', value: { toolMode: 'code' } })
   })
 })
 
@@ -329,10 +437,21 @@ describe('open run recovery', () => {
 })
 
 describe('active thread', () => {
+  let streaming: Awaited<ReturnType<typeof startStreamingThread>>
   let concurrency: Awaited<ReturnType<typeof observeConcurrency>>
 
   beforeAll(async () => {
-    concurrency = await observeConcurrency()
+    streaming = await startStreamingThread(concurrencyHome)
+  })
+
+  beforeAll(async () => {
+    concurrency = await observeConcurrency(streaming)
+  })
+
+  afterAll(() => {
+    if (streaming) {
+      stop(streaming.child)
+    }
   })
 
   test('refuses a second process on an active thread but runs a different thread', () => {
@@ -359,5 +478,22 @@ describe('active thread', () => {
     })
 
     expect(concurrency.history.at(-1)?._tag).toBe('RunCancelled')
+  })
+})
+
+describe('cancellation write failure', () => {
+  let cancellation: Awaited<ReturnType<typeof observeCancellationFailure>>
+
+  beforeAll(async () => {
+    cancellation = await observeCancellationFailure()
+  })
+
+  test('reports the write failure and exits with 130 without recording cancellation', () => {
+    expect(cancellation.cancelled).toMatchObject({
+      code: 130,
+      err: expect.stringContaining('Could not cancel the run: could not append thread history.'),
+    })
+
+    expect(cancellation.history.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'InputAccepted'])
   })
 })

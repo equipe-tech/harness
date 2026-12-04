@@ -131,7 +131,7 @@ const gitRoot = (cwd: string) =>
 
     const [code, output] = await Promise.all([git.exited, git.stdout.text()])
 
-    return code === 0 ? output.trimEnd() : cwd
+    return code === 0 ? output.replace(/\n$/u, '') : cwd
   }).pipe(Effect.orElseSucceed(() => cwd))
 
 const projectPrompt = (cwd: string) =>
@@ -403,17 +403,31 @@ const openThread = (args: ThreadArguments, signal: Deferred.Deferred<void>) =>
       Effect.mapError(() => new CommandError({ message: '--thread must not be empty.' })),
     )
 
+    if (!(yield* catalog.exists(id))) {
+      return yield* new CommandError({ message: `No thread found for ${JSON.stringify(id)}.` })
+    }
+
     yield* withThreadLock(
       database,
       id,
       Effect.gen(function* () {
-        const stored = yield* catalog.find(id)
+        const thread = Option.getOrThrow(yield* catalog.find(id))
+        const fs = yield* FileSystem.FileSystem
 
-        if (Option.isNone(stored)) {
-          return yield* new CommandError({ message: `No thread found for ${JSON.stringify(id)}.` })
+        const directory = yield* fs.stat(thread.cwd).pipe(
+          Effect.mapError(
+            ({ reason }) =>
+              new CommandError({
+                message: `Could not access saved working directory ${JSON.stringify(thread.cwd)} (${reason._tag}).`,
+              }),
+          ),
+        )
+
+        if (directory.type !== 'Directory') {
+          return yield* new CommandError({
+            message: `Saved working directory ${JSON.stringify(thread.cwd)} is not a directory.`,
+          })
         }
-
-        const thread = stored.value
 
         yield* Effect.gen(function* () {
           const options = yield* runOptions(args, thread)
