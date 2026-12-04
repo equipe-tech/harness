@@ -18,6 +18,10 @@ export const NestedToolCall = Schema.Struct({
 
 export type NestedToolCall = typeof NestedToolCall.Type
 
+const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
+
+export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
+
 export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('InputQueued', { inputId: InputId, text: Schema.String, delivery: Delivery }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
@@ -27,6 +31,7 @@ export const ThreadEventData = Schema.Union([
     runId: RunId,
     cellId: CellId,
     status: Schema.Literals(['Completed', 'Failed', 'Interrupted', 'InterruptedByRestart']),
+    workerShutdown: Schema.optionalKey(CellWorkerShutdown),
   }),
   Schema.TaggedStruct('ToolCallStarted', {
     runId: RunId,

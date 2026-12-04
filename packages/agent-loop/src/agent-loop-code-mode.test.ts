@@ -17,6 +17,8 @@ import {
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
+import type { HostMessage } from './cell-protocol.ts'
+import { CellWorkerFactory } from './cell-runtime.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -484,6 +486,140 @@ test.each([
     )
   },
 )
+
+test('bounds cancellation when a cell worker never closes and reuses all eight slots', async () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const waiting = Deferred.makeUnsafe<void>()
+  const allStarted = Deferred.makeUnsafe<void>()
+  let started = 0
+
+  class UnresponsiveWorker extends Worker {
+    terminateRequests = 0
+
+    override postMessage(message: HostMessage) {
+      if (message._tag === 'Start') {
+        super.postMessage({
+          ...message,
+          interrupt: new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT),
+        })
+      }
+    }
+
+    override terminate() {
+      this.terminateRequests += 1
+    }
+
+    finish() {
+      this.dispatchEvent(new Event('close'))
+
+      super.terminate()
+    }
+  }
+
+  let faulted: UnresponsiveWorker | undefined
+
+  const workerFactory = (url: URL) => {
+    if (faulted) {
+      return new Worker(url, { smol: true })
+    }
+
+    faulted = new UnresponsiveWorker(url, { smol: true })
+
+    return faulted
+  }
+
+  const lateClose = Effect.sync(() => faulted?.dispatchEvent(new Event('close')))
+
+  const code = '// @exec: {"yield_time_ms":0}\nawait tools.hold({})'
+
+  const provider = scriptedProvider([
+    () => Stream.make(toolCall('exec', 'unresponsive', { code }), responseEnded('ToolUse')),
+    () => Stream.fromEffect(signal(waiting)).pipe(Stream.drain, Stream.concat(Stream.never)),
+    () =>
+      Stream.make(
+        ...Array.from({ length: 8 }, (_, i) => toolCall('exec', `next-${i}`, { code })),
+        responseEnded('ToolUse'),
+      ),
+    () =>
+      Stream.fromEffect(
+        Deferred.await(allStarted).pipe(
+          Effect.andThen(lateClose),
+          Effect.as(toolCall('exec', 'over-capacity', { code })),
+        ),
+      ).pipe(Stream.concat(Stream.make(responseEnded('ToolUse')))),
+    stop,
+  ])
+
+  const hold = testTool('hold', {
+    lockMode: 'none',
+    run: () =>
+      Effect.suspend(() => {
+        started += 1
+
+        if (started === 1) {
+          return signal(entered).pipe(Effect.andThen(Effect.never))
+        }
+
+        return (started === 9 ? signal(allStarted) : Effect.void).pipe(Effect.andThen(Effect.never))
+      }),
+  })
+
+  const events = await withLoop(
+    provider,
+    [hold],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Start an unresponsive cell.', 'Interrupt')
+
+      const run = yield* loop.run(thread).pipe(Effect.forkScoped)
+
+      yield* Deferred.await(entered)
+
+      yield* Deferred.await(waiting)
+
+      const cancel = yield* loop.cancel(thread).pipe(Effect.forkScoped)
+
+      const returned = yield* Effect.andThen(Fiber.join(cancel), Fiber.join(run)).pipe(
+        Effect.timeoutOption('2 seconds'),
+      )
+
+      expect(returned._tag).toBe('Some')
+      expect(faulted?.terminateRequests).toBe(1)
+
+      yield* loop.submit(thread, 'Start eight replacement cells.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      return yield* store.read(thread)
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => faulted?.finish())),
+      Effect.provideService(CellWorkerFactory, workerFactory),
+    ),
+  )
+
+  const cancelledRunId = provider.requestAt(0).runId
+  const nextRunId = provider.requestAt(2).runId
+
+  expect(
+    events.filter((event) => event._tag === 'CellEnded' && event.runId === cancelledRunId),
+  ).toMatchObject([{ status: 'Interrupted', workerShutdown: 'Abandoned' }])
+
+  expect(
+    events.filter(
+      (event) => event._tag === 'ToolCallStarted' && event.runId === nextRunId && event.nested,
+    ),
+  ).toHaveLength(8)
+
+  expect(
+    events.find(
+      (event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'over-capacity',
+    ),
+  ).toMatchObject({
+    outcome: { _tag: 'Failed', message: 'Script failed: No JavaScript cell workers available.' },
+  })
+})
 
 const recoverCrashedCell = async () => {
   const directory = await mkdtemp(join(tmpdir(), 'harness-crashed-cell-'))

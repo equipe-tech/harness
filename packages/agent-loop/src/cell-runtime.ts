@@ -1,11 +1,19 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Option, Queue, Schema } from 'effect'
+import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
+import { Context, Deferred, Effect, Option, Queue, Schema } from 'effect'
 
 import { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 const decodeWorker = Schema.decodeUnknownOption(WorkerMessage)
 const workerUrl = new URL('./cell-worker.ts', import.meta.url)
+const interruptGrace = '250 millis'
+const closeGrace = '250 millis'
+
+export const CellWorkerFactory = Context.Reference<(url: URL) => Worker>(
+  '@harness/agent-loop/CellWorkerFactory',
+  { defaultValue: () => (url) => new Worker(url, { smol: true }) },
+)
 
 type CellMessage = Exclude<WorkerMessage, { readonly _tag: 'Stopped' }>
 
@@ -23,10 +31,14 @@ export const openCellWorker = (
   start: Omit<Extract<HostMessage, { _tag: 'Start' }>, '_tag' | 'interrupt'>,
   workers: Map<ThreadId, Set<Worker>>,
   threadId: ThreadId,
+  recordShutdown?: (outcome: CellWorkerShutdown) => void,
 ) =>
   Effect.gen(function* () {
+    const createWorker = yield* CellWorkerFactory
     const inbox = yield* Queue.unbounded<CellMessage>()
+    const stopped = yield* Deferred.make<void>()
     const closed = yield* Deferred.make<void>()
+    const listeners = new AbortController()
     const interrupt = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)
     const flag = new Int32Array(interrupt)
 
@@ -39,7 +51,7 @@ export const openCellWorker = (
         }
 
         const instance = yield* Effect.try({
-          try: () => new Worker(workerUrl, { smol: true }),
+          try: () => createWorker(workerUrl),
           catch: () => new ToolFailure({ message: 'Could not start a JavaScript cell worker.' }),
         })
 
@@ -50,53 +62,81 @@ export const openCellWorker = (
         instance.addEventListener(
           'close',
           () => {
-            capacity.delete(instance)
-
-            if (capacity.size === 0) {
-              workers.delete(threadId)
-            }
-
             Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker stopped.'))
 
             Deferred.doneUnsafe(closed, Effect.void)
+
+            Deferred.doneUnsafe(stopped, Effect.void)
           },
-          { once: true },
+          { once: true, signal: listeners.signal },
         )
 
-        instance.addEventListener('error', (event) => {
-          event.preventDefault()
+        instance.addEventListener(
+          'error',
+          (event) => {
+            event.preventDefault()
 
-          Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker failed.'))
-        })
+            Queue.offerUnsafe(inbox, workerError('The JavaScript cell worker failed.'))
+          },
+          { signal: listeners.signal },
+        )
 
-        instance.addEventListener('message', (event: MessageEvent<unknown>) => {
-          const message = Option.getOrElse(decodeWorker(event.data), () =>
-            workerError('Invalid cell worker message.'),
-          )
+        instance.addEventListener(
+          'message',
+          (event: MessageEvent<unknown>) => {
+            const message = Option.getOrElse(decodeWorker(event.data), () =>
+              workerError('Invalid cell worker message.'),
+            )
 
-          if (message._tag === 'Stopped') {
-            instance.terminate()
-          } else {
-            Queue.offerUnsafe(inbox, message)
-          }
-        })
+            if (message._tag === 'Stopped') {
+              Deferred.doneUnsafe(stopped, Effect.void)
+            } else {
+              Queue.offerUnsafe(inbox, message)
+            }
+          },
+          { signal: listeners.signal },
+        )
 
         return instance
       }),
       (instance) =>
-        Effect.sync(() => {
-          if (!workers.get(threadId)?.has(instance)) {
-            return
+        Effect.gen(function* () {
+          if (!Deferred.isDoneUnsafe(stopped)) {
+            Atomics.store(flag, 0, 1)
+
+            instance.postMessage(HostMessage.make({ _tag: 'Cancel' }))
+
+            yield* Deferred.await(stopped).pipe(Effect.timeoutOption(interruptGrace))
           }
 
-          Atomics.store(flag, 0, 1)
+          if (!Deferred.isDoneUnsafe(closed)) {
+            instance.terminate()
 
-          instance.postMessage(HostMessage.make({ _tag: 'Cancel' }))
+            const close = yield* Deferred.await(closed).pipe(Effect.timeoutOption(closeGrace))
 
-          const fallback = setTimeout(() => instance.terminate(), 5000).unref()
+            if (Option.isNone(close)) {
+              instance.unref()
 
-          instance.addEventListener('close', () => clearTimeout(fallback), { once: true })
-        }).pipe(Effect.andThen(Deferred.await(closed)), Effect.ensuring(Queue.shutdown(inbox))),
+              recordShutdown?.('Abandoned')
+
+              return
+            }
+          }
+
+          recordShutdown?.('Closed')
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              listeners.abort()
+
+              const capacity = workers.get(threadId)
+
+              if (capacity?.delete(instance) && capacity.size === 0) {
+                workers.delete(threadId)
+              }
+            }).pipe(Effect.andThen(Queue.shutdown(inbox))),
+          ),
+        ),
     )
 
     const send = (message: HostMessage) => Effect.sync(() => worker.postMessage(message))

@@ -1,5 +1,6 @@
 import { CellId } from '@harness/contracts/ids'
 import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { CellWorkerShutdown } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Context, Deferred, Duration, Effect, Exit, Layer, Result, Scope } from 'effect'
 
@@ -41,6 +42,7 @@ type Cell = CellOwner & {
   readonly done: Deferred.Deferred<void, ToolFailure>
   observing: boolean
   state: CellState
+  workerShutdown?: CellWorkerShutdown
 }
 
 export type CellObservation = {
@@ -93,7 +95,9 @@ const playCell = (
   Effect.scopedWith((scope) =>
     Effect.gen(function* () {
       const worker = yield* Scope.provide(scope)(
-        openCellWorker({ wasm, source, tools }, workers, cell.threadId),
+        openCellWorker({ wasm, source, tools }, workers, cell.threadId, (outcome) => {
+          cell.workerShutdown = outcome
+        }),
       )
 
       let remaining = cellJournalLimit
@@ -230,6 +234,7 @@ export class CodeModeCells extends Context.Service<
                   runId: cell.runId,
                   cellId: cell.id,
                   status: state._tag,
+                  ...(cell.workerShutdown && { workerShutdown: cell.workerShutdown }),
                 })
                 .pipe(Effect.mapError(journalFailure)),
             )
