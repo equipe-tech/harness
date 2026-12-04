@@ -25,6 +25,7 @@ const start = (directory: string, args: ReadonlyArray<string>) =>
   Bun.spawn({
     cmd: [binary, '--model', 'claude-opus-5-5', ...args],
     cwd: directory,
+    detached: true,
     env: { ...process.env, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` },
     stdout: 'pipe',
     stderr: 'pipe',
@@ -105,14 +106,14 @@ const observeConcurrency = async () => {
       contender,
       collect(contender, (text) => {
         if (text.startsWith(`Thread ${id} in `)) {
-          contender.kill('SIGKILL')
+          process.kill(-contender.pid, 'SIGKILL')
         }
       }),
     )
 
     const different = await result(start(other, ['different thread']))
 
-    child.kill('SIGINT')
+    process.kill(-child.pid, 'SIGINT')
 
     const cancelled = await ending
 
@@ -127,7 +128,7 @@ const observeConcurrency = async () => {
     return { duplicate, different, cancelled, history }
   } finally {
     if (child.exitCode === null) {
-      child.kill('SIGKILL')
+      process.kill(-child.pid, 'SIGKILL')
     }
   }
 }
@@ -201,9 +202,10 @@ test('refuses a second process on an active thread but runs a different thread',
   ).toEqual(['hang'])
 })
 
-test('records cancellation before exiting with 130 on SIGINT', () => {
+test('records cancellation before exiting with 130 on process group SIGINT', () => {
   expect(concurrency.cancelled).toMatchObject({
     code: 130,
+    err: '',
     out: expect.stringContaining('Run cancelled.'),
   })
 
