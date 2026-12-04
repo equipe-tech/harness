@@ -503,7 +503,7 @@ const loopLayer = (
       }),
       ThreadStore.sqlite(':memory:'),
       directories,
-      ToolOutputSpill.layer(),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       Layer.effect(ToolRegistry, makeCommandTools.pipe(Effect.map(ToolRegistry.make))).pipe(
         Layer.provide(commandLayer),
       ),

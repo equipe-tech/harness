@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
@@ -92,7 +93,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
           tool,
           ThreadStore.sqlite(':memory:'),
           ToolWorkingDirectory.layer(process.cwd()),
-          ToolOutputSpill.layer(),
+          ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
           Layer.succeed(ModelSettings, { ...request, toolMode: 'direct' }),
         ]),
       )
@@ -173,7 +174,7 @@ test('advertises a grammar and replays a multiline Codex call with its custom ou
       ToolRegistry.layer([]),
       ThreadStore.sqlite(':memory:'),
       ToolWorkingDirectory.layer(process.cwd()),
-      ToolOutputSpill.layer(),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       Layer.succeed(ModelSettings, request),
     ]),
   )
@@ -255,7 +256,7 @@ const accountLoop = (
         ),
       ),
       ToolWorkingDirectory.layer(process.cwd()),
-      ToolOutputSpill.layer(),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       store,
       Layer.succeed(ModelSettings, { ...request, toolMode: 'direct' }),
     ]),

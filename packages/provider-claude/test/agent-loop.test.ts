@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from 'bun:test'
 import { dirname, join } from 'node:path'
 
+import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
@@ -29,7 +30,7 @@ const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
           toolMode: 'direct',
         }),
         ToolWorkingDirectory.layer(dirname(database)),
-        ToolOutputSpill.layer(),
+        ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
         ToolRegistry.layer([
           defineTool({
             ...definition,

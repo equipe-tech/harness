@@ -294,6 +294,6 @@ export const harnessRuntimeLayer = (
       workTools,
       Layer.succeed(ModelSettings, configuration),
       ToolWorkingDirectory.layer(cwd),
-      ToolOutputSpill.layer(),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
     ]),
   )

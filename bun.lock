@@ -38,6 +38,9 @@
         "effect": "catalog:",
         "quickjs-wasi": "3.6.2",
       },
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
+      },
     },
     "packages/contracts": {
       "name": "@harness/contracts",
