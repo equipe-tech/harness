@@ -16,6 +16,9 @@
     },
     "apps/cli": {
       "name": "@harness/cli",
+      "bin": {
+        "harness": "./src/main.ts",
+      },
       "dependencies": {
         "@effect/platform-bun": "catalog:",
         "@effect/sql-sqlite-bun": "catalog:",

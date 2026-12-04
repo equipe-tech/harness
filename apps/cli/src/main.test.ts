@@ -1,0 +1,211 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
+import { Effect } from 'effect'
+
+const binary = fileURLToPath(new URL('./main.ts', import.meta.url))
+
+const provider = fileURLToPath(
+  new URL('../../../packages/provider-claude/src/claude-stub.fixture.ts', import.meta.url),
+)
+
+const home = await realpath(await mkdtemp(join(tmpdir(), 'harness-cli-')))
+
+const cwd = join(home, 'project', 'subdir')
+const other = join(home, 'elsewhere')
+const bin = join(home, 'bin')
+const filename = join(home, '.harness', 'threads.sqlite')
+
+const start = (directory: string, args: ReadonlyArray<string>) =>
+  Bun.spawn({
+    cmd: [binary, '--model', 'claude-opus-5-5', ...args],
+    cwd: directory,
+    env: { ...process.env, HOME: home, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+
+type HarnessProcess = ReturnType<typeof start>
+
+const result = async (child: HarnessProcess, stdout = child.stdout.text()) => {
+  const [code, out, err] = await Promise.all([child.exited, stdout, child.stderr.text()])
+
+  return { code, out, err }
+}
+
+const threadFrom = (out: string) => {
+  const id = /^Thread ([0-9a-f-]+) in /m.exec(out)?.[1]
+
+  if (!id) {
+    throw new Error(`Harness did not report a thread id.\n${out}`)
+  }
+
+  return ThreadId.make(id)
+}
+
+const observeResume = async () => {
+  const created = await result(start(cwd, ['first run']))
+
+  const id = threadFrom(created.out)
+
+  await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
+
+  const resumed = await result(start(other, ['--thread', id, 'second run']))
+
+  const idle = await result(start(other, ['--thread', id]))
+
+  const launches = await readFile(join(home, 'launches'), 'utf8')
+
+  const prompts = await readFile(join(home, 'prompts'), 'utf8')
+
+  return { id, created, resumed, idle, launches, prompts }
+}
+
+const collect = async (child: HarnessProcess, onText: (text: string) => void) => {
+  let text = ''
+
+  for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
+    text += chunk
+
+    onText(text)
+  }
+
+  return text
+}
+
+const observeConcurrency = async () => {
+  const child = start(cwd, ['hang'])
+  const ready = Promise.withResolvers<ThreadId>()
+
+  const ending = result(
+    child,
+    collect(child, (text) => {
+      if (text.includes('partial')) {
+        ready.resolve(threadFrom(text))
+      }
+    }),
+  )
+
+  try {
+    const id = await Promise.race([
+      ready.promise,
+      ending.then(({ out, err }) => {
+        throw new Error(`Harness exited before it streamed a delta.\n${out}${err}`)
+      }),
+    ])
+
+    const contender = start(other, ['--thread', id, 'must not be queued'])
+
+    const duplicate = await result(
+      contender,
+      collect(contender, (text) => {
+        if (text.startsWith(`Thread ${id} in `)) {
+          contender.kill('SIGKILL')
+        }
+      }),
+    )
+
+    const different = await result(start(other, ['different thread']))
+
+    child.kill('SIGINT')
+
+    const cancelled = await ending
+
+    const history = await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        return yield* store.read(id)
+      }).pipe(Effect.provide(ThreadStore.sqlite(filename))),
+    )
+
+    return { duplicate, different, cancelled, history }
+  } finally {
+    if (child.exitCode === null) {
+      child.kill('SIGKILL')
+    }
+  }
+}
+
+let resume: Awaited<ReturnType<typeof observeResume>>
+let concurrency: Awaited<ReturnType<typeof observeConcurrency>>
+
+beforeAll(async () => {
+  await Promise.all([mkdir(cwd, { recursive: true }), mkdir(other), mkdir(bin)])
+
+  const project = join(home, 'project')
+  const git = Bun.spawnSync(['git', 'init', '-q', project])
+
+  if (!git.success) {
+    throw new Error(git.stderr.toString())
+  }
+
+  await Promise.all([
+    writeFile(join(project, 'AGENTS.md'), 'Root project instruction.'),
+    writeFile(join(cwd, 'AGENTS.md'), 'Nested project instruction.'),
+    writeFile(
+      join(bin, 'claude'),
+      `#!/bin/sh
+previous=
+for argument in "$@"; do
+  if [ "$previous" = '--system-prompt-file' ]; then
+    pwd -P >> "$HOME/launches"
+    cat "$argument" >> "$HOME/prompts"
+  fi
+  previous="$argument"
+done
+exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
+`,
+      { mode: 0o700 },
+    ),
+  ])
+
+  resume = await observeResume()
+
+  concurrency = await observeConcurrency()
+})
+
+afterAll(() => rm(home, { recursive: true, force: true }))
+
+test('resumes with the original working directory and project instructions', () => {
+  expect(resume.created.code).toBe(0)
+  expect(resume.resumed.code).toBe(0)
+  expect(resume.resumed.out).toContain(`Thread ${resume.id} in ${cwd}`)
+  expect(resume.resumed.out.match(/second run/g)).toEqual(['second run'])
+  expect(resume.idle).toMatchObject({ code: 0, out: expect.stringContaining('Nothing to run.') })
+  expect(resume.launches.trimEnd().split('\n')).toEqual([cwd, cwd])
+
+  expect(resume.prompts).toMatch(
+    /Root project instruction\.[\s\S]*Nested project instruction\.[\s\S]*Root project instruction\.[\s\S]*Nested project instruction\./,
+  )
+})
+
+test('refuses a second process on an active thread but runs a different thread', () => {
+  expect(concurrency.duplicate).toMatchObject({
+    code: 1,
+    err: expect.stringContaining('already open in another harness process'),
+  })
+
+  expect(concurrency.different).toMatchObject({
+    code: 0,
+    out: expect.stringContaining('different thread'),
+  })
+
+  expect(
+    concurrency.history.filter((event) => event._tag === 'InputQueued').map(({ text }) => text),
+  ).toEqual(['hang'])
+})
+
+test('records cancellation before exiting with 130 on SIGINT', () => {
+  expect(concurrency.cancelled).toMatchObject({
+    code: 130,
+    out: expect.stringContaining('Run cancelled.'),
+  })
+
+  expect(concurrency.history.at(-1)?._tag).toBe('RunCancelled')
+})

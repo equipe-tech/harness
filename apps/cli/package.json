@@ -1,6 +1,9 @@
 {
   "name": "@harness/cli",
   "private": true,
+  "bin": {
+    "harness": "./src/main.ts"
+  },
   "type": "module",
   "dependencies": {
     "@effect/platform-bun": "catalog:",
