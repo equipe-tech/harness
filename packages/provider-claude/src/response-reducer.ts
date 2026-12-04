@@ -24,6 +24,7 @@ type ResponseState = {
   readonly model: string | undefined
   readonly drafts: ReadonlyMap<number, Draft>
   readonly stopReason: ResponseEnd['stopReason']
+  readonly stopped: boolean
   readonly usage: ModelUsage
 }
 
@@ -31,6 +32,7 @@ type Transition = {
   readonly state: ResponseState
   readonly event?: Exclude<ProviderEvent, { _tag: 'AccountBound' }>
   readonly invalid?: true
+  readonly cut?: true
 }
 
 const noUsage: ModelUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
@@ -46,6 +48,7 @@ export const startResponse = (model?: string): ResponseState => ({
   model,
   drafts: new Map(),
   stopReason: 'Stop',
+  stopped: false,
   usage: noUsage,
 })
 
@@ -184,6 +187,17 @@ export const endResponse = (state: ResponseState, usage = state.usage): Response
   usage,
 })
 
+const messageDelta = (state: ResponseState, event: ApiEvent): ResponseState => {
+  const reason = event.delta?.stop_reason
+
+  return {
+    ...state,
+    stopReason: stopReason(reason, state.stopReason),
+    stopped: state.stopped || typeof reason === 'string',
+    usage: readUsage(event.usage, state.usage),
+  }
+}
+
 export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition => {
   switch (event.type) {
     case 'message_start':
@@ -194,15 +208,9 @@ export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition =
         },
       }
     case 'message_delta':
-      return {
-        state: {
-          ...state,
-          stopReason: stopReason(event.delta?.stop_reason, state.stopReason),
-          usage: readUsage(event.usage, state.usage),
-        },
-      }
+      return { state: messageDelta(state, event) }
     case 'message_stop':
-      return { state, event: endResponse(state) }
+      return state.stopped ? { state, event: endResponse(state) } : { state, cut: true }
     default:
       if (event.index !== undefined) {
         return blockTransition(state, event, event.index)

@@ -27,6 +27,8 @@ Without a matching code, HTTP 408 is `TransportFailed`, HTTP 429 is `RateLimited
 
 The provider shows the first line of the CLI's result text, up to 300 characters, after the failure summary. For a subscription limit, that line can include the reset time. The CLI does not report `Retry-After` in its result.
 
+When the API stream is cut, the CLI closes the cut message with `message_stop` but without a stop reason, then asks the model to continue on its own. The provider fails that response with `TransportFailed` and retires the process. It reports a content block as closed only after a later block or the `message_delta` confirms it, so a cut block never reaches the history.
+
 ## Check the CLI protocol
 
 Run the probe from the repository root with the signed-in `claude` CLI on `PATH`:
