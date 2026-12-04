@@ -1,18 +1,7 @@
 import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
-import {
-  Context,
-  Deferred,
-  Duration,
-  Effect,
-  Layer,
-  Option,
-  PubSub,
-  RcMap,
-  Result,
-  Stream,
-} from 'effect'
+import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Result, Stream } from 'effect'
 
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools } from './code-mode-tools.ts'
@@ -48,11 +37,12 @@ export type AgentLoopError = ProviderError | ThreadStoreError
 
 type RequestStart = {
   readonly overflow?: ProviderError
+  readonly compactedForOverflow: boolean
   readonly retries: number
-  readonly wait: Duration.Duration
+  readonly startAt: number
 }
 
-const firstRequest: RequestStart = { retries: 0, wait: Duration.zero }
+const firstRequest: RequestStart = { compactedForOverflow: false, retries: 0, startAt: 0 }
 
 const interruptInput = (history: ReadonlyArray<ThreadEvent>) =>
   pendingInput(history).filter(({ delivery }) => delivery === 'Interrupt')
@@ -125,7 +115,7 @@ export class AgentLoop extends Context.Service<
           run: Run,
           history: ReadonlyArray<ThreadEvent>,
           input: ReadonlyArray<PendingInput>,
-          { overflow, retries, wait }: RequestStart = firstRequest,
+          { overflow, compactedForOverflow, retries, startAt }: RequestStart = firstRequest,
         ) =>
           Effect.gen(function* () {
             const stop = Deferred.makeUnsafe<void>()
@@ -211,9 +201,9 @@ export class AgentLoop extends Context.Service<
                 tools: modelTools.definitions,
               },
               stop,
-              compactedForOverflow: overflow !== undefined,
+              compactedForOverflow,
               retries,
-              wait,
+              startAt,
               executeCall: makeToolPipeline(store, modelTools, directories),
             }
 
@@ -272,16 +262,20 @@ export class AgentLoop extends Context.Service<
 
             const { scheduled, start } = retry.value
 
-            return yield* openResponse(phase.run, [...history, scheduled], input, start)
+            return yield* openResponse(phase.run, [...history, scheduled], input, {
+              ...start,
+              compactedForOverflow: phase.compactedForOverflow,
+            })
           })
 
         const recoverOrFail = (phase: Streaming, failure: ProviderError, produced: boolean) =>
           failure.reason === 'ContextOverflow' && !phase.compactedForOverflow && !produced
             ? Effect.flatMap(store.read(threadId), (history) =>
                 openResponse(phase.run, history, interruptInput(history), {
+                  ...firstRequest,
                   overflow: failure,
+                  compactedForOverflow: true,
                   retries: phase.retries,
-                  wait: Duration.zero,
                 }),
               )
             : retryOrFail(phase, failure)
@@ -333,8 +327,8 @@ export class AgentLoop extends Context.Service<
 
                 if (step._tag === 'Continue') {
                   return yield* openResponse(run, history, step.input, {
+                    ...firstRequest,
                     retries: retriesAfter(ended, phase.retries),
-                    wait: Duration.zero,
                   })
                 }
 

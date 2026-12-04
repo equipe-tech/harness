@@ -62,7 +62,7 @@ export const scheduleRetry = Effect.fnUntraced(function* (
 
   const { attempt, reason } = planned.value
   const wait = carriesInput ? Duration.zero : planned.value.wait
-  const now = yield* Clock.currentTimeMillis
+  const retryAt = (yield* Clock.currentTimeMillis) + Math.ceil(Duration.toMillis(wait))
 
   const scheduled = yield* store.append(request.threadId, {
     _tag: 'ResponseRetryScheduled',
@@ -70,8 +70,8 @@ export const scheduleRetry = Effect.fnUntraced(function* (
     responseId: request.responseId,
     reason,
     attempt,
-    retryAt: now + Math.ceil(Duration.toMillis(wait)),
+    retryAt,
   })
 
-  return Option.some({ scheduled, start: { retries: attempt, wait } })
+  return Option.some({ scheduled, start: { retries: attempt, startAt: retryAt } })
 })

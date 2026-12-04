@@ -1,5 +1,5 @@
 import type { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Duration, Effect, Fiber, Option, PubSub, Stream } from 'effect'
+import { Clock, Deferred, Duration, Effect, Fiber, Option, PubSub, Stream } from 'effect'
 import type { Scope, TxReentrantLock } from 'effect'
 
 import { ProviderError } from './model-provider.ts'
@@ -30,7 +30,7 @@ export type Streaming = {
   readonly stop: Deferred.Deferred<void>
   readonly compactedForOverflow: boolean
   readonly retries: number
-  readonly wait: Duration.Duration
+  readonly startAt: number
   readonly executeCall: ReturnType<typeof makeToolPipeline>
 }
 
@@ -90,7 +90,7 @@ export const makeResponseRunner = (
     Effect.scopedWith((toolScope) =>
       Effect.gen(function* () {
         const tools: Array<ToolFiber> = []
-        const { request, stop, wait } = phase
+        const { request, stop, startAt } = phase
         let ended = Option.none<ResponseEnded>()
         let produced = false
 
@@ -149,8 +149,10 @@ export const makeResponseRunner = (
             }
           })
 
-        if (!Duration.isZero(wait)) {
-          yield* Effect.raceFirst(Effect.sleep(wait), Deferred.await(stop))
+        const remaining = startAt - (yield* Clock.currentTimeMillis)
+
+        if (remaining > 0) {
+          yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
         }
 
         const response = yield* Stream.suspend(() =>
