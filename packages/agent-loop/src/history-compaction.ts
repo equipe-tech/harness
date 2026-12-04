@@ -12,7 +12,7 @@ import {
   latestCompaction,
   modelContext,
 } from './thread-projections.ts'
-import type { HistoryEntry, ModelContext, ModelMessage } from './thread-projections.ts'
+import type { HistoryEntry, ModelMessage } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
 export type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
@@ -35,23 +35,25 @@ const summaryBudget = { minimum: 1000, maximum: 32_000 }
 
 const characters = (messages: ReadonlyArray<ModelMessage>) => JSON.stringify(messages).length
 
-const laterMessages = (
-  { held, tail }: ModelContext,
-  response: Extract<ThreadEvent, { _tag: 'ResponseEnded' }>,
+const measuredMessages = (
+  events: ReadonlyArray<ThreadEvent>,
+  measured: Extract<ThreadEvent, { _tag: 'ResponseEnded' }>,
 ) => {
-  const entries = [...held, ...tail]
+  const context = modelContext(events.filter(({ sequence }) => sequence <= measured.sequence))
+  const entries = [...context.held, ...context.tail]
 
   const index = entries.findIndex(
-    (entry) => entry._tag === 'Response' && entry.response.responseId === response.responseId,
+    (entry) => entry._tag === 'Response' && entry.response.responseId === measured.responseId,
   )
 
   const answered = entries[index]
 
-  if (answered?._tag !== 'Response') {
-    return entries.filter(({ sequence }) => sequence > response.sequence).flatMap(entryMessages)
-  }
+  const sent =
+    answered?._tag === 'Response'
+      ? [...entries.slice(0, index).flatMap(entryMessages), answered.response]
+      : entries.flatMap(entryMessages)
 
-  return [...answered.results, ...entries.slice(index + 1).flatMap(entryMessages)]
+  return contextMessages({ summary: context.summary, held: [], tail: [] }).concat(sent)
 }
 
 export const estimateContext = (
@@ -83,13 +85,14 @@ export const estimateContext = (
 
   const { input, output, cacheRead, cacheWrite } = measured.usage
   const used = input + output + cacheRead + cacheWrite
-  const later = characters(laterMessages(context, measured)) + prompt - measured.promptCharacters
+  const sent = measured.promptCharacters + characters(measuredMessages(events, measured))
   const assumed = model.contextWindow * assumedFraction
+  const charactersPerToken = (sent + assumed * assumedCharactersPerToken) / (used + assumed)
 
-  const charactersPerToken =
-    (request - later + assumed * assumedCharactersPerToken) / (used + assumed)
-
-  return { tokens: Math.max(0, used + Math.ceil(later / charactersPerToken)), charactersPerToken }
+  return {
+    tokens: Math.max(0, used + Math.ceil((request - sent) / charactersPerToken)),
+    charactersPerToken,
+  }
 }
 
 const cutCandidates = (

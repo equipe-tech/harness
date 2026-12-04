@@ -64,6 +64,14 @@ const plan = (
     reason,
   })
 
+const estimatedTokens = (events: ReadonlyArray<ThreadEvent>) =>
+  estimateContext({
+    events,
+    model: { id: 'stub', contextWindow: 100_000 },
+    systemPrompt: 'prompt',
+    tools: [],
+  }).tokens
+
 test('leaves the history alone below the trigger', () => {
   expect(plan(sequenced(turns(0, 5, 400)))).toEqual(Option.none())
 })
@@ -153,7 +161,7 @@ test('measures the context from the last usage of the same model', () => {
       tools: [],
     })
 
-  expect(estimate('stub')).toEqual({ tokens: 928, charactersPerToken: 502 / 900 })
+  expect(estimate('stub')).toEqual({ tokens: 926, charactersPerToken: 503 / 900 })
   expect(estimate('other')).toEqual({ tokens: 87, charactersPerToken: 4 })
 })
 
@@ -169,7 +177,7 @@ test('adds the change of the prompt since the measured response to the estimate'
   const estimate = (systemPrompt: string) =>
     estimateContext({ events, model: { id: 'stub', contextWindow: 1000 }, systemPrompt, tools: [] })
 
-  expect(estimate(`prompt${'p'.repeat(400)}`).tokens - estimate('prompt').tokens).toBe(717)
+  expect(estimate(`prompt${'p'.repeat(400)}`).tokens - estimate('prompt').tokens).toBe(715)
 })
 
 test('tries the latest cut when the earliest cut that fits does not reduce the context', () => {
@@ -232,6 +240,7 @@ test('holds a response between the summary and the tail until the model collects
   const first = InputId.make('input-0')
   const second = InputId.make('input-1')
   const exec = ResponseId.make('response-0')
+  const script = `build(${'b'.repeat(2000)})`
 
   const events = sequenced([
     { _tag: 'InputQueued', inputId: first, text: 'start the build', delivery: 'Interrupt' },
@@ -240,7 +249,7 @@ test('holds a response between the summary and the tail until the model collects
       _tag: 'ItemCompleted',
       runId,
       responseId: exec,
-      item: { _tag: 'ToolCall', toolCallId, name: 'exec', arguments: 'build()' },
+      item: { _tag: 'ToolCall', toolCallId, name: 'exec', arguments: script },
     },
     { _tag: 'CellStarted', runId, cellId, toolCallId },
     { _tag: 'ToolCallStarted', runId, toolCallId },
@@ -280,7 +289,7 @@ test('holds a response between the summary and the tail until the model collects
     {
       _tag: 'ModelResponse',
       responseId: exec,
-      items: [{ _tag: 'ToolCall', toolCallId, name: 'exec', arguments: 'build()' }],
+      items: [{ _tag: 'ToolCall', toolCallId, name: 'exec', arguments: script }],
     },
     {
       _tag: 'ToolResult',
@@ -300,6 +309,14 @@ test('holds a response between the summary and the tail until the model collects
     { _tag: 'ItemCompleted', runId, responseId: readResponse, item: readCall },
     { _tag: 'ToolCallStarted', runId, toolCallId: readId },
     { _tag: 'ToolCallFinished', runId, toolCallId: readId, outcome: readOutcome },
+    {
+      _tag: 'ResponseEnded',
+      runId,
+      responseId: readResponse,
+      model: 'stub',
+      usage: { input: 1000, output: 10, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 8,
+    },
   ])
 
   const readEntry = [
@@ -353,6 +370,7 @@ test('holds a response between the summary and the tail until the model collects
   expect(modelHistory(events)).toEqual([...held, ...execEntry, ...tail])
   expect(modelHistory(invalidWait).slice(0, 4)).toEqual([...held, ...execEntry])
 
+  expect([estimatedTokens(ended), estimatedTokens(collected)]).toEqual([1037, 505])
   expect(modelHistory(ended)).toEqual([...held, ...execEntry, ...tail, ...readEntry])
 
   expect(modelHistory(collected)).toEqual([
