@@ -57,9 +57,15 @@ type ToolExecution = {
   ) => Effect.Effect<ToolOutput, ToolFailure | ToolStopped>
 }
 
+export type FileOperation = {
+  readonly operation: 'Read' | 'Changed'
+  readonly path: string
+}
+
 export type Tool = {
   readonly definition: ToolDefinition
   readonly yieldOnStop?: boolean
+  readonly fileOperations: (input: Schema.Json, nested?: boolean) => ReadonlyArray<FileOperation>
   readonly prepare: (
     input: Schema.Json,
     nested?: boolean,
@@ -77,6 +83,7 @@ export const defineTool = <A, O extends ToolOutput>({
   allowExtraArguments = false,
   run,
   renderDirect,
+  fileOperations,
 }: {
   readonly name: string
   readonly description: string
@@ -92,13 +99,17 @@ export const defineTool = <A, O extends ToolOutput>({
     stop?: ToolStop,
   ) => Effect.Effect<O, ToolFailure | ToolStopped>
   readonly renderDirect?: (output: O) => string
+  readonly fileOperations?: (args: A) => ReadonlyArray<FileOperation>
 }): Tool => {
   const { schema, definitions } = Schema.toJsonSchemaDocument(inputSchema)
   const jsonSchema = Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema
 
-  const decode = Schema.decodeUnknownEffect(inputSchema, {
-    onExcessProperty: allowExtraArguments ? 'ignore' : 'error',
-  })
+  const options = { onExcessProperty: allowExtraArguments ? 'ignore' : 'error' } as const
+  const decode = Schema.decodeUnknownEffect(inputSchema, options)
+  const decodeOption = Schema.decodeUnknownOption(inputSchema, options)
+
+  const scriptInput = (input: Schema.Json, nested?: boolean) =>
+    nested && scriptInputKey && typeof input === 'string' ? { [scriptInputKey]: input } : input
 
   const definition = {
     name,
@@ -111,10 +122,15 @@ export const defineTool = <A, O extends ToolOutput>({
   return {
     definition: scriptInputKey === undefined ? formatted : { ...formatted, scriptInputKey },
     yieldOnStop,
+    fileOperations: (input, nested) =>
+      fileOperations
+        ? Option.match(decodeOption(scriptInput(input, nested)), {
+            onNone: () => [],
+            onSome: fileOperations,
+          })
+        : [],
     prepare: (input, nested) =>
-      decode(
-        nested && scriptInputKey && typeof input === 'string' ? { [scriptInputKey]: input } : input,
-      ).pipe(
+      decode(scriptInput(input, nested)).pipe(
         Effect.mapError(
           (error) =>
             new ToolFailure({

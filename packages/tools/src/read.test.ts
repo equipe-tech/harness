@@ -147,3 +147,9 @@ test('cancels the file stream when the signal aborts during a pending read', asy
 
   await expect(result).rejects.toBe(stopped)
 })
+
+test('declares the normal form of the path that it reads', () => {
+  expect(read.fileOperations({ path: './docs/../notes.txt' })).toEqual([
+    { operation: 'Read', path: 'notes.txt' },
+  ])
+})

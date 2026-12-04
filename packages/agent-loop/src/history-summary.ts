@@ -2,12 +2,20 @@ import type { CellId, ResponseId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
+import type { Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { runNote } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
+import type { FileOperation } from './tool-registry.ts'
 
 type Category = SummaryExcerpt['category']
+
+export type FileOperations = (call: {
+  readonly name: string
+  readonly arguments: Schema.Json
+  readonly nested: boolean
+}) => ReadonlyArray<FileOperation>
 
 export type StoredExcerpts = {
   readonly excerpts: ReadonlyArray<SummaryExcerpt>
@@ -19,6 +27,7 @@ const omission = '\n[excerpt omitted]\n'
 
 const categories: ReadonlyArray<Category> = [
   'Request',
+  'File',
   'Failure',
   'Result',
   'AssistantText',
@@ -27,6 +36,7 @@ const categories: ReadonlyArray<Category> = [
 
 const limits: Readonly<Record<Category, number>> = {
   Request: 20,
+  File: 32,
   Failure: 16,
   Result: 24,
   AssistantText: 20,
@@ -36,6 +46,7 @@ const limits: Readonly<Record<Category, number>> = {
 const priorities: Readonly<Record<Category, number>> = {
   Request: 90,
   Failure: 80,
+  File: 75,
   RunNote: 70,
   Result: 65,
   AssistantText: 55,
@@ -43,6 +54,7 @@ const priorities: Readonly<Record<Category, number>> = {
 
 const headings: Readonly<Record<Category, string>> = {
   Request: 'User requests',
+  File: 'File operations of completed tool calls',
   Failure: 'Tool failures',
   Result: 'Tool results',
   AssistantText: 'Assistant text',
@@ -82,16 +94,24 @@ const outcomeStatus = Match.type<ToolOutcome>().pipe(
   }),
 )
 
-type ToolCall = {
-  readonly name: string
-  readonly entry: number
-}
+type ToolCall = Parameters<FileOperations>[0] & { readonly entry: number }
 
 const responseEntries = (events: ReadonlyArray<ThreadEvent>) => {
   const responses = new Map<ResponseId, number>()
   const calls = new Map<string, ToolCall>()
 
   for (const event of events) {
+    if (event._tag === 'ToolCallStarted' && event.nested) {
+      const { name, arguments: input, cellId } = event.nested
+
+      calls.set(callKey(event.runId, event.toolCallId, cellId), {
+        name,
+        arguments: input,
+        nested: true,
+        entry: event.sequence,
+      })
+    }
+
     if (event._tag !== 'ItemCompleted') {
       continue
     }
@@ -109,6 +129,8 @@ const responseEntries = (events: ReadonlyArray<ThreadEvent>) => {
     if (item._tag === 'ToolCall') {
       calls.set(callKey(runId, item.toolCallId), {
         name: item.name,
+        arguments: item.arguments,
+        nested: false,
         entry,
       })
     }
@@ -170,32 +192,48 @@ const indexEvents = (events: ReadonlyArray<ThreadEvent>) => {
   return { calls, yielded: yieldedCells(events), inputs: queuedInputs(events), entrySequence }
 }
 
-type EventIndex = ReturnType<typeof indexEvents>
+type Sources = ReturnType<typeof indexEvents> & { readonly fileOperations: FileOperations }
 
-const toolExcerpt = (
-  event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
-  { calls, yielded }: EventIndex,
+const resultExcerpt = (
+  { sequence, outcome }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
+  call: ToolCall | undefined,
+  cellId: CellId | undefined,
 ): SummaryExcerpt => {
-  const key = callKey(event.runId, event.toolCallId)
-  const call = calls.get(key)
-  const cellId = yielded.get(key)
-
   return {
-    category: event.outcome._tag === 'Completed' ? 'Result' : 'Failure',
-    source: event.sequence,
+    category: outcome._tag === 'Completed' ? 'Result' : 'Failure',
+    source: sequence,
     text: [
-      `${call?.name ?? 'tool'}: ${outcomeStatus(event.outcome)}`,
+      `${call?.name ?? 'tool'}: ${outcomeStatus(outcome)}`,
       ...(cellId ? [`with yielded cell ${cellId}`] : []),
     ].join(' '),
   }
 }
 
-const eventExcerpt = (event: ThreadEvent, index: EventIndex): ReadonlyArray<SummaryExcerpt> => {
+const toolExcerpts = (
+  event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
+  { calls, yielded, fileOperations }: Sources,
+): ReadonlyArray<SummaryExcerpt> => {
+  const key = callKey(event.runId, event.toolCallId, event.nested?.cellId)
+  const call = calls.get(key)
+
+  const files =
+    call && event.outcome._tag === 'Completed'
+      ? fileOperations(call).map(({ operation, path }): SummaryExcerpt => ({
+          category: 'File',
+          source: event.sequence,
+          text: `${operation === 'Read' ? 'read' : 'changed'}: ${JSON.stringify(path)}`,
+        }))
+      : []
+
+  return event.nested ? files : [resultExcerpt(event, call, yielded.get(key)), ...files]
+}
+
+const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<SummaryExcerpt> => {
   const { sequence: source } = event
 
   switch (event._tag) {
     case 'InputAccepted': {
-      const input = index.inputs.get(event.inputId)
+      const input = sources.inputs.get(event.inputId)
 
       return input ? [{ category: 'Request', source: input.sequence, text: input.text }] : []
     }
@@ -204,7 +242,7 @@ const eventExcerpt = (event: ThreadEvent, index: EventIndex): ReadonlyArray<Summ
         ? [{ category: 'AssistantText', source, text: event.item.text }]
         : []
     case 'ToolCallFinished':
-      return event.nested ? [] : [toolExcerpt(event, index)]
+      return toolExcerpts(event, sources)
     case 'RunCancelled':
     case 'CellEnded': {
       const note = runNote(event)
@@ -220,18 +258,20 @@ const eventExcerpts = (
   events: ReadonlyArray<ThreadEvent>,
   from: number,
   until: number,
+  fileOperations: FileOperations,
 ): ReadonlyArray<SummaryExcerpt> => {
-  const index = indexEvents(events)
+  const sources = { ...indexEvents(events), fileOperations }
 
   return events
     .filter((event) => {
-      const sequence = index.entrySequence(event)
+      const sequence = sources.entrySequence(event)
 
       return sequence >= from && sequence < until
     })
-    .flatMap((event) => eventExcerpt(event, index))
+    .flatMap((event) => eventExcerpt(event, sources))
     .flatMap((excerpt) => {
-      const text = clipExcerpt(excerpt.text, excerptLimit)
+      const text =
+        excerpt.category === 'File' ? excerpt.text : clipExcerpt(excerpt.text, excerptLimit)
 
       return text ? [{ ...excerpt, text }] : []
     })
@@ -242,6 +282,15 @@ const mergeExcerpts = (stored: StoredExcerpts, added: ReadonlyArray<SummaryExcer
   let { dropped } = stored
 
   for (const excerpt of added) {
+    const repeated =
+      excerpt.category === 'File'
+        ? excerpts.findIndex(({ category, text }) => category === 'File' && text === excerpt.text)
+        : -1
+
+    if (repeated >= 0) {
+      excerpts.splice(repeated, 1)
+    }
+
     excerpts.push(excerpt)
 
     const matching = excerpts.filter(({ category }) => category === excerpt.category)
@@ -263,6 +312,8 @@ const mergeExcerpts = (stored: StoredExcerpts, added: ReadonlyArray<SummaryExcer
 const excerptLine = ({ source, text }: SummaryExcerpt) =>
   `- [${source}] ${text.replaceAll('\n', '\n  ')}`
 
+const encodedLength = (text: string) => JSON.stringify(text).length - 2
+
 const renderSummary = ({ excerpts, dropped }: StoredExcerpts, budget: number) => {
   const firstRequest = excerpts.find(({ category }) => category === 'Request')
 
@@ -279,13 +330,12 @@ const renderSummary = ({ excerpts, dropped }: StoredExcerpts, budget: number) =>
 
   const selected = new Set<SummaryExcerpt>()
   const sections = new Set<Category>()
-  let used = introduction.length + 2 + footer(dropped + excerpts.length).length
+  let used = encodedLength(`${introduction}\n\n${footer(dropped + excerpts.length)}`)
 
   for (const { excerpt } of ranked) {
     const cost =
-      excerptLine(excerpt).length +
-      1 +
-      (sections.has(excerpt.category) ? 0 : headings[excerpt.category].length + 5)
+      encodedLength(`${excerptLine(excerpt)}\n`) +
+      (sections.has(excerpt.category) ? 0 : encodedLength(`## ${headings[excerpt.category]}\n\n\n`))
 
     if (used + cost <= budget) {
       selected.add(excerpt)
@@ -315,14 +365,16 @@ export const compileSummary = ({
   until,
   stored,
   budget,
+  fileOperations,
 }: {
   readonly events: ReadonlyArray<ThreadEvent>
   readonly from: number
   readonly until: number
   readonly stored: StoredExcerpts
   readonly budget: number
+  readonly fileOperations: FileOperations
 }) => {
-  const merged = mergeExcerpts(stored, eventExcerpts(events, from, until))
+  const merged = mergeExcerpts(stored, eventExcerpts(events, from, until, fileOperations))
 
   return { ...merged, summary: renderSummary(merged, budget) }
 }

@@ -3,7 +3,7 @@ import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema } from 'effect'
 
 import { fileErrorMessage, hasFileErrorCode } from './file-error.ts'
-import { filePath } from './file-path.ts'
+import { fileIdentity, filePath } from './file-path.ts'
 
 const readLineLimit = 2000
 const scanLimit = 8 * 1024 * 1024
@@ -246,6 +246,7 @@ export const read = defineTool({
     'Read a UTF-8 text file by relative or absolute path. Use offset and limit for line ranges, and lineNumbers to show line numbers. Continue from the offset in a truncated result. A line that fills the byte budget can be returned without a continuation notice.',
   inputSchema: readArguments,
   lockMode: 'shared',
+  fileOperations: ({ path }) => [{ operation: 'Read', path: fileIdentity(path) }],
   run: (args, { workingDirectory }) =>
     Effect.tryPromise({
       try: (signal) => readText(filePath(workingDirectory, args.path), args, signal),

@@ -12,7 +12,7 @@ const exec = ToolCallId.make('call-exec')
 const check = ToolCallId.make('call-check')
 const checkCell = CellId.make('cell-2')
 const migrate = ToolCallId.make('call-migrate')
-const stored = { excerpts: [], dropped: 0 }
+const summarized = { stored: { excerpts: [], dropped: 0 }, budget: 1000, fileOperations: () => [] }
 
 const events: ReadonlyArray<ThreadEvent> = (
   [
@@ -63,18 +63,105 @@ const events: ReadonlyArray<ThreadEvent> = (
 ).map((event, index) => ({ ...event, sequence: index + 1 }))
 
 test('names a tool call without its arguments or output and follows the call to a result after the cut', () => {
-  expect(compileSummary({ events, from: 1, until: 12, stored, budget: 1000 }).excerpts).toEqual([
+  expect(compileSummary({ ...summarized, events, from: 1, until: 12 }).excerpts).toEqual([
     { category: 'Request', source: 1, text: 'ship it' },
     { category: 'Result', source: 5, text: 'exec: completed with yielded cell cell-1' },
     { category: 'Result', source: 10, text: 'exec: completed' },
     { category: 'Failure', source: 13, text: 'exec_command: cancelled' },
   ])
 
-  expect(compileSummary({ events, from: 12, until: 14, stored, budget: 1000 }).excerpts).toEqual([
+  expect(compileSummary({ ...summarized, events, from: 12, until: 14 }).excerpts).toEqual([
     {
       category: 'RunNote',
       source: 12,
       text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
     },
+  ])
+})
+
+const fileOperations = ({ name, arguments: input }: { name: string; arguments: unknown }) =>
+  typeof input === 'string'
+    ? [{ operation: name === 'read' ? ('Read' as const) : ('Changed' as const), path: input }]
+    : []
+
+test('keeps the latest operation of each exact path across cuts', () => {
+  const fileEvents: ReadonlyArray<ThreadEvent> = (
+    [
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId: ToolCallId.make('nested-1'),
+        nested: { cellId, line: 1, name: 'apply_patch', arguments: 'config.ts' },
+      },
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId: ToolCallId.make('nested-2'),
+        nested: { cellId, line: 2, name: 'read', arguments: 'notes.txt' },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: ToolCallId.make('nested-2'),
+        nested: { cellId, line: 2 },
+        outcome: { _tag: 'Completed', content: 'notes' },
+      },
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId: ToolCallId.make('nested-3'),
+        nested: { cellId, line: 3, name: 'apply_patch', arguments: 'config.ts' },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: ToolCallId.make('nested-3'),
+        nested: { cellId, line: 3 },
+        outcome: { _tag: 'Completed', content: 'patched' },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: ToolCallId.make('nested-1'),
+        nested: { cellId, line: 1 },
+        outcome: { _tag: 'Completed', content: 'patched' },
+      },
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId: ToolCallId.make('nested-4'),
+        nested: { cellId, line: 4, name: 'read', arguments: 'notes.txt \n# Heading' },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: ToolCallId.make('nested-4'),
+        nested: { cellId, line: 4 },
+        outcome: { _tag: 'Completed', content: 'other notes' },
+      },
+    ] satisfies ReadonlyArray<ThreadEventData>
+  ).map((event, index) => ({ ...event, sequence: index + 1 }))
+
+  const first = compileSummary({
+    ...summarized,
+    fileOperations,
+    events: fileEvents,
+    from: 1,
+    until: 6,
+  })
+
+  const second = compileSummary({
+    ...summarized,
+    fileOperations,
+    events: fileEvents,
+    from: 6,
+    until: 9,
+    stored: first,
+  })
+
+  expect(second.excerpts).toEqual([
+    { category: 'File', source: 3, text: 'read: "notes.txt"' },
+    { category: 'File', source: 6, text: 'changed: "config.ts"' },
+    { category: 'File', source: 8, text: 'read: "notes.txt \\n# Heading"' },
   ])
 })

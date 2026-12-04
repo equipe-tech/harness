@@ -726,3 +726,29 @@ test('holds the file locks until an interrupted patch finishes the real commit',
 
     expect(await readFile(secondFile, 'utf8')).toBe('final\n')
   }))
+
+test('declares the normal form of each path that a patch changes, including a move destination', async () => {
+  const patch = [
+    '*** Begin Patch',
+    '*** Add File: added.txt',
+    '+new',
+    '*** Update File: ./old.txt',
+    '*** Move to: dir/../moved.txt',
+    '@@',
+    '-before',
+    '+after',
+    '*** Delete File: gone.txt',
+    '*** End Patch',
+  ].join('\n')
+
+  const tool = await Effect.runPromise(makeApplyPatch.pipe(Effect.provide(FileMutationLocks.layer)))
+
+  expect(tool.fileOperations(patch, true)).toEqual([
+    { operation: 'Changed', path: 'added.txt' },
+    { operation: 'Changed', path: 'old.txt' },
+    { operation: 'Changed', path: 'moved.txt' },
+    { operation: 'Changed', path: 'gone.txt' },
+  ])
+
+  expect(tool.fileOperations({ input: 'not a patch' })).toEqual([])
+})
