@@ -42,7 +42,7 @@ claude --version
 bun packages/provider-claude/scripts/failure-probe.ts
 ```
 
-By default the probe runs the real CLI against a loopback server with fake credentials. It prints one JSON line per case with the CLI exit code, the server's model request count, and the result fields used to inspect the failure. Pass a case name such as `usage-limit` to run it alone. Pass `dead-proxy` to check connection failure, or `unknown-model` to send a live request for an invalid model with the CLI's sign-in. The failure probe is not part of CI or `bun run test`.
+By default the probe runs the real CLI against a loopback server with fake credentials. It prints one JSON line per case with the CLI exit code, the server's model request count, and the result fields used to inspect the failure. Pass a case name such as `usage-limit` to run it alone. Pass `dead-proxy` to check connection failure, or `unknown-model` to send a live request for an invalid model with the CLI's sign-in. The probe marks loopback cases with no model requests as invalid and exits nonzero if any case is invalid. The failure probe is not part of CI or `bun run test`.
 
 ## Source
 

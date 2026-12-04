@@ -180,14 +180,22 @@ const observeResult = async (
     .map((line) => decodeResult(line))
     .find(Option.isSome)?.value
 
+  const requests = countRequests?.()
+  const invalid = requests === 0 ? 'No model request reached the loopback fixture.' : undefined
+
+  if (invalid) {
+    process.exitCode = 1
+  }
+
   await Bun.write(
     Bun.stdout,
     `${JSON.stringify({
       case: name,
       exit,
-      requests: countRequests?.(),
+      requests,
+      invalid,
       result: result ? describeResult(result) : undefined,
-      stderr: result ? undefined : stderr.trim().slice(0, 400),
+      stderr: !result || invalid ? stderr.trim().slice(0, 400) : undefined,
     })}\n`,
   )
 }
