@@ -18,7 +18,7 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
     Effect.gen(function* () {
       const wasm = yield* compileCellRuntime
 
-      const closed = yield* Effect.scoped(
+      yield* Effect.scoped(
         Effect.gen(function* () {
           const worker = yield* openCellWorker(
             { wasm, source: 'tools.enter({}); while (true) {}', tools: ['enter'] },
@@ -31,12 +31,8 @@ test('closes the worker and frees its slot after interrupting a busy QuickJS cel
           if (entered._tag !== 'Call') {
             return yield* Effect.die('The busy cell did not send its entry signal.')
           }
-
-          return worker.closed
         }),
       )
-
-      yield* closed
 
       return workers.has(thread)
     }).pipe(hangGuard),

@@ -41,7 +41,7 @@ These are prototype timings, not production latency or a claim about relative sp
 
 QuickJS can allocate up to 32 MiB per cell in production. Each thread has its own limits of eight live workers and 64 uncollected cells. The service stops cells after five minutes. Each nested call has a transport limit of 4 MiB plus 1 KiB per argument or result payload. Each cell has an 8 MiB aggregate journal budget for nested arguments and results, plus bounded metadata. Calls over the remaining argument budget do not run. If a result exceeds a budget after execution, the cell sees a warning that its tool may have run. Model-visible cell output also passes through the direct tool output cap. The QuickJS interrupt handler stops busy script execution; Bun may take longer to stop a native built-in that does not poll it. Such a worker keeps its slot until it exits.
 
-A cell belongs to one thread and one run. Persist the start before launching it, and persist the terminal status after pending tool calls settle. If a provider failure leaves its run open, retain the cell and its run lock for the next attempt. A terminating wait waits for pending calls to settle and for the worker to exit instead of yielding again. On restart, the agent loop marks unmatched starts as interrupted rather than replaying the script. The event log retains nested calls for the timeline; the model receives no nested arguments or results unless the script explicitly outputs them.
+A cell belongs to one thread and one run. Persist the start before launching it. Persist the terminal status only after pending tool calls settle and the worker exits and releases its slot. If a provider failure leaves its run open, retain the cell and its run lock for the next attempt. A terminating wait waits for shutdown instead of yielding again. On restart, the agent loop marks unmatched starts as interrupted rather than replaying the script. The event log retains nested calls for the timeline; the model receives no nested arguments or results unless the script explicitly outputs them.
 
 The model-facing catalog lists nested signatures and tool descriptions without repeating field annotations. Claude Code truncates long MCP tool descriptions when it builds the model request.
 
@@ -51,6 +51,7 @@ Thread store values through `store` and `load`, and tool convenience helpers fro
 
 - [ADR-0014](0014-work-through-code-mode.md) and [ADR-0012](0012-run-the-agent-loop-item-by-item.md).
 - [Codex code mode descriptions at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/code-mode-protocol/src/description.rs), Apache-2.0. The Harness tool descriptions adapt the documented interaction, not the implementation.
+- [Codex `exec` grammar at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/tools/code_mode/execute_spec.rs).
 - [`@earendil-works/pi-codemode` 1.8.0](https://www.npmjs.com/package/@earendil-works/pi-codemode/v/1.8.0), MIT. The prototype used the public APIs; production copies no source from pi.
 - [`quickjs-wasi` 3.6.2](https://www.npmjs.com/package/quickjs-wasi/v/3.6.2), MIT. The package runs QuickJS-NG in WebAssembly.
 - [Node.js `vm` security warning](https://nodejs.org/api/vm.html).

@@ -365,66 +365,125 @@ test('collects a yielded cell after retrying a failed provider response', async 
   )
 })
 
-test('cancels a yielded cell and finishes its pending nested call once', async () => {
-  const entered = Deferred.makeUnsafe<void>()
-  const cancelled = Deferred.makeUnsafe<void>()
-  const yielded = Deferred.makeUnsafe<void>()
+test.each([
+  {
+    reason: 'cancel',
+    response: () => Stream.never,
+    finish: (loop: AgentLoop['Service']) => loop.cancel(thread),
+  },
+  { reason: 'run end', response: stop, finish: () => Effect.void },
+])(
+  'releases all cell slots on $reason and records each nested result once',
+  async ({ response, finish }) => {
+    const entered = Deferred.makeUnsafe<void>()
+    const spinning = Deferred.makeUnsafe<void>()
+    const yielded = Deferred.makeUnsafe<void>()
+    const code = '// @exec: {"yield_time_ms":0}\nawait tools.hold({})'
+    const nextCalls = Array.from({ length: 8 }, (_, index) => `next-${index}`)
 
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        toolCall('exec', 'cell', { code: '// @exec: {"yield_time_ms":0}\nawait tools.hold({})' }),
-        responseEnded('ToolUse'),
-      ),
-    () => Stream.fromEffect(signal(yielded)).pipe(Stream.drain, Stream.concat(Stream.never)),
-  ])
+    const provider = scriptedProvider([
+      () =>
+        Stream.make(
+          toolCall('exec', 'cell', { code }),
+          toolCall('exec', 'busy', {
+            code: '// @exec: {"yield_time_ms":0}\ntools.enter({}); while (true) {}',
+          }),
+          responseEnded('ToolUse'),
+        ),
+      () =>
+        Stream.fromEffect(
+          Deferred.await(entered).pipe(
+            Effect.andThen(Deferred.await(spinning)),
+            Effect.andThen(signal(yielded)),
+          ),
+        ).pipe(Stream.drain, Stream.concat(response())),
+      () =>
+        Stream.make(
+          ...nextCalls.map((id) => toolCall('exec', id, { code })),
+          responseEnded('ToolUse'),
+        ),
+      stop,
+    ])
 
-  const hold = testTool('hold', {
-    lockMode: 'shared',
-    run: () =>
-      signal(entered).pipe(
-        Effect.andThen(Effect.never),
-        Effect.onInterrupt(() => signal(cancelled)),
-      ),
-  })
+    const hold = testTool('hold', {
+      lockMode: 'none',
+      run: () => signal(entered).pipe(Effect.andThen(Effect.never)),
+    })
 
-  const events = await withLoop(
-    provider,
-    [hold],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
+    const enter = testTool('enter', {
+      lockMode: 'none',
+      run: () => signal(spinning).pipe(Effect.as('entered')),
+    })
 
-      yield* loop.submit(thread, 'Hold the cell.', 'Interrupt')
+    const events = await withLoop(
+      provider,
+      [hold, enter],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
 
-      const run = yield* loop.run(thread).pipe(Effect.forkScoped)
+        yield* loop.submit(thread, 'Start two cells.', 'Interrupt')
 
-      yield* Deferred.await(entered)
+        const run = yield* loop.run(thread).pipe(Effect.forkScoped)
 
-      yield* Deferred.await(yielded)
+        yield* Deferred.await(yielded)
 
-      yield* loop.cancel(thread)
+        yield* finish(loop)
 
-      yield* Deferred.await(cancelled)
+        yield* Fiber.join(run)
 
-      yield* Fiber.join(run)
+        yield* loop.submit(thread, 'Reuse all eight cell slots.', 'Interrupt')
 
-      return yield* store.read(thread)
-    }),
-  )
+        yield* loop.run(thread)
 
-  const cellId = handle(provider.requestAt(1).messages)
+        return yield* store.read(thread)
+      }),
+    )
 
-  const outcomes = events.filter(
-    (event) => event._tag === 'ToolCallFinished' || event._tag === 'CellEnded',
-  )
+    const firstRunId = provider.requestAt(0).runId
+    const closedRun = events.filter((event) => 'runId' in event && event.runId === firstRunId)
 
-  expect(outcomes).toMatchObject([
-    { _tag: 'ToolCallFinished', toolCallId: 'cell', outcome: { _tag: 'Completed' } },
-    { _tag: 'ToolCallFinished', nested: { cellId, line: 2 }, outcome: { _tag: 'Cancelled' } },
-    { _tag: 'CellEnded', cellId, status: 'Interrupted' },
-  ])
-})
+    const nested = closedRun
+      .filter((event) => event._tag === 'ToolCallStarted')
+      .filter(({ nested }) => nested)
+
+    const finished = closedRun
+      .filter((event) => event._tag === 'ToolCallFinished')
+      .filter(({ nested }) => nested)
+
+    expect(nested).toHaveLength(2)
+    expect(finished).toHaveLength(2)
+
+    for (const call of nested) {
+      expect(finished.filter((event) => event.toolCallId === call.toolCallId)).toHaveLength(1)
+    }
+
+    expect(finished).toContainEqual(expect.objectContaining({ outcome: { _tag: 'Cancelled' } }))
+
+    expect(closedRun.filter((event) => event._tag === 'CellEnded')).toMatchObject([
+      { status: 'Interrupted' },
+      { status: 'Interrupted' },
+    ])
+
+    const nextRunId = provider.requestAt(2).runId
+
+    const results = events.flatMap((event) =>
+      event._tag === 'ToolCallFinished' && event.runId === nextRunId && !event.nested
+        ? [{ toolCallId: event.toolCallId, outcome: event.outcome }]
+        : [],
+    )
+
+    expect(results.sort((a, b) => a.toolCallId.localeCompare(b.toolCallId))).toMatchObject(
+      nextCalls.map((toolCallId) => ({
+        toolCallId,
+        outcome: {
+          _tag: 'Completed',
+          content: expect.stringContaining('Script running with cell ID '),
+        },
+      })),
+    )
+  },
+)
 
 const recoverCrashedCell = async () => {
   const directory = await mkdtemp(join(tmpdir(), 'harness-crashed-cell-'))

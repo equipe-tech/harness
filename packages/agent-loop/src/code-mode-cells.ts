@@ -40,7 +40,6 @@ type Cell = CellOwner & {
   readonly stop: Deferred.Deferred<Closure>
   readonly done: Deferred.Deferred<void, ToolFailure>
   observing: boolean
-  workerClosed: Effect.Effect<void>
   state: CellState
 }
 
@@ -95,13 +94,6 @@ const playCell = (
     Effect.gen(function* () {
       const worker = yield* Scope.provide(scope)(
         openCellWorker({ wasm, source, tools }, workers, cell.threadId),
-      ).pipe(
-        Effect.tap((worker) =>
-          Effect.sync(() => {
-            cell.workerClosed = worker.closed
-          }),
-        ),
-        Effect.uninterruptible,
       )
 
       let remaining = cellJournalLimit
@@ -275,7 +267,6 @@ export class CodeModeCells extends Context.Service<
               stop: Deferred.makeUnsafe(),
               done: Deferred.makeUnsafe(),
               observing: false,
-              workerClosed: Effect.void,
             }
 
             cells.set(id, cell)
@@ -328,8 +319,6 @@ export class CodeModeCells extends Context.Service<
               yield* Deferred.succeed(cell.stop, 'Terminated')
 
               yield* finished
-
-              yield* cell.workerClosed
             } else {
               yield* finished.pipe(
                 Effect.raceFirst(options.yieldRequested),

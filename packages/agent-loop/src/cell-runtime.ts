@@ -96,14 +96,12 @@ export const openCellWorker = (
           const fallback = setTimeout(() => instance.terminate(), 5000).unref()
 
           instance.addEventListener('close', () => clearTimeout(fallback), { once: true })
-
-          instance.unref()
-        }).pipe(Effect.ensuring(Queue.shutdown(inbox))),
+        }).pipe(Effect.andThen(Deferred.await(closed)), Effect.ensuring(Queue.shutdown(inbox))),
     )
 
     const send = (message: HostMessage) => Effect.sync(() => worker.postMessage(message))
 
     yield* send({ _tag: 'Start', interrupt, ...start })
 
-    return { receive: Queue.take(inbox), send, closed: Deferred.await(closed) }
+    return { receive: Queue.take(inbox), send }
   })
