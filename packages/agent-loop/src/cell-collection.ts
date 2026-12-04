@@ -84,7 +84,7 @@ const trackCell = (tracker: CellTracker, event: ThreadEvent) => {
 
       break
     case 'ToolCallFinished':
-      if (!event.nested) {
+      if (!event.nested && event.outcome._tag === 'Completed') {
         collectCells(tracker, callKey(event.runId, event.toolCallId))
       }
 

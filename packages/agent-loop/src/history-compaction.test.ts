@@ -320,6 +320,29 @@ test('holds a response between the summary and the tail until the model collects
 
   const waitOutcome = { _tag: 'Completed', content: 'Script completed.' } as const
 
+  const invalidId = ToolCallId.make('call-invalid')
+
+  const invalidWait = sequenced([
+    ...ended,
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response-invalid'),
+      item: {
+        ...waitCall,
+        toolCallId: invalidId,
+        arguments: { cell_id: cellId, yield_time_ms: -1 },
+      },
+    },
+    { _tag: 'ToolCallStarted', runId, toolCallId: invalidId },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: invalidId,
+      outcome: { _tag: 'Failed', message: 'Invalid arguments.' },
+    },
+  ])
+
   const collected = sequenced([
     ...ended,
     { _tag: 'ItemCompleted', runId, responseId: waitResponse, item: waitCall },
@@ -328,6 +351,8 @@ test('holds a response between the summary and the tail until the model collects
   ])
 
   expect(modelHistory(events)).toEqual([...held, ...execEntry, ...tail])
+  expect(modelHistory(invalidWait).slice(0, 4)).toEqual([...held, ...execEntry])
+
   expect(modelHistory(ended)).toEqual([...held, ...execEntry, ...tail, ...readEntry])
 
   expect(modelHistory(collected)).toEqual([
