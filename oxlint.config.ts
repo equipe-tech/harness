@@ -14,7 +14,7 @@ const runtimeImports = (...exceptions: ReadonlyArray<string>) => [
       {
         group: ['node:*', 'node:*/**', '!node:path', '!node:os', ...exceptions],
         message:
-          'Use an Effect platform service in Effect code when available, otherwise use a Bun or web-standard API. Use node:* only when neither covers the operation.',
+          'Use a Bun or web-standard API when it covers the operation, otherwise an Effect platform service. Use node:* only when neither covers the operation.',
       },
     ],
   },
@@ -65,7 +65,7 @@ export default {
     },
     {
       files: ['packages/tools/src/patch-files/patch-plan.ts'],
-      rules: { 'no-restricted-imports': runtimeImports('!node:fs/promises', '!node:buffer') },
+      rules: { 'no-restricted-imports': runtimeImports('!node:fs/promises') },
     },
     {
       files: [...testFiles, '{apps,packages}/**/fixtures/**'],
