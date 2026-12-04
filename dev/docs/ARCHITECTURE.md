@@ -17,7 +17,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0007](adr/0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md) | Tasks, dispatches, and mailboxes coordinate agents | Proposed |
 | [0011](adr/0011-keep-one-history-and-cache-provider-sessions.md) | The thread history is the only record, and provider sessions are caches | Accepted |
 | [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Accepted |
-| [0013](adr/0013-compact-the-history-in-phases.md) | The agent loop compacts before, during, and after a run | Proposed |
+| [0013](adr/0013-compact-the-history-without-a-model-request.md) | The agent loop compacts before a model request with a compiled summary, and a recall tool reads older events | Proposed |
 | [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can expose work tools directly for evaluation | Accepted |
 | [0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | An interrupt retires the Claude process, and a late overage can allow one more charged call | Accepted |
 | [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Accepted |
@@ -96,7 +96,7 @@ The target flow adds the server, outbox, and compaction:
 5. A tool call from the model starts when its item closes in the stream. A nested call starts when its code mode cell makes it. Both use the same tool pipeline, which validates arguments, takes the run lock for operations that need it, and commits the start before execution.
 6. The server commits each closed item before its effect and publishes it in sequence order. Streaming deltas are published but not stored.
 7. Input during the run arrives as an interrupt, a follow-up, or a cancel. An interrupt stops the response, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.
-8. The loop compacts the history before the run, between model requests, on a context overflow, and after the run.
+8. The loop compacts the history before a model request, when the context reaches its trigger or the provider reported a context overflow.
 9. The run ends when the model stops without tool calls and no input waits. The server then delivers waiting mailbox messages to the thread.
 
 ### Delegation
@@ -137,5 +137,7 @@ The [Effect UI practices](best_practices/effect-ui.md#project-structure) define 
 - [Codex at `d67d903`](https://github.com/openai/codex/tree/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd): tool dispatch during the stream, interrupts, phased compaction, and code mode.
 - [Eta at `c179359`](https://github.com/0xfe-project/eta/tree/c1793598b1920ab13b96bb31e4e6f4fb7a7936b5): an agent loop that keeps failed responses out of the history, and code mode conveniences.
 - [`pi-claude-cli` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/tree/b4102609d865b688cb2885e0c7dd73a3206f9b67): Claude as a model through the Claude Code CLI, on Effect 4.
+- [Tardigrade at `12818f8`](https://github.com/clavia-labs/tardigrade/tree/12818f854456f8d00d406990b37f30985796261e): compaction as events over the log, the usage-based context estimate, and the cut between tool exchanges.
+- [`@nothingrotf/compact` at `a50ff8f`](https://github.com/nothingrotf/pi-extensions/tree/a50ff8fbe6c2b043c2bfcb91113a9307e16a86cb/packages/compact): the compiled summary with source-linked excerpts, and recall.
 
 Update this document when a change adds a component, moves a responsibility, or changes a flow.

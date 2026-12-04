@@ -20,7 +20,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0010](0010-give-agents-orchestration-as-native-tools.md) | Give agents orchestration as native tools | Proposed |
 | [0011](0011-keep-one-history-and-cache-provider-sessions.md) | Keep one history and cache provider sessions | Accepted |
 | [0012](0012-run-the-agent-loop-item-by-item.md) | Run the agent loop item by item | Accepted |
-| [0013](0013-compact-the-history-in-phases.md) | Compact the history in phases | Proposed |
+| [0013](0013-compact-the-history-without-a-model-request.md) | Compact the history without a model request | Proposed |
 | [0014](0014-work-through-code-mode.md) | Work through code mode | Accepted |
 | [0015](0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | Retire interrupted Claude processes and accept a late overage | Accepted |
 | [0016](0016-store-chatgpt-credentials-in-the-os-credential-store.md) | Store ChatGPT credentials in the OS credential store | Accepted |
