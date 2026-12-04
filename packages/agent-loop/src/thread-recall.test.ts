@@ -278,3 +278,90 @@ test('returns the event of every excerpt in a compiled summary', () => {
     compaction.excerpts.map(({ source }) => recallEvents(events, { sequence: source })._tag),
   ).toEqual(Array.from({ length: 8 }, () => 'Success'))
 })
+
+test('returns the nested result that a file excerpt names', () => {
+  const patchCell = CellId.make('cell-4')
+  const exec = ToolCallId.make('call-patch')
+  const patch = ToolCallId.make('nested-patch')
+
+  const edited = sequenced([
+    ...input(0, 'edit the config'),
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response-patch'),
+      item: { _tag: 'ToolCall', toolCallId: exec, name: 'exec', arguments: 'patch()' },
+    },
+    { _tag: 'ToolCallStarted', runId, toolCallId: exec },
+    { _tag: 'CellStarted', runId, cellId: patchCell, toolCallId: exec },
+    {
+      _tag: 'ToolCallStarted',
+      runId,
+      toolCallId: patch,
+      nested: { cellId: patchCell, line: 1, name: 'apply_patch', arguments: 'config.ts' },
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: patch,
+      nested: { cellId: patchCell, line: 1 },
+      outcome: { _tag: 'Completed', content: 'patched' },
+    },
+    { _tag: 'CellEnded', runId, cellId: patchCell, status: 'Completed' },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: exec,
+      outcome: { _tag: 'Completed', content: `Script completed.\n${'y'.repeat(2000)}` },
+    },
+    text(5, `closing ${'x'.repeat(3000)}`),
+  ])
+
+  const compaction = Option.getOrThrow(
+    planCompaction({
+      events: edited,
+      runId,
+      model: { id: 'stub', contextWindow: 1000 },
+      systemPrompt: 'prompt',
+      tools: [],
+      fileOperations: ({ name, arguments: path }) =>
+        name === 'apply_patch' && typeof path === 'string' ? [{ operation: 'Changed', path }] : [],
+      reason: 'Overflow',
+    }),
+  )
+
+  expect(compaction.excerpts.filter(({ category }) => category === 'File')).toEqual([
+    { category: 'File', source: 7, text: 'changed: "config.ts"' },
+  ])
+
+  expect(recallEvents(edited, { sequence: 7 })).toEqual(
+    Result.succeed(
+      [
+        '[7] tool result of apply_patch',
+        'Characters 0-49 of 49. End of the event.',
+        '',
+        'Arguments:\nconfig.ts\n\nOutcome: completed\n\npatched',
+      ].join('\n'),
+    ),
+  )
+})
+
+test('continues the ranking on the next page without gaps or repeats', () => {
+  const ranked = sequenced([
+    text(0, 'alpha beta one'),
+    text(1, 'alpha two'),
+    text(2, 'beta three'),
+    text(3, 'alpha beta four'),
+    text(4, 'alpha five'),
+    text(5, 'beta six'),
+    text(6, 'alpha seven'),
+  ])
+
+  const sequences = (page: number) =>
+    Result.map(recallEvents(ranked, { query: 'alpha beta', page }), (result) =>
+      Array.from(result.matchAll(/^\[(\d+)\]/gm), ([, sequence]) => Number(sequence)),
+    )
+
+  expect(sequences(1)).toEqual(Result.succeed([4, 1, 7, 6, 5]))
+  expect(sequences(2)).toEqual(Result.succeed([3, 2]))
+})
