@@ -34,6 +34,12 @@ Manage asynchronous work and resources through Scope.
 Keep imperative Effect execution at process and presentation edges.
 The [Effect practices](best_practices/effect.md) and [Effect UI practices](best_practices/effect-ui.md) cover the details.
 
+## Runtime APIs
+
+In Effect code, use the Effect platform service when it covers the operation, such as `FileSystem` or `ChildProcess`.
+Otherwise, use a Bun or web-standard API.
+Use `node:*` only when neither covers the operation, as enforced by [`no-restricted-imports`](../../oxlint.config.ts).
+
 ## Design principles
 
 Prefer a single reason to change, narrow interfaces, substitutable implementations, and dependency inversion through capabilities.
