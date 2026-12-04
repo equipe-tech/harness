@@ -1,7 +1,5 @@
-import type { CellId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Result } from 'effect'
-import type { Schema } from 'effect'
+import { Option, Result, Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { clipExcerpt, jsonText, outcomeOutput, outcomeStatus } from './event-text.ts'
@@ -9,6 +7,8 @@ import { runNote } from './thread-projections.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 export const recallToolName = 'recall'
+
+const waitToolName = 'wait'
 
 export type RecallRequest = {
   readonly query?: string
@@ -26,33 +26,42 @@ type RecallableEvent = {
 
 type ToolCall = { readonly name: string; readonly arguments: Schema.Json }
 
+const WaitArguments = Schema.decodeUnknownOption(Schema.Struct({ cell_id: Schema.String }))
+
+const waitedCell = ({ name, arguments: input }: ToolCall) =>
+  name === waitToolName ? Option.map(WaitArguments(input), ({ cell_id }) => cell_id) : Option.none()
+
 export const recallResults = (events: ReadonlyArray<ThreadEvent>): ReadonlySet<string> => {
-  const cellOwners = new Map<CellId, string>()
+  const observed = new Map<string, string>()
+  const recalled = new Set<string>()
   const results = new Set<string>()
 
+  const observe = (event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>) => {
+    const key = callKey(event.runId, event.toolCallId)
+    const cellId = observed.get(key)
+
+    if (!event.nested && cellId !== undefined && recalled.has(cellId)) {
+      results.add(key)
+    }
+  }
+
   for (const event of events) {
-    if (event._tag === 'CellStarted') {
-      cellOwners.set(event.cellId, callKey(event.runId, event.toolCallId))
-    }
-
     if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
-      const { name, toolCallId } = event.item
+      const key = callKey(event.runId, event.item.toolCallId)
 
-      if (name === recallToolName) {
-        results.add(callKey(event.runId, toolCallId))
+      if (event.item.name === recallToolName) {
+        results.add(key)
       }
-    }
 
-    if (event._tag === 'ToolCallStarted' && event.nested?.name === recallToolName) {
-      const { cellId } = event.nested
+      Option.map(waitedCell(event.item), (cellId) => observed.set(key, cellId))
+    } else if (event._tag === 'CellStarted') {
+      observed.set(callKey(event.runId, event.toolCallId), event.cellId)
+    } else if (event._tag === 'ToolCallStarted' && event.nested?.name === recallToolName) {
+      recalled.add(event.nested.cellId)
 
-      const owner = cellOwners.get(cellId)
-
-      results.add(callKey(event.runId, event.toolCallId, cellId))
-
-      if (owner) {
-        results.add(owner)
-      }
+      results.add(callKey(event.runId, event.toolCallId, event.nested.cellId))
+    } else if (event._tag === 'ToolCallFinished') {
+      observe(event)
     }
   }
 

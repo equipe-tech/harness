@@ -28,7 +28,7 @@ Share `FileMutationLocks.layer` from `@harness/tools/file-mutation-locks` and `C
 - `recall` reads the stored events of the calling thread through `ThreadStore`. Provide the same `ThreadStore` layer to `workToolsLayer` and to the agent loop.
 - `query` searches user input, assistant text, reasoning, tool results, and run notes by keyword. It ranks events by the number of matched keywords, then by recency, and returns five snippets per page.
 - `sequence` returns the text of one event. `offset` and `limit` read long text in slices of at most 8,000 characters. A tool result includes the arguments of its call.
-- [ADR-0013](../../dev/docs/adr/0013-compact-the-history-without-a-model-request.md) defines how a compacted history refers to these sequences. `recall` leaves out the results of its own calls and of an `exec` call whose cell called it.
+- [ADR-0013](../../dev/docs/adr/0013-compact-the-history-without-a-model-request.md) defines how a compacted history refers to these sequences. `recall` leaves out the results of its own calls. It also leaves out each `exec` or `wait` result that observed a cell after the cell called `recall`.
 
 ## Search and file discovery
 

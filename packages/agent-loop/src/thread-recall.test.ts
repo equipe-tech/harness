@@ -164,6 +164,65 @@ test('leaves out input that no run accepted', () => {
   )
 })
 
+test('leaves out each cell observation that follows a recall call of the cell', () => {
+  const observedCell = CellId.make('cell-3')
+  const exec = ToolCallId.make('call-exec')
+  const wait = ToolCallId.make('call-wait')
+  const recall = ToolCallId.make('nested-recall')
+
+  const observed = sequenced([
+    ...input(0, 'build it'),
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response-exec'),
+      item: { _tag: 'ToolCall', toolCallId: exec, name: 'exec', arguments: 'build()' },
+    },
+    { _tag: 'ToolCallStarted', runId, toolCallId: exec },
+    { _tag: 'CellStarted', runId, cellId: observedCell, toolCallId: exec },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: exec,
+      outcome: { _tag: 'Completed', content: 'Script running with cell ID cell-3' },
+    },
+    {
+      _tag: 'ToolCallStarted',
+      runId,
+      toolCallId: recall,
+      nested: { cellId: observedCell, line: 2, name: 'recall', arguments: { query: 'secret' } },
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: recall,
+      nested: { cellId: observedCell, line: 2 },
+      outcome: { _tag: 'Completed', content: 'plover' },
+    },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response-wait'),
+      item: { _tag: 'ToolCall', toolCallId: wait, name: 'wait', arguments: { cell_id: 'cell-3' } },
+    },
+    { _tag: 'ToolCallStarted', runId, toolCallId: wait },
+    { _tag: 'CellEnded', runId, cellId: observedCell, status: 'Completed' },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: wait,
+      outcome: { _tag: 'Completed', content: 'Script completed.\nplover' },
+    },
+  ])
+
+  expect(recallEvents(observed, { sequence: 6 })._tag).toBe('Success')
+  expect(recallEvents(observed, { sequence: 12 })._tag).toBe('Failure')
+
+  expect(recallEvents(observed, { query: 'plover' })).toEqual(
+    Result.succeed('No matching events in this thread.'),
+  )
+})
+
 test('returns the event of every excerpt in a compiled summary', () => {
   const compaction = Option.getOrThrow(
     planCompaction({
