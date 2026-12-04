@@ -403,17 +403,15 @@ const openThread = (args: ThreadArguments, signal: Deferred.Deferred<void>) =>
       Effect.mapError(() => new CommandError({ message: '--thread must not be empty.' })),
     )
 
+    if (!(yield* catalog.exists(id))) {
+      return yield* new CommandError({ message: `No thread found for ${JSON.stringify(id)}.` })
+    }
+
     yield* withThreadLock(
       database,
       id,
       Effect.gen(function* () {
-        const stored = yield* catalog.find(id)
-
-        if (Option.isNone(stored)) {
-          return yield* new CommandError({ message: `No thread found for ${JSON.stringify(id)}.` })
-        }
-
-        const thread = stored.value
+        const thread = Option.getOrThrow(yield* catalog.find(id))
 
         yield* Effect.gen(function* () {
           const options = yield* runOptions(args, thread)
