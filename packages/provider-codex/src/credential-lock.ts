@@ -1,9 +1,9 @@
 import { Database, SQLiteError } from 'bun:sqlite'
-import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { Clock, Context, Duration, Effect, Layer, Semaphore } from 'effect'
+import { BunFileSystem } from '@effect/platform-bun'
+import { Clock, Context, Duration, Effect, FileSystem, Layer, Semaphore } from 'effect'
 
 import { StoreUnavailable } from './credential-store.ts'
 
@@ -25,8 +25,6 @@ const isBusy = (error: unknown) => error instanceof SQLiteError && error.code ==
 const openDatabase = (filename: string) =>
   Effect.try({
     try: () => {
-      mkdirSync(dirname(filename), { recursive: true, mode: 0o700 })
-
       const database = new Database(filename, { create: true })
 
       database.run('PRAGMA busy_timeout = 0')
@@ -56,15 +54,21 @@ const prepare = (database: Database) =>
   })
 
 const makeFileLock = Effect.fnUntraced(function* (filename: string, wait: Duration.Input) {
+  const fs = yield* FileSystem.FileSystem
   const permits = yield* Semaphore.make(1)
   const timeout = Duration.toMillis(wait)
   let opened: Database | undefined
 
   yield* Effect.addFinalizer(() => Effect.sync(() => opened?.close()))
 
+  const directory = fs
+    .makeDirectory(dirname(filename), { recursive: true, mode: 0o700 })
+    .pipe(Effect.mapError(lockFailed))
+
   const database = Effect.suspend(() =>
     opened === undefined
-      ? openDatabase(filename).pipe(
+      ? directory.pipe(
+          Effect.andThen(openDatabase(filename)),
           Effect.tap((value) =>
             Effect.sync(() => {
               opened = value
@@ -164,7 +168,9 @@ export class CredentialLock extends Context.Service<CredentialLock, CredentialLo
     return Layer.effect(CredentialLock, makeFileLock(filename, wait))
   }
 
-  static readonly layerBun = CredentialLock.layerFile(join(homedir(), '.harness', 'chatgpt.lock'))
+  static readonly layerBun = CredentialLock.layerFile(
+    join(homedir(), '.harness', 'chatgpt.lock'),
+  ).pipe(Layer.provide(BunFileSystem.layer))
 
   static readonly layerMemory = Layer.effect(CredentialLock, makeMemoryLock)
 }

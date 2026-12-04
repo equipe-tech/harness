@@ -4,7 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Deferred, Effect, Fiber, Option, Redacted } from 'effect'
+import { BunFileSystem } from '@effect/platform-bun'
+import { Deferred, Effect, Fiber, Layer, Option, Redacted } from 'effect'
 import type { Scope } from 'effect'
 import type { HttpClientRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
@@ -92,7 +93,12 @@ const signOutDuringRefresh = () =>
       }
     }).pipe(
       Effect.provide(
-        authLayer(unexpected, fileStore(credentialFile), 0, CredentialLock.layerFile(lockFile)),
+        authLayer(
+          unexpected,
+          fileStore(credentialFile),
+          0,
+          CredentialLock.layerFile(lockFile).pipe(Layer.provide(BunFileSystem.layer)),
+        ),
       ),
     ),
   )
@@ -133,7 +139,7 @@ const signInDuringRefresh = () =>
           deviceSignIn,
           fileStore(credentialFile),
           0,
-          CredentialLock.layerFile(lockFile, 0),
+          CredentialLock.layerFile(lockFile, 0).pipe(Layer.provide(BunFileSystem.layer)),
         ),
       ),
     ),
@@ -164,7 +170,12 @@ const signOutDuringSignIn = () =>
       }
     }).pipe(
       Effect.provide(
-        authLayer(deviceSignIn, fileStore(credentialFile), 0, CredentialLock.layerFile(lockFile)),
+        authLayer(
+          deviceSignIn,
+          fileStore(credentialFile),
+          0,
+          CredentialLock.layerFile(lockFile).pipe(Layer.provide(BunFileSystem.layer)),
+        ),
       ),
     ),
   )
