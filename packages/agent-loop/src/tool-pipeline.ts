@@ -4,10 +4,14 @@ import { Deferred, Effect, Exit, Option, TxReentrantLock } from 'effect'
 import type { Schema } from 'effect'
 
 import type { ThreadStore } from './thread-store.ts'
+import { ToolStopped } from './tool-registry.ts'
 import type {
   ToolCallIdentity,
+  ToolFailure,
   ToolLockMode,
   ToolRegistry,
+  ToolStop,
+  ToolStopReason,
   ToolWorkingDirectory,
 } from './tool-registry.ts'
 
@@ -52,31 +56,109 @@ export const makeToolPipeline = (
     identity: ToolCallIdentity,
     run: ToolRun,
     call: ToolInvocation,
+    stop: Deferred.Deferred<void>,
+    direct: boolean,
+    onDiscard: (discard: Effect.Effect<void>) => void,
   ) {
     const { threadId, runId, toolCallId } = identity
+    const cancelled: ToolOutcome = { _tag: 'Cancelled' }
+
+    const cancel = Deferred.await(run.cancel).pipe(Effect.as<ToolStopReason>('Cancel'))
+
+    if (Deferred.isDoneUnsafe(run.cancel)) {
+      return cancelled
+    }
+
     const tool = registry.get(call.name)
 
     if (Option.isNone(tool)) {
       return { _tag: 'Failed', message: `Unknown tool: ${call.name}` } satisfies ToolOutcome
     }
 
-    return yield* tool.value.prepare(call.arguments).pipe(
+    const stopReason = () =>
+      Deferred.isDoneUnsafe(run.cancel)
+        ? 'Cancel'
+        : Deferred.isDoneUnsafe(stop)
+          ? 'Interrupt'
+          : undefined
+
+    const requested = tool.value.yieldOnStop
+      ? Effect.raceFirst(
+          cancel,
+          Deferred.await(stop).pipe(Effect.map(() => stopReason() ?? 'Interrupt')),
+        )
+      : cancel
+
+    let committed = false
+
+    const control: ToolStop | undefined = tool.value.yieldOnStop
+      ? {
+          requested,
+          commit: <A, E>(
+            start: () => Effect.Effect<A, E>,
+            discard?: (value: A) => Effect.Effect<void>,
+          ) =>
+            Effect.uninterruptible(
+              Effect.gen(function* () {
+                const reason = stopReason()
+
+                if (reason) {
+                  return yield* new ToolStopped({ reason })
+                }
+
+                committed = true
+
+                const value = yield* start()
+
+                if (discard) {
+                  onDiscard(discard(value))
+                }
+
+                return value
+              }),
+            ),
+        }
+      : undefined
+
+    const work = tool.value.prepare(call.arguments).pipe(
       Effect.flatMap((invoke) => {
         const started = store.append(threadId, { _tag: 'ToolCallStarted', runId, toolCallId })
 
-        const work = started.pipe(
+        const execution = started.pipe(
           Effect.andThen(Effect.suspend(() => directories.forThread(threadId))),
-          Effect.flatMap((workingDirectory) => invoke({ ...identity, workingDirectory })),
+          Effect.flatMap(
+            (workingDirectory): Effect.Effect<ToolOutcome, ToolFailure | ToolStopped> => {
+              if (Deferred.isDoneUnsafe(run.cancel) || (control && stopReason())) {
+                return Effect.succeed(cancelled)
+              }
+
+              const context = { ...identity, workingDirectory }
+
+              return Effect.map(invoke.run(context, control, direct), (content) => ({
+                _tag: 'Completed',
+                content,
+              }))
+            },
+          ),
         )
 
-        return withToolLock(tool.value.lockMode, run.lock, work)
+        return withToolLock(invoke.lockMode, run.lock, execution)
       }),
-      Effect.map((content): ToolOutcome => ({ _tag: 'Completed', content })),
+      Effect.catchTag('ToolStopped', () => Effect.succeed(cancelled)),
       Effect.catchTag('ToolFailure', ({ message }) =>
         Effect.succeed<ToolOutcome>({ _tag: 'Failed', message }),
       ),
       Effect.catchDefect(() =>
         Effect.succeed<ToolOutcome>({ _tag: 'Failed', message: 'Tool execution failed' }),
+      ),
+    )
+
+    return yield* Effect.raceFirst(
+      work,
+      requested.pipe(
+        Effect.andThen(
+          Effect.suspend(() => (committed ? Effect.never : Effect.succeed(cancelled))),
+        ),
       ),
     )
   })
@@ -85,33 +167,46 @@ export const makeToolPipeline = (
     threadId: ThreadId,
     run: ToolRun,
     call: ToolInvocation,
-    project: ToolOutcomeProjection = Effect.succeed,
+    project?: ToolOutcomeProjection,
+    stop: Deferred.Deferred<void> = run.cancel,
   ) {
-    const cancelled: ToolOutcome = { _tag: 'Cancelled' }
     const identity = { threadId, runId: run.id, toolCallId: call.toolCallId }
+    let discard = Effect.void
 
-    const exit = yield* Effect.exit(
-      Deferred.isDoneUnsafe(run.cancel)
-        ? Effect.succeed(cancelled)
-        : Effect.raceFirst(
-            runTool(identity, run, call),
-            Deferred.await(run.cancel).pipe(Effect.as(cancelled)),
+    return yield* Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        runTool(identity, run, call, stop, project !== undefined, (release) => {
+          discard = release
+        }),
+      )
+
+      const outcome: ToolOutcome = Exit.isFailure(exit)
+        ? { _tag: 'Failed', message: 'Tool execution failed' }
+        : project
+          ? yield* project(exit.value, identity)
+          : exit.value
+
+      yield* store
+        .append(threadId, {
+          _tag: 'ToolCallFinished',
+          runId: run.id,
+          toolCallId: call.toolCallId,
+          outcome,
+        })
+        .pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (outcome._tag === 'Completed') {
+                discard = Effect.void
+              }
+            }),
           ),
-    )
+          Effect.uninterruptible,
+        )
 
-    const outcome: ToolOutcome = Exit.isSuccess(exit)
-      ? yield* project(exit.value, identity)
-      : { _tag: 'Failed', message: 'Tool execution failed' }
+      yield* exit
 
-    yield* store.append(threadId, {
-      _tag: 'ToolCallFinished',
-      runId: run.id,
-      toolCallId: call.toolCallId,
-      outcome,
-    })
-
-    yield* exit
-
-    return outcome
+      return outcome
+    }).pipe(Effect.ensuring(Effect.suspend(() => discard)))
   })
 }

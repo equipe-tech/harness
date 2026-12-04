@@ -304,7 +304,7 @@ test.each([
   [
     'interrupted by restart',
     { _tag: 'InterruptedByRestart' },
-    'Restart interrupted the tool. It may have partly run.',
+    'Restart interrupted the tool. It may have partly run, and a command process may still be running.',
   ],
 ] as const)(
   'replays the %s tool outcome with its original call ID',

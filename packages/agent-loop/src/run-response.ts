@@ -41,7 +41,7 @@ export const makeResponseRunner = (
   project: ToolOutcomeProjection,
   deltas: PubSub.PubSub<TextDelta>,
 ) => {
-  const closeItem = ({ run, request }: Streaming, item: ResponseItem, scope: Scope.Scope) =>
+  const closeItem = ({ run, request, stop }: Streaming, item: ResponseItem, scope: Scope.Scope) =>
     Effect.gen(function* () {
       const { threadId, runId, responseId } = request
 
@@ -64,7 +64,7 @@ export const makeResponseRunner = (
 
       return Option.some(
         yield* Effect.forkIn(
-          executeCall(threadId, run, { toolCallId, name, arguments: args }, project).pipe(
+          executeCall(threadId, run, { toolCallId, name, arguments: args }, project, stop).pipe(
             Effect.asVoid,
           ),
           scope,
@@ -130,16 +130,13 @@ export const makeResponseRunner = (
           Effect.result,
         )
 
+        const interrupted = Deferred.isDoneUnsafe(stop)
+
         yield* settle
 
         yield* Fiber.joinAll(tools)
 
-        return {
-          response,
-          ended,
-          toolsRan: tools.length > 0,
-          interrupted: Deferred.isDoneUnsafe(stop),
-        }
+        return { response, ended, toolsRan: tools.length > 0, interrupted }
       }),
     )
 }

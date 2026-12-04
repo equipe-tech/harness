@@ -16,7 +16,7 @@ const outcomeText = (outcome: ToolOutcome): string => {
     case 'NotRunAfterRestart':
       return 'Restart stopped the tool before it ran.'
     case 'InterruptedByRestart':
-      return 'Restart interrupted the tool. It may have partly run.'
+      return 'Restart interrupted the tool. It may have partly run, and a command process may still be running.'
   }
 }
 

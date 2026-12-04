@@ -12,7 +12,7 @@ const readFrom = (workingDirectory: string, offset = 1, limit?: number, path = '
   Effect.runPromise(
     read.prepare(limit === undefined ? { path, offset } : { path, offset, limit }).pipe(
       Effect.flatMap((invoke) =>
-        invoke({
+        invoke.run({
           workingDirectory,
           threadId: ThreadId.make('read'),
           runId: RunId.make('run'),

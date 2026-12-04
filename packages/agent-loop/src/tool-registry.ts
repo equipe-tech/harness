@@ -29,26 +29,55 @@ export class ToolWorkingDirectory extends Context.Service<
     Layer.succeed(ToolWorkingDirectory, { forThread: () => Effect.succeed(directory) })
 }
 
-type ToolExecution = (context: ToolContext) => Effect.Effect<ToolOutput, ToolFailure>
+export type ToolStopReason = 'Cancel' | 'Interrupt'
+
+export class ToolStopped extends Data.TaggedError('ToolStopped')<{
+  readonly reason: ToolStopReason
+}> {}
+
+export type ToolStop = {
+  readonly requested: Effect.Effect<ToolStopReason>
+  readonly commit: <A, E>(
+    start: () => Effect.Effect<A, E>,
+    discard?: (value: A) => Effect.Effect<void>,
+  ) => Effect.Effect<A, E | ToolStopped>
+}
+
+type ToolExecution = {
+  readonly lockMode: ToolLockMode
+  readonly run: (
+    context: ToolContext,
+    stop?: ToolStop,
+    direct?: boolean,
+  ) => Effect.Effect<ToolOutput, ToolFailure | ToolStopped>
+}
 
 export type Tool = {
   readonly definition: ToolDefinition
-  readonly lockMode: ToolLockMode
+  readonly yieldOnStop?: boolean
   readonly prepare: (input: Schema.Json) => Effect.Effect<ToolExecution, ToolFailure>
 }
 
-export const defineTool = <A>({
+export const defineTool = <A, O extends ToolOutput>({
   name,
   description,
   inputSchema,
   lockMode,
+  yieldOnStop = false,
   run,
+  renderDirect,
 }: {
   readonly name: string
   readonly description: string
   readonly inputSchema: Schema.Codec<A, unknown>
-  readonly lockMode: ToolLockMode
-  readonly run: (args: A, context: ToolContext) => Effect.Effect<ToolOutput, ToolFailure>
+  readonly lockMode: ToolLockMode | ((args: A) => ToolLockMode)
+  readonly yieldOnStop?: boolean
+  readonly run: (
+    args: A,
+    context: ToolContext,
+    stop?: ToolStop,
+  ) => Effect.Effect<O, ToolFailure | ToolStopped>
+  readonly renderDirect?: (output: O) => string
 }): Tool => {
   const { schema, definitions } = Schema.toJsonSchemaDocument(inputSchema)
   const jsonSchema = Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema
@@ -60,7 +89,7 @@ export const defineTool = <A>({
       description,
       inputSchema: Schema.decodeUnknownSync(Schema.Json)(jsonSchema),
     },
-    lockMode,
+    yieldOnStop,
     prepare: (input) =>
       decode(input).pipe(
         Effect.mapError(
@@ -69,11 +98,13 @@ export const defineTool = <A>({
               message: `Invalid arguments for ${name}: ${SchemaIssue.makeFormatterDefault()(error.issue)}`,
             }),
         ),
-        Effect.map(
-          (args): ToolExecution =>
-            (context) =>
-              run(args, context),
-        ),
+        Effect.map((args): ToolExecution => ({
+          lockMode: typeof lockMode === 'function' ? lockMode(args) : lockMode,
+          run: (context, stop, direct) =>
+            run(args, context, stop).pipe(
+              Effect.map((output) => (direct && renderDirect ? renderDirect(output) : output)),
+            ),
+        })),
       ),
   }
 }

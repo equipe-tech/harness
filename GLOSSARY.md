@@ -24,6 +24,10 @@ _Avoid_: Runtime, harness
 An operation that the agent loop runs for a model, such as reading a file, running a command, or sending a message.
 _Avoid_: Function, action, command
 
+**Command session**:
+A shell command that a thread can read from or send input to across tool calls and runs.
+_Avoid_: Provider session, cell
+
 **Code mode**:
 The way a model works through scripts: it sends JavaScript to the `exec` tool, and the script calls other tools.
 _Avoid_: Code interpreter, sandbox

@@ -23,7 +23,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Accepted |
 | [0017](adr/0017-serialize-chatgpt-credential-changes-across-processes.md) | Harness processes serialize ChatGPT credential changes through one lock file | Accepted |
 | [0018](adr/0018-bind-each-run-to-its-provider-account.md) | The thread history binds each run to the provider account that served it | Accepted |
-| [0019](adr/0019-run-tools-without-approvals-or-a-sandbox.md) | Tools run with the Harness process's permissions, without approvals or an OS sandbox | Proposed |
+| [0019](adr/0019-run-tools-without-approvals-or-a-sandbox.md) | Tools run with the Harness process's permissions, without approvals or an OS sandbox | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -45,7 +45,7 @@ harness CLI ──────local socket───┘        │              �
 | Orchestration | Deciders, the transactional commit, the outbox worker, tasks, dispatches, and mailboxes |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compaction and automated retries are later steps |
 | Code mode | Runs model scripts in an isolated runtime whose only reach is nested tool calls |
-| `packages/tools` | File operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch` takes it exclusively and uses a file mutation service to coordinate patches across threads. Command and orchestration tools are later steps |
+| `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. A file mutation service coordinates patches across threads. `CommandSessions` owns thread-scoped processes across runs. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items and usage. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
 | Web app | Renders projects, threads, and the run timeline with Effect UI |
 | CLI | Calls the RPC group for people and scripts |

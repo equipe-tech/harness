@@ -47,7 +47,7 @@ const invokePatch = (patch: string, cwd: string, tool = makeApplyPatch) =>
   tool.pipe(
     Effect.flatMap((tool) => tool.prepare({ input: patch })),
     Effect.flatMap((invoke) =>
-      invoke({
+      invoke.run({
         workingDirectory: cwd,
         threadId: ThreadId.make('scenario'),
         runId: RunId.make('run'),
