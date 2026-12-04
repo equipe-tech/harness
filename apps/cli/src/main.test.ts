@@ -135,6 +135,7 @@ const observeConcurrency = async () => {
   }
 }
 
+let ordered: Awaited<ReturnType<typeof result>>
 let resume: Awaited<ReturnType<typeof observeResume>>
 let concurrency: Awaited<ReturnType<typeof observeConcurrency>>
 
@@ -151,6 +152,7 @@ beforeAll(async () => {
   await Promise.all([
     writeFile(join(project, 'AGENTS.md'), 'Root project instruction.'),
     writeFile(join(cwd, 'AGENTS.md'), 'Nested project instruction.'),
+    writeFile(join(cwd, 'marker.txt'), 'marker from the project'),
     writeFile(
       join(bin, 'claude'),
       `#!/bin/sh
@@ -173,6 +175,10 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
   resume = await observeResume()
 
   concurrency = await observeConcurrency()
+
+  ordered = await result(
+    start(cwd, ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'ordered-read']),
+  )
 })
 
 afterAll(() => rm(home, { recursive: true, force: true }))
@@ -188,6 +194,18 @@ test('resumes with the original working directory and project instructions', () 
   expect(resume.prompts).toMatch(
     /Root project instruction\.[\s\S]*Nested project instruction\.[\s\S]*Root project instruction\.[\s\S]*Nested project instruction\./,
   )
+})
+
+test('prints all streamed text in order with tool calls and the summary', () => {
+  expect(ordered.code).toBe(0)
+
+  expect(ordered.out.trimEnd().split('\n').slice(2)).toEqual([
+    `Reading marker: ${'.'.repeat(300)}`,
+    'Call read (toolu_1): {"path":"marker.txt"}',
+    'Result (toolu_1) Completed: marker from the project',
+    '[{"id":"mcp-11","value":"marker from the project","failed":false}]',
+    expect.stringContaining(`Resume: harness --thread ${threadFrom(ordered.out)} | Requests: 2`),
+  ])
 })
 
 test('resumes with the stored model when --model is absent', () => {

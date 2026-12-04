@@ -150,21 +150,21 @@ const thinking = () => {
 
 const toolName = 'mcp__custom-tools__sample'
 
-const toolBlock = (index: number, name = toolName) => {
+const toolBlock = (index: number, name = toolName, args: Json = { index }) => {
   event('content_block_start', {
     index,
     content_block: { type: 'tool_use', id: `toolu_${index}`, name, input: {} },
   })
 
-  event('content_block_delta', { index, delta: { partial_json: JSON.stringify({ index }) } })
+  event('content_block_delta', { index, delta: { partial_json: JSON.stringify(args) } })
 
   event('content_block_stop', { index })
 }
 
-const call = (index: number, name = 'sample') =>
+const call = (index: number, name = 'sample', args: Json = { index }) =>
   rpc(10 + index, 'tools/call', {
     name,
-    arguments: { index },
+    arguments: args,
     _meta: { 'claudecode/toolUseId': `toolu_${index}` },
   })
 
@@ -235,7 +235,24 @@ const unknownTool = () => {
   end('tool_use')
 }
 
+const orderedRead = () => {
+  remaining = 1
+
+  const args = { path: 'marker.txt' }
+
+  messageStart()
+
+  textBlock(0, ['Reading marker: ', ...Array.from({ length: 300 }, () => '.')])
+
+  toolBlock(1, 'mcp__custom-tools__read', args)
+
+  call(1, 'read', args)
+
+  end('tool_use')
+}
+
 const scenarios = new Map<string, () => void>([
+  ['ordered-read', orderedRead],
   ['think', thinking],
   ['unknown-tool', unknownTool],
   [

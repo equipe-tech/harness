@@ -25,11 +25,17 @@ const scenario = async () => {
 
   const provider = scriptedProvider([
     () =>
-      Stream.make(toolCall('read', 'read-marker', { path: 'marker.txt' }), {
-        ...responseEnded('ToolUse'),
-        usage,
-      }),
-    () => Stream.make(assistantText('Found the marker.'), { ...responseEnded(), usage }),
+      Stream.make(
+        { _tag: 'TextDelta', text: 'Reading the marker.' },
+        toolCall('read', 'read-marker', { path: 'marker.txt' }),
+        { ...responseEnded('ToolUse'), usage },
+      ),
+    () =>
+      Stream.make(
+        { _tag: 'TextDelta', text: 'Found the marker.' },
+        assistantText('Found the marker.'),
+        { ...responseEnded(), usage },
+      ),
   ])
 
   const runtime = harnessRuntimeLayer(join(project, 'threads.sqlite'), project, {
@@ -51,9 +57,13 @@ const scenario = async () => {
 
       yield* loop.run(id)
 
-      const events = (yield* PubSub.takeAll(queued)).map(({ event }) => event)
+      const output = yield* PubSub.takeAll(queued)
 
-      return { events, usage: yield* observation.usage }
+      const events = output.flatMap((entry) =>
+        entry._tag === 'EventAppended' ? [entry.event] : [],
+      )
+
+      return { output, events, usage: yield* observation.usage }
     }).pipe(Effect.provide(runtime), Effect.scoped),
   )
 }
@@ -75,10 +85,16 @@ test('runs a work tool in the project and exposes committed events and usage', (
     }),
   )
 
-  expect(observed.events.flatMap((event) => eventLine(event) ?? [])).toEqual([
+  expect(
+    observed.output.flatMap((entry) =>
+      entry._tag === 'TextDelta' ? entry.text : (eventLine(entry.event) ?? []),
+    ),
+  ).toEqual([
     'Input accepted.',
+    'Reading the marker.',
     'Call read (read-marker): {"path":"marker.txt"}',
     'Result (read-marker) Completed: marker from the project',
+    'Found the marker.',
   ])
 
   expect(observed.events.at(-1)?._tag).toBe('RunEnded')

@@ -21,7 +21,6 @@ import {
   PubSub,
   Result,
   Schema,
-  Stream,
 } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 
@@ -33,7 +32,7 @@ import {
   threadCatalogLayer,
   withThreadLock,
 } from './harness-runtime.ts'
-import type { AppendedEvent, StoredThread, ThreadSettings } from './harness-runtime.ts'
+import type { RunOutput, StoredThread, ThreadSettings } from './harness-runtime.ts'
 import { eventLine } from './timeline.ts'
 
 type RunOptions = Omit<typeof ModelSettings.Service, 'systemPrompt' | 'toolMode'> &
@@ -234,31 +233,35 @@ const runThread = (id: ThreadId, prompt: Option.Option<string>) =>
     const loop = yield* AgentLoop
     const store = yield* ThreadStore
     const observation = yield* RunObservation
-    const events = yield* observation.subscribe
+    const subscription = yield* observation.subscribe
     const { signal } = yield* interruptSignal
     const writer = makeWriter()
     const started = yield* Clock.monotonicTimeNanos
 
-    const render = ({ threadId, event }: AppendedEvent) =>
+    const render = (entry: RunOutput) =>
       Effect.sync(() => {
-        const line = threadId === id ? eventLine(event) : undefined
+        if (entry.threadId !== id) {
+          return
+        }
+
+        if (entry._tag === 'TextDelta') {
+          writer.text(entry.text)
+
+          return
+        }
+
+        const line = eventLine(entry.event)
 
         if (line) {
           writer.line(line)
         }
       })
 
-    const eventWriter = yield* Effect.forever(
+    const outputWriter = yield* Effect.forever(
       Effect.uninterruptibleMask((restore) =>
-        restore(PubSub.take(events)).pipe(Effect.flatMap(render)),
+        restore(PubSub.take(subscription)).pipe(Effect.flatMap(render)),
       ),
     ).pipe(Effect.forkChild({ startImmediately: true }))
-
-    yield* loop.deltas.pipe(
-      Stream.filter(({ threadId }) => threadId === id),
-      Stream.runForEach(({ text }) => Effect.sync(() => writer.text(text))),
-      Effect.forkChild({ startImmediately: true }),
-    )
 
     const execute = Effect.gen(function* () {
       if (Option.isSome(prompt)) {
@@ -291,9 +294,9 @@ const runThread = (id: ThreadId, prompt: Option.Option<string>) =>
 
     const result = yield* Effect.result(execute)
 
-    yield* Fiber.interrupt(eventWriter)
+    yield* Fiber.interrupt(outputWriter)
 
-    yield* Effect.forEach(yield* PubSub.takeUpTo(events, Infinity), render, { discard: true })
+    yield* Effect.forEach(yield* PubSub.takeUpTo(subscription, Infinity), render, { discard: true })
 
     if (Result.isFailure(result)) {
       const error = result.failure

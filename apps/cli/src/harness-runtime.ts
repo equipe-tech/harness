@@ -180,14 +180,16 @@ export const withThreadLock = <A, E, R>(
   }).pipe(Effect.provide(lock))
 }
 
-export type AppendedEvent = { readonly threadId: ThreadId; readonly event: ThreadEvent }
+export type RunOutput =
+  | { readonly _tag: 'TextDelta'; readonly threadId: ThreadId; readonly text: string }
+  | { readonly _tag: 'EventAppended'; readonly threadId: ThreadId; readonly event: ThreadEvent }
 
 type RunUsage = ModelUsage & { readonly requests: number }
 
 export class RunObservation extends Context.Service<
   RunObservation,
   {
-    readonly subscribe: Effect.Effect<PubSub.Subscription<AppendedEvent>, never, Scope.Scope>
+    readonly subscribe: Effect.Effect<PubSub.Subscription<RunOutput>, never, Scope.Scope>
     readonly usage: Effect.Effect<RunUsage>
   }
 >()('@harness/cli/RunObservation') {}
@@ -196,7 +198,7 @@ const observeRun = Layer.effectContext(
   Effect.gen(function* () {
     const store = yield* ThreadStore
     const provider = yield* ModelProvider
-    const events = yield* Effect.acquireRelease(PubSub.unbounded<AppendedEvent>(), PubSub.shutdown)
+    const output = yield* Effect.acquireRelease(PubSub.unbounded<RunOutput>(), PubSub.shutdown)
     const appends = yield* Semaphore.make(1)
 
     const usage = yield* Ref.make<RunUsage>({
@@ -208,7 +210,7 @@ const observeRun = Layer.effectContext(
     })
 
     return Context.make(RunObservation, {
-      subscribe: PubSub.subscribe(events),
+      subscribe: PubSub.subscribe(output),
       usage: Ref.get(usage),
     }).pipe(
       Context.add(ThreadStore, {
@@ -216,7 +218,9 @@ const observeRun = Layer.effectContext(
         append: (threadId, data) =>
           appends.withPermit(
             store.append(threadId, data).pipe(
-              Effect.tap((event) => PubSub.publish(events, { threadId, event })),
+              Effect.tap((event) =>
+                PubSub.publish(output, { _tag: 'EventAppended', threadId, event }),
+              ),
               Effect.uninterruptible,
             ),
           ),
@@ -228,17 +232,25 @@ const observeRun = Layer.effectContext(
             Ref.update(usage, (total) => ({ ...total, requests: total.requests + 1 })).pipe(
               Effect.as(
                 provider.stream(request).pipe(
-                  Stream.tap((event) =>
-                    event._tag === 'ResponseEnded'
-                      ? Ref.update(usage, (total) => ({
+                  Stream.tap((event) => {
+                    switch (event._tag) {
+                      case 'TextDelta':
+                        return PubSub.publish(output, {
+                          ...event,
+                          threadId: request.threadId,
+                        }).pipe(Effect.asVoid)
+                      case 'ResponseEnded':
+                        return Ref.update(usage, (total) => ({
                           requests: total.requests,
                           input: total.input + event.usage.input,
                           output: total.output + event.usage.output,
                           cacheRead: total.cacheRead + event.usage.cacheRead,
                           cacheWrite: total.cacheWrite + event.usage.cacheWrite,
                         }))
-                      : Effect.void,
-                  ),
+                      default:
+                        return Effect.void
+                    }
+                  }),
                 ),
               ),
             ),
