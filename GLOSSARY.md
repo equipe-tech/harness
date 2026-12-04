@@ -95,6 +95,10 @@ _Avoid_: Provider thread, native session, conversation
 An event that replaces older entries in the model context with a compiled summary to fit its size. The thread keeps the older events.
 _Avoid_: Summarization, truncation
 
+**Recall**:
+A read of stored thread events by the model, by keyword or by sequence. It reaches events that a compaction removed from the model context.
+_Avoid_: Memory, retrieval
+
 ## Coordination
 
 **Coordinator**:

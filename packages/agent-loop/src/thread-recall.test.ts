@@ -1,0 +1,173 @@
+import { expect, test } from 'bun:test'
+
+import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import { Option, Result } from 'effect'
+
+import { planCompaction } from './history-compaction.ts'
+import { recallEvents } from './thread-recall.ts'
+
+const runId = RunId.make('run')
+const cellId = CellId.make('cell-1')
+
+const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
+  events.map((event, index) => ({ ...event, sequence: index + 1 }))
+
+const input = (index: number, text: string): ReadonlyArray<ThreadEventData> => {
+  const inputId = InputId.make(`input-${index}`)
+
+  return [
+    { _tag: 'InputQueued', inputId, text, delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId, runId },
+  ]
+}
+
+const call = (
+  index: number,
+  name: string,
+  args: string,
+  outcome: Extract<ThreadEventData, { _tag: 'ToolCallFinished' }>['outcome'],
+): ReadonlyArray<ThreadEventData> => {
+  const toolCallId = ToolCallId.make(`call-${index}`)
+
+  return [
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make(`response-${index}`),
+      item: { _tag: 'ToolCall', toolCallId, name, arguments: args },
+    },
+    { _tag: 'ToolCallStarted', runId, toolCallId },
+    { _tag: 'ToolCallFinished', runId, toolCallId, outcome },
+  ]
+}
+
+const text = (index: number, value: string): ThreadEventData => ({
+  _tag: 'ItemCompleted',
+  runId,
+  responseId: ResponseId.make(`response-${index}`),
+  item: { _tag: 'AssistantText', text: value },
+})
+
+const recallCell = CellId.make('cell-2')
+const recallOwner = ToolCallId.make('call-9')
+const nestedRecall = ToolCallId.make('nested-1')
+
+const recallInCell: ReadonlyArray<ThreadEventData> = [
+  {
+    _tag: 'ItemCompleted',
+    runId,
+    responseId: ResponseId.make('response-9'),
+    item: { _tag: 'ToolCall', toolCallId: recallOwner, name: 'exec', arguments: 'recall()' },
+  },
+  { _tag: 'ToolCallStarted', runId, toolCallId: recallOwner },
+  { _tag: 'CellStarted', runId, cellId: recallCell, toolCallId: recallOwner },
+  {
+    _tag: 'ToolCallStarted',
+    runId,
+    toolCallId: nestedRecall,
+    nested: { cellId: recallCell, line: 1, name: 'recall', arguments: { query: 'parser' } },
+  },
+  {
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId: nestedRecall,
+    nested: { cellId: recallCell, line: 1 },
+    outcome: { _tag: 'Completed', content: 'parser parser.ts in a cell' },
+  },
+  { _tag: 'CellEnded', runId, cellId: recallCell, status: 'Completed' },
+  {
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId: recallOwner,
+    outcome: { _tag: 'Completed', content: 'Script completed.\nparser parser.ts in a cell' },
+  },
+]
+
+const events = sequenced([
+  ...input(0, 'Fix the parser in parser.ts'),
+  ...call(0, 'read', 'parser.ts', { _tag: 'Completed', content: 'export const parser = 1' }),
+  ...call(1, 'recall', 'parser', { _tag: 'Completed', content: 'parser parser parser.ts' }),
+  ...recallInCell,
+  ...call(2, 'read', 'missing.ts', { _tag: 'Failed', message: 'File not found.' }),
+  { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('call-2') },
+  { _tag: 'CellEnded', runId, cellId, status: 'InterruptedByRestart' },
+  text(3, 'The parser reads tokens.'),
+  { _tag: 'RunCancelled', runId },
+  ...input(1, 'continue'),
+  text(4, `closing ${'x'.repeat(4000)}`),
+])
+
+test('ranks events by matched keywords, then by recency, without recall results', () => {
+  expect(recallEvents(events, { query: 'parser parser.ts' })).toEqual(
+    Result.succeed(
+      [
+        'Page 1/1. Matching events: 3.',
+        'Snippets are parts of stored events. Pass a sequence to read the full text.',
+        '[5] tool result of read\nArguments:\nparser.ts\n\nOutcome: completed\n\nexport const parser = 1',
+        '[1] user input\nFix the parser in parser.ts',
+        '[21] assistant text\nThe parser reads tokens.',
+      ].join('\n\n'),
+    ),
+  )
+})
+
+test('reads one event in slices and reports the next offset', () => {
+  expect(recallEvents(events, { sequence: 25, offset: 4000, limit: 5 })).toEqual(
+    Result.succeed(
+      '[25] assistant text\nCharacters 4000-4005 of 4008. Continue with offset 4005.\n\nxxxxx',
+    ),
+  )
+
+  expect(recallEvents(events, { sequence: 25, offset: 4005 })).toEqual(
+    Result.succeed('[25] assistant text\nCharacters 4005-4008 of 4008. End of the event.\n\nxxx'),
+  )
+})
+
+test('rejects a request that recall cannot answer', () => {
+  const failures = [
+    recallEvents(events, {}),
+    recallEvents(events, { query: 'parser', sequence: 1 }),
+    recallEvents(events, { query: 'parser', offset: 10 }),
+    recallEvents(events, { query: 'parser', page: 2 }),
+    recallEvents(events, { query: '???' }),
+    recallEvents(events, { sequence: 2 }),
+    recallEvents(events, { sequence: 1, offset: 27 }),
+  ]
+
+  expect(failures.map((result) => result._tag)).toEqual(Array.from({ length: 7 }, () => 'Failure'))
+
+  expect(recallEvents(events, { query: 'absent' })).toEqual(
+    Result.succeed('No matching events in this thread.'),
+  )
+})
+
+test('returns the event of every excerpt in a compiled summary', () => {
+  const compaction = Option.getOrThrow(
+    planCompaction({
+      events,
+      runId,
+      model: { id: 'stub', contextWindow: 1000 },
+      systemPrompt: 'prompt',
+      tools: [],
+      fileOperations: ({ name, arguments: path }) =>
+        name === 'read' && typeof path === 'string' ? [{ operation: 'Read', path }] : [],
+      reason: 'Overflow',
+    }),
+  )
+
+  expect(compaction.excerpts.map(({ category, source }) => [category, source])).toEqual([
+    ['Request', 1],
+    ['Result', 5],
+    ['File', 5],
+    ['Failure', 18],
+    ['RunNote', 20],
+    ['AssistantText', 21],
+    ['RunNote', 22],
+    ['Request', 23],
+  ])
+
+  expect(
+    compaction.excerpts.map(({ source }) => recallEvents(events, { sequence: source })._tag),
+  ).toEqual(Array.from({ length: 8 }, () => 'Success'))
+})

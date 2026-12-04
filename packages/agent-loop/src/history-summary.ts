@@ -1,12 +1,12 @@
 import type { CellId, ResponseId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-event'
-import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Match } from 'effect'
 import type { Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
+import { clipExcerpt, outcomeStatus } from './event-text.ts'
 import { runNote } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
+import { recallResults } from './thread-recall.ts'
 import type { FileOperation } from './tool-registry.ts'
 
 type Category = SummaryExcerpt['category']
@@ -23,7 +23,6 @@ export type StoredExcerpts = {
 }
 
 const excerptLimit = 900
-const omission = '\n[excerpt omitted]\n'
 
 const categories: ReadonlyArray<Category> = [
   'Request',
@@ -70,29 +69,6 @@ const introduction = [
 ].join('\n')
 
 const footer = (omitted: number) => `Recorded excerpts not shown: ${omitted}.`
-
-export const clipExcerpt = (text: string, limit: number) => {
-  const normalized = text.replaceAll(/\r\n?/g, '\n').trim()
-
-  if (normalized.length <= limit) {
-    return normalized
-  }
-
-  const room = Math.max(0, limit - omission.length)
-  const head = Math.ceil(room * 0.6)
-
-  return `${normalized.slice(0, head)}${omission}${normalized.slice(normalized.length - (room - head))}`
-}
-
-const outcomeStatus = Match.type<ToolOutcome>().pipe(
-  Match.tagsExhaustive({
-    Completed: () => 'completed',
-    Failed: () => 'failed',
-    Cancelled: () => 'cancelled',
-    NotRunAfterRestart: () => 'not run after a restart',
-    InterruptedByRestart: () => 'interrupted by a restart',
-  }),
-)
 
 type ToolCall = Parameters<FileOperations>[0] & { readonly entry: number }
 
@@ -192,7 +168,10 @@ const indexEvents = (events: ReadonlyArray<ThreadEvent>) => {
   return { calls, yielded: yieldedCells(events), inputs: queuedInputs(events), entrySequence }
 }
 
-type Sources = ReturnType<typeof indexEvents> & { readonly fileOperations: FileOperations }
+type Sources = ReturnType<typeof indexEvents> & {
+  readonly fileOperations: FileOperations
+  readonly ownResults: ReadonlySet<string>
+}
 
 const resultExcerpt = (
   { sequence, outcome }: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
@@ -211,10 +190,14 @@ const resultExcerpt = (
 
 const toolExcerpts = (
   event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
-  { calls, yielded, fileOperations }: Sources,
+  { calls, yielded, fileOperations, ownResults }: Sources,
 ): ReadonlyArray<SummaryExcerpt> => {
   const key = callKey(event.runId, event.toolCallId, event.nested?.cellId)
   const call = calls.get(key)
+
+  if (ownResults.has(key)) {
+    return []
+  }
 
   const files =
     call && event.outcome._tag === 'Completed'
@@ -260,7 +243,7 @@ const eventExcerpts = (
   until: number,
   fileOperations: FileOperations,
 ): ReadonlyArray<SummaryExcerpt> => {
-  const sources = { ...indexEvents(events), fileOperations }
+  const sources = { ...indexEvents(events), fileOperations, ownResults: recallResults(events) }
 
   return events
     .filter((event) => {

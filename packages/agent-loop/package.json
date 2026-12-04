@@ -6,6 +6,7 @@
     "./agent-loop": "./src/agent-loop.ts",
     "./model-provider": "./src/model-provider.ts",
     "./thread-projections": "./src/thread-projections.ts",
+    "./thread-recall": "./src/thread-recall.ts",
     "./thread-store": "./src/thread-store.ts",
     "./tool-output": "./src/tool-output.ts",
     "./tool-pipeline": "./src/tool-pipeline.ts",
