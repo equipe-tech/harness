@@ -2,6 +2,8 @@ import { tmpdir } from 'node:os'
 
 import { Option, Schema } from 'effect'
 
+import { isContextOverflowText, isCreditsRejectionText } from '../src/claude-episode.ts'
+
 const model = 'claude-haiku-4-5-20251001'
 const reset = String(Math.floor(Date.now() / 1000) + 7200)
 
@@ -104,21 +106,35 @@ const baseEnv = {
 
 const resultField = Schema.optionalKey(Schema.Json)
 
-const decodeResult = Schema.decodeOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      type: Schema.Literal('result'),
-      subtype: resultField,
-      is_error: resultField,
-      terminal_reason: resultField,
-      api_error: resultField,
-      api_error_status: resultField,
-      api_error_type: resultField,
-      result: resultField,
-      retry_after: resultField,
-    }),
-  ),
-)
+const ProbeResult = Schema.Struct({
+  type: Schema.Literal('result'),
+  subtype: resultField,
+  is_error: resultField,
+  terminal_reason: resultField,
+  api_error: resultField,
+  api_error_status: resultField,
+  api_error_type: resultField,
+  result: resultField,
+  error: resultField,
+  errors: resultField,
+  retry_after: resultField,
+})
+
+const decodeResult = Schema.decodeOption(Schema.fromJsonString(ProbeResult))
+
+const isErrorList = Schema.is(Schema.Array(Schema.Json))
+
+const describeResult = ({ error, errors, ...result }: typeof ProbeResult.Type) => {
+  const details = [error, ...(isErrorList(errors) ? errors : [])]
+
+  return {
+    ...result,
+    errorSignals: {
+      contextOverflow: details.some(isContextOverflowText),
+      creditsRejected: details.some(isCreditsRejectionText),
+    },
+  }
+}
 
 const observeResult = async (
   name: string,
@@ -170,7 +186,7 @@ const observeResult = async (
       case: name,
       exit,
       requests: countRequests?.(),
-      result,
+      result: result ? describeResult(result) : undefined,
       stderr: result ? undefined : stderr.trim().slice(0, 400),
     })}\n`,
   )
