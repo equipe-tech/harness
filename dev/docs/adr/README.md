@@ -28,6 +28,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0018](0018-bind-each-run-to-its-provider-account.md) | Bind each run to its provider account | Accepted |
 | [0019](0019-run-tools-without-approvals-or-a-sandbox.md) | Run tools without approvals or a sandbox | Accepted |
 | [0020](0020-run-cells-in-quickjs-workers.md) | Run cells in QuickJS workers | Accepted |
+| [0021](0021-retry-transient-model-request-failures.md) | Retry transient model request failures in the agent loop | Proposed |
 
 ## When to write an ADR
 
