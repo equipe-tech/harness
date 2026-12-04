@@ -687,6 +687,10 @@ const requestedWait = async (wait: string) => {
 test('reports the seconds that a rejected request asks to wait', async () => {
   expect(await requestedWait('7')).toEqual(['RateLimited', Duration.seconds(7)])
 
+  expect(await requestedWait('0')).toEqual(['RateLimited', Duration.zero])
+
+  expect(await requestedWait('61')).toEqual(['RateLimited', Duration.seconds(61)])
+
   expect(await requestedWait('Wed, 21 Oct 2026 07:28:00 GMT')).toEqual(['RateLimited', undefined])
 })
 
