@@ -5,7 +5,7 @@ import type { AssistantBlock, Text, UserBlock } from './cli-protocol.ts'
 import { replayToolName, toolResult } from './mcp-inband.ts'
 import type { ToolAliases } from './mcp-inband.ts'
 
-export type ReplayFrame =
+type ReplayFrame =
   | { readonly _tag: 'User'; readonly content: Array<UserBlock> }
   | { readonly _tag: 'Assistant'; readonly content: ReadonlyArray<AssistantBlock> }
 
@@ -92,9 +92,9 @@ export const hasDifferentSigner = (messages: ReadonlyArray<ModelMessage>, model:
 
 const thinkingBlock = (
   item: Extract<ResponseItem, { _tag: 'Reasoning' }>,
-  model: string,
+  model: string | undefined,
 ): ReadonlyArray<AssistantBlock> => {
-  if (item.signature?.model === model) {
+  if (item.signature && item.signature.model === model) {
     return [{ type: 'thinking', thinking: item.text, signature: item.signature.value }]
   }
 
@@ -103,7 +103,7 @@ const thinkingBlock = (
 
 const assistantBlocks = (
   items: ReadonlyArray<ResponseItem>,
-  model: string,
+  model: string | undefined,
   toWireId: (id: ToolCallId) => string,
   aliases: ToolAliases,
 ) => {
@@ -141,9 +141,9 @@ const assistantBlocks = (
 
 export const structuredHistory = (
   messages: ReadonlyArray<ModelMessage>,
-  model: string,
+  model: string | undefined,
   aliases: ToolAliases,
-): ReadonlyArray<ReplayFrame> | undefined => {
+) => {
   const frames: Array<ReplayFrame> = []
   const toWireId = replayIds(messages)
   const unanswered = new Set<string>()
@@ -213,7 +213,11 @@ export const structuredHistory = (
     }
   }
 
-  const accepted = messages.every(append)
+  if (!messages.every(append) || unanswered.size > 0) {
+    return undefined
+  }
 
-  return accepted && frames.at(-1)?._tag === 'User' && unanswered.size === 0 ? frames : undefined
+  const last = frames.pop()
+
+  return last?._tag === 'User' ? { held: frames, last } : undefined
 }

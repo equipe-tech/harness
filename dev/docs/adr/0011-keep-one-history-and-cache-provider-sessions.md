@@ -36,6 +36,10 @@ A model or provider switch keeps the full history, with the loss limited to thin
 A warm Claude process holds memory while it waits. The pool needs a limit and an idle timeout tied to the prompt cache lifetime.
 The history import depends on CLI behavior that is not documented, so it needs a fallback and a test against the real CLI.
 
+## Later clarification
+
+2026-12-04: Item 4 applies when the Claude CLI refuses structured import or predates it. Silence is not a refusal. If the CLI takes more than 30 seconds to confirm a history frame or resolve a model alias for signed thinking, the provider retires the process and reports `InactivityTimeout`. The agent loop can retry with a new process under [ADR-0021](0021-retry-transient-model-request-failures.md).
+
 ## References
 
 - `pi-claude-cli` conversation synchronization: [`docs/CONTEXT-POLICY.md` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/blob/b4102609d865b688cb2885e0c7dd73a3206f9b67/docs/CONTEXT-POLICY.md#conversation-synchronization).
