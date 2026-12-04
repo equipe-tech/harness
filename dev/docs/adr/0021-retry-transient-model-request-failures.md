@@ -35,15 +35,15 @@ The agent loop commits each closed item and runs its tool call while the respons
 The agent loop retries a model request that fails for a transient reason. A retry is a new model request from the committed history.
 A provider reports the failure and never retries a transient failure itself.
 
-1. **Reasons.** A provider reports a transient failure and a terminal failure with different reasons. `ProviderError` gains `ProviderFailed` and `UsageLimitReached`. The [contract](#contract) lists the reasons that the loop retries.
+1. **Reasons.** A provider reports a transient failure and a terminal failure with different reasons. `ProviderError` gains `ProviderFailed` and `UsageLimitReached`. A known terminal code wins over an HTTP status, so HTTP 429 with a usage limit code is `UsageLimitReached`. The [contract](#contract) lists the reasons that the loop retries.
 2. **Retry.** A retry is a new model request with a new response ID. The closed items and the tool results of the failed response stay in the history, and an open item is discarded, as ADR-0012 items 7 and 8 state. The loop waits for the started tool calls of the failed response before it retries.
-3. **Budget.** At most three retries follow one another. A response that ends resets the count. A failure after the third retry ends `run` with the error, and the run stays open.
+3. **Budget.** At most three retries follow one another. A response that ends resets the count. A failure for a retried reason after the third retry ends `run` with the error, and the run stays open. A failure for another reason keeps its path at every attempt: `BillingRestricted` and `AccountChanged` end the run, and item 8 covers a context overflow.
 4. **Wait.** The loop waits before each retry. The steps are 2, 8, and 30 seconds, and the wait is a random time between half of the step and the whole step.
-5. **Requested wait.** `ProviderError` can carry the wait that the provider requested. The loop then waits that time instead of the step. A requested wait above 60 seconds ends `run` with the error at once.
-6. **Event.** The loop commits a `ResponseRetryScheduled` event before the wait. The event holds the run, the failed response, the reason, the number of the retry, and the time of the next model request.
+5. **Requested wait.** `ProviderError` can carry the wait that the provider requested. The loop then waits that time instead of the step. A requested wait above 60 seconds ends `run` with the error at once and commits no event, even when interrupt input waits.
+6. **Event.** The loop commits a `ResponseRetryScheduled` event before the wait. The event holds the run, the failed response, the reason, the number of the retry, and the planned time of the next model request. The loop waits until that time. Interrupt input can bring the request forward, and a cancel can prevent it.
 7. **Input and cancel.** A cancel ends the wait and the run. Interrupt input ends the wait, and the next model request carries the input at once. A retry that already carries new interrupt input does not wait. The count stays in each case. Follow-up input waits for the end of the run, as ADR-0012 states.
-8. **Context overflow.** A context overflow keeps the path of ADR-0013 item 11. It is not a retry and does not change the count.
-9. **Restart.** The count and the wait belong to one `run` call. After a restart, or on a new `run` call, the loop sends the next model request at once and starts a new count.
+8. **Context overflow.** A context overflow keeps the path of ADR-0013 item 11. It is not a retry and does not change the count. A retry of the repeated request does not allow a second compaction, so a second overflow still fails the run.
+9. **Restart.** The count and the wait belong to one `run` call. After a restart, or on a new `run` call for an open run, the loop sends the next model request at once and starts a new count. A run that ended still needs new input.
 
 ## Invariants
 
@@ -68,7 +68,7 @@ A provider reports the failure and never retries a transient failure itself.
 
 | Event | Committed when |
 | --- | --- |
-| `ResponseRetryScheduled` | A model request failed for a retried reason and the budget allows a retry, before the wait |
+| `ResponseRetryScheduled` | A model request failed for a retried reason, the budget allows a retry, and a requested wait is at most 60 seconds, before the wait |
 
 ## Alternatives considered
 
@@ -82,13 +82,13 @@ A provider reports the failure and never retries a transient failure itself.
 ## Consequences
 
 A short provider failure no longer ends a run.
-A failure that lasts reaches the user after at most 40 seconds of waits, or 180 seconds when the provider requests each wait.
+A failure that lasts reaches the user after at most 40 seconds of waits, or up to 180 seconds when the provider requests waits. The time of each request adds to these bounds.
 A retry after a failed response with output continues from that output, so the model can repeat text that a discarded open item already streamed. A client that showed those deltas must handle the repeat.
 Each retry sends the request again, and a provider can charge for a request that failed.
 A Claude retry starts a new CLI process and imports the history, as [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) states.
 The Claude CLI reports most failures as one unsuccessful result. The Claude provider reports it as `StreamFailed`, so the loop also retries a terminal failure such as a reached usage limit. A finer reason needs a check against the real CLI.
 The Codex provider reports a failed response with an unknown code as `StreamFailed`, so the loop also retries a policy rejection of the request.
-A failure that ends `run` leaves no event. The server of [ADR-0003](0003-run-agents-through-one-local-server.md) needs one before a client can read a failure from the history.
+No general event records a failure that ends `run`. An account change still commits `ProviderAccountChanged` and `RunEnded`, and a billing restriction still commits `RunEnded`. The server of [ADR-0003](0003-run-agents-through-one-local-server.md) needs a general event before a client can read another failure from the history.
 The steps, the budget, and the limit for a requested wait are tuning choices in the owning module.
 
 ## References
