@@ -7,7 +7,6 @@ import { Effect, Schema, Stream } from 'effect'
 
 import {
   formatRipgrepPath,
-  resolveRipgrepTarget,
   resultLimitArgument,
   ripgrepGlobFlags,
   ripgrepPathArgument,
@@ -171,7 +170,7 @@ const renderPaths = (paths: ReadonlyArray<RankedPath>, total: number) => {
   return rows.join('\n') || 'No matching files found.'
 }
 
-export const makeFiles = (ripgrep: Ripgrep): Tool =>
+export const makeFiles = ({ resolveTarget, run }: Ripgrep): Tool =>
   defineTool({
     name: 'files',
     description: 'Find files by name, partial path, or glob. Name queries allow typos.',
@@ -187,11 +186,11 @@ export const makeFiles = (ripgrep: Ripgrep): Tool =>
           })
         }
 
-        const target = yield* resolveRipgrepTarget(workingDirectory, path)
+        const target = yield* resolveTarget(workingDirectory, path)
         const paths: Array<RankedPath> = []
         let total = 0
 
-        yield* ripgrep(target, ['--files', '--null', ...ripgrepGlobFlags(glob)], (stdout) =>
+        yield* run(target, ['--files', '--null', ...ripgrepGlobFlags(glob)], (stdout) =>
           stdout.pipe(
             Stream.mapAccum(() => '', splitPaths),
             Stream.grouped(32),

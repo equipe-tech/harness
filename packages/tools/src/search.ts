@@ -5,7 +5,6 @@ import { Effect, Schema, Stream } from 'effect'
 
 import {
   formatRipgrepPath,
-  resolveRipgrepTarget,
   resultLimitArgument,
   ripgrepGlobFlags,
   ripgrepPathArgument,
@@ -197,7 +196,7 @@ class SearchWindow {
   }
 }
 
-export const makeSearch = (ripgrep: Ripgrep): Tool =>
+export const makeSearch = ({ resolveTarget, run }: Ripgrep): Tool =>
   defineTool({
     name: 'search',
     description:
@@ -209,7 +208,7 @@ export const makeSearch = (ripgrep: Ripgrep): Tool =>
       { workingDirectory },
     ) =>
       Effect.gen(function* () {
-        const target = yield* resolveRipgrepTarget(workingDirectory, path)
+        const target = yield* resolveTarget(workingDirectory, path)
 
         const flags = [
           '--json',
@@ -223,7 +222,7 @@ export const makeSearch = (ripgrep: Ripgrep): Tool =>
 
         const window = new SearchWindow(limit, context)
 
-        yield* ripgrep(target, flags, (stdout) =>
+        yield* run(target, flags, (stdout) =>
           stdout.pipe(
             Stream.splitLines,
             Stream.mapEffect((event) =>
