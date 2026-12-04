@@ -22,6 +22,36 @@ Bun installs the dependencies and configures the Git hooks through `prepare` (`h
 If a task needs the pinned Effect source or the Effect UI guides, run `bun run repos:sync`.
 Local execution and CI do not require `repos/`.
 
+## Run a thread in your terminal
+
+From the Harness checkout, register the executable with Bun:
+
+```bash
+bun link --cwd apps/cli
+```
+
+Make sure Bun's global bin directory is on `PATH`. To use the default Codex model, sign in from the Harness checkout:
+
+```bash
+bun run packages/provider-codex/scripts/sign-in.ts
+```
+
+Change to the project directory and run a prompt:
+
+```bash
+harness "Read the project instructions and explain how to run the tests."
+```
+
+For Claude, sign in to Claude Code, keep `claude` on `PATH`, and pass `--model claude-opus-5-5`. Harness uses code mode by default. Pass `--tool-mode direct` to expose work tools directly. Tools run with your local permissions, without approvals or an OS sandbox.
+
+Use the resume command printed at the end of the run. Keep any model or tool flags it includes:
+
+```bash
+harness --thread THREAD_ID "Now run the tests."
+```
+
+Harness uses the original working directory even if you resume from another directory. Omit the prompt to recover an open run or process pending input. Press Ctrl-C once to cancel the run, or twice to exit immediately.
+
 ## Everyday commands
 
 | Task | Command |
