@@ -131,8 +131,11 @@ export const threadCatalogLayer = (filename: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
+      const directory = dirname(filename)
 
-      yield* fs.makeDirectory(dirname(filename), { recursive: true, mode: 0o700 })
+      yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+
+      yield* fs.chmod(directory, 0o700)
 
       return Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
         Layer.provide(SqliteClient.layer({ filename })),
