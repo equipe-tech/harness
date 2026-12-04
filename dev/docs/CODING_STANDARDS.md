@@ -38,7 +38,9 @@ The [Effect practices](best_practices/effect.md) and [Effect UI practices](best_
 
 In Effect code, use the Effect platform service when it covers the operation, such as `FileSystem` or `ChildProcess`.
 Otherwise, use a Bun or web-standard API.
-Use `node:*` only when neither covers the operation, as enforced by [`no-restricted-imports`](../../oxlint.config.ts).
+Use `node:*` only when neither covers the operation.
+[`no-restricted-imports`](../../oxlint.config.ts) blocks most `node:*` imports in workspace production files, with explicit exceptions.
+The rule checks module names only, so reviews still check the order of preference.
 
 ## Design principles
 
