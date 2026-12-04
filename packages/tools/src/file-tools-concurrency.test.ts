@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
@@ -15,7 +16,7 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 
 import { makeApplyPatch } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
-import { read } from './read.ts'
+import { makeRead } from './read.ts'
 
 const signal = (gate: Deferred.Deferred<void>) => Deferred.succeed(gate, undefined)
 
@@ -60,13 +61,13 @@ const loopLayer = (
       }),
       Layer.effect(
         ToolRegistry,
-        makeApplyPatch.pipe(
-          Effect.map((applyPatch) => ToolRegistry.make([read, applyPatch, ...tools])),
+        Effect.all([makeRead, makeApplyPatch]).pipe(
+          Effect.map(([read, applyPatch]) => ToolRegistry.make([read, applyPatch, ...tools])),
         ),
-      ).pipe(Layer.provide(locks)),
+      ).pipe(Layer.provide([locks, BunServices.layer])),
       ThreadStore.sqlite(':memory:'),
       ToolWorkingDirectory.layer(cwd),
-      ToolOutputSpill.layer(),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
     ]),
   )
 

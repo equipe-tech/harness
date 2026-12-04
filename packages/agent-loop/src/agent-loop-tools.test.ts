@@ -3,8 +3,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
+import { BunServices } from '@effect/platform-bun'
 import { ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 
 import {
   assistantText,
@@ -92,7 +93,7 @@ const dumpOutputs = async (parent: string, run: () => Effect.Effect<Schema.Json,
     }),
     undefined,
     undefined,
-    ToolOutputSpill.layer(parent),
+    ToolOutputSpill.layer(parent).pipe(Layer.provide(BunServices.layer)),
   )
 
   return provider.requestAt(1).messages.filter((message) => message._tag === 'ToolResult')

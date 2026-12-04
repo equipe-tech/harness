@@ -1,4 +1,5 @@
-import { Effect, Schema } from 'effect'
+import { BunFileSystem } from '@effect/platform-bun'
+import { Effect, Layer, Schema } from 'effect'
 
 import { fileStore } from './chatgpt-auth-process.fixture.ts'
 import { authLayer, tokenResponse, unexpected } from './chatgpt-auth.fixture.ts'
@@ -28,7 +29,7 @@ await Effect.runPromise(
         command === 'refresh' ? delayedRefresh : unexpected,
         fileStore(credentialFile),
         0,
-        CredentialLock.layerFile(lockFile),
+        CredentialLock.layerFile(lockFile).pipe(Layer.provide(BunFileSystem.layer)),
       ),
     ),
   ),

@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { BunServices } from '@effect/platform-bun'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import {
   Deferred,
@@ -101,7 +102,9 @@ test('returns all oversized nested text without creating a spill file', async ()
 
   try {
     const { result } = await Effect.runPromise(
-      invokeNested(() => content).pipe(Effect.provide(ToolOutputSpill.layer(directory))),
+      invokeNested(() => content).pipe(
+        Effect.provide(ToolOutputSpill.layer(directory).pipe(Layer.provide(BunServices.layer))),
+      ),
     )
 
     expect(result).toEqual({ _tag: 'Completed', content })

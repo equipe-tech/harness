@@ -1,5 +1,6 @@
 import { appendFile } from 'node:fs/promises'
 
+import { BunServices } from '@effect/platform-bun'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 import type { Scope } from 'effect'
@@ -62,7 +63,7 @@ export const loopLayer = (
   tools: ReadonlyArray<Tool>,
   filename = ':memory:',
   directories = ToolWorkingDirectory.layer(process.cwd()),
-  spill = ToolOutputSpill.layer(),
+  spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
   toolMode: 'direct' | 'code-mode' = 'direct',
 ) => {
   const settings = {

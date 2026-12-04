@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import type { ModelRequest, Speed } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
@@ -108,7 +106,7 @@ export const responsesRequest = ({
   thinking,
   speed,
 }: ModelRequest) => {
-  const key = createHash('sha256').update(threadId).digest('hex')
+  const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
 
   return {
     key,

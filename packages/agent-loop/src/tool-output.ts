@@ -1,16 +1,13 @@
-import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Context, Effect, Layer, Result } from 'effect'
+import { Context, Effect, FileSystem, Layer, Result } from 'effect'
 
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import type { ToolCallIdentity } from './tool-registry.ts'
 
 export const toolOutputLimit = 50 * 1024
 
-const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+const hash = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex')
 
 const fileName = ({ runId, toolCallId }: ToolCallIdentity) => {
   const label = toolCallId.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)
@@ -22,29 +19,26 @@ export class ToolOutputSpill extends Context.Service<
   ToolOutputSpill,
   { readonly project: ToolOutcomeProjection }
 >()('@harness/agent-loop/ToolOutputSpill') {
-  static readonly layer = (parent = tmpdir()) =>
+  static readonly layer = (parent?: string) =>
     Layer.effect(
       ToolOutputSpill,
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+
         const root = yield* Effect.cached(
-          Effect.tryPromise(() => mkdtemp(join(parent, 'harness-tool-output-'))),
+          fs.makeTempDirectory({ directory: parent, prefix: 'harness-tool-output-' }),
         )
 
-        const save = (identity: ToolCallIdentity, bytes: Buffer) =>
-          root.pipe(
-            Effect.flatMap((base) =>
-              Effect.tryPromise(async () => {
-                const directory = join(base, hash(identity.threadId))
-                const path = join(directory, fileName(identity))
+        const save = Effect.fnUntraced(function* (identity: ToolCallIdentity, bytes: Uint8Array) {
+          const directory = join(yield* root, hash(identity.threadId))
+          const path = join(directory, fileName(identity))
 
-                await mkdir(directory, { recursive: true, mode: 0o700 })
+          yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
 
-                await writeFile(path, bytes, { mode: 0o600, flag: 'wx' })
+          yield* fs.writeFile(path, bytes, { mode: 0o600, flag: 'wx' })
 
-                return path
-              }),
-            ),
-          )
+          return path
+        })
 
         const project: ToolOutcomeProjection = Effect.fnUntraced(function* (outcome, identity) {
           const value =

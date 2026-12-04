@@ -32,7 +32,7 @@ import { CommandOutput } from './command-output.ts'
 import { sessionToPrune } from './command-session-order.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
-import { read } from './read.ts'
+import { makeRead } from './read.ts'
 
 setDefaultTimeout(40_000)
 
@@ -503,7 +503,7 @@ const loopLayer = (
       }),
       ThreadStore.sqlite(':memory:'),
       directories,
-      ToolOutputSpill.layer(),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       Layer.effect(ToolRegistry, makeCommandTools.pipe(Effect.map(ToolRegistry.make))).pipe(
         Layer.provide(commandLayer),
       ),
@@ -756,6 +756,7 @@ test('write_stdin serializes nonempty writes with a same-run read and lets empty
         const store = yield* ThreadStore
         const readHeld = yield* Deferred.make<void>()
         const releaseRead = yield* Deferred.make<void>()
+        const read = yield* makeRead.pipe(Effect.provide(BunServices.layer))
 
         const heldRead: Tool = {
           ...read,

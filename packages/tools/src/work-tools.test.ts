@@ -55,7 +55,7 @@ const runCell = async (code: string, cwd = process.cwd()) => {
     Layer.provideMerge([
       registry,
       ToolWorkingDirectory.layer(cwd),
-      ToolOutputSpill.layer(),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       ThreadStore.sqlite(':memory:'),
       Layer.succeed(ModelSettings, {
         model: 'fixture',
