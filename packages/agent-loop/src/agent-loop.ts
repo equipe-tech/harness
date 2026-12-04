@@ -142,16 +142,11 @@ export class AgentLoop extends Context.Service<
           overflow?: ProviderError,
         ) =>
           Effect.gen(function* () {
-            const accepted = yield* Effect.forEach(input, ({ inputId }) =>
-              store.append(threadId, { _tag: 'InputAccepted', inputId, runId: run.id }),
-            )
-
-            const events = [...history, ...accepted]
             const stop = Deferred.makeUnsafe<void>()
             const owner = { threadId, runId: run.id }
 
             const restarted = new Set(
-              events.flatMap((event) =>
+              history.flatMap((event) =>
                 event._tag === 'CellEnded' &&
                 event.runId === run.id &&
                 event.status === 'InterruptedByRestart'
@@ -191,20 +186,33 @@ export class AgentLoop extends Context.Service<
                     ),
                   )
 
-            const compaction = Option.flatMap(model, (capability) =>
-              planCompaction({
-                events,
-                runId: run.id,
-                model: capability,
-                systemPrompt: settings.systemPrompt,
-                tools: modelTools.definitions,
-                reason: overflow ? 'Overflow' : 'Trigger',
-              }),
-            )
+            const plan = (
+              events: ReadonlyArray<ThreadEvent>,
+              reason: Parameters<typeof planCompaction>[0]['reason'],
+            ) =>
+              Option.flatMap(model, (capability) =>
+                planCompaction({
+                  events,
+                  runId: run.id,
+                  model: capability,
+                  systemPrompt: settings.systemPrompt,
+                  tools: modelTools.definitions,
+                  reason,
+                }),
+              )
 
-            if (overflow && Option.isNone(compaction)) {
+            const recovery = overflow ? plan(history, 'Overflow') : Option.none()
+
+            if (overflow && Option.isNone(recovery)) {
               return yield* failRun(run, overflow)
             }
+
+            const accepted = yield* Effect.forEach(input, ({ inputId }) =>
+              store.append(threadId, { _tag: 'InputAccepted', inputId, runId: run.id }),
+            )
+
+            const events = [...history, ...accepted]
+            const compaction = overflow ? recovery : plan(events, 'Trigger')
 
             const context = Option.isSome(compaction)
               ? [...events, yield* store.append(threadId, compaction.value)]
