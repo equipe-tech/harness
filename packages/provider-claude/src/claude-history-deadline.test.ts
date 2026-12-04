@@ -75,12 +75,10 @@ const replay = (handshake: 'import' | 'initialize', reply: 'late' | 'silent') =>
 
       const { child, line } = yield* Deferred.await(waiting)
 
-      yield* TestClock.adjust('4 seconds')
+      yield* TestClock.adjust(reply === 'late' ? '29999 millis' : '30 seconds')
 
       if (reply === 'late') {
         yield* Deferred.succeed(release, { child, line })
-      } else {
-        yield* TestClock.adjust('26 seconds')
       }
 
       const result = yield* Fiber.join(response)
@@ -113,11 +111,11 @@ const signedHistory: ProviderEvent = {
   },
 }
 
-test('accepts import confirmation after four seconds of silence', () => {
+test('accepts import confirmation one millisecond before the deadline', () => {
   expect(Result.getOrThrow(scenarios[0].result)).toContainEqual(signedHistory)
 })
 
-test('accepts model resolution after four seconds of silence', () => {
+test('accepts model resolution one millisecond before the deadline', () => {
   expect(Result.getOrThrow(scenarios[1].result)).toContainEqual(signedHistory)
 })
 
