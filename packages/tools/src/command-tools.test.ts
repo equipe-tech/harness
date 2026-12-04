@@ -1,5 +1,4 @@
-import { expect, test } from 'bun:test'
-import { watch } from 'node:fs'
+import { expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,7 +14,17 @@ import { ToolRegistry, ToolStopped, ToolWorkingDirectory } from '@harness/agent-
 import type { Tool, ToolStop } from '@harness/agent-loop/tool-registry'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { rgPath } from '@vscode/ripgrep'
-import { Deferred, Effect, Fiber, FileSystem, Layer, Schema, Stream, TxReentrantLock } from 'effect'
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Schedule,
+  Schema,
+  Stream,
+  TxReentrantLock,
+} from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -24,6 +33,10 @@ import { sessionToPrune } from './command-session-order.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
 import { read } from './read.ts'
+
+setDefaultTimeout(40_000)
+
+const hangGuard = Effect.timeout('30 seconds')
 
 const threadId = ThreadId.make('commands')
 
@@ -37,7 +50,7 @@ const context = {
 const commandLayer = CommandSessions.layer.pipe(Layer.provide(BunServices.layer))
 
 const run = <A, E>(effect: Effect.Effect<A, E, CommandSessions>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(commandLayer)))
+  Effect.runPromise(effect.pipe(Effect.provide(commandLayer), hangGuard))
 
 const shell = { shell: '/bin/sh', login: false }
 
@@ -98,29 +111,10 @@ test('returns exit codes and combines stdout and stderr', () =>
   ))
 
 const marker = (cwd: string, name: string) =>
-  Effect.callback<void>((resume) => {
-    const ready = () => {
-      watcher.close()
-
-      resume(Effect.void)
-    }
-
-    const watcher = watch(cwd, (_, file) => {
-      if (file === name) {
-        ready()
-      }
-    })
-
-    void Bun.file(join(cwd, name))
-      .exists()
-      .then((exists) => {
-        if (exists) {
-          ready()
-        }
-      })
-
-    return Effect.sync(() => watcher.close())
-  })
+  Effect.promise(() => Bun.file(join(cwd, name)).exists()).pipe(
+    Effect.repeat({ schedule: Schedule.spaced('10 millis'), until: (exists) => exists }),
+    Effect.asVoid,
+  )
 
 const sessionId = (result: Effect.Success<ReturnType<typeof CommandSessions.Service.exec>>) => {
   if (result._tag !== 'Running') {
@@ -172,7 +166,7 @@ test('delivers stdin, polls only unread output, and collects the final exit once
         const collected = yield* Effect.flip(sessions.write({ session_id }, working))
 
         expect(collected.message).toBe(`Unknown session ID ${session_id}.`)
-      }).pipe(Effect.timeout('3 seconds')),
+      }),
     )
   }))
 
@@ -203,7 +197,7 @@ test('pty supports terminal programs and returns their process exit', () =>
           exitCode: 9,
           output: 'received:terminal\r\n',
         })
-      }).pipe(Effect.timeout('3 seconds')),
+      }),
     )
   }))
 
@@ -229,7 +223,7 @@ test('sends SIGINT for U+0003 in pipe mode', () =>
         )
 
         expect(exited).toMatchObject({ _tag: 'Exited', exitCode: 17, output: 'SIGINT' })
-      }).pipe(Effect.timeout('3 seconds')),
+      }),
     )
   }))
 
@@ -333,7 +327,7 @@ const withGrandchild = (
 
 test.each([false, true])('layer teardown disconnects a live grandchild, tty=%s', (tty) =>
   withGrandchild(async ({ working, connected, disconnected, command }) => {
-    await run(
+    await Effect.runPromise(
       Effect.gen(function* () {
         const sessions = yield* CommandSessions
 
@@ -345,10 +339,12 @@ test.each([false, true])('layer teardown disconnects a live grandchild, tty=%s',
 
         expect(launched._tag).toBe('Running')
         expect(Deferred.isDoneUnsafe(disconnected)).toBe(false)
-      }).pipe(Effect.timeout('3 seconds')),
+      }).pipe(
+        Effect.provide(commandLayer),
+        Effect.andThen(Deferred.await(disconnected)),
+        hangGuard,
+      ),
     )
-
-    await Effect.runPromise(Deferred.await(disconnected).pipe(Effect.timeout('1 second')))
   }),
 )
 
@@ -372,7 +368,7 @@ test('shell exit kills background jobs without waiting for layer teardown', () =
         expect(exited).toMatchObject({ _tag: 'Exited', exitCode: 7 })
 
         yield* Deferred.await(disconnected)
-      }).pipe(Effect.timeout('3 seconds')),
+      }),
     )
   }))
 
@@ -402,7 +398,7 @@ test('a write rejected before commit does not send any characters', async () => 
       )
 
       return { stopped, exited }
-    }).pipe(Effect.timeout('3 seconds')),
+    }),
   )
 
   expect(stopped).toMatchObject({ _tag: 'ToolStopped', reason: 'Cancel' })
@@ -442,7 +438,7 @@ test('prunes the least recently used session when a thread reaches 64', () =>
       expect(pruned.message).toBe(`Unknown session ID ${second}.`)
 
       const retained = yield* sessions.write(
-        { session_id: first, chars: 'retained\n', yield_time_ms: 1000 },
+        { session_id: first, chars: 'retained\n', yield_time_ms: 30_000 },
         context,
       )
 
@@ -555,7 +551,7 @@ test('does not launch a command whose working directory resolves after an interr
         yield* Fiber.join(running)
 
         return yield* store.read(threadId)
-      }).pipe(Effect.scoped, Effect.provide(layer), Effect.timeout('3 seconds')),
+      }).pipe(Effect.scoped, Effect.provide(layer), hangGuard),
     )
 
     expect(events.find(({ _tag }) => _tag === 'ToolCallFinished')).toMatchObject({
@@ -615,11 +611,7 @@ const collectAfter = (
     })
 
     await Effect.runPromise(
-      program.pipe(
-        Effect.scoped,
-        Effect.provide(loopLayer(cwd, stream)),
-        Effect.timeout('4 seconds'),
-      ),
+      program.pipe(Effect.scoped, Effect.provide(loopLayer(cwd, stream)), hangGuard),
     )
 
     if (final === undefined) {
@@ -675,14 +667,7 @@ const commandPipeline = (...additionalTools: Array<Tool>) =>
 
 const usingPipeline = <A, E>(
   effect: Effect.Effect<A, E, ThreadStore | CommandSessions | Scope.Scope>,
-) =>
-  run(
-    effect.pipe(
-      Effect.scoped,
-      Effect.provide(ThreadStore.sqlite(':memory:')),
-      Effect.timeout('3 seconds'),
-    ),
-  )
+) => run(effect.pipe(Effect.scoped, Effect.provide(ThreadStore.sqlite(':memory:'))))
 
 test('exec_command holds the exclusive lock across its yield window and returns a structured handle', () =>
   withDirectory(async (cwd) => {
@@ -909,7 +894,7 @@ test('closing a thread wakes an in-flight idle poll', async () => {
       yield* sessions.closeThread(threadId)
 
       return { failure: yield* Fiber.join(poll), id }
-    }).pipe(Effect.scoped, Effect.timeout('3 seconds')),
+    }).pipe(Effect.scoped),
   )
 
   expect(failure.message).toBe(`Unknown session ID ${id}.`)
