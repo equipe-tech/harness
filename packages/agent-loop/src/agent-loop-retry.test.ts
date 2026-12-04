@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -22,6 +22,14 @@ import { ThreadStore } from './thread-store.ts'
 
 const streamFailed = Stream.fail(
   new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+)
+
+const rateLimitedWithoutWait = Stream.fail(
+  new ProviderError({
+    reason: 'RateLimited',
+    message: 'Fixture rate limit.',
+    retryAfter: Duration.zero,
+  }),
 )
 
 const afterOneSecond = (
@@ -154,6 +162,33 @@ test('retries a stream that ends without a response end from the closed item', a
       items: [{ _tag: 'AssistantText', text: 'persisted answer' }],
     },
   ])
+
+  expect(provider.requestAt(1).runId).toBe(failed.runId)
+  expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: failed.runId })
+})
+
+test('rejects a tool call ID that a retry repeats and runs the tool once', async () => {
+  const provider = scriptedProvider([
+    () => Stream.make(toolCall('read')).pipe(Stream.concat(rateLimitedWithoutWait)),
+    () => Stream.make(toolCall('read'), responseEnded('ToolUse')),
+  ])
+
+  const { failure, events } = await runWithLoop(
+    provider.layer,
+    [readTool],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'read this', 'Interrupt')
+
+      return { failure: yield* Effect.flip(loop.run(thread)), events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'DuplicateToolCall' })
+  expect(provider.requests).toHaveLength(2)
+  expect(events.filter((event) => event._tag === 'ToolCallStarted')).toHaveLength(1)
 })
 
 test('fails the run after three retries and leaves it open', async () => {
