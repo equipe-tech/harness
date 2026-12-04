@@ -45,6 +45,11 @@ type ThreadArguments = SettingsFlags & {
   readonly thread: Option.Option<string>
 }
 
+type RunInput = {
+  readonly prompt: Option.Option<string>
+  readonly signal: Deferred.Deferred<void>
+}
+
 const defaults: RunOptions = {
   model: 'gpt-6.2-sol',
   thinking: 'medium',
@@ -117,20 +122,17 @@ const basePrompt =
   'You are a coding assistant working in the current project. Follow the user request and project instructions. Verify changes and summarize what you did. Do not commit or publish without the user asking.'
 
 const gitRoot = (cwd: string) =>
-  Effect.tryPromise({
-    try: async () => {
-      const git = Bun.spawn(['git', 'rev-parse', '--show-toplevel'], {
-        cwd,
-        stdout: 'pipe',
-        stderr: 'ignore',
-      })
+  Effect.tryPromise(async () => {
+    const git = Bun.spawn(['git', 'rev-parse', '--show-toplevel'], {
+      cwd,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
 
-      const [code, output] = await Promise.all([git.exited, git.stdout.text()])
+    const [code, output] = await Promise.all([git.exited, git.stdout.text()])
 
-      return code === 0 ? output.trimEnd() : cwd
-    },
-    catch: () => new CommandError({ message: 'Could not run Git to find the project root.' }),
-  })
+    return code === 0 ? output.trimEnd() : cwd
+  }).pipe(Effect.orElseSucceed(() => cwd))
 
 const projectPrompt = (cwd: string) =>
   Effect.gen(function* () {
@@ -143,15 +145,20 @@ const projectPrompt = (cwd: string) =>
       ...directories.map((_, index) => join(root, ...directories.slice(0, index + 1))),
     ]
 
-    const sections = yield* Effect.forEach(paths, (path) =>
-      fs.readFileString(join(path, 'AGENTS.md')).pipe(
-        Effect.map((text) => `# ${relative(root, join(path, 'AGENTS.md'))}\n\n${text}`),
-        Effect.catchIf(
-          (error) => error.reason._tag === 'NotFound',
-          () => Effect.succeed(''),
+    const sections = yield* Effect.forEach(paths, (directory) => {
+      const file = join(directory, 'AGENTS.md')
+
+      return fs.readFileString(file).pipe(
+        Effect.map((text) => `# ${relative(root, file)}\n\n${text}`),
+        Effect.catchTag('PlatformError', ({ reason }) =>
+          reason._tag === 'NotFound'
+            ? Effect.succeed('')
+            : new CommandError({
+                message: `Could not read ${JSON.stringify(file)} (${reason._tag}).`,
+              }),
         ),
-      ),
-    )
+      )
+    })
 
     return [basePrompt, ...sections.filter(Boolean)].join('\n\n')
   })
@@ -228,13 +235,12 @@ const showProviderError = (error: ProviderError) => {
   }
 }
 
-const runThread = (id: ThreadId, prompt: Option.Option<string>) =>
+const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
   Effect.gen(function* () {
     const loop = yield* AgentLoop
     const store = yield* ThreadStore
     const observation = yield* RunObservation
     const subscription = yield* observation.subscribe
-    const { signal } = yield* interruptSignal
     const writer = makeWriter()
     const started = yield* Clock.monotonicTimeNanos
 
@@ -274,6 +280,10 @@ const runThread = (id: ThreadId, prompt: Option.Option<string>) =>
 
           return
         }
+      }
+
+      if (yield* Deferred.isDone(signal)) {
+        return
       }
 
       const running = yield* loop.run(id).pipe(Effect.forkChild({ startImmediately: true }))
@@ -344,7 +354,7 @@ const saveSettings = (id: ThreadId, stored: ThreadSettings, options: RunOptions)
 const runConfiguredThread = (
   id: ThreadId,
   { cwd, systemPrompt, ...options }: Pick<StoredThread, 'cwd' | 'systemPrompt'> & RunOptions,
-  prompt: Option.Option<string>,
+  input: RunInput,
   stored?: ThreadSettings,
 ) =>
   Effect.gen(function* () {
@@ -354,7 +364,7 @@ const runConfiguredThread = (
 
     writeLine(`Thread ${id} in ${terminalText(cwd)}`)
 
-    yield* runThread(id, prompt)
+    yield* runThread(id, input)
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -366,8 +376,9 @@ const runConfiguredThread = (
     ),
   )
 
-const openThread = (args: ThreadArguments) =>
+const openThread = (args: ThreadArguments, signal: Deferred.Deferred<void>) =>
   Effect.gen(function* () {
+    const input = { prompt: args.prompt, signal }
     const catalog = yield* ThreadCatalog
 
     if (Option.isNone(args.thread)) {
@@ -379,7 +390,7 @@ const openThread = (args: ThreadArguments) =>
         const thread = { cwd, systemPrompt, ...options }
         const id = yield* catalog.create(thread)
 
-        yield* withThreadLock(database, id, runConfiguredThread(id, thread, args.prompt))
+        yield* withThreadLock(database, id, runConfiguredThread(id, thread, input))
       }).pipe(Effect.provide(liveProviders(cwd)))
     }
 
@@ -402,7 +413,7 @@ const openThread = (args: ThreadArguments) =>
         yield* Effect.gen(function* () {
           const options = yield* runOptions(args, thread)
 
-          yield* runConfiguredThread(id, { ...thread, ...options }, args.prompt, thread)
+          yield* runConfiguredThread(id, { ...thread, ...options }, input, thread)
         }).pipe(Effect.provide(liveProviders(thread.cwd)))
       }),
     )
@@ -418,13 +429,15 @@ const command = Command.make('harness', parameters, (args) =>
       return yield* new CommandError({ message: 'Supply a prompt or --thread <id>.' })
     }
 
-    yield* openThread(args)
+    const { signal } = yield* interruptSignal
+
+    yield* openThread(args, signal)
   }).pipe(
+    Effect.scoped,
     Effect.catchTags({
       CommandError: ({ message }) => Effect.sync(() => reportError(message)),
       DuplicateModelDeclaration: ({ modelId }) =>
         Effect.sync(() => reportError(`Multiple providers declare ${modelId}.`)),
-      PlatformError: () => Effect.sync(() => reportError('Could not read project instructions.')),
       ThreadCatalogError: ({ operation }) =>
         Effect.sync(() => reportError(`Could not ${operation} the thread catalog.`)),
       ThreadLockError: ({ message }) => Effect.sync(() => reportError(message)),
