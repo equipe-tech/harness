@@ -44,13 +44,15 @@ harness "Read the project instructions and explain how to run the tests."
 
 For Claude, sign in to Claude Code, keep `claude` on `PATH`, and pass `--model claude-opus-5-5`. Harness uses code mode by default. Pass `--tool-mode direct` to expose work tools directly. Tools run with your local permissions, without approvals or an OS sandbox.
 
-Use the resume command printed at the end of the run. Keep any model or tool flags it includes:
+Use the resume command printed at the end of the run:
 
 ```bash
 harness --thread THREAD_ID "Now run the tests."
 ```
 
-Harness uses the original working directory even if you resume from another directory. Omit the prompt to recover an open run or process pending input. Press Ctrl-C once to cancel the run, or twice to exit immediately.
+Harness uses the original working directory even if you resume from another directory. It keeps the thread's model, thinking level, speed, and tool mode unless you pass a flag to change them. You cannot change the tool mode while a run is open. Omit the prompt to recover an open run or process pending input.
+
+Press Ctrl-C once to cancel the run. If the run has not started, the prompt stays queued for the next resume. Press Ctrl-C again to exit immediately without a summary. Command sessions may keep running.
 
 ## Everyday commands
 

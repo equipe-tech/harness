@@ -63,9 +63,13 @@ The developer sign-in script checks the OS credential store before starting brow
 
 The CLI composes the agent loop, providers, tools, and SQLite in its own process. This temporarily deviates from [ADR-0003 item 1](adr/0003-run-agents-through-one-local-server.md#decision). In roadmap step 7, the server takes ownership of execution and the CLI calls it over RPC.
 
-1. The CLI creates a thread or loads its stored working directory and system prompt from `~/.harness/threads.sqlite`.
-2. The CLI acquires a per-thread file lock before it submits input, recovers a run, or starts the agent loop. Other processes can run different threads against the same database.
-3. The CLI renders the live timeline from committed events and streams assistant text. When the run ends, the CLI prints the resume command and usage.
+Until the server lands, `FileMutationLocks` coordinates patches only within one process. Two `harness` processes in the same project can interleave edits.
+
+The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
+
+1. The CLI creates a thread or loads its working directory, system prompt, and model settings from `~/.harness/threads.sqlite`.
+2. The CLI acquires a per-thread file lock before it changes settings, submits input, recovers a run, or starts the agent loop. Other processes can run different threads against the same database.
+3. The CLI renders streamed assistant text and committed timeline events in the order it receives them. When the run ends, the CLI prints the resume command and usage.
 
 ### A run
 
