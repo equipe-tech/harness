@@ -92,7 +92,7 @@ The steps, the budget, and the limit for a requested wait are tuning choices in 
 
 ## Later clarification
 
-2026-12-04: The Claude provider reads the terminal reason, API error code, and HTTP status from failed CLI results. A subscription usage limit is `UsageLimitReached` even with HTTP 429, so the loop does not retry it. An unclassified result remains `StreamFailed`. The CLI does not expose `Retry-After` in its result. The [failure probe](../../../packages/provider-claude/scripts/failure-probe.ts) checks these fields with the real CLI. The CLI can repeat a request internally even when the agent loop does not retry it.
+2026-12-04: The Claude provider reads the terminal reason, API error code, and HTTP status from failed CLI results. A subscription usage limit is `UsageLimitReached` even with HTTP 429, so the loop does not retry it. HTTP 408 request timeouts and HTTP 409 lock timeouts remain eligible for retry. An unclassified result remains `StreamFailed`. The CLI does not expose `Retry-After` in its result. The [failure probe](../../../packages/provider-claude/scripts/failure-probe.ts) checks these fields with the real CLI. The CLI can repeat a request internally even when the agent loop does not retry it.
 
 ## References
 
