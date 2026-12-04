@@ -6,9 +6,9 @@ The application provides `ModelSettings` to `AgentLoop`. The static model catalo
 
 Pass `cwd` to `claudeLayer` to set the CLI working directory. It defaults to the current directory. Usage credits are not allowed by default. Pass `{ allowUsageCredits: true }` only when the user has opted in. The CLI reports an overage after the call, so the guard cannot prevent the first charge. If the report arrives after the provider sends a tool reply, the CLI can start one more charged call before the run stops.
 
-The provider keeps at most one parked process per thread and four parked processes in total. It closes the least recently used process when the cache fills and closes an unused process after an hour. When a parked process can continue, the provider checks for reported billing restrictions before sending tool results over the MCP control channel. When a process cannot continue, its replacement imports the committed history. Structured import requires CLI 2.1.292 or later. Signed thinking is replayed only to the concrete model that signed it. The provider asks the CLI which model an alias selects. If the reply does not confirm a match, the provider replays thinking as text. If the CLI refuses structured import, the provider starts a new process and sends one labeled text message for a history without tool results. A refusal with tool results fails as `ProviderUnavailable`. The provider also uses labeled text when structured import would change the recorded tool arguments.
+The provider keeps at most one parked process per thread and four parked processes in total. It closes the least recently used process when the cache fills and closes an unused process after an hour. When a parked process can continue, the provider checks for reported billing restrictions before sending tool results over the MCP control channel. When a process cannot continue, its replacement imports the committed history. Structured import requires CLI 2.1.292 or later. Signed thinking is replayed only to the concrete model that signed it. If structured import can preserve the history, the provider asks the CLI which model an alias selects for signed thinking. If the reply does not confirm a match, the provider replays thinking as text. If the CLI refuses structured import, the provider starts a new process and sends one labeled text message for a history without tool results. A refusal with tool results fails as `ProviderUnavailable`. The provider also uses labeled text when structured import would change the recorded tool arguments.
 
-The CLI has 30 seconds to resolve the alias and 30 seconds to confirm each held history frame. If either reply does not arrive, the provider retires the process and reports `InactivityTimeout`. The agent loop can retry with a fresh process and the same structured history.
+The CLI has 30 seconds to resolve the alias and 30 seconds to confirm each held history frame. If either wait expires without the expected reply, the provider retires the process and reports `InactivityTimeout`. The agent loop can retry with a fresh process and the same structured history. If the CLI exits while the provider waits for a reply, the provider reports `TransportFailed` instead.
 
 ## Tool exchange
 
@@ -23,7 +23,7 @@ The agent loop starts a tool when its block closes. The CLI asks for each result
 
 On a failed result, the provider checks the CLI's terminal reason and API error code before the HTTP status. A subscription usage limit is `UsageLimitReached`, not `RateLimited`, even when the API returns HTTP 429. A connection failure is `TransportFailed`. A prompt that is too long is `ContextOverflow` and keeps the existing compaction path.
 
-Without a matching code, HTTP 429 is `RateLimited`, a status of 500 or above is `ProviderFailed`, and HTTP 401, 403, and 404 are `ProviderUnavailable`. Other 4xx statuses are `InvalidRequest`. An unclassified failure, including a result without any of these signals, remains `StreamFailed`. The existing usage-credits guard takes precedence.
+Without a matching code, HTTP 408 is `TransportFailed`, HTTP 429 is `RateLimited`, and HTTP 409 or a status of 500 or above is `ProviderFailed`. The Anthropic API client treats HTTP 409 as a retryable lock timeout. HTTP 401, 403, and 404 are `ProviderUnavailable`. Other 4xx statuses are `InvalidRequest`. An unclassified failure, including a result without any of these signals, remains `StreamFailed`. The existing usage-credits guard takes precedence.
 
 The provider shows the first line of the CLI's result text, up to 300 characters, after the failure summary. For a subscription limit, that line can include the reset time. The CLI does not report `Retry-After` in its result.
 
@@ -44,7 +44,7 @@ claude --version
 bun packages/provider-claude/scripts/failure-probe.ts
 ```
 
-By default the probe runs the real CLI against a loopback server with fake credentials. It prints one JSON line per case with the CLI exit code, the server's model request count, and the result fields used to inspect the failure. Pass a case name such as `usage-limit` to run it alone. Pass `dead-proxy` to check connection failure, or `unknown-model` to send a live request for an invalid model with the CLI's sign-in. The failure probe is not part of CI or `bun run test`.
+By default the probe runs the real CLI against a loopback server with fake credentials. It prints one JSON line per case with the CLI exit code, the server's model request count, and the result fields used to inspect the failure. Pass a case name such as `usage-limit` to run it alone. Pass `dead-proxy` to check connection failure, or `unknown-model` to send a live request for an invalid model with the CLI's sign-in. The probe marks loopback cases with no model requests as invalid and exits nonzero if any case is invalid. The failure probe is not part of CI or `bun run test`.
 
 ## Source
 

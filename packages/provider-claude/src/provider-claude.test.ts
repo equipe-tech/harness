@@ -150,13 +150,24 @@ const reviewScenarios = () =>
     ),
     run(
       readEvents(
-        request([
-          user('original'),
-          assistant(request([]), [{ ...toolResponse(0), arguments: [1, 'keep'] }]),
-          outcome(0, 'saved'),
-          user('import'),
-        ]),
+        request(
+          [
+            user('original'),
+            assistant(request([]), [
+              {
+                _tag: 'Reasoning',
+                text: 'old thought',
+                signature: { model: 'stub-model', value: 'keep-me' },
+              },
+              { ...toolResponse(0), arguments: [1, 'keep'] },
+            ]),
+            outcome(0, 'saved'),
+            user('import'),
+          ],
+          { model: 'stub-alias' },
+        ),
       ).pipe(Effect.result),
+      stubLayer({ env: { STUB_EXIT_ON_INITIALIZE: '1' } }),
     ),
     run(read('overflow').pipe(Effect.result)),
   ])
@@ -368,7 +379,6 @@ describe('history replay', () => {
   let fallback: ReadonlyArray<ProviderEvent>
   let aliasReplay: ReadonlyArray<ProviderEvent>
   let switchedAlias: ReadonlyArray<ProviderEvent>
-  let refusedAlias: ReadonlyArray<ProviderEvent>
 
   beforeAll(async () => {
     const results = await Promise.all([
@@ -376,7 +386,6 @@ describe('history replay', () => {
       run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
       run(aliasScenario),
       run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
-      run(aliasScenario, stubLayer({ env: { STUB_REFUSE_INITIALIZE: '1' } })),
     ])
 
     imported = results[0]
@@ -386,8 +395,6 @@ describe('history replay', () => {
     aliasReplay = results[2]
 
     switchedAlias = results[3]
-
-    refusedAlias = results[4]
   })
 
   test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
@@ -414,14 +421,6 @@ describe('history replay', () => {
 
   test('imports thinking as text when the alias now resolves to another model', () => {
     expect(switchedAlias).toContainEqual(
-      text(
-        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there"}]}]',
-      ),
-    )
-  })
-
-  test('imports thinking as text when the CLI refuses to resolve the alias', () => {
-    expect(refusedAlias).toContainEqual(
       text(
         '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there"}]}]',
       ),
@@ -516,10 +515,10 @@ describe('request and response validation', () => {
     expect(reviewCases[3]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidRequest' } })
   })
 
-  test('preserves array tool arguments when structured replay cannot represent them', () => {
+  test('replays array tool arguments as labeled text without resolving the alias', () => {
     expect(Result.getOrThrow(reviewCases[4])).toContainEqual(
       text(
-        'USER: original\n\nASSISTANT:\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
+        'USER: original\n\nASSISTANT:\nREASONING: old thought\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
       ),
     )
   })

@@ -465,6 +465,10 @@ const interrupt = (requestId: string) => {
 }
 
 const initialize = (requestId = '') => {
+  if (process.env.STUB_EXIT_ON_INITIALIZE === '1') {
+    process.exit(4)
+  }
+
   if (process.env.STUB_REFUSE_INITIALIZE === '1') {
     return emit({
       type: 'control_response',

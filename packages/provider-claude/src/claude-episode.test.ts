@@ -93,11 +93,9 @@ const failedResults = [
     { terminal_reason: 'api_error', api_error_status: 429, api_error_type: 'rate_limit_error' },
     'RateLimited',
   ],
-  [
-    'API key server throttle',
-    { terminal_reason: 'api_error', api_error_status: 429, api_error_type: 'rate_limit_error' },
-    'RateLimited',
-  ],
+  ['HTTP 429 without a reason field', { api_error_status: 429 }, 'RateLimited'],
+  ['HTTP 408 request timeout', { api_error_status: 408 }, 'TransportFailed'],
+  ['HTTP 409 lock timeout', { api_error_status: 409 }, 'ProviderFailed'],
   [
     'overloaded',
     { terminal_reason: 'api_error', api_error_status: 529, api_error_type: 'overloaded_error' },
@@ -138,6 +136,11 @@ const failedResults = [
     'InvalidRequest',
   ],
   [
+    'HTTP 400 with only overflow text',
+    { api_error_status: 400, result: 'Prompt is too long' },
+    'ContextOverflow',
+  ],
+  [
     'prompt too long',
     {
       terminal_reason: 'prompt_too_long',
@@ -173,6 +176,21 @@ test('shows the usage limit reset time without subsequent CLI result lines', asy
   })
 
   expect(error.message).toEndWith(reset)
+})
+
+test.each(['\u0085', '\u2028', '\u2029'])(
+  'omits CLI detail after a Unicode line break (%j)',
+  async (lineBreak) => {
+    const error = await failedEpisode({ result: `First line${lineBreak}Another line` })
+
+    expect(error.message).toEndWith('First line')
+  },
+)
+
+test('makes bidirectional controls visible in CLI failure details', async () => {
+  const error = await failedEpisode({ result: 'Try again after \u202e7:14pm\u202c.' })
+
+  expect(error.message).toEndWith(String.raw`Try again after \u202e7:14pm\u202c.`)
 })
 
 test('clips the CLI failure detail to 300 characters', async () => {
