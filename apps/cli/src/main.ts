@@ -324,11 +324,11 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       }
     }
 
-    const { requests, input, output, cacheRead, cacheWrite } = yield* observation.usage
+    const { responses, input, output, cacheRead, cacheWrite } = yield* observation.usage
     const elapsed = Number((yield* Clock.monotonicTimeNanos) - started) / 1e9
 
     writer.line(
-      `Thread ${id} | Resume: harness --thread ${id} | Requests: ${requests} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`,
+      `Thread ${id} | Resume: harness --thread ${id} | Responses: ${responses} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`,
     )
   })
 

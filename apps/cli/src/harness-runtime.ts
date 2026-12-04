@@ -198,7 +198,7 @@ export type RunOutput =
     }
   | { readonly _tag: 'EventAppended'; readonly threadId: ThreadId; readonly event: ThreadEvent }
 
-type RunUsage = ModelUsage & { readonly requests: number }
+type RunUsage = ModelUsage & { readonly responses: number }
 
 export class RunObservation extends Context.Service<
   RunObservation,
@@ -216,7 +216,7 @@ const observeRun = Layer.effectContext(
     const appends = yield* Semaphore.make(1)
 
     const usage = yield* Ref.make<RunUsage>({
-      requests: 0,
+      responses: 0,
       input: 0,
       output: 0,
       cacheRead: 0,
@@ -242,33 +242,27 @@ const observeRun = Layer.effectContext(
       Context.add(ModelProvider, {
         models: provider.models,
         stream: (request) =>
-          Stream.unwrap(
-            Ref.update(usage, (total) => ({ ...total, requests: total.requests + 1 })).pipe(
-              Effect.as(
-                provider.stream(request).pipe(
-                  Stream.tap((event) => {
-                    switch (event._tag) {
-                      case 'TextDelta':
-                        return PubSub.publish(output, {
-                          ...event,
-                          threadId: request.threadId,
-                          responseId: request.responseId,
-                        }).pipe(Effect.asVoid)
-                      case 'ResponseEnded':
-                        return Ref.update(usage, (total) => ({
-                          requests: total.requests,
-                          input: total.input + event.usage.input,
-                          output: total.output + event.usage.output,
-                          cacheRead: total.cacheRead + event.usage.cacheRead,
-                          cacheWrite: total.cacheWrite + event.usage.cacheWrite,
-                        }))
-                      default:
-                        return Effect.void
-                    }
-                  }),
-                ),
-              ),
-            ),
+          provider.stream(request).pipe(
+            Stream.tap((event) => {
+              switch (event._tag) {
+                case 'TextDelta':
+                  return PubSub.publish(output, {
+                    ...event,
+                    threadId: request.threadId,
+                    responseId: request.responseId,
+                  }).pipe(Effect.asVoid)
+                case 'ResponseEnded':
+                  return Ref.update(usage, (total) => ({
+                    responses: total.responses + 1,
+                    input: total.input + event.usage.input,
+                    output: total.output + event.usage.output,
+                    cacheRead: total.cacheRead + event.usage.cacheRead,
+                    cacheWrite: total.cacheWrite + event.usage.cacheWrite,
+                  }))
+                default:
+                  return Effect.void
+              }
+            }),
           ),
       }),
     )

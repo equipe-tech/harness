@@ -342,7 +342,7 @@ describe('thread resume', () => {
       'Input accepted.',
       'Call read (toolu_1): {"path":"marker.txt"}',
       'Result (toolu_1) Completed: marker from the project',
-      expect.stringContaining(`Resume: harness --thread ${id} | Requests: 2`),
+      expect.stringContaining(`Resume: harness --thread ${id} | Responses: 2`),
     ])
   })
 
@@ -494,6 +494,7 @@ describe('active thread', () => {
       err: expect.stringContaining('Run cancelled.'),
     })
 
+    expect(concurrency.cancelled.err).toContain(' | Responses: 0 | ')
     expect(concurrency.history.at(-1)?._tag).toBe('RunCancelled')
   })
 })

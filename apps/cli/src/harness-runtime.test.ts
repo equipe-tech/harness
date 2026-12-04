@@ -84,7 +84,7 @@ test('runs a work tool in the project and exposes committed events and usage', (
   expect(observed.events.at(-1)?._tag).toBe('RunEnded')
 
   expect(observed.usage).toEqual({
-    requests: 2,
+    responses: 2,
     input: 22,
     output: 14,
     cacheRead: 10,

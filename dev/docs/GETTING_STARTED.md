@@ -46,7 +46,7 @@ For Claude, sign in to Claude Code, keep `claude` on `PATH`, and pass `--model c
 
 Harness writes assistant text to stdout and run status, errors, and the summary to stderr.
 
-Use the resume command printed at the end of the run:
+The summary counts completed model responses. Use the resume command printed at the end of the run:
 
 ```bash
 harness --thread THREAD_ID "Now run the tests."
