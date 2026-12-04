@@ -50,9 +50,9 @@ Use the resume command printed at the end of the run:
 harness --thread THREAD_ID "Now run the tests."
 ```
 
-Harness uses the original working directory even if you resume from another directory. It keeps the thread's model, thinking level, speed, and tool mode unless you pass a flag to change them. You cannot change the tool mode while a run is open. Omit the prompt to recover an open run or process pending input.
+Harness uses the original working directory even if you resume from another directory. It keeps the thread's model, thinking level, speed, and tool mode unless you pass a flag to change them. You cannot change those settings while a run is open. Omit the prompt to recover an open run or process pending input.
 
-Press Ctrl-C once to cancel the run. If the run has not started, the prompt stays queued for the next resume. Press Ctrl-C again to exit immediately without a summary. Command sessions may keep running.
+Press Ctrl-C once to cancel an open run, even during resume startup. If there is no open run yet, the prompt stays queued for the next resume. Press Ctrl-C again to exit immediately without a summary. Command sessions may keep running.
 
 ## Everyday commands
 

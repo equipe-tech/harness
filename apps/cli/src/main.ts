@@ -269,6 +269,17 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       ),
     ).pipe(Effect.forkChild({ startImmediately: true }))
 
+    const cancel = loop.cancel(id).pipe(
+      Effect.as(true),
+      Effect.catchTag('ThreadStoreError', ({ operation }) =>
+        Effect.sync(() => {
+          reportError(`Could not cancel the run: could not ${operation} thread history.`)
+
+          return false
+        }),
+      ),
+    )
+
     const execute = Effect.gen(function* () {
       if (Option.isSome(prompt)) {
         yield* loop.submit(id, prompt.value, 'Interrupt')
@@ -283,23 +294,20 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       }
 
       if (yield* Deferred.isDone(signal)) {
+        yield* cancel
+
         return
       }
 
       const running = yield* loop.run(id).pipe(Effect.forkChild({ startImmediately: true }))
 
-      const cancelling = yield* Deferred.await(signal).pipe(
-        Effect.andThen(loop.cancel(id)),
-        Effect.forkChild({ startImmediately: true }),
-      )
+      yield* Effect.raceFirst(Fiber.await(running), Deferred.await(signal))
 
-      const result = yield* Effect.result(Fiber.join(running))
-
-      if (yield* Deferred.isDone(signal)) {
-        yield* Fiber.join(cancelling)
+      if ((yield* Deferred.isDone(signal)) && !(yield* cancel)) {
+        return yield* Fiber.interrupt(running)
       }
 
-      return yield* Effect.fromResult(result)
+      yield* Fiber.join(running)
     })
 
     const result = yield* Effect.result(execute)
@@ -330,20 +338,22 @@ const database = join(homedir(), '.harness', 'threads.sqlite')
 
 const saveSettings = (id: ThreadId, stored: ThreadSettings, options: RunOptions) =>
   Effect.gen(function* () {
-    if (stored.toolMode !== options.toolMode) {
-      const store = yield* ThreadStore
-
-      if (Option.isSome(activeRun(yield* store.read(id)))) {
-        return yield* new CommandError({
-          message: 'Cannot change --tool-mode while the thread has an open run.',
-        })
-      }
-    } else if (
+    if (
       stored.model === options.model &&
       stored.thinking === options.thinking &&
-      stored.speed === options.speed
+      stored.speed === options.speed &&
+      stored.toolMode === options.toolMode
     ) {
       return
+    }
+
+    const store = yield* ThreadStore
+
+    if (Option.isSome(activeRun(yield* store.read(id)))) {
+      return yield* new CommandError({
+        message:
+          'Cannot change --model, --thinking, --speed, or --tool-mode while the thread has an open run.',
+      })
     }
 
     const catalog = yield* ThreadCatalog

@@ -5,8 +5,13 @@ import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
+import type { Option } from 'effect'
+
+import { ThreadCatalog, threadCatalogLayer } from './harness-runtime.ts'
+import type { StoredThread } from './harness-runtime.ts'
 
 const binary = fileURLToPath(new URL('./main.ts', import.meta.url))
 
@@ -61,20 +66,64 @@ const observeResume = async () => {
   )
 
   const id = threadFrom(created.out)
+  const promptFile = join(resumeHome, 'prompt')
+
+  const createdPrompt = await readFile(promptFile, 'utf8')
 
   await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
 
   const resumed = await result(start(resumeHome, other, ['--thread', id, 'ordered-read']))
 
+  const resumedPrompt = await readFile(promptFile, 'utf8')
+
   const idle = await result(start(resumeHome, other, ['--thread', id]))
 
   const launches = await readFile(join(resumeHome, 'launches'), 'utf8')
 
-  const prompts = await readFile(join(resumeHome, 'prompts'), 'utf8')
-
   const models = await readFile(join(resumeHome, 'models'), 'utf8')
 
-  return { id, created, resumed, idle, launches, prompts, models }
+  return { id, created, resumed, idle, launches, createdPrompt, resumedPrompt, models }
+}
+
+const seedOpenRun = async (stateDirectory: string, model: string) => {
+  const database = join(stateDirectory, '.harness', 'threads.sqlite')
+  const catalog = threadCatalogLayer(database)
+  const store = ThreadStore.sqlite(database)
+
+  const id = await Effect.runPromise(
+    Effect.gen(function* () {
+      const threads = yield* ThreadCatalog
+
+      return yield* threads.create({
+        cwd,
+        systemPrompt: 'Saved instructions.',
+        model,
+        thinking: 'medium',
+        speed: 'standard',
+        toolMode: 'code',
+      })
+    }).pipe(Effect.provide(catalog)),
+  )
+
+  const inputId = InputId.make('accepted-input')
+  const runId = RunId.make('open-run')
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const events = yield* ThreadStore
+
+      yield* events.append(id, {
+        _tag: 'InputQueued',
+        inputId,
+        text: 'recover this input',
+        delivery: 'Interrupt',
+      })
+
+      yield* events.append(id, { _tag: 'InputAccepted', inputId, runId })
+    }).pipe(Effect.provide(store)),
+  )
+
+  return { id, catalog, store }
 }
 
 const collect = async (child: HarnessProcess, onText: (text: string) => void) => {
@@ -166,7 +215,7 @@ previous=
 for argument in "$@"; do
   if [ "$previous" = '--system-prompt-file' ]; then
     pwd -P >> "$HOME/launches"
-    cat "$argument" >> "$HOME/prompts"
+    cp "$argument" "$HOME/prompt"
   elif [ "$previous" = '--model' ]; then
     printf '%s\\n' "$argument" >> "$HOME/models"
   fi
@@ -195,9 +244,9 @@ describe('thread resume', () => {
     expect(resume.idle).toMatchObject({ code: 0, out: expect.stringContaining('Nothing to run.') })
     expect(resume.launches.trimEnd().split('\n')).toEqual([cwd, cwd])
 
-    expect(resume.prompts).toMatch(
-      /Root project instruction\.[\s\S]*Nested project instruction\.[\s\S]*Root project instruction\.[\s\S]*Nested project instruction\./,
-    )
+    expect(resume.createdPrompt).toContain('Root project instruction.')
+    expect(resume.createdPrompt).toContain('Nested project instruction.')
+    expect(resume.resumedPrompt).toBe(resume.createdPrompt)
   })
 
   test('prints all streamed text in order with tool calls and the summary', () => {
@@ -212,6 +261,70 @@ describe('thread resume', () => {
 
   test('resumes with the stored model when --model is absent', () => {
     expect(resume.models.trimEnd().split('\n')).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
+  })
+})
+
+describe('open run settings', () => {
+  const state = join(home, 'open-settings')
+  let mode: Awaited<ReturnType<typeof result>>
+  let model: Awaited<ReturnType<typeof result>>
+  let saved: Option.Option<StoredThread>
+
+  beforeAll(async () => {
+    const { id, catalog } = await seedOpenRun(state, 'gpt-6.2-sol')
+
+    mode = await result(start(state, other, ['--thread', id, '--tool-mode', 'direct']))
+
+    model = await result(start(state, other, ['--thread', id, '--model', 'claude-opus-5-5']))
+
+    saved = await Effect.runPromise(
+      ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
+    )
+  })
+
+  test('refuses tool mode and model changes without changing saved settings', () => {
+    const refused = {
+      code: 1,
+      out: '',
+      err: expect.stringContaining('--model, --thinking, --speed, or --tool-mode'),
+    }
+
+    expect(model).toMatchObject(refused)
+    expect(mode).toMatchObject(refused)
+    expect(saved).toMatchObject({ _tag: 'Some', value: { model: 'gpt-6.2-sol', toolMode: 'code' } })
+  })
+})
+
+describe('open run recovery', () => {
+  const state = join(home, 'open-recovery')
+  let recovered: Awaited<ReturnType<typeof result>>
+  let history: ReadonlyArray<ThreadEvent>
+
+  beforeAll(async () => {
+    const { id, store } = await seedOpenRun(state, 'claude-opus-5-5')
+
+    recovered = await result(start(state, other, ['--thread', id]))
+
+    history = await Effect.runPromise(
+      ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
+    )
+  })
+
+  test('resumes the same open run without queuing new input', () => {
+    expect(recovered).toMatchObject({
+      code: 0,
+      err: '',
+      out: expect.stringContaining('recover this input'),
+    })
+
+    expect(history.map(({ _tag }) => _tag)).toEqual([
+      'InputQueued',
+      'InputAccepted',
+      'ItemCompleted',
+      'RunEnded',
+    ])
+
+    expect(history.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: 'open-run' })
   })
 })
 
