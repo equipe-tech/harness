@@ -172,6 +172,18 @@ test('adds the change of the prompt since the measured response to the estimate'
   expect(estimate(`prompt${'p'.repeat(400)}`).tokens - estimate('prompt').tokens).toBe(717)
 })
 
+test('tries the latest cut when the earliest cut that fits does not reduce the context', () => {
+  const events = sequenced([
+    ...turn(0, 0),
+    ...turn(1, 3000),
+    ...turn(2, 0, { input: 6000, output: 10, cacheRead: 0, cacheWrite: 0 }),
+  ])
+
+  const compaction = plan(events, 'Overflow', 100_000)
+
+  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(11))
+})
+
 test('sizes the tail with the characters per token that the last usage implies', () => {
   const events = sequenced([
     ...turns(0, 5, 400),

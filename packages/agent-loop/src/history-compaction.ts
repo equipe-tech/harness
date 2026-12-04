@@ -92,15 +92,16 @@ export const estimateContext = (
   return { tokens: Math.max(0, used + Math.ceil(later / charactersPerToken)), charactersPerToken }
 }
 
-const firstKeptEntry = (
+const cutCandidates = (
   tail: ReadonlyArray<HistoryEntry>,
   size: (entry: HistoryEntry) => number,
   retained: number,
-) => {
+): ReadonlyArray<HistoryEntry> => {
   const lastResponse = tail.findLastIndex(({ _tag }) => _tag === 'Response')
+  const latest = tail[lastResponse]
 
-  if (lastResponse < 1) {
-    return Option.none<HistoryEntry>()
+  if (lastResponse < 1 || !latest) {
+    return []
   }
 
   let cut = lastResponse
@@ -118,7 +119,9 @@ const firstKeptEntry = (
     cut = index
   }
 
-  return Option.fromUndefinedOr(tail[cut])
+  const earliest = tail[cut]
+
+  return earliest && earliest !== latest ? [earliest, latest] : [latest]
 }
 
 export const planCompaction = (input: CompactionInput): Option.Option<HistoryCompaction> => {
@@ -142,34 +145,43 @@ export const planCompaction = (input: CompactionInput): Option.Option<HistoryCom
 
   const retained = retainedFraction * (reason === 'Overflow' ? Math.min(window, tokens) : window)
 
-  return firstKeptEntry(
-    context.tail,
-    (entry) => (held(entry) ? 0 : entryTokens(entry)),
-    retained - heldTokens,
-  ).pipe(
-    Option.map(({ sequence: firstKept }): HistoryCompaction => {
-      const previous = latestCompaction(events)
+  const previous = latestCompaction(events)
+  const before = characters(contextMessages(context))
 
-      const compiled = compileSummary({
-        events,
-        from: Option.match(previous, { onNone: () => 1, onSome: (event) => event.firstKept }),
-        until: firstKept,
-        stored: Option.getOrElse(previous, () => ({ excerpts: [], dropped: 0 })),
-        budget: Math.min(
-          summaryBudget.maximum,
-          Math.max(
-            summaryBudget.minimum,
-            Math.floor(window * charactersPerToken * summaryFraction),
-          ),
-        ),
-      })
+  const windowBudget = Math.min(
+    summaryBudget.maximum,
+    Math.max(summaryBudget.minimum, Math.floor(window * charactersPerToken * summaryFraction)),
+  )
 
-      return { _tag: 'HistoryCompacted', runId, reason, firstKept, ...compiled }
-    }),
-    Option.filter(
-      (compaction) =>
-        characters(contextMessages(modelContext(events, Option.some(compaction)))) <
-        characters(contextMessages(context)),
-    ),
+  const compact = ({ sequence: firstKept }: HistoryEntry): Option.Option<HistoryCompaction> => {
+    const compiled = compileSummary({
+      events,
+      from: Option.match(previous, { onNone: () => 1, onSome: (event) => event.firstKept }),
+      until: firstKept,
+      stored: Option.getOrElse(previous, () => ({ excerpts: [], dropped: 0 })),
+      budget: windowBudget,
+    })
+
+    const compaction: HistoryCompaction = {
+      _tag: 'HistoryCompacted',
+      runId,
+      reason,
+      firstKept,
+      ...compiled,
+    }
+
+    return characters(contextMessages(modelContext(events, Option.some(compaction)))) < before
+      ? Option.some(compaction)
+      : Option.none()
+  }
+
+  return Option.firstSomeOf(
+    cutCandidates(
+      context.tail,
+      (entry) => (held(entry) ? 0 : entryTokens(entry)),
+      retained - heldTokens,
+    )
+      .values()
+      .map(compact),
   )
 }
