@@ -39,6 +39,8 @@ const nearTheWindow: ProviderEvent = {
   usage: { input: 900, output: 10, cacheRead: 0, cacheWrite: 0 },
 }
 
+const partialText: ProviderEvent = { _tag: 'TextDelta', text: 'partial' }
+
 const overflow = () =>
   Stream.fail(new ProviderError({ reason: 'ContextOverflow', message: 'Fixture overflow.' }))
 
@@ -149,6 +151,24 @@ test('fails without a retry when the overflowing response already produced outpu
     answerLong,
     () => Stream.make(assistantText('short answer'), responseEnded()),
     () => Stream.make(assistantText('partial answer')).pipe(Stream.concat(overflow())),
+  ])
+
+  const { result, events } = await converse(provider, [
+    'first request',
+    'second request',
+    'third request',
+  ])
+
+  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'ContextOverflow' } })
+  expect(compactions(events)).toEqual([])
+  expect(provider.requests).toHaveLength(3)
+})
+
+test('fails without a retry when the overflowing response already streamed text', async () => {
+  const provider = scriptedProvider([
+    answerLong,
+    () => Stream.make(assistantText('short answer'), responseEnded()),
+    () => Stream.make(partialText).pipe(Stream.concat(overflow())),
   ])
 
   const { result, events } = await converse(provider, [
