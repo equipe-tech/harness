@@ -36,10 +36,19 @@ The [Effect practices](best_practices/effect.md) and [Effect UI practices](best_
 
 ## Runtime APIs
 
-In Effect code, use the Effect platform service when it covers the operation, such as `FileSystem` or `ChildProcess`.
-Otherwise, use a Bun or web-standard API.
-Use `node:*` only when neither covers the operation.
-[`no-restricted-imports`](../../oxlint.config.ts) blocks most `node:*` imports in workspace production files, with explicit exceptions.
+Choose the first API in this order that covers the operation with the same guarantees:
+
+1. A Bun API (`Bun.*` or `bun:*`) or a web-standard API.
+2. An Effect platform service, such as `FileSystem` or `ChildProcess`.
+3. A `node:*` module.
+
+On Bun, the Effect platform services call the `node:*` modules, and Bun implements those modules natively.
+An Effect service adds typed failures, interruption, and Layers. It does not add speed.
+A Bun API is faster for some operations only. Measure before a replacement of working code.
+
+`node:path` and `node:os` are allowed in every file.
+Bun has no API for them, and the Effect `Path` service on Bun is `node:path`.
+[`no-restricted-imports`](../../oxlint.config.ts) blocks every other `node:*` import in workspace production files, with explicit exceptions.
 The rule checks module names only, so reviews still check the order of preference.
 
 ## Design principles
