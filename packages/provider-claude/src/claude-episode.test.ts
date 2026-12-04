@@ -93,11 +93,7 @@ const failedResults = [
     { terminal_reason: 'api_error', api_error_status: 429, api_error_type: 'rate_limit_error' },
     'RateLimited',
   ],
-  [
-    'API key server throttle',
-    { terminal_reason: 'api_error', api_error_status: 429, api_error_type: 'rate_limit_error' },
-    'RateLimited',
-  ],
+  ['HTTP 429 without a reason field', { api_error_status: 429 }, 'RateLimited'],
   ['HTTP 408 request timeout', { api_error_status: 408 }, 'TransportFailed'],
   ['HTTP 409 lock timeout', { api_error_status: 409 }, 'ProviderFailed'],
   [
@@ -138,6 +134,11 @@ const failedResults = [
       api_error_type: 'invalid_request_error',
     },
     'InvalidRequest',
+  ],
+  [
+    'HTTP 400 with only overflow text',
+    { api_error_status: 400, result: 'Prompt is too long' },
+    'ContextOverflow',
   ],
   [
     'prompt too long',
