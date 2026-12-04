@@ -159,7 +159,7 @@ test('interrupts a response without discarding closed items or stopping started 
   ])
 })
 
-test('commits the usage of each ended response with its model', async () => {
+test('commits the usage of each ended response with its model and prompt size', async () => {
   const usage = { input: 120, output: 30, cacheRead: 900, cacheWrite: 40 }
 
   const provider = scriptedProvider([
@@ -197,6 +197,7 @@ test('commits the usage of each ended response with its model', async () => {
       responseId: request.responseId,
       model: 'stub',
       usage,
+      promptCharacters: 16,
     },
   ])
 })

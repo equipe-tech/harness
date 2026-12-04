@@ -40,6 +40,7 @@ export const ThreadEventData = Schema.Union([
     responseId: ResponseId,
     model: Schema.NonEmptyString,
     usage: ModelUsage,
+    promptCharacters: Schema.Natural,
   }),
   Schema.TaggedStruct('CellStarted', { runId: RunId, cellId: CellId, toolCallId: ToolCallId }),
   Schema.TaggedStruct('CellEnded', {
