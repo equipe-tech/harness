@@ -92,7 +92,7 @@ A running process or connection at a provider that caches a prefix of one thread
 _Avoid_: Provider thread, native session, conversation
 
 **Compaction**:
-A summary item that replaces older items in the model context to fit its size. The thread keeps the older items.
+An event that replaces older entries in the model context with a compiled summary to fit its size. The thread keeps the older events.
 _Avoid_: Summarization, truncation
 
 ## Coordination

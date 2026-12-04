@@ -28,6 +28,7 @@ export type Streaming = {
   readonly run: Run
   readonly request: ModelRequest
   readonly stop: Deferred.Deferred<void>
+  readonly compactedForOverflow: boolean
   readonly executeCall: ReturnType<typeof makeToolPipeline>
 }
 

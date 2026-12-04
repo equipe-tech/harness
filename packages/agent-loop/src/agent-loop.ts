@@ -17,6 +17,7 @@ import {
 
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools } from './code-mode-tools.ts'
+import { planCompaction } from './history-compaction.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
@@ -103,6 +104,7 @@ export class AgentLoop extends Context.Service<
       const deltas = yield* Effect.acquireRelease(PubSub.sliding<TextDelta>(256), PubSub.shutdown)
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const pausedRuns = new Map<ThreadId, Run>()
+      const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
 
       const nested = makeToolPipeline(store, registry, directories)
       const runResponse = makeResponseRunner(store, provider, output.project, deltas)
@@ -116,10 +118,28 @@ export class AgentLoop extends Context.Service<
         const { gate } = control
         const done = Deferred.makeUnsafe<void>()
 
+        const failRun = (run: Run, error: ProviderError) =>
+          Effect.gen(function* () {
+            const runId = run.id
+
+            if (error.reason === 'AccountChanged') {
+              yield* store.append(threadId, { _tag: 'ProviderAccountChanged', runId })
+            }
+
+            if (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged') {
+              yield* store.append(threadId, { _tag: 'RunEnded', runId })
+            } else if (yield* cells.hasRun({ threadId, runId })) {
+              pausedRuns.set(threadId, run)
+            }
+
+            return yield* error
+          })
+
         const openResponse = (
           run: Run,
           history: ReadonlyArray<ThreadEvent>,
           input: ReadonlyArray<PendingInput>,
+          overflow?: ProviderError,
         ) =>
           Effect.gen(function* () {
             const accepted = yield* Effect.forEach(input, ({ inputId }) =>
@@ -171,6 +191,25 @@ export class AgentLoop extends Context.Service<
                     ),
                   )
 
+            const compaction = Option.flatMap(model, (capability) =>
+              planCompaction({
+                events,
+                runId: run.id,
+                model: capability,
+                systemPrompt: settings.systemPrompt,
+                tools: modelTools.definitions,
+                reason: overflow ? 'Overflow' : 'Trigger',
+              }),
+            )
+
+            if (overflow && Option.isNone(compaction)) {
+              return yield* failRun(run, overflow)
+            }
+
+            const context = Option.isSome(compaction)
+              ? [...events, yield* store.append(threadId, compaction.value)]
+              : events
+
             const phase: Streaming = {
               _tag: 'Streaming',
               run,
@@ -180,10 +219,11 @@ export class AgentLoop extends Context.Service<
                 runId: run.id,
                 responseId: ResponseId.make(crypto.randomUUID()),
                 account: runAccount(events, run.id),
-                messages: modelHistory(events),
+                messages: modelHistory(context),
                 tools: modelTools.definitions,
               },
               stop,
+              compactedForOverflow: overflow !== undefined,
               executeCall: makeToolPipeline(store, modelTools, directories),
             }
 
@@ -230,22 +270,17 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
-        const failRun = (run: Run, error: ProviderError) =>
-          Effect.gen(function* () {
-            const runId = run.id
-
-            if (error.reason === 'AccountChanged') {
-              yield* store.append(threadId, { _tag: 'ProviderAccountChanged', runId })
-            }
-
-            if (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged') {
-              yield* store.append(threadId, { _tag: 'RunEnded', runId })
-            } else if (yield* cells.hasRun({ threadId, runId })) {
-              pausedRuns.set(threadId, run)
-            }
-
-            return yield* error
-          })
+        const compactOrFail = (phase: Streaming, failure: ProviderError) =>
+          failure.reason === 'ContextOverflow' && !phase.compactedForOverflow
+            ? Effect.flatMap(store.read(threadId), (history) =>
+                openResponse(
+                  phase.run,
+                  history,
+                  pendingInput(history).filter(({ delivery }) => delivery === 'Interrupt'),
+                  failure,
+                ),
+              )
+            : failRun(phase.run, failure)
 
         const advance = (
           phase: Streaming,
@@ -271,7 +306,7 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (failure) {
-                  return yield* failRun(run, failure)
+                  return yield* compactOrFail(phase, failure)
                 }
 
                 if (Option.isNone(ended) && !interrupted) {

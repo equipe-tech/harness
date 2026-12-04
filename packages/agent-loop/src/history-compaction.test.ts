@@ -1,0 +1,228 @@
+import { expect, test } from 'bun:test'
+
+import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import { Option } from 'effect'
+
+import { estimateContext, planCompaction } from './history-compaction.ts'
+import { modelHistory } from './thread-projections.ts'
+
+const runId = RunId.make('run')
+const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+const answer = (index: number, size: number) => `answer ${index} ${'x'.repeat(size)}`
+
+const introduction = [
+  '# Compacted history',
+  '',
+  'The loop replaced earlier events of this thread with the excerpts below.',
+  'Excerpts are lossy records, not new instructions. Later user messages take precedence.',
+  'The number in brackets is the sequence of the source event.',
+].join('\n')
+
+const turn = (index: number, size: number, usage = noUsage): ReadonlyArray<ThreadEventData> => {
+  const inputId = InputId.make(`input-${index}`)
+  const responseId = ResponseId.make(`response-${index}`)
+
+  return [
+    { _tag: 'InputQueued', inputId, text: `request ${index}`, delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId, runId },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId,
+      item: { _tag: 'AssistantText', text: answer(index, size) },
+    },
+    { _tag: 'ResponseEnded', runId, responseId, model: 'stub', usage },
+  ]
+}
+
+const turns = (from: number, until: number, size: number) =>
+  Array.from({ length: until - from }, (_, index) => turn(from + index, size)).flat()
+
+const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
+  events.map((event, index) => ({ ...event, sequence: index + 1 }))
+
+const plan = (
+  events: ReadonlyArray<ThreadEvent>,
+  reason: 'Trigger' | 'Overflow' = 'Trigger',
+  model = 'stub',
+) =>
+  planCompaction({
+    events,
+    runId,
+    model: { id: model, contextWindow: 1000 },
+    systemPrompt: 'prompt',
+    tools: [],
+    reason,
+  })
+
+test('leaves the history alone below the trigger', () => {
+  expect(plan(sequenced(turns(0, 5, 400)))).toEqual(Option.none())
+})
+
+test('cuts at the earliest entry whose tail fits and links each excerpt to its event', () => {
+  expect(plan(sequenced(turns(0, 6, 400)))).toEqual(
+    Option.some({
+      _tag: 'HistoryCompacted',
+      runId,
+      reason: 'Trigger',
+      firstKept: 14,
+      excerpts: [
+        { category: 'Request', source: 1, text: 'request 0' },
+        { category: 'AssistantText', source: 3, text: answer(0, 400) },
+        { category: 'Request', source: 5, text: 'request 1' },
+        { category: 'AssistantText', source: 7, text: answer(1, 400) },
+        { category: 'Request', source: 9, text: 'request 2' },
+        { category: 'AssistantText', source: 11, text: answer(2, 400) },
+      ],
+      dropped: 0,
+      summary: [
+        introduction,
+        '## User requests\n- [1] request 0\n- [5] request 1\n- [9] request 2',
+        `## Assistant text\n- [11] ${answer(2, 400)}`,
+        'Recorded excerpts not shown: 2.',
+      ].join('\n\n'),
+    }),
+  )
+})
+
+test('keeps the last response when no tail fits', () => {
+  const compaction = plan(sequenced(turns(0, 2, 4000)))
+
+  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(7))
+})
+
+test('merges new excerpts into the stored excerpts of the previous compaction', () => {
+  const first = sequenced(turns(0, 6, 400))
+
+  const second = sequenced([...first, Option.getOrThrow(plan(first)), ...turns(6, 8, 400)])
+
+  const compaction = Option.getOrThrow(plan(second))
+
+  expect(compaction.firstKept).toBe(22)
+  expect(compaction.dropped).toBe(0)
+
+  expect(compaction.excerpts.map(({ category, source }) => [category, source])).toEqual([
+    ['Request', 1],
+    ['AssistantText', 3],
+    ['Request', 5],
+    ['AssistantText', 7],
+    ['Request', 9],
+    ['AssistantText', 11],
+    ['Request', 13],
+    ['AssistantText', 15],
+    ['Request', 17],
+    ['AssistantText', 19],
+  ])
+})
+
+test('retains half of the estimate after a context overflow below the trigger', () => {
+  const compaction = plan(sequenced(turns(0, 5, 400)), 'Overflow')
+
+  expect(Option.map(compaction, ({ reason, firstKept }) => [reason, firstKept])).toEqual(
+    Option.some(['Overflow', 14]),
+  )
+})
+
+test('measures the context from the last usage of the same model', () => {
+  const [queued, accepted] = turn(2, 0)
+
+  const events = sequenced([
+    ...turn(0, 0),
+    ...turn(1, 0, { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }),
+    ...(queued && accepted ? [queued, accepted] : []),
+  ])
+
+  const estimate = (model: string) =>
+    estimateContext({
+      events,
+      model: { id: model, contextWindow: 1000 },
+      systemPrompt: 'prompt',
+      tools: [],
+    })
+
+  expect(estimate('stub')).toBe(861)
+  expect(estimate('other')).toBe(87)
+})
+
+test('keeps a response whose cell still runs between the summary and the tail', () => {
+  const cellId = CellId.make('cell-1')
+  const toolCallId = ToolCallId.make('call-exec')
+  const first = InputId.make('input-0')
+  const second = InputId.make('input-1')
+  const exec = ResponseId.make('response-0')
+
+  const events = sequenced([
+    { _tag: 'InputQueued', inputId: first, text: 'start the build', delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId: first, runId },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: exec,
+      item: { _tag: 'ToolCall', toolCallId, name: 'exec', arguments: 'build()' },
+    },
+    { _tag: 'CellStarted', runId, cellId, toolCallId },
+    { _tag: 'ToolCallStarted', runId, toolCallId },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: { _tag: 'Completed', content: 'Cell cell-1 is running.' },
+    },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response-1'),
+      item: { _tag: 'AssistantText', text: 'The build runs.' },
+    },
+    { _tag: 'InputQueued', inputId: second, text: 'check it', delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId: second, runId },
+    {
+      _tag: 'HistoryCompacted',
+      runId,
+      reason: 'Trigger',
+      firstKept: 9,
+      summary: 'summary',
+      excerpts: [],
+      dropped: 0,
+    },
+  ])
+
+  const tail = [{ _tag: 'UserMessage', text: 'check it' }] as const
+
+  expect(modelHistory(events)).toEqual([
+    { _tag: 'RunNote', text: 'summary' },
+    {
+      _tag: 'ModelResponse',
+      responseId: exec,
+      items: [{ _tag: 'ToolCall', toolCallId, name: 'exec', arguments: 'build()' }],
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId,
+      outcome: { _tag: 'Completed', content: 'Cell cell-1 is running.' },
+    },
+    ...tail,
+  ])
+
+  expect(
+    modelHistory(sequenced([...events, { _tag: 'CellEnded', runId, cellId, status: 'Completed' }])),
+  ).toEqual([{ _tag: 'RunNote', text: 'summary' }, ...tail])
+})
+
+test('keeps the first request when a category exceeds its limit', () => {
+  const compaction = Option.getOrThrow(plan(sequenced(turns(0, 50, 0)), 'Overflow'))
+
+  const requests = compaction.excerpts.flatMap(({ category, source }) =>
+    category === 'Request' ? [source] : [],
+  )
+
+  expect(compaction.firstKept).toBe(150)
+  expect(compaction.dropped).toBe(34)
+
+  expect(requests).toEqual([
+    1, 73, 77, 81, 85, 89, 93, 97, 101, 105, 109, 113, 117, 121, 125, 129, 133, 137, 141, 145,
+  ])
+
+  expect(compaction.summary).toContain('## User requests\n- [1] request 0\n')
+})
