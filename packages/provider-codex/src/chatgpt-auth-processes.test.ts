@@ -11,35 +11,31 @@ import type { HttpClientRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
 import { fileStore, startAuthProcess } from './chatgpt-auth-process.fixture.ts'
-import {
-  accessToken,
-  authLayer,
-  entry,
-  nextRefresh,
-  run,
-  unexpected,
-} from './chatgpt-auth.fixture.ts'
+import { accessToken, authLayer, entry, nextRefresh, unexpected } from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
 
 const signedInRefresh = 'signed-in-refresh-fixture'
 
-const withFiles = async <A, E>(
+const withFiles = <A, E>(
   scenario: (credentialFile: string, lockFile: string) => Effect.Effect<A, E, Scope.Scope>,
-): Promise<A> => {
-  const directory = await mkdtemp(join(tmpdir(), 'chatgpt-auth-'))
+) =>
+  Effect.acquireUseRelease(
+    Effect.promise(() => mkdtemp(join(tmpdir(), 'chatgpt-auth-'))),
+    (directory) => {
+      const credentialFile = join(directory, 'credential.json')
 
-  const credentialFile = join(directory, 'credential.json')
+      return Effect.sync(() => writeFileSync(credentialFile, Redacted.value(entry))).pipe(
+        Effect.andThen(Effect.scoped(scenario(credentialFile, join(directory, 'chatgpt.lock')))),
+        Effect.provide(TestClock.layer()),
+      )
+    },
+    (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
+  )
 
-  writeFileSync(credentialFile, Redacted.value(entry))
-
-  try {
-    return await run(Effect.scoped(scenario(credentialFile, join(directory, 'chatgpt.lock'))))
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
+const run = <A, E>(scenario: Effect.Effect<A, E>) =>
+  Effect.runPromise(scenario.pipe(Effect.timeout('30 seconds')))
 
 const deviceSignIn = Effect.fn(function* (request: HttpClientRequest.HttpClientRequest) {
   switch (new URL(request.url).pathname) {
@@ -181,10 +177,10 @@ const signOutDuringSignIn = () =>
   )
 
 describe('after another process signs out during a sign-in', () => {
-  let observed: Awaited<ReturnType<typeof signOutDuringSignIn>>
+  let observed: Effect.Success<ReturnType<typeof signOutDuringSignIn>>
 
   beforeAll(async () => {
-    observed = await signOutDuringSignIn()
+    observed = await run(signOutDuringSignIn())
   })
 
   test('supersedes the pending sign-in and stays signed out', () => {
@@ -200,13 +196,17 @@ describe('after another process signs out during a sign-in', () => {
 })
 
 describe('while another process refreshes the ChatGPT credential', () => {
-  let signedOut: Awaited<ReturnType<typeof signOutDuringRefresh>>
-  let signedIn: Awaited<ReturnType<typeof signInDuringRefresh>>
+  let signedOut: Effect.Success<ReturnType<typeof signOutDuringRefresh>>
+  let signedIn: Effect.Success<ReturnType<typeof signInDuringRefresh>>
 
   beforeAll(async () => {
-    signedOut = await signOutDuringRefresh()
+    const [outcomeOfSignOut, outcomeOfSignIn] = await run(
+      Effect.all([signOutDuringRefresh(), signInDuringRefresh()]),
+    )
 
-    signedIn = await signInDuringRefresh()
+    signedOut = outcomeOfSignOut
+
+    signedIn = outcomeOfSignIn
   })
 
   test('keeps a sign-out final after the delayed refresh saves its rotation', () => {

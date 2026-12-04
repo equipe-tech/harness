@@ -45,59 +45,53 @@ const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
     ),
   )
 
-const run = <A, E>(
-  program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
-  layer: ReturnType<typeof loopLayer>,
-) => Effect.runPromise(program.pipe(Effect.provide(layer), Effect.timeout('30 seconds')))
-
 const roundTrip = (database: string, provider: ReturnType<typeof stubLayer>) =>
-  run(
-    Effect.gen(function* () {
+  Effect.gen(function* () {
+    const loop = yield* AgentLoop
+    const store = yield* ThreadStore
+    const thread = ThreadId.make('e2e-claude')
+
+    yield* loop.submit(thread, 'tool', 'Interrupt')
+
+    yield* loop.run(thread)
+
+    const unknown = ThreadId.make('unknown-tool-claude')
+
+    yield* loop.submit(unknown, 'unknown-tool', 'Interrupt')
+
+    yield* loop.run(unknown)
+
+    return [
+      modelHistory(yield* store.read(thread)),
+      modelHistory(yield* store.read(unknown)),
+    ] as const
+  }).pipe(Effect.provide(loopLayer(database, provider)))
+
+beforeAll(async () => {
+  const { output } = await withStubLog((path) => {
+    const database = join(dirname(path), 'thread.sqlite')
+    const env = { STUB_LOG: path }
+
+    const reopen = Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
       const thread = ThreadId.make('e2e-claude')
 
-      yield* loop.submit(thread, 'tool', 'Interrupt')
+      yield* loop.submit(thread, 'import', 'Interrupt')
 
       yield* loop.run(thread)
 
-      const unknown = ThreadId.make('unknown-tool-claude')
+      return modelHistory(yield* store.read(thread))
+    }).pipe(Effect.provide(loopLayer(database, stubLayer({ env }))))
 
-      yield* loop.submit(unknown, 'unknown-tool', 'Interrupt')
-
-      yield* loop.run(unknown)
-
-      return [
-        modelHistory(yield* store.read(thread)),
-        modelHistory(yield* store.read(unknown)),
-      ] as const
-    }),
-    loopLayer(database, provider),
-  )
-
-beforeAll(async () => {
-  const { output } = await withStubLog(async (path) => {
-    const database = join(dirname(path), 'thread.sqlite')
-    const env = { STUB_LOG: path }
-
-    const [known, unknown] = await roundTrip(database, stubLayer({ env }))
-
-    const cold = await run(
+    return Effect.runPromise(
       Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-        const thread = ThreadId.make('e2e-claude')
+        const [known, unknown] = yield* roundTrip(database, stubLayer({ env }))
+        const cold = yield* reopen
 
-        yield* loop.submit(thread, 'import', 'Interrupt')
-
-        yield* loop.run(thread)
-
-        return modelHistory(yield* store.read(thread))
-      }),
-      loopLayer(database, stubLayer({ env })),
+        return { known, unknown, cold }
+      }).pipe(Effect.timeout('30 seconds')),
     )
-
-    return { known, unknown, cold }
   })
 
   history = output.known

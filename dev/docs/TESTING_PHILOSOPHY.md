@@ -51,7 +51,7 @@ Do not replace the owner under test with a fake and call the result integration 
 
 Treat time as data. Prove the state after a deadline, not that the machine waited long enough.
 
-[`bunfig.toml`](../../bunfig.toml) loads [`dev/scripts/test-timeout.ts`](../scripts/test-timeout.ts) to set a 40-second default for Bun tests and hooks. Use a 30-second `Effect.timeout` for a scenario guard so Effect can release scoped resources before Bun times out. Keep deadlines that the test asserts separate from the guard.
+[`bunfig.toml`](../../bunfig.toml) loads [`dev/scripts/test-timeout.ts`](../scripts/test-timeout.ts) to set a 40-second default for Bun tests and hooks. Use one 30-second `Effect.timeout` for the full Effect scenario in a hook or test. Compose sequential phases before running them so time remains for cleanup before Bun times out. Keep deadlines that the test asserts separate from the guard.
 
 - Use `TestClock` from `effect/testing` for decisions that read the Effect clock or run `Schedule` and `Effect.sleep`.
 - Pass explicit instants when the service accepts them.

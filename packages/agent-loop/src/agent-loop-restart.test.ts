@@ -11,7 +11,7 @@ import { Deferred, Effect, Fiber, Stream } from 'effect'
 import {
   hold,
   responseEnded,
-  runWithLoop,
+  loopScenario,
   scriptedProvider,
   signal,
   stop,
@@ -25,19 +25,26 @@ import { ProviderError } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const withDatabase = async <A>(
-  scenario: (database: string, marker: string) => Promise<A>,
+  scenario: (
+    database: string,
+    marker: string,
+  ) => Generator<Effect.Effect<unknown, unknown>, A, never>,
 ): Promise<A> => {
   const directory = await mkdtemp(join(tmpdir(), 'agent-loop-'))
 
   try {
-    return await scenario(join(directory, 'thread.sqlite'), join(directory, 'marker'))
+    return await Effect.runPromise(
+      Effect.fnUntraced(scenario)(join(directory, 'thread.sqlite'), join(directory, 'marker')).pipe(
+        Effect.timeout('30 seconds'),
+      ),
+    )
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
 }
 
 test('commits cancellation before tool results and keeps the run closed', async () => {
-  const observed = await withDatabase(async (database) => {
+  const observed = await withDatabase(function* (database) {
     const started = Deferred.makeUnsafe<void>()
     const waiting = Deferred.makeUnsafe<void>()
 
@@ -45,7 +52,7 @@ test('commits cancellation before tool results and keeps the run closed', async 
       () => Stream.make(toolCall('wait')).pipe(Stream.concat(hold(waiting))),
     ])
 
-    const events = await runWithLoop(
+    const events = yield* loopScenario(
       before.layer,
       [
         testTool('wait', {
@@ -74,7 +81,7 @@ test('commits cancellation before tool results and keeps the run closed', async 
 
     const after = scriptedProvider([stop])
 
-    const reopened = await runWithLoop(
+    const reopened = yield* loopScenario(
       after.layer,
       [],
       Effect.gen(function* () {
@@ -110,7 +117,7 @@ test('commits cancellation before tool results and keeps the run closed', async 
 })
 
 test('acknowledges durable cancellation when the run fails while settling', async () => {
-  const observed = await withDatabase(async (database) => {
+  const observed = await withDatabase(function* (database) {
     const started = Deferred.makeUnsafe<void>()
     const interrupting = Deferred.makeUnsafe<void>()
     const release = Deferred.makeUnsafe<void>()
@@ -119,7 +126,7 @@ test('acknowledges durable cancellation when the run fails while settling', asyn
       () => Stream.make(toolCall('wait'), responseEnded('ToolUse')),
     ])
 
-    const { run, cancel, events } = await runWithLoop(
+    const { run, cancel, events } = yield* loopScenario(
       provider.layer,
       [
         testTool('wait', {
@@ -183,10 +190,10 @@ test('acknowledges durable cancellation when the run fails while settling', asyn
 })
 
 test('delivers input queued before restart exactly once', async () => {
-  const observed = await withDatabase(async (database) => {
+  const observed = await withDatabase(function* (database) {
     const before = scriptedProvider([])
 
-    const queued = await runWithLoop(
+    const queued = yield* loopScenario(
       before.layer,
       [],
       Effect.gen(function* () {
@@ -201,7 +208,7 @@ test('delivers input queued before restart exactly once', async () => {
 
     const after = scriptedProvider([stop])
 
-    const events = await runWithLoop(
+    const events = yield* loopScenario(
       after.layer,
       [],
       Effect.gen(function* () {
@@ -243,7 +250,7 @@ test('delivers input queued before restart exactly once', async () => {
 })
 
 test('keeps queued follow-up input out of a resumed run', async () => {
-  const observed = await withDatabase(async (database) => {
+  const observed = await withDatabase(function* (database) {
     const before = scriptedProvider([
       () => Stream.make(responseEnded('Stop', true)),
       () =>
@@ -252,7 +259,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
         ),
     ])
 
-    const queued = await runWithLoop(
+    const queued = yield* loopScenario(
       before.layer,
       [],
       Effect.gen(function* () {
@@ -269,7 +276,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
 
     const after = scriptedProvider([stop, stop])
 
-    const events = await runWithLoop(
+    const events = yield* loopScenario(
       after.layer,
       [],
       Effect.gen(function* () {
@@ -315,7 +322,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
 })
 
 test('rejects a repeated tool call ID after reopening SQLite', async () => {
-  const observed = await withDatabase(async (database, marker) => {
+  const observed = await withDatabase(function* (database, marker) {
     const call = toolCall('write-marker', 'write-once')
 
     const tools = [
@@ -339,7 +346,7 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
         ),
     ])
 
-    const initialFailure = await runWithLoop(
+    const initialFailure = yield* loopScenario(
       before.layer,
       tools,
       Effect.gen(function* () {
@@ -354,7 +361,7 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
 
     const after = scriptedProvider([() => Stream.make(call, responseEnded('ToolUse')), stop])
 
-    const { retry, events } = await runWithLoop(
+    const { retry, events } = yield* loopScenario(
       after.layer,
       tools,
       Effect.gen(function* () {
@@ -371,7 +378,7 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
       initialFailure,
       retry,
       events,
-      marker: await readFile(marker, 'utf8'),
+      marker: yield* Effect.promise(() => readFile(marker, 'utf8')),
       initialRun: before.requestAt(0).runId,
       resumedRun: after.requestAt(0).runId,
     }
@@ -400,31 +407,46 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
   expect(observed.marker).toBe('x')
 })
 
-const crashChild = async (database: string, marker: string) => {
+const crashChild = (database: string, marker: string) => {
   const fixture = fileURLToPath(new URL('./agent-loop-crash.fixture.ts', import.meta.url))
 
-  const child = Bun.spawn([process.execPath, fixture, database, marker], {
-    stdin: 'ignore',
-    stdout: 'ignore',
-    stderr: 'inherit',
-  })
+  return Effect.acquireUseRelease(
+    Effect.sync(() =>
+      Bun.spawn([process.execPath, fixture, database, marker], {
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'inherit',
+      }),
+    ),
+    (child) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => child.exited)
 
-  await child.exited
+        return {
+          marker: yield* Effect.promise(() => readFile(marker, 'utf8')),
+          signal: child.signalCode,
+        }
+      }),
+    (child) =>
+      Effect.promise(async () => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL')
+        }
 
-  return { marker: await readFile(marker, 'utf8'), signal: child.signalCode }
+        await child.exited
+      }),
+  )
 }
 
 const recoverAfterCrash = () =>
-  withDatabase(async (database, marker) => {
-    const crashed = await crashChild(database, marker)
+  withDatabase(function* (database, marker) {
+    const crashed = yield* crashChild(database, marker)
 
-    const beforeRestart = await Effect.runPromise(
-      Effect.gen(function* () {
-        const store = yield* ThreadStore
+    const beforeRestart = yield* Effect.gen(function* () {
+      const store = yield* ThreadStore
 
-        return yield* store.read(thread)
-      }).pipe(Effect.provide(ThreadStore.sqlite(database))),
-    )
+      return yield* store.read(thread)
+    }).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
     const provider = scriptedProvider([stop])
 
@@ -435,7 +457,7 @@ const recoverAfterCrash = () =>
       }),
     ]
 
-    const recovered = await runWithLoop(
+    const recovered = yield* loopScenario(
       provider.layer,
       tools,
       Effect.gen(function* () {
@@ -449,11 +471,11 @@ const recoverAfterCrash = () =>
       database,
     )
 
-    const markerAfterRecovery = await readFile(marker, 'utf8')
+    const markerAfterRecovery = yield* Effect.promise(() => readFile(marker, 'utf8'))
 
     const thirdProvider = scriptedProvider([])
 
-    const third = await runWithLoop(
+    const third = yield* loopScenario(
       thirdProvider.layer,
       tools,
       Effect.gen(function* () {
