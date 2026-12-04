@@ -16,6 +16,7 @@ import {
   backendLayer,
   call,
   execute,
+  item,
   message,
   request,
   requestJson,
@@ -74,9 +75,10 @@ test('runs a tool before the Codex response ends and replays the committed resul
       const router = modelRouterLayer([codex])
 
       const tool = ToolRegistry.layer(
-        request.tools.map((definition) =>
+        request.tools.map(({ name, description }) =>
           defineTool({
-            ...definition,
+            name,
+            description,
             inputSchema: Schema.Struct({ color: Schema.String }),
             lockMode: 'shared',
             run: (args) => Deferred.succeed(called, undefined).pipe(Effect.as({ seen: args })),
@@ -91,7 +93,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
           ThreadStore.sqlite(':memory:'),
           ToolWorkingDirectory.layer(process.cwd()),
           ToolOutputSpill.layer(),
-          Layer.succeed(ModelSettings, request),
+          Layer.succeed(ModelSettings, { ...request, toolMode: 'direct' }),
         ]),
       )
 
@@ -143,6 +145,83 @@ test('runs a tool before the Codex response ends and replays the committed resul
   ])
 })
 
+test('advertises a grammar and replays a multiline Codex call with its custom output', async () => {
+  const requests: Array<Schema.Json> = []
+  const source = '// @exec: {"max_output_tokens":2}\ntext("abcde😀hidden")\n'
+
+  const provider = backendLayer((input) =>
+    Effect.gen(function* () {
+      requests.push(yield* requestJson(input))
+
+      return sse(
+        requests.length === 1
+          ? item({
+              type: 'custom_tool_call',
+              name: 'exec',
+              call_id: 'call_script',
+              input: source,
+              status: 'completed',
+            }) + terminal
+          : message('Done.') + terminal,
+      )
+    }),
+  )
+
+  const layer = AgentLoop.layer.pipe(
+    Layer.provide([
+      provider,
+      ToolRegistry.layer([]),
+      ThreadStore.sqlite(':memory:'),
+      ToolWorkingDirectory.layer(process.cwd()),
+      ToolOutputSpill.layer(),
+      Layer.succeed(ModelSettings, request),
+    ]),
+  )
+
+  await execute(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(request.threadId, 'Run the script.', 'Interrupt')
+
+      yield* loop.run(request.threadId)
+    }).pipe(Effect.provide(layer)),
+  )
+
+  expect(requests[0]).toMatchObject({
+    tools: [
+      {
+        type: 'custom',
+        name: 'exec',
+        format: {
+          type: 'grammar',
+          syntax: 'lark',
+          definition: expect.stringContaining('pragma_source: PRAGMA_LINE NEWLINE SOURCE'),
+        },
+      },
+      {
+        type: 'function',
+        name: 'wait',
+        strict: false,
+        parameters: { properties: { max_tokens: expect.any(Object) } },
+      },
+    ],
+  })
+
+  expect(requests[1]).toMatchObject({
+    input: [
+      { role: 'developer' },
+      { role: 'user' },
+      { type: 'custom_tool_call', name: 'exec', call_id: 'call_script', input: source },
+      {
+        type: 'custom_tool_call_output',
+        call_id: 'call_script',
+        output: 'Script completed.\nabcde\n[Cell output truncated.]',
+      },
+    ],
+  })
+})
+
 const accountLoop = (
   accounts: Array<string | null>,
   toolRun: () => Effect.Effect<null>,
@@ -165,9 +244,10 @@ const accountLoop = (
     Layer.provideMerge([
       modelRouterLayer([codex]),
       ToolRegistry.layer(
-        request.tools.map((definition) =>
+        request.tools.map(({ name, description }) =>
           defineTool({
-            ...definition,
+            name,
+            description,
             inputSchema: Schema.Struct({}),
             lockMode: 'shared',
             run: toolRun,
@@ -177,7 +257,7 @@ const accountLoop = (
       ToolWorkingDirectory.layer(process.cwd()),
       ToolOutputSpill.layer(),
       store,
-      Layer.succeed(ModelSettings, request),
+      Layer.succeed(ModelSettings, { ...request, toolMode: 'direct' }),
     ]),
     Layer.provideMerge(codex),
   )

@@ -19,3 +19,7 @@ export type InputId = typeof InputId.Type
 export const ToolCallId = Schema.NonEmptyString.pipe(Schema.brand('ToolCallId'))
 
 export type ToolCallId = typeof ToolCallId.Type
+
+export const CellId = Schema.NonEmptyString.pipe(Schema.brand('CellId'))
+
+export type CellId = typeof CellId.Type

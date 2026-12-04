@@ -334,7 +334,6 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
               Stream.concat(Stream.fromEffect(Deferred.await(committed)).pipe(Stream.drain)),
             ),
         },
-        execute,
         Effect.succeed,
         deltas,
       )
@@ -344,6 +343,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
           _tag: 'Streaming',
           run: { ...run, done, callIds: new Set() },
           stop,
+          executeCall: execute,
           request: {
             threadId: thread,
             runId: run.id,

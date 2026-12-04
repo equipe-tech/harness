@@ -1,0 +1,157 @@
+import { expect, test } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
+import type { ProviderEvent } from '@harness/agent-loop/model-provider'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
+import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Effect, Layer, Stream } from 'effect'
+
+import { CommandSessions } from './command-sessions.ts'
+import { FileMutationLocks } from './file-mutation-locks.ts'
+import { workToolsLayer } from './work-tools.ts'
+
+const code = `
+const started = await tools.exec_command({
+  cmd: 'read word; printf "received:%s" "$word"', shell: '/bin/sh', login: false, yield_time_ms: 250,
+});
+const result = await tools.write_stdin({ session_id: started.session_id, chars: 'fixture\\n', yield_time_ms: 30000 });
+text({exit_code: result.exit_code, output: result.output, truncated_tokens: result.truncated_tokens});`
+
+const ended: ProviderEvent = {
+  _tag: 'ResponseEnded',
+  stopReason: 'Stop',
+  unfinished: false,
+  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+}
+
+const runCell = async (code: string, cwd = process.cwd()) => {
+  const exec: ProviderEvent = {
+    _tag: 'ItemClosed',
+    item: {
+      _tag: 'ToolCall',
+      name: 'exec',
+      toolCallId: ToolCallId.make('run-command'),
+      arguments: { code },
+    },
+  }
+
+  const threadId = ThreadId.make('nested-work')
+  const offered: Array<ReadonlyArray<string>> = []
+  let execDescription = ''
+
+  const registry = workToolsLayer.pipe(
+    Layer.provide([FileMutationLocks.layer, CommandSessions.layer]),
+    Layer.provide(BunServices.layer),
+  )
+
+  const layer = AgentLoop.layer.pipe(
+    Layer.provideMerge([
+      registry,
+      ToolWorkingDirectory.layer(cwd),
+      ToolOutputSpill.layer(),
+      ThreadStore.sqlite(':memory:'),
+      Layer.succeed(ModelSettings, {
+        model: 'fixture',
+        thinking: 'off',
+        speed: 'standard',
+        systemPrompt: 'Run the command fixture.',
+      }),
+      Layer.succeed(ModelProvider, {
+        models: [],
+        stream: ({ messages, tools }) => {
+          offered.push(tools.map(({ name }) => name))
+
+          execDescription = tools.find(({ name }) => name === 'exec')?.description ?? ''
+
+          return messages.some((message) => message._tag === 'ToolResult')
+            ? Stream.make(ended)
+            : Stream.make(exec, ended)
+        },
+      }),
+    ]),
+  )
+
+  const events = await Effect.runPromise(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(threadId, 'Run the command.', 'Interrupt')
+
+      yield* loop.run(threadId)
+
+      return yield* store.read(threadId)
+    }).pipe(Effect.provide(layer), Effect.timeout('4 seconds')),
+  )
+
+  return { events, offered, execDescription }
+}
+
+test('passes a command session between nested tools inside one cell', async () => {
+  const { events, offered, execDescription } = await runCell(code)
+
+  expect(Buffer.byteLength(execDescription)).toBeLessThanOrEqual(4096)
+  expect(execDescription).toContain('tools.write_stdin(')
+
+  expect(offered).toEqual([
+    ['exec', 'wait'],
+    ['exec', 'wait'],
+  ])
+
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallStarted' && event.nested ? [event.nested.name] : [],
+    ),
+  ).toEqual(['exec_command', 'write_stdin'])
+
+  expect(
+    events.find((event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'run-command'),
+  ).toMatchObject({
+    outcome: {
+      _tag: 'Completed',
+      content:
+        'Script completed.\n{"exit_code":0,"output":"received:fixture","truncated_tokens":0}',
+    },
+  })
+})
+
+test('applies a multiline raw patch from a cell', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-cell-patch-'))
+
+  try {
+    const left = join(directory, 'left.txt')
+    const right = join(directory, 'right.txt')
+
+    await Bun.write(left, 'old left\n')
+
+    await Bun.write(right, 'old right\n')
+
+    await runCell(
+      `await tools.apply_patch(\`*** Begin Patch
+*** Update File: left.txt
+@@
+-old left
++new left
+*** Update File: right.txt
+@@
+-old right
++new right
+*** End Patch
+\`)`,
+      directory,
+    )
+
+    expect(await Bun.file(left).text()).toBe('new left\n')
+
+    expect(await Bun.file(right).text()).toBe('new right\n')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

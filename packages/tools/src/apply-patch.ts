@@ -50,6 +50,7 @@ export const makeApplyPatchWithCommit = (commit: typeof commitPatch) =>
       name: 'apply_patch',
       description,
       inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
+      scriptInputKey: 'input',
       lockMode: 'exclusive',
       run: ({ input }, { workingDirectory }) =>
         Effect.gen(function* () {

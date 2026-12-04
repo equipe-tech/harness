@@ -1,21 +1,48 @@
 import { Schema, Tuple } from 'effect'
 
-import { InputId, ResponseId, RunId, ToolCallId } from './ids.ts'
+import { CellId, InputId, ResponseId, RunId, ToolCallId } from './ids.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
 
 export const Delivery = Schema.Literals(['Interrupt', 'FollowUp'])
 
 export type Delivery = typeof Delivery.Type
 
+export const ScriptLine = Schema.Int.check(Schema.isGreaterThan(0))
+
+export const NestedToolCall = Schema.Struct({
+  cellId: CellId,
+  line: ScriptLine,
+  name: Schema.NonEmptyString,
+  arguments: Schema.Json,
+})
+
+export type NestedToolCall = typeof NestedToolCall.Type
+
+const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
+
+export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
+
 export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('InputQueued', { inputId: InputId, text: Schema.String, delivery: Delivery }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
   Schema.TaggedStruct('ItemCompleted', { runId: RunId, responseId: ResponseId, item: TurnItem }),
-  Schema.TaggedStruct('ToolCallStarted', { runId: RunId, toolCallId: ToolCallId }),
+  Schema.TaggedStruct('CellStarted', { runId: RunId, cellId: CellId, toolCallId: ToolCallId }),
+  Schema.TaggedStruct('CellEnded', {
+    runId: RunId,
+    cellId: CellId,
+    status: Schema.Literals(['Completed', 'Failed', 'Interrupted', 'InterruptedByRestart']),
+    workerShutdown: Schema.optionalKey(CellWorkerShutdown),
+  }),
+  Schema.TaggedStruct('ToolCallStarted', {
+    runId: RunId,
+    toolCallId: ToolCallId,
+    nested: Schema.optionalKey(NestedToolCall),
+  }),
   Schema.TaggedStruct('ToolCallFinished', {
     runId: RunId,
     toolCallId: ToolCallId,
     outcome: ToolOutcome,
+    nested: Schema.optionalKey(Schema.Struct({ cellId: CellId, line: ScriptLine })),
   }),
   Schema.TaggedStruct('ProviderAccountBound', { runId: RunId, account: Schema.NonEmptyString }),
   Schema.TaggedStruct('ProviderAccountChanged', { runId: RunId }),

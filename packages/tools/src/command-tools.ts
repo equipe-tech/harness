@@ -51,7 +51,7 @@ export const makeCommandTools = Effect.gen(function* () {
   const exec = defineTool({
     name: 'exec_command',
     description:
-      'Runs a shell command, returning output or a session ID. Background jobs started with & end when the shell exits. Run a long-lived server in its own command session.',
+      'Runs a shell command and returns output. If it is still running, pass result.session_id to write_stdin. Background jobs started with & end when the shell exits. Run a long-lived server in its own command session.',
     lockMode: 'exclusive',
     yieldOnStop: true,
     inputSchema: Schema.Struct({
@@ -92,7 +92,8 @@ export const makeCommandTools = Effect.gen(function* () {
 
   const write = defineTool({
     name: 'write_stdin',
-    description: 'Writes characters to a command session or polls it for unread output.',
+    description:
+      'Writes characters to a command session. Omit chars or pass an empty string to poll for unread output. Send U+0003 to interrupt a PTY job.',
     lockMode: ({ chars }) => (chars ? 'exclusive' : 'none'),
     yieldOnStop: true,
     inputSchema: Schema.Struct({

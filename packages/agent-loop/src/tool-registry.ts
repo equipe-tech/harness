@@ -1,4 +1,4 @@
-import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Context, Data, Effect, Layer, Option, Schema, SchemaIssue } from 'effect'
 
 export type ToolOutput = Schema.Json
@@ -9,12 +9,17 @@ export type ToolDefinition = {
   readonly name: string
   readonly description: string
   readonly inputSchema: Schema.Json
+  readonly format?:
+    | { readonly type: 'text' }
+    | { readonly type: 'grammar'; readonly syntax: 'lark'; readonly definition: string }
+  readonly scriptInputKey?: string
 }
 
 export type ToolCallIdentity = {
   readonly threadId: ThreadId
   readonly runId: RunId
   readonly toolCallId: ToolCallId
+  readonly nested?: { readonly cellId: CellId; readonly line: number }
 }
 
 export type ToolContext = ToolCallIdentity & { readonly workingDirectory: string }
@@ -55,7 +60,10 @@ type ToolExecution = {
 export type Tool = {
   readonly definition: ToolDefinition
   readonly yieldOnStop?: boolean
-  readonly prepare: (input: Schema.Json) => Effect.Effect<ToolExecution, ToolFailure>
+  readonly prepare: (
+    input: Schema.Json,
+    nested?: boolean,
+  ) => Effect.Effect<ToolExecution, ToolFailure>
 }
 
 export const defineTool = <A, O extends ToolOutput>({
@@ -64,6 +72,9 @@ export const defineTool = <A, O extends ToolOutput>({
   inputSchema,
   lockMode,
   yieldOnStop = false,
+  format,
+  scriptInputKey,
+  allowExtraArguments = false,
   run,
   renderDirect,
 }: {
@@ -72,6 +83,9 @@ export const defineTool = <A, O extends ToolOutput>({
   readonly inputSchema: Schema.Codec<A, unknown>
   readonly lockMode: ToolLockMode | ((args: A) => ToolLockMode)
   readonly yieldOnStop?: boolean
+  readonly format?: ToolDefinition['format']
+  readonly scriptInputKey?: keyof A & string
+  readonly allowExtraArguments?: boolean
   readonly run: (
     args: A,
     context: ToolContext,
@@ -81,17 +95,26 @@ export const defineTool = <A, O extends ToolOutput>({
 }): Tool => {
   const { schema, definitions } = Schema.toJsonSchemaDocument(inputSchema)
   const jsonSchema = Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema
-  const decode = Schema.decodeUnknownEffect(inputSchema, { onExcessProperty: 'error' })
+
+  const decode = Schema.decodeUnknownEffect(inputSchema, {
+    onExcessProperty: allowExtraArguments ? 'ignore' : 'error',
+  })
+
+  const definition = {
+    name,
+    description,
+    inputSchema: Schema.decodeUnknownSync(Schema.Json)(jsonSchema),
+  }
+
+  const formatted = format === undefined ? definition : { ...definition, format }
 
   return {
-    definition: {
-      name,
-      description,
-      inputSchema: Schema.decodeUnknownSync(Schema.Json)(jsonSchema),
-    },
+    definition: scriptInputKey === undefined ? formatted : { ...formatted, scriptInputKey },
     yieldOnStop,
-    prepare: (input) =>
-      decode(input).pipe(
+    prepare: (input, nested) =>
+      decode(
+        nested && scriptInputKey && typeof input === 'string' ? { [scriptInputKey]: input } : input,
+      ).pipe(
         Effect.mapError(
           (error) =>
             new ToolFailure({

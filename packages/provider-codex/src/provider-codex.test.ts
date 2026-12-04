@@ -806,6 +806,25 @@ test('keeps closed text but discards an incomplete tool call on an output limit'
   })
 })
 
+test('does not emit an incomplete custom tool call even when its source is valid JavaScript', async () => {
+  const partial = item({
+    type: 'custom_tool_call',
+    call_id: 'call_prefix',
+    name: 'exec',
+    input: 'text("This prefix parses");',
+    status: 'incomplete',
+  })
+
+  const ended = frame('response.incomplete', {
+    response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } },
+  })
+
+  expect(await invoke(() => Effect.succeed(sse(partial + ended)))).toMatchObject({
+    _tag: 'Success',
+    success: [{ _tag: 'ResponseEnded', stopReason: 'Length', unfinished: false }],
+  })
+})
+
 test('classifies a failed response.done before reading usage', async () => {
   const data = frame('response.done', {
     response: {

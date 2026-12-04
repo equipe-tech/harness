@@ -2,17 +2,10 @@
 
 [ADR-0019](../../dev/docs/adr/0019-run-tools-without-approvals-or-a-sandbox.md) defines the tool execution policy.
 
-Register `read` from `@harness/tools/read`, `makeApplyPatch` from `@harness/tools/apply-patch`, `makeSearchTools` from `@harness/tools/search-tools`, and `makeCommandTools` from `@harness/tools/command-tools`.
+Use `workToolsLayer` from `@harness/tools/work-tools` to register the file and command tools. Code mode exposes that registry to JavaScript cells, not directly to models.
 
 ```ts
-const toolRegistry = Layer.effect(
-	ToolRegistry,
-	Effect.all([makeApplyPatch, makeSearchTools, makeCommandTools]).pipe(
-		Effect.map(([applyPatch, searchTools, commandTools]) =>
-			ToolRegistry.make([read, applyPatch, ...searchTools, ...commandTools]),
-		),
-	),
-).pipe(
+const toolRegistry = workToolsLayer.pipe(
 	Layer.provide([FileMutationLocks.layer, CommandSessions.layer]),
 	Layer.provide(BunServices.layer),
 )

@@ -63,8 +63,16 @@ export const loopLayer = (
   filename = ':memory:',
   directories = ToolWorkingDirectory.layer(process.cwd()),
   spill = ToolOutputSpill.layer(),
-) =>
-  AgentLoop.layer.pipe(
+  toolMode: 'direct' | 'code-mode' = 'direct',
+) => {
+  const settings = {
+    model: 'stub',
+    thinking: 'low',
+    speed: 'fast',
+    systemPrompt: 'Fixture prompt',
+  } as const
+
+  return AgentLoop.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         provider,
@@ -72,15 +80,11 @@ export const loopLayer = (
         directories,
         spill,
         ThreadStore.sqlite(filename),
-        Layer.succeed(ModelSettings, {
-          model: 'stub',
-          thinking: 'low',
-          speed: 'fast',
-          systemPrompt: 'Fixture prompt',
-        }),
+        Layer.succeed(ModelSettings, toolMode === 'direct' ? { ...settings, toolMode } : settings),
       ),
     ),
   )
+}
 
 export const runWithLoop = <A, E>(
   provider: Layer.Layer<ModelProvider>,

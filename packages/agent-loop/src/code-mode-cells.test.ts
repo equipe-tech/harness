@@ -1,0 +1,272 @@
+import { expect, setDefaultTimeout, test } from 'bun:test'
+
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
+
+import { signal, thread } from './agent-loop.fixture.ts'
+import { CodeModeCells } from './code-mode-cells.ts'
+import { ThreadStore, ThreadStoreError } from './thread-store.ts'
+
+setDefaultTimeout(40_000)
+
+const owner = { threadId: thread, runId: RunId.make('cell-run') }
+
+const withCells = <A, E>(
+  effect: Effect.Effect<A, E, CodeModeCells>,
+  store: Layer.Layer<ThreadStore, ThreadStoreError> = ThreadStore.sqlite(':memory:'),
+) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(CodeModeCells.layer.pipe(Layer.provide(store))),
+      Effect.timeout('30 seconds'),
+    ),
+  )
+
+const observationOptions = { yieldRequested: Effect.never, yieldTimeMs: Infinity }
+
+const start = (source: string) => ({
+  ...owner,
+  source,
+  toolCallId: ToolCallId.make('exec'),
+  tools: [],
+  invoke: () => Effect.die('unexpected nested call'),
+})
+
+test('runs isolated JavaScript and returns the last expression', async () => {
+  const observation = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+
+      const cellId = yield* cells.start(
+        start(`text([typeof fetch, typeof Bun, typeof process, typeof require]);
+      const moduleLoaded = await import('node:fs').then(() => true, () => false);
+      ({ moduleLoaded, atomics: 'Atomics' in globalThis, sharedBuffer: 'SharedArrayBuffer' in globalThis })`),
+      )
+
+      return yield* cells.observe(owner, cellId, observationOptions)
+    }),
+  )
+
+  expect(observation).toMatchObject({
+    state: {
+      _tag: 'Completed',
+      value: '{"moduleLoaded":false,"atomics":false,"sharedBuffer":false}',
+    },
+    output: '["undefined","undefined","undefined","undefined"]',
+  })
+})
+
+test('rejects allocations above the cell heap limit', async () => {
+  const observation = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const cellId = yield* cells.start(start('new ArrayBuffer(64 * 1024 * 1024)'))
+
+      return yield* cells.observe(owner, cellId, observationOptions)
+    }),
+  )
+
+  expect(observation.state).toMatchObject({ _tag: 'Failed', message: 'out of memory' })
+})
+
+test('reports the script line when JavaScript throws', async () => {
+  const observation = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+
+      const cellId = yield* cells.start(
+        start('const x = 1;\ntext(x);\nthrow new Error("bad cell");'),
+      )
+
+      return yield* cells.observe(owner, cellId, observationOptions)
+    }),
+  )
+
+  expect(observation).toMatchObject({
+    state: { _tag: 'Failed', message: 'bad cell', line: 3 },
+    output: '1',
+  })
+})
+
+test('reports the script line when a nested tool rejects', async () => {
+  const observation = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+
+      const cellId = yield* cells.start({
+        ...start('text("before");\nawait tools.check({});'),
+        tools: ['check'],
+        invoke: () => Effect.succeed({ _tag: 'Failed', message: 'invalid argument' }),
+      })
+
+      return yield* cells.observe(owner, cellId, observationOptions)
+    }),
+  )
+
+  expect(observation).toMatchObject({
+    state: { _tag: 'Failed', message: 'invalid argument', line: 2 },
+    output: 'before',
+  })
+})
+
+test('reports an oversized host result without sending its value to QuickJS', async () => {
+  const observed = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+
+      const cellId = yield* cells.start({
+        ...start('await tools.read({})'),
+        tools: ['read'],
+        invoke: () => Effect.succeed({ _tag: 'Completed', content: '😃'.repeat(1_200_000) }),
+      })
+
+      return yield* cells.observe(owner, cellId, observationOptions)
+    }),
+  )
+
+  expect(observed.state).toMatchObject({
+    _tag: 'Failed',
+    message: expect.stringContaining('exceeded the cell transport limit'),
+  })
+})
+
+test('yields a cell with a pending nested call and collects it later', async () => {
+  const { first, next, cellId } = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+
+      const cellId = yield* cells.start({
+        ...start('text("before");\nawait tools.hold({})'),
+        tools: ['hold'],
+        invoke: () =>
+          signal(entered).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ _tag: 'Completed', content: 17 }),
+          ),
+      })
+
+      yield* Deferred.await(entered)
+
+      const first = yield* cells.observe(owner, cellId, { ...observationOptions, yieldTimeMs: 0 })
+
+      yield* signal(release)
+
+      const next = yield* cells.observe(owner, cellId, observationOptions)
+
+      return { first, next, cellId }
+    }),
+  )
+
+  expect(first).toEqual({ cellId, state: { _tag: 'Yielded' }, output: 'before' })
+  expect(next).toEqual({ cellId, state: { _tag: 'Completed', value: '17' }, output: '' })
+})
+
+test('waits for nested cleanup when terminating, even with zero yield time', async () => {
+  const { stopped, competing, preempted } = await withCells(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cells = yield* CodeModeCells
+        const entered = yield* Deferred.make<void>()
+        const cleaning = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const preempted = yield* Deferred.make<void>()
+
+        const cellId = yield* cells.start({
+          ...start('await tools.hold({})'),
+          tools: ['hold'],
+          invoke: () =>
+            signal(entered).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                signal(cleaning).pipe(Effect.andThen(Deferred.await(release))),
+              ),
+            ),
+        })
+
+        yield* Deferred.await(entered)
+
+        const termination = yield* cells
+          .observe(owner, cellId, {
+            yieldTimeMs: 0,
+            yieldRequested: signal(preempted).pipe(Effect.asVoid),
+            terminate: true,
+          })
+          .pipe(Effect.forkScoped)
+
+        yield* Deferred.await(cleaning)
+
+        const competing = yield* Effect.result(
+          cells.observe(owner, cellId, { ...observationOptions, yieldTimeMs: 0 }),
+        )
+
+        yield* signal(release)
+
+        const stopped = yield* Fiber.join(termination)
+
+        return { stopped, competing, preempted: Deferred.isDoneUnsafe(preempted) }
+      }),
+    ),
+  )
+
+  expect(stopped.state).toEqual({ _tag: 'Interrupted', reason: 'Terminated' })
+  expect(preempted).toBe(false)
+
+  expect(competing).toMatchObject({
+    _tag: 'Failure',
+    failure: {
+      _tag: 'ToolFailure',
+      message: expect.stringContaining('already has an active observer'),
+    },
+  })
+})
+
+test('does not report completion if the terminal event cannot be committed', async () => {
+  const store = Layer.effect(
+    ThreadStore,
+    Effect.map(ThreadStore, (store) => ({
+      ...store,
+      append: (threadId, event) =>
+        event._tag === 'CellEnded'
+          ? Effect.fail(
+              new ThreadStoreError({ operation: 'append', cause: 'Refused terminal event.' }),
+            )
+          : store.append(threadId, event),
+    })),
+  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+
+  const observed = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const cellId = yield* cells.start(start('6 * 7'))
+
+      return yield* Effect.result(cells.observe(owner, cellId, observationOptions))
+    }),
+    store,
+  )
+
+  expect(observed).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ToolFailure' } })
+})
+
+test('keeps uncollected cells in one thread from blocking another thread', async () => {
+  const other = { ...owner, threadId: ThreadId.make('other-thread') }
+
+  const { saturated, observed } = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+
+      for (let i = 0; i < 64; i++) {
+        yield* cells.start(start('1'))
+      }
+
+      const saturated = yield* Effect.result(cells.start(start('2')))
+      const next = yield* cells.start({ ...start('6 * 7'), ...other })
+
+      return { saturated, observed: yield* cells.observe(other, next, observationOptions) }
+    }),
+  )
+
+  expect(saturated).toMatchObject({ _tag: 'Failure', failure: { _tag: 'ToolFailure' } })
+  expect(observed.state).toEqual({ _tag: 'Completed', value: '42' })
+})

@@ -21,12 +21,13 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0011](0011-keep-one-history-and-cache-provider-sessions.md) | Keep one history and cache provider sessions | Accepted |
 | [0012](0012-run-the-agent-loop-item-by-item.md) | Run the agent loop item by item | Accepted |
 | [0013](0013-compact-the-history-in-phases.md) | Compact the history in phases | Proposed |
-| [0014](0014-work-through-code-mode.md) | Work through code mode | Proposed |
+| [0014](0014-work-through-code-mode.md) | Work through code mode | Accepted |
 | [0015](0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | Retire interrupted Claude processes and accept a late overage | Accepted |
 | [0016](0016-store-chatgpt-credentials-in-the-os-credential-store.md) | Store ChatGPT credentials in the OS credential store | Accepted |
 | [0017](0017-serialize-chatgpt-credential-changes-across-processes.md) | Serialize ChatGPT credential changes across processes | Accepted |
 | [0018](0018-bind-each-run-to-its-provider-account.md) | Bind each run to its provider account | Accepted |
 | [0019](0019-run-tools-without-approvals-or-a-sandbox.md) | Run tools without approvals or a sandbox | Accepted |
+| [0020](0020-run-cells-in-quickjs-workers.md) | Run cells in QuickJS workers | Accepted |
 
 ## When to write an ADR
 

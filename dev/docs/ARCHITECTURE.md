@@ -18,12 +18,13 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0011](adr/0011-keep-one-history-and-cache-provider-sessions.md) | The thread history is the only record, and provider sessions are caches | Accepted |
 | [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Accepted |
 | [0013](adr/0013-compact-the-history-in-phases.md) | The agent loop compacts before, during, and after a run | Proposed |
-| [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can also expose work tools directly after an evaluation | Proposed |
+| [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can expose work tools directly for evaluation | Accepted |
 | [0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | An interrupt retires the Claude process, and a late overage can allow one more charged call | Accepted |
 | [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Accepted |
 | [0017](adr/0017-serialize-chatgpt-credential-changes-across-processes.md) | Harness processes serialize ChatGPT credential changes through one lock file | Accepted |
 | [0018](adr/0018-bind-each-run-to-its-provider-account.md) | The thread history binds each run to the provider account that served it | Accepted |
 | [0019](adr/0019-run-tools-without-approvals-or-a-sandbox.md) | Tools run with the Harness process's permissions, without approvals or an OS sandbox | Accepted |
+| [0020](adr/0020-run-cells-in-quickjs-workers.md) | QuickJS runs each cell in a Bun Worker | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -44,7 +45,7 @@ harness CLI ──────local socket───┘        │              �
 | Server | Owns agent loops, provider sessions, Git, worktrees, and the database. Serves the RPC group and the web app |
 | Orchestration | Deciders, the transactional commit, the outbox worker, tasks, dispatches, and mailboxes |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compaction and automated retries are later steps |
-| Code mode | Runs model scripts in an isolated runtime whose only reach is nested tool calls |
+| Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. A file mutation service coordinates patches across threads. `CommandSessions` owns thread-scoped processes across runs. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items and usage. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
 | Web app | Renders projects, threads, and the run timeline with Effect UI |
@@ -67,6 +68,8 @@ The loop carries the configured thinking level and speed from `ModelSettings` in
 Each request carries the provider account bound to its run. On the first request of a run, a provider with accounts reports the serving account, and the loop commits `ProviderAccountBound`. Later requests of the run, including those after a restart, carry that account. The provider fails with `AccountChanged` before it sends a request under another account. Only input queued after `ProviderAccountChanged` starts a new run under the current account. That run carries the input queued before the change.
 
 The tool pipeline uses each tool's argument schema to describe the tool and validate incoming arguments. The loop supplies the thread's working directory and the call identity. Tools declare a shared, exclusive, or no run lock. The direct response runner caps text output at 50 KiB and saves the full output in a private directory for the thread. A caller can omit this projection to retain the complete result. `read` caps its own output and gives the next line offset instead of spilling. `search` and `files` use a bundled ripgrep binary for fresh content search and file discovery. They report how many results they omit and close the subprocess when the call is interrupted.
+
+Code mode exposes `exec` and `wait` instead of the work tools. `exec` accepts free-form JavaScript on Codex and a JSON `code` field on Claude. Only printed output, the last expression, and cell status enter model history. The timeline retains each nested call's cell ID and script line. Interrupt input yields a cell without cancelling its tools. A retryable provider failure preserves the run's cells and tool lock when the run resumes. Cancel and run end release every cell worker slot before the run closes. [ADR-0020](adr/0020-run-cells-in-quickjs-workers.md) bounds how long the host waits for worker exit. Restart records unmatched cell starts as interrupted without replaying them.
 
 The Codex provider translates the requested speed to its backend request. It puts the system prompt first, replays committed history on each request, and uses a stable prompt cache key per thread. It passes tool calls to the loop as each SSE output item closes. An interrupt aborts the HTTP request. After HTTP 401, the provider waits for credential recovery before retrying once on the same account. An interrupt stops the wait without stopping a refresh in progress in the auth layer. There is no process or held tool exchange.
 
