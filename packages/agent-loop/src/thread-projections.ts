@@ -380,6 +380,15 @@ export const withAcceptedInput = (
   ]
 }
 
+export const restartedCells = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+  new Set(
+    events.flatMap((event) =>
+      event._tag === 'CellEnded' && event.runId === runId && event.status === 'InterruptedByRestart'
+        ? [event.cellId]
+        : [],
+    ),
+  )
+
 export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> => {
   const last = events.findLast(
     (event) =>

@@ -30,6 +30,7 @@ import {
   pendingInput,
   recoverCells,
   recoveryEvents,
+  restartedCells,
   runAccount,
   withAcceptedInput,
 } from './thread-projections.ts'
@@ -148,15 +149,7 @@ export class AgentLoop extends Context.Service<
             const stop = Deferred.makeUnsafe<void>()
             const owner = { threadId, runId: run.id }
 
-            const restarted = new Set(
-              history.flatMap((event) =>
-                event._tag === 'CellEnded' &&
-                event.runId === run.id &&
-                event.status === 'InterruptedByRestart'
-                  ? [event.cellId]
-                  : [],
-              ),
-            )
+            const restarted = restartedCells(history, run.id)
 
             const modelTools =
               settings.toolMode === 'direct'
