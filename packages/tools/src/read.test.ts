@@ -3,18 +3,14 @@ import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 
-import { makeRead } from './read.ts'
+import { read } from './read.ts'
 
 const readFrom = (workingDirectory: string, offset = 1, limit?: number, path = 'fixture.txt') =>
   Effect.runPromise(
-    makeRead.pipe(
-      Effect.flatMap((read) =>
-        read.prepare(limit === undefined ? { path, offset } : { path, offset, limit }),
-      ),
+    read.prepare(limit === undefined ? { path, offset } : { path, offset, limit }).pipe(
       Effect.flatMap((invoke) =>
         invoke.run({
           workingDirectory,
@@ -24,7 +20,6 @@ const readFrom = (workingDirectory: string, offset = 1, limit?: number, path = '
         }),
       ),
       Effect.map(Schema.decodeUnknownSync(Schema.String)),
-      Effect.provide(BunServices.layer),
     ),
   )
 
