@@ -412,6 +412,22 @@ const openThread = (args: ThreadArguments, signal: Deferred.Deferred<void>) =>
       id,
       Effect.gen(function* () {
         const thread = Option.getOrThrow(yield* catalog.find(id))
+        const fs = yield* FileSystem.FileSystem
+
+        const directory = yield* fs.stat(thread.cwd).pipe(
+          Effect.mapError(
+            ({ reason }) =>
+              new CommandError({
+                message: `Could not access saved working directory ${JSON.stringify(thread.cwd)} (${reason._tag}).`,
+              }),
+          ),
+        )
+
+        if (directory.type !== 'Directory') {
+          return yield* new CommandError({
+            message: `Saved working directory ${JSON.stringify(thread.cwd)} is not a directory.`,
+          })
+        }
 
         yield* Effect.gen(function* () {
           const options = yield* runOptions(args, thread)

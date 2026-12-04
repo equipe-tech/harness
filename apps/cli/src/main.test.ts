@@ -87,7 +87,7 @@ const observeResume = async () => {
   return { id, created, resumed, idle, launches, createdPrompt, resumedPrompt, models }
 }
 
-const seedOpenRun = async (stateDirectory: string, model: string) => {
+const seedThread = async (stateDirectory: string, model: string, directory = cwd) => {
   const database = join(stateDirectory, '.harness', 'threads.sqlite')
   const catalog = threadCatalogLayer(database)
   const store = ThreadStore.sqlite(database)
@@ -97,7 +97,7 @@ const seedOpenRun = async (stateDirectory: string, model: string) => {
       const threads = yield* ThreadCatalog
 
       return yield* threads.create({
-        cwd,
+        cwd: directory,
         systemPrompt: 'Saved instructions.',
         model,
         thinking: 'medium',
@@ -106,6 +106,12 @@ const seedOpenRun = async (stateDirectory: string, model: string) => {
       })
     }).pipe(Effect.provide(catalog)),
   )
+
+  return { id, catalog, store }
+}
+
+const seedOpenRun = async (stateDirectory: string, model: string) => {
+  const { id, catalog, store } = await seedThread(stateDirectory, model)
 
   const inputId = InputId.make('accepted-input')
   const runId = RunId.make('open-run')
@@ -300,6 +306,41 @@ describe('open run settings', () => {
     expect(model).toMatchObject(refused)
     expect(mode).toMatchObject(refused)
     expect(saved).toMatchObject({ _tag: 'Some', value: { model: 'gpt-6.2-sol', toolMode: 'code' } })
+  })
+})
+
+describe('unavailable saved directory', () => {
+  const state = join(home, 'unavailable-directory')
+  const directory = join(home, 'removed-project')
+  let resumed: Awaited<ReturnType<typeof result>>
+  let history: ReadonlyArray<ThreadEvent>
+  let saved: Option.Option<StoredThread>
+
+  beforeAll(async () => {
+    const { id, catalog, store } = await seedThread(state, 'claude-opus-5-5', directory)
+
+    resumed = await result(
+      start(state, other, ['--thread', id, '--tool-mode', 'direct', 'new input']),
+    )
+
+    history = await Effect.runPromise(
+      ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
+    )
+
+    saved = await Effect.runPromise(
+      ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
+    )
+  })
+
+  test('refuses to save settings or queue a prompt for a missing directory', () => {
+    expect(resumed).toMatchObject({
+      code: 1,
+      out: '',
+      err: expect.stringContaining(`saved working directory ${JSON.stringify(directory)}`),
+    })
+
+    expect(history).toEqual([])
+    expect(saved).toMatchObject({ _tag: 'Some', value: { toolMode: 'code' } })
   })
 })
 
