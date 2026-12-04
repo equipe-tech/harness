@@ -110,7 +110,7 @@ const seedThread = async (stateDirectory: string, model: string, directory = cwd
   return { id, catalog, store }
 }
 
-const seedOpenRun = async (stateDirectory: string, model: string) => {
+const seedOpenRun = async (stateDirectory: string, model: string, account?: string) => {
   const { id, catalog, store } = await seedThread(stateDirectory, model)
 
   const inputId = InputId.make('accepted-input')
@@ -128,6 +128,10 @@ const seedOpenRun = async (stateDirectory: string, model: string) => {
       })
 
       yield* events.append(id, { _tag: 'InputAccepted', inputId, runId })
+
+      if (account) {
+        yield* events.append(id, { _tag: 'ProviderAccountBound', runId, account })
+      }
     }).pipe(Effect.provide(store)),
   )
 
@@ -278,34 +282,37 @@ describe('thread resume', () => {
   })
 })
 
-describe('open run settings', () => {
-  const state = join(home, 'open-settings')
-  let mode: Awaited<ReturnType<typeof result>>
-  let model: Awaited<ReturnType<typeof result>>
+describe.each([
+  ['--tool-mode', 'direct'],
+  ['--model', 'claude-opus-5-5'],
+  ['--thinking', 'high'],
+  ['--speed', 'fast'],
+])('open run settings %s', (flag, value) => {
+  const state = join(home, `open-settings${flag}`)
+  let resumed: Awaited<ReturnType<typeof result>>
   let saved: Option.Option<StoredThread>
 
   beforeAll(async () => {
-    const { id, catalog } = await seedOpenRun(state, 'gpt-6.2-sol')
+    const { id, catalog } = await seedOpenRun(state, 'gpt-6.2-sol', 'cli-settings-fixture')
 
-    mode = await result(start(state, other, ['--thread', id, '--tool-mode', 'direct']))
-
-    model = await result(start(state, other, ['--thread', id, '--model', 'claude-opus-5-5']))
+    resumed = await result(start(state, other, ['--thread', id, flag, value]))
 
     saved = await Effect.runPromise(
       ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
     )
   })
 
-  test('refuses tool mode and model changes without changing saved settings', () => {
-    const refused = {
+  test('refuses the change without changing saved settings', () => {
+    expect(resumed).toMatchObject({
       code: 1,
       out: '',
       err: expect.stringContaining('--model, --thinking, --speed, or --tool-mode'),
-    }
+    })
 
-    expect(model).toMatchObject(refused)
-    expect(mode).toMatchObject(refused)
-    expect(saved).toMatchObject({ _tag: 'Some', value: { model: 'gpt-6.2-sol', toolMode: 'code' } })
+    expect(saved).toMatchObject({
+      _tag: 'Some',
+      value: { model: 'gpt-6.2-sol', thinking: 'medium', speed: 'standard', toolMode: 'code' },
+    })
   })
 })
 
