@@ -201,9 +201,22 @@ export class AgentLoop extends Context.Service<
                 }),
               )
 
-            const recovery = overflow ? plan(history, 'Overflow') : Option.none()
+            const next = (history.at(-1)?.sequence ?? 0) + 1
 
-            if (overflow && Option.isNone(recovery)) {
+            const compaction = plan(
+              [
+                ...history,
+                ...input.map(({ inputId }, index): ThreadEvent => ({
+                  _tag: 'InputAccepted',
+                  inputId,
+                  runId: run.id,
+                  sequence: next + index,
+                })),
+              ],
+              overflow ? 'Overflow' : 'Trigger',
+            )
+
+            if (overflow && Option.isNone(compaction)) {
               return yield* failRun(run, overflow)
             }
 
@@ -212,7 +225,6 @@ export class AgentLoop extends Context.Service<
             )
 
             const events = [...history, ...accepted]
-            const compaction = overflow ? recovery : plan(events, 'Trigger')
 
             const context = Option.isSome(compaction)
               ? [...events, yield* store.append(threadId, compaction.value)]

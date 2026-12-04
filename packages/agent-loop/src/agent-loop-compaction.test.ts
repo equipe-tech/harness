@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { InputId } from '@harness/contracts/ids'
 import { Effect, Stream } from 'effect'
 
 import {
@@ -159,4 +160,55 @@ test('fails without a retry when the overflowing response already produced outpu
   expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'ContextOverflow' } })
   expect(compactions(events)).toEqual([])
   expect(provider.requests).toHaveLength(3)
+})
+
+test('carries interrupt input that arrives during the overflowing request into the retry', async () => {
+  const late = `late request ${'y'.repeat(1500)}`
+  const hook = { queueInterrupt: Effect.void }
+
+  const provider = scriptedProvider([
+    answerLong,
+    () => Stream.make(assistantText('short answer'), responseEnded()),
+    () =>
+      Stream.fromEffect(Effect.suspend(() => hook.queueInterrupt)).pipe(
+        Stream.drain,
+        Stream.concat(overflow()),
+      ),
+    stop,
+  ])
+
+  const events = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      hook.queueInterrupt = store
+        .append(thread, {
+          _tag: 'InputQueued',
+          inputId: InputId.make('late'),
+          text: late,
+          delivery: 'Interrupt',
+        })
+        .pipe(Effect.asVoid, Effect.orDie)
+
+      yield* Effect.forEach(['first request', 'second request', 'third request'], (input) =>
+        loop.submit(thread, input, 'Interrupt').pipe(Effect.andThen(loop.run(thread))),
+      )
+
+      return yield* store.read(thread)
+    }),
+  )
+
+  expect(compactions(events).map(([, reason, firstKept]) => [reason, firstKept])).toEqual([
+    ['Overflow', 7],
+  ])
+
+  expect(provider.requests).toHaveLength(4)
+
+  expect(provider.requestAt(3).messages.slice(-2)).toEqual([
+    { _tag: 'UserMessage', text: 'third request' },
+    { _tag: 'UserMessage', text: late },
+  ])
 })
