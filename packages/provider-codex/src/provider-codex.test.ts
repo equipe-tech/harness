@@ -501,7 +501,7 @@ test('keeps the HTTP status classification when the error body stalls', async ()
 
   expect(observed).toMatchObject({
     _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'ProviderUnavailable' },
+    failure: { _tag: 'ProviderError', reason: 'ProviderFailed' },
   })
 })
 
@@ -662,16 +662,26 @@ test('reports a bare HTTP 429 as rate limited without retrying', async () => {
 
 test.each([
   ['usage_not_included', 'ProviderUnavailable'],
-  ['usage_limit_reached', 'RateLimited'],
+  ['usage_limit_reached', 'UsageLimitReached'],
+  ['insufficient_quota', 'UsageLimitReached'],
+  ['billing_hard_limit_reached', 'UsageLimitReached'],
+  ['rate_limit_exceeded', 'RateLimited'],
   ['context_length_exceeded', 'ContextOverflow'],
-  ['insufficient_quota', 'StreamFailed'],
-  ['billing_hard_limit_reached', 'StreamFailed'],
 ] as const)('maps the stream failure %s to %s', async (code, reason) => {
   const data = frame('response.failed', { response: { error: { code } } })
 
   expect(await invoke(() => Effect.succeed(sse(data)))).toMatchObject({
     _tag: 'Failure',
     failure: { _tag: 'ProviderError', reason },
+  })
+})
+
+test('reports a usage limit on HTTP 429 as a reached usage limit', async () => {
+  const response = Response.json({ error: { type: 'usage_limit_reached' } }, { status: 429 })
+
+  expect(await invoke(() => Effect.succeed(response))).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'UsageLimitReached' },
   })
 })
 
@@ -846,7 +856,7 @@ test('classifies a failed response.done before reading usage', async () => {
 
   expect(await failed('usage_limit_reached')).toMatchObject({
     _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'RateLimited' },
+    failure: { _tag: 'ProviderError', reason: 'UsageLimitReached' },
   })
 
   expect(await failed('server_error')).toMatchObject({

@@ -8,9 +8,21 @@ const WireError = Schema.Struct({
 
 export const ErrorBody = Schema.Struct({ error: WireError })
 
-const rateCodes = new Set(['rate_limit_exceeded', 'usage_limit_reached'])
+const usageCodes = new Set([
+  'usage_limit_reached',
+  'insufficient_quota',
+  'billing_hard_limit_reached',
+])
 
-const unavailableStatus = (status: number) => status === 401 || status === 403 || status >= 500
+const rateCode = 'rate_limit_exceeded'
+
+const statusReason = (status: number) => {
+  if (status >= 500) {
+    return 'ProviderFailed'
+  }
+
+  return status === 401 || status === 403 ? 'ProviderUnavailable' : 'InvalidRequest'
+}
 
 const streamFailure = (descriptors: ReadonlyArray<string | null | undefined>) => {
   const identifier = descriptors.find((value) => value && /^[a-z][a-z0-9_-]{0,63}$/i.test(value))
@@ -30,7 +42,8 @@ export const responsesFailure = (
       value &&
       (value === 'usage_not_included' ||
         value === 'context_length_exceeded' ||
-        rateCodes.has(value)),
+        value === rateCode ||
+        usageCodes.has(value)),
   )
 
   if (code === 'usage_not_included') {
@@ -40,12 +53,17 @@ export const responsesFailure = (
     })
   }
 
-  const rateCode = code && rateCodes.has(code) ? code : undefined
+  if (code && usageCodes.has(code)) {
+    return new ProviderError({
+      reason: 'UsageLimitReached',
+      message: `The ChatGPT account has no usage left (${code}).`,
+    })
+  }
 
-  if (status === 429 || rateCode) {
+  if (status === 429 || code === rateCode) {
     return new ProviderError({
       reason: 'RateLimited',
-      message: `ChatGPT Responses rejected the request (${rateCode ?? 'HTTP 429'}).`,
+      message: `ChatGPT Responses rejected the request (${code === rateCode ? code : 'HTTP 429'}).`,
     })
   }
 
@@ -61,7 +79,7 @@ export const responsesFailure = (
   }
 
   return new ProviderError({
-    reason: unavailableStatus(status) ? 'ProviderUnavailable' : 'InvalidRequest',
+    reason: statusReason(status),
     message: `ChatGPT Responses rejected the request (HTTP ${status}).`,
   })
 }
