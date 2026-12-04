@@ -21,7 +21,9 @@ const provider = fileURLToPath(
 
 const home = await realpath(await mkdtemp(join(tmpdir(), 'harness-cli-')))
 
-const cwd = join(home, 'project', 'subdir')
+const project = join(home, 'project ')
+const neighboringProject = join(home, 'project')
+const cwd = join(project, 'subdir')
 const other = join(home, 'elsewhere')
 const bin = join(home, 'bin')
 const resumeHome = join(home, 'resume')
@@ -195,9 +197,13 @@ const observeConcurrency = async () => {
 }
 
 beforeAll(async () => {
-  await Promise.all([mkdir(cwd, { recursive: true }), mkdir(other), mkdir(bin)])
+  await Promise.all([
+    mkdir(cwd, { recursive: true }),
+    mkdir(neighboringProject),
+    mkdir(other),
+    mkdir(bin),
+  ])
 
-  const project = join(home, 'project')
   const git = Bun.spawnSync(['git', 'init', '-q', project])
 
   if (!git.success) {
@@ -206,6 +212,7 @@ beforeAll(async () => {
 
   await Promise.all([
     writeFile(join(project, 'AGENTS.md'), 'Root project instruction.'),
+    writeFile(join(neighboringProject, 'AGENTS.md'), 'Unrelated project instruction.'),
     writeFile(join(cwd, 'AGENTS.md'), 'Nested project instruction.'),
     writeFile(join(cwd, 'marker.txt'), 'marker from the project'),
     writeFile(
@@ -246,6 +253,7 @@ describe('thread resume', () => {
 
     expect(resume.createdPrompt).toContain('Root project instruction.')
     expect(resume.createdPrompt).toContain('Nested project instruction.')
+    expect(resume.createdPrompt).not.toContain('Unrelated project instruction.')
     expect(resume.resumedPrompt).toBe(resume.createdPrompt)
   })
 

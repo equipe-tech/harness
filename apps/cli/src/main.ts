@@ -131,7 +131,7 @@ const gitRoot = (cwd: string) =>
 
     const [code, output] = await Promise.all([git.exited, git.stdout.text()])
 
-    return code === 0 ? output.trimEnd() : cwd
+    return code === 0 ? output.replace(/\n$/u, '') : cwd
   }).pipe(Effect.orElseSucceed(() => cwd))
 
 const projectPrompt = (cwd: string) =>
