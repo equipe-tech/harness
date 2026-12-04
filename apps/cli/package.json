@@ -1,0 +1,15 @@
+{
+  "name": "@harness/cli",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@effect/sql-sqlite-bun": "catalog:",
+    "@harness/agent-loop": "workspace:*",
+    "@harness/contracts": "workspace:*",
+    "@harness/provider-claude": "workspace:*",
+    "@harness/provider-codex": "workspace:*",
+    "@harness/tools": "workspace:*",
+    "effect": "catalog:"
+  }
+}

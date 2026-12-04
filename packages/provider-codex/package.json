@@ -4,6 +4,8 @@
   "type": "module",
   "exports": {
     "./chatgpt-auth": "./src/chatgpt-auth.ts",
+    "./codex-models": "./src/codex-models.ts",
+    "./credential-lock": "./src/credential-lock.ts",
     "./credential-store": "./src/credential-store.ts",
     "./provider-codex": "./src/provider-codex.ts"
   },
