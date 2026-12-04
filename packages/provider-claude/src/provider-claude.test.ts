@@ -150,13 +150,24 @@ const reviewScenarios = () =>
     ),
     run(
       readEvents(
-        request([
-          user('original'),
-          assistant(request([]), [{ ...toolResponse(0), arguments: [1, 'keep'] }]),
-          outcome(0, 'saved'),
-          user('import'),
-        ]),
+        request(
+          [
+            user('original'),
+            assistant(request([]), [
+              {
+                _tag: 'Reasoning',
+                text: 'old thought',
+                signature: { model: 'stub-model', value: 'keep-me' },
+              },
+              { ...toolResponse(0), arguments: [1, 'keep'] },
+            ]),
+            outcome(0, 'saved'),
+            user('import'),
+          ],
+          { model: 'stub-alias' },
+        ),
       ).pipe(Effect.result),
+      stubLayer({ env: { STUB_EXIT_ON_INITIALIZE: '1' } }),
     ),
     run(read('overflow').pipe(Effect.result)),
   ])
@@ -516,10 +527,10 @@ describe('request and response validation', () => {
     expect(reviewCases[3]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidRequest' } })
   })
 
-  test('preserves array tool arguments when structured replay cannot represent them', () => {
+  test('replays array tool arguments as labeled text without resolving the alias', () => {
     expect(Result.getOrThrow(reviewCases[4])).toContainEqual(
       text(
-        'USER: original\n\nASSISTANT:\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
+        'USER: original\n\nASSISTANT:\nREASONING: old thought\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
       ),
     )
   })
