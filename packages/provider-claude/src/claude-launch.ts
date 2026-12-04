@@ -16,6 +16,8 @@ const subscriptionOverrides = [
   'CLAUDE_CODE_USE_ANTHROPIC_AWS',
 ]
 
+export const promptCacheTtl = '1h'
+
 export const launchEnvironment = (env: Readonly<Record<string, string | undefined>> = {}) => ({
   ...env,
   ...Object.fromEntries(subscriptionOverrides.map((name) => [name, undefined])),
@@ -27,6 +29,9 @@ export const launchEnvironment = (env: Readonly<Record<string, string | undefine
   CLAUDE_CODE_EXTRA_BODY: undefined,
   CLAUDE_CODE_SIMPLE: undefined,
   CLAUDE_CODE_SAFE_MODE: undefined,
+  CLAUDE_CODE_PROMPT_CACHE_TTL: promptCacheTtl,
+  CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL: undefined,
+  FORCE_PROMPT_CACHING_5M: undefined,
   ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
   ENABLE_TOOL_SEARCH: 'false',
   DISABLE_AUTO_COMPACT: '1',

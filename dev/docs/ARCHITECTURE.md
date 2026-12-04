@@ -92,6 +92,8 @@ The Codex provider translates the requested speed to its backend request. It put
 
 The Claude provider reuses a CLI process only when the request extends the acknowledged history and matches the process launch settings. The agent loop receives each closed tool call and supplies committed results in the next request. On reuse, the provider checks for reported billing restrictions before matching those results to the CLI's in-band MCP requests. The CLI can report a charge after the reply has started another model call. [ADR-0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) describes this window. The provider also retires the process on interrupt, eviction, or one hour of inactivity while parked. A replacement imports the committed history.
 
+When the Claude provider imports the committed history, it marks the last block as a one-hour prompt cache breakpoint, the TTL that the provider also sets for the CLI. The next import reads that prefix from the cache. The CLI adds account and date context to the first live prompt of each process, so a later import never matches the cache entries of live requests.
+
 The target flow adds the server, outbox, and compaction:
 
 1. A client sends a command, such as a user message for a thread.
