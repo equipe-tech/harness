@@ -1,4 +1,3 @@
-import { randomInt } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -140,6 +139,12 @@ const wait = (
     Effect.raceFirst(Effect.sleep(milliseconds), stop?.requested ?? Effect.never),
   )
 
+const randomSessionIdCandidate = () => {
+  const bytes = new DataView(crypto.getRandomValues(new Uint8Array(6)).buffer)
+
+  return (bytes.getUint16(0) & 0x7f_ff) * 2 ** 32 + bytes.getUint32(2)
+}
+
 export class CommandSessions extends Context.Service<
   CommandSessions,
   {
@@ -218,8 +223,8 @@ export class CommandSessions extends Context.Service<
             let id: number
 
             do {
-              id = randomInt(100_000, 2 ** 47)
-            } while (sessions.has(id))
+              id = randomSessionIdCandidate()
+            } while (id < 100_000 || sessions.has(id))
 
             const launched = launchCommand({ ...args, cwd, ripgrepDirectory, env }, (text) =>
               output.append(text),

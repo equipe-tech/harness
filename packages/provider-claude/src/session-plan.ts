@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
@@ -43,7 +41,7 @@ const sortKeys = (_key: string, value: Schema.Json): Schema.Json => {
 }
 
 const hash = (value: Schema.Json) =>
-  createHash('sha256').update(JSON.stringify(value, sortKeys)).digest('hex')
+  new Bun.CryptoHasher('sha256').update(JSON.stringify(value, sortKeys)).digest('hex')
 
 export const launchSignature = (
   { model, thinking, systemPrompt, tools }: ModelRequest,

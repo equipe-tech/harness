@@ -1,0 +1,293 @@
+import { dirname, join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { SqliteClient } from '@effect/sql-sqlite-bun'
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import type { ModelUsage } from '@harness/agent-loop/model-provider'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
+import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import { ThreadId } from '@harness/contracts/ids'
+import type { ResponseId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { claudeLayer } from '@harness/provider-claude/provider-claude'
+import { CredentialLock } from '@harness/provider-codex/credential-lock'
+import { codexLayerBun } from '@harness/provider-codex/provider-codex'
+import { CommandSessions } from '@harness/tools/command-sessions'
+import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
+import { workToolsLayer } from '@harness/tools/work-tools'
+import {
+  Context,
+  Data,
+  Effect,
+  FileSystem,
+  Layer,
+  PubSub,
+  Ref,
+  Schema,
+  Semaphore,
+  Stream,
+} from 'effect'
+import type { Option, Scope } from 'effect'
+import { SqlClient, SqlSchema } from 'effect/sql'
+
+const ThreadSettings = Schema.Struct({
+  model: Schema.NonEmptyString,
+  thinking: Schema.NonEmptyString,
+  speed: Schema.NonEmptyString,
+  toolMode: Schema.Literals(['code', 'direct']),
+})
+
+export type ThreadSettings = typeof ThreadSettings.Type
+
+const StoredThread = Schema.Struct({
+  cwd: Schema.NonEmptyString,
+  systemPrompt: Schema.String,
+  ...ThreadSettings.fields,
+})
+
+export type StoredThread = typeof StoredThread.Type
+
+class ThreadCatalogError extends Data.TaggedError('ThreadCatalogError')<{
+  readonly operation: 'open' | 'create' | 'find' | 'update'
+  readonly cause: unknown
+}> {}
+
+export class ThreadCatalog extends Context.Service<
+  ThreadCatalog,
+  {
+    readonly create: (thread: StoredThread) => Effect.Effect<ThreadId, ThreadCatalogError>
+    readonly exists: (id: ThreadId) => Effect.Effect<boolean, ThreadCatalogError>
+    readonly find: (id: ThreadId) => Effect.Effect<Option.Option<StoredThread>, ThreadCatalogError>
+    readonly updateSettings: (
+      id: ThreadId,
+      settings: ThreadSettings,
+    ) => Effect.Effect<void, ThreadCatalogError>
+  }
+>()('@harness/cli/ThreadCatalog') {}
+
+const makeThreadCatalog = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS threads (
+      id TEXT PRIMARY KEY NOT NULL,
+      cwd TEXT NOT NULL,
+      system_prompt TEXT NOT NULL,
+      model TEXT NOT NULL,
+      thinking TEXT NOT NULL,
+      speed TEXT NOT NULL,
+      tool_mode TEXT NOT NULL
+    ) WITHOUT ROWID
+  `
+
+  const insert = SqlSchema.void({
+    Request: Schema.Struct({ id: ThreadId, ...StoredThread.fields }),
+    execute: ({ id, cwd, systemPrompt, model, thinking, speed, toolMode }) => sql`
+      INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode)
+      VALUES (${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${toolMode})
+    `,
+  })
+
+  const find = SqlSchema.findOneOption({
+    Request: ThreadId,
+    Result: StoredThread,
+    execute: (id) => sql`
+      SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, tool_mode AS toolMode
+      FROM threads WHERE id = ${id}
+    `,
+  })
+
+  const update = SqlSchema.void({
+    Request: Schema.Struct({ id: ThreadId, ...ThreadSettings.fields }),
+    execute: ({ id, model, thinking, speed, toolMode }) => sql`
+      UPDATE threads SET model = ${model}, thinking = ${thinking}, speed = ${speed},
+        tool_mode = ${toolMode} WHERE id = ${id}
+    `,
+  })
+
+  return ThreadCatalog.of({
+    create: (thread) => {
+      const id = ThreadId.make(crypto.randomUUID())
+
+      return insert({ id, ...thread }).pipe(
+        Effect.as(id),
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
+      )
+    },
+    exists: (id) =>
+      sql`SELECT 1 FROM threads WHERE id = ${id}`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
+      ),
+    find: (id) =>
+      find(id).pipe(
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
+      ),
+    updateSettings: (id, settings) =>
+      update({ id, ...settings }).pipe(
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'update', cause })),
+      ),
+  })
+})
+
+export const threadCatalogLayer = (filename: string) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = dirname(filename)
+
+      yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+
+      yield* fs.chmod(directory, 0o700)
+
+      return Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
+        Layer.provide(SqliteClient.layer({ filename })),
+      )
+    }),
+  ).pipe(
+    Layer.provide(BunServices.layer),
+    Layer.catch((error) =>
+      Layer.effect(ThreadCatalog, new ThreadCatalogError({ operation: 'open', cause: error })),
+    ),
+  )
+
+class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
+  readonly threadId: ThreadId
+  readonly reason: 'Busy' | 'Unavailable'
+}> {
+  override get message() {
+    return this.reason === 'Busy'
+      ? `Thread ${this.threadId} is already open in another harness process.`
+      : `Could not lock thread ${this.threadId}.`
+  }
+}
+
+export const withThreadLock = <A, E, R>(
+  filename: string,
+  threadId: ThreadId,
+  run: Effect.Effect<A, E, R>,
+) => {
+  const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
+  const lock = CredentialLock.layerFile(join(dirname(filename), 'thread-locks', `${key}.lock`), 0)
+
+  return Effect.gen(function* () {
+    const credentialLock = yield* CredentialLock
+
+    const result = yield* credentialLock.exclusive(Effect.result(run)).pipe(
+      Effect.mapError(
+        ({ reason }) =>
+          new ThreadLockError({
+            threadId,
+            reason: reason === 'LockTimeout' ? 'Busy' : 'Unavailable',
+          }),
+      ),
+    )
+
+    return yield* Effect.fromResult(result)
+  }).pipe(Effect.provide(lock))
+}
+
+export type RunOutput =
+  | {
+      readonly _tag: 'TextDelta'
+      readonly threadId: ThreadId
+      readonly responseId: ResponseId
+      readonly text: string
+    }
+  | { readonly _tag: 'EventAppended'; readonly threadId: ThreadId; readonly event: ThreadEvent }
+
+type RunUsage = ModelUsage & { readonly responses: number }
+
+export class RunObservation extends Context.Service<
+  RunObservation,
+  {
+    readonly subscribe: Effect.Effect<PubSub.Subscription<RunOutput>, never, Scope.Scope>
+    readonly usage: Effect.Effect<RunUsage>
+  }
+>()('@harness/cli/RunObservation') {}
+
+const observeRun = Layer.effectContext(
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+    const provider = yield* ModelProvider
+    const output = yield* Effect.acquireRelease(PubSub.unbounded<RunOutput>(), PubSub.shutdown)
+    const appends = yield* Semaphore.make(1)
+
+    const usage = yield* Ref.make<RunUsage>({
+      responses: 0,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    })
+
+    return Context.make(RunObservation, {
+      subscribe: PubSub.subscribe(output),
+      usage: Ref.get(usage),
+    }).pipe(
+      Context.add(ThreadStore, {
+        read: store.read,
+        append: (threadId, data) =>
+          appends.withPermit(
+            store.append(threadId, data).pipe(
+              Effect.tap((event) =>
+                PubSub.publish(output, { _tag: 'EventAppended', threadId, event }),
+              ),
+              Effect.uninterruptible,
+            ),
+          ),
+      }),
+      Context.add(ModelProvider, {
+        models: provider.models,
+        stream: (request) =>
+          provider.stream(request).pipe(
+            Stream.tap((event) => {
+              switch (event._tag) {
+                case 'TextDelta':
+                  return PubSub.publish(output, {
+                    ...event,
+                    threadId: request.threadId,
+                    responseId: request.responseId,
+                  }).pipe(Effect.asVoid)
+                case 'ResponseEnded':
+                  return Ref.update(usage, (total) => ({
+                    responses: total.responses + 1,
+                    input: total.input + event.usage.input,
+                    output: total.output + event.usage.output,
+                    cacheRead: total.cacheRead + event.usage.cacheRead,
+                    cacheWrite: total.cacheWrite + event.usage.cacheWrite,
+                  }))
+                default:
+                  return Effect.void
+              }
+            }),
+          ),
+      }),
+    )
+  }),
+)
+
+const workTools = workToolsLayer.pipe(
+  Layer.provide([FileMutationLocks.layer, CommandSessions.layer]),
+  Layer.provide(BunServices.layer),
+)
+
+export const liveProviders = (cwd: string) =>
+  modelRouterLayer([codexLayerBun, claudeLayer({ cwd }).pipe(Layer.provide(BunServices.layer))])
+
+export const harnessRuntimeLayer = (
+  filename: string,
+  cwd: string,
+  configuration: typeof ModelSettings.Service,
+) =>
+  AgentLoop.layer.pipe(
+    Layer.provideMerge(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename)))),
+    Layer.provide([
+      workTools,
+      Layer.succeed(ModelSettings, configuration),
+      ToolWorkingDirectory.layer(cwd),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
+    ]),
+  )

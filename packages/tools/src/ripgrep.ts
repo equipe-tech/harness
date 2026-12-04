@@ -1,8 +1,8 @@
-import { realpath, stat } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, FileSystem, Schema, Stream } from 'effect'
+import type { PlatformError } from 'effect/PlatformError'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { fileErrorMessage } from './file-error.ts'
@@ -38,31 +38,41 @@ const isGitMetadata = (path: string) => path.toLowerCase().split(sep).includes('
 
 const gitMetadataFailure = new ToolFailure({ message: 'Search tools do not scan .git metadata.' })
 
-export const resolveRipgrepTarget = Effect.fnUntraced(function* (
+const resolveRipgrepTarget = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
   workingDirectory: string,
   path: string = '.',
 ) {
   const absolute = resolve(workingDirectory, path)
 
-  const pathFailure = (error: unknown) =>
-    new ToolFailure({ message: `Cannot search ${path}: ${fileErrorMessage(error)}` })
+  const pathFailure = (error: PlatformError) => {
+    const { reason } = error
+    const detail = fileErrorMessage(reason.cause ?? error)
+
+    const message =
+      reason.method === 'realPath' && 'syscall' in reason && reason.syscall === 'lstat'
+        ? detail.replace(", lstat '", ", realpath '")
+        : detail
+
+    return new ToolFailure({ message: `Cannot search ${path}: ${message}` })
+  }
 
   if (isGitMetadata(absolute)) {
     return yield* gitMetadataFailure
   }
 
-  const canonical = yield* Effect.tryPromise({ try: () => realpath(absolute), catch: pathFailure })
+  const canonical = yield* fs.realPath(absolute).pipe(Effect.mapError(pathFailure))
 
   if (isGitMetadata(canonical)) {
     return yield* gitMetadataFailure
   }
 
-  const info = yield* Effect.tryPromise({ try: () => stat(canonical), catch: pathFailure })
+  const info = yield* fs.stat(canonical).pipe(Effect.mapError(pathFailure))
 
   const display = (absolutePath: string) =>
     relative(workingDirectory, absolutePath).split(sep).join('/')
 
-  if (info.isDirectory()) {
+  if (info.type === 'Directory') {
     return {
       cwd: canonical,
       path: '.',
@@ -71,7 +81,7 @@ export const resolveRipgrepTarget = Effect.fnUntraced(function* (
     }
   }
 
-  if (info.isFile()) {
+  if (info.type === 'File') {
     return { cwd: dirname(canonical), path: canonical, display: () => display(absolute) }
   }
 
@@ -85,7 +95,7 @@ export const formatRipgrepPath = (path: string) =>
 
 type RipgrepTarget = Effect.Success<ReturnType<typeof resolveRipgrepTarget>>
 
-export type Ripgrep = <A>(
+type RunRipgrep = <A>(
   target: RipgrepTarget,
   flags: ReadonlyArray<string>,
   consume: (stdout: Stream.Stream<string, ToolFailure>) => Effect.Effect<A, ToolFailure>,
@@ -96,7 +106,7 @@ export const makeRipgrep = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const binary = readVerifiedRipgrepPath.pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
-  const run: Ripgrep = Effect.fnUntraced(
+  const run: RunRipgrep = Effect.fnUntraced(
     function* (target, flags, consume) {
       const rg = yield* binary
 
@@ -149,5 +159,11 @@ export const makeRipgrep = Effect.gen(function* () {
     ),
   )
 
-  return run
+  return {
+    resolveTarget: (workingDirectory: string, path?: string) =>
+      resolveRipgrepTarget(fs, workingDirectory, path),
+    run,
+  }
 })
+
+export type Ripgrep = Effect.Success<typeof makeRipgrep>

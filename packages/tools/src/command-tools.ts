@@ -1,5 +1,3 @@
-import { randomBytes } from 'node:crypto'
-
 import { defineTool } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema } from 'effect'
 
@@ -19,7 +17,7 @@ const maxOutput = Schema.optionalKey(
 )
 
 const toOutput = (result: CommandResult) => ({
-  chunk_id: randomBytes(3).toString('hex'),
+  chunk_id: crypto.getRandomValues(new Uint8Array(3)).toHex(),
   wall_time_seconds: result.wallTimeSeconds,
   original_token_count: result.originalTokenCount,
   truncated_tokens: result.truncatedTokens,

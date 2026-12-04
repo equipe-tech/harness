@@ -1,6 +1,3 @@
-import { createReadStream } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
-
 import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, Schema } from 'effect'
@@ -29,17 +26,7 @@ type ReadOptions = typeof readArguments.Type
 
 type Line = { readonly text: string; readonly bytes: number }
 
-const requireRegularFile = async (path: string) => {
-  const info = await stat(path)
-
-  if (info.isDirectory()) {
-    throw new Error('Path is a directory.')
-  }
-
-  if (!info.isFile()) {
-    throw new Error('Path is not a regular file.')
-  }
-}
+type ReadEnd = 'eof' | 'window' | 'budget'
 
 const nextOffset = (next: number) => `Use offset=${next} to continue.`
 
@@ -48,7 +35,7 @@ class ReadWindow {
   private readonly maxLines: number
   private readonly offset: number
   private readonly lineNumbers: boolean
-  private current: Array<Buffer> = []
+  private current: Array<Uint8Array> = []
   private currentBytes = 0
   private total = 0
   private outputBytes = 0
@@ -61,11 +48,11 @@ class ReadWindow {
     this.lineNumbers = lineNumbers
   }
 
-  private append(bytes: Buffer) {
-    this.currentBytes += bytes.length
+  private append(chunk: Uint8Array, start: number, end: number) {
+    this.currentBytes += end - start
 
     if (this.total + 1 >= this.offset && this.currentBytes <= toolOutputLimit) {
-      this.current.push(bytes)
+      this.current.push(chunk.subarray(start, end))
     }
   }
 
@@ -92,7 +79,7 @@ class ReadWindow {
     this.currentBytes = 0
   }
 
-  push(chunk: Buffer) {
+  push(chunk: Uint8Array) {
     let start = 0
 
     while (start < chunk.length) {
@@ -107,12 +94,12 @@ class ReadWindow {
       const end = chunk.indexOf(10, start)
 
       if (end === -1) {
-        this.append(chunk.subarray(start))
+        this.append(chunk, start, chunk.length)
 
         break
       }
 
-      this.append(chunk.subarray(start, end + 1))
+      this.append(chunk, start, end + 1)
 
       this.endLine()
 
@@ -122,7 +109,7 @@ class ReadWindow {
     return this.omitted && this.lines.length > 0
   }
 
-  private validateEnd(end: 'eof' | 'window' | 'budget') {
+  private validateEnd(end: ReadEnd) {
     if (this.offset > Math.max(1, this.total) && end === 'eof') {
       throw new Error(`Offset ${this.offset} is beyond the end of the file (${this.total} lines).`)
     }
@@ -134,7 +121,7 @@ class ReadWindow {
     }
   }
 
-  finish(end: 'eof' | 'window' | 'budget') {
+  finish(end: ReadEnd) {
     if (end === 'eof' && this.currentBytes > 0) {
       this.endLine()
     }
@@ -150,7 +137,7 @@ class ReadWindow {
     return end === 'eof' && !this.omitted ? this.content() : this.continueFrom(end)
   }
 
-  private continueFrom(end: 'eof' | 'window' | 'budget') {
+  private continueFrom(end: ReadEnd) {
     const notice = () =>
       end === 'budget'
         ? '\n[8 MiB scan limit reached. No further line offset is available.]'
@@ -174,7 +161,7 @@ class ReadWindow {
   }
 }
 
-const decodeText = (bytes: Buffer) => {
+const decodeText = (bytes: Uint8Array) => {
   try {
     if (bytes.includes(0)) {
       throw new Error('NUL byte')
@@ -186,33 +173,71 @@ const decodeText = (bytes: Buffer) => {
   }
 }
 
-const readText = async (path: string, options: ReadOptions, signal: AbortSignal) => {
-  const target = await realpath(path)
+export const readTextStream = async (
+  chunks: ReadableStream<Uint8Array>,
+  options: ReadOptions,
+  signal: AbortSignal,
+) => {
+  const reader = chunks.getReader()
+  let cancelled: Promise<void> | undefined
 
-  await requireRegularFile(target)
-
-  const chunks: AsyncIterable<Buffer> = createReadStream(target, { signal, end: scanLimit })
-  const window = new ReadWindow(options)
-  let scanned = 0
-  let complete = false
-
-  for await (const chunk of chunks) {
-    const remaining = scanLimit - scanned
-
-    complete ||= window.push(chunk.subarray(0, remaining))
-
-    scanned += Math.min(chunk.length, remaining)
-
-    if (chunk.length > remaining) {
-      return window.finish('budget')
-    }
-
-    if (complete && scanned < scanLimit) {
-      return window.finish('window')
-    }
+  const cancel = () => {
+    cancelled = reader.cancel(signal.reason)
   }
 
-  return window.finish(complete ? 'window' : 'eof')
+  signal.addEventListener('abort', cancel, { once: true })
+
+  try {
+    const window = new ReadWindow(options)
+    let scanned = 0
+    let complete = false
+
+    for (;;) {
+      signal.throwIfAborted()
+
+      const { done, value } = await reader.read()
+
+      signal.throwIfAborted()
+
+      if (done) {
+        return window.finish(complete ? 'window' : 'eof')
+      }
+
+      const remaining = scanLimit - scanned
+
+      complete ||= window.push(value.subarray(0, remaining))
+
+      scanned += Math.min(value.length, remaining)
+
+      if (value.length > remaining) {
+        return window.finish('budget')
+      }
+
+      if (complete && scanned < scanLimit) {
+        return window.finish('window')
+      }
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+
+    await (cancelled ?? reader.cancel())
+  }
+}
+
+const readText = async (path: string, options: ReadOptions, signal: AbortSignal) => {
+  const file = Bun.file(path)
+
+  const info = await file.stat()
+
+  if (info.isDirectory()) {
+    throw new Error('Path is a directory.')
+  }
+
+  if (!info.isFile()) {
+    throw new Error('Path is not a regular file.')
+  }
+
+  return readTextStream(file.slice(0, scanLimit + 1).stream(), options, signal)
 }
 
 export const read = defineTool({

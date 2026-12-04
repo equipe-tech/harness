@@ -14,6 +14,22 @@
         "typescript": "catalog:",
       },
     },
+    "apps/cli": {
+      "name": "@harness/cli",
+      "bin": {
+        "harness": "./src/main.ts",
+      },
+      "dependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@effect/sql-sqlite-bun": "catalog:",
+        "@harness/agent-loop": "workspace:*",
+        "@harness/contracts": "workspace:*",
+        "@harness/provider-claude": "workspace:*",
+        "@harness/provider-codex": "workspace:*",
+        "@harness/tools": "workspace:*",
+        "effect": "catalog:",
+      },
+    },
     "packages/agent-loop": {
       "name": "@harness/agent-loop",
       "dependencies": {
@@ -21,6 +37,9 @@
         "@harness/contracts": "workspace:*",
         "effect": "catalog:",
         "quickjs-wasi": "3.6.2",
+      },
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
       },
     },
     "packages/contracts": {
@@ -130,6 +149,8 @@
     "@emnapi/wasi-threads": ["@emnapi/wasi-threads@1.2.2", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-c95qOXkHdydNKhscBTebqEC1CVAZpyqOfVfBzQ1qgzyl3gfeldUjIggDbIZgDKsHLgnsM+igH7TJ/eAasaVuMA=="],
 
     "@harness/agent-loop": ["@harness/agent-loop@workspace:packages/agent-loop"],
+
+    "@harness/cli": ["@harness/cli@workspace:apps/cli"],
 
     "@harness/contracts": ["@harness/contracts@workspace:packages/contracts"],
 

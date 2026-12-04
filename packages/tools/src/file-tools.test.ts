@@ -103,7 +103,7 @@ test('reads and patches a thread file and replays both committed tool results', 
         toolMode: 'direct',
       }),
       ToolWorkingDirectory.layer(directory),
-      ToolOutputSpill.layer(),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       Layer.effect(
         ToolRegistry,
         makeApplyPatch.pipe(Effect.map((applyPatch) => ToolRegistry.make([read, applyPatch]))),
@@ -203,7 +203,7 @@ test('replays file discovery, content matches, regex errors, and line reads to t
         toolMode: 'direct',
       }),
       ToolWorkingDirectory.layer(directory),
-      ToolOutputSpill.layer(),
+      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       Layer.effect(
         ToolRegistry,
         makeSearchTools.pipe(

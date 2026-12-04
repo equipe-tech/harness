@@ -4,12 +4,16 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { BunFileSystem } from '@effect/platform-bun'
 import { Context, Deferred, Effect, Fiber, Layer } from 'effect'
 
 import { CredentialLock } from './credential-lock.ts'
 
 const connection = (filename: string) =>
-  Effect.map(Layer.build(CredentialLock.layerFile(filename, 0)), Context.get(CredentialLock))
+  Effect.map(
+    Layer.build(CredentialLock.layerFile(filename, 0).pipe(Layer.provide(BunFileSystem.layer))),
+    Context.get(CredentialLock),
+  )
 
 test('releases the file lock when its holder is interrupted', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'credential-lock-'))

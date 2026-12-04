@@ -826,17 +826,44 @@ test('does not emit an incomplete custom tool call even when its source is valid
 })
 
 test('classifies a failed response.done before reading usage', async () => {
-  const data = frame('response.done', {
-    response: {
-      status: 'failed',
-      error: { code: 'usage_limit_reached' },
-      usage: { input_tokens: -1 },
+  const usage = { input_tokens: -1 }
+
+  const failed = (code: string) =>
+    invoke(() =>
+      Effect.succeed(
+        sse(
+          frame('response.done', {
+            response: {
+              status: 'failed',
+              error: { code, message: 'Private provider details' },
+              usage,
+            },
+          }),
+        ),
+      ),
+    )
+
+  expect(await failed('usage_limit_reached')).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'RateLimited' },
+  })
+
+  expect(await failed('server_error')).toMatchObject({
+    _tag: 'Failure',
+    failure: {
+      _tag: 'ProviderError',
+      reason: 'StreamFailed',
+      message: 'ChatGPT Responses reported a failed response (server_error).',
     },
   })
 
-  expect(await invoke(() => Effect.succeed(sse(data)))).toMatchObject({
+  expect(await failed('server_error\n')).toMatchObject({
     _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'RateLimited' },
+    failure: {
+      _tag: 'ProviderError',
+      reason: 'StreamFailed',
+      message: 'ChatGPT Responses reported a failed response.',
+    },
   })
 })
 

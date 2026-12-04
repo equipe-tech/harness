@@ -49,7 +49,7 @@ harness CLI ──────local socket───┘        │              �
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. A file mutation service coordinates patches across threads. `CommandSessions` owns thread-scoped processes across runs. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items and usage. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
 | Web app | Renders projects, threads, and the run timeline with Effect UI |
-| CLI | Calls the RPC group for people and scripts |
+| `apps/cli` | Runs and resumes local threads, and streams text and the run timeline. Until the server lands, the CLI composes the runtime in its own process |
 
 The remaining package names are decided when each component lands.
 
@@ -58,6 +58,18 @@ The remaining package names are decided when each component lands.
 ### ChatGPT sign-in
 
 The developer sign-in script checks the OS credential store before starting browser or device authorization. The Codex auth service exchanges the authorization code and saves the credential. When the Codex provider needs access, the auth service refreshes an expiring token and saves the replacement. Each store check, save, refresh, and sign-out runs inside a SQLite file lock that every Harness process shares, so a sign-out or a new sign-in cannot interleave with a refresh in another process. If the write fails, the auth layer keeps the replacement in memory and retries the write on the next access request. A rejected refresh removes the saved credential only if the store still has the rejected refresh token. The agent loop and thread database do not access the sign-in.
+
+### A terminal run
+
+The CLI composes the agent loop, providers, tools, and SQLite in its own process. This temporarily deviates from [ADR-0003 item 1](adr/0003-run-agents-through-one-local-server.md#decision). In roadmap step 7, the server takes ownership of execution and the CLI calls it over RPC.
+
+Until the server lands, `FileMutationLocks` coordinates patches only within one process. Two `harness` processes in the same project can interleave edits.
+
+The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
+
+1. The CLI creates a thread or loads its working directory, system prompt, and model settings from `~/.harness/threads.sqlite`.
+2. The CLI acquires a per-thread file lock before it changes settings, submits input, recovers a run, or starts the agent loop. Other processes can run different threads against the same database.
+3. The CLI renders streamed assistant text to stdout and committed timeline events to stderr. If a response has no streamed text, the CLI renders its committed assistant text. When the run ends, the CLI prints the resume command and usage to stderr.
 
 ### A run
 

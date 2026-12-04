@@ -1,5 +1,3 @@
-import { parentPort } from 'node:worker_threads'
-
 import { Option, Schema } from 'effect'
 import { EvalFlags, JSException, QuickJS } from 'quickjs-wasi'
 import type { Deferred, JSValueHandle } from 'quickjs-wasi'
@@ -10,17 +8,22 @@ import type { WorkerMessage } from './cell-protocol.ts'
 const decodeHost = Schema.decodeUnknownOption(HostMessage)
 const decodeArguments = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
 
-if (!parentPort) {
+declare const self: {
+  onmessage: (event: MessageEvent<unknown>) => void
+  postMessage: (message: WorkerMessage) => void
+  close: () => void
+}
+
+if (Bun.isMainThread) {
   throw new Error('Expected a cell worker port.')
 }
 
-const port = parentPort
-const send = (message: WorkerMessage) => port.postMessage(message)
+const send = (message: WorkerMessage) => self.postMessage(message)
 
 const stop = () => {
   send({ _tag: 'Stopped' })
 
-  port.close()
+  self.close()
 }
 
 const memoryLimit = 32 * 1024 * 1024
@@ -247,19 +250,17 @@ const runCell = async ({
 }
 
 const listen = (receive: (message: HostMessage) => void) => {
-  port.removeAllListeners('message')
-
-  port.on('message', (data: unknown) => {
+  self.onmessage = ({ data }) => {
     const message = decodeHost(data)
 
     if (Option.isNone(message)) {
       send(formatError('Invalid cell worker message.'))
 
-      port.close()
+      self.close()
     } else {
       receive(message.value)
     }
-  })
+  }
 }
 
 listen((message) => {

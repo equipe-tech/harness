@@ -7,6 +7,19 @@ const testFiles = [
   '{apps,packages}/*/test/**/*.{ts,tsx}',
 ]
 
+const runtimeImports = (...exceptions: ReadonlyArray<string>) => [
+  'error',
+  {
+    patterns: [
+      {
+        group: ['node:*', 'node:*/**', '!node:path', '!node:os', ...exceptions],
+        message:
+          'Use a Bun or web-standard API when it covers the operation, otherwise an Effect platform service. Use node:* only when neither covers the operation.',
+      },
+    ],
+  },
+]
+
 export default {
   extends: [cloudflare],
   env: cloudflare.env,
@@ -42,6 +55,22 @@ export default {
     'typescript/no-explicit-any': 'error',
   },
   overrides: [
+    {
+      files: ['{apps,packages}/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}'],
+      rules: { 'no-restricted-imports': runtimeImports() },
+    },
+    {
+      files: ['packages/tools/src/patch-files/{patch-commit,patch-entry}.ts'],
+      rules: { 'no-restricted-imports': runtimeImports('!node:fs', '!node:fs/promises') },
+    },
+    {
+      files: ['packages/tools/src/patch-files/patch-plan.ts'],
+      rules: { 'no-restricted-imports': runtimeImports('!node:fs/promises') },
+    },
+    {
+      files: [...testFiles, '{apps,packages}/**/fixtures/**'],
+      rules: { 'no-restricted-imports': 'off' },
+    },
     {
       files: testFiles,
       rules: {

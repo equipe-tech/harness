@@ -1,4 +1,3 @@
-import { isUtf8 } from 'node:buffer'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, sep } from 'node:path'
 
@@ -36,6 +35,20 @@ const isDirectory = (entry: Entry) => entry.kind === 'directory' || entry.kind =
 type PlanStep =
   | Extract<PatchStep, { kind: 'directory' | 'move' | 'remove' }>
   | { readonly kind: 'create' | 'write'; readonly path: string; readonly file: File }
+
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+const decodeUtf8 = (bytes: Uint8Array | undefined) => {
+  if (!bytes) {
+    throw new Error('stream did not contain valid UTF-8')
+  }
+
+  try {
+    return utf8.decode(bytes)
+  } catch (error) {
+    throw new Error('stream did not contain valid UTF-8', { cause: error })
+  }
+}
 
 const requireFilePath = (path: string) => {
   if (path.endsWith(sep) || basename(path) === '.' || basename(path) === '..') {
@@ -350,13 +363,9 @@ class PatchOverlay {
         return { source: found.path, file, contents: file.text }
       }
 
-      const bytes = await this.snapshot(found.path, file)
+      const contents = decodeUtf8(await this.snapshot(found.path, file))
 
-      if (!bytes || !isUtf8(bytes)) {
-        throw new Error('stream did not contain valid UTF-8')
-      }
-
-      return { source: found.path, file, contents: bytes.toString('utf8') }
+      return { source: found.path, file, contents }
     } catch (error) {
       throw new Error(`Failed to read file to update ${path}: ${fileErrorMessage(error)}`, {
         cause: error,

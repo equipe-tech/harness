@@ -1,5 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto'
-
 import { Clock, Data, DateTime, Duration, Effect, Option, Redacted, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 
@@ -160,9 +158,12 @@ const readPoll = Effect.fn(function* (
   return yield* Effect.fail(failure(rejected(response.status) ? 'Rejected' : 'UnexpectedStatus'))
 })
 
+const authorizationNonce = () =>
+  crypto.getRandomValues(new Uint8Array(32)).toBase64({ alphabet: 'base64url', omitPadding: true })
+
 export const browserAuthorization = () => {
-  const verifier = randomBytes(32).toString('base64url')
-  const state = randomBytes(32).toString('base64url')
+  const verifier = authorizationNonce()
+  const state = authorizationNonce()
 
   return {
     state,
@@ -175,7 +176,7 @@ export const browserAuthorization = () => {
         client_id: clientId,
         redirect_uri: redirectUri,
         scope: 'openid profile email offline_access',
-        code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+        code_challenge: new Bun.CryptoHasher('sha256').update(verifier).digest('base64url'),
         code_challenge_method: 'S256',
         state,
         id_token_add_organizations: 'true',
