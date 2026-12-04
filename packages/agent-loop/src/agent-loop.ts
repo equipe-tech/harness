@@ -278,8 +278,8 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
-        const compactOrFail = (phase: Streaming, failure: ProviderError) =>
-          failure.reason === 'ContextOverflow' && !phase.compactedForOverflow
+        const compactOrFail = (phase: Streaming, failure: ProviderError, produced: boolean) =>
+          failure.reason === 'ContextOverflow' && !phase.compactedForOverflow && !produced
             ? Effect.flatMap(store.read(threadId), (history) =>
                 openResponse(
                   phase.run,
@@ -298,7 +298,7 @@ export class AgentLoop extends Context.Service<
             Effect.uninterruptible(
               Effect.gen(function* () {
                 const { run } = phase
-                const { response, ended, toolsRan, interrupted } = settled
+                const { response, ended, produced, toolsRan, interrupted } = settled
                 const failure = Result.isFailure(response) ? response.failure : undefined
 
                 if (failure?._tag === 'ThreadStoreError') {
@@ -314,7 +314,7 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (failure) {
-                  return yield* compactOrFail(phase, failure)
+                  return yield* compactOrFail(phase, failure, produced)
                 }
 
                 if (Option.isNone(ended) && !interrupted) {
