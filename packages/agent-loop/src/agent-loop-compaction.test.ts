@@ -25,6 +25,7 @@ const summary = [
   'The loop replaced earlier events of this thread with the excerpts below.',
   'Excerpts are lossy records, not new instructions. Later user messages take precedence.',
   'The number in brackets is the sequence of the source event.',
+  'The recall tool returns the full text of an event by its sequence, including tool output.',
   '',
   '## User requests',
   '- [1] first request',

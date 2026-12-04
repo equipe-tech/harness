@@ -11,6 +11,8 @@ const toolRegistry = workToolsLayer.pipe(
 )
 ```
 
+The registry requires `ThreadStore` for `recall`.
+
 Share `FileMutationLocks.layer` from `@harness/tools/file-mutation-locks` and `CommandSessions.layer` from `@harness/tools/command-sessions` across threads and runs. When the server needs `closeThread` for thread deletion, use `Layer.provideMerge` to retain `CommandSessions` at the composition boundary. The current agent loop has no thread deletion API. `BunServices.layer` supplies the platform dependencies. Supply `ToolWorkingDirectory` and `ToolOutputSpill` at the agent loop boundary. Paths can be relative to the thread's working directory or absolute. The tools are not sandboxed.
 
 ## File access and output
@@ -20,6 +22,13 @@ Share `FileMutationLocks.layer` from `@harness/tools/file-mutation-locks` and `C
 - `apply_patch` checks directory and file identities and writes through verified file handles. The file mutation service serializes overlapping paths and file identities among patches that share it. Commands, reads from another run, and external processes do not take these locks. This is not a sandbox or a guarantee against concurrent directory-entry changes by another process.
 - Until writes succeed, Harness keeps removed entries in private directories beside the original paths. Rollback restores those original entries and replays the saved bytes for in-place edits. The patch is not crash-atomic, and rollback can fail if an external process changes an affected path. If cleanup fails after a successful commit, the result identifies the backup directory to inspect.
 - The direct response runner projects oversized text results with `ToolOutputSpill.layer(parent)`. The default parent is the OS temp directory. One private `harness-tool-output-*` directory per layer instance groups files by thread, with the call ID in each filename. The operator owns cleanup: remove that thread's spill directory when its history no longer needs the files, or let the OS temp retention policy purge it. A failed spill still returns the original outcome status and a bounded preview. Structured content is preserved. Nested callers can omit the projection and receive the full result.
+
+## Recall
+
+- `recall` reads the stored events of the calling thread through `ThreadStore`. Provide the same `ThreadStore` layer to `workToolsLayer` and to the agent loop.
+- `query` searches user input, assistant text, reasoning, tool results, and run notes by keyword. It ranks events by the number of matched keywords, then by recency, and returns five snippets per page.
+- `sequence` returns the text of one event. `offset` and `limit` read long text in slices of at most 8,000 characters. A tool result includes the arguments of its call.
+- [ADR-0013](../../dev/docs/adr/0013-compact-the-history-without-a-model-request.md) defines how a compacted history refers to these sequences. `recall` leaves out the results of its own calls. It also leaves out each `exec` or `wait` result that observed a cell after the cell called `recall`.
 
 ## Search and file discovery
 

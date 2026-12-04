@@ -282,11 +282,11 @@ export const harnessRuntimeLayer = (
   configuration: typeof ModelSettings.Service,
 ) =>
   AgentLoop.layer.pipe(
-    Layer.provideMerge(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename)))),
     Layer.provide([
       workTools,
       Layer.succeed(ModelSettings, configuration),
       ToolWorkingDirectory.layer(cwd),
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
     ]),
+    Layer.provideMerge(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename)))),
   )

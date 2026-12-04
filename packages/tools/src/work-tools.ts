@@ -4,6 +4,7 @@ import { Effect, Layer } from 'effect'
 import { makeApplyPatch } from './apply-patch.ts'
 import { makeCommandTools } from './command-tools.ts'
 import { read } from './read.ts'
+import { makeRecall } from './recall.ts'
 import { makeSearchTools } from './search-tools.ts'
 
 export const workToolsLayer = Layer.effect(
@@ -12,7 +13,8 @@ export const workToolsLayer = Layer.effect(
     const applyPatch = yield* makeApplyPatch
     const search = yield* makeSearchTools
     const commands = yield* makeCommandTools
+    const recall = yield* makeRecall
 
-    return ToolRegistry.make([read, applyPatch, ...search, ...commands])
+    return ToolRegistry.make([read, applyPatch, ...search, ...commands, recall])
   }),
 )

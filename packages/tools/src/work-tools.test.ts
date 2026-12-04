@@ -56,7 +56,6 @@ const runCell = async (code: string, cwd = process.cwd()) => {
       registry,
       ToolWorkingDirectory.layer(cwd),
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-      ThreadStore.sqlite(':memory:'),
       Layer.succeed(ModelSettings, {
         model: 'fixture',
         thinking: 'off',
@@ -76,6 +75,7 @@ const runCell = async (code: string, cwd = process.cwd()) => {
         },
       }),
     ]),
+    Layer.provideMerge(ThreadStore.sqlite(':memory:')),
   )
 
   const events = await Effect.runPromise(
@@ -118,6 +118,27 @@ test('passes a command session between nested tools inside one cell', async () =
       _tag: 'Completed',
       content:
         'Script completed.\n{"exit_code":0,"output":"received:fixture","truncated_tokens":0}',
+    },
+  })
+})
+
+test('recalls the events of the calling thread from a cell', async () => {
+  const { events } = await runCell("text(await tools.recall({ query: 'command' }))")
+
+  expect(
+    events.find((event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'run-command'),
+  ).toMatchObject({
+    outcome: {
+      _tag: 'Completed',
+      content: [
+        'Script completed.',
+        'Page 1/1. Matching events: 1.',
+        '',
+        'Snippets are parts of stored events. Pass a sequence to read the full text.',
+        '',
+        '[1] user input',
+        'Run the command.',
+      ].join('\n'),
     },
   })
 })
