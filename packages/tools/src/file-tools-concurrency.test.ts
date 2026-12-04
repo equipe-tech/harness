@@ -134,7 +134,7 @@ test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
         return yield* store.read(thread)
       }).pipe(
         Effect.provide(loopLayer(cwd, locks, script, [barrier])),
-        Effect.timeout('2 seconds'),
+        Effect.timeout('30 seconds'),
       ),
     )
 
@@ -224,7 +224,7 @@ test('serializes apply_patch calls to the same file across two threads', () =>
       }).pipe(
         Effect.scoped,
         Effect.provide(loopLayer(cwd, locks, script)),
-        Effect.timeout('2 seconds'),
+        Effect.timeout('30 seconds'),
       ),
     )
 

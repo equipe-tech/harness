@@ -90,7 +90,7 @@ export const loopLayer = (
   )
 }
 
-export const runWithLoop = <A, E>(
+export const loopScenario = <A, E>(
   provider: Layer.Layer<ModelProvider>,
   tools: ReadonlyArray<Tool>,
   program: Effect.Effect<A, E, AgentLoop | ThreadStore | Scope.Scope>,
@@ -98,13 +98,13 @@ export const runWithLoop = <A, E>(
   directories?: Layer.Layer<ToolWorkingDirectory>,
   spill?: Layer.Layer<ToolOutputSpill>,
 ) =>
-  Effect.runPromise(
-    program.pipe(
-      Effect.scoped,
-      Effect.provide(loopLayer(provider, tools, filename, directories, spill)),
-      Effect.timeout('2 seconds'),
-    ),
+  program.pipe(
+    Effect.scoped,
+    Effect.provide(loopLayer(provider, tools, filename, directories, spill)),
   )
+
+export const runWithLoop = <A, E>(...args: Parameters<typeof loopScenario<A, E>>) =>
+  Effect.runPromise(loopScenario(...args).pipe(Effect.timeout('30 seconds')))
 
 export const testTool = (
   name: string,

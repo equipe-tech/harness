@@ -1,4 +1,4 @@
-import { expect, setDefaultTimeout, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,8 +33,6 @@ import { sessionToPrune } from './command-session-order.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
 import { read } from './read.ts'
-
-setDefaultTimeout(40_000)
 
 const hangGuard = Effect.timeout('30 seconds')
 

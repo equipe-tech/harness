@@ -1,11 +1,9 @@
-import { expect, setDefaultTimeout, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Scope } from 'effect'
 
 import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
-
-setDefaultTimeout(40_000)
 
 const hangGuard = Effect.timeout('30 seconds')
 

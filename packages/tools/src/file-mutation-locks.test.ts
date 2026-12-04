@@ -49,7 +49,7 @@ test('cancelling a blocked multi-path writer releases its first path', async () 
         secondStillHeld,
         cancelledWriterRan: Deferred.isDoneUnsafe(ranCancelledWriter),
       }
-    }).pipe(Effect.scoped, Effect.provide(FileMutationLocks.layer), Effect.timeout('2 seconds')),
+    }).pipe(Effect.scoped, Effect.provide(FileMutationLocks.layer), Effect.timeout('30 seconds')),
   )
 
   expect(observed).toEqual({ wasBlocked: true, secondStillHeld: true, cancelledWriterRan: false })

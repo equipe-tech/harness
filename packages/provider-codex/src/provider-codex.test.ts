@@ -676,22 +676,26 @@ test.each([
   })
 })
 
-const requestedWait = async (wait: string) => {
-  const result = await invoke(() =>
+const requestedWait = (wait: string) =>
+  runRequest(() =>
     Effect.succeed(new Response(null, { status: 429, headers: { 'retry-after': wait } })),
+  ).pipe(
+    Effect.map((result) =>
+      Result.isFailure(result) ? [result.failure.reason, result.failure.retryAfter] : [],
+    ),
   )
 
-  return Result.isFailure(result) ? [result.failure.reason, result.failure.retryAfter] : []
-}
-
 test('reports the seconds that a rejected request asks to wait', async () => {
-  expect(await requestedWait('7')).toEqual(['RateLimited', Duration.seconds(7)])
+  const results = await execute(
+    Effect.forEach(['7', '0', '61', 'Wed, 21 Oct 2026 07:28:00 GMT'], requestedWait),
+  )
 
-  expect(await requestedWait('0')).toEqual(['RateLimited', Duration.zero])
-
-  expect(await requestedWait('61')).toEqual(['RateLimited', Duration.seconds(61)])
-
-  expect(await requestedWait('Wed, 21 Oct 2026 07:28:00 GMT')).toEqual(['RateLimited', undefined])
+  expect(results).toEqual([
+    ['RateLimited', Duration.seconds(7)],
+    ['RateLimited', Duration.zero],
+    ['RateLimited', Duration.seconds(61)],
+    ['RateLimited', undefined],
+  ])
 })
 
 test('reports a usage limit on HTTP 429 as a reached usage limit', async () => {
@@ -858,7 +862,7 @@ test('classifies a failed response.done before reading usage', async () => {
   const usage = { input_tokens: -1 }
 
   const failed = (code: string) =>
-    invoke(() =>
+    runRequest(() =>
       Effect.succeed(
         sse(
           frame('response.done', {
@@ -872,12 +876,16 @@ test('classifies a failed response.done before reading usage', async () => {
       ),
     )
 
-  expect(await failed('usage_limit_reached')).toMatchObject({
+  const [usageLimit, serverError, unsafeCode] = await execute(
+    Effect.all([failed('usage_limit_reached'), failed('server_error'), failed('server_error\n')]),
+  )
+
+  expect(usageLimit).toMatchObject({
     _tag: 'Failure',
     failure: { _tag: 'ProviderError', reason: 'UsageLimitReached' },
   })
 
-  expect(await failed('server_error')).toMatchObject({
+  expect(serverError).toMatchObject({
     _tag: 'Failure',
     failure: {
       _tag: 'ProviderError',
@@ -886,7 +894,7 @@ test('classifies a failed response.done before reading usage', async () => {
     },
   })
 
-  expect(await failed('server_error\n')).toMatchObject({
+  expect(unsafeCode).toMatchObject({
     _tag: 'Failure',
     failure: {
       _tag: 'ProviderError',
@@ -900,12 +908,19 @@ test('rejects an unfinished turn when replaying the request cannot advance it', 
   const unfinished = frame('response.completed', { response: { end_turn: false } })
   const transient = text('Transient output') + item({ type: 'reasoning', summary: [] })
 
-  expect(await invoke(() => Effect.succeed(sse(transient + unfinished)))).toMatchObject({
+  const [rejected, saved] = await execute(
+    Effect.all([
+      runRequest(() => Effect.succeed(sse(transient + unfinished))),
+      runRequest(() => Effect.succeed(sse(message('Saved') + unfinished))),
+    ]),
+  )
+
+  expect(rejected).toMatchObject({
     _tag: 'Failure',
     failure: { _tag: 'ProviderError', reason: 'InvalidResponse' },
   })
 
-  expect(await invoke(() => Effect.succeed(sse(message('Saved') + unfinished)))).toMatchObject({
+  expect(saved).toMatchObject({
     _tag: 'Success',
     success: [{ _tag: 'ItemClosed' }, { _tag: 'ResponseEnded', unfinished: true }],
   })

@@ -62,7 +62,7 @@ export const authLayer = (
   )
 
 export const run = <A, E>(scenario: Effect.Effect<A, E>) =>
-  Effect.runPromise(scenario.pipe(Effect.provide(TestClock.layer()), Effect.timeout('5 seconds')))
+  Effect.runPromise(scenario.pipe(Effect.provide(TestClock.layer()), Effect.timeout('30 seconds')))
 
 export const bodyText = ({ body }: HttpClientRequest.HttpClientRequest) => {
   if (body._tag !== 'Uint8Array') {

@@ -1,4 +1,4 @@
-import { expect, setDefaultTimeout, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
@@ -6,8 +6,6 @@ import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { signal, thread } from './agent-loop.fixture.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { ThreadStore, ThreadStoreError } from './thread-store.ts'
-
-setDefaultTimeout(40_000)
 
 const owner = { threadId: thread, runId: RunId.make('cell-run') }
 

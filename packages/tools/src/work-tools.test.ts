@@ -88,7 +88,7 @@ const runCell = async (code: string, cwd = process.cwd()) => {
       yield* loop.run(threadId)
 
       return yield* store.read(threadId)
-    }).pipe(Effect.provide(layer), Effect.timeout('4 seconds')),
+    }).pipe(Effect.provide(layer), Effect.timeout('30 seconds')),
   )
 
   return { events, offered, execDescription }

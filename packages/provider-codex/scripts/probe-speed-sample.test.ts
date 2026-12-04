@@ -68,25 +68,25 @@ const measure = (chunks: ReadonlyArray<string>) => {
     return elapsed
   }
 
-  return execute(
-    Effect.gen(function* () {
-      return yield* measureSpeed(yield* ModelProvider, request, answer, {
-        send: sendChunks(chunks),
-        now,
-      })
-    }).pipe(Effect.provide(provider)),
-  )
+  return Effect.gen(function* () {
+    return yield* measureSpeed(yield* ModelProvider, request, answer, {
+      send: sendChunks(chunks),
+      now,
+    })
+  }).pipe(Effect.provide(provider))
 }
 
 test('times streamed text from the Responses request and requires confirmed zero reasoning tokens', async () => {
   const first = text(answer)
   const exact = message(answer)
 
-  const measured = await measure([first, exact + end(0)])
-
-  const withReasoning = await measure([first, exact + end(3)])
-
-  const withoutReasoningUsage = await measure([first, exact + end(null)])
+  const [measured, withReasoning, withoutReasoningUsage] = await execute(
+    Effect.all([
+      measure([first, exact + end(0)]),
+      measure([first, exact + end(3)]),
+      measure([first, exact + end(null)]),
+    ]),
+  )
 
   expect(measured).toMatchObject({
     httpStatuses: [200],
@@ -106,7 +106,7 @@ test('times streamed text from the Responses request and requires confirmed zero
 })
 
 test('excludes a text delta and terminal event delivered in the same chunk', async () => {
-  const buffered = await measure([text(answer) + message(answer) + end(0)])
+  const buffered = await execute(measure([text(answer) + message(answer) + end(0)]))
 
   expect(buffered).toMatchObject({
     sample: null,
@@ -117,7 +117,7 @@ test('excludes a text delta and terminal event delivered in the same chunk', asy
 test('excludes a response with extra whitespace', async () => {
   const output = `${answer}\n`
 
-  const measured = await measure([text(output), message(output) + end(0)])
+  const measured = await execute(measure([text(output), message(output) + end(0)]))
 
   expect(measured).toMatchObject({ sample: null, reading: { outputMatches: false } })
 })
