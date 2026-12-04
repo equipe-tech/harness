@@ -163,12 +163,12 @@ const projectPrompt = (cwd: string) =>
     return [basePrompt, ...sections.filter(Boolean)].join('\n\n')
   })
 
-const writeLine = (line: string) => {
-  process.stdout.write(`${line}\n`)
+const writeStatus = (line: string) => {
+  process.stderr.write(`${line}\n`)
 }
 
-const reportError = (message: string) => {
-  process.stderr.write(`Error: ${terminalText(message)}\n`)
+const reportError = (message: string, line = writeStatus) => {
+  line(`Error: ${terminalText(message)}`)
 
   process.exitCode ??= 1
 }
@@ -201,7 +201,7 @@ const makeWriter = () => {
         lineOpen = false
       }
 
-      writeLine(terminalText(value))
+      writeStatus(terminalText(value))
     },
   }
 }
@@ -230,12 +230,12 @@ const interruptSignal = Effect.acquireRelease(
     }),
 )
 
-const showProviderError = (error: ProviderError) => {
-  reportError(error.message)
+const showProviderError = (error: ProviderError, line: typeof writeStatus) => {
+  reportError(error.message, line)
 
   if (error.message.startsWith('ChatGPT access failed (SignedOut:')) {
-    process.stderr.write(
-      'Sign in with `bun run packages/provider-codex/scripts/sign-in.ts` from the Harness checkout.\n',
+    line(
+      'Sign in with `bun run packages/provider-codex/scripts/sign-in.ts` from the Harness checkout.',
     )
   }
 }
@@ -268,7 +268,10 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       Effect.as(true),
       Effect.catchTag('ThreadStoreError', ({ operation }) =>
         Effect.sync(() => {
-          reportError(`Could not cancel the run: could not ${operation} thread history.`)
+          reportError(
+            `Could not cancel the run: could not ${operation} thread history.`,
+            writer.line,
+          )
 
           return false
         }),
@@ -315,9 +318,9 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       const error = result.failure
 
       if (error._tag === 'ProviderError') {
-        showProviderError(error)
+        showProviderError(error, writer.line)
       } else {
-        reportError(`Could not ${error.operation} thread history.`)
+        reportError(`Could not ${error.operation} thread history.`, writer.line)
       }
     }
 
@@ -367,7 +370,7 @@ const runConfiguredThread = (
       yield* saveSettings(id, stored, options)
     }
 
-    writeLine(`Thread ${id} in ${terminalPath(cwd)}`)
+    writeStatus(`Thread ${id} in ${terminalPath(cwd)}`)
 
     yield* runThread(id, input)
   }).pipe(

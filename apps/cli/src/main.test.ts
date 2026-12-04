@@ -48,17 +48,20 @@ const start = (stateDirectory: string, directory: string, args: ReadonlyArray<st
 
 type HarnessProcess = ReturnType<typeof start>
 
-const result = async (child: HarnessProcess, stdout = child.stdout.text()) => {
-  const [code, out, err] = await Promise.all([child.exited, stdout, child.stderr.text()])
+const result = async (
+  child: HarnessProcess,
+  { stdout = child.stdout.text(), stderr = child.stderr.text() } = {},
+) => {
+  const [code, out, err] = await Promise.all([child.exited, stdout, stderr])
 
   return { code, out, err }
 }
 
-const threadFrom = (out: string) => {
-  const id = /^Thread ([0-9a-f-]+) in /m.exec(out)?.[1]
+const threadFrom = (status: string) => {
+  const id = /^Thread ([0-9a-f-]+) in /m.exec(status)?.[1]
 
   if (!id) {
-    throw new Error(`Harness did not report a thread id.\n${out}`)
+    throw new Error(`Harness did not report a thread id.\n${status}`)
   }
 
   return ThreadId.make(id)
@@ -115,10 +118,10 @@ const seedOpenRun = async (stateDirectory: string, model: string, account?: stri
   return { id, catalog, store }
 }
 
-const collect = async (child: HarnessProcess, onText: (text: string) => void) => {
+const collect = async (stream: HarnessProcess['stdout'], onText: (text: string) => void) => {
   let text = ''
 
-  for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
+  for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
     text += chunk
 
     onText(text)
@@ -135,20 +138,25 @@ const stop = (child: HarnessProcess) => {
 
 const startStreamingThread = async (state: string) => {
   const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'])
-  const ready = Promise.withResolvers<ThreadId>()
+  const header = Promise.withResolvers<ThreadId>()
+  const delta = Promise.withResolvers<void>()
 
-  const ending = result(
-    child,
-    collect(child, (text) => {
+  const ending = result(child, {
+    stdout: collect(child.stdout, (text) => {
       if (text.includes('partial')) {
-        ready.resolve(threadFrom(text))
+        delta.resolve()
       }
     }),
-  )
+    stderr: collect(child.stderr, (text) => {
+      if (text.startsWith('Thread ') && text.includes(' in ')) {
+        header.resolve(threadFrom(text))
+      }
+    }),
+  })
 
   try {
-    const id = await Promise.race([
-      ready.promise,
+    const [id] = await Promise.race([
+      Promise.all([header.promise, delta.promise]),
       ending.then(({ out, err }) => {
         throw new Error(`Harness exited before it streamed a delta.\n${out}${err}`)
       }),
@@ -170,14 +178,13 @@ const observeConcurrency = async ({
   const contender = start(concurrencyHome, other, ['--thread', id, 'must not be queued'])
 
   const [duplicate, different] = await Promise.all([
-    result(
-      contender,
-      collect(contender, (text) => {
+    result(contender, {
+      stderr: collect(contender.stderr, (text) => {
         if (text.startsWith(`Thread ${id} in `)) {
           stop(contender)
         }
       }),
-    ),
+    }),
     result(start(concurrencyHome, other, ['--model', 'claude-opus-5-5', 'different thread'])),
   ])
 
@@ -285,7 +292,7 @@ describe('thread resume', () => {
       start(resumeHome, cwd, ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'first run']),
     )
 
-    id = threadFrom(created.out)
+    id = threadFrom(created.err)
 
     createdPrompt = await readFile(promptFile, 'utf8')
   })
@@ -309,8 +316,14 @@ describe('thread resume', () => {
   test('resumes with the original working directory and project instructions', () => {
     expect(created.code).toBe(0)
     expect(resumed.code).toBe(0)
-    expect(resumed.out).toContain(`Thread ${id} in ${cwd}`)
-    expect(idle).toMatchObject({ code: 0, out: expect.stringContaining('Nothing to run.') })
+    expect(resumed.err).toContain(`Thread ${id} in ${cwd}`)
+
+    expect(idle).toMatchObject({
+      code: 0,
+      out: '',
+      err: expect.stringContaining('Nothing to run.'),
+    })
+
     expect(launches.trimEnd().split('\n')).toEqual([cwd, cwd])
 
     expect(createdPrompt).toContain('Root project instruction.')
@@ -319,12 +332,16 @@ describe('thread resume', () => {
     expect(resumedPrompt).toBe(createdPrompt)
   })
 
-  test('prints all streamed text in order with tool calls and the summary', () => {
-    expect(resumed.out.trimEnd().split('\n').slice(2)).toEqual([
-      `Reading marker: ${'.'.repeat(300)}`,
+  test('prints only assistant text to stdout and the run timeline to stderr', () => {
+    expect(resumed.out).toBe(
+      `Reading marker: ${'.'.repeat(300)}\n[{"id":"mcp-11","value":"marker from the project","failed":false}]\n`,
+    )
+
+    expect(resumed.err.trimEnd().split('\n')).toEqual([
+      `Thread ${id} in ${cwd}`,
+      'Input accepted.',
       'Call read (toolu_1): {"path":"marker.txt"}',
       'Result (toolu_1) Completed: marker from the project',
-      '[{"id":"mcp-11","value":"marker from the project","failed":false}]',
       expect.stringContaining(`Resume: harness --thread ${id} | Requests: 2`),
     ])
   })
@@ -421,7 +438,7 @@ describe('open run recovery', () => {
   test('resumes the same open run without queuing new input', () => {
     expect(recovered).toMatchObject({
       code: 0,
-      err: '',
+      err: expect.stringContaining('Resume: harness --thread'),
       out: expect.stringContaining('recover this input'),
     })
 
@@ -473,8 +490,8 @@ describe('active thread', () => {
   test('records cancellation before exiting with 130 on process group SIGINT', () => {
     expect(concurrency.cancelled).toMatchObject({
       code: 130,
-      err: '',
-      out: expect.stringContaining('Run cancelled.'),
+      out: 'partial\n',
+      err: expect.stringContaining('Run cancelled.'),
     })
 
     expect(concurrency.history.at(-1)?._tag).toBe('RunCancelled')

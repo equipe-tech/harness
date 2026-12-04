@@ -69,7 +69,7 @@ The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from
 
 1. The CLI creates a thread or loads its working directory, system prompt, and model settings from `~/.harness/threads.sqlite`.
 2. The CLI acquires a per-thread file lock before it changes settings, submits input, recovers a run, or starts the agent loop. Other processes can run different threads against the same database.
-3. The CLI renders streamed assistant text and committed timeline events in the order it receives them. If a response has no streamed text, the CLI renders its committed assistant text. When the run ends, the CLI prints the resume command and usage.
+3. The CLI renders streamed assistant text to stdout and committed timeline events to stderr. If a response has no streamed text, the CLI renders its committed assistant text. When the run ends, the CLI prints the resume command and usage to stderr.
 
 ### A run
 

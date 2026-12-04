@@ -44,6 +44,8 @@ harness "Read the project instructions and explain how to run the tests."
 
 For Claude, sign in to Claude Code, keep `claude` on `PATH`, and pass `--model claude-opus-5-5`. Harness uses code mode by default. Pass `--tool-mode direct` to expose work tools directly. Tools run with your local permissions, without approvals or an OS sandbox.
 
+Harness writes assistant text to stdout and run status, errors, and the summary to stderr.
+
 Use the resume command printed at the end of the run:
 
 ```bash
