@@ -1,0 +1,77 @@
+import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
+import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
+import { Match } from 'effect'
+import type { Schema } from 'effect'
+
+const preview = (value: Schema.Json) => {
+  const text = (typeof value === 'string' ? value : JSON.stringify(value))
+    .replaceAll(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+
+  return text.length > 160 ? `${text.slice(0, 157)}...` : text
+}
+
+const call = (id: string, name: string, args: Schema.Json) =>
+  `Call ${preview(name)} (${id.slice(0, 12)}): ${preview(args)}`
+
+const nestedPrefix = ({ cellId, line }: Pick<NestedToolCall, 'cellId' | 'line'>) =>
+  `  Cell ${cellId.slice(0, 8)}, line ${line}: `
+
+const completedPreview = (content: Schema.Json) => {
+  if (
+    content &&
+    typeof content === 'object' &&
+    'output' in content &&
+    typeof content.output === 'string'
+  ) {
+    const exit =
+      'exit_code' in content && typeof content.exit_code === 'number'
+        ? `exit ${content.exit_code}: `
+        : ''
+
+    return preview(`${exit}${content.output.trimStart()}`)
+  }
+
+  return preview(content)
+}
+
+const outcomePreview = Match.type<ToolOutcome>().pipe(
+  Match.tagsExhaustive({
+    Completed: ({ content }) => completedPreview(content),
+    Failed: ({ message }) => preview(message),
+    Cancelled: () => '',
+    NotRunAfterRestart: () => '',
+    InterruptedByRestart: () => '',
+  }),
+)
+
+const itemLine = Match.type<TurnItem>().pipe(
+  Match.tagsExhaustive({
+    ToolCall: ({ toolCallId, name, arguments: args }) => call(toolCallId, name, args),
+    AssistantText: () => undefined,
+    UserMessage: () => undefined,
+    Reasoning: () => undefined,
+    ToolResult: () => undefined,
+  }),
+)
+
+export const eventLine = Match.type<ThreadEvent>().pipe(
+  Match.tagsExhaustive({
+    InputQueued: () => undefined,
+    InputAccepted: () => 'Input accepted.',
+    ItemCompleted: ({ item }) => itemLine(item),
+    CellStarted: ({ cellId }) => `Cell ${cellId.slice(0, 8)} started.`,
+    CellEnded: ({ cellId, status }) => `Cell ${cellId.slice(0, 8)} ${status}.`,
+    ToolCallStarted: ({ toolCallId, nested }) =>
+      nested && `${nestedPrefix(nested)}${call(toolCallId, nested.name, nested.arguments)}`,
+    ToolCallFinished: ({ toolCallId, outcome, nested }) => {
+      const text = outcomePreview(outcome)
+
+      return `${nested ? nestedPrefix(nested) : ''}Result (${toolCallId.slice(0, 12)}) ${outcome._tag}${text ? `: ${text}` : ''}`
+    },
+    ProviderAccountBound: () => undefined,
+    ProviderAccountChanged: () => 'Provider account changed.',
+    RunCancelled: () => 'Run cancelled.',
+    RunEnded: () => undefined,
+  }),
+)

@@ -14,6 +14,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { harnessRuntimeLayer, RunObservation } from './harness-runtime.ts'
+import { eventLine } from './timeline.ts'
 
 const project = await mkdtemp(join(tmpdir(), 'harness-runtime-'))
 
@@ -78,6 +79,12 @@ test('runs a work tool in the project and exposes committed events and usage', (
       outcome: { _tag: 'Completed', content: 'marker from the project\n' },
     }),
   )
+
+  expect(observed.events.flatMap((event) => eventLine(event) ?? [])).toEqual([
+    'Input accepted.',
+    'Call read (read-marker): {"path":"marker.txt"}',
+    'Result (read-marker) Completed: marker from the project',
+  ])
 
   expect(observed.events.at(-1)?._tag).toBe('RunEnded')
 
