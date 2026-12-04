@@ -2,17 +2,24 @@ import { beforeAll, expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
-import { Deferred, Effect, Fiber, Layer, Result, Stream } from 'effect'
+import { Effect, Fiber, Layer, Queue, Result, Stream } from 'effect'
+import type { Duration } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
 import { assistant, readEvents, request, stubLayer, user } from './provider-claude.fixture.ts'
 
-type HeldReply = { child: ChildProcessSpawner.ChildProcessHandle; line: string }
+type HeldReply = {
+  child: ChildProcessSpawner.ChildProcessHandle
+  release: Effect.Effect<boolean>
+}
 
-const replay = (handshake: 'import' | 'initialize', reply: 'late' | 'silent') => {
-  const waiting = Deferred.makeUnsafe<HeldReply>()
-  const release = Deferred.makeUnsafe<HeldReply>()
+const replay = Effect.fnUntraced(function* (
+  handshake: 'import' | 'initialize',
+  reply: 'late' | 'silent' | 'two',
+) {
+  const waiting = yield* Queue.unbounded<HeldReply>()
+  let remaining = reply === 'two' ? 2 : 1
 
   const match =
     handshake === 'import'
@@ -24,27 +31,33 @@ const replay = (handshake: 'import' | 'initialize', reply: 'late' | 'silent') =>
     Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
       ChildProcessSpawner.make((command) =>
         spawner.spawn(command).pipe(
-          Effect.map((child) =>
-            ChildProcessSpawner.makeHandle({
-              ...child,
-              stdout: child.stdout.pipe(
-                Stream.decodeText(),
-                Stream.splitLines,
-                Stream.filterEffect((line) =>
-                  line.includes(match)
-                    ? Deferred.succeed(waiting, { child, line }).pipe(Effect.map((held) => !held))
-                    : Effect.succeed(true),
+          Effect.flatMap((child) =>
+            Effect.gen(function* () {
+              const released = yield* Queue.unbounded<string>()
+
+              const pass = Effect.fnUntraced(function* (line: string) {
+                if (remaining === 0 || !line.includes(match)) {
+                  return true
+                }
+
+                remaining--
+
+                yield* Queue.offer(waiting, { child, release: Queue.offer(released, line) })
+
+                return false
+              })
+
+              return ChildProcessSpawner.makeHandle({
+                ...child,
+                stdout: child.stdout.pipe(
+                  Stream.decodeText(),
+                  Stream.splitLines,
+                  Stream.filterEffect(pass),
+                  Stream.merge(Stream.fromQueue(released), { haltStrategy: 'left' }),
+                  Stream.map((line) => `${line}\n`),
+                  Stream.encodeText,
                 ),
-                Stream.merge(
-                  Stream.fromEffect(Deferred.await(release)).pipe(
-                    Stream.filter((held) => held.child === child),
-                    Stream.map((held) => held.line),
-                  ),
-                  { haltStrategy: 'left' },
-                ),
-                Stream.map((line) => `${line}\n`),
-                Stream.encodeText,
-              ),
+              })
             }),
           ),
         ),
@@ -53,6 +66,7 @@ const replay = (handshake: 'import' | 'initialize', reply: 'late' | 'silent') =>
   ).pipe(Layer.provideMerge(BunServices.layer))
 
   const first = request([user('original')])
+  const followUp = request([user('follow-up')])
 
   const history = request(
     [
@@ -64,39 +78,54 @@ const replay = (handshake: 'import' | 'initialize', reply: 'late' | 'silent') =>
           signature: { model: 'stub-model', value: 'keep-me' },
         },
       ]),
+      ...(reply === 'two'
+        ? [
+            ...followUp.messages,
+            assistant(followUp, [{ _tag: 'AssistantText', text: 'second answer' }]),
+          ]
+        : []),
       user('import'),
     ],
     { model: handshake === 'import' ? 'stub-model' : 'stub-alias' },
   )
 
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      const response = yield* readEvents(history).pipe(Effect.result, Effect.forkChild)
+  const waitForReply = Effect.fnUntraced(function* (delay: Duration.Input) {
+    const held = yield* Queue.take(waiting)
 
-      const { child, line } = yield* Deferred.await(waiting)
+    yield* TestClock.adjust(delay)
 
-      yield* TestClock.adjust(reply === 'late' ? '29999 millis' : '30 seconds')
+    if (reply !== 'silent') {
+      yield* held.release
+    }
 
-      if (reply === 'late') {
-        yield* Deferred.succeed(release, { child, line })
-      }
+    return held.child
+  })
 
-      const result = yield* Fiber.join(response)
-      const running = yield* child.isRunning
+  return yield* Effect.gen(function* () {
+    const response = yield* readEvents(history).pipe(Effect.result, Effect.forkChild)
+    const duration = { late: '29999 millis', silent: '30 seconds', two: '20 seconds' } as const
+    const child = yield* waitForReply(duration[reply])
 
-      return { result, running }
-    }).pipe(Effect.provide(stubLayer({}, platform)), Effect.provide(TestClock.layer())),
-  )
-}
+    if (reply === 'two') {
+      yield* waitForReply('20 seconds')
+    }
+
+    const result = yield* Fiber.join(response)
+    const running = yield* child.isRunning
+
+    return { result, running }
+  }).pipe(Effect.provide(stubLayer({}, platform)), Effect.provide(TestClock.layer()))
+})
 
 let scenarios: Awaited<ReturnType<typeof replayScenarios>>
 
 const replayScenarios = () =>
   Promise.all([
-    replay('import', 'late'),
-    replay('initialize', 'late'),
-    replay('import', 'silent'),
-    replay('initialize', 'silent'),
+    Effect.runPromise(replay('import', 'late')),
+    Effect.runPromise(replay('initialize', 'late')),
+    Effect.runPromise(replay('import', 'silent')),
+    Effect.runPromise(replay('initialize', 'silent')),
+    Effect.runPromise(replay('import', 'two')),
   ])
 
 beforeAll(async () => {
@@ -130,5 +159,15 @@ test('fails with inactivity and retires the CLI without model resolution at the 
   expect(scenarios[3]).toMatchObject({
     result: { _tag: 'Failure', failure: { reason: 'InactivityTimeout' } },
     running: false,
+  })
+})
+
+test('gives each held history frame its own confirmation deadline', () => {
+  expect(Result.getOrThrow(scenarios[4].result)).toContainEqual({
+    _tag: 'ItemClosed',
+    item: {
+      _tag: 'AssistantText',
+      text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"}]},{"type":"user","content":[{"type":"text","text":"follow-up"}]},{"type":"assistant","content":[{"type":"text","text":"second answer"}]}]',
+    },
   })
 })
