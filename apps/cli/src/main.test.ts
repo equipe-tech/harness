@@ -446,6 +446,7 @@ describe('open run recovery', () => {
       'InputQueued',
       'InputAccepted',
       'ItemCompleted',
+      'ResponseEnded',
       'RunEnded',
     ])
 

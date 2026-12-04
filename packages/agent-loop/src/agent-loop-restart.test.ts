@@ -233,7 +233,8 @@ test('delivers input queued before restart exactly once', async () => {
   expect(observed.events).toMatchObject([
     { _tag: 'InputQueued', sequence: 1 },
     { _tag: 'InputAccepted', sequence: 2, inputId: observed.queued.inputId },
-    { _tag: 'RunEnded', sequence: 3 },
+    { _tag: 'ResponseEnded', sequence: 3 },
+    { _tag: 'RunEnded', sequence: 4 },
   ])
 
   expect(observed.requests.map((request) => request.messages)).toEqual([
@@ -303,9 +304,12 @@ test('keeps queued follow-up input out of a resumed run', async () => {
 
   expect(events.filter((event) => event._tag !== 'InputQueued')).toMatchObject([
     { _tag: 'InputAccepted', inputId: queued.initial, runId: initialRun },
+    { _tag: 'ResponseEnded', runId: initialRun },
     { _tag: 'InputAccepted', inputId: queued.interrupt, runId: initialRun },
+    { _tag: 'ResponseEnded', runId: initialRun },
     { _tag: 'RunEnded', runId: initialRun },
     { _tag: 'InputAccepted', inputId: queued.followUp, runId: next.runId },
+    { _tag: 'ResponseEnded', runId: next.runId },
     { _tag: 'RunEnded', runId: next.runId },
   ])
 })

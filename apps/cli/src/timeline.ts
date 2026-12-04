@@ -63,6 +63,7 @@ const eventLine = Match.type<ThreadEvent>().pipe(
     InputQueued: () => undefined,
     InputAccepted: () => 'Input accepted.',
     ItemCompleted: ({ item }) => itemLine(item),
+    ResponseEnded: () => undefined,
     CellStarted: ({ cellId }) => `Cell ${cellId.slice(0, 8)} started.`,
     CellEnded: ({ cellId, status }) => `Cell ${cellId.slice(0, 8)} ${status}.`,
     ToolCallStarted: ({ toolCallId, nested }) =>

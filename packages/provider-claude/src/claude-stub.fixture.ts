@@ -302,6 +302,11 @@ const scenarios = new Map<string, () => void>([
         api_error: 'model_requires_usage_credits',
       }),
   ],
+  [
+    'overflow',
+    () =>
+      emit({ type: 'result', subtype: 'success', is_error: true, result: 'Prompt is too long' }),
+  ],
   ['unknown-control', () => control('future', { subtype: 'future_request' })],
   ['bad-result', () => emit({ type: 'result', subtype: 12 })],
   [

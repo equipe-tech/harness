@@ -119,6 +119,14 @@ export const makeResponseRunner = (
                 return true
               }
               case 'ResponseEnded': {
+                yield* store.append(request.threadId, {
+                  _tag: 'ResponseEnded',
+                  runId: request.runId,
+                  responseId: request.responseId,
+                  model: request.model,
+                  usage: event.usage,
+                })
+
                 ended = Option.some(event)
 
                 return false

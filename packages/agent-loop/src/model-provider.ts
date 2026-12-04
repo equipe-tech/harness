@@ -1,4 +1,5 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { ModelUsage } from '@harness/contracts/thread-event'
 import { Context, Data, Effect, Layer, Stream } from 'effect'
 import type { Option } from 'effect'
 
@@ -39,13 +40,6 @@ export type ModelRequest = ModelConfiguration & {
   readonly tools: ReadonlyArray<ToolDefinition>
 }
 
-export type ModelUsage = {
-  readonly input: number
-  readonly output: number
-  readonly cacheRead: number
-  readonly cacheWrite: number
-}
-
 export type ProviderEvent =
   | { readonly _tag: 'AccountBound'; readonly account: string }
   | { readonly _tag: 'TextDelta'; readonly text: string }
@@ -69,6 +63,7 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
     | 'AccountChanged'
     | 'RateLimited'
     | 'InvalidRequest'
+    | 'ContextOverflow'
     | 'InvalidResponse'
     | 'InactivityTimeout'
     | 'ThreadBusy'

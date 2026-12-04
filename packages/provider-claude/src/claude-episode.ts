@@ -21,7 +21,23 @@ import type { ToolExchange } from './tool-exchange.ts'
 const creditsRejected =
   /third-party apps now draw from your extra usage|out of extra usage|draws? from your usage credits/i
 
+const promptTooLong = /prompt is too long/i
+
 const isSuccess = (result: CliResult) => !result.is_error && result.subtype === 'success'
+
+const resultFailure = (result: CliResult) => {
+  const details = [result.result, result.error, result.api_error, ...(result.errors ?? [])]
+
+  return details.some((detail) => typeof detail === 'string' && promptTooLong.test(detail))
+    ? new ProviderError({
+        reason: 'ContextOverflow',
+        message: 'Claude rejected the request because the prompt is too long.',
+      })
+    : new ProviderError({
+        reason: 'StreamFailed',
+        message: 'Claude CLI returned an unsuccessful result.',
+      })
+}
 
 export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {
   if (message.type === 'result' && !isSuccess(message)) {
@@ -233,12 +249,7 @@ export const streamEpisode = (
 
   const complete = (result: CliResult) => {
     if (!isSuccess(result)) {
-      return Effect.fail(
-        new ProviderError({
-          reason: 'StreamFailed',
-          message: 'Claude CLI returned an unsuccessful result.',
-        }),
-      )
+      return Effect.fail(resultFailure(result))
     }
 
     if (exchange.requiresHandoff() || pending) {

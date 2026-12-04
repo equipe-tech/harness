@@ -155,6 +155,7 @@ const reviewScenarios = () =>
         ]),
       ).pipe(Effect.result),
     ),
+    run(read('overflow').pipe(Effect.result)),
   ])
 
 const parkedHandoffCharge = () =>
@@ -485,6 +486,13 @@ describe('request and response validation', () => {
     expect(reviewCases[2]).toMatchObject({
       _tag: 'Failure',
       failure: { reason: 'InvalidResponse' },
+    })
+  })
+
+  test('reports a prompt that is too long as a context overflow', () => {
+    expect(reviewCases[5]).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'ContextOverflow' },
     })
   })
 
