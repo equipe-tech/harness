@@ -173,6 +173,57 @@ const decodeText = (bytes: Uint8Array) => {
   }
 }
 
+export const readTextStream = async (
+  chunks: ReadableStream<Uint8Array>,
+  options: ReadOptions,
+  signal: AbortSignal,
+) => {
+  const reader = chunks.getReader()
+  let cancelled: Promise<void> | undefined
+
+  const cancel = () => {
+    cancelled = reader.cancel(signal.reason)
+  }
+
+  signal.addEventListener('abort', cancel, { once: true })
+
+  try {
+    const window = new ReadWindow(options)
+    let scanned = 0
+    let complete = false
+
+    for (;;) {
+      signal.throwIfAborted()
+
+      const { done, value } = await reader.read()
+
+      signal.throwIfAborted()
+
+      if (done) {
+        return window.finish(complete ? 'window' : 'eof')
+      }
+
+      const remaining = scanLimit - scanned
+
+      complete ||= window.push(value.subarray(0, remaining))
+
+      scanned += Math.min(value.length, remaining)
+
+      if (value.length > remaining) {
+        return window.finish('budget')
+      }
+
+      if (complete && scanned < scanLimit) {
+        return window.finish('window')
+      }
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+
+    await (cancelled ?? reader.cancel())
+  }
+}
+
 const readText = async (path: string, options: ReadOptions, signal: AbortSignal) => {
   const file = Bun.file(path)
 
@@ -186,29 +237,7 @@ const readText = async (path: string, options: ReadOptions, signal: AbortSignal)
     throw new Error('Path is not a regular file.')
   }
 
-  const window = new ReadWindow(options)
-  let scanned = 0
-  let complete = false
-
-  for await (const chunk of file.slice(0, scanLimit + 1).stream()) {
-    signal.throwIfAborted()
-
-    const remaining = scanLimit - scanned
-
-    complete ||= window.push(chunk.subarray(0, remaining))
-
-    scanned += Math.min(chunk.length, remaining)
-
-    if (chunk.length > remaining) {
-      return window.finish('budget')
-    }
-
-    if (complete && scanned < scanLimit) {
-      return window.finish('window')
-    }
-  }
-
-  return window.finish(complete ? 'window' : 'eof')
+  return readTextStream(file.slice(0, scanLimit + 1).stream(), options, signal)
 }
 
 export const read = defineTool({
