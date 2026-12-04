@@ -351,6 +351,24 @@ export const recoverCells = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
     status: 'InterruptedByRestart',
   }))
 
+export const withAcceptedInput = (
+  history: ReadonlyArray<ThreadEvent>,
+  input: ReadonlyArray<PendingInput>,
+  runId: RunId,
+): ReadonlyArray<ThreadEvent> => {
+  const next = (history.at(-1)?.sequence ?? 0) + 1
+
+  return [
+    ...history,
+    ...input.map(({ inputId }, index): ThreadEvent => ({
+      _tag: 'InputAccepted',
+      inputId,
+      runId,
+      sequence: next + index,
+    })),
+  ]
+}
+
 export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> => {
   const last = events.findLast(
     (event) =>

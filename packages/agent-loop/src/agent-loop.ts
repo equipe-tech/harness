@@ -29,6 +29,7 @@ import {
   recoverCells,
   recoveryEvents,
   runAccount,
+  withAcceptedInput,
 } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -186,34 +187,15 @@ export class AgentLoop extends Context.Service<
                     ),
                   )
 
-            const plan = (
-              events: ReadonlyArray<ThreadEvent>,
-              reason: Parameters<typeof planCompaction>[0]['reason'],
-            ) =>
-              Option.flatMap(model, (capability) =>
-                planCompaction({
-                  events,
-                  runId: run.id,
-                  model: capability,
-                  systemPrompt: settings.systemPrompt,
-                  tools: modelTools.definitions,
-                  reason,
-                }),
-              )
-
-            const next = (history.at(-1)?.sequence ?? 0) + 1
-
-            const compaction = plan(
-              [
-                ...history,
-                ...input.map(({ inputId }, index): ThreadEvent => ({
-                  _tag: 'InputAccepted',
-                  inputId,
-                  runId: run.id,
-                  sequence: next + index,
-                })),
-              ],
-              overflow ? 'Overflow' : 'Trigger',
+            const compaction = Option.flatMap(model, (capability) =>
+              planCompaction({
+                events: withAcceptedInput(history, input, run.id),
+                runId: run.id,
+                model: capability,
+                systemPrompt: settings.systemPrompt,
+                tools: modelTools.definitions,
+                reason: overflow ? 'Overflow' : 'Trigger',
+              }),
             )
 
             if (overflow && Option.isNone(compaction)) {
