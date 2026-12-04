@@ -4,7 +4,8 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
 
-import { callKey, runNote } from './thread-projections.ts'
+import { callKey } from './cell-collection.ts'
+import { runNote } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 
 type Category = SummaryExcerpt['category']

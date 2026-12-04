@@ -1,7 +1,9 @@
-import type { CellId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { CellId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
+
+import { callKey, collectableCells } from './cell-collection.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -55,9 +57,6 @@ type ResponseDraft = {
   readonly responseId: ResponseId
   readonly items: Array<ResponseItem>
 }
-
-export const callKey = (runId: RunId, toolCallId: ToolCallId, nested?: CellId) =>
-  JSON.stringify([runId, toolCallId, nested])
 
 const toolProgress = (events: ReadonlyArray<ThreadEvent>) => {
   const calls = new Map<string, CallProgress>()
@@ -227,9 +226,7 @@ export const latestCompaction = (events: ReadonlyArray<ThreadEvent>) =>
   )
 
 export const heldBeforeCut = (events: ReadonlyArray<ThreadEvent>, compacting: RunId) => {
-  const owners = new Set(
-    Array.from(liveCells(events).values(), ({ runId, toolCallId }) => callKey(runId, toolCallId)),
-  )
+  const owners = collectableCells(events)
 
   return (entry: HistoryEntry) =>
     entry._tag === 'Response'

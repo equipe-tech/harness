@@ -226,7 +226,7 @@ test('holds the input of the compacting run before the cut and sizes the tail ar
   ])
 })
 
-test('keeps a response whose cell still runs between the summary and the tail', () => {
+test('holds a response between the summary and the tail until the model collects its cell', () => {
   const cellId = CellId.make('cell-1')
   const toolCallId = ToolCallId.make('call-exec')
   const first = InputId.make('input-0')
@@ -276,8 +276,7 @@ test('keeps a response whose cell still runs between the summary and the tail', 
     { _tag: 'UserMessage', text: 'start the build' },
   ] as const
 
-  expect(modelHistory(events)).toEqual([
-    ...held,
+  const execEntry = [
     {
       _tag: 'ModelResponse',
       responseId: exec,
@@ -288,12 +287,62 @@ test('keeps a response whose cell still runs between the summary and the tail', 
       toolCallId,
       outcome: { _tag: 'Completed', content: 'Cell cell-1 is running.' },
     },
-    ...tail,
+  ] as const
+
+  const readId = ToolCallId.make('call-read')
+  const readCall = { _tag: 'ToolCall', toolCallId: readId, name: 'read', arguments: {} } as const
+  const readResponse = ResponseId.make('response-read')
+  const readOutcome = { _tag: 'Completed', content: 'contents' } as const
+
+  const ended = sequenced([
+    ...events,
+    { _tag: 'CellEnded', runId, cellId, status: 'Completed' },
+    { _tag: 'ItemCompleted', runId, responseId: readResponse, item: readCall },
+    { _tag: 'ToolCallStarted', runId, toolCallId: readId },
+    { _tag: 'ToolCallFinished', runId, toolCallId: readId, outcome: readOutcome },
   ])
 
-  expect(
-    modelHistory(sequenced([...events, { _tag: 'CellEnded', runId, cellId, status: 'Completed' }])),
-  ).toEqual([...held, ...tail])
+  const readEntry = [
+    { _tag: 'ModelResponse', responseId: readResponse, items: [readCall] },
+    { _tag: 'ToolResult', toolCallId: readId, outcome: readOutcome },
+  ] as const
+
+  const waitId = ToolCallId.make('call-wait')
+
+  const waitCall = {
+    _tag: 'ToolCall',
+    toolCallId: waitId,
+    name: 'wait',
+    arguments: { cell_id: cellId },
+  } as const
+
+  const waitResponse = ResponseId.make('response-2')
+
+  const waitOutcome = { _tag: 'Completed', content: 'Script completed.' } as const
+
+  const collected = sequenced([
+    ...ended,
+    { _tag: 'ItemCompleted', runId, responseId: waitResponse, item: waitCall },
+    { _tag: 'ToolCallStarted', runId, toolCallId: waitId },
+    { _tag: 'ToolCallFinished', runId, toolCallId: waitId, outcome: waitOutcome },
+  ])
+
+  expect(modelHistory(events)).toEqual([...held, ...execEntry, ...tail])
+  expect(modelHistory(ended)).toEqual([...held, ...execEntry, ...tail, ...readEntry])
+
+  expect(modelHistory(collected)).toEqual([
+    ...held,
+    ...tail,
+    ...readEntry,
+    { _tag: 'ModelResponse', responseId: waitResponse, items: [waitCall] },
+    { _tag: 'ToolResult', toolCallId: waitId, outcome: waitOutcome },
+  ])
+
+  expect(modelHistory(sequenced([...ended, { _tag: 'RunEnded', runId }]))).toEqual([
+    ...held,
+    ...tail,
+    ...readEntry,
+  ])
 })
 
 test('keeps the first request when a category exceeds its limit', () => {
