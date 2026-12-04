@@ -14,7 +14,7 @@ import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-reg
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { makeApplyPatch } from '@harness/tools/apply-patch'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
-import { read } from '@harness/tools/read'
+import { makeRead } from '@harness/tools/read'
 import { makeSearchTools } from '@harness/tools/search-tools'
 import { Effect, Layer, Stream } from 'effect'
 import type { Schema } from 'effect'
@@ -106,8 +106,8 @@ test('reads and patches a thread file and replays both committed tool results', 
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       Layer.effect(
         ToolRegistry,
-        makeApplyPatch.pipe(Effect.map((applyPatch) => ToolRegistry.make([read, applyPatch]))),
-      ).pipe(Layer.provide(FileMutationLocks.layer)),
+        Effect.all([makeRead, makeApplyPatch]).pipe(Effect.map(ToolRegistry.make)),
+      ).pipe(Layer.provide([FileMutationLocks.layer, BunServices.layer])),
       ThreadStore.sqlite(':memory:'),
       replay(requests),
     ]),
@@ -206,8 +206,8 @@ test('replays file discovery, content matches, regex errors, and line reads to t
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       Layer.effect(
         ToolRegistry,
-        makeSearchTools.pipe(
-          Effect.map((searchTools) => ToolRegistry.make([...searchTools, read])),
+        Effect.all([makeSearchTools, makeRead]).pipe(
+          Effect.map(([searchTools, read]) => ToolRegistry.make([...searchTools, read])),
         ),
       ).pipe(Layer.provide(BunServices.layer)),
       ThreadStore.sqlite(':memory:'),
