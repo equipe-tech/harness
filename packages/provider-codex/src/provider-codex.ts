@@ -1,6 +1,6 @@
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { Data, Effect, Layer, Option, Schema, Stream } from 'effect'
+import { Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import type { HttpClientResponse } from 'effect/http'
 
@@ -61,8 +61,12 @@ const rejectResponse = Effect.fnUntraced(function* (
   )
 
   const error = Option.getOrUndefined(body)?.error
+  const { reason, message } = responsesFailure(status, error?.code, error?.type)
+  const seconds = response.headers['retry-after']
 
-  return yield* responsesFailure(status, error?.code, error?.type)
+  return yield* seconds !== undefined && /^\d+$/.test(seconds)
+    ? new ProviderError({ reason, message, retryAfter: Duration.seconds(Number(seconds)) })
+    : new ProviderError({ reason, message })
 })
 
 const makeProvider = Effect.gen(function* () {

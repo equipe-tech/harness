@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ResponseId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Option, Queue, Redacted, Stream } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Option, Queue, Redacted, Result, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { ChatGptAuth } from './chatgpt-auth.ts'
@@ -674,6 +674,20 @@ test.each([
     _tag: 'Failure',
     failure: { _tag: 'ProviderError', reason },
   })
+})
+
+const requestedWait = async (wait: string) => {
+  const result = await invoke(() =>
+    Effect.succeed(new Response(null, { status: 429, headers: { 'retry-after': wait } })),
+  )
+
+  return Result.isFailure(result) ? [result.failure.reason, result.failure.retryAfter] : []
+}
+
+test('reports the seconds that a rejected request asks to wait', async () => {
+  expect(await requestedWait('7')).toEqual(['RateLimited', Duration.seconds(7)])
+
+  expect(await requestedWait('Wed, 21 Oct 2026 07:28:00 GMT')).toEqual(['RateLimited', undefined])
 })
 
 test('reports a usage limit on HTTP 429 as a reached usage limit', async () => {
