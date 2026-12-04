@@ -164,20 +164,25 @@ export const importHistory = Effect.fnUntraced(function* (
   aliases: ToolAliases,
   checkBilling: Effect.Effect<void, ProviderError>,
 ) {
-  const model = hasDifferentSigner(request.messages, request.model)
+  const resolveAlias = hasDifferentSigner(request.messages, request.model)
+
+  if (resolveAlias && !structuredHistory(request.messages, undefined, aliases)) {
+    return 'Unrepresentable'
+  }
+
+  const model = resolveAlias
     ? yield* resolveReplayModel(process, exchange, request.model)
     : request.model
 
-  const frames = structuredHistory(request.messages, model, aliases)
-  const last = frames?.at(-1)
+  const history = structuredHistory(request.messages, model, aliases)
 
-  if (!frames || last?._tag !== 'User') {
+  if (!history) {
     return 'Unrepresentable'
   }
 
   yield* checkBilling
 
-  for (const frame of frames.slice(0, -1)) {
+  for (const frame of history.held) {
     if (frame._tag === 'Assistant') {
       yield* process.write(assistantLine(model, frame.content))
 
@@ -193,7 +198,7 @@ export const importHistory = Effect.fnUntraced(function* (
 
   yield* checkBilling
 
-  yield* process.write(userLine(last.content))
+  yield* process.write(userLine(history.last.content))
 
   return 'Imported'
 })
