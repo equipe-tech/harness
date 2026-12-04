@@ -48,11 +48,11 @@ class ReadWindow {
     this.lineNumbers = lineNumbers
   }
 
-  private append(bytes: Uint8Array) {
-    this.currentBytes += bytes.length
+  private append(chunk: Uint8Array, start: number, end: number) {
+    this.currentBytes += end - start
 
     if (this.total + 1 >= this.offset && this.currentBytes <= toolOutputLimit) {
-      this.current.push(bytes)
+      this.current.push(chunk.subarray(start, end))
     }
   }
 
@@ -94,12 +94,12 @@ class ReadWindow {
       const end = chunk.indexOf(10, start)
 
       if (end === -1) {
-        this.append(chunk.subarray(start))
+        this.append(chunk, start, chunk.length)
 
         break
       }
 
-      this.append(chunk.subarray(start, end + 1))
+      this.append(chunk, start, end + 1)
 
       this.endLine()
 
