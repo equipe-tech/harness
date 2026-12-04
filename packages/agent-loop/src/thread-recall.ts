@@ -1,14 +1,13 @@
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Option, Result, Schema } from 'effect'
+import { Option, Result } from 'effect'
+import type { Schema } from 'effect'
 
-import { callKey } from './cell-collection.ts'
+import { callKey, waitedCell } from './cell-collection.ts'
 import { clipExcerpt, jsonText, outcomeOutput, outcomeStatus } from './event-text.ts'
 import { runNote } from './thread-projections.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 export const recallToolName = 'recall'
-
-const waitToolName = 'wait'
 
 export type RecallRequest = {
   readonly query?: string
@@ -25,11 +24,6 @@ type RecallableEvent = {
 }
 
 type ToolCall = { readonly name: string; readonly arguments: Schema.Json }
-
-const WaitArguments = Schema.decodeUnknownOption(Schema.Struct({ cell_id: Schema.String }))
-
-const waitedCell = ({ name, arguments: input }: ToolCall) =>
-  name === waitToolName ? Option.map(WaitArguments(input), ({ cell_id }) => cell_id) : Option.none()
 
 export const recallResults = (events: ReadonlyArray<ThreadEvent>): ReadonlySet<string> => {
   const observed = new Map<string, string>()

@@ -9,7 +9,7 @@ export const waitToolName = 'wait'
 
 const decodeWaitArguments = Schema.decodeUnknownOption(Schema.Struct({ cell_id: Schema.String }))
 
-const waitedCell = ({
+export const waitedCell = ({
   name,
   arguments: input,
 }: {
