@@ -7,6 +7,7 @@ import type { ModelCapability } from './model-provider.ts'
 import {
   contextMessages,
   entryMessages,
+  heldBeforeCut,
   latestCompaction,
   modelContext,
 } from './thread-projections.ts'
@@ -27,20 +28,17 @@ type CompactionInput = {
 const triggerFraction = 0.8
 const retainedFraction = 0.5
 const summaryFraction = 0.02
-const charactersPerToken = 4
+const assumedCharactersPerToken = 4
+const assumedFraction = 0.05
 const summaryBudget = { minimum: 1000, maximum: 32_000 }
 
 const characters = (messages: ReadonlyArray<ModelMessage>) => JSON.stringify(messages).length
 
-const tokens = (size: number) => Math.ceil(size / charactersPerToken)
-
-const entryTokens = (entry: HistoryEntry) => tokens(characters(entryMessages(entry)))
-
 const laterMessages = (
-  { running, tail }: ModelContext,
+  { held, tail }: ModelContext,
   response: Extract<ThreadEvent, { _tag: 'ResponseEnded' }>,
 ) => {
-  const entries = [...running, ...tail]
+  const entries = [...held, ...tail]
 
   const index = entries.findIndex(
     (entry) => entry._tag === 'Response' && entry.response.responseId === response.responseId,
@@ -72,20 +70,32 @@ export const estimateContext = (
       event.usage.input + event.usage.cacheRead + event.usage.cacheWrite > 0,
   )
 
+  const request =
+    systemPrompt.length + JSON.stringify(tools).length + characters(contextMessages(context))
+
   if (!measured) {
-    return tokens(
-      systemPrompt.length + JSON.stringify(tools).length + characters(contextMessages(context)),
-    )
+    return {
+      tokens: Math.ceil(request / assumedCharactersPerToken),
+      charactersPerToken: assumedCharactersPerToken,
+    }
   }
 
   const { input, output, cacheRead, cacheWrite } = measured.usage
+  const used = input + output + cacheRead + cacheWrite
+  const later = characters(laterMessages(context, measured))
+  const assumed = model.contextWindow * assumedFraction
 
-  return (
-    input + output + cacheRead + cacheWrite + tokens(characters(laterMessages(context, measured)))
-  )
+  const charactersPerToken =
+    (request - later + assumed * assumedCharactersPerToken) / (used + assumed)
+
+  return { tokens: used + Math.ceil(later / charactersPerToken), charactersPerToken }
 }
 
-const firstKeptEntry = (tail: ReadonlyArray<HistoryEntry>, retained: number) => {
+const firstKeptEntry = (
+  tail: ReadonlyArray<HistoryEntry>,
+  size: (entry: HistoryEntry) => number,
+  retained: number,
+) => {
   const lastResponse = tail.findLastIndex(({ _tag }) => _tag === 'Response')
 
   if (lastResponse < 1) {
@@ -93,12 +103,12 @@ const firstKeptEntry = (tail: ReadonlyArray<HistoryEntry>, retained: number) => 
   }
 
   let cut = lastResponse
-  let kept = tail.slice(lastResponse).reduce((sum, entry) => sum + entryTokens(entry), 0)
+  let kept = tail.slice(lastResponse).reduce((sum, entry) => sum + size(entry), 0)
 
   for (let index = lastResponse - 1; index >= 1; index -= 1) {
     const entry = tail[index]
 
-    kept += entry ? entryTokens(entry) : 0
+    kept += entry ? size(entry) : 0
 
     if (kept > retained) {
       break
@@ -113,16 +123,29 @@ const firstKeptEntry = (tail: ReadonlyArray<HistoryEntry>, retained: number) => 
 export const planCompaction = (input: CompactionInput): Option.Option<HistoryCompaction> => {
   const { events, runId, model, reason } = input
   const context = modelContext(events)
-  const estimate = estimateContext(input, context)
+  const { tokens, charactersPerToken } = estimateContext(input, context)
   const window = model.contextWindow
 
-  if (reason === 'Trigger' && estimate < window * triggerFraction) {
+  if (reason === 'Trigger' && tokens < window * triggerFraction) {
     return Option.none()
   }
 
-  const retained = retainedFraction * (reason === 'Overflow' ? Math.min(window, estimate) : window)
+  const held = heldBeforeCut(events, runId)
 
-  return firstKeptEntry(context.tail, retained).pipe(
+  const entryTokens = (entry: HistoryEntry) =>
+    Math.ceil(characters(entryMessages(entry)) / charactersPerToken)
+
+  const heldTokens = [...context.held, ...context.tail]
+    .filter(held)
+    .reduce((sum, entry) => sum + entryTokens(entry), 0)
+
+  const retained = retainedFraction * (reason === 'Overflow' ? Math.min(window, tokens) : window)
+
+  return firstKeptEntry(
+    context.tail,
+    (entry) => (held(entry) ? 0 : entryTokens(entry)),
+    retained - heldTokens,
+  ).pipe(
     Option.map(({ sequence: firstKept }): HistoryCompaction => {
       const previous = latestCompaction(events)
 

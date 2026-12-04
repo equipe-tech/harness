@@ -22,6 +22,7 @@ export type HistoryEntry =
   | {
       readonly _tag: 'Message'
       readonly sequence: number
+      readonly runId: RunId
       readonly message: Extract<ModelMessage, { _tag: 'UserMessage' | 'RunNote' }>
     }
   | {
@@ -34,12 +35,12 @@ export type HistoryEntry =
 
 export type HistoryCut = Pick<
   Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>,
-  'firstKept' | 'summary'
+  'firstKept' | 'summary' | 'runId'
 >
 
 export type ModelContext = {
   readonly summary: Option.Option<string>
-  readonly running: ReadonlyArray<HistoryEntry>
+  readonly held: ReadonlyArray<HistoryEntry>
   readonly tail: ReadonlyArray<HistoryEntry>
 }
 
@@ -105,18 +106,29 @@ const responseEntry = (
 
 export const runNote = (
   event: ThreadEvent,
-): Extract<ModelMessage, { _tag: 'RunNote' }> | undefined => {
+):
+  | {
+      readonly runId: RunId
+      readonly message: Extract<ModelMessage, { _tag: 'RunNote' }>
+    }
+  | undefined => {
   if (event._tag === 'RunCancelled') {
     return {
-      _tag: 'RunNote',
-      text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+      runId: event.runId,
+      message: {
+        _tag: 'RunNote',
+        text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+      },
     }
   }
 
   if (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart') {
     return {
-      _tag: 'RunNote',
-      text: `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed.`,
+      runId: event.runId,
+      message: {
+        _tag: 'RunNote',
+        text: `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed.`,
+      },
     }
   }
 
@@ -142,6 +154,7 @@ const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<Histo
         history.push({
           _tag: 'Message',
           sequence,
+          runId: event.runId,
           message: { _tag: 'UserMessage', text: input.text },
         })
 
@@ -152,7 +165,7 @@ const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<Histo
     const note = runNote(event)
 
     if (note) {
-      history.push({ _tag: 'Message', sequence, message: note })
+      history.push({ _tag: 'Message', sequence, runId: note.runId, message: note.message })
     }
 
     if (event._tag !== 'ItemCompleted') {
@@ -213,6 +226,19 @@ export const latestCompaction = (events: ReadonlyArray<ThreadEvent>) =>
     ),
   )
 
+export const heldBeforeCut = (events: ReadonlyArray<ThreadEvent>, compacting: RunId) => {
+  const owners = new Set(
+    Array.from(liveCells(events).values(), ({ runId, toolCallId }) => callKey(runId, toolCallId)),
+  )
+
+  return (entry: HistoryEntry) =>
+    entry._tag === 'Response'
+      ? entry.response.items.some(
+          (item) => item._tag === 'ToolCall' && owners.has(callKey(entry.runId, item.toolCallId)),
+        )
+      : entry.message._tag === 'UserMessage' && entry.runId === compacting
+}
+
 export const modelContext = (
   events: ReadonlyArray<ThreadEvent>,
   cut: Option.Option<HistoryCut> = latestCompaction(events),
@@ -220,25 +246,15 @@ export const modelContext = (
   const entries = historyEntries(events)
 
   if (Option.isNone(cut)) {
-    return { summary: Option.none(), running: [], tail: entries }
+    return { summary: Option.none(), held: [], tail: entries }
   }
 
-  const { firstKept, summary } = cut.value
-
-  const owners = new Set(
-    Array.from(liveCells(events).values(), ({ runId, toolCallId }) => callKey(runId, toolCallId)),
-  )
+  const { firstKept, summary, runId } = cut.value
+  const held = heldBeforeCut(events, runId)
 
   return {
     summary: Option.some(summary),
-    running: entries.filter(
-      (entry) =>
-        entry.sequence < firstKept &&
-        entry._tag === 'Response' &&
-        entry.response.items.some(
-          (item) => item._tag === 'ToolCall' && owners.has(callKey(entry.runId, item.toolCallId)),
-        ),
-    ),
+    held: entries.filter((entry) => entry.sequence < firstKept && held(entry)),
     tail: entries.filter((entry) => entry.sequence >= firstKept),
   }
 }
@@ -248,10 +264,10 @@ export const entryMessages = (entry: HistoryEntry): ReadonlyArray<ModelMessage> 
 
 export const contextMessages = ({
   summary,
-  running,
+  held,
   tail,
 }: ModelContext): ReadonlyArray<ModelMessage> => {
-  const messages = [...running, ...tail].flatMap(entryMessages)
+  const messages = [...held, ...tail].flatMap(entryMessages)
 
   return Option.match(summary, {
     onNone: () => messages,

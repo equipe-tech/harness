@@ -26,10 +26,10 @@ The agent loop compacts the history before a model request, without a model requ
 A compaction is one event that holds a compiled summary and the position where the model context now starts. The model recovers older events with a recall tool.
 
 1. **One check point.** Before each model request, the loop estimates the size of the model context. At or above the trigger, it compacts before it builds the request. This point covers the start of a run, the requests inside a run, and a switch to a model with a smaller context window.
-2. **Estimate.** The loop takes the usage of the last response that the same model completed since the latest compaction. It adds four characters per token for every later entry. Without such a response, it estimates every entry, the system prompt, and the tool definitions.
+2. **Estimate.** The loop takes the usage of the last response that the same model completed since the latest compaction. That usage and the characters of its request give the characters per token of the thread. The loop weighs this ratio against a default of four characters per token, which counts as 5% of the context window. A small request therefore does not set the ratio. The loop adds every later entry at that ratio. Without such a response, it estimates every entry, the system prompt, and the tool definitions at the default.
 3. **Thresholds.** The trigger and the retained tail are fractions of the model's context window. They start at 80% and 50%.
-4. **Cut.** A cut falls between two complete entries. An entry is a user message, a run note, or a model response with all its tool results. The loop takes the earliest cut whose tail fits the retained size. If no tail fits, it takes the latest cut that keeps the last model response and every entry after it.
-5. **Running cells.** A response that started a cell that still runs stays in the model context unchanged, between the summary and the tail. The model can still `wait` on that cell.
+4. **Cut.** A cut falls between two complete entries. An entry is a user message, a run note, or a model response with all its tool results. The loop takes the earliest cut whose tail fits the retained size, at the ratio of the estimate. If no tail fits, it takes the latest cut that keeps the last model response and every entry after it.
+5. **Held entries.** Two kinds of entry before the cut stay in the model context unchanged, between the summary and the tail. A response that started a cell that still runs stays, so the model can still `wait` on that cell. The user input that the compacting run accepted stays, so the request in progress keeps its full text. Held entries count against the retained size.
 6. **Summary.** The loop compiles the summary from the events before the cut. It keeps excerpts of user requests, file operations, tool results, failures, assistant text, and run notes. A tool result is the result of a call that the model made, so the calls of a cell appear only through the output of the cell. Each excerpt carries the sequence of its source event. Each category has a maximum number of excerpts, and the summary has a character budget that derives from the context window.
 7. **Stored excerpts.** The compaction event stores its excerpts as data. The next compaction merges new excerpts into them. It never summarizes a summary.
 8. **File operations.** A tool can declare the files that a call reads or changes. The summary records the latest read and the latest change of each file from calls that completed, including the calls of a cell. Other tools appear only as result excerpts.
@@ -48,6 +48,7 @@ Command sessions are not kept in the model context like running cells, because t
 - A model request never carries a tool call without its result, or a tool result without its call.
 - The last model response and every entry after it stay in the tail, so input that no model request has carried yet is never summarized.
 - A response that started a running cell stays in the model context until the cell ends.
+- The user input that the compacting run accepted stays in the model context until a later run compacts.
 - Every excerpt in a summary names an event of the same thread that recall can return.
 
 ## Contract
@@ -73,6 +74,7 @@ Command sessions are not kept in the model context like running cells, because t
 A long run keeps working past the context limit without a second model request and without a new provider failure path.
 Each compaction invalidates the provider cache, and the next request sends the retained context uncached.
 The compiled summary is lossy. It cuts assistant text to a short excerpt, so reasons and next steps survive mainly in the retained tail and through recall.
+A run whose input exceeds the retained size keeps only its last response in the tail.
 The trigger, the tail, the excerpt limits, and the character budget are tuning choices in the owning module.
 A model stage for the summary needs an evaluation on long histories with several compactions first.
 The Claude provider recognizes an overflow by the error text of the CLI. That text needs a check against the real CLI.

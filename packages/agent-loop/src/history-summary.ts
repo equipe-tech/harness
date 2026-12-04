@@ -158,7 +158,7 @@ const eventExcerpt = (
     case 'CellEnded': {
       const note = runNote(event)
 
-      return note ? [{ category: 'RunNote', source, text: note.text }] : []
+      return note ? [{ category: 'RunNote', source, text: note.message.text }] : []
     }
     default:
       return []

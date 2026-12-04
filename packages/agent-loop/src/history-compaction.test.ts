@@ -22,17 +22,18 @@ const introduction = [
 const turn = (index: number, size: number, usage = noUsage): ReadonlyArray<ThreadEventData> => {
   const inputId = InputId.make(`input-${index}`)
   const responseId = ResponseId.make(`response-${index}`)
+  const earlier = RunId.make(`run-${index}`)
 
   return [
     { _tag: 'InputQueued', inputId, text: `request ${index}`, delivery: 'Interrupt' },
-    { _tag: 'InputAccepted', inputId, runId },
+    { _tag: 'InputAccepted', inputId, runId: earlier },
     {
       _tag: 'ItemCompleted',
-      runId,
+      runId: earlier,
       responseId,
       item: { _tag: 'AssistantText', text: answer(index, size) },
     },
-    { _tag: 'ResponseEnded', runId, responseId, model: 'stub', usage },
+    { _tag: 'ResponseEnded', runId: earlier, responseId, model: 'stub', usage },
   ]
 }
 
@@ -45,12 +46,12 @@ const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<Thread
 const plan = (
   events: ReadonlyArray<ThreadEvent>,
   reason: 'Trigger' | 'Overflow' = 'Trigger',
-  model = 'stub',
+  contextWindow = 1000,
 ) =>
   planCompaction({
     events,
     runId,
-    model: { id: model, contextWindow: 1000 },
+    model: { id: 'stub', contextWindow },
     systemPrompt: 'prompt',
     tools: [],
     reason,
@@ -141,8 +142,50 @@ test('measures the context from the last usage of the same model', () => {
       tools: [],
     })
 
-  expect(estimate('stub')).toBe(861)
-  expect(estimate('other')).toBe(87)
+  expect(estimate('stub')).toEqual({ tokens: 928, charactersPerToken: 502 / 900 })
+  expect(estimate('other')).toEqual({ tokens: 87, charactersPerToken: 4 })
+})
+
+test('sizes the tail with the characters per token that the last usage implies', () => {
+  const events = sequenced([
+    ...turns(0, 5, 400),
+    ...turn(5, 400, { input: 1500, output: 150, cacheRead: 0, cacheWrite: 0 }),
+  ])
+
+  const compaction = plan(events, 'Trigger', 2000)
+
+  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(14))
+})
+
+test('holds the input of the compacting run before the cut and sizes the tail around it', () => {
+  const inputId = InputId.make('input-held')
+  const text = `held request ${'y'.repeat(1200)}`
+
+  const events = sequenced([
+    ...turn(0, 400),
+    { _tag: 'InputQueued', inputId, text, delivery: 'Interrupt' },
+    { _tag: 'InputAccepted', inputId, runId },
+    ...[1, 2, 3, 4].map((index): ThreadEventData => ({
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make(`response-${index}`),
+      item: { _tag: 'AssistantText', text: answer(index, 600) },
+    })),
+  ])
+
+  const compaction = Option.getOrThrow(plan(events))
+
+  expect(compaction.firstKept).toBe(10)
+
+  expect(modelHistory(sequenced([...events, compaction]))).toEqual([
+    { _tag: 'RunNote', text: compaction.summary },
+    { _tag: 'UserMessage', text },
+    {
+      _tag: 'ModelResponse',
+      responseId: ResponseId.make('response-4'),
+      items: [{ _tag: 'AssistantText', text: answer(4, 600) }],
+    },
+  ])
 })
 
 test('keeps a response whose cell still runs between the summary and the tail', () => {
@@ -190,8 +233,13 @@ test('keeps a response whose cell still runs between the summary and the tail', 
 
   const tail = [{ _tag: 'UserMessage', text: 'check it' }] as const
 
-  expect(modelHistory(events)).toEqual([
+  const held = [
     { _tag: 'RunNote', text: 'summary' },
+    { _tag: 'UserMessage', text: 'start the build' },
+  ] as const
+
+  expect(modelHistory(events)).toEqual([
+    ...held,
     {
       _tag: 'ModelResponse',
       responseId: exec,
@@ -207,7 +255,7 @@ test('keeps a response whose cell still runs between the summary and the tail', 
 
   expect(
     modelHistory(sequenced([...events, { _tag: 'CellEnded', runId, cellId, status: 'Completed' }])),
-  ).toEqual([{ _tag: 'RunNote', text: 'summary' }, ...tail])
+  ).toEqual([...held, ...tail])
 })
 
 test('keeps the first request when a category exceeds its limit', () => {
