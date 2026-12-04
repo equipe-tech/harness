@@ -58,35 +58,42 @@ const itemLine = Match.type<TurnItem>().pipe(
   }),
 )
 
-const eventLine = Match.type<ThreadEvent>().pipe(
-  Match.tagsExhaustive({
-    InputQueued: () => undefined,
-    InputAccepted: () => 'Input accepted.',
-    ItemCompleted: ({ item }) => itemLine(item),
-    ResponseEnded: () => undefined,
-    CellStarted: ({ cellId }) => `Cell ${cellId.slice(0, 8)} started.`,
-    CellEnded: ({ cellId, status }) => `Cell ${cellId.slice(0, 8)} ${status}.`,
-    ToolCallStarted: ({ toolCallId, nested }) =>
-      nested && `${nestedPrefix(nested)}${call(toolCallId, nested.name, nested.arguments)}`,
-    ToolCallFinished: ({ toolCallId, outcome, nested }) => {
-      const text = outcomePreview(outcome)
+const eventLine = (now: () => number) =>
+  Match.type<ThreadEvent>().pipe(
+    Match.tagsExhaustive({
+      InputQueued: () => undefined,
+      InputAccepted: () => 'Input accepted.',
+      ItemCompleted: ({ item }) => itemLine(item),
+      ResponseEnded: () => undefined,
+      ResponseRetryScheduled: ({ reason, attempt, retryAt }) =>
+        `Model request failed (${reason}). Retry ${attempt} in ${Math.max(0, Math.ceil((retryAt - now()) / 1000))}s.`,
+      CellStarted: ({ cellId }) => `Cell ${cellId.slice(0, 8)} started.`,
+      CellEnded: ({ cellId, status }) => `Cell ${cellId.slice(0, 8)} ${status}.`,
+      ToolCallStarted: ({ toolCallId, nested }) =>
+        nested && `${nestedPrefix(nested)}${call(toolCallId, nested.name, nested.arguments)}`,
+      ToolCallFinished: ({ toolCallId, outcome, nested }) => {
+        const text = outcomePreview(outcome)
 
-      return `${nested ? nestedPrefix(nested) : ''}Result (${toolCallId.slice(0, 12)}) ${outcome._tag}${text ? `: ${text}` : ''}`
-    },
-    ProviderAccountBound: () => undefined,
-    ProviderAccountChanged: () => 'Provider account changed.',
-    HistoryCompacted: () => 'History compacted.',
-    RunCancelled: () => 'Run cancelled.',
-    RunEnded: () => undefined,
-  }),
-)
+        return `${nested ? nestedPrefix(nested) : ''}Result (${toolCallId.slice(0, 12)}) ${outcome._tag}${text ? `: ${text}` : ''}`
+      },
+      ProviderAccountBound: () => undefined,
+      ProviderAccountChanged: () => 'Provider account changed.',
+      HistoryCompacted: () => 'History compacted.',
+      RunCancelled: () => 'Run cancelled.',
+      RunEnded: () => undefined,
+    }),
+  )
 
 type TimelineWriter = {
   readonly text: (text: string) => void
   readonly line: (line: string) => void
 }
 
-export const makeTimeline = (writer: TimelineWriter): ((entry: RunOutput) => void) => {
+export const makeTimeline = (
+  writer: TimelineWriter,
+  now: () => number,
+): ((entry: RunOutput) => void) => {
+  const describe = eventLine(now)
   let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
 
   const renderDelta = (responseId: ResponseId, text: string) => {
@@ -120,7 +127,7 @@ export const makeTimeline = (writer: TimelineWriter): ((entry: RunOutput) => voi
       return
     }
 
-    const line = eventLine(event)
+    const line = describe(event)
 
     if (line) {
       writer.line(line)

@@ -85,6 +85,8 @@ Compaction and code mode follow in [ADR-0013](0013-compact-the-history-without-a
 
 2026-12-03: A tool can choose its run lock mode from validated arguments. `exec_command` and nonempty `write_stdin` calls take the exclusive lock. Empty polls take no lock. A cooperative tool marks when its side effect starts. Cancel and interrupt stop it before that boundary and request a running result after it. See [ADR-0019](0019-run-tools-without-approvals-or-a-sandbox.md).
 
+2026-12-04: The loop now makes the retry of item 8 itself for a transient failure, and commits `ResponseRetryScheduled` before the wait. A second `run` call still continues a run that another failure left open. See [ADR-0021](0021-retry-transient-model-request-failures.md).
+
 ## References
 
 - Codex sampling loop and tool dispatch at item close: [`codex-rs/core/src/session/turn.rs` at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/session/turn.rs).

@@ -248,7 +248,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
       () => Stream.make(responseEnded('Stop', true)),
       () =>
         Stream.fail(
-          new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+          new ProviderError({ reason: 'ProviderUnavailable', message: 'Fixture stream failed.' }),
         ),
     ])
 
@@ -289,7 +289,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
   const { queued, events, initialRun, after } = observed
   const resumed = after.requestAt(0)
 
-  expect(queued.failure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(queued.failure).toMatchObject({ _tag: 'ProviderError', reason: 'ProviderUnavailable' })
   expect(resumed.runId).toBe(initialRun)
 
   expect(resumed.messages).toEqual([
@@ -330,7 +330,10 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
         Stream.make(call).pipe(
           Stream.concat(
             Stream.fail(
-              new ProviderError({ reason: 'StreamFailed', message: 'Fixture stream failed.' }),
+              new ProviderError({
+                reason: 'ProviderUnavailable',
+                message: 'Fixture stream failed.',
+              }),
             ),
           ),
         ),
@@ -374,7 +377,11 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
     }
   })
 
-  expect(observed.initialFailure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(observed.initialFailure).toMatchObject({
+    _tag: 'ProviderError',
+    reason: 'ProviderUnavailable',
+  })
+
   expect(observed.resumedRun).toBe(observed.initialRun)
 
   expect(observed.retry).toMatchObject({

@@ -347,6 +347,8 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
           run: { ...run, done, callIds: new Set() },
           stop,
           compactedForOverflow: false,
+          retries: 0,
+          startAt: 0,
           executeCall: execute,
           request: {
             threadId: thread,

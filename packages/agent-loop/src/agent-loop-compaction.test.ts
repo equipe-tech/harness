@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId } from '@harness/contracts/ids'
-import { Effect, Stream } from 'effect'
+import { Duration, Effect, Stream } from 'effect'
 
 import {
   assistantText,
@@ -135,6 +135,33 @@ test('fails the run when the request overflows again after the compaction', asyn
   expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'ContextOverflow' } })
   expect(compactions(events)).toHaveLength(1)
   expect(provider.requests).toHaveLength(4)
+})
+
+test('fails the run when a retry of the compacted request overflows again', async () => {
+  const provider = scriptedProvider([
+    answerLong,
+    () => Stream.make(assistantText('short answer'), responseEnded()),
+    overflow,
+    () =>
+      Stream.fail(
+        new ProviderError({
+          reason: 'RateLimited',
+          message: 'Fixture rate limit.',
+          retryAfter: Duration.zero,
+        }),
+      ),
+    overflow,
+  ])
+
+  const { result, events } = await converse(provider, [
+    'first request',
+    'second request',
+    'third request',
+  ])
+
+  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'ContextOverflow' } })
+  expect(compactions(events)).toHaveLength(1)
+  expect(provider.requests).toHaveLength(5)
 })
 
 test('fails the run when an overflow leaves nothing to compact', async () => {

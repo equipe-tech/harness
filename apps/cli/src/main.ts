@@ -249,7 +249,7 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
     const writer = makeWriter()
     const started = yield* Clock.monotonicTimeNanos
 
-    const renderEntry = makeTimeline(writer)
+    const renderEntry = makeTimeline(writer, Date.now)
 
     const render = (entry: RunOutput) =>
       Effect.sync(() => {

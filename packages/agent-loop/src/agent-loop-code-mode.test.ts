@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import {
@@ -305,7 +305,25 @@ test('bounds the nested arguments and results committed by one cell', async () =
   })
 })
 
-test('collects a yielded cell after retrying a failed provider response', async () => {
+test.each([
+  {
+    name: 'a second run call',
+    failure: new ProviderError({ reason: 'ProviderUnavailable', message: 'Connection lost.' }),
+    resume: (loop: AgentLoop['Service']) =>
+      Effect.flip(loop.run(thread)).pipe(Effect.andThen(loop.run(thread))),
+    retries: 0,
+  },
+  {
+    name: 'a retry',
+    failure: new ProviderError({
+      reason: 'RateLimited',
+      message: 'Fixture rate limit.',
+      retryAfter: Duration.zero,
+    }),
+    resume: (loop: AgentLoop['Service']) => loop.run(thread),
+    retries: 1,
+  },
+])('collects a yielded cell after $name', async ({ failure, resume, retries }) => {
   const entered = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()
 
@@ -320,9 +338,7 @@ test('collects a yielded cell after retrying a failed provider response', async 
     () =>
       Stream.fromEffect(Deferred.await(entered)).pipe(
         Stream.drain,
-        Stream.concat(
-          Stream.fail(new ProviderError({ reason: 'StreamFailed', message: 'Connection lost.' })),
-        ),
+        Stream.concat(Stream.fail(failure)),
       ),
     ({ messages }) =>
       Stream.fromEffect(
@@ -336,7 +352,7 @@ test('collects a yielded cell after retrying a failed provider response', async 
     run: () => signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as('retained')),
   })
 
-  const { failure, events } = await withLoop(
+  const events = await withLoop(
     provider,
     [hold],
     Effect.gen(function* () {
@@ -345,15 +361,13 @@ test('collects a yielded cell after retrying a failed provider response', async 
 
       yield* loop.submit(thread, 'Run a cell.', 'Interrupt')
 
-      const failure = yield* Effect.flip(loop.run(thread))
+      yield* resume(loop)
 
-      yield* loop.run(thread)
-
-      return { failure, events: yield* store.read(thread) }
+      return yield* store.read(thread)
     }),
   )
 
-  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(events.filter((event) => event._tag === 'ResponseRetryScheduled')).toHaveLength(retries)
   expect(provider.requestAt(2).runId).toBe(provider.requestAt(0).runId)
 
   expect(provider.requestAt(3).messages.at(-1)).toMatchObject({

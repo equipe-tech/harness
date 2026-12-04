@@ -1,7 +1,7 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import type { ModelUsage } from '@harness/contracts/thread-event'
+import type { ModelUsage, RetriedFailure } from '@harness/contracts/thread-event'
 import { Context, Data, Effect, Layer, Stream } from 'effect'
-import type { Option } from 'effect'
+import type { Duration, Option } from 'effect'
 
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
@@ -54,21 +54,17 @@ export type ProviderEvent =
 export class ProviderError extends Data.TaggedError('ProviderError')<{
   readonly message: string
   readonly reason:
-    | 'StreamFailed'
-    | 'MissingResponseEnd'
+    | RetriedFailure
     | 'DuplicateToolCall'
-    | 'TransportFailed'
-    | 'ProviderFailed'
     | 'ProviderUnavailable'
     | 'BillingRestricted'
     | 'AccountChanged'
-    | 'RateLimited'
     | 'UsageLimitReached'
     | 'InvalidRequest'
     | 'ContextOverflow'
     | 'InvalidResponse'
-    | 'InactivityTimeout'
     | 'ThreadBusy'
+  readonly retryAfter?: Duration.Duration
 }> {}
 
 interface ModelProviderService {

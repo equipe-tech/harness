@@ -1,27 +1,18 @@
 import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
-import {
-  Context,
-  Deferred,
-  Effect,
-  Layer,
-  Option,
-  PubSub,
-  RcMap,
-  Result,
-  Semaphore,
-  Stream,
-  TxReentrantLock,
-} from 'effect'
+import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Result, Stream } from 'effect'
 
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools } from './code-mode-tools.ts'
 import { planCompaction } from './history-compaction.ts'
 import type { FileOperations } from './history-summary.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
+import { retriesAfter, scheduleRetry } from './response-retry.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
+import { idle, makeControl, makeRun } from './thread-control.ts'
+import type { ThreadControl } from './thread-control.ts'
 import {
   activeRun,
   contextMessages,
@@ -44,44 +35,17 @@ import { ToolFailure, ToolRegistry, ToolWorkingDirectory } from './tool-registry
 
 export type AgentLoopError = ProviderError | ThreadStoreError
 
-type Idle = { readonly _tag: 'Idle' }
-
-type Settling = {
-  readonly _tag: 'Settling'
-  readonly run: Run
-  readonly stop: Streaming['stop']
+type RequestStart = {
+  readonly overflow?: ProviderError
+  readonly compactedForOverflow: boolean
+  readonly retries: number
+  readonly startAt: number
 }
 
-type RunPhase = Idle | Streaming | Settling
+const firstRequest: RequestStart = { compactedForOverflow: false, retries: 0, startAt: 0 }
 
-type ThreadControl = {
-  readonly gate: Semaphore.Semaphore
-  readonly runner: Semaphore.Semaphore
-  phase: RunPhase
-}
-
-const idle: Idle = { _tag: 'Idle' }
-
-const makeControl = Effect.sync((): ThreadControl => ({
-  gate: Semaphore.makeUnsafe(1),
-  runner: Semaphore.makeUnsafe(1),
-  phase: idle,
-}))
-
-const makeRun = (id: RunId, history: ReadonlyArray<ThreadEvent>, done: Run['done']) =>
-  Effect.gen(function* () {
-    const lock = yield* TxReentrantLock.make()
-    const cancel = yield* Deferred.make<void>()
-    const callIds = new Set<ToolCallId>()
-
-    for (const event of history) {
-      if (event._tag === 'ItemCompleted' && event.runId === id && event.item._tag === 'ToolCall') {
-        callIds.add(event.item.toolCallId)
-      }
-    }
-
-    return { id, lock, cancel, callIds, done } satisfies Run
-  })
+const interruptInput = (history: ReadonlyArray<ThreadEvent>) =>
+  pendingInput(history).filter(({ delivery }) => delivery === 'Interrupt')
 
 export class AgentLoop extends Context.Service<
   AgentLoop,
@@ -151,7 +115,7 @@ export class AgentLoop extends Context.Service<
           run: Run,
           history: ReadonlyArray<ThreadEvent>,
           input: ReadonlyArray<PendingInput>,
-          overflow?: ProviderError,
+          { overflow, compactedForOverflow, retries, startAt }: RequestStart = firstRequest,
         ) =>
           Effect.gen(function* () {
             const stop = Deferred.makeUnsafe<void>()
@@ -237,7 +201,9 @@ export class AgentLoop extends Context.Service<
                 tools: modelTools.definitions,
               },
               stop,
-              compactedForOverflow: overflow !== undefined,
+              compactedForOverflow,
+              retries,
+              startAt,
               executeCall: makeToolPipeline(store, modelTools, directories),
             }
 
@@ -284,17 +250,35 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
-        const compactOrFail = (phase: Streaming, failure: ProviderError, produced: boolean) =>
+        const retryOrFail = (phase: Streaming, failure: ProviderError) =>
+          Effect.gen(function* () {
+            const history = yield* store.read(threadId)
+            const input = interruptInput(history)
+            const retry = yield* scheduleRetry(store, phase, failure, input.length > 0)
+
+            if (Option.isNone(retry)) {
+              return yield* failRun(phase.run, failure)
+            }
+
+            const { scheduled, start } = retry.value
+
+            return yield* openResponse(phase.run, [...history, scheduled], input, {
+              ...start,
+              compactedForOverflow: phase.compactedForOverflow,
+            })
+          })
+
+        const recoverOrFail = (phase: Streaming, failure: ProviderError, produced: boolean) =>
           failure.reason === 'ContextOverflow' && !phase.compactedForOverflow && !produced
             ? Effect.flatMap(store.read(threadId), (history) =>
-                openResponse(
-                  phase.run,
-                  history,
-                  pendingInput(history).filter(({ delivery }) => delivery === 'Interrupt'),
-                  failure,
-                ),
+                openResponse(phase.run, history, interruptInput(history), {
+                  ...firstRequest,
+                  overflow: failure,
+                  compactedForOverflow: true,
+                  retries: phase.retries,
+                }),
               )
-            : failRun(phase.run, failure)
+            : retryOrFail(phase, failure)
 
         const advance = (
           phase: Streaming,
@@ -320,12 +304,12 @@ export class AgentLoop extends Context.Service<
                 }
 
                 if (failure) {
-                  return yield* compactOrFail(phase, failure, produced)
+                  return yield* recoverOrFail(phase, failure, produced)
                 }
 
                 if (Option.isNone(ended) && !interrupted) {
-                  return yield* failRun(
-                    run,
+                  return yield* retryOrFail(
+                    phase,
                     new ProviderError({
                       reason: 'MissingResponseEnd',
                       message: 'The provider stream ended without a response end.',
@@ -342,7 +326,10 @@ export class AgentLoop extends Context.Service<
                 })
 
                 if (step._tag === 'Continue') {
-                  return yield* openResponse(run, history, step.input)
+                  return yield* openResponse(run, history, step.input, {
+                    ...firstRequest,
+                    retries: retriesAfter(ended, phase.retries),
+                  })
                 }
 
                 yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
