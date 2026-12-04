@@ -28,7 +28,7 @@ const isSuccess = (result: CliResult) => !result.is_error && result.subtype === 
 const failureMessages = {
   ContextOverflow: 'Claude rejected the request because the prompt is too long.',
   UsageLimitReached: 'The Claude account has reached its usage limit.',
-  TransportFailed: 'Could not connect to Claude.',
+  TransportFailed: 'The request could not reach Claude.',
   RateLimited: 'Claude temporarily limited the request rate.',
   ProviderFailed: 'Claude failed to process the request on its side.',
   ProviderUnavailable: 'Claude could not authenticate or access the requested model.',
@@ -42,6 +42,10 @@ const apiErrorReasons = new Map<string, keyof typeof failureMessages>([
 ])
 
 const statusReason = (status: CliResult['api_error_status']) => {
+  if (status === 408) {
+    return 'TransportFailed'
+  }
+
   if (status === 429) {
     return 'RateLimited'
   }
@@ -50,17 +54,13 @@ const statusReason = (status: CliResult['api_error_status']) => {
     return 'ProviderUnavailable'
   }
 
-  if (status !== undefined && status !== null) {
-    if (status >= 500) {
-      return 'ProviderFailed'
-    }
+  const code = status ?? 0
 
-    if (status >= 400 && status < 500) {
-      return 'InvalidRequest'
-    }
+  if (code === 409 || code >= 500) {
+    return 'ProviderFailed'
   }
 
-  return 'StreamFailed'
+  return code >= 400 ? 'InvalidRequest' : 'StreamFailed'
 }
 
 const resultFailure = (result: CliResult) => {

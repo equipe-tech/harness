@@ -21,7 +21,7 @@ The agent loop starts a tool when its block closes. The CLI asks for each result
 
 On a failed result, the provider checks the CLI's terminal reason and API error code before the HTTP status. A subscription usage limit is `UsageLimitReached`, not `RateLimited`, even when the API returns HTTP 429. A connection failure is `TransportFailed`. A prompt that is too long is `ContextOverflow` and keeps the existing compaction path.
 
-Without a matching code, HTTP 429 is `RateLimited`, a status of 500 or above is `ProviderFailed`, and HTTP 401, 403, and 404 are `ProviderUnavailable`. Other 4xx statuses are `InvalidRequest`. An unclassified failure, including a result without any of these signals, remains `StreamFailed`. The existing usage-credits guard takes precedence.
+Without a matching code, HTTP 408 is `TransportFailed`, HTTP 429 is `RateLimited`, and HTTP 409 or a status of 500 or above is `ProviderFailed`. The Anthropic API client treats HTTP 409 as a retryable lock timeout. HTTP 401, 403, and 404 are `ProviderUnavailable`. Other 4xx statuses are `InvalidRequest`. An unclassified failure, including a result without any of these signals, remains `StreamFailed`. The existing usage-credits guard takes precedence.
 
 The provider shows the first line of the CLI's result text, up to 300 characters, after the failure summary. For a subscription limit, that line can include the reset time. The CLI does not report `Retry-After` in its result.
 

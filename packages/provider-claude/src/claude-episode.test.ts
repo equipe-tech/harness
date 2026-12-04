@@ -98,6 +98,8 @@ const failedResults = [
     { terminal_reason: 'api_error', api_error_status: 429, api_error_type: 'rate_limit_error' },
     'RateLimited',
   ],
+  ['HTTP 408 request timeout', { api_error_status: 408 }, 'TransportFailed'],
+  ['HTTP 409 lock timeout', { api_error_status: 409 }, 'ProviderFailed'],
   [
     'overloaded',
     { terminal_reason: 'api_error', api_error_status: 529, api_error_type: 'overloaded_error' },
