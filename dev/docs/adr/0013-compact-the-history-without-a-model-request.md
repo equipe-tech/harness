@@ -30,7 +30,7 @@ A compaction is one event that holds a compiled summary and the position where t
 3. **Thresholds.** The trigger and the retained tail are fractions of the model's context window. They start at 80% and 50%.
 4. **Cut.** A cut falls between two complete entries. An entry is a user message, a run note, or a model response with all its tool results. The loop takes the earliest cut whose tail fits the retained size, at the ratio of the estimate. If no tail fits, it takes the latest cut that keeps the last model response and every entry after it.
 5. **Held entries.** Two kinds of entry before the cut stay in the model context unchanged, between the summary and the tail. A response that started a cell that still runs stays, so the model can still `wait` on that cell. The user input that the compacting run accepted stays, so the request in progress keeps its full text. Held entries count against the retained size.
-6. **Summary.** The loop compiles the summary from the events before the cut. It keeps excerpts of user requests, file operations, tool results, failures, assistant text, and run notes. A tool result is the result of a call that the model made, so the calls of a cell appear only through the output of the cell. Each excerpt carries the sequence of its source event. Each category has a maximum number of excerpts, and the summary has a character budget that derives from the context window.
+6. **Summary.** The loop compiles the summary from the entries before the cut. It keeps excerpts of user requests, assistant text, and run notes, and it lists file operations. It names each tool call that the model made by its tool, its arguments, and its status. The output of a call stays in the log, so tool output reaches a model request only as a tool result. A call that left a yielded cell also names the cell. The calls of a cell appear only through the call that started the cell. Each excerpt carries the sequence of its source event. Each category has a maximum number of excerpts, and the summary has a character budget that derives from the context window.
 7. **Stored excerpts.** The compaction event stores its excerpts as data. The next compaction merges new excerpts into them. It never summarizes a summary.
 8. **File operations.** A tool can declare the files that a call reads or changes. The summary records the latest read and the latest change of each file from calls that completed, including the calls of a cell. Other tools appear only as result excerpts.
 9. **Event.** A compaction is a `HistoryCompacted` event that the loop appends like every other event. It never rewrites stored events. A model request starts at the latest compaction: the summary, the responses with running cells, and the tail.
@@ -49,6 +49,7 @@ Command sessions are not kept in the model context like running cells, because t
 - The last model response and every entry after it stay in the tail, so input that no model request has carried yet is never summarized.
 - A response that started a running cell stays in the model context until the cell ends.
 - The user input that the compacting run accepted stays in the model context until a later run compacts.
+- A summary never carries the output of a tool call.
 - Every excerpt in a summary names an event of the same thread that recall can return.
 
 ## Contract
@@ -66,6 +67,7 @@ Command sessions are not kept in the model context like running cells, because t
 - **Recall without compaction.** The model must know what it forgot before it can search for it. The current request and the recent work have to stay in the context.
 - **Compact at five points of a run, as in the earlier draft.** A compaction without a model request is cheap, so one point before each request covers the same limits.
 - **Provider compaction, such as the Codex remote compaction.** [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) keeps the history provider-neutral, so one provider cannot own its summary.
+- **Excerpts of tool output in the summary, as in `@nothingrotf/compact`.** Both providers send the summary in the user role. The text of a file or a command would then reach the model as user text. The model reads an old result through recall, which returns it as a tool result.
 - **Truncate the oldest items.** It loses decisions and requests without a record of what was lost.
 - **Full-text search and SQL over the event log, as in Tardigrade.** They suit long histories better than a keyword scan. Tools already run with the permissions of the Harness process, so a model can query the database file itself. A scan of one thread needs no index and no query limits.
 
@@ -74,6 +76,7 @@ Command sessions are not kept in the model context like running cells, because t
 A long run keeps working past the context limit without a second model request and without a new provider failure path.
 Each compaction invalidates the provider cache, and the next request sends the retained context uncached.
 The compiled summary is lossy. It cuts assistant text to a short excerpt, so reasons and next steps survive mainly in the retained tail and through recall.
+The summary names old tool calls without their output, so the model needs recall to read an old result.
 A run whose input exceeds the retained size keeps only its last response in the tail.
 The trigger, the tail, the excerpt limits, and the character budget are tuning choices in the owning module.
 A model stage for the summary needs an evaluation on long histories with several compactions first.

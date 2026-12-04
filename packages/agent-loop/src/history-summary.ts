@@ -1,3 +1,4 @@
+import type { CellId, ResponseId } from '@harness/contracts/ids'
 import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
@@ -15,7 +16,6 @@ export type StoredExcerpts = {
 
 const excerptLimit = 900
 const labelLimit = 200
-const outputLimit = 600
 const omission = '\n[excerpt omitted]\n'
 
 const categories: ReadonlyArray<Category> = [
@@ -85,24 +85,64 @@ const outcomeStatus = Match.type<ToolOutcome>().pipe(
   }),
 )
 
-const outcomeOutput = (outcome: ToolOutcome) => {
-  if (outcome._tag === 'Completed') {
-    return jsonText(outcome.content)
-  }
-
-  return outcome._tag === 'Failed' ? outcome.message : ''
+type ToolCall = {
+  readonly name: string
+  readonly arguments: Schema.Json
+  readonly entry: number
 }
 
-const topLevelCalls = (events: ReadonlyArray<ThreadEvent>) => {
-  const calls = new Map<string, { readonly name: string; readonly arguments: Schema.Json }>()
+const responseEntries = (events: ReadonlyArray<ThreadEvent>) => {
+  const responses = new Map<ResponseId, number>()
+  const calls = new Map<string, ToolCall>()
 
   for (const event of events) {
-    if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
-      calls.set(callKey(event.runId, event.item.toolCallId), event.item)
+    if (event._tag !== 'ItemCompleted') {
+      continue
+    }
+
+    const { item, responseId, runId, sequence } = event
+
+    if (item._tag === 'UserMessage' || item._tag === 'ToolResult') {
+      continue
+    }
+
+    const entry = responses.get(responseId) ?? sequence
+
+    responses.set(responseId, entry)
+
+    if (item._tag === 'ToolCall') {
+      calls.set(callKey(runId, item.toolCallId), {
+        name: item.name,
+        arguments: item.arguments,
+        entry,
+      })
     }
   }
 
-  return calls
+  return { responses, calls }
+}
+
+const yieldedCells = (events: ReadonlyArray<ThreadEvent>) => {
+  const running = new Map<CellId, string>()
+  const yielded = new Map<string, CellId>()
+
+  for (const event of events) {
+    if (event._tag === 'CellStarted') {
+      running.set(event.cellId, callKey(event.runId, event.toolCallId))
+    } else if (event._tag === 'CellEnded') {
+      running.delete(event.cellId)
+    } else if (event._tag === 'ToolCallFinished' && !event.nested) {
+      const key = callKey(event.runId, event.toolCallId)
+
+      for (const [cellId, owner] of running) {
+        if (owner === key) {
+          yielded.set(key, cellId)
+        }
+      }
+    }
+  }
+
+  return yielded
 }
 
 const queuedInputs = (events: ReadonlyArray<ThreadEvent>) => {
@@ -117,34 +157,52 @@ const queuedInputs = (events: ReadonlyArray<ThreadEvent>) => {
   return inputs
 }
 
-type ToolCalls = ReturnType<typeof topLevelCalls>
+const indexEvents = (events: ReadonlyArray<ThreadEvent>) => {
+  const { responses, calls } = responseEntries(events)
+
+  const entrySequence = (event: ThreadEvent) => {
+    if (event._tag === 'ItemCompleted') {
+      return responses.get(event.responseId) ?? event.sequence
+    }
+
+    if (event._tag === 'ToolCallFinished' && !event.nested) {
+      return calls.get(callKey(event.runId, event.toolCallId))?.entry ?? event.sequence
+    }
+
+    return event.sequence
+  }
+
+  return { calls, yielded: yieldedCells(events), inputs: queuedInputs(events), entrySequence }
+}
+
+type EventIndex = ReturnType<typeof indexEvents>
 
 const toolExcerpt = (
   event: Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>,
-  calls: ToolCalls,
+  { calls, yielded }: EventIndex,
 ): SummaryExcerpt => {
-  const call = calls.get(callKey(event.runId, event.toolCallId))
+  const key = callKey(event.runId, event.toolCallId)
+  const call = calls.get(key)
+  const cellId = yielded.get(key)
   const label = call ? clipExcerpt(jsonText(call.arguments), labelLimit) : ''
-  const output = clipExcerpt(outcomeOutput(event.outcome), outputLimit)
-  const heading = `${call?.name ?? 'tool'}: ${outcomeStatus(event.outcome)}${label ? ` (${label})` : ''}`
 
   return {
     category: event.outcome._tag === 'Completed' ? 'Result' : 'Failure',
     source: event.sequence,
-    text: output ? `${heading}\n${output}` : heading,
+    text: [
+      `${call?.name ?? 'tool'}: ${outcomeStatus(event.outcome)}`,
+      ...(cellId ? [`with yielded cell ${cellId}`] : []),
+      ...(label ? [`(${label})`] : []),
+    ].join(' '),
   }
 }
 
-const eventExcerpt = (
-  event: ThreadEvent,
-  inputs: ReturnType<typeof queuedInputs>,
-  calls: ToolCalls,
-): ReadonlyArray<SummaryExcerpt> => {
+const eventExcerpt = (event: ThreadEvent, index: EventIndex): ReadonlyArray<SummaryExcerpt> => {
   const { sequence: source } = event
 
   switch (event._tag) {
     case 'InputAccepted': {
-      const input = inputs.get(event.inputId)
+      const input = index.inputs.get(event.inputId)
 
       return input ? [{ category: 'Request', source: input.sequence, text: input.text }] : []
     }
@@ -153,7 +211,7 @@ const eventExcerpt = (
         ? [{ category: 'AssistantText', source, text: event.item.text }]
         : []
     case 'ToolCallFinished':
-      return event.nested ? [] : [toolExcerpt(event, calls)]
+      return event.nested ? [] : [toolExcerpt(event, index)]
     case 'RunCancelled':
     case 'CellEnded': {
       const note = runNote(event)
@@ -170,12 +228,15 @@ const eventExcerpts = (
   from: number,
   until: number,
 ): ReadonlyArray<SummaryExcerpt> => {
-  const calls = topLevelCalls(events)
-  const inputs = queuedInputs(events)
+  const index = indexEvents(events)
 
   return events
-    .filter(({ sequence }) => sequence >= from && sequence < until)
-    .flatMap((event) => eventExcerpt(event, inputs, calls))
+    .filter((event) => {
+      const sequence = index.entrySequence(event)
+
+      return sequence >= from && sequence < until
+    })
+    .flatMap((event) => eventExcerpt(event, index))
     .flatMap((excerpt) => {
       const text = clipExcerpt(excerpt.text, excerptLimit)
 
