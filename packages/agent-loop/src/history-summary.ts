@@ -312,6 +312,8 @@ const mergeExcerpts = (stored: StoredExcerpts, added: ReadonlyArray<SummaryExcer
 const excerptLine = ({ source, text }: SummaryExcerpt) =>
   `- [${source}] ${text.replaceAll('\n', '\n  ')}`
 
+const encodedLength = (text: string) => JSON.stringify(text).length - 2
+
 const renderSummary = ({ excerpts, dropped }: StoredExcerpts, budget: number) => {
   const firstRequest = excerpts.find(({ category }) => category === 'Request')
 
@@ -328,13 +330,12 @@ const renderSummary = ({ excerpts, dropped }: StoredExcerpts, budget: number) =>
 
   const selected = new Set<SummaryExcerpt>()
   const sections = new Set<Category>()
-  let used = introduction.length + 2 + footer(dropped + excerpts.length).length
+  let used = encodedLength(`${introduction}\n\n${footer(dropped + excerpts.length)}`)
 
   for (const { excerpt } of ranked) {
     const cost =
-      excerptLine(excerpt).length +
-      1 +
-      (sections.has(excerpt.category) ? 0 : headings[excerpt.category].length + 5)
+      encodedLength(`${excerptLine(excerpt)}\n`) +
+      (sections.has(excerpt.category) ? 0 : encodedLength(`## ${headings[excerpt.category]}\n\n\n`))
 
     if (used + cost <= budget) {
       selected.add(excerpt)

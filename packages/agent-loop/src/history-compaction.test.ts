@@ -543,3 +543,69 @@ test('records the latest read and change of each file from completed calls', () 
     '## File operations of completed tool calls\n- [7] changed: "config.ts"\n- [15] read: "config.ts"\n',
   )
 })
+
+test('limits the summary to the size of the entries that it replaces', () => {
+  const cellId = CellId.make('cell-1')
+  const exec = ToolCallId.make('call-exec')
+  const inputId = InputId.make('input-0')
+
+  const reads = Array.from({ length: 32 }, (_, line): ReadonlyArray<ThreadEventData> => {
+    const toolCallId = ToolCallId.make(`nested-${line}`)
+
+    return [
+      {
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId,
+        nested: {
+          cellId,
+          line,
+          name: 'read',
+          arguments: `src/${'d'.repeat(70)}/module-${line}.ts`,
+        },
+      },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId,
+        nested: { cellId, line },
+        outcome: { _tag: 'Completed', content: 'contents' },
+      },
+    ]
+  }).flat()
+
+  const compaction = plan(
+    sequenced([
+      { _tag: 'InputQueued', inputId, text: 'count the modules', delivery: 'Interrupt' },
+      { _tag: 'InputAccepted', inputId, runId },
+      {
+        _tag: 'ItemCompleted',
+        runId,
+        responseId: ResponseId.make('response-0'),
+        item: {
+          _tag: 'ToolCall',
+          toolCallId: exec,
+          name: 'exec',
+          arguments: `count(${'z'.repeat(600)})`,
+        },
+      },
+      { _tag: 'ToolCallStarted', runId, toolCallId: exec },
+      ...reads,
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId: exec,
+        outcome: { _tag: 'Completed', content: '32' },
+      },
+      {
+        _tag: 'ItemCompleted',
+        runId,
+        responseId: ResponseId.make('response-1'),
+        item: { _tag: 'AssistantText', text: answer(1, 4000) },
+      },
+    ]),
+    'Overflow',
+  )
+
+  expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(70))
+})

@@ -167,13 +167,25 @@ export const planCompaction = (
   )
 
   const compact = ({ sequence: firstKept }: HistoryEntry): Option.Option<HistoryCompaction> => {
+    const removed =
+      before -
+      characters(
+        contextMessages(modelContext(events, Option.some({ firstKept, runId, summary: '' }))),
+      )
+
+    const budget = Math.min(windowBudget, removed - 1)
+
+    if (budget <= 0) {
+      return Option.none()
+    }
+
     const compiled = compileSummary({
       events,
       from: Option.match(previous, { onNone: () => 1, onSome: (event) => event.firstKept }),
       until: firstKept,
       fileOperations,
       stored: Option.getOrElse(previous, () => ({ excerpts: [], dropped: 0 })),
-      budget: windowBudget,
+      budget,
     })
 
     const compaction: HistoryCompaction = {
