@@ -464,8 +464,15 @@ const interrupt = (requestId: string) => {
   return result('error_during_execution')
 }
 
-const initialize = (requestId = '') =>
-  emit({
+const initialize = (requestId = '') => {
+  if (process.env.STUB_REFUSE_INITIALIZE === '1') {
+    return emit({
+      type: 'control_response',
+      response: { subtype: 'error', request_id: requestId },
+    })
+  }
+
+  return emit({
     type: 'control_response',
     response: {
       subtype: 'success',
@@ -477,6 +484,7 @@ const initialize = (requestId = '') =>
       },
     },
   })
+}
 
 const receive = (frame: Frame) => {
   if (frame.type === 'control_response') {
