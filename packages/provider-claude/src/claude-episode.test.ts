@@ -178,6 +178,21 @@ test('shows the usage limit reset time without subsequent CLI result lines', asy
   expect(error.message).toEndWith(reset)
 })
 
+test.each(['\u0085', '\u2028', '\u2029'])(
+  'omits CLI detail after a Unicode line break (%j)',
+  async (lineBreak) => {
+    const error = await failedEpisode({ result: `First line${lineBreak}Another line` })
+
+    expect(error.message).toEndWith('First line')
+  },
+)
+
+test('makes bidirectional controls visible in CLI failure details', async () => {
+  const error = await failedEpisode({ result: 'Try again after \u202e7:14pm\u202c.' })
+
+  expect(error.message).toEndWith(String.raw`Try again after \u202e7:14pm\u202c.`)
+})
+
 test('clips the CLI failure detail to 300 characters', async () => {
   const detail = 'a'.repeat(300)
 

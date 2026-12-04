@@ -73,8 +73,12 @@ const resultFailure = (result: CliResult) => {
       : (apiErrorReasons.get(result.api_error ?? '') ?? statusReason(result.api_error_status))
 
   const detail = result.result
-    ?.split(/[\r\n]/, 1)[0]
-    ?.trim()
+    ?.split(/[\r\n\u0085\p{Zl}\p{Zp}]/u, 1)[0]
+    ?.replaceAll(
+      /\p{Bidi_Control}/gu,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    )
+    .trim()
     .slice(0, 300)
 
   const summary = failureMessages[reason]
