@@ -18,25 +18,75 @@ import { endResponse, readUsage, reduceEvent, startResponse } from './response-r
 import type { ResponseEnd } from './response-reducer.ts'
 import type { ToolExchange } from './tool-exchange.ts'
 
-const creditsRejected =
-  /third-party apps now draw from your extra usage|out of extra usage|draws? from your usage credits/i
+export const isCreditsRejectionText = (detail: unknown) =>
+  typeof detail === 'string' &&
+  /third-party apps now draw from your extra usage|out of extra usage|draws? from your usage credits/i.test(
+    detail,
+  )
 
-const promptTooLong = /prompt is too long/i
+export const isContextOverflowText = (detail: unknown) =>
+  typeof detail === 'string' && /prompt is too long/i.test(detail)
 
 const isSuccess = (result: CliResult) => !result.is_error && result.subtype === 'success'
+
+const failureMessages = {
+  ContextOverflow: 'Claude rejected the request because the prompt is too long.',
+  UsageLimitReached: 'The Claude account has reached its usage limit.',
+  TransportFailed: 'The request could not reach Claude.',
+  RateLimited: 'Claude temporarily limited the request rate.',
+  ProviderFailed: 'Claude failed to process the request on its side.',
+  ProviderUnavailable: 'Claude could not authenticate or access the requested model.',
+  InvalidRequest: 'Claude rejected the request as invalid.',
+  StreamFailed: 'Claude CLI returned an unsuccessful result.',
+}
+
+const apiErrorReasons = new Map<string, keyof typeof failureMessages>([
+  ['usage_limit_reached', 'UsageLimitReached'],
+  ['connection_failed', 'TransportFailed'],
+])
+
+const statusReason = (status: CliResult['api_error_status']) => {
+  if (status === 408) {
+    return 'TransportFailed'
+  }
+
+  if (status === 429) {
+    return 'RateLimited'
+  }
+
+  if (status === 401 || status === 403 || status === 404) {
+    return 'ProviderUnavailable'
+  }
+
+  const code = status ?? 0
+
+  if (code === 409 || code >= 500) {
+    return 'ProviderFailed'
+  }
+
+  return code >= 400 ? 'InvalidRequest' : 'StreamFailed'
+}
 
 const resultFailure = (result: CliResult) => {
   const details = [result.result, result.error, result.api_error, ...(result.errors ?? [])]
 
-  return details.some((detail) => typeof detail === 'string' && promptTooLong.test(detail))
-    ? new ProviderError({
-        reason: 'ContextOverflow',
-        message: 'Claude rejected the request because the prompt is too long.',
-      })
-    : new ProviderError({
-        reason: 'StreamFailed',
-        message: 'Claude CLI returned an unsuccessful result.',
-      })
+  const reason =
+    result.terminal_reason === 'prompt_too_long' || details.some(isContextOverflowText)
+      ? 'ContextOverflow'
+      : (apiErrorReasons.get(result.api_error ?? '') ?? statusReason(result.api_error_status))
+
+  const detail = result.result
+    ?.split(/[\r\n\u0085\p{Zl}\p{Zp}]/u, 1)[0]
+    ?.replaceAll(
+      /\p{Bidi_Control}/gu,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    )
+    .trim()
+    .slice(0, 300)
+
+  const summary = failureMessages[reason]
+
+  return new ProviderError({ reason, message: detail ? `${summary} ${detail}` : summary })
 }
 
 export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {
@@ -46,7 +96,7 @@ export const billingError = (message: CliMessage, allowUsageCredits: boolean) =>
     if (
       message.api_error === 'model_requires_usage_credits' ||
       message.api_error === 'long_context_credits_required' ||
-      details.some((detail) => typeof detail === 'string' && creditsRejected.test(detail))
+      details.some(isCreditsRejectionText)
     ) {
       return new ProviderError({
         reason: 'BillingRestricted',
