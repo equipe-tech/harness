@@ -89,15 +89,20 @@ type TimelineWriter = {
   readonly line: (line: string) => void
 }
 
+type TimelineOptions = {
+  readonly streamDeltas: boolean
+}
+
 export const makeTimeline = (
   writer: TimelineWriter,
   now: () => number,
+  { streamDeltas }: TimelineOptions,
 ): ((entry: RunOutput) => void) => {
   const describe = eventLine(now)
   let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
 
   const renderDelta = (responseId: ResponseId, text: string) => {
-    if (!text) {
+    if (!streamDeltas || !text) {
       return
     }
 
@@ -108,6 +113,26 @@ export const makeTimeline = (
     writer.text(text)
   }
 
+  const renderCommittedText = (responseId: ResponseId, text: string) => {
+    if (streamed?.responseId === responseId && streamed.text.startsWith(text)) {
+      streamed = { ...streamed, text: streamed.text.slice(text.length) }
+    } else {
+      writer.text(text)
+    }
+  }
+
+  const discardStreamed = (responseId: ResponseId) => {
+    if (streamed?.responseId !== responseId) {
+      return
+    }
+
+    if (streamed.text) {
+      writer.line('Discarded the uncommitted text above. The retry writes a new response.')
+    }
+
+    streamed = undefined
+  }
+
   return (entry) => {
     if (entry._tag === 'TextDelta') {
       return renderDelta(entry.responseId, entry.text)
@@ -116,15 +141,11 @@ export const makeTimeline = (
     const { event } = entry
 
     if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
-      const { text } = event.item
+      return renderCommittedText(event.responseId, event.item.text)
+    }
 
-      if (streamed?.responseId === event.responseId && streamed.text.startsWith(text)) {
-        streamed = { ...streamed, text: streamed.text.slice(text.length) }
-      } else {
-        writer.text(text)
-      }
-
-      return
+    if (event._tag === 'ResponseRetryScheduled') {
+      discardStreamed(event.responseId)
     }
 
     const line = describe(event)

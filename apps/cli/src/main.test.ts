@@ -32,7 +32,12 @@ const resumeHome = join(home, 'resume')
 const concurrencyHome = join(home, 'concurrency')
 const filename = join(concurrencyHome, '.harness', 'threads.sqlite')
 
-const start = (stateDirectory: string, directory: string, args: ReadonlyArray<string>) =>
+const start = (
+  stateDirectory: string,
+  directory: string,
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> = {},
+) =>
   Bun.spawn({
     cmd: [process.execPath, binary, ...args],
     cwd: directory,
@@ -41,6 +46,7 @@ const start = (stateDirectory: string, directory: string, args: ReadonlyArray<st
       ...process.env,
       HOME: stateDirectory,
       PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+      ...env,
     },
     stdout: 'pipe',
     stderr: 'pipe',
@@ -137,16 +143,20 @@ const stop = (child: HarnessProcess) => {
 }
 
 const startStreamingThread = async (state: string) => {
-  const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'])
   const header = Promise.withResolvers<ThreadId>()
   const delta = Promise.withResolvers<void>()
 
+  const signal = Bun.listen({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: { data: () => undefined, open: () => delta.resolve() },
+  })
+
+  const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'], {
+    STUB_DELTA_SIGNAL_PORT: String(signal.port),
+  })
+
   const ending = result(child, {
-    stdout: collect(child.stdout, (text) => {
-      if (text.includes('partial')) {
-        delta.resolve()
-      }
-    }),
     stderr: collect(child.stderr, (text) => {
       if (text.startsWith('Thread ') && text.includes(' in ')) {
         header.resolve(threadFrom(text))
@@ -158,7 +168,7 @@ const startStreamingThread = async (state: string) => {
     const [id] = await Promise.race([
       Promise.all([header.promise, delta.promise]),
       ending.then(({ out, err }) => {
-        throw new Error(`Harness exited before it streamed a delta.\n${out}${err}`)
+        throw new Error(`Harness exited before the provider streamed a delta.\n${out}${err}`)
       }),
     ])
 
@@ -167,6 +177,8 @@ const startStreamingThread = async (state: string) => {
     stop(child)
 
     throw error
+  } finally {
+    signal.stop(true)
   }
 }
 
@@ -334,7 +346,7 @@ describe('thread resume', () => {
 
   test('prints only assistant text to stdout and the run timeline to stderr', () => {
     expect(resumed.out).toBe(
-      `Reading marker: ${'.'.repeat(300)}\n[{"id":"mcp-11","value":"marker from the project","failed":false}]\n`,
+      `Reading marker: ${'.'.repeat(300)}[{"id":"mcp-11","value":"marker from the project","failed":false}]`,
     )
 
     expect(resumed.err.trimEnd().split('\n')).toEqual([
@@ -491,7 +503,7 @@ describe('active thread', () => {
   test('records cancellation before exiting with 130 on process group SIGINT', () => {
     expect(concurrency.cancelled).toMatchObject({
       code: 130,
-      out: 'partial\n',
+      out: '',
       err: expect.stringContaining('Run cancelled.'),
     })
 

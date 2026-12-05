@@ -16,6 +16,7 @@ test('prints an unstreamed item even when it repeats the streamed text', () => {
       line: (line) => chunks.push(line),
     },
     () => 0,
+    { streamDeltas: true },
   )
 
   render({ _tag: 'TextDelta', threadId, responseId, text: 'Status: ' })
@@ -45,6 +46,7 @@ test('prints the seconds that remain before a scheduled retry', () => {
   const render = makeTimeline(
     { text: () => undefined, line: (line) => lines.push(line) },
     () => 5000,
+    { streamDeltas: true },
   )
 
   for (const [sequence, retryAt] of [
@@ -69,5 +71,138 @@ test('prints the seconds that remain before a scheduled retry', () => {
   expect(lines).toEqual([
     'Model request failed (RateLimited). Retry 1 in 2s.',
     'Model request failed (RateLimited). Retry 2 in 0s.',
+  ])
+})
+
+const retriedResponse = (streamDeltas: boolean) => {
+  const threadId = ThreadId.make('thread')
+  const runId = RunId.make('run')
+  const failed = ResponseId.make('failed')
+  const retried = ResponseId.make('retried')
+  const output: Array<readonly ['stdout' | 'stderr', string]> = []
+
+  const render = makeTimeline(
+    {
+      text: (text) => output.push(['stdout', text]),
+      line: (line) => output.push(['stderr', line]),
+    },
+    () => 0,
+    { streamDeltas },
+  )
+
+  render({ _tag: 'TextDelta', threadId, responseId: failed, text: 'Committed.\n' })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: {
+      _tag: 'ItemCompleted',
+      sequence: 1,
+      runId,
+      responseId: failed,
+      item: { _tag: 'AssistantText', text: 'Committed.\n' },
+    },
+  })
+
+  render({ _tag: 'TextDelta', threadId, responseId: failed, text: 'A database is' })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: {
+      _tag: 'ResponseRetryScheduled',
+      sequence: 2,
+      runId,
+      responseId: failed,
+      reason: 'TransportFailed',
+      attempt: 1,
+      retryAt: 2000,
+    },
+  })
+
+  render({ _tag: 'TextDelta', threadId, responseId: retried, text: 'A write-ahead log' })
+
+  render({ _tag: 'TextDelta', threadId, responseId: retried, text: ' keeps it.\n' })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: {
+      _tag: 'ItemCompleted',
+      sequence: 3,
+      runId,
+      responseId: retried,
+      item: { _tag: 'AssistantText', text: 'A write-ahead log keeps it.\n' },
+    },
+  })
+
+  return output
+}
+
+test('writes only committed text when deltas are not streamed', () => {
+  expect(retriedResponse(false)).toEqual([
+    ['stdout', 'Committed.\n'],
+    ['stderr', 'Model request failed (TransportFailed). Retry 1 in 2s.'],
+    ['stdout', 'A write-ahead log keeps it.\n'],
+  ])
+})
+
+test('states no discard when a retry follows the commit of all streamed text', () => {
+  const threadId = ThreadId.make('thread')
+  const runId = RunId.make('run')
+  const responseId = ResponseId.make('failed')
+  const output: Array<readonly ['stdout' | 'stderr', string]> = []
+
+  const render = makeTimeline(
+    {
+      text: (text) => output.push(['stdout', text]),
+      line: (line) => output.push(['stderr', line]),
+    },
+    () => 0,
+    { streamDeltas: true },
+  )
+
+  render({ _tag: 'TextDelta', threadId, responseId, text: 'Committed.\n' })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: {
+      _tag: 'ItemCompleted',
+      sequence: 1,
+      runId,
+      responseId,
+      item: { _tag: 'AssistantText', text: 'Committed.\n' },
+    },
+  })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: {
+      _tag: 'ResponseRetryScheduled',
+      sequence: 2,
+      runId,
+      responseId,
+      reason: 'TransportFailed',
+      attempt: 1,
+      retryAt: 2000,
+    },
+  })
+
+  expect(output).toEqual([
+    ['stdout', 'Committed.\n'],
+    ['stderr', 'Model request failed (TransportFailed). Retry 1 in 2s.'],
+  ])
+})
+
+test('marks the streamed text of a response discarded for a retry', () => {
+  expect(retriedResponse(true)).toEqual([
+    ['stdout', 'Committed.\n'],
+    ['stdout', 'A database is'],
+    ['stderr', 'Discarded the uncommitted text above. The retry writes a new response.'],
+    ['stderr', 'Model request failed (TransportFailed). Retry 1 in 2s.'],
+    ['stdout', 'A write-ahead log'],
+    ['stdout', ' keeps it.\n'],
   ])
 })
