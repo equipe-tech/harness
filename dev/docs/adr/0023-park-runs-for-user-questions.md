@@ -18,7 +18,7 @@ Park the run in thread history and release its execution resources. The next inp
 2. At the end of a response, the loop records `QuestionAsked` with the run ID, tool call ID, question, and options. Sibling tools finish normally. The first valid `ask` wins. Another valid `ask` in the response gets a tool error.
 3. `run` returns without ending the run. It releases the cell slots and the provider session, including any Claude MCP handoff. The caller releases the thread lock.
 4. `submit` commits `QuestionAnswered` and the tool result in the same transaction. The answer event is the receipt for the input ID. A retry returns the same receipt. The answer reaches the model as the result of the original tool call, not a new user message. The CLI and the browser use their existing input paths.
-5. Recovery leaves the pending call alone. Compaction cannot cut past it. Cancel commits a `Cancelled` tool result and ends the run in one transaction.
+5. Recovery leaves the pending call alone. Compaction runs before a model request, and no request opens while a question is pending. After the answer, the usual cut keeps the last response and its tool result. Cancel commits a `Cancelled` tool result and ends the run in one transaction.
 
 ## Alternative considered
 

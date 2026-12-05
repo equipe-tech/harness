@@ -1,11 +1,7 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { cancelSavedRun } from '@harness/agent-loop/run-cancellation'
-import {
-  activeRun,
-  projectPendingQuestion,
-  submittedInput,
-} from '@harness/agent-loop/thread-projections'
+import { activeRun, submittedInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -201,10 +197,7 @@ export const threadExecutionLayer = <E>(
             Effect.orElseSucceed(() => []),
           )
 
-          const retain =
-            !cancelledAfter(saved, request.inputId) &&
-            Option.isSome(activeRun(saved)) &&
-            !projectPendingQuestion(saved)
+          const retain = !cancelledAfter(saved, request.inputId) && Option.isSome(activeRun(saved))
 
           if (retain) {
             paused.set(request.id, inbox)

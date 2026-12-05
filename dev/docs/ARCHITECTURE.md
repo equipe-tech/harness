@@ -101,7 +101,7 @@ The thread store records the Effect clock's epoch milliseconds on each event app
 
 When the model calls `ask`, the agent loop records the question after the response and its other tools finish. The run stays open, but the loop releases its cells and provider session. The server or CLI releases the thread lock. The timeline shows the question and its options.
 
-The next input answers the question. The loop records the answer and the tool result together. The next model request continues the same run with that tool result. For Claude, a new CLI process imports the call and its result from thread history. See [ADR-0023](adr/0023-park-runs-for-user-questions.md).
+The next input answers the question. The loop records the answer and the tool result together. The next model request continues the same run with that tool result. Compaction only runs when the loop prepares a model request, so it never sees a pending question. For Claude, a new CLI process imports the call and its result from thread history. See [ADR-0023](adr/0023-park-runs-for-user-questions.md).
 
 ### A run
 
