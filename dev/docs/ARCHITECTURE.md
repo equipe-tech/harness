@@ -26,6 +26,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0019](adr/0019-run-tools-without-approvals-or-a-sandbox.md) | Tools run with the Harness process's permissions, without approvals or an OS sandbox | Accepted |
 | [0020](adr/0020-run-cells-in-quickjs-workers.md) | QuickJS runs each cell in a Bun Worker | Accepted |
 | [0021](adr/0021-retry-transient-model-request-failures.md) | The agent loop retries a model request that fails for a transient reason | Accepted |
+| [0022](adr/0022-share-sqlite-file-locking.md) | A shared package owns SQLite file locking for credentials and threads | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -49,7 +50,8 @@ harness CLI ──────local socket───┘        │              �
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads. `CommandSessions` owns thread-scoped processes across runs. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items and usage. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
-| `packages/thread-runtime` | Shares the thread catalog, execution layers, and per-thread file lock across the CLI and server |
+| `packages/sqlite-file-lock` | Owns SQLite file locking across processes. Defines no application tables |
+| `packages/thread-runtime` | Shares the thread catalog, execution layers, and per-thread lock identity across the CLI and server |
 | `apps/web` | Renders projects, activity, and the live timeline. Submits input to an existing thread through Effect UI |
 | `apps/cli` | Creates and runs local threads in its own process. Uses the same per-thread file lock as the server |
 
@@ -65,7 +67,7 @@ The developer sign-in script checks the OS credential store before starting brow
 
 The CLI composes the agent loop, providers, tools, and SQLite in its own process. Moving CLI execution to the local socket remains part of [ADR-0003](adr/0003-run-agents-through-one-local-server.md#decision).
 
-The server and CLI refuse to run the same thread concurrently. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. `FileMutationLocks` coordinates patches within one process, so the CLI and server do not coordinate patches with each other.
+The server and CLI refuse to run the same thread concurrently. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. Harness leaves the file in place after release so later processes always lock the same file. `FileMutationLocks` coordinates patches within one process, so the CLI and server do not coordinate patches with each other.
 
 The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
 

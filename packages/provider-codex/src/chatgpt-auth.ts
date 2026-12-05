@@ -104,14 +104,14 @@ const makeAuth = Effect.fn(function* (port: number) {
   })
 
   const signIn = Effect.fn(function* ({ method, onPrompt }: ChatGptSignIn) {
-    const signOuts = yield* lock.exclusive(
+    const signOuts = yield* lock.exclusive(({ read }) =>
       store.get.pipe(
         Effect.asVoid,
         Effect.catchIf(
           ({ reason }) => reason === 'InvalidCredential',
           () => Effect.void,
         ),
-        Effect.andThen(lock.signOuts),
+        Effect.andThen(read),
       ),
     )
 
@@ -120,9 +120,9 @@ const makeAuth = Effect.fn(function* (port: number) {
       Effect.timeoutOrElse(signInTimeout),
     )
 
-    yield* lock.exclusive(
+    yield* lock.exclusive(({ read }) =>
       Effect.gen(function* () {
-        if ((yield* lock.signOuts) !== signOuts) {
+        if ((yield* read) !== signOuts) {
           return yield* Effect.fail(new SignInFailed({ reason: 'Superseded' }))
         }
 
@@ -240,7 +240,7 @@ const makeAuth = Effect.fn(function* (port: number) {
     capacity: 16,
     timeToLive: 0,
     lookup: (accountId: ChatGptAccess['accountId'] | null) =>
-      lock.exclusive(resolve(accountId ?? undefined)),
+      lock.exclusive(() => resolve(accountId ?? undefined)),
   })
 
   return ChatGptAuth.of({
@@ -253,12 +253,12 @@ const makeAuth = Effect.fn(function* (port: number) {
     accountCredential: (accountId) => Cache.get(inFlight, accountId),
     refreshRejectedAccess: (rejected) =>
       lock
-        .exclusive(resolve(rejected.accountId, rejected))
+        .exclusive(() => resolve(rejected.accountId, rejected))
         .pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
     signOut: Effect.gen(function* () {
-      yield* lock.exclusive(lock.recordSignOut)
+      yield* lock.exclusive(({ increment }) => increment)
 
-      yield* lock.exclusive(Effect.andThen(store.delete, forgetRotation))
+      yield* lock.exclusive(() => Effect.andThen(store.delete, forgetRotation))
     }).pipe(Effect.uninterruptible),
   })
 })

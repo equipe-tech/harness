@@ -27,16 +27,19 @@ test('releases the file lock when its holder is interrupted', async () => {
         const entered = yield* Deferred.make<void>()
 
         const holding = yield* holder
-          .exclusive(Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)))
+          .exclusive(() => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)))
           .pipe(Effect.forkChild({ startImmediately: true }))
 
         yield* Deferred.await(entered)
 
-        const whileHeld = yield* Effect.flip(other.exclusive(Effect.void))
+        const whileHeld = yield* Effect.flip(other.exclusive(() => Effect.void))
 
         yield* Fiber.interrupt(holding)
 
-        return { whileHeld, afterInterrupt: yield* other.exclusive(Effect.succeed('acquired')) }
+        return {
+          whileHeld,
+          afterInterrupt: yield* other.exclusive(() => Effect.succeed('acquired')),
+        }
       }).pipe(Effect.scoped),
     )
 
@@ -57,7 +60,7 @@ test('fails with LockFailed and keeps the connection usable when the commit is r
       Effect.gen(function* () {
         const lock = yield* connection(filename)
 
-        yield* lock.exclusive(Effect.void)
+        yield* lock.exclusive(() => Effect.void)
 
         const reader = yield* Effect.acquireRelease(
           Effect.sync(() => new Database(filename)),
@@ -68,11 +71,11 @@ test('fails with LockFailed and keeps the connection usable when the commit is r
 
         reader.query('SELECT count(*) FROM sign_outs').get()
 
-        const refused = yield* Effect.result(lock.exclusive(lock.recordSignOut))
+        const refused = yield* Effect.result(lock.exclusive(({ increment }) => increment))
 
         reader.run('COMMIT')
 
-        return { refused, signOuts: yield* lock.exclusive(lock.signOuts) }
+        return { refused, signOuts: yield* lock.exclusive(({ read }) => read) }
       }).pipe(Effect.scoped),
     )
 
