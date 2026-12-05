@@ -19,9 +19,9 @@ test('prints an unstreamed item even when it repeats the streamed text', () => {
     { streamDeltas: true },
   )
 
-  render({ _tag: 'TextDelta', threadId, responseId, text: 'Status: ' })
+  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'Status: ' })
 
-  render({ _tag: 'TextDelta', threadId, responseId, text: 'ready.\n' })
+  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'ready.\n' })
 
   for (const sequence of [1, 2]) {
     render({
@@ -90,7 +90,7 @@ const retriedResponse = (streamDeltas: boolean) => {
     { streamDeltas },
   )
 
-  render({ _tag: 'TextDelta', threadId, responseId: failed, text: 'Committed.\n' })
+  render({ _tag: 'TextDelta', threadId, runId, responseId: failed, text: 'Committed.\n' })
 
   render({
     _tag: 'EventAppended',
@@ -104,7 +104,7 @@ const retriedResponse = (streamDeltas: boolean) => {
     },
   })
 
-  render({ _tag: 'TextDelta', threadId, responseId: failed, text: 'A database is' })
+  render({ _tag: 'TextDelta', threadId, runId, responseId: failed, text: 'A database is' })
 
   render({
     _tag: 'EventAppended',
@@ -120,9 +120,9 @@ const retriedResponse = (streamDeltas: boolean) => {
     },
   })
 
-  render({ _tag: 'TextDelta', threadId, responseId: retried, text: 'A write-ahead log' })
+  render({ _tag: 'TextDelta', threadId, runId, responseId: retried, text: 'A write-ahead log' })
 
-  render({ _tag: 'TextDelta', threadId, responseId: retried, text: ' keeps it.\n' })
+  render({ _tag: 'TextDelta', threadId, runId, responseId: retried, text: ' keeps it.\n' })
 
   render({
     _tag: 'EventAppended',
@@ -162,7 +162,7 @@ test('states no discard when a retry follows the commit of all streamed text', (
     { streamDeltas: true },
   )
 
-  render({ _tag: 'TextDelta', threadId, responseId, text: 'Committed.\n' })
+  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'Committed.\n' })
 
   render({
     _tag: 'EventAppended',
@@ -207,8 +207,10 @@ test('marks the streamed text of a response discarded for a retry', () => {
   ])
 })
 
-test('marks the streamed text discarded when a run is cancelled', () => {
+test('marks streamed text discarded and ignores late deltas for the cancelled run', () => {
   const threadId = ThreadId.make('thread')
+  const runId = RunId.make('run')
+  const responseId = ResponseId.make('response')
   const output: Array<readonly ['stdout' | 'stderr', string]> = []
 
   const render = makeTimeline(
@@ -220,18 +222,15 @@ test('marks the streamed text discarded when a run is cancelled', () => {
     { streamDeltas: true },
   )
 
-  render({
-    _tag: 'TextDelta',
-    threadId,
-    responseId: ResponseId.make('response'),
-    text: 'A database is',
-  })
+  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'A database is' })
 
   render({
     _tag: 'EventAppended',
     threadId,
-    event: { _tag: 'RunCancelled', sequence: 1, runId: RunId.make('run') },
+    event: { _tag: 'RunCancelled', sequence: 1, runId },
   })
+
+  render({ _tag: 'TextDelta', threadId, runId, responseId, text: ' still streaming' })
 
   expect(output).toEqual([
     ['stdout', 'A database is'],

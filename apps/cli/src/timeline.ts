@@ -1,4 +1,4 @@
-import type { ResponseId } from '@harness/contracts/ids'
+import type { ResponseId, RunId } from '@harness/contracts/ids'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
@@ -100,6 +100,7 @@ export const makeTimeline = (
 ): ((entry: RunOutput) => void) => {
   const describe = eventLine(now)
   let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
+  let cancelledRun: RunId | undefined
 
   const renderDelta = (responseId: ResponseId, text: string) => {
     if (!streamDeltas || !text) {
@@ -141,13 +142,21 @@ export const makeTimeline = (
 
   return (entry) => {
     if (entry._tag === 'TextDelta') {
-      return renderDelta(entry.responseId, entry.text)
+      if (entry.runId !== cancelledRun) {
+        renderDelta(entry.responseId, entry.text)
+      }
+
+      return
     }
 
     const { event } = entry
 
     if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
       return renderCommittedText(event.responseId, event.item.text)
+    }
+
+    if (event._tag === 'RunCancelled') {
+      cancelledRun = event.runId
     }
 
     if (event._tag === 'ResponseRetryScheduled' || event._tag === 'RunCancelled') {
