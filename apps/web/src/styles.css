@@ -757,6 +757,9 @@ button:disabled {
 .send:active:not(:disabled) {
   transform: scale(0.97);
 }
+.send.stop .icon {
+  fill: currentColor;
+}
 .send:disabled {
   background: var(--input);
   box-shadow: none;

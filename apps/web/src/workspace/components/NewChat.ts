@@ -165,7 +165,7 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   const data = $.queries.newChat
   const loaded = $.queries.checkout
 
-  if (!AsyncResult.isSuccess(data) || text.length === 0 || $.model.sending) {
+  if (!$.props.live || !AsyncResult.isSuccess(data) || text.length === 0 || $.model.sending) {
     return $.model
   }
 
@@ -196,6 +196,9 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   )
 })
 
+const submit = () =>
+  NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) })
+
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
   const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
@@ -206,14 +209,14 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       label: 'New chat',
       live: h.props.live,
       notice: model.error === null ? undefined : failureCopy[model.error],
-      submit: () =>
-        NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) }),
+      submit,
       raised: [
         messageField(h, {
           text: model.text,
           placeholder: 'Ask anything, @ to mention, / for actions',
           readOnly: model.sending,
           edit: (text) => NewChatMessage.EditedDraft({ text }),
+          submit,
         }),
         composerToolbar(h, modelSettings(data), false),
       ],

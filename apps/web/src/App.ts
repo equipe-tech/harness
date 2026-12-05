@@ -31,6 +31,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
   RejectedDraft: { id: ThreadId, inputId: InputId, reason: WorkspaceError.fields.reason },
+  RequestedStop: { id: ThreadId },
+  StoppedRun: { id: ThreadId },
+  FailedStop: { id: ThreadId, reason: WorkspaceError.fields.reason },
 })
 
 const Draft = Schema.Struct({
@@ -41,6 +44,13 @@ const Draft = Schema.Struct({
 })
 
 const blankDraft = { text: '', inputId: null, sending: false, error: null }
+
+const Stop = Schema.Struct({
+  sending: Schema.Boolean,
+  error: Schema.NullOr(WorkspaceError.fields.reason),
+})
+
+const idleStop = { sending: false, error: null }
 
 export class SendThreadInput extends Command.Service<SendThreadInput>()(
   'workspace/SendThreadInput',
@@ -55,6 +65,19 @@ export class SendThreadInput extends Command.Service<SendThreadInput>()(
       const client = yield* WorkspaceClient
 
       return (request) => client.SubmitThreadInput(request).pipe(Effect.mapError(workspaceFailure))
+    }),
+  )
+}
+
+export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
+  'workspace/CancelThreadRun',
+  { args: { id: ThreadId }, error: WorkspaceError },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return (request) => client.CancelThreadRun(request).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }
@@ -80,6 +103,7 @@ const AppModel = Schema.Struct({
   panelOpen: Schema.Boolean,
   composing: Schema.Boolean,
   drafts: Schema.Record(Schema.String, Draft),
+  stops: Schema.Record(Schema.String, Stop),
 })
 
 const selectedId = (
@@ -144,6 +168,7 @@ export const AppNoDeps = Html.component({
     panelOpen: false,
     composing: false,
     drafts: {},
+    stops: {},
   }),
   update: {
     PickedThread: ($, { id }) =>
@@ -182,7 +207,10 @@ export const AppNoDeps = Html.component({
       const draft = $.model.drafts[id] ?? blankDraft
       const text = draft.text.trim()
 
-      if (text.length === 0 || draft.sending) {
+      const thread = $.queries.thread
+      const running = AsyncResult.isSuccess(thread) && thread.value.execution === 'Running'
+
+      if (text.length === 0 || draft.sending || running) {
         return $.model
       }
 
@@ -217,6 +245,22 @@ export const AppNoDeps = Html.component({
             : drafts
         },
       }),
+    RequestedStop: ($, { id }) =>
+      $.model.stops[id]?.sending === true
+        ? $.model
+        : $.evolve({
+            stops: (stops) => ({ ...stops, [id]: { sending: true, error: null } }),
+          }).run(
+            CancelThreadRun.make({ id }).pipe(
+              Command.match({
+                onSuccess: () => AppMessage.StoppedRun({ id }),
+                onFailure: ({ reason }) => AppMessage.FailedStop({ id, reason }),
+              }),
+            ),
+          ),
+    StoppedRun: ($, { id }) => $.evolve({ stops: (stops) => ({ ...stops, [id]: idleStop }) }),
+    FailedStop: ($, { id, reason }) =>
+      $.evolve({ stops: (stops) => ({ ...stops, [id]: { sending: false, error: reason } }) }),
   },
   subscriptions: ({ model }) => [
     HtmlSubscription.shortcuts([
@@ -307,7 +351,16 @@ const threadView = (
   if (data) {
     return [
       conversation(h, data),
-      composer(h, data, renderDraft(workspace, data, state.drafts[data.id] ?? blankDraft)),
+      composer(
+        h,
+        data,
+        renderDraft(
+          workspace,
+          data,
+          state.drafts[data.id] ?? blankDraft,
+          state.stops[data.id] ?? idleStop,
+        ),
+      ),
     ]
   }
 
@@ -350,10 +403,34 @@ const draftError = {
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
 }
 
+const stopError = {
+  Unavailable: 'Could not stop the run. Try again.',
+  NotFound: 'This thread no longer exists.',
+  Unauthorized: 'Unlock Harness again to stop the run.',
+  Busy: 'The terminal owns this run. Stop it there.',
+  InvalidSettings: 'This thread’s model settings or working directory are unavailable.',
+  InvalidInput: 'Could not stop the run. Try again.',
+  ReadOnly: 'This workspace is read-only.',
+  UncommittedChanges: 'Could not stop the run. Try again.',
+}
+
+const runNotice = (thread: ThreadDetail, draft: typeof Draft.Type, stop: typeof Stop.Type) => {
+  if (draft.error !== null) {
+    return draftError[draft.error]
+  }
+
+  if (stop.error !== null) {
+    return stopError[stop.error]
+  }
+
+  return thread.execution === 'Failed' ? 'The run stopped before it finished.' : undefined
+}
+
 const renderDraft = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
   thread: ThreadDetail,
   draft: typeof Draft.Type,
+  stop: typeof Stop.Type,
 ) => {
   if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
     return undefined
@@ -364,15 +441,12 @@ const renderDraft = (
     locked: draft.sending || thread.execution === 'Running',
     sending: draft.sending,
     running: thread.execution === 'Running',
-    notice:
-      draft.error === null
-        ? thread.execution === 'Failed'
-          ? 'The run stopped before it finished.'
-          : undefined
-        : draftError[draft.error],
+    stopping: stop.sending,
+    notice: runNotice(thread, draft, stop),
     edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),
     submit: () =>
       AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
+    stop: () => AppMessage.RequestedStop({ id: thread.id }),
   }
 }
 
@@ -402,8 +476,11 @@ const workspaceNotice = (
 
 export const App = AppNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(GetWorkspace.layer, GetThread.layer, SendThreadInput.layer).pipe(
-      Layer.provide(WorkspaceClient.layer),
-    ),
+    Layer.mergeAll(
+      GetWorkspace.layer,
+      GetThread.layer,
+      SendThreadInput.layer,
+      CancelThreadRun.layer,
+    ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )
