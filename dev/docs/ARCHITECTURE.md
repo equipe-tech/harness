@@ -27,6 +27,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0020](adr/0020-run-cells-in-quickjs-workers.md) | QuickJS runs each cell in a Bun Worker | Accepted |
 | [0021](adr/0021-retry-transient-model-request-failures.md) | The agent loop retries a model request that fails for a transient reason | Accepted |
 | [0022](adr/0022-share-sqlite-file-locking.md) | A shared package owns SQLite file locking for credentials and threads | Accepted |
+| [0024](adr/0024-record-event-times-and-run-pauses.md) | Thread history records event times and run pauses | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -89,9 +90,11 @@ The server keeps one `FileMutationLocks` and one `CommandSessions` for all brows
 
 If a provider failure leaves a browser run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next browser send in that thread resumes the same run and collects its retained cells. The CLI receives `Busy` during this hold. When the hold ends, the server closes the runtime and releases the lock.
 
-A failed browser run shows a failure notice while the server holds it, and later until the thread's saved history advances. Retrying a saved input ID returns its receipt even while another run owns the thread. Reusing a saved input ID with different text fails.
+The browser shows a failure notice when the latest run boundary in saved history is `RunPaused` and the server is not executing the thread. The notice survives a server restart and works for errors from the CLI. Accepting new input, cancelling, or ending the run clears the saved pause. Retrying a saved input ID returns its receipt even while another run owns the thread. Reusing a saved input ID with different text fails.
 
 If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread.
+
+The thread store records the Effect clock's epoch milliseconds on each event append. Events saved before this field had no recorded time and read as `null`. The schema check and migration run in one SQLite write transaction.
 
 ### A run
 
