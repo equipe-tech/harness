@@ -25,6 +25,14 @@ const EventRow = Schema.Struct({
   data: Schema.fromJsonString(ThreadEventData),
 })
 
+const ThreadRevision = Schema.Struct({
+  sequence: Schema.Natural,
+  model: Schema.NullOr(Schema.String),
+  thinking: Schema.NullOr(Schema.String),
+})
+
+type ThreadRevision = typeof ThreadRevision.Type
+
 export class WorkspaceReader extends Context.Service<
   WorkspaceReader,
   {
@@ -32,7 +40,7 @@ export class WorkspaceReader extends Context.Service<
     readonly GetThread: (request: {
       readonly id: ThreadId
     }) => Effect.Effect<ThreadDetail, WorkspaceError>
-    readonly revision: (id: ThreadId) => Effect.Effect<number, WorkspaceError>
+    readonly revision: (id: ThreadId) => Effect.Effect<ThreadRevision, WorkspaceError>
   }
 >()('@harness/server/WorkspaceReader') {}
 
@@ -53,25 +61,39 @@ const toSummary = (row: typeof ThreadRow.Type): ThreadSummary => ({
   status: row.lastRunEvent === 'InputAccepted' ? 'Open' : 'Done',
 })
 
+const savedTables = (sql: SqlClient.SqlClient) =>
+  sql<{
+    readonly name: string
+  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events')`.pipe(
+    Effect.map((rows) => ({
+      threads: rows.some(({ name }) => name === 'threads'),
+      events: rows.some(({ name }) => name === 'thread_events'),
+    })),
+  )
+
 const makeReader = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
 
-  const tables =
-    yield* sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events')`
+  const tables = yield* savedTables(sql)
 
-  if (tables.length < 2) {
+  if (!tables.threads) {
     return emptyWorkspace
   }
 
-  const summaryFields = sql`
+  const summaryFields = tables.events
+    ? sql`
     t.id, t.cwd, t.model, t.thinking,
-    (SELECT json_extract(e.payload, '$.text') FROM thread_events e
-      WHERE e.thread_id = t.id AND json_extract(e.payload, '$._tag') = 'InputQueued'
-      ORDER BY e.sequence LIMIT 1) AS title,
+    (SELECT json_extract(q.payload, '$.text') FROM thread_events q
+      WHERE q.thread_id = t.id AND json_extract(q.payload, '$._tag') = 'InputQueued'
+        AND EXISTS (SELECT 1 FROM thread_events a
+          WHERE a.thread_id = t.id AND json_extract(a.payload, '$._tag') = 'InputAccepted'
+            AND json_extract(a.payload, '$.inputId') = json_extract(q.payload, '$.inputId'))
+      ORDER BY q.sequence LIMIT 1) AS title,
     (SELECT json_extract(e.payload, '$._tag') FROM thread_events e
       WHERE e.thread_id = t.id AND json_extract(e.payload, '$._tag') IN ('InputAccepted', 'RunEnded', 'RunCancelled')
       ORDER BY e.sequence DESC LIMIT 1) AS lastRunEvent
   `
+    : sql`t.id, t.cwd, t.model, t.thinking, NULL AS title, NULL AS lastRunEvent`
 
   const list = SqlSchema.findAll({
     Request: Schema.Void,
@@ -106,7 +128,7 @@ const makeReader = Effect.gen(function* () {
           return yield* new WorkspaceError({ reason: 'NotFound' })
         }
 
-        const history = yield* events(id).pipe(Effect.mapError(unavailable))
+        const history = tables.events ? yield* events(id).pipe(Effect.mapError(unavailable)) : []
 
         return {
           ...toSummary(row.value),
@@ -142,19 +164,34 @@ export const localWorkspace = (filename: string) => {
 
   const revision = (id: ThreadId) =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
+      const exists = yield* Effect.tryPromise(() => Bun.file(filename).exists())
 
-      const select = SqlSchema.findOne({
-        Request: ThreadId,
-        Result: Schema.Struct({ sequence: Schema.Natural }),
-        execute: (threadId) =>
-          sql`SELECT COALESCE(MAX(sequence), 0) AS sequence FROM thread_events WHERE thread_id = ${threadId}`,
-      })
+      if (!exists) {
+        return { sequence: 0, model: null, thinking: null }
+      }
 
-      const row = yield* select(id)
+      return yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const tables = yield* savedTables(sql)
 
-      return row.sequence
-    }).pipe(Effect.provide(sqlite), Effect.mapError(unavailable))
+        const sequence = tables.events
+          ? sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = ${id})`
+          : sql`0`
+
+        const settings = tables.threads
+          ? sql`(SELECT model FROM threads WHERE id = ${id}) AS model,
+              (SELECT thinking FROM threads WHERE id = ${id}) AS thinking`
+          : sql`NULL AS model, NULL AS thinking`
+
+        const select = SqlSchema.findOne({
+          Request: Schema.Void,
+          Result: ThreadRevision,
+          execute: () => sql`SELECT ${sequence} AS sequence, ${settings}`,
+        })
+
+        return yield* select(undefined)
+      }).pipe(Effect.provide(sqlite))
+    }).pipe(Effect.mapError(unavailable))
 
   return Layer.succeed(WorkspaceReader, {
     revision,
@@ -168,10 +205,10 @@ export const workspaceHandlers = WorkspaceRpc.toLayer(
     const reader = yield* WorkspaceReader
     const execution = yield* ThreadExecution
 
-    const get = (id: ThreadId) =>
+    const get = (id: ThreadId, revision: ThreadRevision) =>
       reader.GetThread({ id }).pipe(
         Effect.map((thread): ThreadDetail => {
-          const state = execution.status(id)
+          const state = execution.status(id, revision.sequence)
 
           if (state === undefined) {
             return thread
@@ -188,19 +225,35 @@ export const workspaceHandlers = WorkspaceRpc.toLayer(
     const watch = (id: ThreadId) => {
       const update = reader
         .revision(id)
-        .pipe(Effect.map((sequence) => [sequence, execution.status(id)] as const))
+        .pipe(
+          Effect.map((revision) => ({ revision, state: execution.status(id, revision.sequence) })),
+        )
 
       return Stream.fromEffectSchedule(update, Schedule.spaced('250 millis')).pipe(
         Stream.changesWith(
-          ([left, previous], [right, current]) => left === right && previous === current,
+          (left, right) =>
+            left.state === right.state &&
+            left.revision.sequence === right.revision.sequence &&
+            left.revision.model === right.revision.model &&
+            left.revision.thinking === right.revision.thinking,
         ),
-        Stream.mapEffect(() => get(id)),
+        Stream.mapEffect(({ revision }) => get(id, revision)),
       )
     }
 
     return {
-      GetWorkspace: () => reader.GetWorkspace(),
-      GetThread: ({ id }) => get(id),
+      GetWorkspace: () =>
+        reader.GetWorkspace().pipe(
+          Effect.map((workspace) => ({
+            ...workspace,
+            threads: workspace.threads.map((thread) =>
+              execution.status(thread.id) === 'Running'
+                ? { ...thread, status: 'Running' as const }
+                : thread,
+            ),
+          })),
+        ),
+      GetThread: ({ id }) => Effect.flatMap(reader.revision(id), (revision) => get(id, revision)),
       SubmitThreadInput: execution.submit,
       WatchThread: ({ id }) => watch(id),
     }

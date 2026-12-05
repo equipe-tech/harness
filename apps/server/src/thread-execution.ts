@@ -9,8 +9,10 @@ import {
   readStoredThread,
   runtimeConfiguration,
   withThreadLock,
+  workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
+import type { Cause } from 'effect'
 import { Context, Deferred, Effect, Exit, FileSystem, Layer, Option } from 'effect'
 
 type RunStatus = 'Running' | 'Failed'
@@ -24,7 +26,7 @@ export class ThreadExecution extends Context.Service<
   ThreadExecution,
   {
     readonly submit: (request: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
-    readonly status: (id: ThreadId) => RunStatus | undefined
+    readonly status: (id: ThreadId, revision?: number) => RunStatus | undefined
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
@@ -33,13 +35,49 @@ export class ThreadExecution extends Context.Service<
   })
 }
 
-const acceptedBefore = (request: SubmitThreadInput) =>
-  Effect.gen(function* () {
-    const store = yield* ThreadStore
-    const events = yield* store.read(request.id)
+const savedEvents = (database: string, id: ThreadId) =>
+  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+    Effect.provide(ThreadStore.sqlite(database)),
+  )
 
-    return events.find((event) => event._tag === 'InputQueued' && event.inputId === request.inputId)
+const savedReceipt = (database: string, request: SubmitThreadInput) =>
+  Effect.gen(function* () {
+    const events = yield* savedEvents(database, request.id).pipe(
+      Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
+    )
+
+    const prior = events.find(
+      (event) => event._tag === 'InputQueued' && event.inputId === request.inputId,
+    )
+
+    if (prior?._tag !== 'InputQueued') {
+      return Option.none<InputId>()
+    }
+
+    if (prior.text !== request.text) {
+      return yield* new WorkspaceError({ reason: 'InvalidInput' })
+    }
+
+    return Option.some(prior.inputId)
   })
+
+const rejection = (cause: Cause.Cause<unknown>) => {
+  const error = cause.reasons.find((reason) => reason._tag === 'Fail')?.error
+
+  if (error instanceof WorkspaceError) {
+    return error
+  }
+
+  const busy =
+    typeof error === 'object' &&
+    error !== null &&
+    '_tag' in error &&
+    error._tag === 'ThreadLockError' &&
+    'reason' in error &&
+    error.reason === 'Busy'
+
+  return new WorkspaceError({ reason: busy ? 'Busy' : 'Unavailable' })
+}
 
 const configuration = (thread: StoredThread) =>
   Effect.gen(function* () {
@@ -64,8 +102,9 @@ export const threadExecutionLayer = <E>(
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const fs = yield* FileSystem.FileSystem
+      const tools = yield* Layer.build(workToolServices)
       const attempts = new Map<ThreadId, Attempt>()
-      const failed = new Set<ThreadId>()
+      const failed = new Map<ThreadId, number>()
 
       const run = (attempt: Attempt) =>
         Effect.gen(function* () {
@@ -76,16 +115,10 @@ export const threadExecutionLayer = <E>(
             return yield* new WorkspaceError({ reason: 'NotFound' })
           }
 
-          const prior = yield* acceptedBefore(request).pipe(
-            Effect.provide(ThreadStore.sqlite(database)),
-          )
+          const prior = yield* savedReceipt(database, request)
 
-          if (prior?._tag === 'InputQueued') {
-            if (prior.text !== request.text) {
-              return yield* new WorkspaceError({ reason: 'InvalidInput' })
-            }
-
-            return yield* Deferred.succeed(accepted, request.inputId)
+          if (Option.isSome(prior)) {
+            return yield* Deferred.succeed(accepted, prior.value)
           }
 
           const thread = found.value
@@ -110,7 +143,13 @@ export const threadExecutionLayer = <E>(
               yield* Deferred.succeed(accepted, id)
 
               yield* loop.run(request.id)
-            }).pipe(Effect.provide(harnessRuntimeLayer(database, thread.cwd, settings)))
+            }).pipe(
+              Effect.provide(
+                harnessRuntimeLayer(database, thread.cwd, settings).pipe(
+                  Layer.provide(Layer.succeedContext(tools)),
+                ),
+              ),
+            )
           }).pipe(Effect.provide(providers(thread.cwd)))
         })
 
@@ -125,6 +164,12 @@ export const threadExecutionLayer = <E>(
                 current.request.text === request.text
               ) {
                 return yield* restore(Deferred.await(current.accepted))
+              }
+
+              const saved = yield* savedReceipt(database, request)
+
+              if (Option.isSome(saved)) {
+                return saved.value
               }
 
               return yield* new WorkspaceError({ reason: 'Busy' })
@@ -143,30 +188,16 @@ export const threadExecutionLayer = <E>(
 
                   if (Exit.isFailure(exit)) {
                     if (yield* Deferred.isDone(accepted)) {
-                      failed.add(request.id)
+                      const events = yield* savedEvents(database, request.id).pipe(
+                        Effect.orElseSucceed(() => []),
+                      )
+
+                      failed.set(request.id, events.at(-1)?.sequence ?? 0)
 
                       return
                     }
 
-                    const failure = exit.cause.reasons.find((reason) => reason._tag === 'Fail')
-                    const error = failure?.error
-                    let response = new WorkspaceError({ reason: 'Unavailable' })
-
-                    if (error instanceof WorkspaceError) {
-                      response = error
-                    }
-
-                    if (
-                      error &&
-                      typeof error === 'object' &&
-                      '_tag' in error &&
-                      error._tag === 'ThreadLockError' &&
-                      error.reason === 'Busy'
-                    ) {
-                      response = new WorkspaceError({ reason: 'Busy' })
-                    }
-
-                    yield* Deferred.fail(accepted, response)
+                    yield* Deferred.fail(accepted, rejection(exit.cause))
                   }
                 }),
               ),
@@ -181,7 +212,12 @@ export const threadExecutionLayer = <E>(
 
       return ThreadExecution.of({
         submit,
-        status: (id) => (attempts.has(id) ? 'Running' : failed.has(id) ? 'Failed' : undefined),
+        status: (id, revision) =>
+          attempts.has(id)
+            ? 'Running'
+            : revision !== undefined && failed.get(id) === revision
+              ? 'Failed'
+              : undefined,
       })
     }),
   )

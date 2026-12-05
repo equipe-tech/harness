@@ -104,7 +104,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
 }
 
 export const previewWorkspace = Layer.succeed(WorkspaceReader, {
-  revision: () => Effect.succeed(0),
+  revision: () => Effect.succeed({ sequence: 0, model: null, thinking: null }),
   GetWorkspace: () => Effect.succeed({ threads, preview: true }),
   GetThread: ({ id }) => {
     const summary = threads.find((entry) => entry.id === id)

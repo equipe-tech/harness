@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
@@ -173,13 +173,32 @@ class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
   }
 }
 
+const canonicalDatabase = (filename: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+
+    return yield* fs.realPath(filename).pipe(
+      Effect.catch(() =>
+        fs
+          .realPath(dirname(filename))
+          .pipe(Effect.map((directory) => join(directory, basename(filename)))),
+      ),
+      Effect.orElseSucceed(() => resolve(filename)),
+    )
+  })
+
 export const withThreadLock = <A, E, R>(
   filename: string,
   threadId: ThreadId,
   run: Effect.Effect<A, E, R>,
 ) => {
   const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
-  const lock = CredentialLock.layerFile(join(dirname(filename), 'thread-locks', `${key}.lock`), 0)
+
+  const lock = Layer.unwrap(
+    Effect.map(canonicalDatabase(filename), (database) =>
+      CredentialLock.layerFile(join(dirname(database), 'thread-locks', `${key}.lock`), 0),
+    ),
+  )
 
   return Effect.gen(function* () {
     const credentialLock = yield* CredentialLock
@@ -280,10 +299,11 @@ const observeRun = Layer.effectContext(
   }),
 )
 
-const workTools = workToolsLayer.pipe(
-  Layer.provide([FileMutationLocks.layer, CommandSessions.layer]),
+export const workToolServices = Layer.mergeAll(FileMutationLocks.layer, CommandSessions.layer).pipe(
   Layer.provide(BunServices.layer),
 )
+
+const workTools = workToolsLayer.pipe(Layer.provide(BunServices.layer))
 
 export const liveProviders = (cwd: string) =>
   modelRouterLayer([codexLayerBun, claudeLayer({ cwd }).pipe(Layer.provide(BunServices.layer))])

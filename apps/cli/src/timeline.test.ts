@@ -5,7 +5,11 @@ import { join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { harnessRuntimeLayer, RunObservation } from '@harness/thread-runtime/thread-runtime'
+import {
+  harnessRuntimeLayer,
+  RunObservation,
+  workToolServices,
+} from '@harness/thread-runtime/thread-runtime'
 import { Effect, Layer, PubSub, Stream } from 'effect'
 
 import {
@@ -243,7 +247,7 @@ const scenario = async () => {
     speed: 'standard',
     systemPrompt: 'Read the marker.',
     toolMode: 'direct',
-  }).pipe(Layer.provide(provider.layer))
+  }).pipe(Layer.provide([provider.layer, workToolServices]))
 
   return Effect.runPromise(
     Effect.gen(function* () {

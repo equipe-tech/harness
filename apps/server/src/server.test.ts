@@ -10,17 +10,18 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import { serveWorkspace } from './server.ts'
-import { localWorkspace } from './workspace.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
 const id = ThreadId.make('dossier-review')
 const access = Redacted.make('workspace-test-token')
 
-const seedDatabase = (filename: string) => {
-  using db = new Database(filename, { create: true })
+const pendingId = ThreadId.make('pending-draft')
 
-  db.run(`CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, system_prompt TEXT, model TEXT, thinking TEXT, speed TEXT, tool_mode TEXT);
-    CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence));`)
+const seedCatalog = (db: Database) => {
+  db.run(
+    'CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, system_prompt TEXT, model TEXT, thinking TEXT, speed TEXT, tool_mode TEXT)',
+  )
 
   db.run('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)', [
     id,
@@ -30,6 +31,37 @@ const seedDatabase = (filename: string) => {
     'high',
     'standard',
     'code',
+  ])
+}
+
+const seedDatabase = (filename: string) => {
+  using db = new Database(filename, { create: true })
+
+  seedCatalog(db)
+
+  db.run(
+    'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence))',
+  )
+
+  db.run('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)', [
+    pendingId,
+    '/work/drafts',
+    'private system prompt',
+    'gpt-6.2-sol',
+    'high',
+    'standard',
+    'code',
+  ])
+
+  db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+    pendingId,
+    1,
+    JSON.stringify({
+      _tag: 'InputQueued',
+      inputId: 'never-accepted',
+      text: 'Private draft that was never accepted.',
+      delivery: 'Interrupt',
+    }),
   ])
 
   const events = [
@@ -64,6 +96,12 @@ const seedDatabase = (filename: string) => {
       runId: 'run-1',
       responseId: 'response-1',
       item: { _tag: 'AssistantText', text: 'The dossier is ready.' },
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId: 'run-1',
+      toolCallId: 'call-2',
+      outcome: { _tag: 'NotRunAfterRestart' },
     },
     { _tag: 'RunEnded', runId: 'run-1' },
   ]
@@ -149,6 +187,14 @@ test('reads saved thread history without pending input or private tool payloads'
         provider: 'Codex',
         status: 'Done',
       },
+      {
+        id: pendingId,
+        project: '/work/drafts',
+        projectName: 'drafts',
+        title: 'Untitled thread',
+        provider: 'Codex',
+        status: 'Done',
+      },
     ],
   })
 
@@ -161,5 +207,42 @@ test('reads saved thread history without pending input or private tool payloads'
     },
     { _tag: 'Tool', sequence: 4, name: 'read', detail: '', result: 'Completed', succeeded: true },
     { _tag: 'Message', sequence: 6, role: 'Assistant', text: 'The dossier is ready.' },
+    {
+      _tag: 'Tool',
+      sequence: 7,
+      name: 'Tool call',
+      detail: '',
+      result: 'NotRunAfterRestart',
+      succeeded: false,
+    },
   ])
+})
+
+test('lists saved threads before the event table exists', async () => {
+  const result = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-only-' })
+    const database = join(directory, 'threads.sqlite')
+
+    {
+      using db = new Database(database, { create: true })
+
+      seedCatalog(db)
+    }
+
+    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+    return {
+      workspace: yield* reader.GetWorkspace(),
+      thread: yield* reader.GetThread({ id }),
+      revision: yield* reader.revision(id),
+    }
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(result.workspace.threads.map(({ id: threadId, title }) => [threadId, title])).toEqual([
+    [id, 'Untitled thread'],
+  ])
+
+  expect(result.thread.timeline).toEqual([])
+  expect(result.revision).toEqual({ sequence: 0, model: 'gpt-6.2-sol', thinking: 'high' })
 })

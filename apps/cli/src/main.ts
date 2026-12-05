@@ -17,6 +17,7 @@ import {
   ThreadCatalog,
   threadCatalogLayer,
   withThreadLock,
+  workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import type {
   RunOutput,
@@ -31,6 +32,7 @@ import {
   Exit,
   Fiber,
   FileSystem,
+  Layer,
   Option,
   PubSub,
   Result,
@@ -381,7 +383,9 @@ const runConfiguredThread = (
   }).pipe(
     Effect.scoped,
     Effect.provide(
-      harnessRuntimeLayer(database, cwd, runtimeConfiguration({ systemPrompt, ...options })),
+      harnessRuntimeLayer(database, cwd, runtimeConfiguration({ systemPrompt, ...options })).pipe(
+        Layer.provide(workToolServices),
+      ),
     ),
   )
 

@@ -2,6 +2,8 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices, BunSocket } from '@effect/platform-bun'
+import { ProviderError } from '@harness/agent-loop/model-provider'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -91,12 +93,55 @@ const watch = (url: URL, id: ThreadId, credential: string) => {
   ).pipe(Stream.provide(transport))
 }
 
+const history = (request: ModelRequest) => JSON.stringify(request.messages)
+
+const sessionFrom = (request: ModelRequest) =>
+  Number(/session ID (\d+)/.exec(history(request))?.[1])
+
+const commandProvider = (polled: Deferred.Deferred<string>) => {
+  let session = Number.NaN
+
+  return scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('exec_command', 'start-command', {
+          shell: '/bin/sh',
+          login: false,
+          cmd: 'read text; printf "collected:%s" "$text"',
+          yield_time_ms: 250,
+        }),
+        responseEnded('ToolUse'),
+      ),
+    (request) => {
+      session = sessionFrom(request)
+
+      return Stream.make(assistantText('Started the command.'), responseEnded())
+    },
+    () =>
+      Stream.make(
+        toolCall('write_stdin', 'poll-command', {
+          session_id: session,
+          chars: 'payload\n',
+          yield_time_ms: 5000,
+        }),
+        responseEnded('ToolUse'),
+      ),
+    (request) =>
+      Stream.fromEffect(Deferred.succeed(polled, history(request))).pipe(
+        Stream.drain,
+        Stream.concat(Stream.make(assistantText('Collected the output.'), responseEnded())),
+      ),
+  ])
+}
+
 const start = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-execution-' })
   const database = join(directory, 'threads.sqlite')
   const release = yield* Deferred.make<void>()
   const atAnswer = yield* Deferred.make<void>()
+  const failLater = yield* Deferred.make<void>()
+  const atLater = yield* Deferred.make<void>()
 
   const provider = scriptedProvider([
     () =>
@@ -105,22 +150,39 @@ const start = Effect.gen(function* () {
       Stream.fromEffect(
         Deferred.succeed(atAnswer, undefined).pipe(Effect.andThen(Deferred.await(release))),
       ).pipe(Stream.drain, Stream.concat(Stream.make(assistantText(finalText), responseEnded()))),
+    () =>
+      Stream.fromEffect(
+        Deferred.succeed(atLater, undefined).pipe(Effect.andThen(Deferred.await(failLater))),
+      ).pipe(
+        Stream.drain,
+        Stream.concat(
+          Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
+        ),
+      ),
   ])
+
+  const polled = yield* Deferred.make<string>()
+  const commands = commandProvider(polled)
+  const commandDirectory = join(directory, 'commands')
 
   yield* fs.writeFileString(join(directory, 'note.txt'), 'Fixture file contents.')
 
-  const id = yield* Effect.gen(function* () {
-    const catalog = yield* ThreadCatalog
+  yield* fs.makeDirectory(commandDirectory)
 
-    return yield* catalog.create({
-      cwd: directory,
-      systemPrompt: 'Fixture system prompt.',
-      model: 'stub',
-      thinking: 'low',
-      speed: 'standard',
-      toolMode: 'direct',
-    })
-  }).pipe(Effect.provide(threadCatalogLayer(database)))
+  const create = (cwd: string) =>
+    Effect.flatMap(ThreadCatalog, (catalog) =>
+      catalog.create({
+        cwd,
+        systemPrompt: 'Fixture system prompt.',
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+        toolMode: 'direct',
+      }),
+    ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+  const id = yield* create(directory)
+  const commandThread = yield* create(commandDirectory)
 
   yield* ThreadStore.pipe(Effect.provide(ThreadStore.sqlite(database)))
 
@@ -128,17 +190,35 @@ const start = Effect.gen(function* () {
     port: 0,
     token: access,
     workspace: localWorkspace(database),
-    execution: threadExecutionLayer(database, () => provider.layer).pipe(
-      Layer.provide(BunServices.layer),
-    ),
+    execution: threadExecutionLayer(database, (cwd) =>
+      cwd === commandDirectory ? commands.layer : provider.layer,
+    ).pipe(Layer.provide(BunServices.layer)),
   })
 
-  return { url, database, id, atAnswer, release }
+  return {
+    url,
+    directory,
+    database,
+    id,
+    atAnswer,
+    release,
+    atLater,
+    failLater,
+    commandThread,
+    polled,
+  }
 })
+
+const updateThinking = (database: string, id: ThreadId, thinking: string) =>
+  Effect.flatMap(ThreadCatalog, (catalog) =>
+    catalog.updateSettings(id, { model: 'stub', thinking, speed: 'standard', toolMode: 'direct' }),
+  ).pipe(Effect.provide(threadCatalogLayer(database)))
 
 const scenario = (fixture: Effect.Success<typeof start>) =>
   Effect.gen(function* () {
-    const { url, database, id, release, atAnswer } = fixture
+    const { url, directory, database, id, release, atAnswer, atLater, failLater } = fixture
+    const { commandThread, polled } = fixture
+    const fs = yield* FileSystem.FileSystem
     const rpc = yield* httpClient(url)
     const request = { id, inputId: originalInput, text: 'Read the saved note.' }
     const stream = watch(url, id, authorization)
@@ -146,6 +226,17 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const blocked = yield* withThreadLock(
       database,
+      id,
+      rpc.SubmitThreadInput(request).pipe(Effect.result),
+    )
+
+    const aliasDirectory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-alias-' })
+    const alias = join(aliasDirectory, 'threads.sqlite')
+
+    yield* fs.symlink(join(directory, 'threads.sqlite'), alias)
+
+    const blockedThroughAlias = yield* withThreadLock(
+      alias,
       id,
       rpc.SubmitThreadInput(request).pipe(Effect.result),
     )
@@ -191,6 +282,89 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const saved = yield* rpc.GetThread({ id })
 
+    const subscribed = yield* Deferred.make<void>()
+
+    const settingsObserver = yield* stream.pipe(
+      Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild,
+    )
+
+    yield* Deferred.await(subscribed)
+
+    yield* updateThinking(database, id, 'high')
+
+    const refreshed = Array.from(yield* Fiber.join(settingsObserver), ({ thinking }) => thinking)
+
+    yield* updateThinking(database, id, 'low')
+
+    const later = { id, inputId: InputId.make('later-input'), text: 'Check the note again.' }
+
+    yield* rpc.SubmitThreadInput(later)
+
+    yield* Deferred.await(atLater)
+
+    const retriedDuringLater = yield* rpc.SubmitThreadInput(request)
+    const changed = { ...request, text: 'A different message.' }
+    const changedDuringLater = yield* rpc.SubmitThreadInput(changed).pipe(Effect.result)
+
+    const failureObserver = yield* stream.pipe(
+      Stream.filter((snapshot) => snapshot.execution === 'Failed'),
+      Stream.runHead,
+      Effect.forkChild,
+    )
+
+    yield* Deferred.succeed(failLater, undefined)
+
+    const failedRun = Option.getOrThrow(yield* Fiber.join(failureObserver))
+    const changedAfterRun = yield* rpc.SubmitThreadInput(changed).pipe(Effect.result)
+
+    const clearedObserver = yield* stream.pipe(
+      Stream.filter((snapshot) => snapshot.execution === undefined),
+      Stream.runHead,
+      Effect.forkChild,
+    )
+
+    yield* Effect.flatMap(ThreadStore, (store) =>
+      store.append(id, {
+        _tag: 'InputQueued',
+        inputId: InputId.make('terminal-input'),
+        text: 'Sent from the terminal.',
+        delivery: 'FollowUp',
+      }),
+    ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+    const cleared = Option.getOrThrow(yield* Fiber.join(clearedObserver))
+
+    const settled = (text: string) =>
+      watch(url, commandThread, authorization).pipe(
+        Stream.filter(
+          (snapshot) =>
+            snapshot.execution === undefined &&
+            snapshot.timeline.some((entry) => entry._tag === 'Message' && entry.text === text),
+        ),
+        Stream.runHead,
+      )
+
+    yield* rpc.SubmitThreadInput({
+      id: commandThread,
+      inputId: InputId.make('start-command'),
+      text: 'Start the command.',
+    })
+
+    yield* settled('Started the command.')
+
+    yield* rpc.SubmitThreadInput({
+      id: commandThread,
+      inputId: InputId.make('poll-command'),
+      text: 'Send the payload.',
+    })
+
+    const commandOutput = yield* Deferred.await(polled)
+
+    yield* settled('Collected the output.')
+
     const events = yield* Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
       Effect.provide(ThreadStore.sqlite(database)),
     )
@@ -202,6 +376,14 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     return {
       initial,
       blocked,
+      blockedThroughAlias,
+      refreshed,
+      retriedDuringLater,
+      changedDuringLater,
+      failedRun,
+      changedAfterRun,
+      cleared,
+      commandOutput,
       accepted,
       active,
       busy,
@@ -232,6 +414,29 @@ const failure = (result: Result.Result<unknown, unknown>) =>
 test('rejects a browser send while the terminal owns the thread lock', () => {
   expect(failure(observed.blocked)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
   expect(failure(observed.busy)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
+
+  expect(failure(observed.blockedThroughAlias)).toMatchObject({
+    _tag: 'WorkspaceError',
+    reason: 'Busy',
+  })
+})
+
+test('returns a saved receipt during a later run and rejects changed text for that input', () => {
+  expect(observed.retriedDuringLater).toBe(originalInput)
+
+  for (const result of [observed.changedDuringLater, observed.changedAfterRun]) {
+    expect(failure(result)).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
+  }
+
+  expect(observed.receipts).toEqual([
+    expect.objectContaining({ inputId: originalInput, text: 'Read the saved note.' }),
+  ])
+})
+
+test('streams settings changes and clears a failed run after a later saved event', () => {
+  expect(observed.refreshed).toEqual(['low', 'high'])
+  expect(observed.failedRun.execution).toBe('Failed')
+  expect(observed.cleared.execution).toBeUndefined()
 })
 
 test('keeps one durable input across repeated sends and streams committed work after reconnect', () => {
@@ -255,6 +460,10 @@ test('keeps one durable input across repeated sends and streams committed work a
     ['User', 'Read the saved note.'],
     ['Assistant', 'Saved the requested answer.'],
   ])
+})
+
+test('keeps a command session open for the next browser run in the same thread', () => {
+  expect(observed.commandOutput).toContain('collected:payload')
 })
 
 test('requires a valid access token inside the WebSocket RPC', () => {

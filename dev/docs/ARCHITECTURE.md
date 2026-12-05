@@ -65,7 +65,7 @@ The developer sign-in script checks the OS credential store before starting brow
 
 The CLI composes the agent loop, providers, tools, and SQLite in its own process. Moving CLI execution to the local socket remains part of [ADR-0003](adr/0003-run-agents-through-one-local-server.md#decision).
 
-The server and CLI refuse to run the same thread concurrently. `FileMutationLocks` still coordinates patches within one runtime, not across different threads' runtimes.
+The server and CLI refuse to run the same thread concurrently. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. `FileMutationLocks` coordinates patches within one process, so the CLI and server do not coordinate patches with each other.
 
 The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
 
@@ -80,6 +80,10 @@ The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from
 3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID and text returns the same receipt.
 4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page does not stop or restart it.
 5. The browser cannot create threads or cancel runs yet. Use the CLI to create a thread.
+
+The server keeps one `FileMutationLocks` and one `CommandSessions` for all browser runs. A command session started in one browser run stays available to the next run in the same thread until the server exits.
+
+A failed browser run shows a failure notice until the thread's saved history advances. Retrying a saved input ID returns its receipt even while another run owns the thread. Reusing a saved input ID with different text fails.
 
 If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread.
 
@@ -131,7 +135,7 @@ The target flow adds the server, outbox, and compaction:
 
 ## Rendering
 
-The local browser app uses a shared `WorkspaceRpc` group. Same-origin HTTP carries reads and commands. WebSocket carries the selected thread's snapshots as the saved event sequence or execution status changes.
+The local browser app uses a shared `WorkspaceRpc` group. Same-origin HTTP carries reads and commands. WebSocket carries the selected thread's snapshots as its saved event sequence, model settings, or execution status change. The browser refetches the thread list every two seconds so that Activity shows the status of every thread.
 Watching a thread sends the saved snapshot first, including after a reconnect. The server omits tool arguments, outputs, provider accounts, and system prompts from browser responses.
 Both transports require a per-process access token in a private temporary file. The browser stores that token for the tab's session.
 The separate preview mode is read-only and never opens the local database.

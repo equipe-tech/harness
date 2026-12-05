@@ -59,14 +59,16 @@ const toolNames = (history: ReadonlyArray<ThreadEvent>) => {
   return names
 }
 
+const toolName = (names: ReturnType<typeof toolNames>, { runId, toolCallId }: ToolEvent) =>
+  names.get(runId)?.get(toolCallId) ?? 'Tool call'
+
 const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
   const names = toolNames(history)
   const tools = new Map<string, Tool>()
 
   for (const event of history) {
     if (event._tag === 'ToolCallStarted') {
-      const name =
-        event.nested?.name ?? names.get(event.runId)?.get(event.toolCallId) ?? 'Tool call'
+      const name = event.nested?.name ?? toolName(names, event)
 
       tools.set(toolKey(event), {
         _tag: 'Tool',
@@ -80,15 +82,19 @@ const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
 
     if (event._tag === 'ToolCallFinished') {
       const key = toolKey(event)
-      const tool = tools.get(key)
 
-      if (tool) {
-        tools.set(key, {
-          ...tool,
-          result: event.outcome._tag,
-          succeeded: event.outcome._tag === 'Completed',
-        })
+      const tool = tools.get(key) ?? {
+        _tag: 'Tool' as const,
+        sequence: event.sequence,
+        name: toolName(names, event),
+        detail: '',
       }
+
+      tools.set(key, {
+        ...tool,
+        result: event.outcome._tag,
+        succeeded: event.outcome._tag === 'Completed',
+      })
     }
   }
 
