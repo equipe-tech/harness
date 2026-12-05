@@ -18,6 +18,7 @@ const paths = {
   lock: 'M7 11h10v9H7v-9Zm2 0V8a3 3 0 0 1 6 0v3',
   screen: 'M3 4h18v13H3V4Zm9 13v3m-4 0h8',
   send: 'M12 20V4m-6 6 6-6 6 6',
+  stop: 'M7.5 7.5h9v9h-9z',
   panel: 'M3 5h18v14H3V5Zm6 0v14',
   close: 'm6 6 12 12M18 6 6 18',
   command: 'M9 9H6a2 2 0 1 1 2-2v10a2 2 0 1 1-2-2h12a2 2 0 1 1-2 2V7a2 2 0 1 1 2 2H9Z',

@@ -33,6 +33,7 @@ type Field<M> = {
   readonly placeholder: string
   readonly readOnly: boolean
   readonly edit: ((text: string) => M) | undefined
+  readonly submit: (() => M) | undefined
 }
 
 export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
@@ -46,6 +47,12 @@ export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
     })
     .value(field.text)
     .on('input', ({ value }) => field.edit?.(value))
+    .on(
+      'keydown',
+      ({ key, shift, composing }) =>
+        key === 'Enter' && !shift && !composing ? field.submit?.() : undefined,
+      { preventDefault: true },
+    )
 
 type Model = Pick<ThreadDetail, 'provider' | 'model' | 'thinking' | 'meters'>
 
@@ -94,6 +101,24 @@ export const sendButton = <M>(h: Html.H<M>, send: Send) =>
     .disabled(send.disabled)
     .children(icon(h, 'send'))
 
+type Stop<M> = {
+  readonly stopping: boolean
+  readonly primary: boolean
+  readonly stop: (() => M) | undefined
+}
+
+export const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
+  h.button
+    .class(stop.primary ? 'send stop' : 'send stop quiet')
+    .attrs({
+      type: 'button',
+      'aria-label': stop.stopping ? 'Stopping run' : 'Stop run',
+      'aria-busy': `${stop.stopping}`,
+    })
+    .disabled(stop.stopping || stop.stop === undefined)
+    .on('click', () => stop.stop?.())
+    .children(icon(h, 'stop'))
+
 type Frame<M> = {
   readonly label: string
   readonly live: boolean
@@ -124,9 +149,11 @@ type Controls<M> = {
   readonly locked: boolean
   readonly sending: boolean
   readonly running: boolean
+  readonly stopping: boolean
   readonly notice: string | undefined
   readonly edit: (text: string) => M
   readonly submit: () => M
+  readonly stop: (() => M) | undefined
 }
 
 const threadContext = <M>(h: Html.H<M>, thread: ThreadDetail) => [
@@ -149,6 +176,7 @@ const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail) =>
         placeholder: '',
         readOnly: true,
         edit: undefined,
+        submit: undefined,
       }),
       composerToolbar(h, thread, false),
     ],
@@ -167,15 +195,23 @@ const liveComposer = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<
         placeholder: 'Continue this thread',
         readOnly: controls.sending,
         edit: controls.edit,
+        submit: controls.submit,
       }),
       composerToolbar(h, thread, controls.running),
     ],
     context: [
       ...threadContext(h, thread),
-      sendButton(h, {
-        sending: controls.sending,
-        disabled: controls.locked || controls.text.trim().length === 0,
-      }),
+      (controls.running || controls.stop !== undefined) &&
+        stopButton(h, {
+          stopping: controls.stopping,
+          primary: controls.running,
+          stop: controls.stop,
+        }),
+      !controls.running &&
+        sendButton(h, {
+          sending: controls.sending,
+          disabled: controls.locked || controls.text.trim().length === 0,
+        }),
     ],
   })
 

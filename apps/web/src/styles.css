@@ -757,6 +757,17 @@ button:disabled {
 .send:active:not(:disabled) {
   transform: scale(0.97);
 }
+.send.stop .icon {
+  fill: currentColor;
+}
+.send.quiet:not(:disabled) {
+  background: var(--input);
+  box-shadow: none;
+  color: var(--text);
+}
+.send + .send {
+  margin-inline-start: -12px;
+}
 .send:disabled {
   background: var(--input);
   box-shadow: none;
@@ -765,6 +776,9 @@ button:disabled {
 @media (hover: hover) and (pointer: fine) {
   .send:hover:not(:disabled) {
     background: var(--accent-hover);
+  }
+  .send.quiet:hover:not(:disabled) {
+    background: var(--selection);
   }
 }
 @media (prefers-reduced-motion: reduce) {

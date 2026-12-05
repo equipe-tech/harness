@@ -9,6 +9,7 @@ import { planCompaction } from './history-compaction.ts'
 import type { FileOperations } from './history-summary.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { retriesAfter, scheduleRetry } from './response-retry.ts'
+import { recoverRun } from './run-cancellation.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import { idle, makeControl, makeRun } from './thread-control.ts'
@@ -20,8 +21,6 @@ import {
   modelHistory,
   nextStep,
   pendingInput,
-  recoverCells,
-  recoveryEvents,
   restartedCells,
   runAccount,
   withAcceptedInput,
@@ -56,7 +55,7 @@ export class AgentLoop extends Context.Service<
       delivery: Delivery,
       inputId?: InputId,
     ) => Effect.Effect<InputId, ThreadStoreError>
-    readonly cancel: (threadId: ThreadId) => Effect.Effect<void, ThreadStoreError>
+    readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
     readonly run: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
     readonly deltas: Stream.Stream<TextDelta>
   }
@@ -87,9 +86,7 @@ export class AgentLoop extends Context.Service<
       const runResponse = makeResponseRunner(store, provider, output.project, deltas)
 
       const recover = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
-        Effect.forEach([...recoveryEvents(events), ...recoverCells(events)], (event) =>
-          store.append(threadId, event),
-        )
+        recoverRun(store, threadId, events)
 
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
         const { gate } = control
@@ -391,6 +388,32 @@ export class AgentLoop extends Context.Service<
         )
       }
 
+      const cancelIdle = (threadId: ThreadId, requested: RunId | undefined) =>
+        Effect.gen(function* () {
+          const events = yield* store.read(threadId)
+          const runId = Option.getOrUndefined(activeRun(events))
+
+          if (runId === undefined || (requested !== undefined && runId !== requested)) {
+            return
+          }
+
+          const paused = pausedRuns.get(threadId)
+
+          if (paused?.id !== runId) {
+            yield* recover(threadId, events)
+          }
+
+          yield* store.append(threadId, { _tag: 'RunCancelled', runId })
+
+          pausedRuns.delete(threadId)
+
+          if (paused?.id === runId) {
+            yield* Deferred.succeed(paused.cancel, undefined)
+          }
+
+          yield* cells.closeRun({ threadId, runId }, 'Cancelled')
+        })
+
       return AgentLoop.of({
         submit: (threadId, text, delivery, requestedId) =>
           Effect.scoped(
@@ -414,7 +437,7 @@ export class AgentLoop extends Context.Service<
               )
             }),
           ),
-        cancel: (threadId) =>
+        cancel: (threadId, requested) =>
           Effect.scoped(
             Effect.gen(function* () {
               const control = yield* RcMap.get(threads, threadId)
@@ -425,27 +448,12 @@ export class AgentLoop extends Context.Service<
                     const phase = control.phase
 
                     if (phase._tag === 'Idle') {
-                      const events = yield* store.read(threadId)
-                      const runId = activeRun(events)
+                      yield* cancelIdle(threadId, requested)
 
-                      if (Option.isSome(runId)) {
-                        const paused = pausedRuns.get(threadId)
+                      return Option.none()
+                    }
 
-                        if (paused?.id !== runId.value) {
-                          yield* recover(threadId, events)
-                        }
-
-                        yield* store.append(threadId, { _tag: 'RunCancelled', runId: runId.value })
-
-                        pausedRuns.delete(threadId)
-
-                        if (paused?.id === runId.value) {
-                          yield* Deferred.succeed(paused.cancel, undefined)
-                        }
-
-                        yield* cells.closeRun({ threadId, runId: runId.value }, 'Cancelled')
-                      }
-
+                    if (requested !== undefined && phase.run.id !== requested) {
                       return Option.none()
                     }
 

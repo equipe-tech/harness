@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
-import { InputId, ThreadId } from './ids.ts'
+import { InputId, RunId, ThreadId } from './ids.ts'
 import { ThreadSequence } from './thread-event.ts'
 
 const ThreadStatus = Schema.Literals(['Waiting', 'Running', 'Open', 'Done'])
@@ -42,6 +42,7 @@ export const ThreadDetail = Schema.Struct({
   branch: Schema.optionalKey(Schema.String),
   draft: Schema.optionalKey(Schema.String),
   execution: Schema.optionalKey(Schema.Literals(['Running', 'Failed'])),
+  runId: Schema.optionalKey(RunId),
   meters: Schema.optionalKey(
     Schema.Struct({ context: Schema.Natural, cache: Schema.Natural, quota: Schema.Natural }),
   ),
@@ -170,6 +171,10 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('SubmitThreadInput', {
     payload: SubmitThreadInput,
     success: InputId,
+    error: WorkspaceError,
+  }),
+  Rpc.make('CancelThreadRun', {
+    payload: { id: ThreadId, runId: RunId },
     error: WorkspaceError,
   }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
