@@ -618,12 +618,33 @@ test('interrupts a stream waiting for a 401 refresh and still saves the rotation
   })
 })
 
-test('does not refresh or replay a second HTTP 401', async () => {
-  const { respond, requests, grants } = refreshScenario(new Response(null, { status: 401 }))
+test.each([
+  ['rate_limit_exceeded', '(HTTP 401: rate_limit_exceeded)'],
+  ['unsafe code value', '(HTTP 401)'],
+  [null, '(HTTP 401)'],
+])('keeps a second HTTP 401 terminal and reports only a safe code (%s)', async (code, detail) => {
+  const retry = Response.json(
+    { error: { code, message: 'Private provider details' } },
+    { status: 401, headers: { 'retry-after': '1' } },
+  )
 
-  expect(await invoke(respond)).toMatchObject({
+  const { respond, requests, grants } = refreshScenario(retry)
+
+  const result = await invoke(respond)
+
+  expect(result).toMatchObject({
     _tag: 'Failure',
-    failure: { _tag: 'ProviderError', reason: 'ProviderUnavailable' },
+    failure: {
+      _tag: 'ProviderError',
+      reason: 'ProviderUnavailable',
+      message: expect.stringContaining(detail),
+    },
+  })
+
+  expect(result).not.toHaveProperty('failure.retryAfter')
+
+  expect(result).not.toMatchObject({
+    failure: { message: expect.stringContaining('Private provider details') },
   })
 
   expect(grants).toEqual(['initial-refresh'])
