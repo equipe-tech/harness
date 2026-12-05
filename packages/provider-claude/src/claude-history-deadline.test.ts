@@ -27,6 +27,7 @@ const replayRequest = (model: string, middle: ReadonlyArray<ModelMessage> = []) 
           text: 'old thought',
           signature: { model: 'stub-model', value: 'keep-me' },
         },
+        { _tag: 'AssistantText', text: 'first answer' },
       ]),
       ...middle,
       user('import'),
@@ -150,7 +151,7 @@ const signedHistory: ProviderEvent = {
   _tag: 'ItemClosed',
   item: {
     _tag: 'AssistantText',
-    text: '[{"type":"user","content":[{"type":"text","text":"original","cache_control":{"type":"ephemeral","ttl":"1h"}}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"}]}]',
+    text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"first answer","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
   },
 }
 
@@ -174,7 +175,7 @@ test('replays thinking as text on alias refusal but times out and retires a quie
     _tag: 'ItemClosed',
     item: {
       _tag: 'AssistantText',
-      text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"text","text":"old thought","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
+      text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"text","text":"old thought"},{"type":"text","text":"first answer","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
     },
   })
 
@@ -189,7 +190,7 @@ test('gives each held history frame its own confirmation deadline', () => {
     _tag: 'ItemClosed',
     item: {
       _tag: 'AssistantText',
-      text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"}]},{"type":"user","content":[{"type":"text","text":"follow-up"}]},{"type":"assistant","content":[{"type":"text","text":"second answer","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
+      text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"first answer"}]},{"type":"user","content":[{"type":"text","text":"follow-up"}]},{"type":"assistant","content":[{"type":"text","text":"second answer","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
     },
   })
 })
