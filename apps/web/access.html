@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Unlock Harness</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <main class="access">
+      <form id="access-form" class="access-form" method="post">
+        <h1>Unlock Harness</h1>
+        <label for="token">Access token</label>
+        <input id="token" name="token" type="password" autocomplete="off" required autofocus />
+        <button type="submit">Unlock</button>
+        <p id="access-error" role="alert" hidden></p>
+      </form>
+    </main>
+  </body>
+</html>

@@ -1,10 +1,9 @@
 import type { ResponseId } from '@harness/contracts/ids'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
+import type { RunOutput } from '@harness/thread-runtime/thread-runtime'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
-
-import type { RunOutput } from './harness-runtime.ts'
 
 const preview = (value: Schema.Json) => {
   const text = (typeof value === 'string' ? value : JSON.stringify(value))

@@ -54,6 +54,7 @@ export class AgentLoop extends Context.Service<
       threadId: ThreadId,
       text: string,
       delivery: Delivery,
+      inputId?: InputId,
     ) => Effect.Effect<InputId, ThreadStoreError>
     readonly cancel: (threadId: ThreadId) => Effect.Effect<void, ThreadStoreError>
     readonly run: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
@@ -391,7 +392,7 @@ export class AgentLoop extends Context.Service<
       }
 
       return AgentLoop.of({
-        submit: (threadId, text, delivery) =>
+        submit: (threadId, text, delivery, requestedId) =>
           Effect.scoped(
             Effect.gen(function* () {
               const control = yield* RcMap.get(threads, threadId)
@@ -399,7 +400,7 @@ export class AgentLoop extends Context.Service<
               return yield* control.gate.withPermit(
                 Effect.uninterruptible(
                   Effect.gen(function* () {
-                    const inputId = InputId.make(crypto.randomUUID())
+                    const inputId = requestedId ?? InputId.make(crypto.randomUUID())
 
                     yield* store.append(threadId, { _tag: 'InputQueued', inputId, text, delivery })
 

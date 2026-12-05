@@ -29,6 +29,7 @@ bun run test
 [`scripts/verify.sh`](../../scripts/verify.sh) runs these steps in parallel and prints the output of each failed step:
 
 - Formatting with `bun fmt --check`, configured by [`.oxfmtrc.json`](../../.oxfmtrc.json).
+- Browser type checks with `bun check --project apps/web/tsconfig.json`. The web project enables DOM types without changing Bun's server types.
 - Lint and type checks in one pass with `bun lint --type-aware --type-check --max-warnings 0`, configured by [`oxlint.config.ts`](../../oxlint.config.ts) and [`tsconfig.json`](../../tsconfig.json).
 
 `bun run test` runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order.
