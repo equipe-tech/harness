@@ -94,6 +94,8 @@ The Claude provider reuses a CLI process only when the request extends the ackno
 
 When the Claude provider imports the committed history, it requests a prompt cache breakpoint on the last eligible block of the held frames. Thinking and blank text blocks are not eligible, and the import sends no marker when no held frame has an eligible block. The marker uses the TTL that the provider sets for the CLI: one hour, or five minutes when the environment selects it. A later import reads that prefix from the cache only when it repeats the same prefix and the cache entry has not expired. The CLI adds account and date context to the first live prompt of each process, so a later import never matches the cache entries of live requests.
 
+The API accepts up to four prompt cache markers. In the loopback probe with `tengu_basalt_spur` enabled, Claude Code 2.1.337 first sent five markers. After two HTTP 400 responses, the CLI dropped its extra marker and completed the request with the provider's held-history marker intact. The CLI recovered without a retry from the agent loop.
+
 The target flow adds the server, outbox, and compaction:
 
 1. A client sends a command, such as a user message for a thread.
