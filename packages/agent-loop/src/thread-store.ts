@@ -33,33 +33,40 @@ export class ThreadStore extends Context.Service<
   static readonly sqlite = (filename: string) => sqliteStore(filename)
 }
 
+const hasRecordedAt = (columns: ReadonlyArray<{ readonly name: string }>) =>
+  columns.some(({ name }) => name === 'recorded_at')
+
 const sqliteStore = (filename: string) =>
   Layer.effect(
     ThreadStore,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
 
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`
-            CREATE TABLE IF NOT EXISTS thread_events (
-              thread_id TEXT NOT NULL,
-              sequence INTEGER NOT NULL CHECK (sequence > 0),
-              payload TEXT NOT NULL,
-              recorded_at INTEGER,
-              PRIMARY KEY (thread_id, sequence)
-            ) WITHOUT ROWID
-          `
+      const columns = sql<{
+        readonly name: string
+      }>`SELECT name FROM pragma_table_info('thread_events')`
 
-          const columns = yield* sql<{ readonly name: string }>`
-            SELECT name FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'
-          `
+      if (!hasRecordedAt(yield* columns)) {
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const current = yield* columns
 
-          if (columns.length === 0) {
-            yield* sql`ALTER TABLE thread_events ADD COLUMN recorded_at INTEGER`
-          }
-        }),
-      )
+            if (current.length === 0) {
+              yield* sql`
+                CREATE TABLE thread_events (
+                  thread_id TEXT NOT NULL,
+                  sequence INTEGER NOT NULL CHECK (sequence > 0),
+                  payload TEXT NOT NULL,
+                  recorded_at INTEGER,
+                  PRIMARY KEY (thread_id, sequence)
+                ) WITHOUT ROWID
+              `
+            } else if (!hasRecordedAt(current)) {
+              yield* sql`ALTER TABLE thread_events ADD COLUMN recorded_at INTEGER`
+            }
+          }),
+        )
+      }
 
       const insert = SqlSchema.findOne({
         Request: Schema.Struct({

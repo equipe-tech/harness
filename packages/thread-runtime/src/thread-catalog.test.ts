@@ -5,7 +5,30 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { Effect, FileSystem, Layer } from 'effect'
 
-import { threadCatalogLayer } from './thread-runtime.ts'
+import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
+
+test('reads an up-to-date catalog while another connection holds the write lock', async () => {
+  const projects = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-' })
+      const filename = join(directory, 'threads.sqlite')
+      const catalog = threadCatalogLayer(filename)
+
+      yield* ThreadCatalog.use((threads) => threads.addProject('/saved-project')).pipe(
+        Effect.provide(catalog),
+      )
+
+      using writer = new Database(filename)
+
+      writer.run('BEGIN IMMEDIATE')
+
+      return yield* ThreadCatalog.use((threads) => threads.projects).pipe(Effect.provide(catalog))
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  )
+
+  expect(projects).toEqual(['/saved-project'])
+})
 
 test('rolls back the catalog migration and releases the write lock on failure', async () => {
   const { result, projects, columns } = await Effect.runPromise(

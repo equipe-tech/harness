@@ -108,6 +108,42 @@ test('four concurrent processes open an old thread and read an unknown event tim
   )
 })
 
+test('reads an up-to-date thread while another connection holds the write lock', async () => {
+  const saved = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-store-' })
+      const filename = join(directory, 'threads.sqlite')
+      const store = ThreadStore.sqlite(filename)
+
+      yield* TestClock.setTime(1_800_000_000_000)
+
+      yield* ThreadStore.use((events) =>
+        events.append(id, { _tag: 'RunEnded', runId: RunId.make('finished-run') }),
+      ).pipe(Effect.provide(store))
+
+      using writer = new Database(filename)
+
+      writer.run('BEGIN IMMEDIATE')
+
+      return yield* ThreadStore.use((events) => events.read(id)).pipe(Effect.provide(store))
+    }).pipe(
+      Effect.scoped,
+      Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+      Effect.timeout('30 seconds'),
+    ),
+  )
+
+  expect(saved).toEqual([
+    {
+      _tag: 'RunEnded',
+      runId: RunId.make('finished-run'),
+      sequence: 1,
+      recordedAt: 1_800_000_000_000,
+    },
+  ])
+})
+
 test('stores the Effect clock time when appending an event', () => {
   expect(result.appended).toMatchObject({ sequence: 2, recordedAt: 1_800_000_000_000 })
 

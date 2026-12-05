@@ -94,7 +94,7 @@ The browser shows a failure notice when the latest run boundary is `RunPaused` o
 
 If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread.
 
-The thread store records the Effect clock's epoch milliseconds on each event append. Events saved before this field had no recorded time and read as `null`. The schema check and migration run in one SQLite write transaction.
+The thread store records the Effect clock's epoch milliseconds on each event append. Events saved before this field had no recorded time and read as `null`. The thread store and catalog check their schemas without taking a write lock. If a schema is behind, its owner checks again and migrates it in one SQLite write transaction.
 
 ### A run
 
