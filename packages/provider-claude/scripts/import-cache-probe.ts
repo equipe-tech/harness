@@ -136,6 +136,24 @@ const replayedAnswer = (body: Schema.Json) =>
       message.content.some((block) => isRecord(block) && block.text === heldAnswer),
   )
 
+const recoveryFailure = (first: ModelCall | undefined, last: ModelCall) => {
+  if (
+    first?.status !== 400 ||
+    first.markers.length !== markerLimit + 1 ||
+    first.heldAnswerMarker !== last.heldAnswerMarker ||
+    !first.markers.some(({ text }) => text === heldQuestion)
+  ) {
+    return `The first model request did not overflow the ${markerLimit}-marker limit with both held history markers.`
+  }
+
+  if (
+    last.markers.length !== markerLimit ||
+    last.markers.some(({ text }) => text === heldQuestion)
+  ) {
+    return `The final model request did not recover to ${markerLimit} markers without the held user question marker.`
+  }
+}
+
 const verdict = (
   imported: string,
   calls: ReadonlyArray<ModelCall>,
@@ -153,10 +171,6 @@ const verdict = (
     return 'No model request reached the loopback server.'
   }
 
-  if (secondMarker && !calls[0]?.markers.some(({ text }) => text === heldQuestion)) {
-    return 'The CLI did not add a second message marker.'
-  }
-
   if (last.status !== 200) {
     return `The CLI did not finish within the ${markerLimit}-marker limit.`
   }
@@ -169,7 +183,11 @@ const verdict = (
     return `The CLI did not use the ${cacheTtl} prompt cache TTL.`
   }
 
-  return completed ? undefined : 'The CLI did not complete the imported request.'
+  if (!completed) {
+    return 'The CLI did not complete the imported request.'
+  }
+
+  return secondMarker ? recoveryFailure(calls[0], last) : undefined
 }
 
 const loopback = Effect.acquireRelease(
