@@ -271,10 +271,11 @@ test('delivers input queued before restart exactly once', async () => {
     return { queued, events, requests: after.requests }
   })
 
-  expect(observed.queued.events).toMatchObject([
+  expect(observed.queued.events).toEqual([
     {
       _tag: 'InputQueued',
       sequence: 1,
+      recordedAt: expect.any(Number),
       inputId: observed.queued.inputId,
       delivery: 'Interrupt',
       text: 'queued before restart',

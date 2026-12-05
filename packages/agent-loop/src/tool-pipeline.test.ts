@@ -185,10 +185,11 @@ test('cancels a queued yield-enabled call while the exclusive lock stays held', 
     }),
   )
 
-  expect(events).toMatchObject([
+  expect(events).toEqual([
     {
       _tag: 'ToolCallFinished',
       sequence: 1,
+      recordedAt: expect.any(Number),
       runId: RunId.make('run'),
       toolCallId: invocation.toolCallId,
       outcome: { _tag: 'Cancelled' },
