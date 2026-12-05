@@ -33,6 +33,9 @@
     "effect": "catalog:",
     "typescript": "catalog:"
   },
+  "overrides": {
+    "bun-types": "1.4.5-canary.20261204T141057"
+  },
   "engines": {
     "bun": ">=1.4.5-canary.20261123.1"
   },

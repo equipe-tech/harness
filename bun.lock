@@ -107,6 +107,9 @@
       },
     },
   },
+  "overrides": {
+    "bun-types": "1.4.5-canary.20261204T141057",
+  },
   "catalog": {
     "@effect/platform-bun": "4.2.0",
     "@effect/sql-sqlite-bun": "4.2.0",
@@ -368,7 +371,7 @@
 
     "argue-cli": ["argue-cli@3.2.1", "", {}, "sha512-h8QG03KSAympQnbZe0k5h/mnQCCkoKO9rVQ0L+F99+NNTV4vm18Lq70WwIKE0aLN3mM1EUf42l960bl6Dd0jOw=="],
 
-    "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
+    "bun-types": ["bun-types@1.4.5-canary.20261204T141057", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-2ne+v+Nr1FDbEpGFHX2yvueqZFM25tWoa3PENvA7goMDGQStTdddsbGgFwWteSqOp1J0l6bNTgHxZ4JfIprhhw=="],
 
     "callsites": ["callsites@3.1.0", "", {}, "sha512-P8BjAsXvZS+VIDUI11hHCQEv74YT67YUi5JJFNWIqL235sBmjX4+qx9Muvls5ivyNENctx46xQLQ3aTuE7ssaQ=="],
 

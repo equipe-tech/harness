@@ -6,7 +6,9 @@ The application provides `ModelSettings` to `AgentLoop`. The static model catalo
 
 Pass `cwd` to `claudeLayer` to set the CLI working directory. It defaults to the current directory. Usage credits are not allowed by default. Pass `{ allowUsageCredits: true }` only when the user has opted in. The CLI reports an overage after the call, so the guard cannot prevent the first charge. If the report arrives after the provider sends a tool reply, the CLI can start one more charged call before the run stops.
 
-The provider keeps at most one parked process per thread and four parked processes in total. It closes the least recently used process when the cache fills and closes an unused process after an hour. When a parked process can continue, the provider checks for reported billing restrictions before sending tool results over the MCP control channel. When a process cannot continue, its replacement imports the committed history. Structured import requires CLI 2.1.292 or later. Signed thinking is replayed only to the concrete model that signed it. If structured import can preserve the history, the provider asks the CLI which model an alias selects for signed thinking. If the reply does not confirm a match, the provider replays thinking as text. If the CLI refuses structured import, the provider starts a new process and sends one labeled text message for a history without tool results. A refusal with tool results fails as `ProviderUnavailable`. The provider also uses labeled text when structured import would change the recorded tool arguments.
+The provider keeps at most one parked process per thread and four parked processes in total. It closes the least recently used process when the cache fills and closes an unused process after an hour. When a parked process can continue, the provider checks for reported billing restrictions before sending tool results over the MCP control channel. When a process cannot continue, its replacement imports the committed history. Structured import requires CLI 2.1.292 or later. Signed thinking is replayed only to the concrete model that signed it. If structured import can preserve the history, the provider asks the CLI which model an alias selects for signed thinking. If the reply does not confirm a match, the provider replays thinking from retained assistant frames as text. If the CLI refuses structured import, the provider starts a new process and sends one labeled text message for a history without tool results. A refusal with tool results fails as `ProviderUnavailable`. The provider also uses labeled text when structured import would change the recorded tool arguments.
+
+Structured import omits assistant frames that contain only thinking or blank text, regardless of the replay model. A retry without new input sends the original prompt live after such a cut. If new input follows the cut, the provider holds the original prompt and sends only the new input live. If the remaining history ends with assistant text, the provider sends `Continue.` as the live user message. On a later import, that continuation separates consecutive retained assistant frames so the API does not merge them. The provider does not store the continuation in the thread.
 
 The provider sets a one-hour prompt cache TTL for the CLI and the imported history. If the environment selects five minutes through `FORCE_PROMPT_CACHING_5M`, `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, or `CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL=5m`, the provider uses five minutes for both. The layer reads these variables once from its `env` option and the `ConfigProvider`.
 
@@ -50,13 +52,19 @@ bun packages/provider-claude/scripts/failure-probe.ts
 
 By default the probe runs the real CLI against a loopback server with fake credentials. It prints one JSON line per case with the CLI exit code, the server's model request count, and the result fields used to inspect the failure. Pass a case name such as `usage-limit` to run it alone. Pass `dead-proxy` to check connection failure, or `unknown-model` to send a live request for an invalid model with the CLI's sign-in. The probe marks loopback cases with no model requests as invalid and exits nonzero if any case is invalid. The failure probe is not part of CI or `bun run test`.
 
-Use the import cache probe to check that a CLI version forwards the import marker:
+Use the import cache probe to check the cache markers a CLI version sends after a history import:
 
 ```sh
 bun packages/provider-claude/scripts/import-cache-probe.ts
 ```
 
-The probe launches the real CLI as the provider does, against a loopback server with a fake API key. It imports a synthetic history and records the first model request. It reports every cache marker and checks that the held assistant answer carries the marker with the provider's TTL. The `default` case expects one hour, and the `five-minutes` case sets `FORCE_PROMPT_CACHING_5M`. The probe also checks that the request uses one TTL and at most 4 markers. It exits nonzero if any case fails. Pass a case name to run it alone. The import cache probe is not part of CI or `bun run test`.
+The probe launches the real CLI against a loopback server with a fake API key. The server returns HTTP 400 on requests with more than four markers. Each case must complete and send a marker on the held assistant answer in the accepted request. The probe reports the HTTP status and time since the first request for each attempt. It reports marker paths only for requests that pass authentication. It does not measure cache hits.
+
+- `default` checks the one-hour TTL.
+- `five-minutes` checks the TTL selected by `FORCE_PROMPT_CACHING_5M`.
+- `second-message-marker` seeds the `tengu_basalt_spur` flag in a temporary CLI config. On Claude Code 2.1.337, the CLI sends five markers and gets two HTTP 400 responses. The CLI then drops its extra marker on the held user question and completes with four markers. It keeps the provider's marker on the held assistant answer.
+
+Pass a case name to run it alone. The probe exits nonzero if a case fails. It is not part of CI or `bun run test`.
 
 ## Source
 

@@ -182,6 +182,24 @@ const aliasScenario = Effect.gen(function* () {
   )
 })
 
+const retryAliasCut = () => {
+  const signer = 'resolved-stub-model'
+  const first = request([user('import')], { model: 'stub-alias' })
+
+  const cut = assistant(first, [
+    {
+      _tag: 'Reasoning',
+      text: 'Old thought',
+      signature: { model: signer, value: 'keep-me' },
+    },
+  ])
+
+  return run(
+    readEvents(request([...first.messages, cut], { model: first.model })),
+    stubLayer({ env: { STUB_RESOLVED_MODEL: signer } }),
+  )
+}
+
 const freshCredits = Effect.gen(function* () {
   yield* read('late-credits')
 
@@ -438,6 +456,7 @@ describe('history replay', () => {
   let fallback: ReadonlyArray<ProviderEvent>
   let aliasReplay: ReadonlyArray<ProviderEvent>
   let switchedAlias: ReadonlyArray<ProviderEvent>
+  let aliasCutRetry: ReadonlyArray<ProviderEvent>
 
   beforeAll(async () => {
     const results = await Promise.all([
@@ -449,6 +468,7 @@ describe('history replay', () => {
       shortTtlImport(),
       run(liveToolResultScenario),
       run(trailingWhitespaceScenario),
+      retryAliasCut(),
     ])
 
     imported = results[0]
@@ -466,6 +486,8 @@ describe('history replay', () => {
     liveToolResult = results[6]
 
     trailingWhitespace = results[7]
+
+    aliasCutRetry = results[8]
   })
 
   test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
@@ -518,6 +540,10 @@ describe('history replay', () => {
         '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"private thought","signature":"signature-token"},{"type":"text","text":"Hello there","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
       ),
     )
+  })
+
+  test('retries a reasoning-only cut with the original prompt when the alias resolves to its signer', () => {
+    expect(aliasCutRetry).toContainEqual(text('[]'))
   })
 
   test('imports thinking as text when the alias now resolves to another model', () => {

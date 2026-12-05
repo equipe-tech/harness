@@ -1,4 +1,4 @@
-import type { ResponseId } from '@harness/contracts/ids'
+import type { ResponseId, RunId } from '@harness/contracts/ids'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
 import type { RunOutput } from '@harness/thread-runtime/thread-runtime'
@@ -99,9 +99,10 @@ export const makeTimeline = (
 ): ((entry: RunOutput) => void) => {
   const describe = eventLine(now)
   let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
+  let cancelledRun: RunId | undefined
 
-  const renderDelta = (responseId: ResponseId, text: string) => {
-    if (!streamDeltas || !text) {
+  const renderDelta = ({ responseId, runId, text }: Extract<RunOutput, { _tag: 'TextDelta' }>) => {
+    if (!streamDeltas || !text || runId === cancelledRun) {
       return
     }
 
@@ -120,13 +121,19 @@ export const makeTimeline = (
     }
   }
 
-  const discardStreamed = (responseId: ResponseId) => {
-    if (streamed?.responseId !== responseId) {
+  const discardStreamed = (
+    event: Extract<ThreadEvent, { _tag: 'ResponseRetryScheduled' | 'RunCancelled' }>,
+  ) => {
+    const retrying = event._tag === 'ResponseRetryScheduled'
+
+    if (!streamed || (retrying && streamed.responseId !== event.responseId)) {
       return
     }
 
     if (streamed.text) {
-      writer.line('Discarded the uncommitted text above. The retry writes a new response.')
+      const suffix = retrying ? ' The retry writes a new response.' : ''
+
+      writer.line(`Discarded the uncommitted text above.${suffix}`)
     }
 
     streamed = undefined
@@ -134,17 +141,36 @@ export const makeTimeline = (
 
   return (entry) => {
     if (entry._tag === 'TextDelta') {
-      return renderDelta(entry.responseId, entry.text)
+      return renderDelta(entry)
     }
 
     const { event } = entry
 
-    if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
-      return renderCommittedText(event.responseId, event.item.text)
-    }
+    switch (event._tag) {
+      case 'ItemCompleted':
+        if (event.item._tag === 'AssistantText') {
+          return renderCommittedText(event.responseId, event.item.text)
+        }
 
-    if (event._tag === 'ResponseRetryScheduled') {
-      discardStreamed(event.responseId)
+        break
+      case 'ResponseEnded':
+        if (streamed?.responseId === event.responseId) {
+          streamed = undefined
+        }
+
+        break
+      case 'RunCancelled':
+        cancelledRun = event.runId
+
+        discardStreamed(event)
+
+        break
+      case 'ResponseRetryScheduled':
+        discardStreamed(event)
+
+        break
+      default:
+        break
     }
 
     const line = describe(event)
