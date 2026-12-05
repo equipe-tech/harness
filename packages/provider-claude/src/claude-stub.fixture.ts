@@ -270,8 +270,28 @@ const orderedRead = () => {
   end('tool_use')
 }
 
+const holdCommand = () => {
+  const name = 'exec_command'
+
+  const args = {
+    cmd: process.env.STUB_COMMAND ?? '',
+    shell: '/bin/sh',
+    login: false,
+    yield_time_ms: 250,
+  }
+
+  messageStart()
+
+  toolBlock(2, `mcp__custom-tools__${name}`, args)
+
+  call(2, name, args)
+
+  end('tool_use')
+}
+
 const scenarios = new Map<string, () => void>([
   ['ordered-read', orderedRead],
+  ['hold-command', holdCommand],
   ['think', thinking],
   ['unknown-tool', unknownTool],
   [
@@ -479,6 +499,10 @@ const importFrame = (frame: Frame) => {
 }
 
 const interrupt = (requestId: string) => {
+  if (process.env.STUB_COMMAND !== undefined) {
+    return
+  }
+
   record({ interrupt: true })
 
   emit({

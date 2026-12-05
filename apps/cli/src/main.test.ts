@@ -213,6 +213,98 @@ const observeConcurrency = async ({
   return { duplicate, different, cancelled, history }
 }
 
+const observeForcedCancellation = async () => {
+  const connected = Promise.withResolvers<void>()
+  const disconnected = Promise.withResolvers<void>()
+  const running = Promise.withResolvers<void>()
+  let connections = 0
+  let disconnections = 0
+  let membersAtSecondSignal: number | undefined
+
+  const listener = Bun.listen({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      data: () => undefined,
+      open: () => {
+        connections += 1
+
+        if (connections === 2) {
+          connected.resolve()
+        }
+      },
+      close: () => {
+        disconnections += 1
+
+        if (disconnections === 2) {
+          disconnected.resolve()
+        }
+      },
+    },
+  })
+
+  const monitor = `await Bun.connect({hostname:"127.0.0.1", port:${listener.port}, socket:{data() {}, close() {process.exit(0)}}})`
+  const worker = `${JSON.stringify(process.execPath)} -e '${monitor}'`
+
+  const child = start(
+    join(home, 'forced-cancellation'),
+    cwd,
+    ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'hold-command'],
+    { STUB_COMMAND: `${worker} & exec ${worker}` },
+  )
+
+  const ending = result(child, {
+    stderr: collect(child.stderr, (text) => {
+      if (text.includes('Process running with session ID')) {
+        running.resolve()
+      }
+
+      if (membersAtSecondSignal === undefined && text.includes('Run cancelled.')) {
+        membersAtSecondSignal = connections - disconnections
+
+        child.kill('SIGINT')
+      }
+    }),
+  })
+
+  try {
+    return await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          Promise.race([
+            Promise.all([connected.promise, running.promise]),
+            ending.then(({ err }) => {
+              throw new Error(`Harness exited before the command group was running.\n${err}`)
+            }),
+          ]),
+        )
+
+        child.kill('SIGINT')
+
+        const cancelled = yield* Effect.promise(() => ending)
+
+        yield* Effect.promise(() => disconnected.promise)
+
+        return { cancelled, membersAtSecondSignal }
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: '30 seconds',
+          orElse: () =>
+            Effect.fail(
+              new Error(
+                `Detached command group: ${connections} connected, ${disconnections} disconnected.`,
+              ),
+            ),
+        }),
+      ),
+    )
+  } finally {
+    stop(child)
+
+    listener.stop(true)
+  }
+}
+
 const observeCancellationFailure = async () => {
   const state = join(home, 'cancel-write-failure')
   const database = join(state, '.harness', 'threads.sqlite')
@@ -508,6 +600,20 @@ describe('active thread', () => {
 
     expect(concurrency.cancelled.err).toContain(' | Responses: 0 | ')
     expect(concurrency.history.at(-1)?._tag).toBe('RunCancelled')
+  })
+})
+
+describe('forced cancellation', () => {
+  let cancellation: Awaited<ReturnType<typeof observeForcedCancellation>>
+
+  beforeAll(async () => {
+    cancellation = await observeForcedCancellation()
+  })
+
+  test('stops both members of a detached command group on the second SIGINT', () => {
+    expect(cancellation.membersAtSecondSignal).toBe(2)
+    expect(cancellation.cancelled.code).toBe(130)
+    expect(cancellation.cancelled.err).not.toContain(' | Responses: ')
   })
 })
 
