@@ -220,11 +220,13 @@ const threadViews = Effect.gen(function* () {
   const reader = yield* WorkspaceReader
   const execution = yield* ThreadExecution
 
-  const get = (id: ThreadId, revision: ThreadRevision) =>
+  const get = (
+    id: ThreadId,
+    revision: ThreadRevision,
+    state = execution.status(id, revision.sequence),
+  ) =>
     reader.GetThread({ id }).pipe(
       Effect.map((thread): ThreadDetail => {
-        const state = execution.status(id, revision.sequence)
-
         if (state === undefined) {
           return thread
         }
@@ -252,7 +254,7 @@ const threadViews = Effect.gen(function* () {
           left.revision.model === right.revision.model &&
           left.revision.thinking === right.revision.thinking,
       ),
-      Stream.mapEffect(({ revision }) => get(id, revision)),
+      Stream.mapEffect(({ revision, state }) => get(id, revision, state)),
     )
   }
 
