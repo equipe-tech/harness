@@ -1,0 +1,197 @@
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
+import { projectPrompt } from '@harness/thread-runtime/project-prompt'
+import { newThreadDefaults, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { Context, Deferred, Effect, FileSystem, Layer, Option } from 'effect'
+
+import {
+  addWorktree,
+  cleanCheckout,
+  localBranches,
+  readCheckout,
+  switchBranch,
+  worktreeSlug,
+} from './git-checkout.ts'
+import { ThreadExecution } from './thread-execution.ts'
+
+export class ThreadCreation extends Context.Service<
+  ThreadCreation,
+  { readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError> }
+>()('@harness/server/ThreadCreation') {
+  static readonly readOnly = Layer.succeed(ThreadCreation, {
+    create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+  })
+}
+
+const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
+
+export const worktreeRoot = (project: string) =>
+  join(homedir(), '.harness', 'worktrees', basename(project) || 'project')
+
+export const threadCreationLayer = <E>(
+  providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
+  worktrees: (project: string) => string = worktreeRoot,
+) => {
+  const settings = (request: CreateThread, cwd: string) =>
+    Effect.gen(function* () {
+      const { models } = yield* ModelProvider
+      const model = models.find(({ id }) => id === request.model)
+      const thinking = model?.thinkingLevels.find((level) => level === request.thinking)
+      const speed = model?.speeds.find((value) => value === request.speed)
+
+      if (!model || !thinking || !speed) {
+        return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+      }
+
+      return { model: model.id, thinking, speed }
+    }).pipe(Effect.provide(providers(cwd)), Effect.mapError(rejected('InvalidSettings')))
+
+  return Layer.effect(
+    ThreadCreation,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const catalog = yield* ThreadCatalog
+      const execution = yield* ThreadExecution
+      const pending = new Map<InputId, Deferred.Deferred<ThreadId, WorkspaceError>>()
+
+      const checkout = (project: string, choice: Checkout, text: string) =>
+        Effect.gen(function* () {
+          if (choice._tag === 'Current') {
+            return project
+          }
+
+          if (choice._tag === 'Worktree') {
+            const known = yield* catalog
+              .worktrees(project)
+              .pipe(Effect.mapError(rejected('Unavailable')))
+
+            if (!known.includes(choice.path)) {
+              return yield* new WorkspaceError({ reason: 'NotFound' })
+            }
+
+            return choice.path
+          }
+
+          const branches = yield* localBranches(project).pipe(
+            Effect.mapError(rejected('InvalidSettings')),
+          )
+
+          if (choice._tag === 'NewWorktree') {
+            if (!branches.includes(choice.base)) {
+              return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+            }
+
+            const created = yield* addWorktree({
+              project,
+              base: choice.base,
+              root: worktrees(project),
+              slug: worktreeSlug(text.split('\n', 1)[0] ?? ''),
+            }).pipe(Effect.mapError(rejected('Unavailable')))
+
+            return created.path
+          }
+
+          if (!branches.includes(choice.branch)) {
+            return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+          }
+
+          const { branch } = yield* readCheckout(project)
+
+          if (branch !== choice.branch) {
+            const clean = yield* cleanCheckout(project).pipe(
+              Effect.mapError(rejected('Unavailable')),
+            )
+
+            if (!clean) {
+              return yield* new WorkspaceError({ reason: 'UncommittedChanges' })
+            }
+
+            yield* switchBranch(project, choice.branch).pipe(
+              Effect.mapError(rejected('Unavailable')),
+            )
+          }
+
+          return project
+        })
+
+      const make = (request: CreateThread) =>
+        Effect.gen(function* () {
+          const projects = yield* catalog.projects.pipe(Effect.mapError(rejected('Unavailable')))
+
+          if (!projects.includes(request.project)) {
+            return yield* new WorkspaceError({ reason: 'NotFound' })
+          }
+
+          const chosen = yield* settings(request, request.project)
+          const cwd = yield* checkout(request.project, request.checkout, request.text)
+
+          const systemPrompt = yield* projectPrompt(cwd).pipe(
+            Effect.mapError(rejected('InvalidSettings')),
+          )
+
+          return yield* catalog
+            .create({
+              cwd,
+              systemPrompt,
+              ...chosen,
+              toolMode: newThreadDefaults.toolMode,
+              origin: request.inputId,
+              project: cwd === request.project ? undefined : request.project,
+            })
+            .pipe(
+              Effect.catch(() =>
+                catalog
+                  .createdBy(request.inputId)
+                  .pipe(
+                    Effect.flatMap(Effect.fromOption),
+                    Effect.mapError(rejected('Unavailable')),
+                  ),
+              ),
+            )
+        }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
+
+      const create = (request: CreateThread) =>
+        Effect.gen(function* () {
+          const saved = yield* catalog
+            .createdBy(request.inputId)
+            .pipe(Effect.mapError(rejected('Unavailable')))
+
+          const id = Option.isSome(saved)
+            ? saved.value
+            : yield* Effect.suspend(() => {
+                const current = pending.get(request.inputId)
+
+                if (current) {
+                  return Deferred.await(current)
+                }
+
+                return Effect.gen(function* () {
+                  const done = yield* Deferred.make<ThreadId, WorkspaceError>()
+
+                  pending.set(request.inputId, done)
+
+                  return yield* make(request).pipe(
+                    Effect.onExit((exit) =>
+                      Effect.andThen(
+                        Deferred.done(done, exit),
+                        Effect.sync(() => pending.delete(request.inputId)),
+                      ),
+                    ),
+                  )
+                })
+              })
+
+          yield* execution.submit({ id, inputId: request.inputId, text: request.text })
+
+          return id
+        })
+
+      return ThreadCreation.of({ create })
+    }),
+  )
+}

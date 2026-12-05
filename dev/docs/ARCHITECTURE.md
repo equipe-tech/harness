@@ -42,15 +42,16 @@ harness CLI ──────local socket───┘        │              �
 
 | Component | Responsibility |
 | --- | --- |
-| `packages/contracts` | Shared thread identifiers, turn items, and thread events. The server and clients will also share the RPC group and its payload schemas here |
-| Server | Owns agent loops, provider sessions, Git, worktrees, and the database. Serves the RPC group and the web app |
+| `packages/contracts` | Shared thread identifiers, turn items, thread events, and browser RPC schemas |
+| `apps/server` | Serves the web app over loopback, reads saved threads, and owns executions started by the browser |
 | Orchestration | Deciders, the transactional commit, the outbox worker, tasks, dispatches, and mailboxes |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads. `CommandSessions` owns thread-scoped processes across runs. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items and usage. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
-| Web app | Renders projects, threads, and the run timeline with Effect UI |
-| `apps/cli` | Runs and resumes local threads, and streams text and the run timeline. Until the server lands, the CLI composes the runtime in its own process |
+| `packages/thread-runtime` | Shares the thread catalog, execution layers, and per-thread file lock across the CLI and server |
+| `apps/web` | Renders projects, activity, and the live timeline. Submits input to an existing thread through Effect UI |
+| `apps/cli` | Creates and runs local threads in its own process. Uses the same per-thread file lock as the server |
 
 The remaining package names are decided when each component lands.
 
@@ -62,9 +63,9 @@ The developer sign-in script checks the OS credential store before starting brow
 
 ### A terminal run
 
-The CLI composes the agent loop, providers, tools, and SQLite in its own process. This temporarily deviates from [ADR-0003 item 1](adr/0003-run-agents-through-one-local-server.md#decision). In roadmap step 7, the server takes ownership of execution and the CLI calls it over RPC.
+The CLI composes the agent loop, providers, tools, and SQLite in its own process. Moving CLI execution to the local socket remains part of [ADR-0003](adr/0003-run-agents-through-one-local-server.md#decision).
 
-Until the server lands, `FileMutationLocks` coordinates patches only within one process. Two `harness` processes in the same project can interleave edits.
+The server and CLI refuse to run the same thread concurrently. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. `FileMutationLocks` coordinates patches within one process, so the CLI and server do not coordinate patches with each other.
 
 The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
 
@@ -72,9 +73,25 @@ The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from
 2. The CLI acquires a per-thread file lock before it changes settings, submits input, recovers a run, or starts the agent loop. Other processes can run different threads against the same database.
 3. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas or line breaks of its own. When stdout is a terminal, the CLI streams text deltas, renders the committed text of a response that streamed none, and ends an open text line before each status line. If a retry or cancel discards streamed, uncommitted text, the CLI states the discard on stderr before the retry or cancellation status. When the run ends, the CLI prints the resume command and usage to stderr.
 
+### A browser run
+
+1. The browser sends input for a saved thread with a stable input ID.
+2. The server rejects an unknown thread or returns a saved receipt before it takes the shared thread lock. It then loads the thread's saved settings.
+3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID and text returns the same receipt.
+4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page does not stop or restart it.
+5. The browser cannot create threads or cancel runs yet. Use the CLI to create a thread.
+
+The server keeps one `FileMutationLocks` and one `CommandSessions` for all browser runs. A command session started in one browser run stays available to the next run in the same thread until the server exits.
+
+If a provider failure leaves a browser run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next browser send in that thread resumes the same run and collects its retained cells. The CLI receives `Busy` during this hold. When the hold ends, the server closes the runtime and releases the lock.
+
+A failed browser run shows a failure notice while the server holds it, and later until the thread's saved history advances. Retrying a saved input ID returns its receipt even while another run owns the thread. Reusing a saved input ID with different text fails.
+
+If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread.
+
 ### A run
 
-The current loop exposes `submit`, `run`, and `cancel` without a server. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. If the provider reports a billing restriction or an account change, `run` commits `RunEnded` before returning the error. An account change also commits `ProviderAccountChanged` first. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
+The loop exposes `submit`, `run`, and `cancel`. `submit` commits input before returning. `run` owns execution for one thread, recovers unresolved tool calls, and processes queued input. If the provider reports a billing restriction or an account change, `run` commits `RunEnded` before returning the error. An account change also commits `ProviderAccountChanged` first. `cancel` commits `RunCancelled` before signaling live work to stop, then waits for the run to settle. The SQLite event log is its only durable state. Text deltas go to a PubSub and never enter the log.
 
 The loop carries the configured thinking level and speed from `ModelSettings` into each model request. `modelRouterLayer` builds one index from the providers' static model catalogs. Each model declares its thinking levels and speeds, including standard speed. The router selects the provider by model ID and rejects unknown IDs, unsupported thinking levels, and unsupported speeds before dispatch. The loop consumes the same `ModelProvider` stream for all models.
 
@@ -120,7 +137,19 @@ The target flow adds the server, outbox, and compaction:
 
 ## Rendering
 
-The web app subscribes to a thread through an RPC stream. It receives a snapshot, then the events after the snapshot's sequence number.
+The local browser app uses a shared `WorkspaceRpc` group. Same-origin HTTP carries reads and commands. WebSocket carries the selected thread's snapshots as its saved event sequence, model settings, or execution status change. The browser refetches the thread list every two seconds so that Activity shows the status of every thread.
+Watching a thread sends the saved snapshot first, including after a reconnect. The server omits tool arguments, outputs, provider accounts, and system prompts from browser responses.
+Both transports require a per-process access token in a private temporary file. The browser stores that token for the tab's session.
+The New chat screen creates a thread with its first input. The server owns every path, so the browser lists server folders when the project search starts with `~/` or `/`.
+An added folder becomes a project in the thread database. A thread can use the current checkout, switch a clean checkout to another branch, or reuse a previous worktree.
+A new worktree gets a `harness/<slug>` branch under `~/.harness/worktrees/<project>/`. The client input ID makes a repeated create return the same thread.
+The separate preview mode is read-only and never opens the local database.
+
+The frontend uses a thin browser entry, Effect UI queries, and feature-owned views. This organization takes inspiration from [Maple's local UI](https://github.com/MapleTechLabs/maple/tree/f0419351f83faebc7e6a49fe46455cd1e578a7cf/apps/local-ui). No Maple source code is used.
+
+### Target streaming
+
+The target stream sends incremental events after the snapshot's sequence number. The current stream sends updated snapshots and does not publish transient text deltas.
 After a reconnect, the server resumes from the client's last sequence when it still retains every later event.
 Otherwise, it sends a fresh snapshot and streams the events after that snapshot's sequence number.
 The server coalesces streaming text before it publishes, so a streaming message updates one timeline row at a time.

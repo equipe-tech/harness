@@ -1,0 +1,50 @@
+import { expect, test } from 'bun:test'
+
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Story } from 'effect/ui/testing'
+
+import { AppMessage, AppNoDeps, SendThreadInput } from './App.ts'
+
+const id = ThreadId.make('thread-retry')
+const first = InputId.make('first-input')
+const text = 'Read the saved note.'
+
+const submit = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>, newInputId: string) => {
+  story.send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make(newInputId) }))
+
+  story.expectExact(SendThreadInput)
+
+  return story.pending.at(-1)?.command.args
+}
+
+test('reuses the unconfirmed input ID until the sent text changes', () => {
+  const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
+
+  story.send(AppMessage.EditedDraft({ id, text }))
+
+  const sent = submit(story, first)
+
+  story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+
+  const retried = submit(story, 'second-input')
+
+  story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+
+  story.send(AppMessage.EditedDraft({ id, text: `  ${text} ` }))
+
+  const padded = submit(story, 'third-input')
+
+  story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+
+  story.send(AppMessage.EditedDraft({ id, text: 'A different message.' }))
+
+  const changed = submit(story, 'fourth-input')
+
+  expect([sent, retried, padded, changed]).toEqual([
+    { id, inputId: first, text },
+    { id, inputId: first, text },
+    { id, inputId: first, text },
+    { id, inputId: InputId.make('fourth-input'), text: 'A different message.' },
+  ])
+})

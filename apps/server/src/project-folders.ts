@@ -1,0 +1,170 @@
+import { homedir, hostname } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+
+import type { ModelCapability } from '@harness/agent-loop/model-provider'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type {
+  ModelChoice,
+  NewChat,
+  ProjectCheckout,
+  ProjectChoice,
+  ProjectFolder,
+} from '@harness/contracts/workspace-rpc'
+import { newThreadDefaults, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, FileSystem, Layer } from 'effect'
+
+import { localBranches, readCheckout } from './git-checkout.ts'
+
+const folderLimit = 100
+
+export class ProjectFolders extends Context.Service<
+  ProjectFolders,
+  {
+    readonly newChat: Effect.Effect<NewChat, WorkspaceError>
+    readonly browse: (path: string) => Effect.Effect<ReadonlyArray<ProjectFolder>, WorkspaceError>
+    readonly add: (path: string) => Effect.Effect<ProjectChoice, WorkspaceError>
+    readonly checkout: (project: string) => Effect.Effect<ProjectCheckout, WorkspaceError>
+  }
+>()('@harness/server/ProjectFolders') {}
+
+const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
+
+export const machineName = () => hostname().replace(/\.local$/u, '') || 'local'
+
+export const projectChoice = (path: string): ProjectChoice => ({
+  path,
+  name: basename(path) || path,
+})
+
+export const modelChoice = (model: ModelCapability): ModelChoice => ({
+  id: model.id,
+  name: model.name,
+  provider: model.id.startsWith('claude-') ? 'Claude' : 'Codex',
+  thinkingLevels: model.thinkingLevels,
+  speeds: model.speeds,
+})
+
+export const expandPath = (input: string) => {
+  const home = homedir()
+
+  if (input === '~' || input.startsWith('~/')) {
+    return join(home, input.slice(1))
+  }
+
+  return resolve(home, input)
+}
+
+const browseTarget = (input: string) => {
+  const expanded = expandPath(input)
+
+  return input.endsWith('/') || input === '~'
+    ? { directory: expanded, prefix: '' }
+    : { directory: dirname(expanded), prefix: basename(expanded) }
+}
+
+export const localProjectFolders = (models: ReadonlyArray<ModelCapability>) =>
+  Layer.effect(
+    ProjectFolders,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const catalog = yield* ThreadCatalog
+      const projects = catalog.projects.pipe(Effect.mapError(unavailable))
+
+      const directory = (path: string) =>
+        fs.stat(path).pipe(
+          Effect.map((info) => info.type === 'Directory'),
+          Effect.orElseSucceed(() => false),
+        )
+
+      const browse = (input: string) =>
+        Effect.gen(function* () {
+          const target = browseTarget(input)
+          const prefix = target.prefix.toLowerCase()
+          const added = new Set(yield* projects)
+
+          const names = yield* fs
+            .readDirectory(target.directory)
+            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+
+          const candidates = names
+            .filter((name) => prefix.startsWith('.') || !name.startsWith('.'))
+            .filter((name) => name.toLowerCase().startsWith(prefix))
+            .sort((left, right) => left.localeCompare(right))
+
+          const folders = yield* Effect.filter(
+            candidates.map((name) => join(target.directory, name)),
+            directory,
+            { concurrency: 16 },
+          )
+
+          return yield* Effect.forEach(
+            folders.slice(0, folderLimit),
+            (path) =>
+              Effect.map(readCheckout(path), ({ git, branch }) => ({
+                name: basename(path),
+                path,
+                git,
+                branch,
+                added: added.has(path),
+              })),
+            { concurrency: 16 },
+          )
+        })
+
+      const local = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
+        Effect.provideService(effect, FileSystem.FileSystem, fs)
+
+      return ProjectFolders.of({
+        newChat: Effect.map(projects, (paths) => ({
+          host: machineName(),
+          projects: paths.map(projectChoice),
+          models: models.map(modelChoice),
+          model: newThreadDefaults.model,
+          thinking: newThreadDefaults.thinking,
+          speed: newThreadDefaults.speed,
+        })),
+        browse: (input) => local(browse(input)),
+        add: (input) =>
+          Effect.gen(function* () {
+            const path = expandPath(input)
+
+            if (!(yield* directory(path))) {
+              return yield* new WorkspaceError({ reason: 'InvalidInput' })
+            }
+
+            const real = yield* fs.realPath(path).pipe(Effect.mapError(unavailable))
+
+            yield* catalog.addProject(real).pipe(Effect.mapError(unavailable))
+
+            return projectChoice(real)
+          }),
+        checkout: (project) =>
+          local(
+            Effect.gen(function* () {
+              if (!(yield* projects).includes(project)) {
+                return yield* new WorkspaceError({ reason: 'NotFound' })
+              }
+
+              const { git, branch } = yield* readCheckout(project)
+
+              const branches = git
+                ? yield* localBranches(project).pipe(Effect.orElseSucceed(() => []))
+                : []
+
+              const paths = yield* catalog.worktrees(project).pipe(Effect.mapError(unavailable))
+              const existing = yield* Effect.filter(paths, directory)
+
+              const worktrees = yield* Effect.forEach(existing, (path) =>
+                Effect.map(readCheckout(path), ({ branch }) => ({
+                  path,
+                  name: basename(path),
+                  branch,
+                })),
+              )
+
+              return { project, current: branch, branches, worktrees }
+            }),
+          ),
+      })
+    }),
+  )

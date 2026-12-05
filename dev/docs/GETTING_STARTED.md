@@ -56,6 +56,24 @@ Harness uses the original working directory even if you resume from another dire
 
 Press Ctrl-C once to cancel an open run, even during resume startup. If there is no open run yet, the prompt stays queued for the next resume. Press Ctrl-C again to exit immediately without a summary. Command sessions may keep running.
 
+## Open the local web app
+
+Run `bun run preview` to open the design preview with sample threads. Open `http://127.0.0.1:9411/` in a browser.
+
+Run `bun run dev` instead to open your local threads. Open the URL printed by the server. Copy the token from the printed file path into the unlock form. After a server restart, the browser returns to the unlock form for the new token.
+
+Set `HARNESS_PORT` to change the listening port. Set `HARNESS_DATABASE` to use a different SQLite file. By default, the server uses `~/.harness/threads.sqlite`.
+
+Select an existing thread to send a message with its saved settings. Leave the server running to keep the run active after closing or refreshing the browser.
+
+Select New chat to start a thread. Choose the project, branch, and machine below the message field:
+
+- Type `~/` or `/` in the project search to list folders on the server machine. Press Enter to add the highlighted folder.
+- Keep New worktree selected to work in a separate checkout under `~/.harness/worktrees/`.
+- Select another branch without New worktree to switch the project checkout. Harness refuses the switch if tracked files have changes.
+
+The CLI cancels runs that it starts. The preview never runs an agent.
+
 ## Everyday commands
 
 | Task | Command |

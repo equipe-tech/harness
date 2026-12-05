@@ -1,0 +1,125 @@
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { ProviderError } from '@harness/agent-loop/model-provider'
+import { activeRun } from '@harness/agent-loop/thread-projections'
+import type { ModelMessage } from '@harness/agent-loop/thread-projections'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  withThreadLock,
+} from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, FileSystem, Layer, Option, Result, Schedule, Stream } from 'effect'
+
+import {
+  assistantText,
+  responseEnded,
+  scriptedProvider,
+  toolCall,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+
+const handle = (messages: ReadonlyArray<ModelMessage>) => {
+  const result = messages.findLast((message) => message._tag === 'ToolResult')
+  const content = result?.outcome._tag === 'Completed' ? String(result.outcome.content) : ''
+
+  return /cell ID (\S+)/.exec(content)?.[1] ?? ''
+}
+
+const cell = [
+  '// @exec: {"yield_time_ms":0}',
+  'JSON.stringify(await tools.exec_command({',
+  '  cmd: "sleep 0.5; printf retained",',
+  '  yield_time_ms: 5000',
+  '}))',
+].join('\n')
+
+const provider = scriptedProvider([
+  () => Stream.make(toolCall('exec', 'pending', { code: cell }), responseEnded('ToolUse')),
+  () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
+  ({ messages }) =>
+    Stream.make(
+      toolCall('wait', 'collect', { cell_id: handle(messages), yield_time_ms: 10_000 }),
+      responseEnded('ToolUse'),
+    ),
+  () => Stream.make(assistantText('Collected the cell.'), responseEnded()),
+])
+
+const settled = (
+  database: string,
+  id: ThreadId,
+  done: (events: Effect.Success<ReturnType<ThreadStore['Service']['read']>>) => boolean,
+) =>
+  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+    Effect.provide(ThreadStore.sqlite(database)),
+    Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: done }),
+  )
+
+const scenario = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-paused-run-' })
+  const database = join(directory, 'threads.sqlite')
+
+  const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+    catalog.create({
+      cwd: directory,
+      systemPrompt: 'Fixture system prompt.',
+      model: 'stub',
+      thinking: 'low',
+      speed: 'standard',
+      toolMode: 'code',
+    }),
+  ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+  const execution = Context.get(
+    yield* Layer.build(
+      threadExecutionLayer(database, () => provider.layer).pipe(Layer.provide(BunServices.layer)),
+    ),
+    ThreadExecution,
+  )
+
+  yield* execution.submit({ id, inputId: InputId.make('start-cell'), text: 'Start the cell.' })
+
+  const failed = yield* settled(database, id, (events) =>
+    Option.isSome(activeRun(events))
+      ? execution.status(id, events.at(-1)?.sequence) === 'Failed'
+      : false,
+  )
+
+  const terminal = yield* withThreadLock(database, id, Effect.void).pipe(Effect.result)
+
+  yield* execution.submit({ id, inputId: InputId.make('collect-cell'), text: 'Collect it.' })
+
+  const finished = yield* settled(
+    database,
+    id,
+    (events) => Option.isNone(activeRun(events)) && execution.status(id) === undefined,
+  )
+
+  return { failed, terminal, finished }
+}).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
+
+test('keeps a failed browser run and its cells until the next send resumes it', async () => {
+  const { failed, terminal, finished } = await Effect.runPromise(scenario)
+
+  expect(Option.isSome(activeRun(failed))).toBe(true)
+
+  expect(Result.isFailure(terminal) ? terminal.failure : undefined).toMatchObject({
+    _tag: 'ThreadLockError',
+    reason: 'Busy',
+  })
+
+  expect(provider.requestAt(2).runId).toBe(provider.requestAt(0).runId)
+
+  expect(provider.requestAt(3).messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    toolCallId: 'collect',
+    outcome: { _tag: 'Completed', content: expect.stringContaining('retained') },
+  })
+
+  expect(finished.at(-1)?._tag).toBe('RunEnded')
+})

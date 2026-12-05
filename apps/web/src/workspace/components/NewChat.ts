@@ -1,0 +1,306 @@
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import {
+  CreateThread as CreateThreadRequest,
+  ProjectChoice,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
+import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
+import { Effect, Layer, Schema } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Command, Component, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+
+import { BrowseFolders } from '../../queries/BrowseFolders.ts'
+import { GetNewChat } from '../../queries/GetNewChat.ts'
+import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
+import { ProjectsTag, WorkspaceTag } from '../../queries/GetWorkspace.ts'
+import { branchMenu, machineMenu, projectMenu } from '../new-chat-menus.ts'
+import {
+  NewChatMessage,
+  NewChatModel,
+  checkoutChoice,
+  chosenProject,
+  closedMenu,
+  failureCopy,
+  isPath,
+  modelSettings,
+  sendBlocked,
+} from '../new-chat-state.ts'
+import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { composerFrame, composerToolbar, messageField, sendButton } from './Composer.ts'
+
+export const NewChatEvents = UiSchema.TaggedEnum({ Created: { id: ThreadId } })
+
+class CreateThread extends Command.Service<CreateThread>()('workspace/CreateThread', {
+  args: CreateThreadRequest.fields,
+  success: ThreadId,
+  error: WorkspaceError,
+  invalidates: () => [WorkspaceTag, ProjectsTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return (request) => client.CreateThread(request).pipe(Effect.mapError(workspaceFailure))
+    }),
+  )
+}
+
+class AddProject extends Command.Service<AddProject>()('workspace/AddProject', {
+  args: { path: Schema.NonEmptyString },
+  success: ProjectChoice,
+  error: WorkspaceError,
+  invalidates: () => [ProjectsTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return ({ path }) => client.AddProject({ path }).pipe(Effect.mapError(workspaceFailure))
+    }),
+  )
+}
+
+const queries = {
+  newChat: { query: GetNewChat, args: () => ({}) },
+  folders: {
+    query: BrowseFolders,
+    args: ({ model }: { readonly model: NewChatModel }) =>
+      model.open === 'Project' && isPath(model.search) ? { path: model.search } : undefined,
+  },
+  checkout: {
+    query: GetProjectCheckout,
+    args: ({
+      model,
+      props,
+      queries: loaded,
+    }: {
+      readonly model: NewChatModel
+      readonly props: { readonly project: string | null }
+      readonly queries: {
+        readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
+      }
+    }) => {
+      if (!AsyncResult.isSuccess(loaded.newChat)) {
+        return undefined
+      }
+
+      const project = chosenProject(loaded.newChat.value, model, props.project)
+
+      return project === undefined ? undefined : { project }
+    },
+  },
+}
+
+const NewChatDef = Html.component({
+  name: 'NewChat',
+  props: Schema.Struct({ project: Schema.NullOr(Schema.String), live: Schema.Boolean }),
+  model: NewChatModel,
+  message: NewChatMessage,
+  events: NewChatEvents,
+  queries,
+})
+
+const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
+  if (value === 'add') {
+    return $.evolve({ open: 'Project', search: '~/' })
+  }
+
+  if (value?.startsWith('folder:')) {
+    const path = value.slice('folder:'.length)
+    const folders = $.queries.folders
+
+    const folder = AsyncResult.isSuccess(folders)
+      ? folders.value.find((entry) => entry.path === path)
+      : undefined
+
+    if (folder?.added) {
+      return $.evolve({ ...closedMenu, project: path, base: null, worktree: null })
+    }
+
+    return $.evolve(closedMenu).run(
+      AddProject.make({ path }).pipe(
+        Command.match({
+          onSuccess: (project) => NewChatMessage.AddedProject({ project }),
+          onFailure: ({ reason }) => NewChatMessage.FailedAddProject({ reason }),
+        }),
+      ),
+    )
+  }
+
+  if (value?.startsWith('project:')) {
+    return $.evolve({
+      ...closedMenu,
+      project: value.slice('project:'.length),
+      base: null,
+      worktree: null,
+    })
+  }
+
+  return $.evolve(closedMenu)
+})
+
+const pickedCheckout = NewChatDef.update('PickedCheckout', ($, { value }) => {
+  if (value === 'worktree:new') {
+    return $.evolve({
+      ...closedMenu,
+      newWorktree: (current) => !current || $.model.worktree !== null,
+      worktree: null,
+    })
+  }
+
+  if (value?.startsWith('existing:')) {
+    return $.evolve({ ...closedMenu, worktree: value.slice('existing:'.length) })
+  }
+
+  if (value?.startsWith('branch:')) {
+    return $.evolve({ ...closedMenu, base: value.slice('branch:'.length), worktree: null })
+  }
+
+  return $.evolve(closedMenu)
+})
+
+const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
+  const text = $.model.text.trim()
+  const data = $.queries.newChat
+  const loaded = $.queries.checkout
+
+  if (!AsyncResult.isSuccess(data) || text.length === 0 || $.model.sending) {
+    return $.model
+  }
+
+  const project = chosenProject(data.value, $.model, $.props.project)
+  const checkout = checkoutChoice(AsyncResult.isSuccess(loaded) ? loaded.value : undefined, $.model)
+
+  if (project === undefined || checkout === undefined) {
+    return $.model
+  }
+
+  const inputId = $.model.inputId ?? newInputId
+
+  return $.evolve({ inputId, sending: true, error: null }).run(
+    CreateThread.make({
+      inputId,
+      text,
+      project,
+      checkout,
+      model: data.value.model,
+      thinking: data.value.thinking,
+      speed: data.value.speed,
+    }).pipe(
+      Command.match({
+        onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
+        onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
+      }),
+    ),
+  )
+})
+
+const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
+  const project = chosenProject(data, model, h.props.project)
+  const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
+  const ready = project !== undefined && checkoutChoice(loaded, model) !== undefined
+
+  return h.div.class('new-chat').children(
+    composerFrame(h, {
+      label: 'New chat',
+      live: h.props.live,
+      notice: model.error === null ? undefined : failureCopy[model.error],
+      submit: () =>
+        NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) }),
+      raised: [
+        messageField(h, {
+          text: model.text,
+          placeholder: 'Ask anything, @ to mention, / for actions',
+          readOnly: model.sending,
+          edit: (text) => NewChatMessage.EditedDraft({ text }),
+        }),
+        composerToolbar(h, modelSettings(data), false),
+      ],
+      context: [
+        projectMenu(
+          h,
+          data,
+          model,
+          project,
+          AsyncResult.isSuccess(h.queries.folders) ? h.queries.folders.value : [],
+        ),
+        loaded && loaded.branches.length > 0 && branchMenu(h, loaded, model),
+        machineMenu(h, data, model),
+        sendButton(h, {
+          sending: model.sending,
+          disabled: sendBlocked(model, h.props.live && ready),
+        }),
+      ],
+    }),
+  )
+})
+
+const NewChatNoDeps = NewChatDef.make({
+  init: () => ({
+    text: '',
+    inputId: null,
+    sending: false,
+    error: null,
+    open: null,
+    search: '',
+    project: null,
+    added: [],
+    base: null,
+    newWorktree: true,
+    worktree: null,
+  }),
+  update: {
+    EditedDraft: ($, { text }) => $.evolve({ text, inputId: null, error: null }),
+    SubmittedDraft: submitted,
+    SucceededCreate: ($, { id, inputId }) =>
+      $.model.inputId === inputId
+        ? $.evolve({ text: '', inputId: null, sending: false }).emit(NewChatEvents.Created({ id }))
+        : $.model,
+    FailedCreate: ($, { inputId, reason }) =>
+      $.model.inputId === inputId ? $.evolve({ sending: false, error: reason }) : $.model,
+    RequestedOpenMenu: ($, { menu }) => $.evolve({ open: menu, search: '' }),
+    RequestedCloseMenu: ($, { menu }) => ($.model.open === menu ? $.evolve(closedMenu) : $.model),
+    EditedMenuSearch: ($, { menu, text }) =>
+      $.model.open === menu ? $.evolve({ search: text }) : $.model,
+    PickedProject: pickedProject,
+    AddedProject: ($, { project }) =>
+      $.evolve({
+        project: project.path,
+        added: (added) => [...added.filter(({ path }) => path !== project.path), project],
+        base: null,
+        worktree: null,
+        error: null,
+      }),
+    FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
+    PickedCheckout: pickedCheckout,
+  },
+  view: (h, model) => {
+    const { newChat } = h.queries
+
+    if (!AsyncResult.isSuccess(newChat)) {
+      return h.div
+        .class('workspace-notice')
+        .attr('role', AsyncResult.isFailure(newChat) ? 'alert' : 'status')
+        .children(
+          AsyncResult.isFailure(newChat)
+            ? 'Could not load projects and models. Refresh to try again.'
+            : 'Loading projects…',
+        )
+    }
+
+    return newChatView(h, model, newChat.value)
+  },
+})
+
+export const NewChat = NewChatNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(
+      GetNewChat.layer,
+      BrowseFolders.layer,
+      GetProjectCheckout.layer,
+      CreateThread.layer,
+      AddProject.layer,
+    ).pipe(Layer.provide(WorkspaceClient.layer)),
+  ),
+)
