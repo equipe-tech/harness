@@ -9,6 +9,7 @@ export class GetWorkspace extends Query.Service<GetWorkspace>()('workspace/GetWo
   success: Workspace,
   error: WorkspaceError,
   staleTime: 0,
+  refetchInterval: '2 seconds',
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
