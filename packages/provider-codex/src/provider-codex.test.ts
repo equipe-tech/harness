@@ -630,6 +630,24 @@ test('does not refresh or replay a second HTTP 401', async () => {
   expect(requests).toHaveLength(2)
 })
 
+test('reports SignedOut without replaying when 401 recovery rejects the refresh token', async () => {
+  const requests: Array<string> = []
+  const oauth = 'https://auth.openai.com/oauth/token'
+
+  const observed = await invoke((incoming) =>
+    Effect.sync(() => {
+      requests.push(incoming.url)
+
+      return incoming.url === oauth
+        ? Response.json({ error: 'invalid_grant' }, { status: 400 })
+        : new Response(null, { status: 401 })
+    }),
+  )
+
+  expect(Result.isFailure(observed) ? observed.failure.reason : undefined).toBe('SignedOut')
+  expect(requests).toEqual(['https://chatgpt.com/backend-api/codex/responses', oauth])
+})
+
 test('stops the run without a replay when 401 recovery finds another ChatGPT account', async () => {
   const { respond, requests } = refreshScenario(sse(terminal), accessToken('acct-other'))
 
@@ -924,6 +942,22 @@ test('rejects an unfinished turn when replaying the request cannot advance it', 
     _tag: 'Success',
     success: [{ _tag: 'ItemClosed' }, { _tag: 'ResponseEnded', unfinished: true }],
   })
+})
+
+test('reports SignedOut when no ChatGPT credential is stored', async () => {
+  const observed = await execute(
+    Effect.gen(function* () {
+      yield* (yield* CredentialStore).delete
+
+      return yield* collect(yield* ModelProvider, { ...request, account: Option.none() }).pipe(
+        Effect.result,
+      )
+    }).pipe(
+      Effect.provide(backendLayer(() => Effect.die('A signed-out request reached the backend.'))),
+    ),
+  )
+
+  expect(Result.isFailure(observed) ? observed.failure.reason : undefined).toBe('SignedOut')
 })
 
 test('stops a bound run before refreshing the credential of another ChatGPT account', async () => {

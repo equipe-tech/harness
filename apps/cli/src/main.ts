@@ -27,6 +27,7 @@ import type {
   StoredThread,
   ThreadSettings,
 } from '@harness/thread-runtime/thread-runtime'
+import { CommandSessions } from '@harness/tools/command-sessions'
 import {
   Clock,
   Data,
@@ -54,10 +55,12 @@ type ThreadArguments = SettingsFlags & {
   readonly thread: Option.Option<string>
 }
 
-type RunInput = {
-  readonly prompt: Option.Option<string>
+type RunInterrupt = {
   readonly signal: Deferred.Deferred<void>
+  readonly setForceExitCleanup: (cleanup: () => void) => void
 }
+
+type RunInput = RunInterrupt & { readonly prompt: Option.Option<string> }
 
 const defaults: RunOptions = newThreadDefaults
 
@@ -168,9 +171,12 @@ const makeWriter = (terminal: boolean) => {
 const interruptSignal = Effect.acquireRelease(
   Effect.sync(() => {
     const signal = Deferred.makeUnsafe<void>()
+    let forceExitCleanup: (() => void) | undefined
 
     const interrupt = () => {
       if (process.exitCode === 130) {
+        forceExitCleanup?.()
+
         process.exit(130)
       }
 
@@ -181,7 +187,14 @@ const interruptSignal = Effect.acquireRelease(
 
     process.on('SIGINT', interrupt)
 
-    return { signal, interrupt }
+    const runInterrupt: RunInterrupt = {
+      signal,
+      setForceExitCleanup: (cleanup) => {
+        forceExitCleanup = cleanup
+      },
+    }
+
+    return { runInterrupt, interrupt }
   }),
   ({ interrupt }) =>
     Effect.sync(() => {
@@ -192,7 +205,7 @@ const interruptSignal = Effect.acquireRelease(
 const showProviderError = (error: ProviderError, line: typeof writeStatus) => {
   reportError(error.message, line)
 
-  if (error.message.startsWith('ChatGPT access failed (SignedOut:')) {
+  if (error.reason === 'SignedOut') {
     line(
       'Sign in with `bun run packages/provider-codex/scripts/sign-in.ts` from the Harness checkout.',
     )
@@ -329,6 +342,10 @@ const runConfiguredThread = (
       yield* saveSettings(id, stored, options)
     }
 
+    const sessions = yield* CommandSessions
+
+    input.setForceExitCleanup(sessions.killAll)
+
     writeStatus(`Thread ${id} in ${terminalPath(cwd)}`)
 
     yield* runThread(id, input)
@@ -336,14 +353,14 @@ const runConfiguredThread = (
     Effect.scoped,
     Effect.provide(
       harnessRuntimeLayer(database, cwd, runtimeConfiguration({ systemPrompt, ...options })).pipe(
-        Layer.provide(workToolServices),
+        Layer.provideMerge(workToolServices),
       ),
     ),
   )
 
-const openThread = (args: ThreadArguments, signal: Deferred.Deferred<void>) =>
+const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
   Effect.gen(function* () {
-    const input = { prompt: args.prompt, signal }
+    const input = { prompt: args.prompt, ...interrupt }
     const catalog = yield* ThreadCatalog
 
     if (Option.isNone(args.thread)) {
@@ -412,9 +429,9 @@ const command = Command.make('harness', parameters, (args) =>
       return yield* new CommandError({ message: 'Supply a prompt or --thread <id>.' })
     }
 
-    const { signal } = yield* interruptSignal
+    const { runInterrupt } = yield* interruptSignal
 
-    yield* openThread(args, signal)
+    yield* openThread(args, runInterrupt)
   }).pipe(
     Effect.scoped,
     Effect.catchTags({
