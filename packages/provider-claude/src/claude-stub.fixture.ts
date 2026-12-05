@@ -114,6 +114,16 @@ const textBlock = (index: number, chunks: ReadonlyArray<string>) => {
   event('content_block_stop', { index })
 }
 
+const signalDelta = () => {
+  const port = Number(process.env.STUB_DELTA_SIGNAL_PORT)
+
+  if (port) {
+    process.stdout.write('', () => {
+      void Bun.connect({ hostname: '127.0.0.1', port, socket: { data: () => undefined } })
+    })
+  }
+}
+
 const reply = (text: string, overage = false) => {
   messageStart()
 
@@ -344,6 +354,8 @@ const scenarios = new Map<string, () => void>([
       event('content_block_start', { index: 0, content_block: { type: 'text' } })
 
       event('content_block_delta', { index: 0, delta: { text: 'partial' } })
+
+      signalDelta()
     },
   ],
   ['exit', () => process.exit(3)],

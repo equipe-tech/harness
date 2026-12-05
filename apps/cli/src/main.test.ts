@@ -32,7 +32,12 @@ const resumeHome = join(home, 'resume')
 const concurrencyHome = join(home, 'concurrency')
 const filename = join(concurrencyHome, '.harness', 'threads.sqlite')
 
-const start = (stateDirectory: string, directory: string, args: ReadonlyArray<string>) =>
+const start = (
+  stateDirectory: string,
+  directory: string,
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> = {},
+) =>
   Bun.spawn({
     cmd: [process.execPath, binary, ...args],
     cwd: directory,
@@ -41,6 +46,7 @@ const start = (stateDirectory: string, directory: string, args: ReadonlyArray<st
       ...process.env,
       HOME: stateDirectory,
       PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+      ...env,
     },
     stdout: 'pipe',
     stderr: 'pipe',
@@ -137,22 +143,32 @@ const stop = (child: HarnessProcess) => {
 }
 
 const startStreamingThread = async (state: string) => {
-  const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'])
-  const accepted = Promise.withResolvers<ThreadId>()
+  const header = Promise.withResolvers<ThreadId>()
+  const delta = Promise.withResolvers<void>()
+
+  const signal = Bun.listen({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: { data: () => undefined, open: () => delta.resolve() },
+  })
+
+  const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'], {
+    STUB_DELTA_SIGNAL_PORT: String(signal.port),
+  })
 
   const ending = result(child, {
     stderr: collect(child.stderr, (text) => {
-      if (text.includes('\nInput accepted.\n')) {
-        accepted.resolve(threadFrom(text))
+      if (text.startsWith('Thread ') && text.includes(' in ')) {
+        header.resolve(threadFrom(text))
       }
     }),
   })
 
   try {
-    const id = await Promise.race([
-      accepted.promise,
+    const [id] = await Promise.race([
+      Promise.all([header.promise, delta.promise]),
       ending.then(({ out, err }) => {
-        throw new Error(`Harness exited before it accepted the input.\n${out}${err}`)
+        throw new Error(`Harness exited before the provider streamed a delta.\n${out}${err}`)
       }),
     ])
 
@@ -161,6 +177,8 @@ const startStreamingThread = async (state: string) => {
     stop(child)
 
     throw error
+  } finally {
+    signal.stop(true)
   }
 }
 
