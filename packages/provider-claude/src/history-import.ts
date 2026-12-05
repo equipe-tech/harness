@@ -1,7 +1,13 @@
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 
-import type { AssistantBlock, Text, UserBlock } from './cli-protocol.ts'
+import type {
+  AssistantBlock,
+  CacheControl,
+  PromptCacheTtl,
+  Text,
+  UserBlock,
+} from './cli-protocol.ts'
 import { replayToolName, toolResult } from './mcp-inband.ts'
 import type { ToolAliases } from './mcp-inband.ts'
 
@@ -10,6 +16,38 @@ type ReplayFrame =
   | { readonly _tag: 'Assistant'; readonly content: ReadonlyArray<AssistantBlock> }
 
 export const textBlock = (text: string): Text => ({ type: 'text', text })
+
+const markable = (block: UserBlock | AssistantBlock) =>
+  block.type !== 'thinking' && (block.type !== 'text' || block.text.trim() !== '')
+
+const markLastBlock = <Block extends UserBlock | AssistantBlock>(
+  content: ReadonlyArray<Block>,
+  marker: CacheControl,
+): Array<Block> => {
+  const position = content.findLastIndex(markable)
+
+  return content.map((block, index) =>
+    index === position ? { ...block, cache_control: marker } : block,
+  )
+}
+
+const withCacheMarker = (
+  frames: ReadonlyArray<ReplayFrame>,
+  ttl: PromptCacheTtl,
+): ReadonlyArray<ReplayFrame> => {
+  const position = frames.findLastIndex((frame) => frame.content.some(markable))
+  const marker: CacheControl = { type: 'ephemeral', ttl }
+
+  return frames.map((frame, index) => {
+    if (index !== position) {
+      return frame
+    }
+
+    return frame._tag === 'User'
+      ? { _tag: 'User', content: markLastBlock(frame.content, marker) }
+      : { _tag: 'Assistant', content: markLastBlock(frame.content, marker) }
+  })
+}
 
 const formatItem = (item: ResponseItem): string => {
   switch (item._tag) {
@@ -143,6 +181,7 @@ export const structuredHistory = (
   messages: ReadonlyArray<ModelMessage>,
   model: string | undefined,
   aliases: ToolAliases,
+  cacheTtl: PromptCacheTtl,
 ) => {
   const frames: Array<ReplayFrame> = []
   const toWireId = replayIds(messages)
@@ -196,9 +235,12 @@ export const structuredHistory = (
         }
 
         const { text, isError } = toolResult(message.outcome)
-        const block = { type: 'tool_result', tool_use_id, content: text } satisfies UserBlock
 
-        appendUser(isError ? { ...block, is_error: true } : block)
+        appendUser(
+          isError
+            ? { type: 'tool_result', tool_use_id, content: text, is_error: true }
+            : { type: 'tool_result', tool_use_id, content: text ? [textBlock(text)] : text },
+        )
 
         return true
       }
@@ -219,5 +261,5 @@ export const structuredHistory = (
 
   const last = frames.pop()
 
-  return last?._tag === 'User' ? { held: frames, last } : undefined
+  return last?._tag === 'User' ? { held: withCacheMarker(frames, cacheTtl), last } : undefined
 }

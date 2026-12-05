@@ -1,5 +1,7 @@
 import type { ModelRequest, ThinkingLevel } from '@harness/agent-loop/model-provider'
+import { Config } from 'effect'
 
+import type { PromptCacheTtl } from './cli-protocol.ts'
 import { mcpConfig } from './mcp-inband.ts'
 
 const subscriptionOverrides = [
@@ -16,7 +18,22 @@ const subscriptionOverrides = [
   'CLAUDE_CODE_USE_ANTHROPIC_AWS',
 ]
 
-export const launchEnvironment = (env: Readonly<Record<string, string | undefined>> = {}) => ({
+const selectsShortTtl = (name: string) =>
+  Config.String(name).pipe(
+    Config.map((value) => value.trim() === '5m'),
+    Config.withDefault(false),
+  )
+
+export const promptCacheTtl: Config.Config<PromptCacheTtl> = Config.all([
+  Config.Boolean('FORCE_PROMPT_CACHING_5M').pipe(Config.orElse(() => Config.succeed(false))),
+  selectsShortTtl('CLAUDE_CODE_PROMPT_CACHE_TTL'),
+  selectsShortTtl('CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL'),
+]).pipe(Config.map((selected) => (selected.includes(true) ? '5m' : '1h')))
+
+export const launchEnvironment = (
+  env: Readonly<Record<string, string | undefined>>,
+  cacheTtl: PromptCacheTtl,
+) => ({
   ...env,
   ...Object.fromEntries(subscriptionOverrides.map((name) => [name, undefined])),
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
@@ -27,6 +44,9 @@ export const launchEnvironment = (env: Readonly<Record<string, string | undefine
   CLAUDE_CODE_EXTRA_BODY: undefined,
   CLAUDE_CODE_SIMPLE: undefined,
   CLAUDE_CODE_SAFE_MODE: undefined,
+  CLAUDE_CODE_PROMPT_CACHE_TTL: cacheTtl,
+  CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL: undefined,
+  FORCE_PROMPT_CACHING_5M: undefined,
   ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
   ENABLE_TOOL_SEARCH: 'false',
   DISABLE_AUTO_COMPACT: '1',

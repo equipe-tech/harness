@@ -5,7 +5,7 @@ import type { Schema } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
 import { checkCli, startProcess } from '../src/claude-process.ts'
-import type { ClaudeProcess } from '../src/claude-process.ts'
+import type { ClaudeLaunch, ClaudeProcess } from '../src/claude-process.ts'
 import { interruptLine, userLine } from '../src/cli-protocol.ts'
 import type { ApiEvent, CliMessage } from '../src/cli-protocol.ts'
 import { textBlock } from '../src/history-import.ts'
@@ -30,7 +30,14 @@ const tools = ['alpha', 'beta'].map((label) => ({
 
 const noTools = new Map()
 
-const command = { command: 'claude', args: [], cwd: process.cwd(), env: {} }
+const command: ClaudeLaunch = {
+  command: 'claude',
+  args: [],
+  cwd: process.cwd(),
+  env: {},
+  cacheTtl: '1h',
+}
+
 const round = (ms: number) => Number(ms.toFixed(2))
 
 const report = (section: string, value: Readonly<Record<string, Schema.Json>>) =>

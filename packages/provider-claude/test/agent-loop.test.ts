@@ -147,7 +147,11 @@ test('imports the committed tool result with its call ID after reopening SQLite'
           {
             type: 'user',
             content: [
-              { type: 'tool_result', tool_use_id: 'toolu_0', content: '{"echoed":{"index":0}}' },
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_0',
+                content: [{ type: 'text', text: '{"echoed":{"index":0}}' }],
+              },
             ],
           },
           {
@@ -156,6 +160,7 @@ test('imports the committed tool result with its call ID after reopening SQLite'
               {
                 type: 'text',
                 text: '[{"id":"mcp-10","value":"{\\"echoed\\":{\\"index\\":0}}","failed":false}]',
+                cache_control: { type: 'ephemeral', ttl: '1h' },
               },
             ],
           },

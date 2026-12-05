@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Result, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
@@ -114,6 +115,60 @@ const importScenario = Effect.gen(function* () {
     ]),
   )
 })
+
+const toolImportScenario = Effect.gen(function* () {
+  const first = request([user('parallel')])
+
+  return yield* readEvents(
+    request([
+      user('edited'),
+      assistant(first, [toolResponse(0), toolResponse(1)]),
+      outcome(0, 'held result'),
+      {
+        _tag: 'ToolResult',
+        toolCallId: ToolCallId.make('toolu_1'),
+        outcome: { _tag: 'Failed', message: 'tool failed' },
+      },
+      assistant(first, [{ _tag: 'AssistantText', text: 'done' }]),
+      user('import'),
+    ]),
+  )
+})
+
+const liveToolResultScenario = Effect.gen(function* () {
+  const first = request([user('tool')])
+
+  return yield* readEvents(
+    request([user('edited'), assistant(first, [toolResponse(0)]), outcome(0, 'live result')]),
+  )
+})
+
+const trailingWhitespaceScenario = Effect.gen(function* () {
+  const first = request([user('tool')])
+
+  return yield* readEvents(
+    request([
+      user('edited'),
+      assistant(first, [toolResponse(0), { _tag: 'AssistantText', text: '  ' }]),
+      outcome(0, 'import'),
+    ]),
+  )
+})
+
+const shortTtlImport = () =>
+  withStubLog((path) =>
+    run(
+      importScenario,
+      stubLayer({
+        env: {
+          STUB_LOG: path,
+          CLAUDE_CODE_PROMPT_CACHE_TTL: '1h',
+          CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL: '5m',
+          FORCE_PROMPT_CACHING_5M: '1',
+        },
+      }),
+    ),
+  )
 
 const aliasScenario = Effect.gen(function* () {
   const first = request([user('think')], { model: 'stub-alias' })
@@ -376,6 +431,10 @@ describe('responses and tool handoffs', () => {
 
 describe('history replay', () => {
   let imported: ReadonlyArray<ProviderEvent>
+  let toolImport: ReadonlyArray<ProviderEvent>
+  let shortTtl: Awaited<ReturnType<typeof shortTtlImport>>
+  let liveToolResult: ReadonlyArray<ProviderEvent>
+  let trailingWhitespace: ReadonlyArray<ProviderEvent>
   let fallback: ReadonlyArray<ProviderEvent>
   let aliasReplay: ReadonlyArray<ProviderEvent>
   let switchedAlias: ReadonlyArray<ProviderEvent>
@@ -386,6 +445,10 @@ describe('history replay', () => {
       run(importScenario, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
       run(aliasScenario),
       run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
+      run(toolImportScenario),
+      shortTtlImport(),
+      run(liveToolResultScenario),
+      run(trailingWhitespaceScenario),
     ])
 
     imported = results[0]
@@ -395,12 +458,28 @@ describe('history replay', () => {
     aliasReplay = results[2]
 
     switchedAlias = results[3]
+
+    toolImport = results[4]
+
+    shortTtl = results[5]
+
+    liveToolResult = results[6]
+
+    trailingWhitespace = results[7]
   })
 
   test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
     expect(imported).toContainEqual(
       text(
-        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"old answer"}]}]',
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"old answer","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
+      ),
+    )
+  })
+
+  test('imports completed tool results as text blocks and marks the end of the history for the prompt cache', () => {
+    expect(toolImport).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"tool_use","id":"toolu_0","name":"mcp__custom-tools__sample","input":{"index":0}},{"type":"tool_use","id":"toolu_1","name":"mcp__custom-tools__sample","input":{"index":1}}]},{"type":"user","content":[{"type":"tool_result","tool_use_id":"toolu_0","content":[{"type":"text","text":"held result"}]},{"type":"tool_result","tool_use_id":"toolu_1","content":"tool failed","is_error":true}]},{"type":"assistant","content":[{"type":"text","text":"done","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
       ),
     )
   })
@@ -411,10 +490,32 @@ describe('history replay', () => {
     )
   })
 
+  test('sends a completed tool result that ends the history as the live prompt', () => {
+    expect(liveToolResult).toContainEqual(text('live result'))
+  })
+
+  test('marks the held tool call instead of the blank text that follows it', () => {
+    expect(trailingWhitespace).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"tool_use","id":"toolu_0","name":"mcp__custom-tools__sample","input":{"index":0},"cache_control":{"type":"ephemeral","ttl":"1h"}},{"type":"text","text":"  "}]}]',
+      ),
+    )
+  })
+
+  test("keeps the operator's five-minute cache TTL for the CLI and the import marker", () => {
+    expect(shortTtl.log).toContain('"override":[],"cacheTtl":"5m"')
+
+    expect(shortTtl.output).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"old answer","cache_control":{"type":"ephemeral","ttl":"5m"}}]}]',
+      ),
+    )
+  })
+
   test('replays thinking signed by the concrete model selected by an alias', () => {
     expect(aliasReplay).toContainEqual(
       text(
-        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"private thought","signature":"signature-token"},{"type":"text","text":"Hello there"}]}]',
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"private thought","signature":"signature-token"},{"type":"text","text":"Hello there","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
       ),
     )
   })
@@ -422,7 +523,7 @@ describe('history replay', () => {
   test('imports thinking as text when the alias now resolves to another model', () => {
     expect(switchedAlias).toContainEqual(
       text(
-        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there"}]}]',
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"text","text":"private thought"},{"type":"text","text":"Hello there","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
       ),
     )
   })
@@ -570,10 +671,11 @@ describe('interrupt', () => {
     expect(interrupted.output.next).toContainEqual(text('turn 1'))
   })
 
-  test('passes the launch prompt and tool schemas without subscription overrides', () => {
+  test('passes the launch prompt, tool schemas, and the default cache TTL without overrides', () => {
     expect(interrupted.log).toContain('"model":"stub-model","override":[]')
     expect(interrupted.log).toContain('"prompt":"Fixture system prompt"')
     expect(interrupted.log).toContain('"mcpTimeout":"3600000"')
+    expect(interrupted.log).toContain('"cacheTtl":"1h"')
 
     expect(interrupted.log).toContain(
       '{"tools":[{"name":"sample","description":"Return a sample","inputSchema":{"type":"object","properties":{"index":{"type":"integer"}}}}]}',

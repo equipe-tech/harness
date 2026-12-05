@@ -171,8 +171,17 @@ const call = (index: number, name = 'sample', args: Json = { index }) =>
 const parseUser = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))
 
 const parseToolResult = Schema.decodeUnknownOption(
-  Schema.Struct({ type: Schema.Literal('tool_result'), content: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal('tool_result'),
+    content: Schema.Union([
+      Schema.String,
+      Schema.Array(Schema.Struct({ type: Schema.Literal('text'), text: Schema.String })),
+    ]),
+  }),
 )
+
+const toolResultText = (content: string | ReadonlyArray<{ readonly text: string }>) =>
+  typeof content === 'string' ? content : content.map(({ text }) => text).join('')
 
 const responses: Array<Json> = []
 let remaining = 0
@@ -440,7 +449,11 @@ const receiveUser = (frame: Frame) => {
 
   const content = getOrUndefined(parseUser(blocks[0]))
   const tool = getOrUndefined(parseToolResult(blocks[0]))
-  const input = content?.text ?? tool?.content ?? ''
+  const input = content?.text ?? (tool && toolResultText(tool.content))
+
+  if (input === undefined) {
+    return result('error_during_execution', 'Unrecognized user frame')
+  }
 
   if (listed) {
     return run(input)
@@ -521,9 +534,14 @@ record({
   prompt: readFileSync(promptFile, 'utf8'),
   mcpTimeout: process.env.MCP_TOOL_TIMEOUT ?? '',
   model: process.argv[process.argv.indexOf('--model') + 1] ?? '',
-  override: ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK'].filter((key) =>
-    Object.hasOwn(process.env, key),
-  ),
+  override: [
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_BASE_URL',
+    'CLAUDE_CODE_USE_BEDROCK',
+    'CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL',
+    'FORCE_PROMPT_CACHING_5M',
+  ].filter((key) => Object.hasOwn(process.env, key)),
+  cacheTtl: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? '',
 })
 
 rpc(1, 'initialize')

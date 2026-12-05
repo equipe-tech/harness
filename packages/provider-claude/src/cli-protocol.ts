@@ -237,15 +237,24 @@ export const decodeToolCall = Schema.decodeUnknownOption(
 
 export const decodeCancelledCall = Schema.decodeUnknownOption(Schema.Struct({ requestId: RpcId }))
 
-export type Text = { readonly type: 'text'; readonly text: string }
+export type PromptCacheTtl = '5m' | '1h'
+
+export type CacheControl = { readonly type: 'ephemeral'; readonly ttl: PromptCacheTtl }
+
+export type Text = {
+  readonly type: 'text'
+  readonly text: string
+  readonly cache_control?: CacheControl
+}
 
 export type UserBlock =
   | Text
   | {
       readonly type: 'tool_result'
       readonly tool_use_id: string
-      readonly content: string
+      readonly content: string | ReadonlyArray<Text>
       readonly is_error?: true
+      readonly cache_control?: CacheControl
     }
 
 export type AssistantBlock =
@@ -260,6 +269,7 @@ export type AssistantBlock =
       readonly id: string
       readonly name: string
       readonly input: Schema.Json
+      readonly cache_control?: CacheControl
     }
 
 const line = (value: Schema.Json) => `${JSON.stringify(value)}\n`
