@@ -104,6 +104,10 @@ export const makeTimeline = (
   let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
   let cancelledRun: RunId | undefined
 
+  let answer:
+    | Pick<Extract<ThreadEvent, { _tag: 'QuestionAnswered' }>, 'runId' | 'toolCallId'>
+    | undefined
+
   const renderDelta = ({ responseId, runId, text }: Extract<RunOutput, { _tag: 'TextDelta' }>) => {
     if (!streamDeltas || !text || runId === cancelledRun) {
       return
@@ -142,6 +146,31 @@ export const makeTimeline = (
     streamed = undefined
   }
 
+  const renderEventLine = (event: ThreadEvent) => {
+    if (event._tag === 'QuestionAnswered') {
+      const { runId, toolCallId } = event
+
+      answer = { runId, toolCallId }
+    }
+
+    if (
+      event._tag === 'ToolCallFinished' &&
+      !event.nested &&
+      answer?.runId === event.runId &&
+      answer.toolCallId === event.toolCallId
+    ) {
+      answer = undefined
+
+      return
+    }
+
+    const line = describe(event)
+
+    if (line) {
+      writer.line(line)
+    }
+  }
+
   return (entry) => {
     if (entry._tag === 'TextDelta') {
       return renderDelta(entry)
@@ -176,10 +205,6 @@ export const makeTimeline = (
         break
     }
 
-    const line = describe(event)
-
-    if (line) {
-      writer.line(line)
-    }
+    renderEventLine(event)
   }
 }

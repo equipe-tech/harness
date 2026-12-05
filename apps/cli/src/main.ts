@@ -142,8 +142,8 @@ const reportError = (message: string, line = writeStatus) => {
 const terminalText = (text: string) =>
   text.replaceAll(/\p{Cc}/gu, (char) => (char === '\n' || char === '\t' ? char : ''))
 
-const terminalPath = (path: string) =>
-  path.replaceAll(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (char) =>
+const terminalInline = (text: string) =>
+  text.replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) =>
     char === '\n' ? String.raw`\n` : `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
 
@@ -307,10 +307,10 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       : undefined
 
     if (question) {
-      writer.line(question.question)
+      writer.line(`Question: ${terminalInline(question.question)}`)
 
       for (const option of question.options) {
-        writer.line(`  - ${option}`)
+        writer.line(`  - ${terminalInline(option)}`)
       }
     }
 
@@ -365,7 +365,7 @@ const runConfiguredThread = (
 
     input.setForceExitCleanup(sessions.killAll)
 
-    writeStatus(`Thread ${id} in ${terminalPath(cwd)}`)
+    writeStatus(`Thread ${id} in ${terminalInline(cwd)}`)
 
     yield* runThread(id, input)
   }).pipe(

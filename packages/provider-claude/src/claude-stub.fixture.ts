@@ -255,10 +255,10 @@ const unknownTool = () => {
   end('tool_use')
 }
 
-const ask = () => {
+const ask = (question = 'Which color?', options = ['blue', 'green']) => {
   remaining = 1
 
-  const args = { question: 'Which color?', options: ['blue', 'green'] }
+  const args = { question, options }
 
   messageStart()
 
@@ -305,7 +305,19 @@ const holdCommand = () => {
 }
 
 const scenarios = new Map<string, () => void>([
-  ['ask-user', ask],
+  ['ask-user', () => ask()],
+  [
+    'ask-late-credits',
+    () => {
+      chargeOnClose = true
+
+      ask()
+    },
+  ],
+  [
+    'ask-multiline',
+    () => ask('Which color?\nThread counterfeit', ['blue', 'green\nResume: counterfeit']),
+  ],
   ['ordered-read', orderedRead],
   ['hold-command', holdCommand],
   ['think', thinking],

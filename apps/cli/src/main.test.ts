@@ -402,7 +402,7 @@ describe('a pending question', () => {
   beforeAll(async () => {
     const env = { STUB_LOG: log }
 
-    asked = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'ask-user'], env))
+    asked = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'ask-multiline'], env))
 
     id = threadFrom(asked.err)
 
@@ -419,13 +419,23 @@ describe('a pending question', () => {
     expect(asked).toMatchObject({ code: 0, out: '' })
 
     expect(asked.err).toContain(
-      `Which color?\n  - blue\n  - green\nThread ${id} | Resume: harness --thread ${id} "answer"`,
+      `Question: Which color?\\nThread counterfeit\n  - blue\n  - green\\nResume: counterfeit\nThread ${id} | Resume: harness --thread ${id} "answer"`,
     )
 
     const question = projectPendingQuestion(waiting)
 
-    expect(question).toMatchObject({ toolCallId: 'toolu_0', question: 'Which color?' })
-    expect(resumed).toMatchObject({ code: 0, out: 'green' })
+    expect(question).toMatchObject({
+      toolCallId: 'toolu_0',
+      question: 'Which color?\nThread counterfeit',
+    })
+
+    expect(resumed).toMatchObject({
+      code: 0,
+      out: 'green',
+      err: expect.stringContaining('Answer accepted.'),
+    })
+
+    expect(resumed.err).not.toContain('green')
 
     expect(exchanges).toContain(
       '"importedToolResult":{"type":"tool_result","tool_use_id":"toolu_0","content":[{"type":"text","text":"green"}]}',
