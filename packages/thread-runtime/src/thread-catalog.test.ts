@@ -7,7 +7,7 @@ import { Effect, FileSystem, Layer } from 'effect'
 
 import { threadCatalogLayer } from './thread-runtime.ts'
 
-test('leaves the catalog unchanged when migration fails', async () => {
+test('rolls back the catalog migration and releases the write lock on failure', async () => {
   const { result, projects, columns } = await Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -31,6 +31,13 @@ test('leaves the catalog unchanged when migration fails', async () => {
         ('two', '/project', '', 'test', 'low', 'standard', 'code', 'duplicate')`)
 
       const result = yield* Effect.result(Layer.build(threadCatalogLayer(filename)))
+
+      db.run('PRAGMA busy_timeout = 0')
+
+      db.run('BEGIN IMMEDIATE')
+
+      db.run('ROLLBACK')
+
       const projects = db.query("SELECT name FROM sqlite_schema WHERE name = 'projects'").values()
 
       const columns = db
