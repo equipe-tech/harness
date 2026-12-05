@@ -11,6 +11,7 @@ import {
   harnessRuntimeLayer,
   readStoredThread,
   runtimeConfiguration,
+  trackThreadRun,
   withThreadLock,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
@@ -27,13 +28,11 @@ export class ThreadExecution extends Context.Service<
   {
     readonly submit: (request: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
-    readonly status: (id: ThreadId) => 'Running' | undefined
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    status: () => undefined,
   })
 }
 
@@ -237,9 +236,17 @@ export const threadExecutionLayer = <E>(
           owners.set(id, (runId) => cancelRun(id, runId).pipe(Effect.provideContext(context)))
 
           while (true) {
-            const exit = yield* attempt(current).pipe(Effect.provideContext(context), Effect.exit)
+            const retain = yield* trackThreadRun(
+              database,
+              id,
+              attempt(current).pipe(
+                Effect.provideContext(context),
+                Effect.exit,
+                Effect.flatMap((exit) => settle(current, exit, inbox)),
+              ),
+            )
 
-            if (!(yield* settle(current, exit, inbox))) {
+            if (!retain) {
               return current
             }
 
@@ -385,7 +392,6 @@ export const threadExecutionLayer = <E>(
       return ThreadExecution.of({
         submit,
         cancel,
-        status: (id) => (attempts.has(id) ? 'Running' : undefined),
       })
     }),
   )

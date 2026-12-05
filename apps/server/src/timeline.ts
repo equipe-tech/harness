@@ -88,11 +88,16 @@ const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
         detail: '',
         result: 'Started',
         succeeded: false,
+        startedAt: event.recordedAt,
+        finishedAt: null,
       })
     }
 
     if (event._tag === 'QuestionAsked') {
-      tools.set(toolKey(event), {
+      const key = toolKey(event)
+      const started = tools.get(key)
+
+      tools.set(key, {
         _tag: 'Tool',
         sequence: event.sequence,
         name: toolName(names, event),
@@ -102,6 +107,8 @@ const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
             : `${event.question} ${event.options.join(' / ')}`,
         result: 'Waiting',
         succeeded: false,
+        startedAt: started === undefined ? event.recordedAt : started.startedAt,
+        finishedAt: null,
       })
     }
 
@@ -113,12 +120,14 @@ const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
         sequence: event.sequence,
         name: toolName(names, event),
         detail: '',
+        startedAt: null,
       }
 
       tools.set(key, {
         ...tool,
         result: event.outcome._tag,
         succeeded: event.outcome._tag === 'Completed',
+        finishedAt: event.recordedAt,
       })
     }
   }

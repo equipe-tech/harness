@@ -11,6 +11,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import {
   ThreadCatalog,
   threadCatalogLayer,
+  threadRunIsLive,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer, Option, Result, Schedule, Stream } from 'effect'
@@ -54,9 +55,17 @@ const settled = (
   id: ThreadId,
   done: (events: Effect.Success<ReturnType<ThreadStore['Service']['read']>>) => boolean,
 ) =>
-  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-    Effect.provide(ThreadStore.sqlite(database)),
-    Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: done }),
+  Effect.all([
+    Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
+    ),
+    threadRunIsLive(database, id),
+  ]).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced('20 millis'),
+      until: ([events, live]) => !live && done(events),
+    }),
+    Effect.map(([events]) => events),
   )
 
 const scenario = Effect.gen(function* () {
@@ -84,22 +93,15 @@ const scenario = Effect.gen(function* () {
 
   yield* execution.submit({ id, inputId: InputId.make('start-cell'), text: 'Start the cell.' })
 
-  const failed = yield* settled(
-    database,
-    id,
-    (events) =>
-      events.some((event) => event._tag === 'RunPaused') && execution.status(id) === undefined,
+  const failed = yield* settled(database, id, (events) =>
+    events.some((event) => event._tag === 'RunPaused'),
   )
 
   const terminal = yield* withThreadLock(database, id, Effect.void).pipe(Effect.result)
 
   yield* execution.submit({ id, inputId: InputId.make('collect-cell'), text: 'Collect it.' })
 
-  const finished = yield* settled(
-    database,
-    id,
-    (events) => Option.isNone(activeRun(events)) && execution.status(id) === undefined,
-  )
+  const finished = yield* settled(database, id, (events) => Option.isNone(activeRun(events)))
 
   return { failed, terminal, finished }
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))

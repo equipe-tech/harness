@@ -31,11 +31,36 @@ type Actions<M> = {
 const statusLabel = {
   Waiting: 'Waiting for you',
   Running: 'Running',
-  Open: 'Open',
+  Failed: 'Failed',
   Done: 'Done',
+  Idle: 'Idle',
 }
 
-const statuses: ReadonlyArray<ThreadSummary['status']> = ['Waiting', 'Running', 'Open', 'Done']
+const statuses: ReadonlyArray<ThreadSummary['status']> = [
+  'Waiting',
+  'Running',
+  'Failed',
+  'Done',
+  'Idle',
+]
+
+const activityAge = (timestamp: number) => {
+  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000))
+
+  if (seconds < 60) {
+    return `${seconds}s`
+  }
+
+  const minutes = Math.floor(seconds / 60)
+
+  if (minutes < 60) {
+    return `${minutes}m`
+  }
+
+  const hours = Math.floor(minutes / 60)
+
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
+}
 
 const dot = <M>(h: Html.H<M>, status: ThreadSummary['status']) =>
   h.span.class(`status-dot status-${status.toLowerCase()}`).attr('aria-hidden', 'true')
@@ -91,8 +116,9 @@ const threadRow = <M>(
           tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
           providerIcon(h, thread.provider),
           h.span.class('thread-title').children(thread.title),
-          thread.age && h.span.class('row-age').children(thread.age),
-          tree && thread.status !== 'Done' && dot(h, thread.status),
+          thread.lastActivityAt !== null &&
+            h.span.class('row-age').children(activityAge(thread.lastActivityAt)),
+          tree && thread.status !== 'Done' && thread.status !== 'Idle' && dot(h, thread.status),
           !tree && avatar(h, thread),
         ),
     )

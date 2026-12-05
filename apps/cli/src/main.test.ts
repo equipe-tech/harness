@@ -398,6 +398,14 @@ describe('a pending question', () => {
   let waiting: ReadonlyArray<ThreadEvent>
   let answered: ReadonlyArray<ThreadEvent>
   let exchanges: string
+  let readWhileWaiting: unknown
+  let readAfterAnswer: unknown
+
+  const readSequence = () => {
+    using db = new Database(database, { readonly: true })
+
+    return db.query('SELECT read_sequence FROM threads WHERE id = ?').values(id)
+  }
 
   beforeAll(async () => {
     const env = { STUB_LOG: log }
@@ -408,11 +416,20 @@ describe('a pending question', () => {
 
     waiting = await readHistory(id)
 
+    readWhileWaiting = readSequence()
+
     resumed = await result(start(state, other, ['--thread', id, 'green'], env))
 
     answered = await readHistory(id)
 
+    readAfterAnswer = readSequence()
+
     exchanges = await readFile(log, 'utf8')
+  })
+
+  test('acknowledges the printed run end but does not mark a parked question read', () => {
+    expect(readWhileWaiting).toEqual([[0]])
+    expect(readAfterAnswer).toEqual([[answered.at(-1)?.sequence]])
   })
 
   test('prints the question and resume command, then imports the answer in a new Claude process', () => {

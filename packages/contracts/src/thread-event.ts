@@ -73,7 +73,7 @@ export const ProviderFailureReason = Schema.Literals([
 
 export type ProviderFailureReason = typeof ProviderFailureReason.Type
 
-const RunFailure = Schema.Struct({
+export const RunFailure = Schema.Struct({
   reason: Schema.Union([ProviderFailureReason, Schema.Literal('ThreadStoreFailed')]),
   message: Schema.String,
 })

@@ -277,7 +277,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const restored = yield* stream.pipe(
       Stream.filter(
         (snapshot) =>
-          snapshot.execution !== 'Running' &&
+          snapshot.status === 'Done' &&
           snapshot.timeline.some((entry) => entry._tag === 'Message' && entry.text === finalText),
       ),
       Stream.runHead,
@@ -287,6 +287,24 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     yield* rpc.SubmitThreadInput(request)
 
     const saved = yield* rpc.GetThread({ id })
+
+    const watchingRead = yield* Deferred.make<void>()
+
+    const readObserver = yield* stream.pipe(
+      Stream.tap(() => Deferred.succeed(watchingRead, undefined)),
+      Stream.filter(({ status }) => status === 'Idle'),
+      Stream.runHead,
+      Effect.forkChild,
+    )
+
+    yield* Deferred.await(watchingRead)
+
+    yield* rpc.MarkThreadRead({ id, sequence: saved.sequence })
+
+    yield* rpc.MarkThreadRead({ id, sequence: saved.sequence - 1 })
+
+    const read = Option.getOrThrow(yield* Fiber.join(readObserver))
+    const readSummary = (yield* rpc.GetWorkspace()).threads.find((thread) => thread.id === id)
 
     const subscribed = yield* Deferred.make<void>()
 
@@ -316,7 +334,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const changedDuringLater = yield* rpc.SubmitThreadInput(changed).pipe(Effect.result)
 
     const failureObserver = yield* stream.pipe(
-      Stream.filter((snapshot) => snapshot.execution === 'Failed'),
+      Stream.filter((snapshot) => snapshot.status === 'Failed'),
       Stream.runHead,
       Effect.forkChild,
     )
@@ -342,7 +360,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const cleared = yield* stream.pipe(
       Stream.filter(
         (snapshot) =>
-          snapshot.execution === undefined &&
+          snapshot.status === 'Done' &&
           snapshot.timeline.some(
             (entry) => entry._tag === 'Message' && entry.text === recoveredText,
           ),
@@ -355,7 +373,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       watch(url, commandThread, authorization).pipe(
         Stream.filter(
           (snapshot) =>
-            snapshot.execution === undefined &&
+            snapshot.status === 'Done' &&
             snapshot.timeline.some((entry) => entry._tag === 'Message' && entry.text === text),
         ),
         Stream.runHead,
@@ -407,6 +425,8 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       unauthorized,
       restored,
       saved,
+      read,
+      readSummary,
       receipts,
     }
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
@@ -451,19 +471,21 @@ test('returns a saved receipt during a later run and rejects changed text for th
 
 test('streams settings changes and keeps a failed run until the next browser send', () => {
   expect(observed.refreshed).toEqual(['low', 'high'])
-  expect(observed.failedRun.execution).toBe('Failed')
+  expect(observed.failedRun.status).toBe('Failed')
 
   expect(failure(observed.heldAfterFailure)).toMatchObject({
     _tag: 'ThreadLockError',
     reason: 'Busy',
   })
 
-  expect(observed.cleared.execution).toBeUndefined()
+  expect(observed.cleared.status).toBe('Done')
+  expect(observed.cleared.failure).toBeUndefined()
 })
 
 test('a second server reads the saved failure without owning the run', () => {
   expect(observed.persistedFailure).toMatchObject({
-    execution: 'Failed',
+    status: 'Failed',
+    failure: observed.failedRun.failure,
     runId: observed.failedRun.runId,
   })
 })
@@ -519,7 +541,7 @@ const terminalFailure = (reason: 'BillingRestricted' | 'AccountChanged') =>
       yield* rpc.SubmitThreadInput({ id, inputId: InputId.make('fail'), text: 'Start the run.' })
 
       yield* watch(url, id, authorization).pipe(
-        Stream.filter((snapshot) => snapshot.status === 'Done' && snapshot.timeline.length > 0),
+        Stream.filter((snapshot) => snapshot.status === 'Failed' && snapshot.runId === undefined),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       )
@@ -552,7 +574,13 @@ describe.each(['BillingRestricted', 'AccountChanged'] as const)('%s', (reason) =
   })
 
   test('shows a failure after restart until the next input is accepted', () => {
-    expect(observed.restarted.execution).toBe('Failed')
+    expect(observed.restarted.status).toBe('Failed')
+
+    expect(observed.restarted.failure).toEqual({
+      reason,
+      message: 'The provider declined this run.',
+    })
+
     expect(observed.restarted.runId).toBeUndefined()
 
     expect(observed.ended).toMatchObject({
@@ -560,8 +588,8 @@ describe.each(['BillingRestricted', 'AccountChanged'] as const)('%s', (reason) =
       failure: { reason, message: 'The provider declined this run.' },
     })
 
-    expect(observed.accepted.status).toBe('Open')
-    expect(observed.accepted.execution).toBeUndefined()
+    expect(observed.accepted.status).toBe('Running')
+    expect(observed.accepted.failure).toBeUndefined()
   })
 })
 
@@ -570,7 +598,7 @@ test('keeps one durable input across repeated sends and streams committed work a
   expect(observed.accepted).toBe(originalInput)
   expect(observed.repeated).toBe(originalInput)
   expect(observed.receipts).toHaveLength(1)
-  expect(observed.active.execution).toBe('Running')
+  expect(observed.active.status).toBe('Running')
 
   expect(observed.active.timeline).toContainEqual(
     expect.objectContaining({ _tag: 'Tool', name: 'read', result: 'Completed' }),
@@ -586,6 +614,13 @@ test('keeps one durable input across repeated sends and streams committed work a
     ['User', 'Read the saved note.'],
     ['Assistant', 'Saved the requested answer.'],
   ])
+})
+
+test('marks the observed sequence read in the list and live detail despite a stale acknowledgement', () => {
+  expect(observed.saved.status).toBe('Done')
+  expect(observed.read.status).toBe('Idle')
+  expect(observed.readSummary?.status).toBe('Idle')
+  expect(observed.read.sequence).toBe(observed.saved.sequence)
 })
 
 test('keeps a command session open for the next browser run in the same thread', () => {

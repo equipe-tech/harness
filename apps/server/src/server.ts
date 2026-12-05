@@ -114,7 +114,7 @@ export const serveWorkspace = (options: {
 
     const creation = live ? (options.creation ?? ThreadCreation.readOnly) : ThreadCreation.readOnly
 
-    const runtime = workspaceHandlers.pipe(
+    const runtime = workspaceHandlers(live).pipe(
       Layer.provide(creation),
       Layer.provideMerge(execution),
       Layer.provide([options.workspace, options.folders]),

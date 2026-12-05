@@ -137,23 +137,34 @@ test('retries a saved answer after the original execution exited before resuming
   })
 })
 
-test('reports a waiting question in saved thread detail', async () => {
-  const detail = await Effect.gen(function* () {
+test('reports the same waiting status in the saved thread list and detail', async () => {
+  const { detail, summary } = await Effect.gen(function* () {
     const { id, database } = yield* seed(waiting)
+    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+    const detail = yield* reader.GetThread({ id })
+    const workspace = yield* reader.GetWorkspace()
 
-    return yield* Effect.flatMap(WorkspaceReader, (reader) => reader.GetThread({ id })).pipe(
-      Effect.provide(localWorkspace(database)),
-    )
+    return { detail, summary: workspace.threads.find((thread) => thread.id === id) }
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
 
-  expect(detail.status).toBe('Waiting')
+  expect(detail).toMatchObject({
+    status: 'Waiting',
+    pendingQuestion: {
+      question: 'Which color?',
+      options: ['blue', 'green'],
+      toolCallId: 'ask-color',
+    },
+  })
+
+  expect(summary?.status).toBe('Waiting')
+  expect(summary?.lastActivityAt).toBe(detail.lastActivityAt)
 })
 
 test('shows the question with its options and the user answer in the timeline', () => {
   const history = answered.map((event, index): ThreadEvent => ({
     ...event,
     sequence: index + 1,
-    recordedAt: null,
+    recordedAt: (index + 1) * 100,
   }))
 
   expect(projectTimeline(history)).toEqual([
@@ -165,6 +176,8 @@ test('shows the question with its options and the user answer in the timeline', 
       detail: 'Which color? blue / green',
       result: 'Completed',
       succeeded: true,
+      startedAt: 400,
+      finishedAt: 800,
     },
     { _tag: 'Message', sequence: 7, role: 'User', text: 'green' },
   ])

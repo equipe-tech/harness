@@ -22,7 +22,25 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
       return ({ id, preview }) =>
         preview
           ? Stream.fromEffect(client.GetThread({ id }).pipe(Effect.mapError(workspaceFailure)))
-          : watchThread(id)
+          : watchThread(id).pipe(
+              Stream.mapAccumEffect(
+                () => 0,
+                (acknowledged, thread) => {
+                  const { sequence } = thread
+
+                  if (sequence <= acknowledged) {
+                    return Effect.succeed([acknowledged, [thread]])
+                  }
+
+                  return client.MarkThreadRead({ id, sequence }).pipe(
+                    Effect.match({
+                      onFailure: () => [acknowledged, [thread]],
+                      onSuccess: () => [sequence, [thread]],
+                    }),
+                  )
+                },
+              ),
+            )
     }),
   )
 }

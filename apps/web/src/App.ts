@@ -131,7 +131,7 @@ const workspaceQueries = {
     }) => {
       const id = selectedId(queries.workspace, model.selected)
 
-      return id === undefined || !AsyncResult.isSuccess(queries.workspace)
+      return id === undefined || model.composing || !AsyncResult.isSuccess(queries.workspace)
         ? undefined
         : { id, preview: queries.workspace.value.preview }
     },
@@ -147,11 +147,13 @@ const liveSidebar = (
     return workspace
   }
 
-  const { id, status } = thread.value
+  const { id, status, lastActivityAt } = thread.value
 
   return {
     ...workspace,
-    threads: workspace.threads.map((entry) => (entry.id === id ? { ...entry, status } : entry)),
+    threads: workspace.threads.map((entry) =>
+      entry.id === id ? { ...entry, status, lastActivityAt } : entry,
+    ),
   }
 }
 
@@ -210,7 +212,7 @@ export const AppNoDeps = Html.component({
       const text = draft.text.trim()
 
       const thread = $.queries.thread
-      const running = AsyncResult.isSuccess(thread) && thread.value.execution === 'Running'
+      const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
 
       if (text.length === 0 || draft.sending || running) {
         return $.model
@@ -423,9 +425,9 @@ const renderDraft = (
 
   return {
     text: draft.text,
-    locked: draft.sending || thread.execution === 'Running',
+    locked: draft.sending || thread.status === 'Running',
     sending: draft.sending,
-    running: thread.execution === 'Running',
+    running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
     notice: runNotice(thread, draft.error, stop),
     edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),

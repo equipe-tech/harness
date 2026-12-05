@@ -1,10 +1,17 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
-import { InputId, RunId, ThreadId } from './ids.ts'
-import { ThreadSequence } from './thread-event.ts'
+import { InputId, RunId, ThreadId, ToolCallId } from './ids.ts'
+import { Question, RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
 
-const ThreadStatus = Schema.Literals(['Waiting', 'Running', 'Open', 'Done'])
+const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
+
+const ThreadFailure = Schema.Struct({
+  ...RunFailure.fields,
+  reason: Schema.Union([RunFailure.fields.reason, Schema.Literal('RunInterrupted')]),
+})
+
+const PendingQuestion = Schema.Struct({ runId: RunId, toolCallId: ToolCallId, ...Question.fields })
 
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
@@ -13,7 +20,7 @@ export const ThreadSummary = Schema.Struct({
   title: Schema.NonEmptyString,
   provider: Schema.Literals(['Claude', 'Codex']),
   status: ThreadStatus,
-  age: Schema.optionalKey(Schema.String),
+  lastActivityAt: RecordedAt,
 })
 
 export type ThreadSummary = typeof ThreadSummary.Type
@@ -30,6 +37,8 @@ const TimelineEntry = Schema.TaggedUnion({
     detail: Schema.String,
     result: Schema.String,
     succeeded: Schema.Boolean,
+    startedAt: RecordedAt,
+    finishedAt: RecordedAt,
   },
 })
 
@@ -41,8 +50,11 @@ export const ThreadDetail = Schema.Struct({
   host: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
   draft: Schema.optionalKey(Schema.String),
-  execution: Schema.optionalKey(Schema.Literals(['Running', 'Failed'])),
+  sequence: Schema.Natural,
   runId: Schema.optionalKey(RunId),
+  runStartedAt: RecordedAt,
+  failure: Schema.optionalKey(ThreadFailure),
+  pendingQuestion: Schema.optionalKey(PendingQuestion),
   meters: Schema.optionalKey(
     Schema.Struct({ context: Schema.Natural, cache: Schema.Natural, quota: Schema.Natural }),
   ),
@@ -166,6 +178,10 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetThread', {
     payload: { id: ThreadId },
     success: ThreadDetail,
+    error: WorkspaceError,
+  }),
+  Rpc.make('MarkThreadRead', {
+    payload: { id: ThreadId, sequence: Schema.Natural },
     error: WorkspaceError,
   }),
   Rpc.make('SubmitThreadInput', {

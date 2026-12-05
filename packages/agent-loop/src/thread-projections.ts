@@ -1,9 +1,12 @@
 import type { CellId, InputId, ResponseId, RunId } from '@harness/contracts/ids'
-import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
 import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
+import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
+
+export { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -404,53 +407,6 @@ export const restartedCells = (events: ReadonlyArray<ThreadEvent>, runId: RunId)
         : [],
     ),
   )
-
-type ThreadRun = { readonly runId?: RunId; readonly failure?: RunFailure }
-
-export const projectThreadRun = (events: ReadonlyArray<ThreadEvent>): ThreadRun => {
-  const last = events.findLast(
-    (event) =>
-      event._tag === 'InputAccepted' ||
-      event._tag === 'QuestionAsked' ||
-      event._tag === 'QuestionAnswered' ||
-      event._tag === 'RunPaused' ||
-      event._tag === 'RunCancelled' ||
-      event._tag === 'RunEnded',
-  )
-
-  switch (last?._tag) {
-    case 'InputAccepted':
-    case 'QuestionAsked':
-    case 'QuestionAnswered':
-      return { runId: last.runId }
-    case 'RunPaused':
-      return { runId: last.runId, failure: { reason: last.reason, message: last.message } }
-    case 'RunEnded':
-      return last.failure === undefined ? {} : { failure: last.failure }
-    default:
-      return {}
-  }
-}
-
-export type PendingQuestion = Extract<ThreadEvent, { _tag: 'QuestionAsked' }>
-
-export const projectPendingQuestion = (
-  events: ReadonlyArray<ThreadEvent>,
-): PendingQuestion | undefined => {
-  const runId = projectThreadRun(events).runId
-
-  if (runId === undefined) {
-    return undefined
-  }
-
-  const question = events.findLast(
-    (event) =>
-      (event._tag === 'QuestionAsked' || event._tag === 'QuestionAnswered') &&
-      event.runId === runId,
-  )
-
-  return question?._tag === 'QuestionAsked' ? question : undefined
-}
 
 export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> =>
   Option.fromUndefinedOr(projectThreadRun(events).runId)

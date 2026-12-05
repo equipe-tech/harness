@@ -10,6 +10,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import {
   ThreadCatalog,
   threadCatalogLayer,
+  threadRunIsLive,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
 import {
@@ -65,8 +66,16 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
       Effect.provide(ThreadStore.sqlite(database)),
     )
 
-    const until = (done: (events: ReadonlyArray<ThreadEvent>) => boolean) =>
-      events.pipe(Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: done }))
+    const live = threadRunIsLive(database, id)
+
+    const until = (done: (events: ReadonlyArray<ThreadEvent>, live: boolean) => boolean) =>
+      Effect.all([events, live]).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced('20 millis'),
+          until: ([saved, active]) => done(saved, active),
+        }),
+        Effect.map(([saved]) => saved),
+      )
 
     const openRun = until((saved) => Option.isSome(activeRun(saved))).pipe(
       Effect.map((saved) => Option.getOrThrow(activeRun(saved))),
@@ -76,7 +85,7 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
       Effect.retry(Schedule.spaced('20 millis')),
     )
 
-    return { fs, directory, database, cwd, id, execution, events, until, openRun, released }
+    return { fs, directory, database, cwd, id, execution, events, live, until, openRun, released }
   })
 
 const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
@@ -99,7 +108,7 @@ test('cancels the displayed running run and ignores a stale run ID', async () =>
 
   const result = await run(
     Effect.gen(function* () {
-      const { id, execution, events, openRun, released } = yield* fixture(provider)
+      const { id, execution, events, live, openRun, released } = yield* fixture(provider)
 
       yield* execution.submit({ id, inputId: InputId.make('long'), text: 'Run for a while.' })
 
@@ -115,13 +124,13 @@ test('cancels the displayed running run and ignores a stale run ID', async () =>
 
       yield* released
 
-      return { afterStale, events: yield* events, status: execution.status(id) }
+      return { afterStale, events: yield* events, live: yield* live }
     }),
   )
 
   expect(result.afterStale.some((event) => event._tag === 'RunCancelled')).toBe(false)
   expect(cancelled(result.events)).toBe(true)
-  expect(result.status).toBeUndefined()
+  expect(result.live).toBe(false)
 })
 
 test('cancels a failed run that the server still holds and stops its cells', async () => {
@@ -136,7 +145,7 @@ test('cancels a failed run that the server still holds and stops its cells', asy
     () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
   ])
 
-  const { events, status, before, after, runId } = await run(
+  const { events, before, after, runId } = await run(
     Effect.gen(function* () {
       const { database, id, execution, events, until, released } = yield* fixture(provider)
 
@@ -147,8 +156,7 @@ test('cancels a failed run that the server still holds and stops its cells', asy
       yield* execution.submit({ id, inputId: InputId.make('start'), text: 'Start the cell.' })
 
       const failed = yield* until(
-        (saved) =>
-          saved.some((event) => event._tag === 'RunPaused') && execution.status(id) === undefined,
+        (saved, live) => !live && saved.some((event) => event._tag === 'RunPaused'),
       )
 
       const runId = Option.getOrThrow(activeRun(failed))
@@ -163,23 +171,20 @@ test('cancels a failed run that the server still holds and stops its cells', asy
         after: yield* detail,
         runId,
         events: yield* events,
-        status: execution.status(id),
       }
     }),
   )
 
-  expect(before.execution).toBe('Failed')
+  expect(before.status).toBe('Failed')
   expect(before.runId).toBe(runId)
   expect(after.status).toBe('Done')
-  expect(after.execution).toBeUndefined()
+  expect(after.failure).toBeUndefined()
   expect(after.runId).toBeUndefined()
   expect(cancelled(events)).toBe(true)
 
   expect(events).toContainEqual(
     expect.objectContaining({ _tag: 'CellEnded', status: 'Interrupted' }),
   )
-
-  expect(status).toBeUndefined()
 })
 
 test('cancels an open saved run after its working directory is gone', async () => {
