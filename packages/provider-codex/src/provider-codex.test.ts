@@ -630,6 +630,24 @@ test('does not refresh or replay a second HTTP 401', async () => {
   expect(requests).toHaveLength(2)
 })
 
+test('reports SignedOut without replaying when 401 recovery rejects the refresh token', async () => {
+  const requests: Array<string> = []
+  const oauth = 'https://auth.openai.com/oauth/token'
+
+  const observed = await invoke((incoming) =>
+    Effect.sync(() => {
+      requests.push(incoming.url)
+
+      return incoming.url === oauth
+        ? Response.json({ error: 'invalid_grant' }, { status: 400 })
+        : new Response(null, { status: 401 })
+    }),
+  )
+
+  expect(Result.isFailure(observed) ? observed.failure.reason : undefined).toBe('SignedOut')
+  expect(requests).toEqual(['https://chatgpt.com/backend-api/codex/responses', oauth])
+})
+
 test('stops the run without a replay when 401 recovery finds another ChatGPT account', async () => {
   const { respond, requests } = refreshScenario(sse(terminal), accessToken('acct-other'))
 
