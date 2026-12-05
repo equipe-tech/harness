@@ -143,6 +143,18 @@ const liveToolResultScenario = Effect.gen(function* () {
   )
 })
 
+const trailingWhitespaceScenario = Effect.gen(function* () {
+  const first = request([user('tool')])
+
+  return yield* readEvents(
+    request([
+      user('edited'),
+      assistant(first, [toolResponse(0), { _tag: 'AssistantText', text: '  ' }]),
+      outcome(0, 'import'),
+    ]),
+  )
+})
+
 const shortTtlImport = () =>
   withStubLog((path) =>
     run(
@@ -422,6 +434,7 @@ describe('history replay', () => {
   let toolImport: ReadonlyArray<ProviderEvent>
   let shortTtl: Awaited<ReturnType<typeof shortTtlImport>>
   let liveToolResult: ReadonlyArray<ProviderEvent>
+  let trailingWhitespace: ReadonlyArray<ProviderEvent>
   let fallback: ReadonlyArray<ProviderEvent>
   let aliasReplay: ReadonlyArray<ProviderEvent>
   let switchedAlias: ReadonlyArray<ProviderEvent>
@@ -435,6 +448,7 @@ describe('history replay', () => {
       run(toolImportScenario),
       shortTtlImport(),
       run(liveToolResultScenario),
+      run(trailingWhitespaceScenario),
     ])
 
     imported = results[0]
@@ -450,6 +464,8 @@ describe('history replay', () => {
     shortTtl = results[5]
 
     liveToolResult = results[6]
+
+    trailingWhitespace = results[7]
   })
 
   test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
@@ -476,6 +492,14 @@ describe('history replay', () => {
 
   test('sends a completed tool result that ends the history as the live prompt', () => {
     expect(liveToolResult).toContainEqual(text('live result'))
+  })
+
+  test('marks the held tool call instead of the blank text that follows it', () => {
+    expect(trailingWhitespace).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"tool_use","id":"toolu_0","name":"mcp__custom-tools__sample","input":{"index":0},"cache_control":{"type":"ephemeral","ttl":"1h"}},{"type":"text","text":"  "}]}]',
+      ),
+    )
   })
 
   test("keeps the operator's five-minute cache TTL for the CLI and the import marker", () => {
