@@ -1,5 +1,5 @@
 import type { CellId, ResponseId, RunId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
@@ -390,7 +390,9 @@ export const restartedCells = (events: ReadonlyArray<ThreadEvent>, runId: RunId)
     ),
   )
 
-export const openRun = (events: ReadonlyArray<ThreadEvent>) => {
+type ThreadRun = { readonly runId?: RunId; readonly failure?: RunFailure }
+
+export const projectThreadRun = (events: ReadonlyArray<ThreadEvent>): ThreadRun => {
   const last = events.findLast(
     (event) =>
       event._tag === 'InputAccepted' ||
@@ -399,13 +401,20 @@ export const openRun = (events: ReadonlyArray<ThreadEvent>) => {
       event._tag === 'RunEnded',
   )
 
-  return last?._tag === 'InputAccepted' || last?._tag === 'RunPaused'
-    ? Option.some(last)
-    : Option.none()
+  switch (last?._tag) {
+    case 'InputAccepted':
+      return { runId: last.runId }
+    case 'RunPaused':
+      return { runId: last.runId, failure: { reason: last.reason, message: last.message } }
+    case 'RunEnded':
+      return last.failure === undefined ? {} : { failure: last.failure }
+    default:
+      return {}
+  }
 }
 
 export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> =>
-  Option.map(openRun(events), ({ runId }) => runId)
+  Option.fromUndefinedOr(projectThreadRun(events).runId)
 
 export const runAccount = (
   events: ReadonlyArray<ThreadEvent>,

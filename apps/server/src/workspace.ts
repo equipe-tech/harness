@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import { openRun } from '@harness/agent-loop/thread-projections'
+import { projectThreadRun } from '@harness/agent-loop/thread-projections'
 import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
@@ -157,7 +157,7 @@ const makeReader = Effect.gen(function* () {
           recordedAt,
         }))
 
-        const run = Option.getOrUndefined(openRun(saved))
+        const { runId, failure } = projectThreadRun(saved)
 
         const base: ThreadDetail = {
           ...toSummary(row.value),
@@ -167,14 +167,10 @@ const makeReader = Effect.gen(function* () {
           timeline: projectTimeline(saved),
         }
 
-        const detail: ThreadDetail =
-          run === undefined
-            ? base
-            : run._tag === 'RunPaused'
-              ? { ...base, runId: run.runId, execution: 'Failed' }
-              : { ...base, runId: run.runId }
+        const withRun = runId === undefined ? base : { ...base, runId }
+        const detail = branch === null ? withRun : { ...withRun, branch }
 
-        return branch === null ? detail : { ...detail, branch }
+        return failure === undefined ? detail : { ...detail, execution: 'Failed' }
       }),
   } satisfies Omit<WorkspaceReader['Service'], 'revision'>
 })

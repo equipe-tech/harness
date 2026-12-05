@@ -10,7 +10,7 @@ import type { FileOperations } from './history-summary.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { retriesAfter, scheduleRetry } from './response-retry.ts'
 import { recoverRun } from './run-cancellation.ts'
-import { recordOpenRunPause } from './run-pause.ts'
+import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import { idle, makeControl, makeRun } from './thread-control.ts'
@@ -102,7 +102,11 @@ export class AgentLoop extends Context.Service<
             }
 
             if (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged') {
-              yield* store.append(threadId, { _tag: 'RunEnded', runId })
+              yield* store.append(threadId, {
+                _tag: 'RunEnded',
+                runId,
+                failure: recordedRunFailure(error),
+              })
             } else if (yield* cells.hasRun({ threadId, runId })) {
               pausedRuns.set(threadId, run)
             }

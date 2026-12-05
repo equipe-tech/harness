@@ -66,6 +66,13 @@ export const ProviderFailureReason = Schema.Literals([
 
 export type ProviderFailureReason = typeof ProviderFailureReason.Type
 
+const RunFailure = Schema.Struct({
+  reason: Schema.Union([ProviderFailureReason, Schema.Literal('ThreadStoreFailed')]),
+  message: Schema.String,
+})
+
+export type RunFailure = typeof RunFailure.Type
+
 const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
 
 export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
@@ -116,13 +123,9 @@ export const ThreadEventData = Schema.Union([
     excerpts: Schema.Array(SummaryExcerpt),
     dropped: Schema.Natural,
   }),
-  Schema.TaggedStruct('RunPaused', {
-    runId: RunId,
-    reason: Schema.Union([ProviderFailureReason, Schema.Literal('ThreadStoreFailed')]),
-    message: Schema.String,
-  }),
+  Schema.TaggedStruct('RunPaused', { runId: RunId, ...RunFailure.fields }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
-  Schema.TaggedStruct('RunEnded', { runId: RunId }),
+  Schema.TaggedStruct('RunEnded', { runId: RunId, failure: Schema.optionalKey(RunFailure) }),
 ]).pipe(Schema.toTaggedUnion('_tag'))
 
 export type ThreadEventData = typeof ThreadEventData.Type

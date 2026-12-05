@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices, BunSocket } from '@effect/platform-bun'
@@ -37,6 +37,7 @@ import { Socket } from 'effect/socket'
 
 import {
   assistantText,
+  hold,
   responseEnded,
   scriptedProvider,
   toolCall,
@@ -44,7 +45,7 @@ import {
 import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
-import { localWorkspace } from './workspace.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
 const access = Redacted.make('thread-execution-fixture')
@@ -464,6 +465,103 @@ test('a second server reads the saved failure without owning the run', () => {
   expect(observed.persistedFailure).toMatchObject({
     execution: 'Failed',
     runId: observed.failedRun.runId,
+  })
+})
+
+const terminalFailure = (reason: 'BillingRestricted' | 'AccountChanged') =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-failed-run-' })
+    const database = join(directory, 'threads.sqlite')
+
+    const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+      catalog.create({
+        cwd: directory,
+        systemPrompt: 'Fixture system prompt.',
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+        toolMode: 'direct',
+      }),
+    ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+    const resumed = yield* Deferred.make<void>()
+
+    const provider = scriptedProvider([
+      () =>
+        Stream.fail(
+          new ProviderError({
+            reason,
+            message: 'Raw provider response.',
+            recordedMessage: 'The provider declined this run.',
+          }),
+        ),
+      () => hold(resumed),
+    ])
+
+    const workspace = localWorkspace(database)
+
+    const serve = () =>
+      serveWorkspace({
+        port: 0,
+        token: access,
+        workspace,
+        folders: previewProjectFolders,
+        execution: threadExecutionLayer(database, () => provider.layer).pipe(
+          Layer.provide(BunServices.layer),
+        ),
+      })
+
+    yield* Effect.gen(function* () {
+      const { url } = yield* serve()
+      const rpc = yield* httpClient(url)
+
+      yield* rpc.SubmitThreadInput({ id, inputId: InputId.make('fail'), text: 'Start the run.' })
+
+      yield* watch(url, id, authorization).pipe(
+        Stream.filter((snapshot) => snapshot.status === 'Done' && snapshot.timeline.length > 0),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      )
+    }).pipe(Effect.scoped)
+
+    const { url } = yield* serve()
+    const rpc = yield* httpClient(url)
+    const restarted = yield* rpc.GetThread({ id })
+
+    const events = yield* Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
+    )
+
+    yield* rpc.SubmitThreadInput({ id, inputId: InputId.make('continue'), text: 'Try again.' })
+
+    yield* Deferred.await(resumed)
+
+    const accepted = yield* Effect.flatMap(WorkspaceReader, (reader) =>
+      reader.GetThread({ id }),
+    ).pipe(Effect.provide(workspace))
+
+    return { restarted, ended: events.at(-1), accepted }
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
+
+describe.each(['BillingRestricted', 'AccountChanged'] as const)('%s', (reason) => {
+  let observed: Effect.Success<ReturnType<typeof terminalFailure>>
+
+  beforeAll(async () => {
+    observed = await Effect.runPromise(terminalFailure(reason))
+  })
+
+  test('shows a failure after restart until the next input is accepted', () => {
+    expect(observed.restarted.execution).toBe('Failed')
+    expect(observed.restarted.runId).toBeUndefined()
+
+    expect(observed.ended).toMatchObject({
+      _tag: 'RunEnded',
+      failure: { reason, message: 'The provider declined this run.' },
+    })
+
+    expect(observed.accepted.status).toBe('Open')
+    expect(observed.accepted.execution).toBeUndefined()
   })
 })
 

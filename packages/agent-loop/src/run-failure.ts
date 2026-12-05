@@ -1,9 +1,18 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { RunFailure } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { ProviderError } from './model-provider.ts'
 import { activeRun } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
+
+export const recordedRunFailure = (error: ProviderError | ThreadStoreError): RunFailure =>
+  error._tag === 'ProviderError'
+    ? { reason: error.reason, message: error.recordedMessage ?? error.message }
+    : {
+        reason: 'ThreadStoreFailed',
+        message: 'The agent loop could not read or write the thread history.',
+      }
 
 export const recordOpenRunPause = Effect.fnUntraced(
   function* (
@@ -20,11 +29,7 @@ export const recordOpenRunPause = Effect.fnUntraced(
     yield* store.append(threadId, {
       _tag: 'RunPaused',
       runId: run.value,
-      reason: error._tag === 'ProviderError' ? error.reason : 'ThreadStoreFailed',
-      message:
-        error._tag === 'ProviderError'
-          ? (error.recordedMessage ?? error.message)
-          : 'The agent loop could not read or write the thread history.',
+      ...recordedRunFailure(error),
     })
   },
   Effect.catchTag('ThreadStoreError', ({ operation }) =>
