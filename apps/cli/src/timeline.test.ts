@@ -207,6 +207,62 @@ test('marks the streamed text of a response discarded for a retry', () => {
   ])
 })
 
+test('does not attribute text from an ended response to a later cancellation', () => {
+  const threadId = ThreadId.make('thread')
+  const runId = RunId.make('run')
+  const responseId = ResponseId.make('ended')
+  const output: Array<readonly ['stdout' | 'stderr', string]> = []
+
+  const render = makeTimeline(
+    {
+      text: (text) => output.push(['stdout', text]),
+      line: (line) => output.push(['stderr', line]),
+    },
+    () => 0,
+    { streamDeltas: true },
+  )
+
+  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'Truncated fragment' })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: {
+      _tag: 'ResponseEnded',
+      sequence: 1,
+      runId,
+      responseId,
+      model: 'gpt-5.5',
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 0,
+    },
+  })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: {
+      _tag: 'ItemCompleted',
+      sequence: 2,
+      runId,
+      responseId: ResponseId.make('continued'),
+      item: { _tag: 'AssistantText', text: 'Saved answer.' },
+    },
+  })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: { _tag: 'RunCancelled', sequence: 3, runId },
+  })
+
+  expect(output).toEqual([
+    ['stdout', 'Truncated fragment'],
+    ['stdout', 'Saved answer.'],
+    ['stderr', 'Run cancelled.'],
+  ])
+})
+
 test('marks streamed text discarded and ignores late deltas for the cancelled run', () => {
   const threadId = ThreadId.make('thread')
   const runId = RunId.make('run')

@@ -102,8 +102,8 @@ export const makeTimeline = (
   let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
   let cancelledRun: RunId | undefined
 
-  const renderDelta = (responseId: ResponseId, text: string) => {
-    if (!streamDeltas || !text) {
+  const renderDelta = ({ responseId, runId, text }: Extract<RunOutput, { _tag: 'TextDelta' }>) => {
+    if (!streamDeltas || !text || runId === cancelledRun) {
       return
     }
 
@@ -142,25 +142,36 @@ export const makeTimeline = (
 
   return (entry) => {
     if (entry._tag === 'TextDelta') {
-      if (entry.runId !== cancelledRun) {
-        renderDelta(entry.responseId, entry.text)
-      }
-
-      return
+      return renderDelta(entry)
     }
 
     const { event } = entry
 
-    if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
-      return renderCommittedText(event.responseId, event.item.text)
-    }
+    switch (event._tag) {
+      case 'ItemCompleted':
+        if (event.item._tag === 'AssistantText') {
+          return renderCommittedText(event.responseId, event.item.text)
+        }
 
-    if (event._tag === 'RunCancelled') {
-      cancelledRun = event.runId
-    }
+        break
+      case 'ResponseEnded':
+        if (streamed?.responseId === event.responseId) {
+          streamed = undefined
+        }
 
-    if (event._tag === 'ResponseRetryScheduled' || event._tag === 'RunCancelled') {
-      discardStreamed(event)
+        break
+      case 'RunCancelled':
+        cancelledRun = event.runId
+
+        discardStreamed(event)
+
+        break
+      case 'ResponseRetryScheduled':
+        discardStreamed(event)
+
+        break
+      default:
+        break
     }
 
     const line = describe(event)
