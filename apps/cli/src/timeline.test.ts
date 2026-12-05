@@ -206,3 +206,36 @@ test('marks the streamed text of a response discarded for a retry', () => {
     ['stdout', ' keeps it.\n'],
   ])
 })
+
+test('marks the streamed text discarded when a run is cancelled', () => {
+  const threadId = ThreadId.make('thread')
+  const output: Array<readonly ['stdout' | 'stderr', string]> = []
+
+  const render = makeTimeline(
+    {
+      text: (text) => output.push(['stdout', text]),
+      line: (line) => output.push(['stderr', line]),
+    },
+    () => 0,
+    { streamDeltas: true },
+  )
+
+  render({
+    _tag: 'TextDelta',
+    threadId,
+    responseId: ResponseId.make('response'),
+    text: 'A database is',
+  })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: { _tag: 'RunCancelled', sequence: 1, runId: RunId.make('run') },
+  })
+
+  expect(output).toEqual([
+    ['stdout', 'A database is'],
+    ['stderr', 'Discarded the uncommitted text above.'],
+    ['stderr', 'Run cancelled.'],
+  ])
+})
