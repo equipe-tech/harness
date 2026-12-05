@@ -326,6 +326,16 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const changedAfterRun = yield* rpc.SubmitThreadInput(changed).pipe(Effect.result)
     const heldAfterFailure = yield* withThreadLock(database, id, Effect.void).pipe(Effect.result)
 
+    const freshServer = yield* serveWorkspace({
+      port: 0,
+      token: access,
+      workspace: localWorkspace(database),
+      folders: previewProjectFolders,
+    })
+
+    const freshRpc = yield* httpClient(freshServer.url)
+    const persistedFailure = yield* freshRpc.GetThread({ id })
+
     yield* rpc.SubmitThreadInput({ id, inputId: InputId.make('resume-input'), text: 'Try again.' })
 
     const cleared = yield* stream.pipe(
@@ -384,6 +394,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       retriedDuringLater,
       changedDuringLater,
       failedRun,
+      persistedFailure,
       changedAfterRun,
       heldAfterFailure,
       cleared,
@@ -447,6 +458,13 @@ test('streams settings changes and keeps a failed run until the next browser sen
   })
 
   expect(observed.cleared.execution).toBeUndefined()
+})
+
+test('a second server reads the saved failure without owning the run', () => {
+  expect(observed.persistedFailure).toMatchObject({
+    execution: 'Failed',
+    runId: observed.failedRun.runId,
+  })
 })
 
 test('keeps one durable input across repeated sends and streams committed work after reconnect', () => {

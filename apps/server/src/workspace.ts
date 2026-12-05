@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import { activeRun } from '@harness/agent-loop/thread-projections'
+import { openRun } from '@harness/agent-loop/thread-projections'
 import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
@@ -157,7 +157,7 @@ const makeReader = Effect.gen(function* () {
           recordedAt,
         }))
 
-        const runId = Option.getOrUndefined(activeRun(saved))
+        const run = Option.getOrUndefined(openRun(saved))
 
         const base: ThreadDetail = {
           ...toSummary(row.value),
@@ -167,7 +167,12 @@ const makeReader = Effect.gen(function* () {
           timeline: projectTimeline(saved),
         }
 
-        const detail = runId === undefined ? base : { ...base, runId }
+        const detail: ThreadDetail =
+          run === undefined
+            ? base
+            : run._tag === 'RunPaused'
+              ? { ...base, runId: run.runId, execution: 'Failed' }
+              : { ...base, runId: run.runId }
 
         return branch === null ? detail : { ...detail, branch }
       }),
@@ -238,11 +243,7 @@ const threadViews = Effect.gen(function* () {
   const reader = yield* WorkspaceReader
   const execution = yield* ThreadExecution
 
-  const get = (
-    id: ThreadId,
-    revision: ThreadRevision,
-    state = execution.status(id, revision.sequence),
-  ) =>
+  const get = (id: ThreadId, state = execution.status(id)) =>
     reader.GetThread({ id }).pipe(
       Effect.map((thread): ThreadDetail => {
         if (state === undefined) {
@@ -252,7 +253,7 @@ const threadViews = Effect.gen(function* () {
         return {
           ...thread,
           execution: state,
-          status: state === 'Running' ? 'Running' : thread.status,
+          status: state,
         }
       }),
     )
@@ -260,9 +261,7 @@ const threadViews = Effect.gen(function* () {
   const watch = (id: ThreadId) => {
     const update = reader
       .revision(id)
-      .pipe(
-        Effect.map((revision) => ({ revision, state: execution.status(id, revision.sequence) })),
-      )
+      .pipe(Effect.map((revision) => ({ revision, state: execution.status(id) })))
 
     return Stream.fromEffectSchedule(update, Schedule.spaced('250 millis')).pipe(
       Stream.changesWith(
@@ -272,7 +271,7 @@ const threadViews = Effect.gen(function* () {
           left.revision.model === right.revision.model &&
           left.revision.thinking === right.revision.thinking,
       ),
-      Stream.mapEffect(({ revision, state }) => get(id, revision, state)),
+      Stream.mapEffect(({ state }) => get(id, state)),
     )
   }
 
@@ -298,7 +297,7 @@ export const workspaceHandlers = Layer.mergeAll(
               ),
             })),
           ),
-        GetThread: ({ id }) => Effect.flatMap(reader.revision(id), (revision) => get(id, revision)),
+        GetThread: ({ id }) => get(id),
         SubmitThreadInput: execution.submit,
         CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
         GetNewChat: () => folders.newChat,

@@ -390,14 +390,22 @@ export const restartedCells = (events: ReadonlyArray<ThreadEvent>, runId: RunId)
     ),
   )
 
-export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> => {
+export const openRun = (events: ReadonlyArray<ThreadEvent>) => {
   const last = events.findLast(
     (event) =>
-      event._tag === 'InputAccepted' || event._tag === 'RunCancelled' || event._tag === 'RunEnded',
+      event._tag === 'InputAccepted' ||
+      event._tag === 'RunPaused' ||
+      event._tag === 'RunCancelled' ||
+      event._tag === 'RunEnded',
   )
 
-  return last?._tag === 'InputAccepted' ? Option.some(last.runId) : Option.none()
+  return last?._tag === 'InputAccepted' || last?._tag === 'RunPaused'
+    ? Option.some(last)
+    : Option.none()
 }
+
+export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> =>
+  Option.map(openRun(events), ({ runId }) => runId)
 
 export const runAccount = (
   events: ReadonlyArray<ThreadEvent>,

@@ -50,6 +50,22 @@ export const RetriedFailure = Schema.Literals([
 
 export type RetriedFailure = typeof RetriedFailure.Type
 
+export const ProviderFailureReason = Schema.Literals([
+  ...RetriedFailure.literals,
+  'DuplicateToolCall',
+  'ProviderUnavailable',
+  'SignedOut',
+  'BillingRestricted',
+  'AccountChanged',
+  'UsageLimitReached',
+  'InvalidRequest',
+  'ContextOverflow',
+  'InvalidResponse',
+  'ThreadBusy',
+])
+
+export type ProviderFailureReason = typeof ProviderFailureReason.Type
+
 const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
 
 export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
@@ -99,6 +115,11 @@ export const ThreadEventData = Schema.Union([
     summary: Schema.String,
     excerpts: Schema.Array(SummaryExcerpt),
     dropped: Schema.Natural,
+  }),
+  Schema.TaggedStruct('RunPaused', {
+    runId: RunId,
+    reason: Schema.Union([ProviderFailureReason, Schema.Literal('ThreadStoreFailed')]),
+    message: Schema.String,
   }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
   Schema.TaggedStruct('RunEnded', { runId: RunId }),

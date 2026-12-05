@@ -92,7 +92,11 @@ const resultFailure = (result: CliResult) => {
 
   const summary = failureMessages[reason]
 
-  return new ProviderError({ reason, message: detail ? `${summary} ${detail}` : summary })
+  return new ProviderError({
+    reason,
+    message: detail ? `${summary} ${detail}` : summary,
+    recordedMessage: summary,
+  })
 }
 
 export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {

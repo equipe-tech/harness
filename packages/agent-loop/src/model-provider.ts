@@ -1,5 +1,5 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import type { ModelUsage, RetriedFailure } from '@harness/contracts/thread-event'
+import type { ModelUsage, ProviderFailureReason } from '@harness/contracts/thread-event'
 import { Context, Data, Effect, Layer, Stream } from 'effect'
 import type { Duration, Option } from 'effect'
 
@@ -53,18 +53,8 @@ export type ProviderEvent =
 
 export class ProviderError extends Data.TaggedError('ProviderError')<{
   readonly message: string
-  readonly reason:
-    | RetriedFailure
-    | 'DuplicateToolCall'
-    | 'ProviderUnavailable'
-    | 'SignedOut'
-    | 'BillingRestricted'
-    | 'AccountChanged'
-    | 'UsageLimitReached'
-    | 'InvalidRequest'
-    | 'ContextOverflow'
-    | 'InvalidResponse'
-    | 'ThreadBusy'
+  readonly reason: ProviderFailureReason
+  readonly recordedMessage?: string
   readonly retryAfter?: Duration.Duration
 }> {}
 

@@ -17,8 +17,6 @@ import {
 import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
 import { Cause, Context, Deferred, Effect, Exit, FileSystem, Layer, Option, Queue } from 'effect'
 
-type RunStatus = 'Running' | 'Failed'
-
 type Attempt = {
   readonly request: SubmitThreadInput
   readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
@@ -29,7 +27,7 @@ export class ThreadExecution extends Context.Service<
   {
     readonly submit: (request: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
-    readonly status: (id: ThreadId, revision?: number) => RunStatus | undefined
+    readonly status: (id: ThreadId) => 'Running' | undefined
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
@@ -131,8 +129,6 @@ export const threadExecutionLayer = <E>(
       const attempts = new Map<ThreadId, Attempt>()
       const paused = new Map<ThreadId, Queue.Queue<Attempt, Cause.Done>>()
       const owners = new Map<ThreadId, (runId: RunId) => Effect.Effect<void, WorkspaceError>>()
-      const held = new Set<ThreadId>()
-      const failed = new Map<ThreadId, number>()
 
       const runtime = (thread: StoredThread) =>
         Effect.gen(function* () {
@@ -168,20 +164,9 @@ export const threadExecutionLayer = <E>(
           const loop = yield* AgentLoop
           const id = yield* loop.submit(request.id, request.text, 'Interrupt', request.inputId)
 
-          failed.delete(request.id)
-
           yield* Deferred.succeed(accepted, id)
 
           yield* loop.run(request.id)
-        })
-
-      const recordFailure = (id: ThreadId) =>
-        Effect.gen(function* () {
-          const events = yield* savedEvents(database, id).pipe(Effect.orElseSucceed(() => []))
-
-          failed.set(id, events.at(-1)?.sequence ?? 0)
-
-          return events
         })
 
       const settle = (
@@ -191,8 +176,6 @@ export const threadExecutionLayer = <E>(
       ) =>
         Effect.gen(function* () {
           const { request, accepted } = current
-
-          held.delete(request.id)
 
           if (Exit.isSuccess(exit)) {
             attempts.delete(request.id)
@@ -212,26 +195,15 @@ export const threadExecutionLayer = <E>(
             Effect.orElseSucceed(() => []),
           )
 
-          if (cancelledAfter(saved, request.inputId)) {
-            failed.delete(request.id)
+          const retain = !cancelledAfter(saved, request.inputId) && Option.isSome(activeRun(saved))
 
-            attempts.delete(request.id)
-
-            return false
-          }
-
-          const events = yield* recordFailure(request.id)
-          const open = Option.isSome(activeRun(events))
-
-          if (open) {
-            held.add(request.id)
-
+          if (retain) {
             paused.set(request.id, inbox)
           }
 
           attempts.delete(request.id)
 
-          return open
+          return retain
         })
 
       const own = (first: Attempt) =>
@@ -253,7 +225,7 @@ export const threadExecutionLayer = <E>(
             const exit = yield* attempt(current).pipe(Effect.provideContext(context), Effect.exit)
 
             if (!(yield* settle(current, exit, inbox))) {
-              return false
+              return
             }
 
             const next = yield* Queue.take(inbox).pipe(
@@ -264,28 +236,18 @@ export const threadExecutionLayer = <E>(
             paused.delete(id)
 
             if (next === undefined) {
-              return false
+              return
             }
 
             const queued = Option.isSome(next) ? next : yield* Queue.poll(inbox)
 
             if (Option.isNone(queued)) {
-              return true
+              return
             }
 
             current = queued.value
           }
-        }).pipe(
-          Effect.scoped,
-          Effect.tap((expired) => (expired ? recordFailure(first.request.id) : Effect.void)),
-          Effect.ensuring(
-            Effect.sync(() => {
-              held.delete(first.request.id)
-
-              owners.delete(first.request.id)
-            }),
-          ),
-        )
+        }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => owners.delete(first.request.id))))
 
       const start = (current: Attempt) =>
         withThreadLock(database, current.request.id, own(current)).pipe(
@@ -377,8 +339,6 @@ export const threadExecutionLayer = <E>(
 
               yield* cancelSaved(id, runId)
 
-              failed.delete(id)
-
               return
             }
 
@@ -389,10 +349,6 @@ export const threadExecutionLayer = <E>(
             if (!cancelled(events, runId)) {
               return
             }
-
-            held.delete(id)
-
-            failed.delete(id)
 
             const inbox = paused.get(id)
 
@@ -405,12 +361,7 @@ export const threadExecutionLayer = <E>(
       return ThreadExecution.of({
         submit,
         cancel,
-        status: (id, revision) =>
-          attempts.has(id)
-            ? 'Running'
-            : held.has(id) || (revision !== undefined && failed.get(id) === revision)
-              ? 'Failed'
-              : undefined,
+        status: (id) => (attempts.has(id) ? 'Running' : undefined),
       })
     }),
   )

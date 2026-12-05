@@ -198,7 +198,14 @@ test('fails the run after three retries and leaves it open', async () => {
     () => afterOneSecond(ready, streamFailed),
     () => streamFailed,
     () => streamFailed,
-    () => streamFailed,
+    () =>
+      Stream.fail(
+        new ProviderError({
+          reason: 'StreamFailed',
+          message: 'Fixture stream failed. Provider diagnostic.',
+          recordedMessage: 'Fixture stream failed.',
+        }),
+      ),
     stop,
   ])
 
@@ -221,7 +228,12 @@ test('fails the run after three retries and leaves it open', async () => {
     }).pipe(Effect.provide(TestClock.layer())),
   )
 
-  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'StreamFailed' })
+  expect(failure).toMatchObject({
+    _tag: 'ProviderError',
+    reason: 'StreamFailed',
+    message: 'Fixture stream failed. Provider diagnostic.',
+  })
+
   expect(provider.requests).toHaveLength(4)
 
   expect(events.map((event) => event._tag)).toEqual([
@@ -230,7 +242,14 @@ test('fails the run after three retries and leaves it open', async () => {
     'ResponseRetryScheduled',
     'ResponseRetryScheduled',
     'ResponseRetryScheduled',
+    'RunPaused',
   ])
+
+  expect(events.at(-1)).toMatchObject({
+    runId: provider.requestAt(0).runId,
+    reason: 'StreamFailed',
+    message: 'Fixture stream failed.',
+  })
 })
 
 test('starts a new count of retries after a response ends', async () => {

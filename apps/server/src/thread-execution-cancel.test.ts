@@ -143,8 +143,7 @@ test('cancels a failed run that the server still holds and stops its cells', asy
 
       const failed = yield* until(
         (saved) =>
-          Option.isSome(activeRun(saved)) &&
-          execution.status(id, saved.at(-1)?.sequence) === 'Failed',
+          saved.some((event) => event._tag === 'RunPaused') && execution.status(id) === undefined,
       )
 
       yield* execution.cancel(id, Option.getOrThrow(activeRun(failed)))

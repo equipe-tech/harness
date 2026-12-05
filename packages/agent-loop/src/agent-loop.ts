@@ -10,6 +10,7 @@ import type { FileOperations } from './history-summary.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { retriesAfter, scheduleRetry } from './response-retry.ts'
 import { recoverRun } from './run-cancellation.ts'
+import { recordOpenRunPause } from './run-pause.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import { idle, makeControl, makeRun } from './thread-control.ts'
@@ -363,6 +364,9 @@ export class AgentLoop extends Context.Service<
             phase = yield* advance(streaming, settled)
           }
         }).pipe(
+          Effect.tapError((error) =>
+            Effect.uninterruptible(gate.withPermit(recordOpenRunPause(store, threadId, error))),
+          ),
           Effect.ensuring(
             gate.withPermit(
               Effect.gen(function* () {

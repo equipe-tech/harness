@@ -240,6 +240,8 @@ test('ends a billing-restricted run and waits for new input before calling the m
   expect(events).toContainEqual(
     expect.objectContaining({ _tag: 'RunEnded', runId: provider.requestAt(0).runId }),
   )
+
+  expect(events.some((event) => event._tag === 'RunPaused')).toBe(false)
 })
 
 test('holds follow-up input until the previous run ends', async () => {
@@ -415,7 +417,13 @@ test('cancels a run left open by a provider failure', async () => {
   const { runId } = provider.requestAt(0)
 
   expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'ProviderUnavailable' })
-  expect(beforeCancel.map((event) => event._tag)).toEqual(['InputQueued', 'InputAccepted'])
+
+  expect(beforeCancel.map((event) => event._tag)).toEqual([
+    'InputQueued',
+    'InputAccepted',
+    'RunPaused',
+  ])
+
   expect(events).toMatchObject([...beforeCancel, { _tag: 'RunCancelled', runId }])
   expect(provider.requests).toHaveLength(1)
 })

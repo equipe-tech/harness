@@ -78,6 +78,7 @@ const eventLine = (now: () => number) =>
       ProviderAccountBound: () => undefined,
       ProviderAccountChanged: () => 'Provider account changed.',
       HistoryCompacted: () => 'History compacted.',
+      RunPaused: () => undefined,
       RunCancelled: () => 'Run cancelled.',
       RunEnded: () => undefined,
     }),
