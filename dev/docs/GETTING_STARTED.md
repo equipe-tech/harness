@@ -66,7 +66,13 @@ Set `HARNESS_PORT` to change the listening port. Set `HARNESS_DATABASE` to use a
 
 Select an existing thread to send a message with its saved settings. Leave the server running to keep the run active after closing or refreshing the browser.
 
-The CLI still creates threads and cancels runs that it starts. The preview never runs an agent.
+Select New chat to start a thread. Choose the project, branch, and machine below the message field:
+
+- Type `~/` or `/` in the project search to list folders on the server machine. Press Enter to add the highlighted folder.
+- Keep New worktree selected to work in a separate checkout under `~/.harness/worktrees/`.
+- Select another branch without New worktree to switch the project checkout. Harness refuses the switch if tracked files have changes.
+
+The CLI cancels runs that it starts. The preview never runs an agent.
 
 ## Everyday commands
 

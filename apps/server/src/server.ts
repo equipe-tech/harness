@@ -2,6 +2,7 @@ import { BunHttpServer } from '@effect/platform-bun'
 import {
   WorkspaceAccess,
   WorkspaceError,
+  WorkspaceLiveRpc,
   WorkspaceRpc,
   workspaceRpcPath,
   workspaceSocketPath,
@@ -10,6 +11,8 @@ import { Effect, Layer, Redacted } from 'effect'
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
+import type { ProjectFolders } from './project-folders.ts'
+import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import type { WorkspaceReader } from './workspace.ts'
 import { workspaceHandlers } from './workspace.ts'
@@ -75,7 +78,9 @@ export const serveWorkspace = (options: {
   readonly port: number
   readonly token?: Redacted.Redacted<string>
   readonly workspace: Layer.Layer<WorkspaceReader>
+  readonly folders: Layer.Layer<ProjectFolders>
   readonly execution?: Layer.Layer<ThreadExecution>
+  readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
 }) =>
   Effect.gen(function* () {
     const server = yield* BunHttpServer.make({
@@ -101,24 +106,29 @@ export const serveWorkspace = (options: {
         : Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
     )
 
+    const live = expected !== undefined && options.execution !== undefined
+
+    const execution = live
+      ? (options.execution ?? ThreadExecution.readOnly)
+      : ThreadExecution.readOnly
+
+    const creation = live ? (options.creation ?? ThreadCreation.readOnly) : ThreadCreation.readOnly
+
     const runtime = workspaceHandlers.pipe(
-      Layer.provide([
-        options.workspace,
-        expected === undefined
-          ? ThreadExecution.readOnly
-          : (options.execution ?? ThreadExecution.readOnly),
-      ]),
+      Layer.provide(creation),
+      Layer.provideMerge(execution),
+      Layer.provide([options.workspace, options.folders]),
     )
 
     const rpc = Layer.mergeAll(
       RpcServer.layerHttp({
-        group: WorkspaceRpc.omit('WatchThread'),
+        group: WorkspaceRpc,
         path: workspaceRpcPath,
         protocol: 'http',
         disableTracing: true,
       }),
       RpcServer.layerHttp({
-        group: WorkspaceRpc.omit('GetWorkspace', 'GetThread', 'SubmitThreadInput'),
+        group: WorkspaceLiveRpc,
         path: workspaceSocketPath,
         protocol: 'websocket',
         disableTracing: true,

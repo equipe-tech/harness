@@ -138,6 +138,9 @@ The target flow adds the server, outbox, and compaction:
 The local browser app uses a shared `WorkspaceRpc` group. Same-origin HTTP carries reads and commands. WebSocket carries the selected thread's snapshots as its saved event sequence, model settings, or execution status change. The browser refetches the thread list every two seconds so that Activity shows the status of every thread.
 Watching a thread sends the saved snapshot first, including after a reconnect. The server omits tool arguments, outputs, provider accounts, and system prompts from browser responses.
 Both transports require a per-process access token in a private temporary file. The browser stores that token for the tab's session.
+The New chat screen creates a thread with its first input. The server owns every path, so the browser lists server folders when the project search starts with `~/` or `/`.
+An added folder becomes a project in the thread database. A thread can use the current checkout, switch a clean checkout to another branch, or reuse a previous worktree.
+A new worktree gets a `harness/<slug>` branch under `~/.harness/worktrees/<project>/`. The client input ID makes a repeated create return the same thread.
 The separate preview mode is read-only and never opens the local database.
 
 The frontend uses a thin browser entry, Effect UI queries, and feature-owned views. This organization takes inspiration from [Maple's local UI](https://github.com/MapleTechLabs/maple/tree/f0419351f83faebc7e6a49fe46455cd1e578a7cf/apps/local-ui). No Maple source code is used.

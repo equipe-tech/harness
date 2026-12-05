@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./thread-runtime": "./src/thread-runtime.ts"
+    "./thread-runtime": "./src/thread-runtime.ts",
+    "./project-prompt": "./src/project-prompt.ts"
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",

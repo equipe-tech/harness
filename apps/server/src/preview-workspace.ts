@@ -1,9 +1,10 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 
+import { ProjectFolders, projectChoice } from './project-folders.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 const thread = (
@@ -113,4 +114,71 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
       ? Effect.succeed(detail(summary))
       : Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
   },
+})
+
+const previewProjects = ['serra-corretora', 'vetor-jurimetria', 'atlas-api'].map(projectChoice)
+
+const previewFolders: ReadonlyArray<ProjectFolder> = [
+  { name: 'billing-svc', path: '~/repos/billing-svc', git: true, branch: 'main', added: false },
+  { name: 'landing-2027', path: '~/repos/landing-2027', git: true, branch: 'next', added: false },
+  {
+    name: 'serra-corretora',
+    path: '~/repos/serra-corretora',
+    git: true,
+    branch: 'next',
+    added: true,
+  },
+  { name: 'scratch', path: '~/repos/scratch', git: false, branch: null, added: false },
+]
+
+const previewBranches = [
+  'next',
+  'audit',
+  'feat/sulamerica-master-credential',
+  'fix/address-review-followups',
+  'fix/admins-are-not-brokers',
+  'fix/catalog-replay-followups',
+]
+
+const previewWorktrees = [
+  {
+    path: '~/.harness/worktrees/serra-corretora/fix-dossier-progress',
+    name: 'fix/dossier-progress',
+  },
+  { path: '~/.harness/worktrees/serra-corretora/plan-selection', name: 'plan-selection-by-city' },
+  { path: '~/.harness/worktrees/serra-corretora/audit-emission', name: 'audit-emission-copy' },
+].map((worktree) => ({ ...worktree, branch: worktree.name }))
+
+export const previewProjectFolders = Layer.succeed(ProjectFolders, {
+  newChat: Effect.succeed({
+    host: 'nothing',
+    projects: previewProjects,
+    models: [
+      {
+        id: 'gpt-5.5',
+        name: 'GPT-5.5',
+        provider: 'Codex' as const,
+        thinkingLevels: ['low', 'medium', 'high'],
+        speeds: ['standard'],
+      },
+    ],
+    model: 'gpt-5.5',
+    thinking: 'high',
+    speed: 'standard',
+  }),
+  browse: (path) => {
+    const prefix = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
+
+    return Effect.succeed(
+      previewFolders.filter(({ name }) => name.toLowerCase().startsWith(prefix)),
+    )
+  },
+  add: (path) => Effect.succeed(projectChoice(path.replace(/\/+$/u, ''))),
+  checkout: (project) =>
+    Effect.succeed({
+      project,
+      current: 'next',
+      branches: previewBranches,
+      worktrees: project === 'serra-corretora' ? previewWorktrees : [],
+    }),
 })

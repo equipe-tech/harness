@@ -1,14 +1,15 @@
 #!/usr/bin/env bun
 import { homedir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
-import type { ModelSettings, ProviderError } from '@harness/agent-loop/model-provider'
+import type { ProviderError } from '@harness/agent-loop/model-provider'
 import { activeRun, pendingInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
+import { projectPrompt } from '@harness/thread-runtime/project-prompt'
 import {
   harnessRuntimeLayer,
   liveProviders,
@@ -16,10 +17,12 @@ import {
   runtimeConfiguration,
   ThreadCatalog,
   threadCatalogLayer,
+  newThreadDefaults,
   withThreadLock,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import type {
+  NewThreadSettings,
   RunOutput,
   StoredThread,
   ThreadSettings,
@@ -42,8 +45,7 @@ import { Argument, Command, Flag } from 'effect/cli'
 
 import { makeTimeline } from './timeline.ts'
 
-type RunOptions = Omit<typeof ModelSettings.Service, 'systemPrompt' | 'toolMode'> &
-  Pick<ThreadSettings, 'toolMode'>
+type RunOptions = NewThreadSettings
 
 type SettingsFlags = { readonly [K in keyof ThreadSettings]: Option.Option<ThreadSettings[K]> }
 
@@ -57,12 +59,7 @@ type RunInput = {
   readonly signal: Deferred.Deferred<void>
 }
 
-const defaults: RunOptions = {
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-  toolMode: 'code',
-}
+const defaults: RunOptions = newThreadDefaults
 
 const parameters = {
   prompt: Argument.String('prompt').pipe(Argument.optional),
@@ -124,51 +121,6 @@ const runOptions = (flags: SettingsFlags, stored: ThreadSettings = defaults) =>
   })
 
 class CommandError extends Data.TaggedError('CommandError')<{ readonly message: string }> {}
-
-const basePrompt =
-  'You are a coding assistant working in the current project. Follow the user request and project instructions. Verify changes and summarize what you did. Do not commit or publish without the user asking.'
-
-const gitRoot = (cwd: string) =>
-  Effect.tryPromise(async () => {
-    const git = Bun.spawn(['git', 'rev-parse', '--show-toplevel'], {
-      cwd,
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
-
-    const [code, output] = await Promise.all([git.exited, git.stdout.text()])
-
-    return code === 0 ? output.replace(/\n$/u, '') : cwd
-  }).pipe(Effect.orElseSucceed(() => cwd))
-
-const projectPrompt = (cwd: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const root = yield* gitRoot(cwd)
-    const directories = relative(root, cwd).split(sep).filter(Boolean)
-
-    const paths = [
-      root,
-      ...directories.map((_, index) => join(root, ...directories.slice(0, index + 1))),
-    ]
-
-    const sections = yield* Effect.forEach(paths, (directory) => {
-      const file = join(directory, 'AGENTS.md')
-
-      return fs.readFileString(file).pipe(
-        Effect.map((text) => `# ${relative(root, file)}\n\n${text}`),
-        Effect.catchTag('PlatformError', ({ reason }) =>
-          reason._tag === 'NotFound'
-            ? Effect.succeed('')
-            : new CommandError({
-                message: `Could not read ${JSON.stringify(file)} (${reason._tag}).`,
-              }),
-        ),
-      )
-    })
-
-    return [basePrompt, ...sections.filter(Boolean)].join('\n\n')
-  })
 
 const writeStatus = (line: string) => {
   process.stderr.write(`${line}\n`)
@@ -399,7 +351,11 @@ const openThread = (args: ThreadArguments, signal: Deferred.Deferred<void>) =>
 
       return yield* Effect.gen(function* () {
         const options = yield* runOptions(args)
-        const systemPrompt = yield* projectPrompt(cwd)
+
+        const systemPrompt = yield* projectPrompt(cwd).pipe(
+          Effect.mapError(({ message }) => new CommandError({ message })),
+        )
+
         const thread = { cwd, systemPrompt, ...options }
         const id = yield* catalog.create(thread)
 

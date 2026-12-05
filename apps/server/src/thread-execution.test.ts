@@ -8,6 +8,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import {
+  WorkspaceLiveRpc,
   WorkspaceRpc,
   workspaceRpcPath,
   workspaceSocketPath,
@@ -40,6 +41,7 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
 import { localWorkspace } from './workspace.ts'
@@ -61,7 +63,7 @@ const httpClient = (url: URL) => {
     ),
   ).pipe(Layer.provide(FetchHttpClient.layer))
 
-  return RpcClient.make(WorkspaceRpc.omit('WatchThread')).pipe(
+  return RpcClient.make(WorkspaceRpc).pipe(
     Effect.provide(
       RpcClient.layerProtocolHttp({ url: new URL(workspaceRpcPath, url).href }).pipe(
         Layer.provide([http, RpcSerialization.layerJson]),
@@ -85,7 +87,7 @@ const watch = (url: URL, id: ThreadId, credential: string) => {
   )
 
   return Stream.unwrap(
-    RpcClient.make(WorkspaceRpc.omit('GetWorkspace', 'GetThread', 'SubmitThreadInput')).pipe(
+    RpcClient.make(WorkspaceLiveRpc).pipe(
       Effect.map((client) =>
         client.WatchThread({ id }, { headers: { authorization: credential } }),
       ),
@@ -190,6 +192,7 @@ const start = Effect.gen(function* () {
     port: 0,
     token: access,
     workspace: localWorkspace(database),
+    folders: previewProjectFolders,
     execution: threadExecutionLayer(database, (cwd) =>
       cwd === commandDirectory ? commands.layer : provider.layer,
     ).pipe(Layer.provide(BunServices.layer)),

@@ -9,6 +9,7 @@ import { Effect, Exit, FileSystem, Layer, Redacted, Scope } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
+import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -125,6 +126,7 @@ beforeAll(async () => {
       port: 0,
       token: access,
       workspace: localWorkspace(database),
+      folders: previewProjectFolders,
     })
 
     return server.url

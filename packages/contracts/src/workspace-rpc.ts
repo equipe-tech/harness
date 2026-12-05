@@ -65,6 +65,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'InvalidSettings',
     'InvalidInput',
     'ReadOnly',
+    'UncommittedChanges',
   ]),
 }) {}
 
@@ -77,6 +78,80 @@ export const SubmitThreadInput = Schema.Struct({
 })
 
 export type SubmitThreadInput = typeof SubmitThreadInput.Type
+
+export const ProjectFolder = Schema.Struct({
+  name: Schema.NonEmptyString,
+  path: Schema.NonEmptyString,
+  branch: Schema.NullOr(Schema.String),
+  git: Schema.Boolean,
+  added: Schema.Boolean,
+})
+
+export type ProjectFolder = typeof ProjectFolder.Type
+
+export const ProjectChoice = Schema.Struct({
+  name: Schema.NonEmptyString,
+  path: Schema.NonEmptyString,
+})
+
+export type ProjectChoice = typeof ProjectChoice.Type
+
+export const ModelChoice = Schema.Struct({
+  id: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  provider: ThreadSummary.fields.provider,
+  thinkingLevels: Schema.Array(Schema.NonEmptyString),
+  speeds: Schema.Array(Schema.NonEmptyString),
+})
+
+export type ModelChoice = typeof ModelChoice.Type
+
+export const NewChat = Schema.Struct({
+  host: Schema.NonEmptyString,
+  projects: Schema.Array(ProjectChoice),
+  models: Schema.Array(ModelChoice),
+  model: Schema.NonEmptyString,
+  thinking: Schema.NonEmptyString,
+  speed: Schema.NonEmptyString,
+})
+
+export type NewChat = typeof NewChat.Type
+
+export const PreviousWorktree = Schema.Struct({
+  path: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  branch: Schema.NullOr(Schema.String),
+})
+
+export const ProjectCheckout = Schema.Struct({
+  project: Schema.NonEmptyString,
+  current: Schema.NullOr(Schema.String),
+  branches: Schema.Array(Schema.NonEmptyString),
+  worktrees: Schema.Array(PreviousWorktree),
+})
+
+export type ProjectCheckout = typeof ProjectCheckout.Type
+
+export const Checkout = Schema.TaggedUnion({
+  Current: {},
+  Branch: { branch: Schema.NonEmptyString },
+  NewWorktree: { base: Schema.NonEmptyString },
+  Worktree: { path: Schema.NonEmptyString },
+})
+
+export type Checkout = typeof Checkout.Type
+
+export const CreateThread = Schema.Struct({
+  inputId: SubmitThreadInput.fields.inputId,
+  text: SubmitThreadInput.fields.text,
+  project: Schema.NonEmptyString,
+  checkout: Checkout,
+  model: Schema.NonEmptyString,
+  thinking: Schema.NonEmptyString,
+  speed: Schema.NonEmptyString,
+})
+
+export type CreateThread = typeof CreateThread.Type
 
 export const workspaceRpcPath = '/rpc/'
 export const workspaceSocketPath = '/live'
@@ -92,15 +167,39 @@ export const WorkspaceRpc = RpcGroup.make(
     success: ThreadDetail,
     error: WorkspaceError,
   }),
+  Rpc.make('SubmitThreadInput', {
+    payload: SubmitThreadInput,
+    success: InputId,
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
+  Rpc.make('BrowseFolders', {
+    payload: { path: Schema.String.check(Schema.isMaxLength(1024)) },
+    success: Schema.Array(ProjectFolder),
+    error: WorkspaceError,
+  }),
+  Rpc.make('AddProject', {
+    payload: { path: Schema.NonEmptyString.check(Schema.isMaxLength(1024)) },
+    success: ProjectChoice,
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetProjectCheckout', {
+    payload: { project: Schema.NonEmptyString },
+    success: ProjectCheckout,
+    error: WorkspaceError,
+  }),
+  Rpc.make('CreateThread', {
+    payload: CreateThread,
+    success: ThreadId,
+    error: WorkspaceError,
+  }),
+).middleware(WorkspaceAccess)
+
+export const WorkspaceLiveRpc = RpcGroup.make(
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },
     success: ThreadDetail,
     error: WorkspaceError,
     stream: true,
-  }),
-  Rpc.make('SubmitThreadInput', {
-    payload: SubmitThreadInput,
-    success: InputId,
-    error: WorkspaceError,
   }),
 ).middleware(WorkspaceAccess)

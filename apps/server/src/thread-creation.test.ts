@@ -1,0 +1,150 @@
+import { expect, test } from 'bun:test'
+import { basename, join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { InputId } from '@harness/contracts/ids'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Effect, FileSystem, Layer, Option, Stream } from 'effect'
+
+import {
+  assistantText,
+  responseEnded,
+  scriptedProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { git, readCheckout } from './git-checkout.ts'
+import { localProjectFolders, ProjectFolders } from './project-folders.ts'
+import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
+import { threadExecutionLayer } from './thread-execution.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+
+const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
+
+const scenario = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-creation-' })
+  const project = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-repo-' }))
+  const root = join(directory, 'worktrees')
+  const database = join(directory, 'threads.sqlite')
+
+  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+  yield* fs.writeFileString(join(project, 'note.txt'), 'First version.\n')
+
+  yield* git(project, ['add', 'note.txt'])
+
+  yield* git(project, [...commit, '--quiet', '--message', 'Add note'])
+
+  yield* git(project, ['branch', 'feature'])
+
+  const provider = scriptedProvider([() => Stream.make(assistantText('Started.'), responseEnded())])
+
+  const catalog = threadCatalogLayer(database)
+
+  const execution = threadExecutionLayer(database, () => provider.layer).pipe(
+    Layer.provide(BunServices.layer),
+  )
+
+  const services = Layer.mergeAll(
+    threadCreationLayer(
+      () => provider.layer,
+      () => root,
+    ).pipe(Layer.provide([catalog, execution, BunServices.layer])),
+    localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer])),
+    catalog,
+    localWorkspace(database),
+  )
+
+  return yield* Effect.gen(function* () {
+    const folders = yield* ProjectFolders
+    const creation = yield* ThreadCreation
+    const threads = yield* ThreadCatalog
+    const browsed = yield* folders.browse(project)
+    const added = yield* folders.add(project)
+
+    const request = {
+      inputId: InputId.make('first-input'),
+      text: 'Fix the login form\nKeep the copy short.',
+      project,
+      checkout: { _tag: 'NewWorktree' as const, base: 'main' },
+      model: 'stub',
+      thinking: 'low',
+      speed: 'standard',
+    }
+
+    const id = yield* creation.create(request)
+    const repeated = yield* creation.create(request)
+    const stored = Option.getOrThrow(yield* threads.find(id))
+    const worktreeCheckout = yield* readCheckout(stored.cwd)
+    const checkout = yield* folders.checkout(project)
+    const reader = yield* WorkspaceReader
+    const listed = yield* reader.GetWorkspace()
+    const detail = yield* reader.GetThread({ id })
+
+    yield* fs.writeFileString(join(project, 'note.txt'), 'Unsaved change.\n')
+
+    const dirty = yield* creation
+      .create({
+        ...request,
+        inputId: InputId.make('second-input'),
+        checkout: { _tag: 'Branch', branch: 'feature' },
+      })
+      .pipe(Effect.flip)
+
+    const projectCheckout = yield* readCheckout(project)
+
+    return {
+      browsed,
+      added,
+      id,
+      repeated,
+      stored,
+      worktreeCheckout,
+      checkout,
+      dirty,
+      projectCheckout,
+      listed,
+      detail,
+      root,
+      project,
+    }
+  }).pipe(Effect.provide(services))
+}).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
+
+test('creates a thread in a new worktree and keeps the project checkout', async () => {
+  const observed = await Effect.runPromise(scenario)
+
+  const worktree = join(observed.root, 'fix-the-login-form')
+  const name = basename(observed.project)
+
+  expect(observed.browsed).toEqual([
+    {
+      name,
+      path: observed.project,
+      git: true,
+      branch: 'main',
+      added: false,
+    },
+  ])
+
+  expect(observed.added.path).toBe(observed.project)
+  expect(observed.repeated).toBe(observed.id)
+  expect(observed.stored.cwd).toBe(worktree)
+  expect(observed.worktreeCheckout).toEqual({ git: true, branch: 'harness/fix-the-login-form' })
+
+  expect(observed.checkout).toMatchObject({
+    current: 'main',
+    worktrees: [{ path: worktree, branch: 'harness/fix-the-login-form' }],
+  })
+
+  expect(observed.checkout.branches).toEqual(
+    expect.arrayContaining(['main', 'feature', 'harness/fix-the-login-form']),
+  )
+
+  expect(observed.listed.threads).toMatchObject([
+    { id: observed.id, project: observed.project, projectName: name },
+  ])
+
+  expect(observed.detail).toMatchObject({ branch: 'harness/fix-the-login-form' })
+  expect(observed.dirty).toMatchObject({ reason: 'UncommittedChanges' })
+  expect(observed.projectCheckout).toEqual({ git: true, branch: 'main' })
+})

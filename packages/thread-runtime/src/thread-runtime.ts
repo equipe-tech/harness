@@ -7,7 +7,7 @@ import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-l
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ResponseId, RunId } from '@harness/contracts/ids'
 import type { ModelUsage, ThreadEvent } from '@harness/contracts/thread-event'
 import { claudeLayer } from '@harness/provider-claude/provider-claude'
@@ -22,13 +22,14 @@ import {
   Effect,
   FileSystem,
   Layer,
+  Option,
   PubSub,
   Ref,
   Schema,
   Semaphore,
   Stream,
 } from 'effect'
-import type { Option, Scope } from 'effect'
+import type { Scope } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 const ThreadSettings = Schema.Struct({
@@ -39,6 +40,16 @@ const ThreadSettings = Schema.Struct({
 })
 
 export type ThreadSettings = typeof ThreadSettings.Type
+
+export type NewThreadSettings = Omit<typeof ModelSettings.Service, 'systemPrompt' | 'toolMode'> &
+  Pick<ThreadSettings, 'toolMode'>
+
+export const newThreadDefaults: NewThreadSettings = {
+  model: 'gpt-6.2-sol',
+  thinking: 'medium',
+  speed: 'standard',
+  toolMode: 'code',
+}
 
 const StoredThread = Schema.Struct({
   cwd: Schema.NonEmptyString,
@@ -56,7 +67,20 @@ class ThreadCatalogError extends Data.TaggedError('ThreadCatalogError')<{
 export class ThreadCatalog extends Context.Service<
   ThreadCatalog,
   {
-    readonly create: (thread: StoredThread) => Effect.Effect<ThreadId, ThreadCatalogError>
+    readonly create: (
+      thread: StoredThread & {
+        readonly project?: string | undefined
+        readonly origin?: InputId | undefined
+      },
+    ) => Effect.Effect<ThreadId, ThreadCatalogError>
+    readonly createdBy: (
+      origin: InputId,
+    ) => Effect.Effect<Option.Option<ThreadId>, ThreadCatalogError>
+    readonly addProject: (path: string) => Effect.Effect<void, ThreadCatalogError>
+    readonly projects: Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
+    readonly worktrees: (
+      project: string,
+    ) => Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
     readonly exists: (id: ThreadId) => Effect.Effect<boolean, ThreadCatalogError>
     readonly find: (id: ThreadId) => Effect.Effect<Option.Option<StoredThread>, ThreadCatalogError>
     readonly updateSettings: (
@@ -98,12 +122,41 @@ const makeThreadCatalog = Effect.gen(function* () {
     ) WITHOUT ROWID
   `
 
+  yield* sql`CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID`
+
+  const columns = yield* sql<{
+    readonly name: string
+  }>`SELECT name FROM pragma_table_info('threads')`
+
+  const named = (name: string) => columns.some((column) => column.name === name)
+
+  if (!named('project')) {
+    yield* sql`ALTER TABLE threads ADD COLUMN project TEXT`
+  }
+
+  if (!named('origin_input')) {
+    yield* sql`ALTER TABLE threads ADD COLUMN origin_input TEXT`
+  }
+
+  yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
+
   const insert = SqlSchema.void({
-    Request: Schema.Struct({ id: ThreadId, ...StoredThread.fields }),
-    execute: ({ id, cwd, systemPrompt, model, thinking, speed, toolMode }) => sql`
-      INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode)
-      VALUES (${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${toolMode})
+    Request: Schema.Struct({
+      id: ThreadId,
+      ...StoredThread.fields,
+      project: Schema.NullOr(Schema.String),
+      origin: Schema.NullOr(InputId),
+    }),
+    execute: ({ id, cwd, systemPrompt, model, thinking, speed, toolMode, project, origin }) => sql`
+      INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode, project, origin_input)
+      VALUES (${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${toolMode}, ${project}, ${origin})
     `,
+  })
+
+  const byOrigin = SqlSchema.findOneOption({
+    Request: InputId,
+    Result: Schema.Struct({ id: ThreadId }),
+    execute: (origin) => sql`SELECT id FROM threads WHERE origin_input = ${origin}`,
   })
 
   const find = findStoredThread(sql)
@@ -117,14 +170,38 @@ const makeThreadCatalog = Effect.gen(function* () {
   })
 
   return ThreadCatalog.of({
-    create: (thread) => {
+    create: ({ project, origin, ...thread }) => {
       const id = ThreadId.make(crypto.randomUUID())
 
-      return insert({ id, ...thread }).pipe(
+      return insert({ id, ...thread, project: project ?? null, origin: origin ?? null }).pipe(
         Effect.as(id),
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )
     },
+    createdBy: (origin) =>
+      byOrigin(origin).pipe(
+        Effect.map(Option.map(({ id }) => id)),
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
+      ),
+    projects: sql<{ readonly path: string }>`
+      SELECT path FROM projects UNION SELECT COALESCE(project, cwd) FROM threads ORDER BY 1
+    `.pipe(
+      Effect.map((rows) => rows.map(({ path }) => path)),
+      Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
+    ),
+    worktrees: (project) =>
+      sql<{ readonly cwd: string }>`
+        SELECT cwd FROM threads WHERE project = ${project} AND cwd <> ${project}
+        GROUP BY cwd ORDER BY cwd
+      `.pipe(
+        Effect.map((rows) => rows.map(({ cwd }) => cwd)),
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
+      ),
+    addProject: (path) =>
+      sql`INSERT INTO projects (path) VALUES (${path}) ON CONFLICT DO NOTHING`.pipe(
+        Effect.asVoid,
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
+      ),
     exists: (id) =>
       sql`SELECT 1 FROM threads WHERE id = ${id}`.pipe(
         Effect.map((rows) => rows.length > 0),

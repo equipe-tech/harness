@@ -1,19 +1,24 @@
 import { basename } from 'node:path'
 
+import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
-import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Option, Schedule, Schema, Stream } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { readCheckout } from './git-checkout.ts'
+import { machineName, ProjectFolders } from './project-folders.ts'
+import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { projectTimeline } from './timeline.ts'
 
 const ThreadRow = Schema.Struct({
   id: ThreadId,
   cwd: Schema.NonEmptyString,
+  project: Schema.NonEmptyString,
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   title: Schema.NullOr(Schema.String),
@@ -54,8 +59,8 @@ const emptyWorkspace = WorkspaceReader.of({
 
 const toSummary = (row: typeof ThreadRow.Type): ThreadSummary => ({
   id: row.id,
-  project: row.cwd,
-  projectName: basename(row.cwd) || row.cwd,
+  project: row.project,
+  projectName: basename(row.project) || row.project,
   provider: row.model.startsWith('claude-') ? 'Claude' : 'Codex',
   title: row.title?.trim().split('\n', 1)[0]?.slice(0, 120) || 'Untitled thread',
   status: row.lastRunEvent === 'InputAccepted' ? 'Open' : 'Done',
@@ -64,10 +69,12 @@ const toSummary = (row: typeof ThreadRow.Type): ThreadSummary => ({
 const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
-  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events')`.pipe(
+  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events')
+    UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'`.pipe(
     Effect.map((rows) => ({
       threads: rows.some(({ name }) => name === 'threads'),
       events: rows.some(({ name }) => name === 'thread_events'),
+      projects: rows.some(({ name }) => name === 'threads.project'),
     })),
   )
 
@@ -80,9 +87,11 @@ const makeReader = Effect.gen(function* () {
     return emptyWorkspace
   }
 
+  const project = tables.projects ? sql`COALESCE(t.project, t.cwd)` : sql`t.cwd`
+
   const summaryFields = tables.events
     ? sql`
-    t.id, t.cwd, t.model, t.thinking,
+    t.id, t.cwd, ${project} AS project, t.model, t.thinking,
     (SELECT json_extract(q.payload, '$.text') FROM thread_events q
       WHERE q.thread_id = t.id AND json_extract(q.payload, '$._tag') = 'InputQueued'
         AND EXISTS (SELECT 1 FROM thread_events a
@@ -93,12 +102,12 @@ const makeReader = Effect.gen(function* () {
       WHERE e.thread_id = t.id AND json_extract(e.payload, '$._tag') IN ('InputAccepted', 'RunEnded', 'RunCancelled')
       ORDER BY e.sequence DESC LIMIT 1) AS lastRunEvent
   `
-    : sql`t.id, t.cwd, t.model, t.thinking, NULL AS title, NULL AS lastRunEvent`
+    : sql`t.id, t.cwd, ${project} AS project, t.model, t.thinking, NULL AS title, NULL AS lastRunEvent`
 
   const list = SqlSchema.findAll({
     Request: Schema.Void,
     Result: ThreadRow,
-    execute: () => sql`SELECT ${summaryFields} FROM threads t ORDER BY t.cwd, t.id`,
+    execute: () => sql`SELECT ${summaryFields} FROM threads t ORDER BY ${project}, t.id`,
   })
 
   const find = SqlSchema.findOneOption({
@@ -130,12 +139,19 @@ const makeReader = Effect.gen(function* () {
 
         const history = tables.events ? yield* events(id).pipe(Effect.mapError(unavailable)) : []
 
-        return {
+        const { branch } = yield* readCheckout(row.value.cwd).pipe(
+          Effect.provide(BunFileSystem.layer),
+        )
+
+        const detail: ThreadDetail = {
           ...toSummary(row.value),
+          host: machineName(),
           model: row.value.model,
           thinking: row.value.thinking,
           timeline: projectTimeline(history.map(({ sequence, data }) => ({ ...data, sequence }))),
         }
+
+        return branch === null ? detail : { ...detail, branch }
       }),
   } satisfies Omit<WorkspaceReader['Service'], 'revision'>
 })
@@ -200,62 +216,79 @@ export const localWorkspace = (filename: string) => {
   })
 }
 
-export const workspaceHandlers = WorkspaceRpc.toLayer(
-  Effect.gen(function* () {
-    const reader = yield* WorkspaceReader
-    const execution = yield* ThreadExecution
+const threadViews = Effect.gen(function* () {
+  const reader = yield* WorkspaceReader
+  const execution = yield* ThreadExecution
 
-    const get = (id: ThreadId, revision: ThreadRevision) =>
-      reader.GetThread({ id }).pipe(
-        Effect.map((thread): ThreadDetail => {
-          const state = execution.status(id, revision.sequence)
+  const get = (id: ThreadId, revision: ThreadRevision) =>
+    reader.GetThread({ id }).pipe(
+      Effect.map((thread): ThreadDetail => {
+        const state = execution.status(id, revision.sequence)
 
-          if (state === undefined) {
-            return thread
-          }
+        if (state === undefined) {
+          return thread
+        }
 
-          return {
-            ...thread,
-            execution: state,
-            status: state === 'Running' ? 'Running' : thread.status,
-          }
-        }),
+        return {
+          ...thread,
+          execution: state,
+          status: state === 'Running' ? 'Running' : thread.status,
+        }
+      }),
+    )
+
+  const watch = (id: ThreadId) => {
+    const update = reader
+      .revision(id)
+      .pipe(
+        Effect.map((revision) => ({ revision, state: execution.status(id, revision.sequence) })),
       )
 
-    const watch = (id: ThreadId) => {
-      const update = reader
-        .revision(id)
-        .pipe(
-          Effect.map((revision) => ({ revision, state: execution.status(id, revision.sequence) })),
-        )
+    return Stream.fromEffectSchedule(update, Schedule.spaced('250 millis')).pipe(
+      Stream.changesWith(
+        (left, right) =>
+          left.state === right.state &&
+          left.revision.sequence === right.revision.sequence &&
+          left.revision.model === right.revision.model &&
+          left.revision.thinking === right.revision.thinking,
+      ),
+      Stream.mapEffect(({ revision }) => get(id, revision)),
+    )
+  }
 
-      return Stream.fromEffectSchedule(update, Schedule.spaced('250 millis')).pipe(
-        Stream.changesWith(
-          (left, right) =>
-            left.state === right.state &&
-            left.revision.sequence === right.revision.sequence &&
-            left.revision.model === right.revision.model &&
-            left.revision.thinking === right.revision.thinking,
-        ),
-        Stream.mapEffect(({ revision }) => get(id, revision)),
-      )
-    }
+  return { reader, execution, get, watch }
+})
 
-    return {
-      GetWorkspace: () =>
-        reader.GetWorkspace().pipe(
-          Effect.map((workspace) => ({
-            ...workspace,
-            threads: workspace.threads.map((thread) =>
-              execution.status(thread.id) === 'Running'
-                ? { ...thread, status: 'Running' as const }
-                : thread,
-            ),
-          })),
-        ),
-      GetThread: ({ id }) => Effect.flatMap(reader.revision(id), (revision) => get(id, revision)),
-      SubmitThreadInput: execution.submit,
-      WatchThread: ({ id }) => watch(id),
-    }
-  }),
+export const workspaceHandlers = Layer.mergeAll(
+  WorkspaceRpc.toLayer(
+    Effect.gen(function* () {
+      const { reader, execution, get } = yield* threadViews
+      const folders = yield* ProjectFolders
+      const creation = yield* ThreadCreation
+
+      return {
+        GetWorkspace: () =>
+          reader.GetWorkspace().pipe(
+            Effect.map((workspace) => ({
+              ...workspace,
+              threads: workspace.threads.map((thread) =>
+                execution.status(thread.id) === 'Running'
+                  ? { ...thread, status: 'Running' as const }
+                  : thread,
+              ),
+            })),
+          ),
+        GetThread: ({ id }) => Effect.flatMap(reader.revision(id), (revision) => get(id, revision)),
+        SubmitThreadInput: execution.submit,
+        GetNewChat: () => folders.newChat,
+        BrowseFolders: ({ path }) => folders.browse(path),
+        AddProject: ({ path }) => folders.add(path),
+        GetProjectCheckout: ({ project }) => folders.checkout(project),
+        CreateThread: creation.create,
+      }
+    }),
+  ),
+  WorkspaceLiveRpc.toLayer(
+    Effect.map(threadViews, ({ watch }) => ({ WatchThread: ({ id }) => watch(id) })),
+  ),
 )
