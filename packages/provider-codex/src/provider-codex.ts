@@ -15,7 +15,9 @@ import { responsesStream } from './responses-stream.ts'
 const endpoint = 'https://chatgpt.com/backend-api/codex/responses'
 const httpDeadline = '30 seconds'
 
-class Unauthorized extends Data.TaggedError('Unauthorized') {}
+class Unauthorized extends Data.TaggedError('Unauthorized')<{
+  readonly response: HttpClientResponse.HttpClientResponse
+}> {}
 
 const accountChanged = () =>
   new ProviderError({
@@ -47,10 +49,6 @@ const rejectResponse = Effect.fnUntraced(function* (
 ) {
   const { status } = response
 
-  if (status === 401) {
-    return yield* new Unauthorized()
-  }
-
   const body = yield* response.json.pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(ErrorBody)),
     Effect.timeout(httpDeadline),
@@ -58,6 +56,11 @@ const rejectResponse = Effect.fnUntraced(function* (
   )
 
   const error = Option.getOrUndefined(body)?.error
+
+  if (status === 401) {
+    return yield* responsesFailure(status, error?.code)
+  }
+
   const { reason, message } = responsesFailure(status, error?.code, error?.type)
   const seconds = response.headers['retry-after']
 
@@ -104,6 +107,10 @@ const makeProvider = Effect.gen(function* () {
       ),
     )
 
+    if (response.status === 401) {
+      return yield* new Unauthorized({ response })
+    }
+
     if (response.status !== 200) {
       return yield* rejectResponse(response)
     }
@@ -133,7 +140,7 @@ const makeProvider = Effect.gen(function* () {
                       accountChanged,
                     ),
                     Effect.flatMap((renewed) => send(wire, renewed)),
-                    Effect.catchTag('Unauthorized', () => Effect.fail(responsesFailure(401))),
+                    Effect.catchTag('Unauthorized', ({ response }) => rejectResponse(response)),
                   ),
                 ),
               ),

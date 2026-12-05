@@ -24,8 +24,17 @@ const statusReason = (status: number) => {
   return status === 401 || status === 403 ? 'ProviderUnavailable' : 'InvalidRequest'
 }
 
+const isErrorIdentifier = (value: string | null | undefined): value is string =>
+  typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/i.test(value)
+
+const httpFailure = (status: number, identifier?: string) =>
+  new ProviderError({
+    reason: statusReason(status),
+    message: `ChatGPT Responses rejected the request (HTTP ${status}${identifier ? `: ${identifier}` : ''}).`,
+  })
+
 const streamFailure = (descriptors: ReadonlyArray<string | null | undefined>) => {
-  const identifier = descriptors.find((value) => value && /^[a-z][a-z0-9_-]{0,63}$/i.test(value))
+  const identifier = descriptors.find(isErrorIdentifier)
 
   return new ProviderError({
     reason: 'StreamFailed',
@@ -36,7 +45,11 @@ const streamFailure = (descriptors: ReadonlyArray<string | null | undefined>) =>
 export const responsesFailure = (
   status?: number,
   ...descriptors: ReadonlyArray<string | null | undefined>
-) => {
+): ProviderError => {
+  if (status === 401) {
+    return httpFailure(status, descriptors.find(isErrorIdentifier))
+  }
+
   const code = descriptors.find(
     (value) =>
       value &&
@@ -78,8 +91,5 @@ export const responsesFailure = (
     return streamFailure(descriptors)
   }
 
-  return new ProviderError({
-    reason: statusReason(status),
-    message: `ChatGPT Responses rejected the request (HTTP ${status}).`,
-  })
+  return httpFailure(status)
 }
