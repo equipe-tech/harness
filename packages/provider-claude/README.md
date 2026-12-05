@@ -56,7 +56,7 @@ Use the import cache probe to check the cache markers a CLI version sends after 
 bun packages/provider-claude/scripts/import-cache-probe.ts
 ```
 
-The probe launches the real CLI against a loopback server with a fake API key. The server returns HTTP 400 on requests with more than four markers. Each case must complete and send a marker on the held assistant answer in the accepted request. The probe reports marker paths, status, and time since the first request for each attempt. It does not measure cache hits.
+The probe launches the real CLI against a loopback server with a fake API key. The server returns HTTP 400 on requests with more than four markers. Each case must complete and send a marker on the held assistant answer in the accepted request. The probe reports the HTTP status and time since the first request for each attempt. It reports marker paths only for requests that pass authentication. It does not measure cache hits.
 
 - `default` checks the one-hour TTL.
 - `five-minutes` checks the TTL selected by `FORCE_PROMPT_CACHING_5M`.

@@ -118,12 +118,16 @@ const success = () => {
   )
 }
 
-type ModelCall = {
+type InspectedModelCall = {
   readonly markers: ReadonlyArray<Marker>
   readonly heldAnswerMarker: string | undefined
-  readonly msSinceFirstRequest: number
-  readonly status: number
+  readonly status: 200 | 400
 }
+
+type ModelCall = { readonly msSinceFirstRequest: number } & (
+  | InspectedModelCall
+  | { readonly status: 401 }
+)
 
 const replayedAnswer = (body: Schema.Json) =>
   isRecord(body) &&
@@ -136,7 +140,7 @@ const replayedAnswer = (body: Schema.Json) =>
       message.content.some((block) => isRecord(block) && block.text === heldAnswer),
   )
 
-const recoveryFailure = (first: ModelCall | undefined, last: ModelCall) => {
+const recoveryFailure = (first: ModelCall | undefined, last: InspectedModelCall) => {
   if (
     first?.status !== 400 ||
     first.markers.length !== markerLimit + 1 ||
@@ -169,6 +173,10 @@ const verdict = (
 
   if (!last) {
     return 'No model request reached the loopback server.'
+  }
+
+  if (last.status === 401) {
+    return 'The loopback server rejected the API key (HTTP 401).'
   }
 
   if (last.status !== 200) {
@@ -204,13 +212,17 @@ const loopback = Effect.acquireRelease(
           return new Response(null, { status: 404 })
         }
 
-        if (incoming.headers.get('x-api-key') !== apiKey) {
-          return new Response(null, { status: 401 })
-        }
-
         const receivedAt = performance.now()
 
         firstRequestAt ??= receivedAt
+
+        const msSinceFirstRequest = Math.round(receivedAt - firstRequestAt)
+
+        if (incoming.headers.get('x-api-key') !== apiKey) {
+          calls.push({ status: 401, msSinceFirstRequest })
+
+          return new Response(null, { status: 401 })
+        }
 
         const body = decodeBody(await incoming.json())
 
@@ -222,7 +234,7 @@ const loopback = Effect.acquireRelease(
           heldAnswerMarker: replayedAnswer(body)
             ? markers.find(({ text }) => text === heldAnswer)?.path
             : undefined,
-          msSinceFirstRequest: Math.round(receivedAt - firstRequestAt),
+          msSinceFirstRequest,
           status,
         })
 
@@ -331,13 +343,19 @@ const observe = Effect.fnUntraced(function* (name: string, env: Record<string, s
     case: name,
     version,
     cacheTtl,
-    requests: calls.map(({ markers, status, msSinceFirstRequest, heldAnswerMarker }) => ({
-      cacheMarkers: markers.length,
-      status,
-      msSinceFirstRequest,
-      markerPaths: markers.map(({ path }) => path),
-      heldAnswerMarker,
-    })),
+    requests: calls.map((call) => {
+      const { status, msSinceFirstRequest } = call
+
+      return status === 401
+        ? { status, msSinceFirstRequest }
+        : {
+            cacheMarkers: call.markers.length,
+            status,
+            msSinceFirstRequest,
+            markerPaths: call.markers.map(({ path }) => path),
+            heldAnswerMarker: call.heldAnswerMarker,
+          }
+    }),
     cliStatus,
     completed,
     invalid,
