@@ -120,7 +120,8 @@ const success = () => {
 
 type ModelCall = {
   readonly markers: ReadonlyArray<Marker>
-  readonly replayedAnswer: boolean
+  readonly heldAnswerMarker: string | undefined
+  readonly msSinceFirstRequest: number
   readonly status: number
 }
 
@@ -146,25 +147,25 @@ const verdict = (
     return `The CLI did not import the history (${imported}).`
   }
 
-  const [first] = calls
+  const last = calls.at(-1)
 
-  if (!first) {
+  if (!last) {
     return 'No model request reached the loopback server.'
   }
 
-  if (!first.replayedAnswer) {
-    return 'The model request did not include the held assistant answer.'
-  }
-
-  if (secondMarker && !first.markers.some(({ text }) => text === heldQuestion)) {
+  if (secondMarker && !calls[0]?.markers.some(({ text }) => text === heldQuestion)) {
     return 'The CLI did not add a second message marker.'
   }
 
-  if (calls.some(({ status }) => status === 400)) {
-    return `The loopback server rejected a request with more than ${markerLimit} cache markers.`
+  if (last.status !== 200) {
+    return `The CLI did not finish within the ${markerLimit}-marker limit.`
   }
 
-  if (first.markers.length === 0 || first.markers.some(({ ttl }) => ttl !== cacheTtl)) {
+  if (!last.heldAnswerMarker) {
+    return 'The final model request did not mark the held assistant answer.'
+  }
+
+  if (last.markers.some(({ ttl }) => ttl !== cacheTtl)) {
     return `The CLI did not use the ${cacheTtl} prompt cache TTL.`
   }
 
@@ -174,6 +175,8 @@ const verdict = (
 const loopback = Effect.acquireRelease(
   Effect.sync(() => {
     const calls: Array<ModelCall> = []
+
+    let firstRequestAt: number | undefined
 
     const server = Bun.serve({
       port: 0,
@@ -187,12 +190,23 @@ const loopback = Effect.acquireRelease(
           return new Response(null, { status: 401 })
         }
 
+        const receivedAt = performance.now()
+
+        firstRequestAt ??= receivedAt
+
         const body = decodeBody(await incoming.json())
 
         const markers = findMarkers(body, '')
         const status = markers.length > markerLimit ? 400 : 200
 
-        calls.push({ markers, status, replayedAnswer: replayedAnswer(body) })
+        calls.push({
+          markers,
+          heldAnswerMarker: replayedAnswer(body)
+            ? markers.find(({ text }) => text === heldAnswer)?.path
+            : undefined,
+          msSinceFirstRequest: Math.round(receivedAt - firstRequestAt),
+          status,
+        })
 
         return status === 200
           ? success()
@@ -299,8 +313,13 @@ const observe = Effect.fnUntraced(function* (name: string, env: Record<string, s
     case: name,
     version,
     cacheTtl,
-    requests: calls.map(({ markers, status }) => ({ cacheMarkers: markers.length, status })),
-    markerPaths: calls[0]?.markers.map(({ path }) => path),
+    requests: calls.map(({ markers, status, msSinceFirstRequest, heldAnswerMarker }) => ({
+      cacheMarkers: markers.length,
+      status,
+      msSinceFirstRequest,
+      markerPaths: markers.map(({ path }) => path),
+      heldAnswerMarker,
+    })),
     cliStatus,
     completed,
     invalid,
