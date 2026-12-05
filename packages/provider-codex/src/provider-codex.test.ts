@@ -618,6 +618,22 @@ test('interrupts a stream waiting for a 401 refresh and still saves the rotation
   })
 })
 
+test('keeps a bodyless second HTTP 401 terminal', async () => {
+  const { respond, requests, grants } = refreshScenario(new Response(null, { status: 401 }))
+
+  expect(await invoke(respond)).toMatchObject({
+    _tag: 'Failure',
+    failure: {
+      _tag: 'ProviderError',
+      reason: 'ProviderUnavailable',
+      message: expect.stringContaining('(HTTP 401)'),
+    },
+  })
+
+  expect(grants).toEqual(['initial-refresh'])
+  expect(requests).toHaveLength(2)
+})
+
 test.each([
   ['rate_limit_exceeded', '(HTTP 401: rate_limit_exceeded)'],
   ['unsafe code value', '(HTTP 401)'],
