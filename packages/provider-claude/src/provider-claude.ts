@@ -1,11 +1,11 @@
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Clock, Duration, Effect, Exit, FileSystem, Layer, Stream } from 'effect'
+import { Clock, ConfigProvider, Duration, Effect, Exit, FileSystem, Layer, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
-import { supportsStructuredImport } from './claude-launch.ts'
+import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
 import { checkCli, startProcess } from './claude-process.ts'
 import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
@@ -46,11 +46,18 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
   const fs = yield* FileSystem.FileSystem
   const owner = yield* Effect.scope
 
+  const env = options.env ?? {}
+
+  const cacheTtl = yield* promptCacheTtl.parse(
+    ConfigProvider.orElse(ConfigProvider.fromEnvRecord(env), yield* ConfigProvider.ConfigProvider),
+  )
+
   const command = {
     command: options.command ?? 'claude',
     args: options.args ?? [],
     cwd: options.cwd ?? process.cwd(),
-    env: options.env ?? {},
+    env,
+    cacheTtl,
   }
 
   const version = yield* checkCli(spawner, command).pipe(
@@ -168,7 +175,14 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       const session = yield* launch()
 
       const imported = supportsStructuredImport(installed)
-        ? yield* importHistory(session.child, session.exchange, request, aliases, checkBilling)
+        ? yield* importHistory(
+            session.child,
+            session.exchange,
+            request,
+            aliases,
+            cacheTtl,
+            checkBilling,
+          )
         : 'Unavailable'
 
       if (imported === 'Imported') {

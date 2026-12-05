@@ -8,7 +8,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, Layer, Option, Stream } from 'effect'
+import { ConfigProvider, Effect, Layer, Option, Stream } from 'effect'
 
 import { claudeLayer } from './provider-claude.ts'
 import type { ClaudeOptions } from './provider-claude.ts'
@@ -22,7 +22,9 @@ export const definition = {
 }
 
 export const stubLayer = (options: ClaudeOptions = {}, platform = BunServices.layer) =>
-  claudeLayer({ ...options, command: process.execPath, args: [stub] }).pipe(Layer.provide(platform))
+  claudeLayer({ ...options, command: process.execPath, args: [stub] }).pipe(
+    Layer.provide([platform, ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))]),
+  )
 
 export const readEvents = (request: ModelRequest) =>
   Effect.gen(function* () {

@@ -237,7 +237,9 @@ export const decodeToolCall = Schema.decodeUnknownOption(
 
 export const decodeCancelledCall = Schema.decodeUnknownOption(Schema.Struct({ requestId: RpcId }))
 
-export type CacheControl = { readonly type: 'ephemeral'; readonly ttl: '1h' }
+export type PromptCacheTtl = '5m' | '1h'
+
+export type CacheControl = { readonly type: 'ephemeral'; readonly ttl: PromptCacheTtl }
 
 export type Text = {
   readonly type: 'text'

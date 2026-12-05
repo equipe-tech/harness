@@ -11,7 +11,13 @@ import {
   resolvedModelFrom,
   userLine,
 } from './cli-protocol.ts'
-import type { ApiEvent, CliMessage, CliResult, ControlRequest } from './cli-protocol.ts'
+import type {
+  ApiEvent,
+  CliMessage,
+  CliResult,
+  ControlRequest,
+  PromptCacheTtl,
+} from './cli-protocol.ts'
 import { hasDifferentSigner, structuredHistory } from './history-import.ts'
 import type { ToolAliases } from './mcp-inband.ts'
 import { endResponse, readUsage, reduceEvent, startResponse } from './response-reducer.ts'
@@ -162,11 +168,12 @@ export const importHistory = Effect.fnUntraced(function* (
   exchange: ToolExchange,
   request: ModelRequest,
   aliases: ToolAliases,
+  cacheTtl: PromptCacheTtl,
   checkBilling: Effect.Effect<void, ProviderError>,
 ) {
   const resolveAlias = hasDifferentSigner(request.messages, request.model)
 
-  if (resolveAlias && !structuredHistory(request.messages, undefined, aliases)) {
+  if (resolveAlias && !structuredHistory(request.messages, undefined, aliases, cacheTtl)) {
     return 'Unrepresentable'
   }
 
@@ -174,7 +181,7 @@ export const importHistory = Effect.fnUntraced(function* (
     ? yield* resolveReplayModel(process, exchange, request.model)
     : request.model
 
-  const history = structuredHistory(request.messages, model, aliases)
+  const history = structuredHistory(request.messages, model, aliases, cacheTtl)
 
   if (!history) {
     return 'Unrepresentable'

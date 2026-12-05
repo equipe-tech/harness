@@ -135,6 +135,21 @@ const toolImportScenario = Effect.gen(function* () {
   )
 })
 
+const shortTtlImport = () =>
+  withStubLog((path) =>
+    run(
+      importScenario,
+      stubLayer({
+        env: {
+          STUB_LOG: path,
+          CLAUDE_CODE_PROMPT_CACHE_TTL: '1h',
+          CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL: '5m',
+          FORCE_PROMPT_CACHING_5M: '1',
+        },
+      }),
+    ),
+  )
+
 const aliasScenario = Effect.gen(function* () {
   const first = request([user('think')], { model: 'stub-alias' })
   const events = yield* readEvents(first)
@@ -281,9 +296,6 @@ const interruptScenario = () =>
           ANTHROPIC_API_KEY: 'fixture-key',
           ANTHROPIC_BASE_URL: 'fixture-url',
           CLAUDE_CODE_USE_BEDROCK: '1',
-          CLAUDE_CODE_PROMPT_CACHE_TTL: '5m',
-          CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL: '5m',
-          FORCE_PROMPT_CACHING_5M: '1',
         },
       }),
     ),
@@ -400,6 +412,7 @@ describe('responses and tool handoffs', () => {
 describe('history replay', () => {
   let imported: ReadonlyArray<ProviderEvent>
   let toolImport: ReadonlyArray<ProviderEvent>
+  let shortTtl: Awaited<ReturnType<typeof shortTtlImport>>
   let fallback: ReadonlyArray<ProviderEvent>
   let aliasReplay: ReadonlyArray<ProviderEvent>
   let switchedAlias: ReadonlyArray<ProviderEvent>
@@ -411,6 +424,7 @@ describe('history replay', () => {
       run(aliasScenario),
       run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
       run(toolImportScenario),
+      shortTtlImport(),
     ])
 
     imported = results[0]
@@ -422,6 +436,8 @@ describe('history replay', () => {
     switchedAlias = results[3]
 
     toolImport = results[4]
+
+    shortTtl = results[5]
   })
 
   test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
@@ -443,6 +459,16 @@ describe('history replay', () => {
   test('relaunches with one labeled message when the CLI refuses structured import', () => {
     expect(fallback).toContainEqual(
       text('USER: edited\n\nASSISTANT:\nREASONING: old thought\nold answer\n\nUSER: import'),
+    )
+  })
+
+  test("keeps the operator's five-minute cache TTL for the CLI and the import marker", () => {
+    expect(shortTtl.log).toContain('"override":[],"cacheTtl":"5m"')
+
+    expect(shortTtl.output).toContainEqual(
+      text(
+        '[{"type":"user","content":[{"type":"text","text":"edited"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"old answer","cache_control":{"type":"ephemeral","ttl":"5m"}}]}]',
+      ),
     )
   })
 
@@ -605,7 +631,7 @@ describe('interrupt', () => {
     expect(interrupted.output.next).toContainEqual(text('turn 1'))
   })
 
-  test('passes the launch prompt, tool schemas, and import marker cache TTL without overrides', () => {
+  test('passes the launch prompt, tool schemas, and the default cache TTL without overrides', () => {
     expect(interrupted.log).toContain('"model":"stub-model","override":[]')
     expect(interrupted.log).toContain('"prompt":"Fixture system prompt"')
     expect(interrupted.log).toContain('"mcpTimeout":"3600000"')

@@ -12,7 +12,7 @@ import {
   readCliVersion,
 } from './claude-launch.ts'
 import { decodeLine, interruptLine } from './cli-protocol.ts'
-import type { CliMessage } from './cli-protocol.ts'
+import type { CliMessage, PromptCacheTtl } from './cli-protocol.ts'
 
 export type ClaudeCommand = {
   readonly command: string
@@ -21,6 +21,8 @@ export type ClaudeCommand = {
   readonly env: Readonly<Record<string, string | undefined>>
 }
 
+export type ClaudeLaunch = ClaudeCommand & { readonly cacheTtl: PromptCacheTtl }
+
 const transportFailed = (message: string) =>
   new ProviderError({ reason: 'TransportFailed', message })
 
@@ -28,11 +30,11 @@ const unavailable = (message: string) =>
   new ProviderError({ reason: 'ProviderUnavailable', message })
 
 export const checkCli = Effect.fnUntraced(
-  function* (spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], command: ClaudeCommand) {
+  function* (spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], command: ClaudeLaunch) {
     const child = yield* spawner.spawn(
       ChildProcess.make(command.command, [...command.args, '--version'], {
         extendEnv: true,
-        env: launchEnvironment(command.env),
+        env: launchEnvironment(command.env, command.cacheTtl),
         cwd: command.cwd,
         stdin: 'ignore',
         stderr: 'ignore',
@@ -75,7 +77,7 @@ export const startProcess = Effect.fnUntraced(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
   fs: FileSystem.FileSystem,
   owner: Scope.Scope,
-  command: ClaudeCommand,
+  command: ClaudeLaunch,
   settings: Pick<ModelRequest, 'model' | 'thinking' | 'systemPrompt'>,
   observe: (message: CliMessage) => void = () => {},
 ) {
@@ -92,7 +94,7 @@ export const startProcess = Effect.fnUntraced(function* (
     const handle = yield* spawner.spawn(
       ChildProcess.make(command.command, [...command.args, ...launchArguments(settings, file)], {
         cwd: command.cwd,
-        env: launchEnvironment(command.env),
+        env: launchEnvironment(command.env, command.cacheTtl),
         extendEnv: true,
         detached: false,
         killSignal: 'SIGKILL',
