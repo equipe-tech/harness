@@ -11,8 +11,8 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ResponseId, RunId } from '@harness/contracts/ids'
 import type { ModelUsage, ThreadEvent } from '@harness/contracts/thread-event'
 import { claudeLayer } from '@harness/provider-claude/provider-claude'
-import { CredentialLock } from '@harness/provider-codex/credential-lock'
 import { codexLayerBun } from '@harness/provider-codex/provider-codex'
+import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
 import { workToolsLayer } from '@harness/tools/work-tools'
@@ -277,22 +277,24 @@ export const withThreadLock = <A, E, R>(
 
   const lock = Layer.unwrap(
     Effect.map(canonicalDatabase(filename), (database) =>
-      CredentialLock.layerFile(join(dirname(database), 'thread-locks', `${key}.lock`), 0),
+      SqliteFileLock.layer(join(dirname(database), 'thread-locks', `${key}.lock`), 0),
     ),
   )
 
   return Effect.gen(function* () {
-    const credentialLock = yield* CredentialLock
+    const fileLock = yield* SqliteFileLock
 
-    const result = yield* credentialLock.exclusive(Effect.result(run)).pipe(
-      Effect.mapError(
-        ({ reason }) =>
-          new ThreadLockError({
-            threadId,
-            reason: reason === 'LockTimeout' ? 'Busy' : 'Unavailable',
-          }),
-      ),
-    )
+    const result = yield* fileLock
+      .exclusive(() => Effect.result(run))
+      .pipe(
+        Effect.mapError(
+          ({ reason }) =>
+            new ThreadLockError({
+              threadId,
+              reason: reason === 'Timeout' ? 'Busy' : 'Unavailable',
+            }),
+        ),
+      )
 
     return yield* Effect.fromResult(result)
   }).pipe(Effect.provide(lock))

@@ -13,6 +13,7 @@
     "@harness/contracts": "workspace:*",
     "@harness/provider-claude": "workspace:*",
     "@harness/provider-codex": "workspace:*",
+    "@harness/sqlite-file-lock": "workspace:*",
     "@harness/tools": "workspace:*",
     "effect": "catalog:"
   }

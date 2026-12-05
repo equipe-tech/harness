@@ -1,0 +1,11 @@
+{
+  "name": "@harness/sqlite-file-lock",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./sqlite-file-lock": "./src/sqlite-file-lock.ts"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  }
+}

@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -468,6 +468,7 @@ describe('open run recovery', () => {
 describe('active thread', () => {
   let streaming: Awaited<ReturnType<typeof startStreamingThread>>
   let concurrency: Awaited<ReturnType<typeof observeConcurrency>>
+  let lockTables: ReadonlyArray<string>
 
   beforeAll(async () => {
     streaming = await startStreamingThread(concurrencyHome)
@@ -475,6 +476,21 @@ describe('active thread', () => {
 
   beforeAll(async () => {
     concurrency = await observeConcurrency(streaming)
+
+    const directory = join(concurrencyHome, '.harness', 'thread-locks')
+
+    const files = await readdir(directory)
+
+    expect(files.length).toBeGreaterThan(0)
+
+    lockTables = files.flatMap((file) => {
+      using database = new Database(join(directory, file), { readonly: true })
+
+      return database
+        .query<{ name: string }, []>("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .all()
+        .map(({ name }) => name)
+    })
   })
 
   afterAll(() => {
@@ -497,6 +513,10 @@ describe('active thread', () => {
     expect(
       concurrency.history.filter((event) => event._tag === 'InputQueued').map(({ text }) => text),
     ).toEqual(['hang'])
+  })
+
+  test('leaves no credential tables in thread lock files', () => {
+    expect(lockTables).toEqual([])
   })
 
   test('records cancellation before exiting with 130 on process group SIGINT', () => {

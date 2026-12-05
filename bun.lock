@@ -78,6 +78,13 @@
         "@effect/platform-bun": "catalog:",
         "@harness/agent-loop": "workspace:*",
         "@harness/contracts": "workspace:*",
+        "@harness/sqlite-file-lock": "workspace:*",
+        "effect": "catalog:",
+      },
+    },
+    "packages/sqlite-file-lock": {
+      "name": "@harness/sqlite-file-lock",
+      "dependencies": {
         "effect": "catalog:",
       },
     },
@@ -90,6 +97,7 @@
         "@harness/contracts": "workspace:*",
         "@harness/provider-claude": "workspace:*",
         "@harness/provider-codex": "workspace:*",
+        "@harness/sqlite-file-lock": "workspace:*",
         "@harness/tools": "workspace:*",
         "effect": "catalog:",
       },
@@ -190,6 +198,8 @@
     "@harness/provider-codex": ["@harness/provider-codex@workspace:packages/provider-codex"],
 
     "@harness/server": ["@harness/server@workspace:apps/server"],
+
+    "@harness/sqlite-file-lock": ["@harness/sqlite-file-lock@workspace:packages/sqlite-file-lock"],
 
     "@harness/thread-runtime": ["@harness/thread-runtime@workspace:packages/thread-runtime"],
 
