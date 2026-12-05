@@ -16,7 +16,7 @@ import { NewChat } from './workspace/components/NewChat.ts'
 import { SidebarView, sidebar } from './workspace/components/Sidebar.ts'
 import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
 
-const AppMessage = UiSchema.TaggedEnum({
+export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
   StartedChat: {},
   CreatedThread: { id: ThreadId },
@@ -42,11 +42,14 @@ const Draft = Schema.Struct({
 
 const blankDraft = { text: '', inputId: null, sending: false, error: null }
 
-class SendThreadInput extends Command.Service<SendThreadInput>()('workspace/SendThreadInput', {
-  args: SubmitThreadInput.fields,
-  success: InputId,
-  error: WorkspaceError,
-}) {
+export class SendThreadInput extends Command.Service<SendThreadInput>()(
+  'workspace/SendThreadInput',
+  {
+    args: SubmitThreadInput.fields,
+    success: InputId,
+    error: WorkspaceError,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
@@ -126,7 +129,7 @@ const liveSidebar = (
   }
 }
 
-const AppNoDeps = Html.component({
+export const AppNoDeps = Html.component({
   name: 'App',
   props: Schema.Struct({ selected: Schema.NullOr(ThreadId) }),
   model: AppModel,
@@ -167,7 +170,14 @@ const AppNoDeps = Html.component({
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
     EditedDraft: ($, { id, text }) =>
-      $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...blankDraft, text } }) }),
+      $.evolve({
+        drafts: (drafts) => {
+          const draft = drafts[id] ?? blankDraft
+          const inputId = draft.text.trim() === text.trim() ? draft.inputId : null
+
+          return { ...drafts, [id]: { ...blankDraft, text, inputId } }
+        },
+      }),
     SubmittedDraft: ($, { id, newInputId }) => {
       const draft = $.model.drafts[id] ?? blankDraft
       const text = draft.text.trim()
