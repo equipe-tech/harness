@@ -25,7 +25,6 @@ import {
   Option,
   PubSub,
   Ref,
-  Schedule,
   Schema,
   Semaphore,
   Stream,
@@ -224,7 +223,7 @@ const makeThreadCatalog = Effect.gen(function* () {
 })
 
 export const threadCatalogLayer = (filename: string) =>
-  Layer.effectContext(
+  Layer.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const directory = dirname(filename)
@@ -233,15 +232,8 @@ export const threadCatalogLayer = (filename: string) =>
 
       yield* fs.chmod(directory, 0o700)
 
-      const catalog = Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
+      return Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
         Layer.provide(SqliteClient.layer({ filename })),
-      )
-
-      return yield* Layer.build(catalog).pipe(
-        Effect.retry({
-          while: (error) => error.reason._tag === 'LockTimeoutError',
-          schedule: Schedule.spaced('10 millis'),
-        }),
       )
     }),
   ).pipe(
