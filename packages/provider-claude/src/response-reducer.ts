@@ -33,6 +33,7 @@ type Transition = {
   readonly event?: Exclude<ProviderEvent, { _tag: 'AccountBound' }>
   readonly invalid?: true
   readonly cut?: true
+  readonly confirms?: true
 }
 
 const noUsage: ModelUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
@@ -121,16 +122,20 @@ const openBlock = (state: ResponseState, event: ApiEvent, index: number): Transi
   const started = startBlock(event.content_block)
 
   if (!started) {
-    return event.content_block?.type === 'tool_use' ? { state, invalid: true } : { state }
+    return event.content_block?.type === 'tool_use'
+      ? { state, invalid: true }
+      : { state, confirms: true }
   }
 
   const drafts = new Map(state.drafts).set(index, started)
 
-  return textTransition(
+  const transition = textTransition(
     { ...state, drafts },
     started,
     started._tag === 'AssistantText' ? started.text : undefined,
   )
+
+  return { ...transition, confirms: true }
 }
 
 const blockTransition = (state: ResponseState, event: ApiEvent, index: number): Transition => {
@@ -187,15 +192,17 @@ export const endResponse = (state: ResponseState, usage = state.usage): Response
   usage,
 })
 
-const messageDelta = (state: ResponseState, event: ApiEvent): ResponseState => {
+const messageDelta = (state: ResponseState, event: ApiEvent): Transition => {
   const reason = event.delta?.stop_reason
 
-  return {
+  const next = {
     ...state,
     stopReason: stopReason(reason, state.stopReason),
     stopped: state.stopped || typeof reason === 'string',
     usage: readUsage(event.usage, state.usage),
   }
+
+  return typeof reason === 'string' ? { state: next, confirms: true } : { state: next }
 }
 
 export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition => {
@@ -208,7 +215,7 @@ export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition =
         },
       }
     case 'message_delta':
-      return { state: messageDelta(state, event) }
+      return messageDelta(state, event)
     case 'message_stop':
       return state.stopped ? { state, event: endResponse(state) } : { state, cut: true }
     default:

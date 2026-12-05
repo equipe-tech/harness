@@ -319,6 +319,34 @@ test('fails a response cut inside tool arguments as a transport failure', async 
   expect(events).toEqual([])
 })
 
+const interleavedCut = [
+  api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
+  api({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+  api({
+    type: 'content_block_start',
+    index: 1,
+    content_block: { type: 'tool_use', id: 'toolu_late', name: 'sample', input: {} },
+  }),
+  api({
+    type: 'content_block_delta',
+    index: 1,
+    delta: { type: 'input_json_delta', partial_json: '{"index":1}' },
+  }),
+  api({ type: 'content_block_stop', index: 1 }),
+  api({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Still' } }),
+  api({ type: 'content_block_stop', index: 0 }),
+  api({ type: 'message_delta', delta: {}, usage: { output_tokens: 4 } }),
+  cutStop,
+  ...continuation,
+]
+
+test('keeps a closed tool block unconfirmed until a later block or the stop reason', async () => {
+  const { events, result } = await replay(interleavedCut)
+
+  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'TransportFailed' } })
+  expect(events).toEqual([{ _tag: 'TextDelta', text: 'Still' }])
+})
+
 test('clips the CLI failure detail to 300 characters', async () => {
   const detail = 'a'.repeat(300)
 

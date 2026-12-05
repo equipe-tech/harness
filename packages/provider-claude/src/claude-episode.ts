@@ -289,15 +289,13 @@ export const streamEpisode = (
       })
     }
 
-    const blockStop = api.type === 'content_block_stop'
-
-    if (step.invalid && !blockStop) {
+    if (step.invalid && api.type !== 'content_block_stop') {
       return yield* invalidResponse('Malformed Claude CLI streamed tool block.')
     }
 
     malformedBlock ||= step.invalid === true
 
-    return { event: step.event, confirmed: blockStop ? [] : yield* confirmItems }
+    return { event: step.event, confirmed: step.confirms ? yield* confirmItems : [] }
   })
 
   const translate = Effect.fnUntraced(function* (api: ApiEvent) {
