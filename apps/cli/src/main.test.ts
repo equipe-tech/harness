@@ -481,6 +481,8 @@ describe('active thread', () => {
 
     const files = await readdir(directory)
 
+    expect(files.length).toBeGreaterThan(0)
+
     lockTables = files.flatMap((file) => {
       using database = new Database(join(directory, file), { readonly: true })
 
