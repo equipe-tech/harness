@@ -207,56 +207,6 @@ test('marks the streamed text of a response discarded for a retry', () => {
   ])
 })
 
-test('does not repeat or discard streamed text when items commit out of order', () => {
-  const threadId = ThreadId.make('thread')
-  const runId = RunId.make('run')
-  const responseId = ResponseId.make('response')
-  const output: Array<readonly ['stdout' | 'stderr', string]> = []
-
-  const render = makeTimeline(
-    {
-      text: (text) => output.push(['stdout', text]),
-      line: (line) => output.push(['stderr', line]),
-    },
-    () => 0,
-    { streamDeltas: true },
-  )
-
-  render({ _tag: 'TextDelta', threadId, runId, responseId, itemIndex: 0, text: 'First.\n' })
-
-  render({ _tag: 'TextDelta', threadId, runId, responseId, itemIndex: 1, text: 'Second.\n' })
-
-  for (const [sequence, itemIndex, text] of [
-    [1, 1, 'Second.\n'],
-    [2, 0, 'First.\n'],
-  ] as const) {
-    render({
-      _tag: 'EventAppended',
-      threadId,
-      event: {
-        _tag: 'ItemCompleted',
-        sequence,
-        runId,
-        responseId,
-        itemIndex,
-        item: { _tag: 'AssistantText', text },
-      },
-    })
-  }
-
-  render({
-    _tag: 'EventAppended',
-    threadId,
-    event: { _tag: 'RunCancelled', sequence: 3, runId },
-  })
-
-  expect(output).toEqual([
-    ['stdout', 'First.\n'],
-    ['stdout', 'Second.\n'],
-    ['stderr', 'Run cancelled.'],
-  ])
-})
-
 test('does not attribute text from an ended response to a later cancellation', () => {
   const threadId = ThreadId.make('thread')
   const runId = RunId.make('run')

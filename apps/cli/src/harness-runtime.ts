@@ -4,7 +4,6 @@ import { BunServices } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
-import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
@@ -190,11 +189,13 @@ export const withThreadLock = <A, E, R>(
 }
 
 export type RunOutput =
-  | (Extract<ProviderEvent, { _tag: 'TextDelta' }> & {
+  | {
+      readonly _tag: 'TextDelta'
       readonly threadId: ThreadId
       readonly runId: RunId
       readonly responseId: ResponseId
-    })
+      readonly text: string
+    }
   | { readonly _tag: 'EventAppended'; readonly threadId: ThreadId; readonly event: ThreadEvent }
 
 type RunUsage = ModelUsage & { readonly responses: number }

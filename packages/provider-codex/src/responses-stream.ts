@@ -261,7 +261,7 @@ const closeOutput = Effect.fnUntraced(function* (
   model: string,
   state: ResponseState,
 ) {
-  const { item, output_index: itemIndex } = yield* decode(ItemDone, data, 'closed item')
+  const { item, output_index } = yield* decode(ItemDone, data, 'closed item')
   const closed = yield* closeItem(item, model)
 
   if (Option.isNone(closed)) {
@@ -269,7 +269,7 @@ const closeOutput = Effect.fnUntraced(function* (
   }
 
   if (closed.value._tag === 'AssistantText') {
-    state.openText.delete(itemIndex)
+    state.openText.delete(output_index)
   }
 
   if (closed.value._tag === 'ToolCall') {
@@ -278,25 +278,7 @@ const closeOutput = Effect.fnUntraced(function* (
     state.progress = 'Output'
   }
 
-  const event = { _tag: 'ItemClosed', item: closed.value } as const
-
-  return Option.some<ProviderEvent>(
-    event.item._tag === 'AssistantText' && itemIndex !== undefined
-      ? { ...event, itemIndex }
-      : event,
-  )
-})
-
-const readTextDelta = Effect.fnUntraced(function* (data: Schema.Json, { openText }: ResponseState) {
-  const { delta, output_index: itemIndex } = yield* decode(TextDelta, data, 'text delta')
-
-  if (delta) {
-    openText.add(itemIndex)
-  }
-
-  const event = { _tag: 'TextDelta', text: delta } as const
-
-  return Option.some<ProviderEvent>(itemIndex === undefined ? event : { ...event, itemIndex })
+  return Option.some<ProviderEvent>({ _tag: 'ItemClosed', item: closed.value })
 })
 
 const translate = Effect.fnUntraced(function* (raw: string, model: string, state: ResponseState) {
@@ -305,8 +287,15 @@ const translate = Effect.fnUntraced(function* (raw: string, model: string, state
 
   switch (type) {
     case 'response.output_text.delta':
-    case 'response.refusal.delta':
-      return yield* readTextDelta(data, state)
+    case 'response.refusal.delta': {
+      const { delta, output_index } = yield* decode(TextDelta, data, 'text delta')
+
+      if (delta) {
+        state.openText.add(output_index)
+      }
+
+      return Option.some<ProviderEvent>({ _tag: 'TextDelta', text: delta })
+    }
     case 'response.output_item.done':
       return yield* closeOutput(data, model, state)
     case 'response.completed':
