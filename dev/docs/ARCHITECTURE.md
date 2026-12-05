@@ -70,7 +70,7 @@ The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from
 
 1. The CLI creates a thread or loads its working directory, system prompt, and model settings from `~/.harness/threads.sqlite`.
 2. The CLI acquires a per-thread file lock before it changes settings, submits input, recovers a run, or starts the agent loop. Other processes can run different threads against the same database.
-3. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas or line breaks of its own. When stdout is a terminal, the CLI streams text deltas, renders the committed text of a response that streamed none, and ends an open text line before each status line. If a response that streamed uncommitted text is discarded for a retry, the CLI ends the partial line and states the discard on stderr before the retry. When the run ends, the CLI prints the resume command and usage to stderr.
+3. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas or line breaks of its own. When stdout is a terminal, the CLI streams text deltas, renders the committed text of a response that streamed none, and ends an open text line before each status line. If a retry or cancel discards streamed, uncommitted text, the CLI states the discard on stderr before the retry or cancellation status. When the run ends, the CLI prints the resume command and usage to stderr.
 
 ### A run
 
@@ -95,6 +95,8 @@ The Claude provider reuses a CLI process only when the request extends the ackno
 Structured import omits assistant frames with only thinking or blank text, regardless of the replay model. If new user input follows an omitted frame, the provider holds the earlier prompt and sends the new input live. The Claude provider sends a live user continuation after a retained assistant tail and uses the same continuation to separate consecutive retained assistant frames. The continuation belongs to the provider request, not the thread history.
 
 When the Claude provider imports the committed history, it requests a prompt cache breakpoint on the last eligible block of the held frames. Thinking and blank text blocks are not eligible, and the import sends no marker when no held frame has an eligible block. The marker uses the TTL that the provider sets for the CLI: one hour, or five minutes when the environment selects it. A later import reads that prefix from the cache only when it repeats the same prefix and the cache entry has not expired. The CLI adds account and date context to the first live prompt of each process, so a later import never matches the cache entries of live requests.
+
+The API accepts up to four prompt cache markers. In the loopback probe with `tengu_basalt_spur` enabled, Claude Code 2.1.337 first sent five markers. After two HTTP 400 responses, the CLI dropped its extra marker and completed the request with the provider's held-history marker intact. The CLI recovered without a retry from the agent loop.
 
 The target flow adds the server, outbox, and compaction:
 
