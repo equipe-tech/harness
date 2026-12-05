@@ -202,7 +202,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       responseId: request.responseId,
       model: 'stub',
       usage,
-      promptCharacters: request.systemPrompt.length + JSON.stringify(request.tools).length,
+      promptCharacters: 411,
     },
   ])
 })

@@ -1,0 +1,129 @@
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  withThreadLock,
+} from '@harness/thread-runtime/thread-runtime'
+import { Effect, FileSystem } from 'effect'
+
+import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { projectTimeline } from './timeline.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+
+const runId = RunId.make('color-run')
+const responseId = ResponseId.make('color-response')
+const toolCallId = ToolCallId.make('ask-color')
+const promptId = InputId.make('prompt')
+const answerId = InputId.make('answer')
+const question = 'Which color?'
+const options = ['blue', 'green']
+
+const waiting: ReadonlyArray<ThreadEventData> = [
+  { _tag: 'InputQueued', inputId: promptId, text: 'Ask me for a color.', delivery: 'Interrupt' },
+  { _tag: 'InputAccepted', runId, inputId: promptId },
+  {
+    _tag: 'ItemCompleted',
+    runId,
+    responseId,
+    item: { _tag: 'ToolCall', name: 'ask', toolCallId, arguments: { question, options } },
+  },
+  { _tag: 'ToolCallStarted', runId, toolCallId },
+  {
+    _tag: 'ResponseEnded',
+    runId,
+    responseId,
+    model: 'stub',
+    usage: { input: 30, output: 18, cacheRead: 0, cacheWrite: 0 },
+    promptCharacters: 411,
+  },
+  { _tag: 'QuestionAsked', runId, toolCallId, question, options },
+]
+
+const answered: ReadonlyArray<ThreadEventData> = [
+  ...waiting,
+  { _tag: 'QuestionAnswered', runId, toolCallId, inputId: answerId, text: 'green' },
+  { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'Completed', content: 'green' } },
+]
+
+const seed = (events: ReadonlyArray<ThreadEventData>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-question-' })
+    const database = join(cwd, 'threads.sqlite')
+
+    const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+      catalog.create({
+        cwd,
+        systemPrompt: 'Fixture prompt',
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+        toolMode: 'code',
+      }),
+    ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+    yield* Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, events)).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
+    )
+
+    return { id, database }
+  })
+
+test('rejects different text for a saved answer input ID while the thread lock is held', async () => {
+  const error = await Effect.gen(function* () {
+    const { id, database } = yield* seed(answered)
+
+    return yield* withThreadLock(
+      database,
+      id,
+      Effect.flatMap(ThreadExecution, (execution) =>
+        execution.submit({ id, inputId: answerId, text: 'blue' }),
+      ).pipe(
+        Effect.provide(threadExecutionLayer(database, () => scriptedProvider([]).layer)),
+        Effect.flip,
+      ),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
+})
+
+test('reports a waiting question in saved thread detail', async () => {
+  const detail = await Effect.gen(function* () {
+    const { id, database } = yield* seed(waiting)
+
+    return yield* Effect.flatMap(WorkspaceReader, (reader) => reader.GetThread({ id })).pipe(
+      Effect.provide(localWorkspace(database)),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(detail.status).toBe('Waiting')
+})
+
+test('shows the question with its options and the user answer in the timeline', () => {
+  const history = answered.map((event, index): ThreadEvent => ({
+    ...event,
+    sequence: index + 1,
+    recordedAt: null,
+  }))
+
+  expect(projectTimeline(history)).toEqual([
+    { _tag: 'Message', sequence: 2, role: 'User', text: 'Ask me for a color.' },
+    {
+      _tag: 'Tool',
+      sequence: 6,
+      name: 'ask',
+      detail: 'Which color? blue / green',
+      result: 'Completed',
+      succeeded: true,
+    },
+    { _tag: 'Message', sequence: 7, role: 'User', text: 'green' },
+  ])
+})
