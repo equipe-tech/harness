@@ -121,13 +121,19 @@ export const makeTimeline = (
     }
   }
 
-  const discardStreamed = (responseId: ResponseId) => {
-    if (streamed?.responseId !== responseId) {
+  const discardStreamed = (
+    event: Extract<ThreadEvent, { _tag: 'ResponseRetryScheduled' | 'RunCancelled' }>,
+  ) => {
+    const retrying = event._tag === 'ResponseRetryScheduled'
+
+    if (!streamed || (retrying && streamed.responseId !== event.responseId)) {
       return
     }
 
     if (streamed.text) {
-      writer.line('Discarded the uncommitted text above. The retry writes a new response.')
+      const suffix = retrying ? ' The retry writes a new response.' : ''
+
+      writer.line(`Discarded the uncommitted text above.${suffix}`)
     }
 
     streamed = undefined
@@ -144,8 +150,8 @@ export const makeTimeline = (
       return renderCommittedText(event.responseId, event.item.text)
     }
 
-    if (event._tag === 'ResponseRetryScheduled') {
-      discardStreamed(event.responseId)
+    if (event._tag === 'ResponseRetryScheduled' || event._tag === 'RunCancelled') {
+      discardStreamed(event)
     }
 
     const line = describe(event)
