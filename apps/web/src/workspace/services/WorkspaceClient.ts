@@ -1,6 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import {
   WorkspaceError,
+  WorkspaceLiveRpc,
   WorkspaceRpc,
   workspaceRpcPath,
   workspaceSocketPath,
@@ -15,7 +16,7 @@ const protocol = RpcClient.layerProtocolHttp({ url: workspaceRpcPath }).pipe(
   Layer.provide(RpcSerialization.layerJson),
 )
 
-const connect = RpcClient.make(WorkspaceRpc.omit('WatchThread'))
+const connect = RpcClient.make(WorkspaceRpc)
 
 type Client = Effect.Success<typeof connect>
 
@@ -40,9 +41,7 @@ const socketProtocol = RpcClient.layerProtocolSocket().pipe(
   ]),
 )
 
-const watchClient = RpcClient.make(
-  WorkspaceRpc.omit('GetWorkspace', 'GetThread', 'SubmitThreadInput'),
-)
+const watchClient = RpcClient.make(WorkspaceLiveRpc)
 
 export const watchThread = (id: ThreadId) =>
   Stream.unwrap(

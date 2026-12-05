@@ -25,6 +25,7 @@ type Actions<M> = {
   readonly changedSearch: (search: string) => M
   readonly toggledSearch: M
   readonly closedSidebar: M
+  readonly startedChat: M | false
 }
 
 const statusLabel = {
@@ -55,7 +56,7 @@ const shortcut = <M>(h: Html.H<M>, name: 'New chat' | 'Search', enabled: false |
 
   return (
     enabled === false
-      ? button.attr('title', 'Start a new chat from the CLI')
+      ? button.attr('title', 'This workspace is read-only')
       : button.on('click', enabled)
   ).children(
     icon(h, search ? 'search' : 'newChat'),
@@ -220,7 +221,10 @@ export const sidebar = <M>(
     .children(
       h.div
         .class('shortcuts')
-        .children(shortcut(h, 'New chat', false), shortcut(h, 'Search', actions.toggledSearch)),
+        .children(
+          shortcut(h, 'New chat', actions.startedChat),
+          shortcut(h, 'Search', actions.toggledSearch),
+        ),
       h.button
         .class('close-sidebar')
         .attrs({ type: 'button', 'aria-label': 'Close workspace sidebar' })

@@ -21,6 +21,11 @@ const paths = {
   panel: 'M3 5h18v14H3V5Zm6 0v14',
   close: 'm6 6 12 12M18 6 6 18',
   command: 'M9 9H6a2 2 0 1 1 2-2v10a2 2 0 1 1-2-2h12a2 2 0 1 1-2 2V7a2 2 0 1 1 2 2H9Z',
+  chevronDown: 'm7 10 5 5 5-5',
+  check: 'm5 12.5 4.5 4.5L19 7.5',
+  enter: 'M19 5v6a3 3 0 0 1-3 3H6m3.5-3.5L6 14l3.5 3.5',
+  worktree:
+    'M7 7.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm10 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm-5 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM7 7.5v1a3 3 0 0 0 3 3h4a3 3 0 0 0 3-3v-1m-5 4v5',
 }
 
 export const icon = <M>(h: Html.H<M>, name: keyof typeof paths) =>

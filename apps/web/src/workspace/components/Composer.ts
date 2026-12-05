@@ -1,8 +1,11 @@
 import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { icon, providerIcon } from '#components/Icon'
+
+type IconName = Parameters<typeof icon>[1]
 
 const meter = <M>(h: Html.H<M>, label: string, value: number) =>
   h.span
@@ -13,29 +16,40 @@ const meter = <M>(h: Html.H<M>, label: string, value: number) =>
       h.span.class('metric-value').children(`${value}%`),
     )
 
-type Controls<M> = {
+export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [
+  icon(h, name),
+  h.span.class('truncate').children(label),
+  detail && h.span.class('muted context-detail').children(`· ${detail}`),
+]
+
+const contextItem = <M>(h: Html.H<M>, name: IconName, label: string, title?: string) =>
+  h.div
+    .class('context-item')
+    .attrs({ title })
+    .children(...contextLabel(h, name, label))
+
+type Field<M> = {
   readonly text: string
-  readonly locked: boolean
-  readonly sending: boolean
-  readonly running: boolean
-  readonly notice: string | undefined
-  readonly edit: (text: string) => M
-  readonly submit: () => M
+  readonly placeholder: string
+  readonly readOnly: boolean
+  readonly edit: ((text: string) => M) | undefined
 }
 
-const messageField = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<M> | undefined) =>
+export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
   h.textarea
     .attrs({
       rows: '2',
-      readonly: controls && !controls.sending ? undefined : '',
+      readonly: field.readOnly ? '' : undefined,
       'aria-label': 'Message draft',
-      placeholder: controls ? 'Continue this thread' : undefined,
+      placeholder: field.placeholder || undefined,
       maxlength: String(threadInputLength),
     })
-    .value(controls?.text ?? thread.draft ?? '')
-    .on('input', ({ value }) => controls?.edit(value))
+    .value(field.text)
+    .on('input', ({ value }) => field.edit?.(value))
 
-const toolbar = <M>(h: Html.H<M>, thread: ThreadDetail, running: boolean) =>
+type Model = Pick<ThreadDetail, 'provider' | 'model' | 'thinking' | 'meters'>
+
+export const composerToolbar = <M>(h: Html.H<M>, model: Model, running: boolean) =>
   h.div.class('composer-toolbar').children(
     h.button
       .class('add-attachment')
@@ -49,75 +63,124 @@ const toolbar = <M>(h: Html.H<M>, thread: ThreadDetail, running: boolean) =>
     h.div
       .class('model-label')
       .children(
-        providerIcon(h, thread.provider),
-        h.span(thread.model),
-        h.span.class('muted').children(`· ${thread.thinking}`),
+        providerIcon(h, model.provider),
+        h.span(model.model),
+        h.span.class('muted').children(`· ${model.thinking}`),
       ),
     running && h.span.class('composer-status').attr('role', 'status').children('Running'),
-    thread.meters &&
+    model.meters &&
       h.div
         .class('metrics')
         .children(
-          meter(h, 'Context', thread.meters.context),
-          meter(h, 'Cache', thread.meters.cache),
-          meter(h, 'Quota', thread.meters.quota),
+          meter(h, 'Context', model.meters.context),
+          meter(h, 'Cache', model.meters.cache),
+          meter(h, 'Quota', model.meters.quota),
         ),
   )
 
-const threadContext = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<M> | undefined) =>
-  h.div.class('composer-context').children(
-    h.div
-      .class('context-item')
-      .attrs({ title: thread.project })
-      .children(icon(h, 'folder'), h.span.class('truncate').children(thread.projectName)),
-    thread.branch &&
-      h.div
-        .class('context-item branch-context')
+type Send = {
+  readonly sending: boolean
+  readonly disabled: boolean
+}
+
+export const sendButton = <M>(h: Html.H<M>, send: Send) =>
+  h.button
+    .class('send')
+    .attrs({
+      type: 'submit',
+      'aria-label': send.sending ? 'Sending message' : 'Send message',
+      'aria-busy': `${send.sending}`,
+    })
+    .disabled(send.disabled)
+    .children(icon(h, 'send'))
+
+type Frame<M> = {
+  readonly label: string
+  readonly live: boolean
+  readonly notice: string | undefined
+  readonly submit: (() => M) | undefined
+  readonly raised: View.Children<M, never>
+  readonly context: View.Children<M, never>
+}
+
+export const composerFrame = <M>(h: Html.H<M>, frame: Frame<M>) =>
+  h.section
+    .class('composer-area')
+    .attr('aria-label', frame.label)
+    .children(
+      frame.notice && h.p.class('composer-notice').attr('role', 'alert').children(frame.notice),
+      h.form
+        .class('composer')
+        .attr('data-mode', frame.live ? 'live' : 'preview')
+        .on('submit', () => frame.submit?.())
         .children(
-          icon(h, 'branch'),
-          h.span.class('truncate').children(thread.branch),
-          icon(h, 'lock'),
+          h.div.class('composer-raised').children(...frame.raised),
+          h.div.class('composer-context').children(...frame.context),
         ),
-    h.div
-      .class('context-item host-context')
-      .children(
-        icon(h, 'screen'),
-        thread.host && h.span(thread.host),
-        h.span.class('muted').children('local'),
-      ),
-    h.button
-      .class('send')
-      .attrs({
-        type: 'submit',
-        'aria-label': controls?.sending ? 'Sending message' : 'Send message',
-        'aria-busy': `${controls?.sending ?? false}`,
-      })
-      .disabled(!controls || controls.locked || controls.text.trim().length === 0)
-      .children(icon(h, 'send')),
-  )
+    )
+
+type Controls<M> = {
+  readonly text: string
+  readonly locked: boolean
+  readonly sending: boolean
+  readonly running: boolean
+  readonly notice: string | undefined
+  readonly edit: (text: string) => M
+  readonly submit: () => M
+}
+
+const threadContext = <M>(h: Html.H<M>, thread: ThreadDetail) => [
+  contextItem(h, 'folder', thread.projectName, thread.project),
+  thread.branch && contextItem(h, 'branch', thread.branch),
+  h.div
+    .class('context-item host-context')
+    .children(icon(h, 'screen'), thread.host && h.span(thread.host)),
+]
+
+const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail) =>
+  composerFrame(h, {
+    label: 'Thread context',
+    live: false,
+    notice: undefined,
+    submit: undefined,
+    raised: [
+      messageField(h, {
+        text: thread.draft ?? '',
+        placeholder: '',
+        readOnly: true,
+        edit: undefined,
+      }),
+      composerToolbar(h, thread, false),
+    ],
+    context: [...threadContext(h, thread), sendButton(h, { sending: false, disabled: true })],
+  })
+
+const liveComposer = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<M>) =>
+  composerFrame(h, {
+    label: 'Thread context',
+    live: true,
+    notice: controls.notice,
+    submit: controls.submit,
+    raised: [
+      messageField(h, {
+        text: controls.text,
+        placeholder: 'Continue this thread',
+        readOnly: controls.sending,
+        edit: controls.edit,
+      }),
+      composerToolbar(h, thread, controls.running),
+    ],
+    context: [
+      ...threadContext(h, thread),
+      sendButton(h, {
+        sending: controls.sending,
+        disabled: controls.locked || controls.text.trim().length === 0,
+      }),
+    ],
+  })
 
 export const composer = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
   controls: Controls<M> | undefined,
-) =>
-  h.section
-    .class('composer-area')
-    .attr('aria-label', 'Thread context')
-    .children(
-      controls?.notice &&
-        h.p.class('composer-notice').attr('role', 'alert').children(controls.notice),
-      h.form
-        .class('composer')
-        .attr('data-mode', controls ? 'live' : 'preview')
-        .on('submit', () => controls?.submit())
-        .children(
-          h.div
-            .class('composer-raised')
-            .children(
-              messageField(h, thread, controls),
-              toolbar(h, thread, controls?.running ?? false),
-            ),
-          threadContext(h, thread, controls),
-        ),
-    )
+) => (controls === undefined ? savedComposer(h, thread) : liveComposer(h, thread, controls))

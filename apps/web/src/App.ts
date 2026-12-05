@@ -12,11 +12,14 @@ import { GetThread } from './queries/GetThread.ts'
 import { GetWorkspace } from './queries/GetWorkspace.ts'
 import { composer } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
+import { NewChat } from './workspace/components/NewChat.ts'
 import { SidebarView, sidebar } from './workspace/components/Sidebar.ts'
 import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
 
 const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
+  StartedChat: {},
+  CreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
   ToggledProject: { project: Schema.String },
   ToggledSearch: {},
@@ -72,6 +75,7 @@ const AppModel = Schema.Struct({
   collapsed: Schema.Array(Schema.String),
   search: Schema.NullOr(Schema.String),
   panelOpen: Schema.Boolean,
+  composing: Schema.Boolean,
   drafts: Schema.Record(Schema.String, Draft),
 })
 
@@ -135,11 +139,17 @@ const AppNoDeps = Html.component({
     collapsed: [],
     search: null,
     panelOpen: false,
+    composing: false,
     drafts: {},
   }),
   update: {
     PickedThread: ($, { id }) =>
-      $.evolve({ selected: id, panelOpen: false }).run(
+      $.evolve({ selected: id, panelOpen: false, composing: false }).run(
+        RememberThread.make({ id }).pipe(Command.asNoop),
+      ),
+    StartedChat: ($) => $.evolve({ composing: true, panelOpen: false, search: null }),
+    CreatedThread: ($, { id }) =>
+      $.evolve({ selected: id, composing: false }).run(
         RememberThread.make({ id }).pipe(Command.asNoop),
       ),
     SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
@@ -201,6 +211,7 @@ const AppNoDeps = Html.component({
   subscriptions: ({ model }) => [
     HtmlSubscription.shortcuts([
       { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
+      { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat() },
       ...(model.search !== null || model.panelOpen
         ? [{ key: 'Escape', whileTyping: true, message: AppMessage.PressedEscape() }]
         : []),
@@ -213,14 +224,20 @@ const AppNoDeps = Html.component({
 
     return h.div.class('shell').children(
       AsyncResult.isSuccess(workspace) &&
-        sidebar(h, liveSidebar(workspace.value, thread, currentId), state, {
-          pickedThread: (id) => AppMessage.PickedThread({ id }),
-          switchedView: (view) => AppMessage.SwitchedView({ view }),
-          toggledProject: (project) => AppMessage.ToggledProject({ project }),
-          changedSearch: (text) => AppMessage.ChangedSearch({ text }),
-          toggledSearch: AppMessage.ToggledSearch(),
-          closedSidebar: AppMessage.ClosedSidebar(),
-        }),
+        sidebar(
+          h,
+          liveSidebar(workspace.value, thread, currentId),
+          isComposing(workspace, state) ? { ...state, selected: null } : state,
+          {
+            pickedThread: (id) => AppMessage.PickedThread({ id }),
+            switchedView: (view) => AppMessage.SwitchedView({ view }),
+            toggledProject: (project) => AppMessage.ToggledProject({ project }),
+            changedSearch: (text) => AppMessage.ChangedSearch({ text }),
+            toggledSearch: AppMessage.ToggledSearch(),
+            closedSidebar: AppMessage.ClosedSidebar(),
+            startedChat: !workspace.value.preview && AppMessage.StartedChat(),
+          },
+        ),
       model.panelOpen &&
         h.button
           .class('sidebar-scrim')
@@ -231,45 +248,85 @@ const AppNoDeps = Html.component({
   },
 })
 
+type H = Html.H<typeof AppMessage.Type>
+
+type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
+
+type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
+
+const isComposing = (workspace: WorkspaceResult, state: typeof AppModel.Type) =>
+  AsyncResult.isSuccess(workspace) &&
+  !workspace.value.preview &&
+  (state.composing || state.selected === null)
+
+const sheetHeader = (h: H, state: typeof AppModel.Type, title: string) =>
+  h.header.class('sheet-header').children(
+    h.button
+      .class('toggle-sidebar')
+      .attrs({
+        type: 'button',
+        'aria-label': 'Toggle workspace sidebar',
+        'aria-controls': 'workspace-sidebar',
+        'aria-expanded': `${state.panelOpen}`,
+      })
+      .on('click', AppMessage.ToggledSidebar())
+      .children(icon(h, 'panel')),
+    h.h1.class('truncate').children(title),
+  )
+
+const newChat = (h: H, project: string | null) =>
+  NewChat(h, {
+    props: { project, live: true },
+    onEmit: { Created: ({ id }) => AppMessage.CreatedThread({ id }) },
+    fallback: () =>
+      h.div
+        .class('workspace-notice')
+        .attr('role', 'alert')
+        .children('Could not open a new chat. Refresh to try again.'),
+  })
+
+const threadView = (
+  h: H,
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  state: typeof AppModel.Type,
+) => {
+  const data =
+    AsyncResult.isSuccess(thread) && thread.value.id === state.selected ? thread.value : undefined
+
+  if (data) {
+    return [
+      conversation(h, data),
+      composer(h, data, renderDraft(workspace, data, state.drafts[data.id] ?? blankDraft)),
+    ]
+  }
+
+  const failed = AsyncResult.isFailure(thread) || AsyncResult.isFailure(workspace)
+
+  return h.div
+    .class('workspace-notice')
+    .attr('role', failed ? 'alert' : 'status')
+    .children(workspaceNotice(workspace, thread, state.selected))
+}
+
 const sheet = (
-  h: Html.H<typeof AppMessage.Type>,
-  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
+  h: H,
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
   state: typeof AppModel.Type,
 ) => {
   const summary = AsyncResult.isSuccess(workspace)
     ? workspace.value.threads.find(({ id }) => id === state.selected)
     : undefined
 
-  const data =
-    AsyncResult.isSuccess(thread) && thread.value.id === state.selected ? thread.value : undefined
+  const composing = isComposing(workspace, state)
 
-  const failed = AsyncResult.isFailure(thread) || AsyncResult.isFailure(workspace)
-
-  return h.main.class('sheet').children(
-    h.header.class('sheet-header').children(
-      h.button
-        .class('toggle-sidebar')
-        .attrs({
-          type: 'button',
-          'aria-label': 'Toggle workspace sidebar',
-          'aria-controls': 'workspace-sidebar',
-          'aria-expanded': `${state.panelOpen}`,
-        })
-        .on('click', AppMessage.ToggledSidebar())
-        .children(icon(h, 'panel')),
-      h.h1.class('truncate').children(summary?.title ?? 'Harness'),
-    ),
-    data
-      ? [
-          conversation(h, data),
-          composer(h, data, renderDraft(workspace, data, state.drafts[data.id] ?? blankDraft)),
-        ]
-      : h.div
-          .class('workspace-notice')
-          .attr('role', failed ? 'alert' : 'status')
-          .children(workspaceNotice(workspace, thread, state.selected)),
-  )
+  return h.main
+    .class('sheet')
+    .children(
+      sheetHeader(h, state, composing ? 'New chat' : (summary?.title ?? 'Harness')),
+      composing ? newChat(h, summary?.project ?? null) : threadView(h, workspace, thread, state),
+    )
 }
 
 const draftError = {
@@ -280,6 +337,7 @@ const draftError = {
   InvalidSettings: 'This thread’s model settings or working directory are unavailable.',
   InvalidInput: 'This message could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
+  UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
 }
 
 const renderDraft = (
@@ -322,7 +380,7 @@ const workspaceNotice = (
   }
 
   if (id === null) {
-    return 'No threads yet. Start a chat from the CLI.'
+    return 'No threads yet.'
   }
 
   if (AsyncResult.isFailure(thread)) {
