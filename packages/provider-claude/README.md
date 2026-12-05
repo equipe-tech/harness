@@ -50,13 +50,19 @@ bun packages/provider-claude/scripts/failure-probe.ts
 
 By default the probe runs the real CLI against a loopback server with fake credentials. It prints one JSON line per case with the CLI exit code, the server's model request count, and the result fields used to inspect the failure. Pass a case name such as `usage-limit` to run it alone. Pass `dead-proxy` to check connection failure, or `unknown-model` to send a live request for an invalid model with the CLI's sign-in. The probe marks loopback cases with no model requests as invalid and exits nonzero if any case is invalid. The failure probe is not part of CI or `bun run test`.
 
-Use the import cache probe to check that a CLI version forwards the import marker:
+Use the import cache probe to check the cache markers a CLI version sends after a history import:
 
 ```sh
 bun packages/provider-claude/scripts/import-cache-probe.ts
 ```
 
-The probe launches the real CLI as the provider does, against a loopback server with a fake API key. It imports a synthetic history and records the first model request. It reports every cache marker and checks that the held assistant answer carries the marker with the provider's TTL. The `default` case expects one hour, and the `five-minutes` case sets `FORCE_PROMPT_CACHING_5M`. The probe also checks that the request uses one TTL and at most 4 markers. It exits nonzero if any case fails. Pass a case name to run it alone. The import cache probe is not part of CI or `bun run test`.
+The probe launches the real CLI against a loopback server with a fake API key. It checks that the imported answer reaches the model request and that the CLI completes the request. The server returns HTTP 400 on requests with more than four markers. The probe reports marker paths for the first request and the count and status for each request, including internal CLI attempts.
+
+- `default` checks the one-hour TTL.
+- `five-minutes` checks the TTL selected by `FORCE_PROMPT_CACHING_5M`.
+- `second-message-marker` seeds the `tengu_basalt_spur` flag in a temporary CLI config. On Claude Code 2.1.337, this adds a second message marker to the replay fixture.
+
+Pass a case name to run it alone. The probe exits nonzero if a case fails. It is not part of CI or `bun run test`.
 
 ## Source
 
