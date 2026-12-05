@@ -73,6 +73,15 @@ _Avoid_: Cancel, retry
 A question the agent has asked that the user has not answered. The run stays open while it waits.
 _Avoid_: Approval request, run pause
 
+**Thread status**:
+The thread's current state projected from its history, live run owner, and read sequence. The states are running, waiting, failed, done, and idle.
+
+**Read sequence**:
+The highest thread event sequence a client has acknowledged seeing. It does not move backward.
+
+**Live run owner**:
+A Harness process currently executing a run. A process that retains a paused run is not a live run owner.
+
 **Turn item**:
 One entry that a run adds to a thread, such as a message, a tool call, a tool result, or an approval request.
 _Avoid_: Event, block, part

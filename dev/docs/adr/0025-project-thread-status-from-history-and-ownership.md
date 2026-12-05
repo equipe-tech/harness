@@ -1,0 +1,39 @@
+# ADR-0025: Project thread status from history and ownership
+
+**Date:** 2026-12-05
+
+**Status:** Accepted
+
+**Issue:** [#61](https://github.com/equipe-tech/harness/issues/61)
+
+## Context
+
+The server and CLI run threads in separate processes. The sidebar and thread detail must agree on a thread's status, including a paused run that a different process resumes. The server can retain a paused run and its thread lock after the agent loop stops.
+
+## Decision
+
+The list and detail call the same projection. The list reads the lifecycle events that the projection needs. Neither view stores a status. The first matching row wins.
+
+| Saved history | Live run owner | Status |
+| --- | --- | --- |
+| Open run with a pending question | Any | `Waiting` |
+| Open run without a pending question | Present | `Running` |
+| Open run without a pending question | Absent | `Failed` |
+| Closed run whose latest end records a failure | Irrelevant | `Failed` until later input is accepted |
+| No open run, latest sequence above the read sequence | Irrelevant | `Done` |
+| No open run, otherwise | Irrelevant | `Idle` |
+
+The catalog owns each thread's read sequence. `MarkThreadRead` stores the greater of the current and acknowledged sequences. The browser acknowledges only the thread it shows. The CLI acknowledges a run's end after printing it. The migration follows [ADR-0024](0024-record-event-times-and-run-pauses.md): read the schema first, enter a write transaction only when behind, and recheck under the lock.
+
+Execution still uses the per-thread lock from [ADR-0022](0022-share-sqlite-file-locking.md). While executing, a runner also holds an exclusive transaction on a separate activity file beside that lock. A read-only SQLite query on the activity file detects the transaction. SQLite releases it if the process exits. A retained runtime holds only the thread lock, and a pending question needs neither lock.
+
+## Alternatives considered
+
+- **Try to acquire the thread lock to detect a runner.** A successful probe can make a real runner receive `Busy`. A retained runtime also holds this lock without executing.
+- **Record the process ID or persist status.** A process can exit without clearing its claim, and process IDs can be reused. A persisted status also duplicates facts in the history.
+
+## Consequences
+
+The server can report a run interrupted by process exit without inventing a saved pause. Activity files stay in place, but their existence alone never means a run is live. The list and detail report the state at the time of each read. Event times remain `null` when the history did not record them.
+
+Earlier CLI versions do not publish activity. Upgrade the CLI and server together to report live runs across processes.
