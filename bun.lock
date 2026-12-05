@@ -24,6 +24,7 @@
         "@harness/agent-loop": "workspace:*",
         "@harness/contracts": "workspace:*",
         "@harness/thread-runtime": "workspace:*",
+        "@harness/tools": "workspace:*",
         "effect": "catalog:",
       },
     },

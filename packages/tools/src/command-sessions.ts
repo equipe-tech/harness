@@ -159,6 +159,7 @@ export class CommandSessions extends Context.Service<
       stop?: ToolStop,
     ) => Effect.Effect<CommandResult, ToolFailure | ToolStopped>
     readonly closeThread: (thread: ThreadId) => Effect.Effect<void>
+    readonly killAll: () => void
   }
 >()('@harness/tools/CommandSessions') {
   static readonly layerWithEnvironment = (environment = process.env) =>
@@ -174,6 +175,16 @@ export class CommandSessions extends Context.Service<
         )
 
         const byThread = new Map<ThreadId, ThreadSessions>()
+
+        const killAll = () => {
+          for (const sessions of byThread.values()) {
+            for (const { state } of sessions.values()) {
+              if (state._tag === 'Running') {
+                state.process.kill()
+              }
+            }
+          }
+        }
 
         const closeThread = (thread: ThreadId) =>
           Effect.promise(async () => {
@@ -319,7 +330,7 @@ export class CommandSessions extends Context.Service<
           return yield* readSession(context, sessions, session, started, args)
         })
 
-        return CommandSessions.of({ exec, write, closeThread })
+        return CommandSessions.of({ exec, write, closeThread, killAll })
       }),
     )
 

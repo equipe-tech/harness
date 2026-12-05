@@ -926,6 +926,22 @@ test('rejects an unfinished turn when replaying the request cannot advance it', 
   })
 })
 
+test('reports SignedOut when no ChatGPT credential is stored', async () => {
+  const observed = await execute(
+    Effect.gen(function* () {
+      yield* (yield* CredentialStore).delete
+
+      return yield* collect(yield* ModelProvider, { ...request, account: Option.none() }).pipe(
+        Effect.result,
+      )
+    }).pipe(
+      Effect.provide(backendLayer(() => Effect.die('A signed-out request reached the backend.'))),
+    ),
+  )
+
+  expect(Result.isFailure(observed) ? observed.failure.reason : undefined).toBe('SignedOut')
+})
+
 test('stops a bound run before refreshing the credential of another ChatGPT account', async () => {
   const calls: Array<string> = []
 

@@ -17,12 +17,6 @@ const httpDeadline = '30 seconds'
 
 class Unauthorized extends Data.TaggedError('Unauthorized') {}
 
-const authError = (error: { readonly _tag: string; readonly reason: string }) =>
-  new ProviderError({
-    reason: 'ProviderUnavailable',
-    message: `ChatGPT access failed (${error._tag}: ${error.reason}).`,
-  })
-
 const accountChanged = () =>
   new ProviderError({
     reason: 'AccountChanged',
@@ -30,10 +24,13 @@ const accountChanged = () =>
       'The ChatGPT account changed during the run. Submit new input to continue with the current account.',
   })
 
-const recoveryError = (error: Parameters<typeof authError>[0]) =>
+const authError = (error: Effect.Error<typeof ChatGptAuth.Service.credential>) =>
   error._tag === 'RefreshFailed' && error.reason === 'AccountChanged'
     ? accountChanged()
-    : authError(error)
+    : new ProviderError({
+        reason: error._tag === 'SignedOut' ? 'SignedOut' : 'ProviderUnavailable',
+        message: `ChatGPT access failed (${error._tag}: ${error.reason}).`,
+      })
 
 const accountBinding = (
   request: ModelRequest,
@@ -130,7 +127,7 @@ const makeProvider = Effect.gen(function* () {
               Stream.catchTag('Unauthorized', () =>
                 Stream.unwrap(
                   auth.refreshRejectedAccess(access).pipe(
-                    Effect.mapError(recoveryError),
+                    Effect.mapError(authError),
                     Effect.filterOrFail(
                       (renewed) => renewed.accountId === access.accountId,
                       accountChanged,
@@ -144,7 +141,7 @@ const makeProvider = Effect.gen(function* () {
 
             return accountBinding(request, access).pipe(Stream.concat(response))
           },
-        ).pipe(Effect.mapError(recoveryError)),
+        ).pipe(Effect.mapError(authError)),
       ),
   })
 })

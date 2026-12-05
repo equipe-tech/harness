@@ -57,6 +57,7 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
     | RetriedFailure
     | 'DuplicateToolCall'
     | 'ProviderUnavailable'
+    | 'SignedOut'
     | 'BillingRestricted'
     | 'AccountChanged'
     | 'UsageLimitReached'
