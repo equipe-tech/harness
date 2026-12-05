@@ -60,7 +60,7 @@ Press Ctrl-C once to cancel an open run, even during resume startup. If there is
 
 Run `bun run preview` to open the design preview with sample threads. Open `http://127.0.0.1:9411/` in a browser.
 
-Run `bun run dev` instead to open your local threads. Open the URL printed by the server. Copy the token from the printed file path into the unlock form.
+Run `bun run dev` instead to open your local threads. Open the URL printed by the server. Copy the token from the printed file path into the unlock form. After a server restart, the browser returns to the unlock form for the new token.
 
 Set `HARNESS_PORT` to change the listening port. Set `HARNESS_DATABASE` to use a different SQLite file. By default, the server uses `~/.harness/threads.sqlite`.
 

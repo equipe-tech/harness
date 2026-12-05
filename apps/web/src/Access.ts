@@ -8,6 +8,12 @@ export const accessToken = () => {
   return value === null ? undefined : Redacted.make(value)
 }
 
+export const lockAccess = () => {
+  sessionStorage.removeItem(tokenKey)
+
+  location.assign('/')
+}
+
 export const bindAccess = (form: HTMLFormElement) => {
   const input = form.querySelector('input')
   const alert = document.getElementById('access-error')
