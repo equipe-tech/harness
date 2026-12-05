@@ -1,5 +1,6 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -13,7 +14,7 @@ import {
 } from '@harness/thread-runtime/thread-runtime'
 import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
 import type { Cause } from 'effect'
-import { Context, Deferred, Effect, Exit, FileSystem, Layer, Option } from 'effect'
+import { Context, Deferred, Effect, Exit, FileSystem, Layer, Option, Queue } from 'effect'
 
 type RunStatus = 'Running' | 'Failed'
 
@@ -93,6 +94,13 @@ const configuration = (thread: StoredThread) =>
     return runtimeConfiguration({ ...thread, thinking, speed })
   })
 
+const pausedRunHold = '5 minutes'
+
+const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
+
+const storedThread = (database: string, id: ThreadId) =>
+  readStoredThread(database, id).pipe(Effect.mapError(unavailable))
+
 export const threadExecutionLayer = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
@@ -104,25 +112,12 @@ export const threadExecutionLayer = <E>(
       const fs = yield* FileSystem.FileSystem
       const tools = yield* Layer.build(workToolServices)
       const attempts = new Map<ThreadId, Attempt>()
+      const paused = new Map<ThreadId, Queue.Queue<Attempt>>()
+      const held = new Set<ThreadId>()
       const failed = new Map<ThreadId, number>()
 
-      const run = (attempt: Attempt) =>
+      const runtime = (thread: StoredThread) =>
         Effect.gen(function* () {
-          const { request, accepted } = attempt
-          const found = yield* readStoredThread(database, request.id)
-
-          if (Option.isNone(found)) {
-            return yield* new WorkspaceError({ reason: 'NotFound' })
-          }
-
-          const prior = yield* savedReceipt(database, request)
-
-          if (Option.isSome(prior)) {
-            return yield* Deferred.succeed(accepted, prior.value)
-          }
-
-          const thread = found.value
-
           const cwd = yield* fs
             .stat(thread.cwd)
             .pipe(Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })))
@@ -131,31 +126,153 @@ export const threadExecutionLayer = <E>(
             return yield* new WorkspaceError({ reason: 'InvalidSettings' })
           }
 
-          yield* Effect.gen(function* () {
-            const settings = yield* configuration(thread)
+          const provider = yield* Layer.build(providers(thread.cwd)).pipe(
+            Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
+          )
 
-            yield* Effect.gen(function* () {
-              const loop = yield* AgentLoop
-              const id = yield* loop.submit(request.id, request.text, 'Interrupt', request.inputId)
+          const settings = yield* configuration(thread).pipe(Effect.provideContext(provider))
 
-              failed.delete(request.id)
-
-              yield* Deferred.succeed(accepted, id)
-
-              yield* loop.run(request.id)
-            }).pipe(
-              Effect.provide(
-                harnessRuntimeLayer(database, thread.cwd, settings).pipe(
-                  Layer.provide(Layer.succeedContext(tools)),
-                ),
-              ),
-            )
-          }).pipe(Effect.provide(providers(thread.cwd)))
+          return yield* Layer.build(
+            harnessRuntimeLayer(database, thread.cwd, settings).pipe(
+              Layer.provide([Layer.succeedContext(tools), Layer.succeedContext(provider)]),
+            ),
+          )
         })
+
+      const attempt = ({ request, accepted }: Attempt) =>
+        Effect.gen(function* () {
+          const prior = yield* savedReceipt(database, request)
+
+          if (Option.isSome(prior)) {
+            return yield* Deferred.succeed(accepted, prior.value)
+          }
+
+          const loop = yield* AgentLoop
+          const id = yield* loop.submit(request.id, request.text, 'Interrupt', request.inputId)
+
+          failed.delete(request.id)
+
+          yield* Deferred.succeed(accepted, id)
+
+          yield* loop.run(request.id)
+        })
+
+      const recordFailure = (id: ThreadId) =>
+        Effect.gen(function* () {
+          const events = yield* savedEvents(database, id).pipe(Effect.orElseSucceed(() => []))
+
+          failed.set(id, events.at(-1)?.sequence ?? 0)
+
+          return events
+        })
+
+      const settle = (
+        current: Attempt,
+        exit: Exit.Exit<unknown, unknown>,
+        inbox: Queue.Queue<Attempt>,
+      ) =>
+        Effect.gen(function* () {
+          const { request, accepted } = current
+
+          held.delete(request.id)
+
+          if (Exit.isSuccess(exit)) {
+            attempts.delete(request.id)
+
+            return false
+          }
+
+          if (!(yield* Deferred.isDone(accepted))) {
+            yield* Deferred.fail(accepted, rejection(exit.cause))
+
+            attempts.delete(request.id)
+
+            return false
+          }
+
+          const events = yield* recordFailure(request.id)
+          const open = Option.isSome(activeRun(events))
+
+          if (open) {
+            held.add(request.id)
+
+            paused.set(request.id, inbox)
+          }
+
+          attempts.delete(request.id)
+
+          return open
+        })
+
+      const own = (first: Attempt) =>
+        Effect.gen(function* () {
+          const found = yield* storedThread(database, first.request.id)
+
+          if (Option.isNone(found)) {
+            return yield* new WorkspaceError({ reason: 'NotFound' })
+          }
+
+          const context = yield* runtime(found.value)
+          const inbox = yield* Queue.unbounded<Attempt>()
+          let current = first
+
+          while (true) {
+            const exit = yield* attempt(current).pipe(Effect.provideContext(context), Effect.exit)
+
+            if (!(yield* settle(current, exit, inbox))) {
+              return false
+            }
+
+            const next = yield* Queue.take(inbox).pipe(Effect.timeoutOption(pausedRunHold))
+
+            paused.delete(current.request.id)
+
+            const queued = Option.isSome(next) ? next : yield* Queue.poll(inbox)
+
+            if (Option.isNone(queued)) {
+              return true
+            }
+
+            current = queued.value
+          }
+        }).pipe(
+          Effect.scoped,
+          Effect.tap((expired) => (expired ? recordFailure(first.request.id) : Effect.void)),
+          Effect.ensuring(Effect.sync(() => held.delete(first.request.id))),
+        )
+
+      const start = (current: Attempt) =>
+        withThreadLock(database, current.request.id, own(current)).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.onExit((exit) =>
+            Effect.gen(function* () {
+              if (Exit.isFailure(exit) && !(yield* Deferred.isDone(current.accepted))) {
+                yield* Deferred.fail(current.accepted, rejection(exit.cause))
+              }
+
+              if (attempts.get(current.request.id) === current) {
+                attempts.delete(current.request.id)
+              }
+            }),
+          ),
+          Effect.exit,
+          Effect.interruptible,
+          Effect.forkIn(scope),
+        )
 
       const submit = (request: SubmitThreadInput) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
+            if (Option.isNone(yield* storedThread(database, request.id))) {
+              return yield* new WorkspaceError({ reason: 'NotFound' })
+            }
+
+            const saved = yield* savedReceipt(database, request)
+
+            if (Option.isSome(saved)) {
+              return saved.value
+            }
+
             const current = attempts.get(request.id)
 
             if (current) {
@@ -166,45 +283,18 @@ export const threadExecutionLayer = <E>(
                 return yield* restore(Deferred.await(current.accepted))
               }
 
-              const saved = yield* savedReceipt(database, request)
-
-              if (Option.isSome(saved)) {
-                return saved.value
-              }
-
               return yield* new WorkspaceError({ reason: 'Busy' })
             }
 
             const accepted = yield* Deferred.make<InputId, WorkspaceError>()
-            const attempt = { request, accepted }
+            const next = { request, accepted }
+            const inbox = paused.get(request.id)
 
-            attempts.set(request.id, attempt)
+            attempts.set(request.id, next)
 
-            yield* withThreadLock(database, request.id, run(attempt)).pipe(
-              Effect.provideService(FileSystem.FileSystem, fs),
-              Effect.onExit((exit) =>
-                Effect.gen(function* () {
-                  attempts.delete(request.id)
-
-                  if (Exit.isFailure(exit)) {
-                    if (yield* Deferred.isDone(accepted)) {
-                      const events = yield* savedEvents(database, request.id).pipe(
-                        Effect.orElseSucceed(() => []),
-                      )
-
-                      failed.set(request.id, events.at(-1)?.sequence ?? 0)
-
-                      return
-                    }
-
-                    yield* Deferred.fail(accepted, rejection(exit.cause))
-                  }
-                }),
-              ),
-              Effect.exit,
-              Effect.interruptible,
-              Effect.forkIn(scope),
-            )
+            if (inbox === undefined || !Queue.offerUnsafe(inbox, next)) {
+              yield* start(next)
+            }
 
             return yield* restore(Deferred.await(accepted))
           }),
@@ -215,7 +305,7 @@ export const threadExecutionLayer = <E>(
         status: (id, revision) =>
           attempts.has(id)
             ? 'Running'
-            : revision !== undefined && failed.get(id) === revision
+            : held.has(id) || (revision !== undefined && failed.get(id) === revision)
               ? 'Failed'
               : undefined,
       })

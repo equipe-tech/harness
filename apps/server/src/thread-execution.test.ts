@@ -50,6 +50,7 @@ const scope = Scope.makeUnsafe()
 const access = Redacted.make('thread-execution-fixture')
 const authorization = `Bearer ${Redacted.value(access)}`
 const finalText = 'Saved the requested answer.'
+const recoveredText = 'Recovered after the failure.'
 const originalInput = InputId.make('browser-attempt')
 
 const httpClient = (url: URL) => {
@@ -161,6 +162,7 @@ const start = Effect.gen(function* () {
           Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
         ),
       ),
+    () => Stream.make(assistantText(recoveredText), responseEnded()),
   ])
 
   const polled = yield* Deferred.make<string>()
@@ -322,23 +324,21 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const failedRun = Option.getOrThrow(yield* Fiber.join(failureObserver))
     const changedAfterRun = yield* rpc.SubmitThreadInput(changed).pipe(Effect.result)
+    const heldAfterFailure = yield* withThreadLock(database, id, Effect.void).pipe(Effect.result)
 
-    const clearedObserver = yield* stream.pipe(
-      Stream.filter((snapshot) => snapshot.execution === undefined),
+    yield* rpc.SubmitThreadInput({ id, inputId: InputId.make('resume-input'), text: 'Try again.' })
+
+    const cleared = yield* stream.pipe(
+      Stream.filter(
+        (snapshot) =>
+          snapshot.execution === undefined &&
+          snapshot.timeline.some(
+            (entry) => entry._tag === 'Message' && entry.text === recoveredText,
+          ),
+      ),
       Stream.runHead,
-      Effect.forkChild,
+      Effect.map(Option.getOrThrow),
     )
-
-    yield* Effect.flatMap(ThreadStore, (store) =>
-      store.append(id, {
-        _tag: 'InputQueued',
-        inputId: InputId.make('terminal-input'),
-        text: 'Sent from the terminal.',
-        delivery: 'FollowUp',
-      }),
-    ).pipe(Effect.provide(ThreadStore.sqlite(database)))
-
-    const cleared = Option.getOrThrow(yield* Fiber.join(clearedObserver))
 
     const settled = (text: string) =>
       watch(url, commandThread, authorization).pipe(
@@ -385,6 +385,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       changedDuringLater,
       failedRun,
       changedAfterRun,
+      heldAfterFailure,
       cleared,
       commandOutput,
       accepted,
@@ -436,9 +437,15 @@ test('returns a saved receipt during a later run and rejects changed text for th
   ])
 })
 
-test('streams settings changes and clears a failed run after a later saved event', () => {
+test('streams settings changes and keeps a failed run until the next browser send', () => {
   expect(observed.refreshed).toEqual(['low', 'high'])
   expect(observed.failedRun.execution).toBe('Failed')
+
+  expect(failure(observed.heldAfterFailure)).toMatchObject({
+    _tag: 'ThreadLockError',
+    reason: 'Busy',
+  })
+
   expect(observed.cleared.execution).toBeUndefined()
 })
 
