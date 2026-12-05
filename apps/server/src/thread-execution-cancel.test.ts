@@ -32,6 +32,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
   Effect.gen(function* () {
@@ -135,9 +136,13 @@ test('cancels a failed run that the server still holds and stops its cells', asy
     () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
   ])
 
-  const { events, status } = await run(
+  const { events, status, before, after, runId } = await run(
     Effect.gen(function* () {
-      const { id, execution, events, until, released } = yield* fixture(provider)
+      const { database, id, execution, events, until, released } = yield* fixture(provider)
+
+      const detail = WorkspaceReader.use((reader) => reader.GetThread({ id })).pipe(
+        Effect.provide(localWorkspace(database)),
+      )
 
       yield* execution.submit({ id, inputId: InputId.make('start'), text: 'Start the cell.' })
 
@@ -146,14 +151,28 @@ test('cancels a failed run that the server still holds and stops its cells', asy
           saved.some((event) => event._tag === 'RunPaused') && execution.status(id) === undefined,
       )
 
-      yield* execution.cancel(id, Option.getOrThrow(activeRun(failed)))
+      const runId = Option.getOrThrow(activeRun(failed))
+      const before = yield* detail
+
+      yield* execution.cancel(id, runId)
 
       yield* released
 
-      return { events: yield* events, status: execution.status(id) }
+      return {
+        before,
+        after: yield* detail,
+        runId,
+        events: yield* events,
+        status: execution.status(id),
+      }
     }),
   )
 
+  expect(before.execution).toBe('Failed')
+  expect(before.runId).toBe(runId)
+  expect(after.status).toBe('Done')
+  expect(after.execution).toBeUndefined()
+  expect(after.runId).toBeUndefined()
   expect(cancelled(events)).toBe(true)
 
   expect(events).toContainEqual(
