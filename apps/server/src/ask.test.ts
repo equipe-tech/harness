@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
@@ -10,9 +11,12 @@ import {
   threadCatalogLayer,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem } from 'effect'
+import { Deferred, Effect, FileSystem, Stream } from 'effect'
 
-import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import {
+  responseEnded,
+  scriptedProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { projectTimeline } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -93,6 +97,44 @@ test('rejects different text for a saved answer input ID while the thread lock i
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
 
   expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
+})
+
+test('retries a saved answer after the original execution exited before resuming', async () => {
+  const result = await Effect.gen(function* () {
+    const { id, database } = yield* seed(answered)
+    const requested = yield* Deferred.make<ModelRequest>()
+
+    const provider = scriptedProvider([
+      (request) =>
+        Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
+          Stream.drain,
+          Stream.concat(Stream.make(responseEnded())),
+        ),
+    ])
+
+    return yield* Effect.gen(function* () {
+      const execution = yield* ThreadExecution
+      const receipt = yield* execution.submit({ id, inputId: answerId, text: 'green' })
+
+      const request = yield* Deferred.await(requested)
+
+      return { receipt, runId: request.runId, messages: request.messages }
+    }).pipe(Effect.provide(threadExecutionLayer(database, () => provider.layer)))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunServices.layer),
+    Effect.timeout('5 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(result.receipt).toBe('answer')
+  expect(result.runId).toBe('color-run')
+
+  expect(result.messages.at(-1)).toEqual({
+    _tag: 'ToolResult',
+    toolCallId: 'ask-color',
+    outcome: { _tag: 'Completed', content: 'green' },
+  })
 })
 
 test('reports a waiting question in saved thread detail', async () => {

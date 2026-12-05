@@ -51,14 +51,21 @@ const savedReceipt = (database: string, request: SubmitThreadInput) =>
     const prior = submittedInput(events, request.inputId)
 
     if (prior === undefined) {
-      return Option.none<InputId>()
+      return Option.none<{ readonly inputId: InputId; readonly resumesAnswer: boolean }>()
     }
 
     if (prior.text !== request.text) {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 
-    return Option.some(prior.inputId)
+    const last = events.at(-1)
+
+    const resumesAnswer =
+      prior._tag === 'QuestionAnswered' &&
+      last?._tag === 'ToolCallFinished' &&
+      last.sequence === prior.sequence + 1
+
+    return Option.some({ inputId: prior.inputId, resumesAnswer })
   })
 
 const rejection = (cause: Cause.Cause<unknown>) => {
@@ -156,11 +163,17 @@ export const threadExecutionLayer = <E>(
         Effect.gen(function* () {
           const prior = yield* savedReceipt(database, request)
 
-          if (Option.isSome(prior)) {
-            return yield* Deferred.succeed(accepted, prior.value)
-          }
-
           const loop = yield* AgentLoop
+
+          if (Option.isSome(prior)) {
+            yield* Deferred.succeed(accepted, prior.value.inputId)
+
+            if (prior.value.resumesAnswer) {
+              yield* loop.run(request.id)
+            }
+
+            return
+          }
 
           const id = yield* loop
             .submit(request.id, request.text, 'Interrupt', request.inputId)
@@ -272,6 +285,17 @@ export const threadExecutionLayer = <E>(
           Effect.forkIn(scope),
         )
 
+      const schedule = (next: Attempt) => {
+        const { id } = next.request
+        const inbox = paused.get(id)
+
+        attempts.set(id, next)
+
+        return inbox !== undefined && Queue.offerUnsafe(inbox, next)
+          ? Effect.void
+          : Effect.asVoid(start(next))
+      }
+
       const submit = (request: SubmitThreadInput) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
@@ -281,11 +305,11 @@ export const threadExecutionLayer = <E>(
 
             const saved = yield* savedReceipt(database, request)
 
-            if (Option.isSome(saved)) {
-              return saved.value
-            }
-
             const current = attempts.get(request.id)
+
+            if (Option.isSome(saved) && (!saved.value.resumesAnswer || current)) {
+              return saved.value.inputId
+            }
 
             if (current) {
               if (
@@ -299,16 +323,12 @@ export const threadExecutionLayer = <E>(
             }
 
             const accepted = yield* Deferred.make<InputId, WorkspaceError>()
-            const next = { request, accepted }
-            const inbox = paused.get(request.id)
 
-            attempts.set(request.id, next)
+            yield* schedule({ request, accepted })
 
-            if (inbox === undefined || !Queue.offerUnsafe(inbox, next)) {
-              yield* start(next)
-            }
-
-            return yield* restore(Deferred.await(accepted))
+            return Option.isSome(saved)
+              ? saved.value.inputId
+              : yield* restore(Deferred.await(accepted))
           }),
         )
 
