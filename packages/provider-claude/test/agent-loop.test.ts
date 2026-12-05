@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
-import { modelHistory } from '@harness/agent-loop/thread-projections'
+import { modelHistory, projectPendingQuestion } from '@harness/agent-loop/thread-projections'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
@@ -142,6 +142,44 @@ test('retires a held Claude MCP request before returning and imports the later a
   )
 
   expect(resumedLog).not.toContain('"toolReply"')
+})
+
+test.each([
+  ['ask-user', '2.1.265', 'ProviderUnavailable', 'RunPaused'],
+  ['ask-late-credits', '2.1.332', 'BillingRestricted', 'RunEnded'],
+] as const)('does not park %s on Claude Code %s', async (prompt, version, reason, ended) => {
+  const { output } = await withStubLog(async (path) => {
+    const database = join(dirname(path), 'rejected-ask.sqlite')
+    const versionFile = join(dirname(path), 'version')
+
+    await Bun.write(versionFile, version)
+
+    const provider = stubLayer({ env: { STUB_LOG: path, STUB_VERSION_FILE: versionFile } })
+
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const thread = ThreadId.make('rejected-ask')
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.submit(thread, prompt, 'Interrupt')
+
+        const error = yield* loop.run(thread).pipe(Effect.flip)
+        const events = yield* store.read(thread)
+
+        return { error, events }
+      }).pipe(Effect.provide(loopLayer(database, provider)), Effect.timeout('30 seconds')),
+    )
+  })
+
+  expect(output.error).toMatchObject({ _tag: 'ProviderError', reason })
+  expect(projectPendingQuestion(output.events)).toBeUndefined()
+  expect(output.events.at(-1)).toMatchObject({ _tag: ended })
+
+  expect(output.events.find(({ _tag }) => _tag === 'ToolCallFinished')).toMatchObject({
+    toolCallId: 'toolu_0',
+    outcome: { _tag: 'Failed' },
+  })
 })
 
 test('runs and commits an AgentLoop tool round through the Claude process', () => {

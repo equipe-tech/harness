@@ -254,6 +254,8 @@ export const makeResponseRunner = (
       }),
     )
 
+  const releaseSession = provider.releaseSession ?? (() => Effect.void)
+
   const settleQuestion = Effect.fnUntraced(function* (
     { request, stop }: Streaming,
     { question, ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
@@ -265,15 +267,20 @@ export const makeResponseRunner = (
 
     const end = Option.map(ended, (event) => responseEndEvent(request, event))
     const stopped = Deferred.isDoneUnsafe(stop)
+    let failure: ProviderError | undefined
 
     if (Option.isSome(end) && Result.isSuccess(response) && !stopped) {
-      yield* provider.releaseSession?.(request) ?? Effect.void
+      const released = yield* Effect.result(releaseSession(request))
 
-      yield* closeCells
+      if (Result.isSuccess(released)) {
+        yield* closeCells
 
-      yield* store.appendBatch(request.threadId, [end.value, question])
+        yield* store.appendBatch(request.threadId, [end.value, question])
 
-      return true
+        return true
+      }
+
+      failure = released.failure
     }
 
     yield* store.appendBatch(request.threadId, [
@@ -284,9 +291,16 @@ export const makeResponseRunner = (
         toolCallId: question.toolCallId,
         outcome: stopped
           ? { _tag: 'Cancelled' }
-          : { _tag: 'Failed', message: 'The response did not finish asking the question.' },
+          : {
+              _tag: 'Failed',
+              message: failure?.message ?? 'The response did not finish asking the question.',
+            },
       },
     ])
+
+    if (failure) {
+      return yield* failure
+    }
 
     return false
   })

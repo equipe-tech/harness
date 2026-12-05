@@ -283,7 +283,7 @@ export class AgentLoop extends Context.Service<
                   phase,
                   settled,
                   cells.closeRun({ threadId, runId: run.id }, 'Interrupted'),
-                )
+                ).pipe(Effect.catchTag('ProviderError', (error) => failRun(run, error)))
 
                 if (parked) {
                   control.phase = idle

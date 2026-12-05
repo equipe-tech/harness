@@ -63,7 +63,7 @@ interface ModelProviderService {
   readonly stream: (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
   readonly releaseSession?: (
     request: Pick<ModelRequest, 'threadId' | 'model'>,
-  ) => Effect.Effect<void>
+  ) => Effect.Effect<void, ProviderError>
 }
 
 export class ModelProvider extends Context.Service<ModelProvider, ModelProviderService>()(
