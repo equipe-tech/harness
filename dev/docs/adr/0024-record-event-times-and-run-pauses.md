@@ -14,7 +14,7 @@ The browser needs to show when work happened and whether a run stopped on an err
 
 The thread store saves the Effect clock's epoch milliseconds when it appends an event. The agent loop records why a run stops before it returns an error. The thread history owns both facts.
 
-1. `ThreadEvent.recordedAt` is a number or `null`. The `recorded_at` column stays `NULL` for old rows. The store checks and adds the column in one write transaction so concurrent openers see one migration.
+1. `ThreadEvent.recordedAt` is a number or `null`. The `recorded_at` column stays `NULL` for old rows. The store checks for the column before taking a write lock. If the column is absent, the store checks again and migrates in one write transaction so concurrent openers see one migration.
 2. `RunPaused` records the run ID, the provider error reason or `ThreadStoreFailed`, and a display message. The event does not contain raw causes or Claude CLI result text. If the store cannot record the pause, the loop reports the recording failure and preserves the original error.
 3. A billing restriction or account change ends the run. `RunEnded` records the same reason and display message in an optional `failure` field. A successful end or an older event has no such field.
 4. One projection reads the latest run boundary. A pause or a failed end yields a failure notice. Accepting later input clears either notice. Cancelling a run or ending it without a failure also clears a pause. Live execution in this server takes precedence. The five-minute hold of the runtime, cells, and thread lock applies only to open runs and stays independent of the projection.
