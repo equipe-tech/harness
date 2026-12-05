@@ -25,6 +25,7 @@ import {
   Option,
   PubSub,
   Ref,
+  Schedule,
   Schema,
   Semaphore,
   Stream,
@@ -110,35 +111,39 @@ export const readStoredThread = (filename: string, id: ThreadId) =>
 const makeThreadCatalog = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
 
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS threads (
-      id TEXT PRIMARY KEY NOT NULL,
-      cwd TEXT NOT NULL,
-      system_prompt TEXT NOT NULL,
-      model TEXT NOT NULL,
-      thinking TEXT NOT NULL,
-      speed TEXT NOT NULL,
-      tool_mode TEXT NOT NULL
-    ) WITHOUT ROWID
-  `
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS threads (
+          id TEXT PRIMARY KEY NOT NULL,
+          cwd TEXT NOT NULL,
+          system_prompt TEXT NOT NULL,
+          model TEXT NOT NULL,
+          thinking TEXT NOT NULL,
+          speed TEXT NOT NULL,
+          tool_mode TEXT NOT NULL
+        ) WITHOUT ROWID
+      `
 
-  yield* sql`CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID`
+      yield* sql`CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID`
 
-  const columns = yield* sql<{
-    readonly name: string
-  }>`SELECT name FROM pragma_table_info('threads')`
+      const columns = yield* sql<{
+        readonly name: string
+      }>`SELECT name FROM pragma_table_info('threads')`
 
-  const named = (name: string) => columns.some((column) => column.name === name)
+      const named = (name: string) => columns.some((column) => column.name === name)
 
-  if (!named('project')) {
-    yield* sql`ALTER TABLE threads ADD COLUMN project TEXT`
-  }
+      if (!named('project')) {
+        yield* sql`ALTER TABLE threads ADD COLUMN project TEXT`
+      }
 
-  if (!named('origin_input')) {
-    yield* sql`ALTER TABLE threads ADD COLUMN origin_input TEXT`
-  }
+      if (!named('origin_input')) {
+        yield* sql`ALTER TABLE threads ADD COLUMN origin_input TEXT`
+      }
 
-  yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
+      yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
+    }),
+  )
 
   const insert = SqlSchema.void({
     Request: Schema.Struct({
@@ -219,7 +224,7 @@ const makeThreadCatalog = Effect.gen(function* () {
 })
 
 export const threadCatalogLayer = (filename: string) =>
-  Layer.unwrap(
+  Layer.effectContext(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const directory = dirname(filename)
@@ -228,8 +233,15 @@ export const threadCatalogLayer = (filename: string) =>
 
       yield* fs.chmod(directory, 0o700)
 
-      return Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
+      const catalog = Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
         Layer.provide(SqliteClient.layer({ filename })),
+      )
+
+      return yield* Layer.build(catalog).pipe(
+        Effect.retry({
+          while: (error) => error.reason._tag === 'LockTimeoutError',
+          schedule: Schedule.spaced('10 millis'),
+        }),
       )
     }),
   ).pipe(
