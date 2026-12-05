@@ -17,14 +17,14 @@ type ReplayFrame =
 
 export const textBlock = (text: string): Text => ({ type: 'text', text })
 
-const markable = (block: UserBlock | AssistantBlock) =>
+const isNonThinkingContent = (block: UserBlock | AssistantBlock) =>
   block.type !== 'thinking' && (block.type !== 'text' || block.text.trim() !== '')
 
 const markLastBlock = <Block extends UserBlock | AssistantBlock>(
   content: ReadonlyArray<Block>,
   marker: CacheControl,
 ): Array<Block> => {
-  const position = content.findLastIndex(markable)
+  const position = content.findLastIndex(isNonThinkingContent)
 
   return content.map((block, index) =>
     index === position ? { ...block, cache_control: marker } : block,
@@ -35,7 +35,7 @@ const withCacheMarker = (
   frames: ReadonlyArray<ReplayFrame>,
   ttl: PromptCacheTtl,
 ): ReadonlyArray<ReplayFrame> => {
-  const position = frames.findLastIndex((frame) => frame.content.some(markable))
+  const position = frames.findLastIndex((frame) => frame.content.some(isNonThinkingContent))
   const marker: CacheControl = { type: 'ephemeral', ttl }
 
   return frames.map((frame, index) => {
@@ -197,6 +197,12 @@ export const structuredHistory = (
     }
   }
 
+  const continueAfterAssistant = () => {
+    if (frames.at(-1)?._tag === 'Assistant') {
+      appendUser(textBlock('Continue.'))
+    }
+  }
+
   const appendAssistant = (items: ReadonlyArray<ResponseItem>) => {
     const content = assistantBlocks(items, model, toWireId, aliases)
 
@@ -204,13 +210,15 @@ export const structuredHistory = (
       return false
     }
 
-    if (!content.length) {
+    if (!content.some(isNonThinkingContent)) {
       return true
     }
 
-    if (frames.at(-1)?._tag !== 'User' || unanswered.size) {
+    if (!frames.length || unanswered.size) {
       return false
     }
+
+    continueAfterAssistant()
 
     frames.push({ _tag: 'Assistant', content })
 
@@ -258,6 +266,8 @@ export const structuredHistory = (
   if (!messages.every(append) || unanswered.size > 0) {
     return undefined
   }
+
+  continueAfterAssistant()
 
   const last = frames.pop()
 
