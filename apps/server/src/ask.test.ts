@@ -127,12 +127,12 @@ test('retries a saved answer after the original execution exited before resuming
     Effect.runPromise,
   )
 
-  expect(result.receipt).toBe('answer')
-  expect(result.runId).toBe('color-run')
+  expect(result.receipt).toBe(InputId.make('answer'))
+  expect(result.runId).toBe(RunId.make('color-run'))
 
   expect(result.messages.at(-1)).toEqual({
     _tag: 'ToolResult',
-    toolCallId: 'ask-color',
+    toolCallId: ToolCallId.make('ask-color'),
     outcome: { _tag: 'Completed', content: 'green' },
   })
 })
