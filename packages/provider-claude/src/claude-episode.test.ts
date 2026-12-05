@@ -1,7 +1,8 @@
 import { beforeAll, expect, test } from 'bun:test'
 
-import type { ProviderError } from '@harness/agent-loop/model-provider'
+import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { Effect, Fiber, Queue, Stream } from 'effect'
+import type { Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { streamEpisode } from './claude-episode.ts'
@@ -192,6 +193,228 @@ test('makes bidirectional controls visible in CLI failure details', async () => 
 
   expect(error.message).toEndWith(String.raw`Try again after \u202e7:14pm\u202c.`)
 })
+
+const replay = async (frames: ReadonlyArray<Schema.Json>) => {
+  const lines = frames.map((frame) => JSON.stringify(frame))
+  const events: Array<ProviderEvent> = []
+
+  const child: ClaudeProcess = {
+    read: Effect.suspend(() => {
+      const line = lines.shift()
+
+      return line === undefined ? Effect.never : decodeLine(line)
+    }),
+    write: () => Effect.void,
+    isRunning: Effect.succeed(true),
+    close: Effect.void,
+    retire: Effect.void,
+  }
+
+  const result = await Effect.runPromise(
+    streamEpisode(
+      child,
+      makeExchange(child, new Map()),
+      undefined,
+      Effect.void,
+      () => Effect.void,
+    ).pipe(
+      Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+      Effect.result,
+    ),
+  )
+
+  return { events, result }
+}
+
+const api = (event: Schema.Json) => ({ type: 'stream_event', event })
+
+const cutStop = {
+  type: 'stream_event',
+  event: { type: 'message_stop' },
+  abandoned_blocks: { api_message_id: 'msg_cut', from_block_index: 1 },
+}
+
+const continuation = [
+  {
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text: 'Your response above was cut off.' }],
+    },
+    isSynthetic: true,
+  },
+  api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
+  api({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+  api({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Again' } }),
+  api({ type: 'content_block_stop', index: 0 }),
+  api({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 4 } }),
+  api({ type: 'message_stop' }),
+  { type: 'result', subtype: 'success', is_error: false, result: 'Again' },
+]
+
+const textCut = [
+  api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
+  api({
+    type: 'content_block_start',
+    index: 0,
+    content_block: { type: 'thinking', thinking: '', signature: '' },
+  }),
+  api({
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'thinking_delta', thinking: 'plan' },
+  }),
+  api({
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'signature_delta', signature: 'signed' },
+  }),
+  api({ type: 'content_block_stop', index: 0 }),
+  api({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+  api({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Durable wr' } }),
+  api({ type: 'content_block_stop', index: 1 }),
+  cutStop,
+  ...continuation,
+]
+
+const toolCut = [
+  api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
+  api({
+    type: 'content_block_start',
+    index: 0,
+    content_block: { type: 'tool_use', id: 'toolu_cut', name: 'sample', input: {} },
+  }),
+  api({
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'input_json_delta', partial_json: '{"index":' },
+  }),
+  api({ type: 'content_block_stop', index: 0 }),
+  { ...cutStop, abandoned_blocks: { api_message_id: 'msg_cut', from_block_index: 0 } },
+  ...continuation,
+]
+
+test('fails a cut response as a transport failure and keeps its cut text block open', async () => {
+  const { events, result } = await replay(textCut)
+
+  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'TransportFailed' } })
+
+  expect(events).toEqual([
+    {
+      _tag: 'ItemClosed',
+      item: {
+        _tag: 'Reasoning',
+        text: 'plan',
+        signature: { model: 'claude-haiku-4-5-20251001', value: 'signed' },
+      },
+    },
+    { _tag: 'TextDelta', text: 'Durable wr' },
+  ])
+})
+
+test('fails a response cut inside tool arguments as a transport failure', async () => {
+  const { events, result } = await replay(toolCut)
+
+  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'TransportFailed' } })
+  expect(events).toEqual([])
+})
+
+const interleavedCut = [
+  api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
+  api({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+  api({
+    type: 'content_block_start',
+    index: 1,
+    content_block: { type: 'tool_use', id: 'toolu_late', name: 'sample', input: {} },
+  }),
+  api({
+    type: 'content_block_delta',
+    index: 1,
+    delta: { type: 'input_json_delta', partial_json: '{"index":1}' },
+  }),
+  api({ type: 'content_block_stop', index: 1 }),
+  api({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Still' } }),
+  api({ type: 'content_block_stop', index: 0 }),
+  api({ type: 'message_delta', delta: {}, usage: { output_tokens: 4 } }),
+  cutStop,
+  ...continuation,
+]
+
+test('keeps a closed tool block unconfirmed until a later block or the stop reason', async () => {
+  const { events, result } = await replay(interleavedCut)
+
+  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'TransportFailed' } })
+  expect(events).toEqual([{ _tag: 'TextDelta', text: 'Still' }])
+})
+
+const claimedToolCut = [
+  api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
+  api({
+    type: 'content_block_start',
+    index: 0,
+    content_block: { type: 'tool_use', id: 'toolu_claimed', name: 'mcp__custom-tools__sample' },
+  }),
+  api({
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'input_json_delta', partial_json: '{"index":0}' },
+  }),
+  api({ type: 'content_block_stop', index: 0 }),
+  {
+    type: 'control_request',
+    request_id: 'mcp-10',
+    request: {
+      subtype: 'mcp_message',
+      server_name: 'custom-tools',
+      message: {
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'tools/call',
+        params: {
+          name: 'sample',
+          arguments: { index: 0 },
+          _meta: { 'claudecode/toolUseId': 'toolu_claimed' },
+        },
+      },
+    },
+  },
+  cutStop,
+  ...continuation,
+]
+
+test('fails a response cut after its claimed final tool block without closing the call', async () => {
+  const { events, result } = await replay(claimedToolCut)
+
+  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'TransportFailed' } })
+  expect(events).toEqual([])
+})
+
+const answeredBeforeStop = (block: Schema.Json, deltas: ReadonlyArray<Schema.Json>) => [
+  api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
+  api({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Done' } }),
+  api({ type: 'content_block_stop', index: 0 }),
+  api({ type: 'content_block_start', index: 1, content_block: block }),
+  ...deltas.map((delta) => api({ type: 'content_block_delta', index: 1, delta })),
+  api({ type: 'content_block_stop', index: 1 }),
+  { type: 'result', subtype: 'success', is_error: false, result: 'Done' },
+]
+
+test.each([
+  ['an unconfirmed final block', { type: 'text', text: ' and more' }, []],
+  [
+    'a malformed final tool block',
+    { type: 'tool_use', id: 'toolu_bad', name: 'sample', input: {} },
+    [{ type: 'input_json_delta', partial_json: '{"index":' }],
+  ],
+] satisfies Array<[string, Schema.Json, ReadonlyArray<Schema.Json>]>)(
+  'rejects a successful result that arrives after %s',
+  async (_name, block, deltas) => {
+    const { events, result } = await replay(answeredBeforeStop(block, deltas))
+
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidResponse' } })
+    expect(events.some((event) => event._tag === 'ResponseEnded')).toBe(false)
+  },
+)
 
 test('clips the CLI failure detail to 300 characters', async () => {
   const detail = 'a'.repeat(300)

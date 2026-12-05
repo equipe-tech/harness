@@ -1,7 +1,7 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
-import { Effect, Filter, Option, Stream } from 'effect'
+import { Effect, Stream } from 'effect'
 
 import type { ClaudeProcess } from './claude-process.ts'
 import {
@@ -242,13 +242,14 @@ export const streamEpisode = (
   let candidate: ResponseEnd | undefined
   let hasClaim = false
   let pending = previous
+  let unconfirmed: Array<ResponseItem> = []
+  let malformedBlock = false
   const items: Array<ResponseItem> = []
 
   const finish = (event: ResponseEnd, held?: ToolExchange) =>
-    checkBilling.pipe(Effect.andThen(park(items, held)), Effect.as(event))
+    checkBilling.pipe(Effect.andThen(park(items, held)), Effect.as([event]))
 
-  const handoff = () =>
-    candidate && hasClaim ? finish(candidate, exchange) : Effect.succeed(undefined)
+  const handoff = () => (candidate && hasClaim ? finish(candidate, exchange) : Effect.succeed([]))
 
   const closeItem = (item: ResponseItem) => {
     const closed = item._tag === 'ToolCall' ? exchange.register(item) : item
@@ -257,10 +258,45 @@ export const streamEpisode = (
       return Effect.fail(invalidResponse('Claude repeated a streamed tool call ID.'))
     }
 
-    items.push(closed)
+    unconfirmed.push(closed)
 
-    return Effect.succeed({ _tag: 'ItemClosed', item: closed } satisfies ProviderEvent)
+    return Effect.void
   }
+
+  const confirmItems = Effect.suspend(() => {
+    if (malformedBlock) {
+      return Effect.fail(invalidResponse('Malformed Claude CLI streamed tool block.'))
+    }
+
+    const confirmed = unconfirmed
+
+    unconfirmed = []
+
+    items.push(...confirmed)
+
+    return Effect.succeed(confirmed.map((item): ProviderEvent => ({ _tag: 'ItemClosed', item })))
+  })
+
+  const reduce = Effect.fnUntraced(function* (api: ApiEvent) {
+    const step = reduceEvent(response, api)
+
+    response = step.state
+
+    if (step.cut) {
+      return yield* new ProviderError({
+        reason: 'TransportFailed',
+        message: 'The Claude response stream was cut before the response ended.',
+      })
+    }
+
+    if (step.invalid && api.type !== 'content_block_stop') {
+      return yield* invalidResponse('Malformed Claude CLI streamed tool block.')
+    }
+
+    malformedBlock ||= step.invalid === true
+
+    return { event: step.event, confirmed: step.confirms ? yield* confirmItems : [] }
+  })
 
   const translate = Effect.fnUntraced(function* (api: ApiEvent) {
     if (api.type === 'message_start' && pending) {
@@ -273,38 +309,32 @@ export const streamEpisode = (
       pending = undefined
     }
 
-    const step = reduceEvent(response, api)
-
-    response = step.state
-
-    if (step.invalid) {
-      return yield* invalidResponse('Malformed Claude CLI streamed tool block.')
-    }
-
-    const { event } = step
+    const { event, confirmed } = yield* reduce(api)
 
     if (!event) {
-      return undefined
+      return confirmed
     }
 
     if (event._tag === 'ItemClosed') {
-      return yield* closeItem(event.item)
+      yield* closeItem(event.item)
+
+      return confirmed
     }
 
     if (event._tag === 'TextDelta') {
-      return event
+      return [...confirmed, event]
     }
 
     candidate = event
 
-    return yield* handoff()
+    return [...confirmed, ...(yield* handoff())]
   })
 
   const control = Effect.fnUntraced(function* (message: ControlRequest) {
     const claimed = yield* (pending ?? exchange).control(message)
 
     if (pending || !claimed) {
-      return undefined
+      return []
     }
 
     hasClaim = true
@@ -315,6 +345,16 @@ export const streamEpisode = (
   const complete = (result: CliResult) => {
     if (!isSuccess(result)) {
       return Effect.fail(resultFailure(result))
+    }
+
+    if (malformedBlock) {
+      return Effect.fail(invalidResponse('Malformed Claude CLI streamed tool block.'))
+    }
+
+    if (unconfirmed.length > 0) {
+      return Effect.fail(
+        invalidResponse('Claude completed before its streamed response reported a stop reason.'),
+      )
     }
 
     if (exchange.requiresHandoff() || pending) {
@@ -332,7 +372,9 @@ export const streamEpisode = (
     return finish(candidate ?? endResponse(response, readUsage(result.usage)))
   }
 
-  const handle = (message: CliMessage): Effect.Effect<ProviderEvent | undefined, ProviderError> => {
+  const handle = (
+    message: CliMessage,
+  ): Effect.Effect<ReadonlyArray<ProviderEvent>, ProviderError> => {
     switch (message.type) {
       case 'stream_event':
         return translate(message.event)
@@ -341,7 +383,7 @@ export const streamEpisode = (
       case 'result':
         return complete(message)
       default:
-        return Effect.succeed(undefined)
+        return Effect.succeed([])
     }
   }
 
@@ -360,8 +402,7 @@ export const streamEpisode = (
     Effect.flatMap(handle),
   )
 
-  return Stream.fromEffectRepeat(read).pipe(
-    Stream.filterMap(Filter.fromPredicateOption(Option.fromUndefinedOr)),
+  return Stream.fromIterableEffectRepeat(read).pipe(
     Stream.takeUntil((event) => event._tag === 'ResponseEnded'),
   )
 }
