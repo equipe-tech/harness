@@ -10,6 +10,20 @@ import { activeRun, pendingInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import {
+  harnessRuntimeLayer,
+  liveProviders,
+  RunObservation,
+  runtimeConfiguration,
+  ThreadCatalog,
+  threadCatalogLayer,
+  withThreadLock,
+} from '@harness/thread-runtime/thread-runtime'
+import type {
+  RunOutput,
+  StoredThread,
+  ThreadSettings,
+} from '@harness/thread-runtime/thread-runtime'
+import {
   Clock,
   Data,
   Deferred,
@@ -24,15 +38,6 @@ import {
 } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 
-import {
-  harnessRuntimeLayer,
-  liveProviders,
-  RunObservation,
-  ThreadCatalog,
-  threadCatalogLayer,
-  withThreadLock,
-} from './harness-runtime.ts'
-import type { RunOutput, StoredThread, ThreadSettings } from './harness-runtime.ts'
 import { makeTimeline } from './timeline.ts'
 
 type RunOptions = Omit<typeof ModelSettings.Service, 'systemPrompt' | 'toolMode'> &
@@ -376,11 +381,7 @@ const runConfiguredThread = (
   }).pipe(
     Effect.scoped,
     Effect.provide(
-      harnessRuntimeLayer(database, cwd, {
-        ...options,
-        systemPrompt,
-        toolMode: options.toolMode === 'code' ? 'code-mode' : 'direct',
-      }),
+      harnessRuntimeLayer(database, cwd, runtimeConfiguration({ systemPrompt, ...options })),
     ),
   )
 

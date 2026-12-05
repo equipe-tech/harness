@@ -8,11 +8,10 @@ import { fileURLToPath } from 'node:url'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
 import type { Option } from 'effect'
-
-import { ThreadCatalog, threadCatalogLayer } from './harness-runtime.ts'
-import type { StoredThread } from './harness-runtime.ts'
 
 const entrypoint = fileURLToPath(new URL('./main.ts', import.meta.url))
 

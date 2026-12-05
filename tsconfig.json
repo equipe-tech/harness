@@ -10,5 +10,5 @@
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts"
   ],
-  "exclude": ["repos", "node_modules", "dist"]
+  "exclude": ["repos", "node_modules", "dist", "apps/web"]
 }

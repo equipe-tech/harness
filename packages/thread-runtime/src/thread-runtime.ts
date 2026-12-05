@@ -64,7 +64,24 @@ export class ThreadCatalog extends Context.Service<
       settings: ThreadSettings,
     ) => Effect.Effect<void, ThreadCatalogError>
   }
->()('@harness/cli/ThreadCatalog') {}
+>()('@harness/thread-runtime/ThreadCatalog') {}
+
+const findStoredThread = (sql: SqlClient.SqlClient) =>
+  SqlSchema.findOneOption({
+    Request: ThreadId,
+    Result: StoredThread,
+    execute: (id) => sql`
+    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, tool_mode AS toolMode
+    FROM threads WHERE id = ${id}
+  `,
+  })
+
+export const readStoredThread = (filename: string, id: ThreadId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+
+    return yield* findStoredThread(sql)(id)
+  }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
 
 const makeThreadCatalog = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
@@ -89,14 +106,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     `,
   })
 
-  const find = SqlSchema.findOneOption({
-    Request: ThreadId,
-    Result: StoredThread,
-    execute: (id) => sql`
-      SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, tool_mode AS toolMode
-      FROM threads WHERE id = ${id}
-    `,
-  })
+  const find = findStoredThread(sql)
 
   const update = SqlSchema.void({
     Request: Schema.Struct({ id: ThreadId, ...ThreadSettings.fields }),
@@ -206,7 +216,7 @@ export class RunObservation extends Context.Service<
     readonly subscribe: Effect.Effect<PubSub.Subscription<RunOutput>, never, Scope.Scope>
     readonly usage: Effect.Effect<RunUsage>
   }
->()('@harness/cli/RunObservation') {}
+>()('@harness/thread-runtime/RunObservation') {}
 
 const observeRun = Layer.effectContext(
   Effect.gen(function* () {
@@ -277,6 +287,17 @@ const workTools = workToolsLayer.pipe(
 
 export const liveProviders = (cwd: string) =>
   modelRouterLayer([codexLayerBun, claudeLayer({ cwd }).pipe(Layer.provide(BunServices.layer))])
+
+export const runtimeConfiguration = (
+  thread: Pick<StoredThread, 'systemPrompt' | 'toolMode'> &
+    Omit<typeof ModelSettings.Service, 'toolMode'>,
+): typeof ModelSettings.Service => ({
+  model: thread.model,
+  thinking: thread.thinking,
+  speed: thread.speed,
+  systemPrompt: thread.systemPrompt,
+  toolMode: thread.toolMode === 'code' ? 'code-mode' : 'direct',
+})
 
 export const harnessRuntimeLayer = (
   filename: string,

@@ -1,0 +1,101 @@
+import type { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+
+type Entry = ThreadDetail['timeline'][number]
+
+type Tool = Extract<Entry, { _tag: 'Tool' }>
+
+type ToolEvent = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
+
+const toolKey = ({ runId, toolCallId, nested }: ToolEvent) =>
+  JSON.stringify([runId, toolCallId, nested?.cellId])
+
+const messages = (history: ReadonlyArray<ThreadEvent>) => {
+  const pending = new Map<InputId, string>()
+  const entries: Array<Entry> = []
+
+  for (const event of history) {
+    if (event._tag === 'InputQueued') {
+      pending.set(event.inputId, event.text)
+    }
+
+    if (event._tag === 'InputAccepted') {
+      const text = pending.get(event.inputId)
+
+      if (text !== undefined) {
+        entries.push({ _tag: 'Message', sequence: event.sequence, role: 'User', text })
+
+        pending.delete(event.inputId)
+      }
+    }
+
+    if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
+      entries.push({
+        _tag: 'Message',
+        sequence: event.sequence,
+        role: 'Assistant',
+        text: event.item.text,
+      })
+    }
+  }
+
+  return entries
+}
+
+const toolNames = (history: ReadonlyArray<ThreadEvent>) => {
+  const names = new Map<RunId, Map<ToolCallId, string>>()
+
+  for (const event of history) {
+    if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
+      const map = names.get(event.runId) ?? new Map<ToolCallId, string>()
+
+      map.set(event.item.toolCallId, event.item.name)
+
+      names.set(event.runId, map)
+    }
+  }
+
+  return names
+}
+
+const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
+  const names = toolNames(history)
+  const tools = new Map<string, Tool>()
+
+  for (const event of history) {
+    if (event._tag === 'ToolCallStarted') {
+      const name =
+        event.nested?.name ?? names.get(event.runId)?.get(event.toolCallId) ?? 'Tool call'
+
+      tools.set(toolKey(event), {
+        _tag: 'Tool',
+        sequence: event.sequence,
+        name,
+        detail: '',
+        result: 'Started',
+        succeeded: false,
+      })
+    }
+
+    if (event._tag === 'ToolCallFinished') {
+      const key = toolKey(event)
+      const tool = tools.get(key)
+
+      if (tool) {
+        tools.set(key, {
+          ...tool,
+          result: event.outcome._tag,
+          succeeded: event.outcome._tag === 'Completed',
+        })
+      }
+    }
+  }
+
+  return tools.values()
+}
+
+export const projectTimeline = (history: ReadonlyArray<ThreadEvent>): ThreadDetail['timeline'] =>
+  [...messages(history), ...toolCalls(history)].sort(
+    (left, right) => left.sequence - right.sequence,
+  )

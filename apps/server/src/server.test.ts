@@ -1,0 +1,165 @@
+import { Database } from 'bun:sqlite'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import { Effect, Exit, FileSystem, Layer, Redacted, Scope } from 'effect'
+import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import { RpcClient, RpcSerialization } from 'effect/rpc'
+
+import { serveWorkspace } from './server.ts'
+import { localWorkspace } from './workspace.ts'
+
+const scope = Scope.makeUnsafe()
+const id = ThreadId.make('dossier-review')
+const access = Redacted.make('workspace-test-token')
+
+const seedDatabase = (filename: string) => {
+  using db = new Database(filename, { create: true })
+
+  db.run(`CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, system_prompt TEXT, model TEXT, thinking TEXT, speed TEXT, tool_mode TEXT);
+    CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence));`)
+
+  db.run('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)', [
+    id,
+    '/work/cases',
+    'private system prompt',
+    'gpt-6.2-sol',
+    'high',
+    'standard',
+    'code',
+  ])
+
+  const events = [
+    {
+      _tag: 'InputQueued',
+      inputId: 'first',
+      text: 'Review the dossier\nKeep the saved progress.',
+      delivery: 'FollowUp',
+    },
+    { _tag: 'InputAccepted', inputId: 'first', runId: 'run-1' },
+    {
+      _tag: 'InputQueued',
+      inputId: 'pending',
+      text: 'This input is still pending.',
+      delivery: 'FollowUp',
+    },
+    {
+      _tag: 'ToolCallStarted',
+      runId: 'run-1',
+      toolCallId: 'call-1',
+      nested: { cellId: 'cell-1', line: 1, name: 'read', arguments: { path: 'private.txt' } },
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId: 'run-1',
+      toolCallId: 'call-1',
+      outcome: { _tag: 'Completed', content: 'private tool output' },
+      nested: { cellId: 'cell-1', line: 1 },
+    },
+    {
+      _tag: 'ItemCompleted',
+      runId: 'run-1',
+      responseId: 'response-1',
+      item: { _tag: 'AssistantText', text: 'The dossier is ready.' },
+    },
+    { _tag: 'RunEnded', runId: 'run-1' },
+  ]
+
+  for (const [index, event] of events.entries()) {
+    db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [id, index + 1, JSON.stringify(event)])
+  }
+}
+
+let url: URL
+
+beforeAll(async () => {
+  url = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-server-test-' })
+    const database = join(directory, 'threads.sqlite')
+
+    seedDatabase(database)
+
+    const server = yield* serveWorkspace({
+      port: 0,
+      token: access,
+      workspace: localWorkspace(database),
+    })
+
+    return server.url
+  }).pipe(
+    Effect.provideService(Scope.Scope, scope),
+    Effect.provide(BunServices.layer),
+    Effect.runPromise,
+  )
+})
+
+afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+
+test('requires the local origin and access token for workspace RPC', async () => {
+  const rpc = new URL(workspaceRpcPath, url)
+  const token = `Bearer ${Redacted.value(access)}`
+
+  const noAccess = await fetch(rpc, { method: 'POST', headers: { Origin: url.origin } })
+
+  const otherOrigin = await fetch(rpc, {
+    method: 'POST',
+    headers: { Origin: 'https://other.example', Authorization: token },
+  })
+
+  expect(noAccess.status).toBe(401)
+  expect(otherOrigin.status).toBe(403)
+})
+
+test('reads saved thread history without pending input or private tool payloads', async () => {
+  const result = await Effect.gen(function* () {
+    const http = Layer.effect(
+      HttpClient.HttpClient,
+      Effect.map(
+        HttpClient.HttpClient,
+        HttpClient.mapRequest(
+          HttpClientRequest.setHeaders({
+            Origin: url.origin,
+            Authorization: `Bearer ${Redacted.value(access)}`,
+          }),
+        ),
+      ),
+    ).pipe(Layer.provide(FetchHttpClient.layer))
+
+    const protocol = RpcClient.layerProtocolHttp({ url: new URL(workspaceRpcPath, url).href }).pipe(
+      Layer.provide([http, RpcSerialization.layerJson]),
+    )
+
+    const client = yield* RpcClient.make(WorkspaceRpc).pipe(Effect.provide(protocol))
+
+    return { workspace: yield* client.GetWorkspace(), thread: yield* client.GetThread({ id }) }
+  }).pipe(Effect.scoped, Effect.runPromise)
+
+  expect(result.workspace).toEqual({
+    preview: false,
+    threads: [
+      {
+        id,
+        project: '/work/cases',
+        projectName: 'cases',
+        title: 'Review the dossier',
+        provider: 'Codex',
+        status: 'Done',
+      },
+    ],
+  })
+
+  expect(result.thread.timeline).toEqual([
+    {
+      _tag: 'Message',
+      sequence: 2,
+      role: 'User',
+      text: 'Review the dossier\nKeep the saved progress.',
+    },
+    { _tag: 'Tool', sequence: 4, name: 'read', detail: '', result: 'Completed', succeeded: true },
+    { _tag: 'Message', sequence: 6, role: 'Assistant', text: 'The dossier is ready.' },
+  ])
+})

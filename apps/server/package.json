@@ -1,0 +1,13 @@
+{
+  "name": "@harness/server",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@effect/sql-sqlite-bun": "catalog:",
+    "@harness/agent-loop": "workspace:*",
+    "@harness/contracts": "workspace:*",
+    "@harness/thread-runtime": "workspace:*",
+    "effect": "catalog:"
+  }
+}

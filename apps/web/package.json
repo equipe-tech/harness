@@ -1,0 +1,15 @@
+{
+  "name": "@harness/web",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#components/*": "./src/components/*.ts"
+  },
+  "scripts": {
+    "build": "bun build src/main.ts --target browser --outdir dist --minify"
+  },
+  "dependencies": {
+    "@harness/contracts": "workspace:*",
+    "effect": "catalog:"
+  }
+}

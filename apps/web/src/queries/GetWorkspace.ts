@@ -1,0 +1,20 @@
+import { Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Effect } from 'effect'
+import { Query } from 'effect/ui'
+
+import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
+
+export class GetWorkspace extends Query.Service<GetWorkspace>()('workspace/GetWorkspace', {
+  args: {},
+  success: Workspace,
+  error: WorkspaceError,
+  staleTime: 0,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return () => client.GetWorkspace().pipe(Effect.mapError(workspaceFailure))
+    }),
+  )
+}
