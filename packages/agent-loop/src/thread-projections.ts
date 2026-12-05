@@ -1,4 +1,4 @@
-import type { CellId, ResponseId, RunId } from '@harness/contracts/ids'
+import type { CellId, InputId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
@@ -275,6 +275,13 @@ export const contextMessages = ({
 export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<ModelMessage> =>
   contextMessages(modelContext(events))
 
+export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
+  events.find(
+    (event): event is Extract<ThreadEvent, { _tag: 'InputQueued' | 'QuestionAnswered' }> =>
+      (event._tag === 'InputQueued' || event._tag === 'QuestionAnswered') &&
+      event.inputId === inputId,
+  )
+
 export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
   const queued = new Map<PendingInput['inputId'], PendingInput>()
   let accountChange = 0
@@ -300,6 +307,7 @@ export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
 
 export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<FinishedCall> => {
   const calls = toolProgress(events)
+  const question = projectPendingQuestion(events)
   const recovered: Array<FinishedCall> = []
 
   for (const event of events) {
@@ -314,7 +322,10 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
 
     const call = calls.get(callKey(runId, toolCallId))
 
-    if (call?._tag === 'ToolCallFinished') {
+    if (
+      call?._tag === 'ToolCallFinished' ||
+      (question?.runId === runId && question.toolCallId === toolCallId)
+    ) {
       continue
     }
 
@@ -326,21 +337,25 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
     })
   }
 
-  for (const event of calls.values()) {
-    if (event._tag === 'ToolCallStarted' && event.nested) {
+  return recovered.concat(
+    Array.from(calls.values()).flatMap((event): ReadonlyArray<FinishedCall> => {
+      if (event._tag !== 'ToolCallStarted' || !event.nested) {
+        return []
+      }
+
       const { cellId, line } = event.nested
 
-      recovered.push({
-        _tag: 'ToolCallFinished',
-        runId: event.runId,
-        toolCallId: event.toolCallId,
-        nested: { cellId, line },
-        outcome: { _tag: 'InterruptedByRestart' },
-      })
-    }
-  }
-
-  return recovered
+      return [
+        {
+          _tag: 'ToolCallFinished',
+          runId: event.runId,
+          toolCallId: event.toolCallId,
+          nested: { cellId, line },
+          outcome: { _tag: 'InterruptedByRestart' },
+        },
+      ]
+    }),
+  )
 }
 
 export const recoverCells = (
@@ -396,6 +411,8 @@ export const projectThreadRun = (events: ReadonlyArray<ThreadEvent>): ThreadRun 
   const last = events.findLast(
     (event) =>
       event._tag === 'InputAccepted' ||
+      event._tag === 'QuestionAsked' ||
+      event._tag === 'QuestionAnswered' ||
       event._tag === 'RunPaused' ||
       event._tag === 'RunCancelled' ||
       event._tag === 'RunEnded',
@@ -403,6 +420,8 @@ export const projectThreadRun = (events: ReadonlyArray<ThreadEvent>): ThreadRun 
 
   switch (last?._tag) {
     case 'InputAccepted':
+    case 'QuestionAsked':
+    case 'QuestionAnswered':
       return { runId: last.runId }
     case 'RunPaused':
       return { runId: last.runId, failure: { reason: last.reason, message: last.message } }
@@ -411,6 +430,26 @@ export const projectThreadRun = (events: ReadonlyArray<ThreadEvent>): ThreadRun 
     default:
       return {}
   }
+}
+
+export type PendingQuestion = Extract<ThreadEvent, { _tag: 'QuestionAsked' }>
+
+export const projectPendingQuestion = (
+  events: ReadonlyArray<ThreadEvent>,
+): PendingQuestion | undefined => {
+  const runId = projectThreadRun(events).runId
+
+  if (runId === undefined) {
+    return undefined
+  }
+
+  const question = events.findLast(
+    (event) =>
+      (event._tag === 'QuestionAsked' || event._tag === 'QuestionAnswered') &&
+      event.runId === runId,
+  )
+
+  return question?._tag === 'QuestionAsked' ? question : undefined
 }
 
 export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<RunId> =>

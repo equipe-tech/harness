@@ -139,7 +139,7 @@ test('yields on input, preserves nested locks and events, and replays only cell 
     .filter((event) => event._tag === 'ToolCallFinished')
     .filter(({ nested }) => nested !== undefined)
 
-  expect(first.tools.map(({ name }) => name)).toEqual(['exec', 'wait'])
+  expect(first.tools.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
   expect(first.tools[0]?.description).toContain('tools.change(args:')
 
   expect(nested).toMatchObject([

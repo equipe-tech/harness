@@ -99,7 +99,10 @@ test('interrupts a response without discarding closed items or stopping started 
     thinking: 'low',
     speed: 'fast',
     systemPrompt: 'Fixture prompt',
-    tools: [{ name: 'read', description: 'Run read', inputSchema: { type: 'object' } }],
+    tools: [
+      { name: 'read', description: 'Run read', inputSchema: { type: 'object' } },
+      { name: 'ask' },
+    ],
   })
 
   expect(Object.keys(initial.tools[0] ?? {}).sort()).toEqual(['description', 'inputSchema', 'name'])
@@ -199,7 +202,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       responseId: request.responseId,
       model: 'stub',
       usage,
-      promptCharacters: 16,
+      promptCharacters: request.systemPrompt.length + JSON.stringify(request.tools).length,
     },
   ])
 })

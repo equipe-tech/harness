@@ -242,6 +242,11 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
   return ModelProvider.of({
     models: claudeModels,
     stream: (request) => Stream.unwrap(serve(request)),
+    releaseSession: ({ threadId }) =>
+      sessions.take(threadId).pipe(
+        Effect.flatMap((session) => session?.process.retire ?? Effect.void),
+        Effect.uninterruptible,
+      ),
   })
 })
 

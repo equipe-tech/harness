@@ -12,8 +12,9 @@ import {
   heldBeforeCut,
   latestCompaction,
   modelContext,
+  projectPendingQuestion,
 } from './thread-projections.ts'
-import type { HistoryEntry, ModelMessage } from './thread-projections.ts'
+import type { HistoryEntry, ModelMessage, PendingQuestion } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
 export type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
@@ -102,13 +103,33 @@ export const estimateContext = (
   }
 }
 
+const lastKeptResponse = (
+  tail: ReadonlyArray<HistoryEntry>,
+  pending: PendingQuestion | undefined,
+) => {
+  const question =
+    pending === undefined
+      ? -1
+      : tail.findIndex(
+          (entry) =>
+            entry._tag === 'Response' &&
+            entry.runId === pending.runId &&
+            entry.response.items.some(
+              (item) => item._tag === 'ToolCall' && item.toolCallId === pending.toolCallId,
+            ),
+        )
+
+  return question >= 0 ? question : tail.findLastIndex(({ _tag }) => _tag === 'Response')
+}
+
 const cutCandidates = (
   tail: ReadonlyArray<HistoryEntry>,
   size: (entry: HistoryEntry) => number,
   retained: number,
   releasesHeld: boolean,
+  pending: PendingQuestion | undefined,
 ): ReadonlyArray<HistoryEntry> => {
-  const lastResponse = tail.findLastIndex(({ _tag }) => _tag === 'Response')
+  const lastResponse = lastKeptResponse(tail, pending)
   const latest = tail[lastResponse]
 
   if (!latest || (lastResponse === 0 && !releasesHeld)) {
@@ -207,6 +228,7 @@ export const planCompaction = (
       (entry) => (held(entry) ? 0 : entryTokens(entry)),
       retained - heldTokens,
       context.held.some((entry) => !held(entry)),
+      projectPendingQuestion(events),
     )
       .values()
       .map(compact),

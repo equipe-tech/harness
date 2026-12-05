@@ -1,7 +1,9 @@
 import type { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Clock, Deferred, Duration, Effect, Fiber, Option, PubSub, Stream } from 'effect'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { Clock, Deferred, Duration, Effect, Fiber, Option, PubSub, Result, Stream } from 'effect'
 import type { Scope, TxReentrantLock } from 'effect'
 
+import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import type { ResponseItem } from './thread-projections.ts'
@@ -38,6 +40,41 @@ type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
 
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
+type QuestionAsked = Extract<ThreadEventData, { _tag: 'QuestionAsked' }>
+
+const responseEndEvent = (request: ModelRequest, { usage }: ResponseEnded) =>
+  ({
+    _tag: 'ResponseEnded',
+    runId: request.runId,
+    responseId: request.responseId,
+    model: request.model,
+    usage,
+    promptCharacters: promptCharacters(request),
+  }) satisfies ThreadEventData
+
+export const responseFailure = ({
+  response,
+  ended,
+  interrupted,
+}: {
+  readonly response: Result.Result<void, ProviderError | ThreadStoreError>
+  readonly ended: Option.Option<ResponseEnded>
+  readonly interrupted: boolean
+}) => {
+  if (Result.isFailure(response)) {
+    return response.failure
+  }
+
+  if (Option.isNone(ended) && !interrupted) {
+    return new ProviderError({
+      reason: 'MissingResponseEnd',
+      message: 'The provider stream ended without a response end.',
+    })
+  }
+
+  return undefined
+}
+
 export const promptCharacters = ({
   systemPrompt,
   tools,
@@ -54,6 +91,9 @@ export const makeResponseRunner = (
     { run, request, stop, executeCall }: Streaming,
     item: ResponseItem,
     scope: Scope.Scope,
+    stageQuestion: (
+      item: Extract<ResponseItem, { _tag: 'ToolCall' }>,
+    ) => Effect.Effect<void, ThreadStoreError>,
   ) =>
     Effect.gen(function* () {
       const { threadId, runId, responseId } = request
@@ -75,6 +115,12 @@ export const makeResponseRunner = (
 
       run.callIds.add(toolCallId)
 
+      if (name === askTool.name) {
+        yield* stageQuestion(item)
+
+        return Option.none<ToolFiber>()
+      }
+
       return Option.some(
         yield* Effect.forkIn(
           executeCall(threadId, run, { toolCallId, name, arguments: args }, project, stop).pipe(
@@ -86,13 +132,46 @@ export const makeResponseRunner = (
       )
     })
 
-  return (phase: Streaming, settle: Effect.Effect<void>) =>
+  const streamResponse = (phase: Streaming, settle: Effect.Effect<void>) =>
     Effect.scopedWith((toolScope) =>
       Effect.gen(function* () {
         const tools: Array<ToolFiber> = []
         const { request, stop, startAt } = phase
         let ended = Option.none<ResponseEnded>()
+        let question: QuestionAsked | undefined
+        let asked = false
         let produced = false
+
+        const stageQuestion = ({
+          toolCallId,
+          arguments: args,
+        }: Extract<ResponseItem, { _tag: 'ToolCall' }>) =>
+          Effect.gen(function* () {
+            const { threadId, runId } = request
+            const decoded = decodeAsk(args)
+
+            asked = true
+
+            if (Option.isSome(decoded) && question === undefined) {
+              const { question: text, options = [] } = decoded.value
+
+              question = { _tag: 'QuestionAsked', runId, toolCallId, question: text, options }
+
+              return
+            }
+
+            yield* store.append(threadId, {
+              _tag: 'ToolCallFinished',
+              runId,
+              toolCallId,
+              outcome: {
+                _tag: 'Failed',
+                message: Option.isNone(decoded)
+                  ? 'Ask requires a non-empty question and optional text options.'
+                  : 'Only one question can be pending at a time.',
+              },
+            })
+          })
 
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
@@ -124,7 +203,7 @@ export const makeResponseRunner = (
               case 'ItemClosed': {
                 produced = true
 
-                const tool = yield* closeItem(phase, event.item, toolScope)
+                const tool = yield* closeItem(phase, event.item, toolScope, stageQuestion)
 
                 if (Option.isSome(tool)) {
                   tools.push(tool.value)
@@ -133,14 +212,9 @@ export const makeResponseRunner = (
                 return true
               }
               case 'ResponseEnded': {
-                yield* store.append(request.threadId, {
-                  _tag: 'ResponseEnded',
-                  runId: request.runId,
-                  responseId: request.responseId,
-                  model: request.model,
-                  usage: event.usage,
-                  promptCharacters: promptCharacters(request),
-                })
+                if (question === undefined) {
+                  yield* store.append(request.threadId, responseEndEvent(request, event))
+                }
 
                 ended = Option.some(event)
 
@@ -169,7 +243,53 @@ export const makeResponseRunner = (
 
         yield* Fiber.joinAll(tools)
 
-        return { response, ended, produced, toolsRan: tools.length > 0, interrupted }
+        return {
+          response,
+          ended,
+          produced,
+          toolsRan: asked || tools.length > 0,
+          interrupted,
+          question,
+        }
       }),
     )
+
+  const settleQuestion = Effect.fnUntraced(function* (
+    { request, stop }: Streaming,
+    { question, ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
+    closeCells: Effect.Effect<void>,
+  ) {
+    if (question === undefined) {
+      return false
+    }
+
+    const end = Option.map(ended, (event) => responseEndEvent(request, event))
+    const stopped = Deferred.isDoneUnsafe(stop)
+
+    if (Option.isSome(end) && Result.isSuccess(response) && !stopped) {
+      yield* provider.releaseSession?.(request) ?? Effect.void
+
+      yield* closeCells
+
+      yield* store.appendBatch(request.threadId, [end.value, question])
+
+      return true
+    }
+
+    yield* store.appendBatch(request.threadId, [
+      ...Option.toArray(end),
+      {
+        _tag: 'ToolCallFinished',
+        runId: question.runId,
+        toolCallId: question.toolCallId,
+        outcome: stopped
+          ? { _tag: 'Cancelled' }
+          : { _tag: 'Failed', message: 'The response did not finish asking the question.' },
+      },
+    ])
+
+    return false
+  })
+
+  return { streamResponse, settleQuestion }
 }

@@ -329,7 +329,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
       const registry = ToolRegistry.make([tool])
       const execute = makeToolPipeline(store, registry, directories)
 
-      const runner = makeResponseRunner(
+      const { streamResponse: runner } = makeResponseRunner(
         store,
         {
           models: [],

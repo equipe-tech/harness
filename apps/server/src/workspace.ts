@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import { projectThreadRun } from '@harness/agent-loop/thread-projections'
+import { projectPendingQuestion, projectThreadRun } from '@harness/agent-loop/thread-projections'
 import { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
@@ -174,6 +174,7 @@ const makeReader = Effect.gen(function* () {
 
         const base: ThreadDetail = {
           ...toSummary(row.value, runId === undefined ? 'Done' : 'Open'),
+          ...(projectPendingQuestion(saved) && { status: 'Waiting' }),
           host: machineName(),
           model: row.value.model,
           thinking: row.value.thinking,

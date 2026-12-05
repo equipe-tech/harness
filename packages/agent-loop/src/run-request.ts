@@ -1,0 +1,80 @@
+import { ResponseId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Effect, Option } from 'effect'
+
+import { planCompaction } from './history-compaction.ts'
+import type { FileOperations } from './history-summary.ts'
+import type {
+  ModelCapability,
+  ModelRequest,
+  ModelSettings,
+  ProviderError,
+} from './model-provider.ts'
+import {
+  contextMessages,
+  modelContext,
+  modelHistory,
+  runAccount,
+  withAcceptedInput,
+} from './thread-projections.ts'
+import type { PendingInput } from './thread-projections.ts'
+import type { ThreadStore } from './thread-store.ts'
+
+export const makeModelRequest = (
+  store: ThreadStore['Service'],
+  settings: ModelSettings['Service'],
+  model: Option.Option<ModelCapability>,
+  fileOperations: FileOperations,
+) =>
+  Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    history: ReadonlyArray<ThreadEvent>,
+    input: ReadonlyArray<PendingInput>,
+    tools: ModelRequest['tools'],
+    overflow?: ProviderError,
+  ) {
+    const planned = withAcceptedInput(history, input, runId)
+    const current = modelContext(planned)
+    const reason = overflow ? 'Overflow' : 'Trigger'
+
+    const compaction = Option.flatMap(model, (capability) =>
+      planCompaction(
+        {
+          events: planned,
+          runId,
+          model: capability,
+          systemPrompt: settings.systemPrompt,
+          tools,
+          fileOperations,
+          reason,
+        },
+        current,
+      ),
+    )
+
+    if (overflow && Option.isNone(compaction)) {
+      return yield* overflow
+    }
+
+    const accepted = yield* Effect.forEach(input, ({ inputId }) =>
+      store.append(threadId, { _tag: 'InputAccepted', inputId, runId }),
+    )
+
+    const events = [...history, ...accepted]
+
+    const messages = Option.isSome(compaction)
+      ? modelHistory([...events, yield* store.append(threadId, compaction.value)])
+      : contextMessages(current)
+
+    return {
+      ...settings,
+      threadId,
+      runId,
+      responseId: ResponseId.make(crypto.randomUUID()),
+      account: runAccount(events, runId),
+      messages,
+      tools,
+    } satisfies ModelRequest
+  })

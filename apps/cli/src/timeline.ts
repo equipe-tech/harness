@@ -75,6 +75,8 @@ const eventLine = (now: () => number) =>
 
         return `${nested ? nestedPrefix(nested) : ''}Result (${toolCallId.slice(0, 12)}) ${outcome._tag}${text ? `: ${text}` : ''}`
       },
+      QuestionAsked: () => undefined,
+      QuestionAnswered: () => 'Answer accepted.',
       ProviderAccountBound: () => undefined,
       ProviderAccountChanged: () => 'Provider account changed.',
       HistoryCompacted: () => 'History compacted.',

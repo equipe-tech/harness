@@ -101,8 +101,8 @@ test('passes a command session between nested tools inside one cell', async () =
   expect(execDescription).toContain('tools.write_stdin(')
 
   expect(offered).toEqual([
-    ['exec', 'wait'],
-    ['exec', 'wait'],
+    ['exec', 'wait', 'ask'],
+    ['exec', 'wait', 'ask'],
   ])
 
   expect(

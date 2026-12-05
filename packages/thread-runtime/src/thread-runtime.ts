@@ -348,6 +348,9 @@ const observeRun = Layer.effectContext(
       cacheWrite: 0,
     })
 
+    const publish = (threadId: ThreadId, event: ThreadEvent) =>
+      PubSub.publish(output, { _tag: 'EventAppended', threadId, event })
+
     return Context.make(RunObservation, {
       subscribe: PubSub.subscribe(output),
       usage: Ref.get(usage),
@@ -357,15 +360,22 @@ const observeRun = Layer.effectContext(
         append: (threadId, data) =>
           appends.withPermit(
             store.append(threadId, data).pipe(
-              Effect.tap((event) =>
-                PubSub.publish(output, { _tag: 'EventAppended', threadId, event }),
-              ),
+              Effect.tap((event) => publish(threadId, event)),
               Effect.uninterruptible,
             ),
           ),
+        appendBatch: (threadId, events) =>
+          appends.withPermit(
+            store
+              .appendBatch(threadId, events)
+              .pipe(
+                Effect.tap(Effect.forEach((event) => publish(threadId, event), { discard: true })),
+                Effect.uninterruptible,
+              ),
+          ),
       }),
       Context.add(ModelProvider, {
-        models: provider.models,
+        ...provider,
         stream: (request) =>
           provider.stream(request).pipe(
             Stream.tap((event) => {
