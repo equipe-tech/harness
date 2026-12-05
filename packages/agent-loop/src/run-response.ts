@@ -4,7 +4,6 @@ import type { Scope, TxReentrantLock } from 'effect'
 
 import { ProviderError } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
-import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
 
@@ -52,7 +51,7 @@ export const makeResponseRunner = (
 ) => {
   const closeItem = (
     { run, request, stop, executeCall }: Streaming,
-    item: ResponseItem,
+    { item, itemIndex }: Extract<ProviderEvent, { _tag: 'ItemClosed' }>,
     scope: Scope.Scope,
   ) =>
     Effect.gen(function* () {
@@ -65,7 +64,12 @@ export const makeResponseRunner = (
         })
       }
 
-      yield* store.append(threadId, { _tag: 'ItemCompleted', runId, responseId, item })
+      const completed = { _tag: 'ItemCompleted', runId, responseId, item } as const
+
+      yield* store.append(
+        threadId,
+        itemIndex === undefined ? completed : { ...completed, itemIndex },
+      )
 
       if (item._tag !== 'ToolCall') {
         return Option.none<ToolFiber>()
@@ -124,7 +128,7 @@ export const makeResponseRunner = (
               case 'ItemClosed': {
                 produced = true
 
-                const tool = yield* closeItem(phase, event.item, toolScope)
+                const tool = yield* closeItem(phase, event, toolScope)
 
                 if (Option.isSome(tool)) {
                   tools.push(tool.value)

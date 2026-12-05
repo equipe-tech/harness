@@ -94,7 +94,12 @@ const chunked = (data: string) =>
 test('streams text, signed reasoning, multiple closed tool calls and one terminal usage event', async () => {
   const data = [
     frame('response.output_text.delta', { output_index: 0, delta: 'Café' }),
+    frame('response.output_text.delta', { output_index: 1, delta: 'Prêt' }),
     item({ type: 'future_output_item' }),
+    frame('response.output_item.done', {
+      output_index: 1,
+      item: { type: 'message', content: [{ type: 'output_text', text: 'Prêt' }] },
+    }),
     frame('response.output_item.done', {
       output_index: 0,
       item: {
@@ -119,8 +124,10 @@ test('streams text, signed reasoning, multiple closed tool calls and one termina
   expect(await invoke(() => Effect.succeed(chunked(data)))).toMatchObject({
     _tag: 'Success',
     success: [
-      { _tag: 'TextDelta', text: 'Café' },
-      { _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'Café' } },
+      { _tag: 'TextDelta', itemIndex: 0, text: 'Café' },
+      { _tag: 'TextDelta', itemIndex: 1, text: 'Prêt' },
+      { _tag: 'ItemClosed', itemIndex: 1, item: { _tag: 'AssistantText', text: 'Prêt' } },
+      { _tag: 'ItemClosed', itemIndex: 0, item: { _tag: 'AssistantText', text: 'Café' } },
       {
         _tag: 'ItemClosed',
         item: {

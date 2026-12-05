@@ -99,25 +99,46 @@ export const makeTimeline = (
   { streamDeltas }: TimelineOptions,
 ): ((entry: RunOutput) => void) => {
   const describe = eventLine(now)
-  let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
+
+  let streamed:
+    | { readonly responseId: ResponseId; readonly items: Map<number | undefined, string> }
+    | undefined
+
   let cancelledRun: RunId | undefined
 
-  const renderDelta = ({ responseId, runId, text }: Extract<RunOutput, { _tag: 'TextDelta' }>) => {
+  const renderDelta = ({
+    responseId,
+    runId,
+    itemIndex,
+    text,
+  }: Extract<RunOutput, { _tag: 'TextDelta' }>) => {
     if (!streamDeltas || !text || runId === cancelledRun) {
       return
     }
 
-    const previous = streamed?.responseId === responseId ? streamed.text : ''
+    if (streamed?.responseId !== responseId) {
+      streamed = { responseId, items: new Map() }
+    }
 
-    streamed = { responseId, text: previous + text }
+    const { items } = streamed
+
+    items.set(itemIndex, (items.get(itemIndex) ?? '') + text)
 
     writer.text(text)
   }
 
-  const renderCommittedText = (responseId: ResponseId, text: string) => {
-    if (streamed?.responseId === responseId && streamed.text.startsWith(text)) {
-      streamed = { ...streamed, text: streamed.text.slice(text.length) }
-    } else {
+  const renderCommittedText = (responseId: ResponseId, text: string, itemIndex?: number) => {
+    const items = streamed?.responseId === responseId ? streamed.items : undefined
+    const draft = items?.get(itemIndex)
+    const matched = draft !== undefined && draft.startsWith(text)
+
+    if (itemIndex !== undefined) {
+      items?.delete(itemIndex)
+    } else if (matched) {
+      items?.set(undefined, draft.slice(text.length))
+    }
+
+    if (!matched) {
       writer.text(text)
     }
   }
@@ -131,7 +152,7 @@ export const makeTimeline = (
       return
     }
 
-    if (streamed.text) {
+    if (streamed.items.values().some(Boolean)) {
       const suffix = retrying ? ' The retry writes a new response.' : ''
 
       writer.line(`Discarded the uncommitted text above.${suffix}`)
@@ -150,7 +171,7 @@ export const makeTimeline = (
     switch (event._tag) {
       case 'ItemCompleted':
         if (event.item._tag === 'AssistantText') {
-          return renderCommittedText(event.responseId, event.item.text)
+          return renderCommittedText(event.responseId, event.item.text, event.itemIndex)
         }
 
         break

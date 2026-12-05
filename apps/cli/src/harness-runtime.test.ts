@@ -26,8 +26,10 @@ const scenario = async () => {
   const provider = scriptedProvider([
     () =>
       Stream.make(
-        { _tag: 'TextDelta', text: 'Reading the marker.' },
-        assistantText('Reading the marker.'),
+        { _tag: 'TextDelta', itemIndex: 0, text: 'Reading the marker.' },
+        { _tag: 'TextDelta', itemIndex: 1, text: 'Looking in the project.' },
+        { ...assistantText('Looking in the project.'), itemIndex: 1 },
+        { ...assistantText('Reading the marker.'), itemIndex: 0 },
         toolCall('read', 'read-marker', { path: 'marker.txt' }),
         { ...responseEnded('ToolUse'), usage },
       ),
@@ -106,6 +108,7 @@ test('prints committed assistant text only when no delta was printed for its res
   expect(printed).toEqual([
     'Input accepted.',
     'Reading the marker.',
+    'Looking in the project.',
     'Call read (read-marker): {"path":"marker.txt"}',
     'Result (read-marker) Completed: marker from the project',
     'Found the marker.',
