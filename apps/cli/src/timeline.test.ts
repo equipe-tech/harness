@@ -147,6 +147,55 @@ test('writes only committed text when deltas are not streamed', () => {
   ])
 })
 
+test('states no discard when a retry follows the commit of all streamed text', () => {
+  const threadId = ThreadId.make('thread')
+  const runId = RunId.make('run')
+  const responseId = ResponseId.make('failed')
+  const output: Array<readonly ['stdout' | 'stderr', string]> = []
+
+  const render = makeTimeline(
+    {
+      text: (text) => output.push(['stdout', text]),
+      line: (line) => output.push(['stderr', line]),
+    },
+    () => 0,
+    { streamDeltas: true },
+  )
+
+  render({ _tag: 'TextDelta', threadId, responseId, text: 'Committed.\n' })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: {
+      _tag: 'ItemCompleted',
+      sequence: 1,
+      runId,
+      responseId,
+      item: { _tag: 'AssistantText', text: 'Committed.\n' },
+    },
+  })
+
+  render({
+    _tag: 'EventAppended',
+    threadId,
+    event: {
+      _tag: 'ResponseRetryScheduled',
+      sequence: 2,
+      runId,
+      responseId,
+      reason: 'TransportFailed',
+      attempt: 1,
+      retryAt: 2000,
+    },
+  })
+
+  expect(output).toEqual([
+    ['stdout', 'Committed.\n'],
+    ['stderr', 'Model request failed (TransportFailed). Retry 1 in 2s.'],
+  ])
+})
+
 test('marks the streamed text of a response discarded for a retry', () => {
   expect(retriedResponse(true)).toEqual([
     ['stdout', 'Committed.\n'],
