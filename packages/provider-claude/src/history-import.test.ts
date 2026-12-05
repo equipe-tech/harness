@@ -50,6 +50,18 @@ test('retries a thinking-only cut with the original prompt and a cached prefix',
   })
 })
 
+test('retries a cut with whitespace and signed thinking using only the original prompt', () => {
+  const cut = response('cut-whitespace', ...keptReasoning.items, {
+    _tag: 'AssistantText',
+    text: '  \n',
+  })
+
+  expect(structuredHistory([prompt, cut], model, new Map(), '1h')).toEqual({
+    held: [],
+    last: { _tag: 'User', content: [{ type: 'text', text: 'Find the next prime.' }] },
+  })
+})
+
 test('retries a cut after complete text with a live user continuation', () => {
   expect(structuredHistory([prompt, keptText], model, new Map(), '1h')).toEqual({
     held: [
