@@ -135,6 +135,14 @@ const toolImportScenario = Effect.gen(function* () {
   )
 })
 
+const liveToolResultScenario = Effect.gen(function* () {
+  const first = request([user('tool')])
+
+  return yield* readEvents(
+    request([user('edited'), assistant(first, [toolResponse(0)]), outcome(0, 'live result')]),
+  )
+})
+
 const shortTtlImport = () =>
   withStubLog((path) =>
     run(
@@ -413,6 +421,7 @@ describe('history replay', () => {
   let imported: ReadonlyArray<ProviderEvent>
   let toolImport: ReadonlyArray<ProviderEvent>
   let shortTtl: Awaited<ReturnType<typeof shortTtlImport>>
+  let liveToolResult: ReadonlyArray<ProviderEvent>
   let fallback: ReadonlyArray<ProviderEvent>
   let aliasReplay: ReadonlyArray<ProviderEvent>
   let switchedAlias: ReadonlyArray<ProviderEvent>
@@ -425,6 +434,7 @@ describe('history replay', () => {
       run(aliasScenario, stubLayer({ env: { STUB_RESOLVED_MODEL: 'different-model' } })),
       run(toolImportScenario),
       shortTtlImport(),
+      run(liveToolResultScenario),
     ])
 
     imported = results[0]
@@ -438,6 +448,8 @@ describe('history replay', () => {
     toolImport = results[4]
 
     shortTtl = results[5]
+
+    liveToolResult = results[6]
   })
 
   test('retires a mismatched prefix and imports the supplied history as structured messages', () => {
@@ -460,6 +472,10 @@ describe('history replay', () => {
     expect(fallback).toContainEqual(
       text('USER: edited\n\nASSISTANT:\nREASONING: old thought\nold answer\n\nUSER: import'),
     )
+  })
+
+  test('sends a completed tool result that ends the history as the live prompt', () => {
+    expect(liveToolResult).toContainEqual(text('live result'))
   })
 
   test("keeps the operator's five-minute cache TTL for the CLI and the import marker", () => {
