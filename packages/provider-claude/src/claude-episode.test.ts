@@ -347,6 +347,48 @@ test('keeps a closed tool block unconfirmed until a later block or the stop reas
   expect(events).toEqual([{ _tag: 'TextDelta', text: 'Still' }])
 })
 
+const claimedToolCut = [
+  api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
+  api({
+    type: 'content_block_start',
+    index: 0,
+    content_block: { type: 'tool_use', id: 'toolu_claimed', name: 'mcp__custom-tools__sample' },
+  }),
+  api({
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'input_json_delta', partial_json: '{"index":0}' },
+  }),
+  api({ type: 'content_block_stop', index: 0 }),
+  {
+    type: 'control_request',
+    request_id: 'mcp-10',
+    request: {
+      subtype: 'mcp_message',
+      server_name: 'custom-tools',
+      message: {
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'tools/call',
+        params: {
+          name: 'sample',
+          arguments: { index: 0 },
+          _meta: { 'claudecode/toolUseId': 'toolu_claimed' },
+        },
+      },
+    },
+  },
+  cutStop,
+  ...continuation,
+]
+
+test('fails a response cut after its claimed final tool block without closing the call', async () => {
+  const { events, result } = await replay(claimedToolCut)
+
+  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'TransportFailed' } })
+  expect(events).toEqual([])
+})
+
 const answeredBeforeStop = (block: Schema.Json, deltas: ReadonlyArray<Schema.Json>) => [
   api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
   api({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Done' } }),
