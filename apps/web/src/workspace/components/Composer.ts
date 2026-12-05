@@ -103,19 +103,20 @@ export const sendButton = <M>(h: Html.H<M>, send: Send) =>
 
 type Stop<M> = {
   readonly stopping: boolean
-  readonly stop: () => M
+  readonly primary: boolean
+  readonly stop: (() => M) | undefined
 }
 
 export const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
   h.button
-    .class('send stop')
+    .class(stop.primary ? 'send stop' : 'send stop quiet')
     .attrs({
       type: 'button',
       'aria-label': stop.stopping ? 'Stopping run' : 'Stop run',
       'aria-busy': `${stop.stopping}`,
     })
-    .disabled(stop.stopping)
-    .on('click', stop.stop())
+    .disabled(stop.stopping || stop.stop === undefined)
+    .on('click', () => stop.stop?.())
     .children(icon(h, 'stop'))
 
 type Frame<M> = {
@@ -152,7 +153,7 @@ type Controls<M> = {
   readonly notice: string | undefined
   readonly edit: (text: string) => M
   readonly submit: () => M
-  readonly stop: () => M
+  readonly stop: (() => M) | undefined
 }
 
 const threadContext = <M>(h: Html.H<M>, thread: ThreadDetail) => [
@@ -200,12 +201,17 @@ const liveComposer = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<
     ],
     context: [
       ...threadContext(h, thread),
-      controls.running
-        ? stopButton(h, { stopping: controls.stopping, stop: controls.stop })
-        : sendButton(h, {
-            sending: controls.sending,
-            disabled: controls.locked || controls.text.trim().length === 0,
-          }),
+      (controls.running || controls.stop !== undefined) &&
+        stopButton(h, {
+          stopping: controls.stopping,
+          primary: controls.running,
+          stop: controls.stop,
+        }),
+      !controls.running &&
+        sendButton(h, {
+          sending: controls.sending,
+          disabled: controls.locked || controls.text.trim().length === 0,
+        }),
     ],
   })
 

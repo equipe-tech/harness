@@ -1,0 +1,42 @@
+import type { RunId } from '@harness/contracts/ids'
+import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
+
+type Reason = WorkspaceError['reason']
+
+const draftError: Record<Reason, string> = {
+  Unavailable: 'Could not confirm the send. Try again to check the same message.',
+  NotFound: 'This thread no longer exists.',
+  Unauthorized: 'Unlock Harness again to send a message.',
+  Busy: 'This thread is already running.',
+  InvalidSettings: 'This thread’s model settings or working directory are unavailable.',
+  InvalidInput: 'This message could not be accepted.',
+  ReadOnly: 'This workspace is read-only.',
+  UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
+}
+
+const stopError: Record<Reason, string> = {
+  Unavailable: 'Could not stop the run. Try again.',
+  NotFound: 'This thread no longer exists.',
+  Unauthorized: 'Unlock Harness again to stop the run.',
+  Busy: 'Another process is changing this run. Try again in a moment.',
+  InvalidSettings: 'This thread’s model settings or working directory are unavailable.',
+  InvalidInput: 'Could not stop the run. Try again.',
+  ReadOnly: 'This workspace is read-only.',
+  UncommittedChanges: 'Could not stop the run. Try again.',
+}
+
+export const runNotice = (
+  thread: Pick<ThreadDetail, 'execution' | 'runId'>,
+  draft: Reason | null,
+  stop: { readonly runId: RunId | null; readonly error: Reason | null },
+) => {
+  if (stop.error !== null && stop.runId === thread.runId) {
+    return stopError[stop.error]
+  }
+
+  if (draft !== null) {
+    return draftError[draft]
+  }
+
+  return thread.execution === 'Failed' ? 'The run stopped before it finished.' : undefined
+}

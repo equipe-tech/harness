@@ -64,7 +64,7 @@ Run `bun run dev` instead to open your local threads. Open the URL printed by th
 
 Set `HARNESS_PORT` to change the listening port. Set `HARNESS_DATABASE` to use a different SQLite file. By default, the server uses `~/.harness/threads.sqlite`.
 
-Select an existing thread to send a message with its saved settings. Press Enter to send and Shift+Enter for a new line. Leave the server running to keep the run active after closing or refreshing the browser. Select Stop to cancel a running thread.
+Select an existing thread to send a message with its saved settings. Press Enter to send and Shift+Enter for a new line. Leave the server running to keep the run active after closing or refreshing the browser. Select Stop to cancel a running thread or an open run that failed.
 
 Select New chat to start a thread. Choose the project, branch, and machine below the message field:
 

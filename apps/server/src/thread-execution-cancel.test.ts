@@ -5,7 +5,7 @@ import { BunServices } from '@effect/platform-bun'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import {
   ThreadCatalog,
@@ -38,10 +38,13 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
     const fs = yield* FileSystem.FileSystem
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-cancel-run-' })
     const database = join(directory, 'threads.sqlite')
+    const cwd = join(directory, 'project')
+
+    yield* fs.makeDirectory(cwd)
 
     const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
       catalog.create({
-        cwd: directory,
+        cwd,
         systemPrompt: 'Fixture system prompt.',
         model: 'stub',
         thinking: 'low',
@@ -64,11 +67,15 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
     const until = (done: (events: ReadonlyArray<ThreadEvent>) => boolean) =>
       events.pipe(Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: done }))
 
+    const openRun = until((saved) => Option.isSome(activeRun(saved))).pipe(
+      Effect.map((saved) => Option.getOrThrow(activeRun(saved))),
+    )
+
     const released = withThreadLock(database, id, Effect.void).pipe(
       Effect.retry(Schedule.spaced('20 millis')),
     )
 
-    return { database, id, execution, events, until, released }
+    return { fs, directory, database, cwd, id, execution, events, until, openRun, released }
   })
 
 const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
@@ -79,31 +86,41 @@ const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Sc
 const cancelled = (events: ReadonlyArray<ThreadEvent>) =>
   events.some((event) => event._tag === 'RunCancelled') && Option.isNone(activeRun(events))
 
-test('cancels a running browser run and releases the thread', async () => {
+const failure = (result: Result.Result<unknown, unknown>) =>
+  Result.isFailure(result) ? result.failure : undefined
+
+test('cancels the displayed running run and ignores a stale run ID', async () => {
   const entered = Deferred.makeUnsafe<void>()
 
   const provider = scriptedProvider([
     () => Stream.fromEffect(signal(entered).pipe(Effect.andThen(Effect.never))),
   ])
 
-  const { events, status } = await run(
+  const result = await run(
     Effect.gen(function* () {
-      const { id, execution, events, released } = yield* fixture(provider)
+      const { id, execution, events, openRun, released } = yield* fixture(provider)
 
       yield* execution.submit({ id, inputId: InputId.make('long'), text: 'Run for a while.' })
 
       yield* Deferred.await(entered)
 
-      yield* execution.cancel(id)
+      const runId = yield* openRun
+
+      yield* execution.cancel(id, RunId.make('earlier-run'))
+
+      const afterStale = yield* events
+
+      yield* execution.cancel(id, runId)
 
       yield* released
 
-      return { events: yield* events, status: execution.status(id) }
+      return { afterStale, events: yield* events, status: execution.status(id) }
     }),
   )
 
-  expect(cancelled(events)).toBe(true)
-  expect(status).toBeUndefined()
+  expect(result.afterStale.some((event) => event._tag === 'RunCancelled')).toBe(false)
+  expect(cancelled(result.events)).toBe(true)
+  expect(result.status).toBeUndefined()
 })
 
 test('cancels a failed run that the server still holds and stops its cells', async () => {
@@ -124,13 +141,13 @@ test('cancels a failed run that the server still holds and stops its cells', asy
 
       yield* execution.submit({ id, inputId: InputId.make('start'), text: 'Start the cell.' })
 
-      yield* until(
+      const failed = yield* until(
         (saved) =>
           Option.isSome(activeRun(saved)) &&
           execution.status(id, saved.at(-1)?.sequence) === 'Failed',
       )
 
-      yield* execution.cancel(id)
+      yield* execution.cancel(id, Option.getOrThrow(activeRun(failed)))
 
       yield* released
 
@@ -147,12 +164,13 @@ test('cancels a failed run that the server still holds and stops its cells', asy
   expect(status).toBeUndefined()
 })
 
-test('cancels an open run that no server process owns', async () => {
+test('cancels an open saved run after its working directory is gone', async () => {
   const provider = scriptedProvider([])
+  const orphan = RunId.make('orphan-run')
 
   const result = await run(
     Effect.gen(function* () {
-      const { database, id, execution, events } = yield* fixture(provider)
+      const { fs, database, cwd, id, execution, events } = yield* fixture(provider)
 
       yield* Effect.flatMap(ThreadStore, (store) =>
         Effect.gen(function* () {
@@ -166,23 +184,51 @@ test('cancels an open run that no server process owns', async () => {
           yield* store.append(id, {
             _tag: 'InputAccepted',
             inputId: InputId.make('orphan'),
-            runId: RunId.make('orphan-run'),
+            runId: orphan,
           })
         }),
       ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
-      const busy = yield* withThreadLock(database, id, execution.cancel(id).pipe(Effect.result))
+      const before = yield* events
 
-      yield* execution.cancel(id)
+      const refused = yield* withThreadLock(
+        database,
+        id,
+        Effect.zip(execution.cancel(id, orphan).pipe(Effect.result), events),
+      )
 
-      return { busy, events: yield* events }
+      yield* fs.remove(cwd, { recursive: true })
+
+      yield* execution.cancel(id, orphan)
+
+      return { before, refused, events: yield* events }
     }),
   )
 
-  expect(Result.isFailure(result.busy) ? result.busy.failure : undefined).toMatchObject({
-    _tag: 'WorkspaceError',
-    reason: 'Busy',
-  })
-
+  expect(failure(result.refused[0])).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
+  expect(result.refused[1]).toEqual(result.before)
   expect(cancelled(result.events)).toBe(true)
+})
+
+test('rejects an unknown thread without creating its lock file', async () => {
+  const provider = scriptedProvider([])
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { fs, directory, execution } = yield* fixture(provider)
+      const locks = join(directory, 'thread-locks')
+      const before = (yield* fs.exists(locks)) ? yield* fs.readDirectory(locks) : []
+
+      const unknown = yield* execution
+        .cancel(ThreadId.make('missing-thread'), RunId.make('missing-run'))
+        .pipe(Effect.result)
+
+      const after = (yield* fs.exists(locks)) ? yield* fs.readDirectory(locks) : []
+
+      return { unknown, before, after }
+    }),
+  )
+
+  expect(failure(result.unknown)).toMatchObject({ _tag: 'WorkspaceError', reason: 'NotFound' })
+  expect(result.after).toEqual(result.before)
 })

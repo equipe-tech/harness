@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
+import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
@@ -143,13 +144,18 @@ const makeReader = Effect.gen(function* () {
           Effect.provide(BunFileSystem.layer),
         )
 
-        const detail: ThreadDetail = {
+        const saved = history.map(({ sequence, data }) => ({ ...data, sequence }))
+        const runId = Option.getOrUndefined(activeRun(saved))
+
+        const base: ThreadDetail = {
           ...toSummary(row.value),
           host: machineName(),
           model: row.value.model,
           thinking: row.value.thinking,
-          timeline: projectTimeline(history.map(({ sequence, data }) => ({ ...data, sequence }))),
+          timeline: projectTimeline(saved),
         }
+
+        const detail = runId === undefined ? base : { ...base, runId }
 
         return branch === null ? detail : { ...detail, branch }
       }),
@@ -282,7 +288,7 @@ export const workspaceHandlers = Layer.mergeAll(
           ),
         GetThread: ({ id }) => Effect.flatMap(reader.revision(id), (revision) => get(id, revision)),
         SubmitThreadInput: execution.submit,
-        CancelThreadRun: ({ id }) => execution.cancel(id),
+        CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
         GetNewChat: () => folders.newChat,
         BrowseFolders: ({ path }) => folders.browse(path),
         AddProject: ({ path }) => folders.add(path),
