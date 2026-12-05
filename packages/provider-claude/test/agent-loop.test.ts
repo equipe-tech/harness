@@ -17,6 +17,8 @@ import { definition, stubLayer, withStubLog } from '../src/provider-claude.fixtu
 let history: ReadonlyArray<ModelMessage>
 let unknownHistory: ReadonlyArray<ModelMessage>
 let coldHistory: ReadonlyArray<ModelMessage>
+let waitingLog: string
+let resumedLog: string
 
 const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
   AgentLoop.layer.pipe(
@@ -99,6 +101,47 @@ beforeAll(async () => {
   unknownHistory = output.unknown
 
   coldHistory = output.cold
+})
+
+beforeAll(async () => {
+  const { output, log } = await withStubLog((path) => {
+    const database = join(dirname(path), 'ask.sqlite')
+    const provider = stubLayer({ env: { STUB_LOG: path } })
+
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const thread = ThreadId.make('ask-claude')
+
+        yield* loop.submit(thread, 'ask-user', 'Interrupt')
+
+        yield* loop.run(thread)
+
+        const waiting = yield* Effect.promise(() => Bun.file(path).text())
+
+        yield* loop.submit(thread, 'blue', 'Interrupt')
+
+        yield* loop.run(thread)
+
+        return waiting
+      }).pipe(Effect.provide(loopLayer(database, provider)), Effect.timeout('30 seconds')),
+    )
+  })
+
+  waitingLog = output
+
+  resumedLog = log
+})
+
+test('retires a held Claude MCP request before returning and imports the later answer', () => {
+  expect(waitingLog).toContain('"interrupt":true')
+  expect(waitingLog).not.toContain('"toolReply"')
+
+  expect(resumedLog).toContain(
+    '"importedToolResult":{"type":"tool_result","tool_use_id":"toolu_0","content":[{"type":"text","text":"blue"}]}',
+  )
+
+  expect(resumedLog).not.toContain('"toolReply"')
 })
 
 test('runs and commits an AgentLoop tool round through the Claude process', () => {

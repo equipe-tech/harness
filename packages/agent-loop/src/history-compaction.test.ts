@@ -123,6 +123,39 @@ test('keeps the last response when no tail fits', () => {
   expect(Option.map(compaction, ({ firstKept }) => firstKept)).toEqual(Option.some(7))
 })
 
+test('does not cut past a pending question even when later context is larger than the window', () => {
+  const responseId = ResponseId.make('ask-response')
+  const toolCallId = ToolCallId.make('ask-color')
+  const question = 'Which color?'
+
+  const events = sequenced([
+    ...turns(0, 4, 1000),
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId,
+      item: { _tag: 'ToolCall', name: 'ask', toolCallId, arguments: { question } },
+    },
+    { _tag: 'QuestionAsked', runId, toolCallId, question, options: [] },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('later-response'),
+      item: { _tag: 'AssistantText', text: 'x'.repeat(4000) },
+    },
+  ])
+
+  const compacted = Option.getOrThrow(plan(events))
+
+  expect(modelHistory(sequenced([...events, compacted]))).toContainEqual(
+    expect.objectContaining({
+      _tag: 'ModelResponse',
+      responseId,
+      items: [{ _tag: 'ToolCall', name: 'ask', toolCallId, arguments: { question } }],
+    }),
+  )
+})
+
 test('merges new excerpts into the stored excerpts of the previous compaction', () => {
   const first = sequenced(turns(0, 6, 400))
 
