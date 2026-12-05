@@ -63,15 +63,35 @@ test('retries a cut after complete text with a live user continuation', () => {
   })
 })
 
-test('imports the retry answer after a thinking-only cut without a separator', () => {
-  expect(
-    structuredHistory([prompt, keptReasoning, retryAnswer, nextPrompt], model, new Map(), '1h'),
-  ).toEqual({
+test.each([model, 'claude-sonnet-4-6'])(
+  'imports the retry answer without a separator after a thinking-only cut on %s',
+  (replayModel) => {
+    expect(
+      structuredHistory(
+        [prompt, keptReasoning, retryAnswer, nextPrompt],
+        replayModel,
+        new Map(),
+        '1h',
+      ),
+    ).toEqual({
+      held: [
+        { _tag: 'User', content: [{ type: 'text', text: 'Find the next prime.' }] },
+        {
+          _tag: 'Assistant',
+          content: [{ type: 'text', text: 'The answer is 17.', cache_control: cache }],
+        },
+      ],
+      last: { _tag: 'User', content: [{ type: 'text', text: 'And after that?' }] },
+    })
+  },
+)
+
+test('holds the original prompt when new input follows a thinking-only cut', () => {
+  expect(structuredHistory([prompt, keptReasoning, nextPrompt], model, new Map(), '1h')).toEqual({
     held: [
-      { _tag: 'User', content: [{ type: 'text', text: 'Find the next prime.' }] },
       {
-        _tag: 'Assistant',
-        content: [{ type: 'text', text: 'The answer is 17.', cache_control: cache }],
+        _tag: 'User',
+        content: [{ type: 'text', text: 'Find the next prime.', cache_control: cache }],
       },
     ],
     last: { _tag: 'User', content: [{ type: 'text', text: 'And after that?' }] },
