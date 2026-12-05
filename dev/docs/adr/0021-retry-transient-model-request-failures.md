@@ -96,7 +96,7 @@ The steps, the budget, and the limit for a requested wait are tuning choices in 
 
 2026-12-04: When the API stream is cut, Claude Code 2.1.337 does not fail. It closes the open blocks, sends `message_stop` without a `message_delta` that carries a stop reason, adds its own user message, and starts a second model request. The Claude provider fails such a response with `TransportFailed` and retires the process. It reports a content block as closed only when a later block starts or the `message_delta` carries the stop reason. A delta for another block or a `message_delta` without a stop reason confirms nothing. A block that the cut ended is therefore an open item of a failed response and never enters the history. A complete block that ends just before the cut is discarded with it.
 
-2026-12-05: [ADR-0024](0024-record-event-times-and-run-pauses.md) records `RunPaused` when `run` returns an error that leaves a run open. Retry scheduling and billing or account errors that end the run keep their existing paths.
+2026-12-05: [ADR-0024](0024-record-event-times-and-run-pauses.md) records `RunPaused` when `run` returns an error that leaves a run open. A billing restriction or account change records the failure on `RunEnded`. Neither changes retry scheduling.
 
 ## References
 

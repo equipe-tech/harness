@@ -8,15 +8,16 @@
 
 ## Context
 
-The browser needs to show when work happened and whether an open run stopped on an error. The server kept the failure in memory, so it could not recover it after a restart or see it when the CLI ran the thread.
+The browser needs to show when work happened and whether a run stopped on an error. The server kept the failure in memory, so it could not recover it after a restart or see it when the CLI ran the thread.
 
 ## Decision
 
-The thread store saves the Effect clock's epoch milliseconds when it appends an event. The agent loop saves a `RunPaused` event before it returns an error that leaves a run open. The thread history owns both facts.
+The thread store saves the Effect clock's epoch milliseconds when it appends an event. The agent loop records why a run stops before it returns an error. The thread history owns both facts.
 
 1. `ThreadEvent.recordedAt` is a number or `null`. The `recorded_at` column stays `NULL` for old rows. The store checks and adds the column in one write transaction so concurrent openers see one migration.
 2. `RunPaused` records the run ID, the provider error reason or `ThreadStoreFailed`, and a display message. The event does not contain raw causes or Claude CLI result text. If the store cannot record the pause, the loop reports the recording failure and preserves the original error.
-3. The server reads the latest run boundary. A pause marks the run failed until new input is accepted or the run ends or is cancelled. Live execution in this server takes precedence over the saved pause. The five-minute hold of the runtime, cells, and thread lock stays independent of that projection.
+3. A billing restriction or account change ends the run. `RunEnded` records the same reason and display message in an optional `failure` field. A successful end or an older event has no such field.
+4. One projection reads the latest run boundary. A pause or a failed end yields a failure notice. Accepting later input clears either notice. Cancelling a run or ending it without a failure also clears a pause. Live execution in this server takes precedence. The five-minute hold of the runtime, cells, and thread lock applies only to open runs and stays independent of the projection.
 
 ## Alternatives considered
 
@@ -25,7 +26,7 @@ The thread store saves the Effect clock's epoch milliseconds when it appends an 
 
 ## Consequences
 
-An open run without a recorded pause is still valid. A process that exits without returning a typed error leaves no new pause, and this decision does not infer a failure from that absence. A billing restriction or account change that ends the run does not produce a pause.
+An open run without a recorded pause is still valid. A process that exits without returning a typed error leaves no new pause, and this decision does not infer a failure from that absence. A failed end does not produce a pause or leave a run that the user can resume.
 
 ## References
 
