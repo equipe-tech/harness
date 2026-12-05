@@ -27,6 +27,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0020](adr/0020-run-cells-in-quickjs-workers.md) | QuickJS runs each cell in a Bun Worker | Accepted |
 | [0021](adr/0021-retry-transient-model-request-failures.md) | The agent loop retries a model request that fails for a transient reason | Accepted |
 | [0022](adr/0022-share-sqlite-file-locking.md) | A shared package owns SQLite file locking for credentials and threads | Accepted |
+| [0023](adr/0023-park-runs-for-user-questions.md) | A user question parks its run and releases execution resources | Accepted |
 | [0024](adr/0024-record-event-times-and-run-pauses.md) | Thread history records event times and run pauses | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
@@ -95,6 +96,12 @@ The browser shows a failure notice when the latest run boundary is `RunPaused` o
 If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread.
 
 The thread store records the Effect clock's epoch milliseconds on each event append. Events saved before this field had no recorded time and read as `null`. The thread store and catalog check their schemas without taking a write lock. If a schema is behind, its owner checks again and migrates it in one SQLite write transaction.
+
+### A user question
+
+When the model calls `ask`, the agent loop records the question after the response and its other tools finish. The run stays open, but the loop releases its cells and provider session. The server or CLI releases the thread lock. The timeline shows the question and its options.
+
+The next input answers the question. The loop records the answer and the tool result together. The next model request continues the same run with that tool result. For Claude, a new CLI process imports the call and its result from thread history. See [ADR-0023](adr/0023-park-runs-for-user-questions.md).
 
 ### A run
 
