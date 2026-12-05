@@ -347,6 +347,16 @@ export const streamEpisode = (
       return Effect.fail(resultFailure(result))
     }
 
+    if (malformedBlock) {
+      return Effect.fail(invalidResponse('Malformed Claude CLI streamed tool block.'))
+    }
+
+    if (unconfirmed.length > 0) {
+      return Effect.fail(
+        invalidResponse('Claude completed before its streamed response reported a stop reason.'),
+      )
+    }
+
     if (exchange.requiresHandoff() || pending) {
       return Effect.fail(
         invalidResponse('Claude completed without handing off the streamed tool calls.'),

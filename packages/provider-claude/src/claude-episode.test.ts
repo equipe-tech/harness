@@ -347,6 +347,33 @@ test('keeps a closed tool block unconfirmed until a later block or the stop reas
   expect(events).toEqual([{ _tag: 'TextDelta', text: 'Still' }])
 })
 
+const answeredBeforeStop = (block: Schema.Json, deltas: ReadonlyArray<Schema.Json>) => [
+  api({ type: 'message_start', message: { model: 'claude-haiku-4-5-20251001' } }),
+  api({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Done' } }),
+  api({ type: 'content_block_stop', index: 0 }),
+  api({ type: 'content_block_start', index: 1, content_block: block }),
+  ...deltas.map((delta) => api({ type: 'content_block_delta', index: 1, delta })),
+  api({ type: 'content_block_stop', index: 1 }),
+  { type: 'result', subtype: 'success', is_error: false, result: 'Done' },
+]
+
+test.each([
+  ['an unconfirmed final block', { type: 'text', text: ' and more' }, []],
+  [
+    'a malformed final tool block',
+    { type: 'tool_use', id: 'toolu_bad', name: 'sample', input: {} },
+    [{ type: 'input_json_delta', partial_json: '{"index":' }],
+  ],
+] satisfies Array<[string, Schema.Json, ReadonlyArray<Schema.Json>]>)(
+  'rejects a successful result that arrives after %s',
+  async (_name, block, deltas) => {
+    const { events, result } = await replay(answeredBeforeStop(block, deltas))
+
+    expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidResponse' } })
+    expect(events.some((event) => event._tag === 'ResponseEnded')).toBe(false)
+  },
+)
+
 test('clips the CLI failure detail to 300 characters', async () => {
   const detail = 'a'.repeat(300)
 
