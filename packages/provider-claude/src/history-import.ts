@@ -17,14 +17,14 @@ type ReplayFrame =
 
 export const textBlock = (text: string): Text => ({ type: 'text', text })
 
-const markable = (block: UserBlock | AssistantBlock) =>
+const isNonThinkingContent = (block: UserBlock | AssistantBlock) =>
   block.type !== 'thinking' && (block.type !== 'text' || block.text.trim() !== '')
 
 const markLastBlock = <Block extends UserBlock | AssistantBlock>(
   content: ReadonlyArray<Block>,
   marker: CacheControl,
 ): Array<Block> => {
-  const position = content.findLastIndex(markable)
+  const position = content.findLastIndex(isNonThinkingContent)
 
   return content.map((block, index) =>
     index === position ? { ...block, cache_control: marker } : block,
@@ -35,7 +35,7 @@ const withCacheMarker = (
   frames: ReadonlyArray<ReplayFrame>,
   ttl: PromptCacheTtl,
 ): ReadonlyArray<ReplayFrame> => {
-  const position = frames.findLastIndex((frame) => frame.content.some(markable))
+  const position = frames.findLastIndex((frame) => frame.content.some(isNonThinkingContent))
   const marker: CacheControl = { type: 'ephemeral', ttl }
 
   return frames.map((frame, index) => {
@@ -187,30 +187,39 @@ export const structuredHistory = (
   const toWireId = replayIds(messages)
   const unanswered = new Set<string>()
 
-  const appendUser = (block: UserBlock) => {
+  const appendUser = (block: UserBlock, previousMessage?: ModelMessage) => {
     const last = frames.at(-1)
 
-    if (last?._tag === 'User') {
+    if (previousMessage?._tag !== 'ModelResponse' && last?._tag === 'User') {
       last.content.push(block)
     } else {
       frames.push({ _tag: 'User', content: [block] })
     }
   }
 
-  const appendAssistant = (items: ReadonlyArray<ResponseItem>) => {
-    const content = assistantBlocks(items, model, toWireId, aliases)
-
-    if (!content) {
-      return false
+  const continueAfterAssistant = () => {
+    if (frames.at(-1)?._tag === 'Assistant') {
+      appendUser(textBlock('Continue.'))
     }
+  }
 
-    if (!content.length) {
+  const appendAssistant = (items: ReadonlyArray<ResponseItem>) => {
+    const hasVisibleOutput = items.some(
+      (item) =>
+        item._tag === 'ToolCall' || (item._tag === 'AssistantText' && item.text.trim() !== ''),
+    )
+
+    if (!hasVisibleOutput) {
       return true
     }
 
-    if (frames.at(-1)?._tag !== 'User' || unanswered.size) {
+    const content = assistantBlocks(items, model, toWireId, aliases)
+
+    if (!content || !frames.length || unanswered.size) {
       return false
     }
+
+    continueAfterAssistant()
 
     frames.push({ _tag: 'Assistant', content })
 
@@ -223,7 +232,7 @@ export const structuredHistory = (
     return true
   }
 
-  const append = (message: ModelMessage) => {
+  const append = (message: ModelMessage, index: number) => {
     switch (message._tag) {
       case 'ModelResponse':
         return appendAssistant(message.items)
@@ -249,7 +258,10 @@ export const structuredHistory = (
           return false
         }
 
-        appendUser(textBlock(message._tag === 'RunNote' ? formatMessage(message) : message.text))
+        appendUser(
+          textBlock(message._tag === 'RunNote' ? formatMessage(message) : message.text),
+          messages[index - 1],
+        )
 
         return true
     }
@@ -258,6 +270,8 @@ export const structuredHistory = (
   if (!messages.every(append) || unanswered.size > 0) {
     return undefined
   }
+
+  continueAfterAssistant()
 
   const last = frames.pop()
 
