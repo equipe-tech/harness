@@ -189,7 +189,7 @@ test('commits the usage of each ended response with its model and prompt size', 
 
   const request = provider.requestAt(0)
 
-  expect(events.filter((event) => event._tag === 'ResponseEnded')).toEqual([
+  expect(events.filter((event) => event._tag === 'ResponseEnded')).toMatchObject([
     {
       _tag: 'ResponseEnded',
       sequence: 4,

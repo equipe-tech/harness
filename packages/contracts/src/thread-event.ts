@@ -29,6 +29,8 @@ export type ModelUsage = typeof ModelUsage.Type
 
 export const ThreadSequence = Schema.Int.check(Schema.isGreaterThan(0))
 
+export const RecordedAt = Schema.NullOr(Schema.Natural)
+
 export const SummaryExcerpt = Schema.Struct({
   category: Schema.Literals(['Request', 'File', 'Failure', 'Result', 'AssistantText', 'RunNote']),
   source: ThreadSequence,
@@ -105,7 +107,7 @@ export const ThreadEventData = Schema.Union([
 export type ThreadEventData = typeof ThreadEventData.Type
 
 export const ThreadEvent = ThreadEventData.mapMembers(
-  Tuple.map(Schema.fieldsAssign({ sequence: ThreadSequence })),
+  Tuple.map(Schema.fieldsAssign({ sequence: ThreadSequence, recordedAt: RecordedAt })),
 ).pipe(Schema.toTaggedUnion('_tag'))
 
 export type ThreadEvent = typeof ThreadEvent.Type

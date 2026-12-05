@@ -185,7 +185,7 @@ test('cancels a queued yield-enabled call while the exclusive lock stays held', 
     }),
   )
 
-  expect(events).toEqual([
+  expect(events).toMatchObject([
     {
       _tag: 'ToolCallFinished',
       sequence: 1,

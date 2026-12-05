@@ -50,7 +50,7 @@ const turns = (from: number, until: number, size: number) =>
   Array.from({ length: until - from }, (_, index) => turn(from + index, size)).flat()
 
 const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
-  events.map((event, index) => ({ ...event, sequence: index + 1 }))
+  events.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null }))
 
 const fileOperations: FileOperations = ({ name, arguments: input }) => {
   if (name === 'apply_patch' && typeof input === 'string') {

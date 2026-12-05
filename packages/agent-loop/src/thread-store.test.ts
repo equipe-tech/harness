@@ -1,0 +1,118 @@
+import { Database } from 'bun:sqlite'
+import { beforeAll, expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunFileSystem } from '@effect/platform-bun'
+import { RunId, ThreadId } from '@harness/contracts/ids'
+import { Effect, FileSystem } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { ThreadStore } from './thread-store.ts'
+
+const id = ThreadId.make('old-thread')
+
+const childSource = `
+import { ThreadStore } from ${JSON.stringify(new URL('./thread-store.ts', import.meta.url).pathname)}
+import { Effect } from 'effect'
+process.send('ready')
+await Bun.stdin.text()
+const events = await Effect.runPromise(ThreadStore.use(store => store.read('${id}')).pipe(
+  Effect.provide(ThreadStore.sqlite(Bun.argv[1]))
+))
+console.log(JSON.stringify(events.map(({ recordedAt }) => ({ recordedAt }))))
+`
+
+const openers = (filename: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      Array.from({ length: 4 }, () => {
+        const ready = Promise.withResolvers<void>()
+
+        const child = Bun.spawn([process.execPath, '--eval', childSource, filename], {
+          stdin: 'pipe',
+          stdout: 'pipe',
+          stderr: 'inherit',
+          ipc: () => ready.resolve(),
+          onExit: () => ready.resolve(),
+        })
+
+        return { child, ready: ready.promise }
+      }),
+    ),
+    (children) => Effect.sync(() => children.forEach(({ child }) => child.kill())),
+  ).pipe(
+    Effect.flatMap((children) =>
+      Effect.promise(async () => {
+        await Promise.all(children.map(({ ready }) => ready))
+
+        return Promise.all(
+          children.map(async ({ child }) => {
+            await child.stdin.end()
+
+            return { code: await child.exited, out: await child.stdout.text() }
+          }),
+        )
+      }),
+    ),
+  )
+
+const scenario = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-store-' })
+  const filename = join(directory, 'threads.sqlite')
+
+  using db = new Database(filename)
+
+  db.run(`CREATE TABLE thread_events (
+    thread_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK (sequence > 0),
+    payload TEXT NOT NULL,
+    PRIMARY KEY (thread_id, sequence)
+  ) WITHOUT ROWID`)
+
+  db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+    id,
+    1,
+    JSON.stringify({ _tag: 'RunEnded', runId: 'old-run' }),
+  ])
+
+  const opened = yield* openers(filename)
+  const store = ThreadStore.sqlite(filename)
+
+  yield* TestClock.setTime(1_800_000_000_000)
+
+  const appended = yield* ThreadStore.use((events) =>
+    events.append(id, { _tag: 'RunEnded', runId: RunId.make('new-run') }),
+  ).pipe(Effect.provide(store))
+
+  yield* TestClock.adjust('1 second')
+
+  const saved = yield* ThreadStore.use((events) => events.read(id)).pipe(Effect.provide(store))
+
+  return { opened, appended, saved }
+}).pipe(
+  Effect.scoped,
+  Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+  Effect.timeout('30 seconds'),
+)
+
+let result: Effect.Success<typeof scenario>
+
+beforeAll(async () => {
+  result = await Effect.runPromise(scenario)
+})
+
+test('four concurrent processes open an old thread and read an unknown event time', () => {
+  expect(result.opened).toEqual(
+    Array.from({ length: 4 }, () => ({ code: 0, out: '[{"recordedAt":null}]\n' })),
+  )
+})
+
+test('stores the Effect clock time when appending an event', () => {
+  expect(result.appended).toMatchObject({ sequence: 2, recordedAt: 1_800_000_000_000 })
+
+  expect(result.saved).toEqual([
+    { _tag: 'RunEnded', runId: RunId.make('old-run'), sequence: 1, recordedAt: null },
+    { _tag: 'RunEnded', runId: RunId.make('new-run'), sequence: 2, recordedAt: 1_800_000_000_000 },
+  ])
+})

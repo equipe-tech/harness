@@ -4,7 +4,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Option, Schedule, Schema, Stream } from 'effect'
@@ -28,6 +28,7 @@ const ThreadRow = Schema.Struct({
 
 const EventRow = Schema.Struct({
   sequence: ThreadSequence,
+  recordedAt: RecordedAt,
   data: Schema.fromJsonString(ThreadEventData),
 })
 
@@ -71,11 +72,13 @@ const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events')
-    UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'`.pipe(
+    UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
+    UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`.pipe(
     Effect.map((rows) => ({
       threads: rows.some(({ name }) => name === 'threads'),
       events: rows.some(({ name }) => name === 'thread_events'),
       projects: rows.some(({ name }) => name === 'threads.project'),
+      recordedAt: rows.some(({ name }) => name === 'thread_events.recorded_at'),
     })),
   )
 
@@ -117,11 +120,15 @@ const makeReader = Effect.gen(function* () {
     execute: (id) => sql`SELECT ${summaryFields} FROM threads t WHERE t.id = ${id}`,
   })
 
+  const recordedAt = tables.recordedAt ? sql`recorded_at` : sql`NULL`
+
   const events = SqlSchema.findAll({
     Request: ThreadId,
     Result: EventRow,
-    execute: (id) =>
-      sql`SELECT sequence, payload AS data FROM thread_events WHERE thread_id = ${id} ORDER BY sequence`,
+    execute: (id) => sql`
+      SELECT sequence, ${recordedAt} AS recordedAt, payload AS data
+      FROM thread_events WHERE thread_id = ${id} ORDER BY sequence
+    `,
   })
 
   return {
@@ -144,7 +151,12 @@ const makeReader = Effect.gen(function* () {
           Effect.provide(BunFileSystem.layer),
         )
 
-        const saved = history.map(({ sequence, data }) => ({ ...data, sequence }))
+        const saved = history.map(({ sequence, recordedAt, data }) => ({
+          ...data,
+          sequence,
+          recordedAt,
+        }))
+
         const runId = Option.getOrUndefined(activeRun(saved))
 
         const base: ThreadDetail = {

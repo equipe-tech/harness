@@ -376,6 +376,7 @@ export const withAcceptedInput = (
       inputId,
       runId,
       sequence: next + index,
+      recordedAt: null,
     })),
   ]
 }

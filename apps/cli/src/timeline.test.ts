@@ -46,6 +46,7 @@ test('prints an unstreamed item even when it repeats the streamed text', () => {
       event: {
         _tag: 'ItemCompleted',
         sequence,
+        recordedAt: null,
         runId,
         responseId,
         item: { _tag: 'AssistantText', text: 'Status: ready.\n' },
@@ -75,6 +76,7 @@ test('prints the seconds that remain before a scheduled retry', () => {
       event: {
         _tag: 'ResponseRetryScheduled',
         sequence,
+        recordedAt: null,
         runId: RunId.make('run'),
         responseId: ResponseId.make('response'),
         reason: 'RateLimited',
@@ -114,6 +116,7 @@ const retriedResponse = (streamDeltas: boolean) => {
     event: {
       _tag: 'ItemCompleted',
       sequence: 1,
+      recordedAt: null,
       runId,
       responseId: failed,
       item: { _tag: 'AssistantText', text: 'Committed.\n' },
@@ -128,6 +131,7 @@ const retriedResponse = (streamDeltas: boolean) => {
     event: {
       _tag: 'ResponseRetryScheduled',
       sequence: 2,
+      recordedAt: null,
       runId,
       responseId: failed,
       reason: 'TransportFailed',
@@ -146,6 +150,7 @@ const retriedResponse = (streamDeltas: boolean) => {
     event: {
       _tag: 'ItemCompleted',
       sequence: 3,
+      recordedAt: null,
       runId,
       responseId: retried,
       item: { _tag: 'AssistantText', text: 'A write-ahead log keeps it.\n' },
@@ -186,6 +191,7 @@ test('states no discard when a retry follows the commit of all streamed text', (
     event: {
       _tag: 'ItemCompleted',
       sequence: 1,
+      recordedAt: null,
       runId,
       responseId,
       item: { _tag: 'AssistantText', text: 'Committed.\n' },
@@ -198,6 +204,7 @@ test('states no discard when a retry follows the commit of all streamed text', (
     event: {
       _tag: 'ResponseRetryScheduled',
       sequence: 2,
+      recordedAt: null,
       runId,
       responseId,
       reason: 'TransportFailed',
@@ -342,6 +349,7 @@ test('does not attribute text from an ended response to a later cancellation', (
     event: {
       _tag: 'ResponseEnded',
       sequence: 1,
+      recordedAt: null,
       runId,
       responseId,
       model: 'gpt-5.5',
@@ -356,6 +364,7 @@ test('does not attribute text from an ended response to a later cancellation', (
     event: {
       _tag: 'ItemCompleted',
       sequence: 2,
+      recordedAt: null,
       runId,
       responseId: ResponseId.make('continued'),
       item: { _tag: 'AssistantText', text: 'Saved answer.' },
@@ -365,7 +374,7 @@ test('does not attribute text from an ended response to a later cancellation', (
   render({
     _tag: 'EventAppended',
     threadId,
-    event: { _tag: 'RunCancelled', sequence: 3, runId },
+    event: { _tag: 'RunCancelled', sequence: 3, recordedAt: null, runId },
   })
 
   expect(output).toEqual([
@@ -395,7 +404,7 @@ test('marks streamed text discarded and ignores late deltas for the cancelled ru
   render({
     _tag: 'EventAppended',
     threadId,
-    event: { _tag: 'RunCancelled', sequence: 1, runId },
+    event: { _tag: 'RunCancelled', sequence: 1, recordedAt: null, runId },
   })
 
   render({ _tag: 'TextDelta', threadId, runId, responseId, text: ' still streaming' })

@@ -227,7 +227,7 @@ test('delivers input queued before restart exactly once', async () => {
     return { queued, events, requests: after.requests }
   })
 
-  expect(observed.queued.events).toEqual([
+  expect(observed.queued.events).toMatchObject([
     {
       _tag: 'InputQueued',
       sequence: 1,
