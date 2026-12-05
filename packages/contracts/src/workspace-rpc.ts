@@ -172,6 +172,10 @@ export const WorkspaceRpc = RpcGroup.make(
     success: InputId,
     error: WorkspaceError,
   }),
+  Rpc.make('CancelThreadRun', {
+    payload: { id: ThreadId },
+    error: WorkspaceError,
+  }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
   Rpc.make('BrowseFolders', {
     payload: { path: Schema.String.check(Schema.isMaxLength(1024)) },

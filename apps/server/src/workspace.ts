@@ -282,6 +282,7 @@ export const workspaceHandlers = Layer.mergeAll(
           ),
         GetThread: ({ id }) => Effect.flatMap(reader.revision(id), (revision) => get(id, revision)),
         SubmitThreadInput: execution.submit,
+        CancelThreadRun: ({ id }) => execution.cancel(id),
         GetNewChat: () => folders.newChat,
         BrowseFolders: ({ path }) => folders.browse(path),
         AddProject: ({ path }) => folders.add(path),

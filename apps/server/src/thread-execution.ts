@@ -13,8 +13,7 @@ import {
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
-import type { Cause } from 'effect'
-import { Context, Deferred, Effect, Exit, FileSystem, Layer, Option, Queue } from 'effect'
+import { Cause, Context, Deferred, Effect, Exit, FileSystem, Layer, Option, Queue } from 'effect'
 
 type RunStatus = 'Running' | 'Failed'
 
@@ -27,11 +26,13 @@ export class ThreadExecution extends Context.Service<
   ThreadExecution,
   {
     readonly submit: (request: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
+    readonly cancel: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
     readonly status: (id: ThreadId, revision?: number) => RunStatus | undefined
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     status: () => undefined,
   })
 }
@@ -98,6 +99,9 @@ const pausedRunHold = '5 minutes'
 
 const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
+const cancelRun = (id: ThreadId) =>
+  Effect.flatMap(AgentLoop, (loop) => loop.cancel(id)).pipe(Effect.mapError(unavailable))
+
 const storedThread = (database: string, id: ThreadId) =>
   readStoredThread(database, id).pipe(Effect.mapError(unavailable))
 
@@ -112,7 +116,8 @@ export const threadExecutionLayer = <E>(
       const fs = yield* FileSystem.FileSystem
       const tools = yield* Layer.build(workToolServices)
       const attempts = new Map<ThreadId, Attempt>()
-      const paused = new Map<ThreadId, Queue.Queue<Attempt>>()
+      const paused = new Map<ThreadId, Queue.Queue<Attempt, Cause.Done>>()
+      const owners = new Map<ThreadId, Effect.Effect<void, WorkspaceError>>()
       const held = new Set<ThreadId>()
       const failed = new Map<ThreadId, number>()
 
@@ -169,7 +174,7 @@ export const threadExecutionLayer = <E>(
       const settle = (
         current: Attempt,
         exit: Exit.Exit<unknown, unknown>,
-        inbox: Queue.Queue<Attempt>,
+        inbox: Queue.Queue<Attempt, Cause.Done>,
       ) =>
         Effect.gen(function* () {
           const { request, accepted } = current
@@ -212,9 +217,12 @@ export const threadExecutionLayer = <E>(
             return yield* new WorkspaceError({ reason: 'NotFound' })
           }
 
+          const id = first.request.id
           const context = yield* runtime(found.value)
-          const inbox = yield* Queue.unbounded<Attempt>()
+          const inbox = yield* Queue.unbounded<Attempt, Cause.Done>()
           let current = first
+
+          owners.set(id, cancelRun(id).pipe(Effect.provideContext(context)))
 
           while (true) {
             const exit = yield* attempt(current).pipe(Effect.provideContext(context), Effect.exit)
@@ -223,9 +231,16 @@ export const threadExecutionLayer = <E>(
               return false
             }
 
-            const next = yield* Queue.take(inbox).pipe(Effect.timeoutOption(pausedRunHold))
+            const next = yield* Queue.take(inbox).pipe(
+              Effect.timeoutOption(pausedRunHold),
+              Effect.catchIf(Cause.isDone, () => Effect.succeed(undefined)),
+            )
 
-            paused.delete(current.request.id)
+            paused.delete(id)
+
+            if (next === undefined) {
+              return false
+            }
 
             const queued = Option.isSome(next) ? next : yield* Queue.poll(inbox)
 
@@ -238,7 +253,13 @@ export const threadExecutionLayer = <E>(
         }).pipe(
           Effect.scoped,
           Effect.tap((expired) => (expired ? recordFailure(first.request.id) : Effect.void)),
-          Effect.ensuring(Effect.sync(() => held.delete(first.request.id))),
+          Effect.ensuring(
+            Effect.sync(() => {
+              held.delete(first.request.id)
+
+              owners.delete(first.request.id)
+            }),
+          ),
         )
 
       const start = (current: Attempt) =>
@@ -300,8 +321,63 @@ export const threadExecutionLayer = <E>(
           }),
         )
 
+      const cancelStored = (id: ThreadId) =>
+        Effect.gen(function* () {
+          const found = yield* storedThread(database, id)
+
+          if (Option.isNone(found)) {
+            return yield* new WorkspaceError({ reason: 'NotFound' })
+          }
+
+          const events = yield* savedEvents(database, id).pipe(Effect.mapError(unavailable))
+
+          if (Option.isNone(activeRun(events))) {
+            return
+          }
+
+          const context = yield* runtime(found.value)
+
+          yield* cancelRun(id).pipe(Effect.provideContext(context))
+        }).pipe(
+          Effect.scoped,
+          Effect.catchTag('ThreadStoreError', () => Effect.fail(unavailable())),
+        )
+
+      const cancel = (id: ThreadId) =>
+        Effect.gen(function* () {
+          const owner = owners.get(id)
+
+          if (owner === undefined) {
+            if (attempts.has(id)) {
+              return yield* new WorkspaceError({ reason: 'Busy' })
+            }
+
+            return yield* withThreadLock(database, id, cancelStored(id)).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.catchTag('ThreadLockError', ({ reason }) =>
+                Effect.fail(
+                  new WorkspaceError({ reason: reason === 'Busy' ? 'Busy' : 'Unavailable' }),
+                ),
+              ),
+            )
+          }
+
+          yield* owner
+
+          const inbox = paused.get(id)
+
+          if (inbox !== undefined) {
+            held.delete(id)
+
+            failed.delete(id)
+
+            yield* Queue.end(inbox)
+          }
+        })
+
       return ThreadExecution.of({
         submit,
+        cancel,
         status: (id, revision) =>
           attempts.has(id)
             ? 'Running'
