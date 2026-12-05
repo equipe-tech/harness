@@ -79,7 +79,7 @@ The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from
 2. The server rejects an unknown thread or returns a saved receipt before it takes the shared thread lock. It then loads the thread's saved settings.
 3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID and text returns the same receipt.
 4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page does not stop or restart it.
-5. The browser cannot create threads or cancel runs yet. Use the CLI to create a thread.
+5. Stop cancels the run through the process that owns it. The server cancels its own run or a run held after a provider failure. Without an owner, the server takes the thread lock and cancels the open run. The browser receives `Busy` while the CLI owns the thread.
 
 The server keeps one `FileMutationLocks` and one `CommandSessions` for all browser runs. A command session started in one browser run stays available to the next run in the same thread until the server exits.
 

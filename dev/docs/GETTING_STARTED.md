@@ -64,7 +64,7 @@ Run `bun run dev` instead to open your local threads. Open the URL printed by th
 
 Set `HARNESS_PORT` to change the listening port. Set `HARNESS_DATABASE` to use a different SQLite file. By default, the server uses `~/.harness/threads.sqlite`.
 
-Select an existing thread to send a message with its saved settings. Leave the server running to keep the run active after closing or refreshing the browser.
+Select an existing thread to send a message with its saved settings. Press Enter to send and Shift+Enter for a new line. Leave the server running to keep the run active after closing or refreshing the browser. Select Stop to cancel a running thread.
 
 Select New chat to start a thread. Choose the project, branch, and machine below the message field:
 
@@ -72,7 +72,7 @@ Select New chat to start a thread. Choose the project, branch, and machine below
 - Keep New worktree selected to work in a separate checkout under `~/.harness/worktrees/`.
 - Select another branch without New worktree to switch the project checkout. Harness refuses the switch if tracked files have changes.
 
-The CLI cancels runs that it starts. The preview never runs an agent.
+The CLI cancels runs that it starts. Stop in the browser cannot cancel a run that the CLI owns. The preview never runs an agent.
 
 ## Everyday commands
 
