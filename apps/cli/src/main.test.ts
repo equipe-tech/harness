@@ -346,7 +346,7 @@ describe('thread resume', () => {
 
   test('prints only assistant text to stdout and the run timeline to stderr', () => {
     expect(resumed.out).toBe(
-      `Reading marker: ${'.'.repeat(300)}\n[{"id":"mcp-11","value":"marker from the project","failed":false}]\n`,
+      `Reading marker: ${'.'.repeat(300)}[{"id":"mcp-11","value":"marker from the project","failed":false}]`,
     )
 
     expect(resumed.err.trimEnd().split('\n')).toEqual([

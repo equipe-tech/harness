@@ -181,7 +181,7 @@ const terminalPath = (path: string) =>
     char === '\n' ? String.raw`\n` : `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
 
-const makeWriter = () => {
+const makeWriter = (terminal: boolean) => {
   let lineOpen = false
 
   return {
@@ -191,7 +191,7 @@ const makeWriter = () => {
       if (text) {
         process.stdout.write(text)
 
-        lineOpen = !text.endsWith('\n')
+        lineOpen = terminal && !text.endsWith('\n')
       }
     },
     line: (value: string) => {
@@ -246,12 +246,10 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
     const store = yield* ThreadStore
     const observation = yield* RunObservation
     const subscription = yield* observation.subscribe
-    const writer = makeWriter()
+    const terminal = process.stdout.isTTY === true
+    const writer = makeWriter(terminal)
     const started = yield* Clock.monotonicTimeNanos
-
-    const renderEntry = makeTimeline(writer, Date.now, {
-      streamDeltas: process.stdout.isTTY === true,
-    })
+    const renderEntry = makeTimeline(writer, Date.now, { streamDeltas: terminal })
 
     const render = (entry: RunOutput) =>
       Effect.sync(() => {

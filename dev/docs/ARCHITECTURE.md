@@ -70,7 +70,7 @@ The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from
 
 1. The CLI creates a thread or loads its working directory, system prompt, and model settings from `~/.harness/threads.sqlite`.
 2. The CLI acquires a per-thread file lock before it changes settings, submits input, recovers a run, or starts the agent loop. Other processes can run different threads against the same database.
-3. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas. When stdout is a terminal, the CLI streams text deltas and renders the committed text of a response that streamed none. If a response that streamed uncommitted text is discarded for a retry, the CLI ends the partial line and states the discard on stderr before the retry. When the run ends, the CLI prints the resume command and usage to stderr.
+3. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas or line breaks of its own. When stdout is a terminal, the CLI streams text deltas, renders the committed text of a response that streamed none, and ends an open text line before each status line. If a response that streamed uncommitted text is discarded for a retry, the CLI ends the partial line and states the discard on stderr before the retry. When the run ends, the CLI prints the resume command and usage to stderr.
 
 ### A run
 
