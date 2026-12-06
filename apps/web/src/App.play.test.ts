@@ -224,6 +224,29 @@ test('updates Activity row ages while the workspace list stays unchanged', async
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('counts the run time on the working line without a new thread snapshot', async () => {
+  const running = { ...snapshot, status: 'Running', runStartedAt: 100_000 } as const
+  const elapsed = Locator.className('working-elapsed')
+
+  await Effect.gen(function* () {
+    yield* TestClock.setTime(105_000)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [running], preview: false }),
+        watchThread: () => liveValue(running),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(elapsed).toHaveText('for 5s')
+
+    yield* TestClock.adjust('1 second')
+
+    yield* play.expect(elapsed).toHaveText('for 6s')
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('opens the created thread before its pushed sidebar row arrives', async () => {
   const newId = ThreadId.make('created-thread')
   const title = 'Read the new note'
