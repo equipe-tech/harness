@@ -26,10 +26,28 @@ export type ThreadTail = {
 const draftText = (uncommitted: ResponseText | undefined) =>
   uncommitted?.drafts.map(({ text }) => text).join('') ?? ''
 
+const maxDrafts = 32
+
 const commitDraft = (draft: Draft, text: string) =>
-  draft.text.startsWith(text) && draft.text.length > text.length
+  draft.itemIndex === undefined && draft.text.startsWith(text) && draft.text.length > text.length
     ? [{ ...draft, text: draft.text.slice(text.length) }]
     : []
+
+const committedDraft = (drafts: ReadonlyArray<Draft>, itemIndex: ItemIndex, text: string) => {
+  const exact = drafts.findIndex((draft) => draft.itemIndex === itemIndex)
+
+  if (exact !== -1 || text === '') {
+    return exact
+  }
+
+  const matches = drafts.flatMap((draft, index) =>
+    (itemIndex === undefined || draft.itemIndex === undefined) && draft.text.startsWith(text)
+      ? [index]
+      : [],
+  )
+
+  return matches.length === 1 ? (matches[0] ?? -1) : -1
+}
 
 const afterItem = (uncommitted: ResponseText, item: TurnItem) => {
   if (item._tag !== 'AssistantText') {
@@ -37,9 +55,10 @@ const afterItem = (uncommitted: ResponseText, item: TurnItem) => {
   }
 
   const [itemIndex, ...closing] = uncommitted.closing
+  const committed = committedDraft(uncommitted.drafts, itemIndex, item.text)
 
-  const drafts = uncommitted.drafts.flatMap((draft) =>
-    draft.itemIndex === itemIndex ? commitDraft(draft, item.text) : [draft],
+  const drafts = uncommitted.drafts.flatMap((draft, index) =>
+    index === committed ? commitDraft(draft, item.text) : [draft],
   )
 
   return { ...uncommitted, drafts, closing }
@@ -138,6 +157,10 @@ const afterOutput = (
 
   const open = current.drafts.some((draft) => draft.itemIndex === itemIndex)
 
+  if (output.text === '' || (!open && current.drafts.length >= maxDrafts)) {
+    return tail ?? { sequence: undefined, uncommitted: undefined }
+  }
+
   const drafts = open
     ? current.drafts.map((draft) =>
         draft.itemIndex === itemIndex ? { ...draft, text: draft.text + output.text } : draft,
@@ -201,14 +224,14 @@ const makeCursor = (after: number) => {
       saved = events.filter((event) => event.sequence > sequence)
     },
     open: (output: Array<ThreadOutput>, tail: ThreadTail | undefined) => {
-      const text = draftText(tail?.uncommitted)
+      const [draft, ...others] = tail?.uncommitted?.drafts ?? []
 
-      if (tail?.uncommitted && text) {
+      if (tail?.uncommitted && draft?.text && others.length === 0) {
         const { runId, responseId } = tail.uncommitted
 
         emitSavedBefore(output, (tail.sequence ?? 0) + 1)
 
-        output.push({ _tag: 'TextDelta', runId, responseId, text })
+        output.push({ _tag: 'TextDelta', runId, responseId, text: draft.text })
       }
     },
     merge: (signals: ReadonlyArray<Signal>, complete: boolean) => {
