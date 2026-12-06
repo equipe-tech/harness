@@ -5,7 +5,7 @@ import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 
 
 import { askTool } from './ask-tool.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
-import { codeModeTools } from './code-mode-tools.ts'
+import { codeModeTools, modelToolDefinitions } from './code-mode-tools.ts'
 import type { FileOperations } from './history-summary.ts'
 import type { ProviderError } from './model-provider.ts'
 import { ModelProvider, ModelSettings } from './model-provider.ts'
@@ -72,6 +72,8 @@ export class AgentLoop extends Context.Service<
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
+      const toolMode = settings.toolMode === 'direct' ? 'direct' : 'code'
+      const tools = modelToolDefinitions(registry.definitions)[toolMode]
 
       const workTools = ToolRegistry.of({
         definitions: registry.definitions.filter(({ name }) => name !== askTool.name),
@@ -137,7 +139,7 @@ export class AgentLoop extends Context.Service<
             const restarted = restartedCells(history, run.id)
 
             const modelTools =
-              settings.toolMode === 'direct'
+              toolMode === 'direct'
                 ? workTools
                 : ToolRegistry.make(
                     codeModeTools(
@@ -166,8 +168,6 @@ export class AgentLoop extends Context.Service<
                         ),
                     ),
                   )
-
-            const tools = [...modelTools.definitions, askTool]
 
             const request = yield* prepareRequest(
               threadId,

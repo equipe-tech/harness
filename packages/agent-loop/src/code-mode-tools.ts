@@ -263,10 +263,16 @@ const waitSpec = {
   inputSchema: WaitInput,
 }
 
-export const modelToolDefinitions = (definitions: ReadonlyArray<ToolDefinition>) => ({
-  direct: [...definitions, askTool],
-  code: [toolDefinition(execSpec(definitions)), toolDefinition(waitSpec), askTool],
-})
+export const modelToolDefinitions = (
+  definitions: ReadonlyArray<ToolDefinition>,
+): Readonly<Record<'code' | 'direct', ReadonlyArray<ToolDefinition>>> => {
+  const work = definitions.filter(({ name }) => name !== askTool.name)
+
+  return {
+    direct: [...work, askTool],
+    code: [toolDefinition(execSpec(work)), toolDefinition(waitSpec), askTool],
+  }
+}
 
 export const codeModeTools = (
   cells: typeof CodeModeCells.Service,
