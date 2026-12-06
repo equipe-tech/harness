@@ -100,7 +100,7 @@ _Avoid_: Daemon, backend, host
 
 **Thread output**:
 The committed thread events and text deltas that the server streams to a client after a sequence. A client follows a thread to receive it.
-_Avoid_: Watch, which names the snapshot stream. Follow-up, which names an input delivery
+_Avoid_: Watch, which names the browser's thread view stream. Follow-up, which names an input delivery
 
 **Turn item**:
 One entry that a run adds to a thread, such as a message, a tool call, a tool result, or an approval request.
