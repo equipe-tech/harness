@@ -396,6 +396,8 @@ describe('a pending question', () => {
   let resumed: Awaited<ReturnType<typeof result>>
   let id: ThreadId
   let waiting: ReadonlyArray<ThreadEvent>
+  let blocked: Awaited<ReturnType<typeof result>>
+  let afterBlocked: ReadonlyArray<ThreadEvent>
   let answered: ReadonlyArray<ThreadEvent>
   let exchanges: string
   let readWhileWaiting: unknown
@@ -418,6 +420,21 @@ describe('a pending question', () => {
 
     readWhileWaiting = readSequence()
 
+    const key = new Bun.CryptoHasher('sha256').update(id).digest('hex')
+    const activity = join(state, '.harness', 'thread-locks', `${key}.lock.active`)
+
+    const savedActivity = await readFile(activity)
+
+    await writeFile(activity, 'not a SQLite file'.repeat(16))
+
+    try {
+      blocked = await result(start(state, other, ['--thread', id, 'blue'], env))
+
+      afterBlocked = await readHistory(id)
+    } finally {
+      await writeFile(activity, savedActivity)
+    }
+
     resumed = await result(start(state, other, ['--thread', id, 'green'], env))
 
     answered = await readHistory(id)
@@ -425,6 +442,15 @@ describe('a pending question', () => {
     readAfterAnswer = readSequence()
 
     exchanges = await readFile(log, 'utf8')
+  })
+
+  test('leaves the question unanswered when it cannot publish run activity', () => {
+    expect(blocked).toMatchObject({
+      code: 1,
+      err: expect.stringContaining('Could not lock thread'),
+    })
+
+    expect(afterBlocked).toEqual(waiting)
   })
 
   test('acknowledges the printed run end but does not mark a parked question read', () => {

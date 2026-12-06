@@ -284,9 +284,7 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
         return
       }
 
-      const running = yield* trackThreadRun(database, id, loop.run(id)).pipe(
-        Effect.forkChild({ startImmediately: true }),
-      )
+      const running = yield* loop.run(id).pipe(Effect.forkChild({ startImmediately: true }))
 
       yield* Effect.raceFirst(Fiber.await(running), Deferred.await(signal))
 
@@ -297,7 +295,7 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       yield* Fiber.join(running)
     })
 
-    const result = yield* Effect.result(execute)
+    const result = yield* Effect.result(trackThreadRun(database, id, execute))
 
     yield* Fiber.interrupt(outputWriter)
 
