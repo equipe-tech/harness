@@ -4,7 +4,7 @@ import type { InputAttachment } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-import { addAttachments, attachmentDraftFields, emptyAttachments } from './attachment-draft.ts'
+import { attachmentDraftFields, emptyAttachments } from './attachment-draft.ts'
 
 export const ThreadDraft = Schema.Struct({
   text: Schema.String,
@@ -37,19 +37,10 @@ export const editedText = (draft: ThreadDraft, text: string): ThreadDraft => ({
   error: null,
 })
 
-export const uploadedImages = (
-  draft: ThreadDraft,
-  images: ReadonlyArray<InputAttachment>,
-): ThreadDraft => ({
-  ...draft,
-  uploading: false,
-  inputId: null,
-  attachments: addAttachments(draft.attachments, images),
-})
-
 export const removedImage = (draft: ThreadDraft, id: InputAttachment['id']): ThreadDraft => ({
   ...draft,
   inputId: null,
   error: null,
+  uploadError: null,
   attachments: draft.attachments.filter((attachment) => attachment.id !== id),
 })

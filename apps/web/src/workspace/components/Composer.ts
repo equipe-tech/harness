@@ -57,7 +57,7 @@ export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
 export class UploadAttachments extends Command.Service<UploadAttachments>()(
   'workspace/UploadAttachments',
   {
-    args: { files: SelectedFiles, remaining: Schema.Natural },
+    args: { files: SelectedFiles },
     success: Schema.Array(InputAttachment),
     error: WorkspaceError,
   },
@@ -66,8 +66,8 @@ export class UploadAttachments extends Command.Service<UploadAttachments>()(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return Effect.fnUntraced(function* ({ files, remaining }) {
-        if (files.length > remaining) {
+      return Effect.fnUntraced(function* ({ files }) {
+        if (files.length > attachmentCountLimit) {
           return yield* new WorkspaceError({ reason: 'TooManyAttachments' })
         }
 

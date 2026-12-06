@@ -1,5 +1,4 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import {
   CreateThread as CreateThreadRequest,
@@ -16,7 +15,7 @@ import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { ProjectsTag, WorkspaceTag } from '../../queries/GetWorkspace.ts'
-import { addAttachments, emptyAttachments } from '../attachment-draft.ts'
+import { emptyAttachments, uploadedImages, uploadFailureText } from '../attachment-draft.ts'
 import { branchMenu, machineMenu, projectMenu } from '../new-chat-menus.ts'
 import {
   NewChatMessage,
@@ -188,7 +187,7 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
 
   const inputId = $.model.inputId ?? newInputId
 
-  return $.evolve({ inputId, sending: true, error: null }).run(
+  return $.evolve({ inputId, sending: true, error: null, uploadError: null }).run(
     CreateThread.make({
       inputId,
       text,
@@ -212,6 +211,9 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
 const submit = () =>
   NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) })
 
+const composerNotice = ({ uploadError, error }: NewChatModel) =>
+  uploadFailureText(uploadError) ?? (error === null ? undefined : failureCopy[error])
+
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
   const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
@@ -231,7 +233,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
     composerFrame(h, {
       label: 'New chat',
       live: h.props.live,
-      notice: model.error === null ? undefined : failureCopy[model.error],
+      notice: composerNotice(model),
       submit,
       raised: [
         messageField(h, {
@@ -285,11 +287,8 @@ const NewChatNoDeps = NewChatDef.make({
         return $.model
       }
 
-      return $.evolve({ uploading: true, error: null }).run(
-        UploadAttachments.make({
-          files,
-          remaining: attachmentCountLimit - $.model.attachments.length,
-        }).pipe(
+      return $.evolve({ uploading: true, uploadError: null }).run(
+        UploadAttachments.make({ files }).pipe(
           Command.match({
             onSuccess: (attachments) => NewChatMessage.UploadedAttachments({ attachments }),
             onFailure: ({ reason }) => NewChatMessage.FailedAttachments({ reason }),
@@ -297,18 +296,14 @@ const NewChatNoDeps = NewChatDef.make({
         ),
       )
     },
-    UploadedAttachments: ($, { attachments }) =>
-      $.evolve({
-        uploading: false,
-        attachments: (current) => addAttachments(current, attachments),
-        inputId: null,
-      }),
-    FailedAttachments: ($, { reason }) => $.evolve({ uploading: false, error: reason }),
+    UploadedAttachments: ($, { attachments }) => $.evolve(uploadedImages($.model, attachments)),
+    FailedAttachments: ($, { reason }) => $.evolve({ uploading: false, uploadError: reason }),
     RemovedAttachment: ($, { attachmentId }) =>
       $.evolve({
         attachments: (current) => current.filter(({ id }) => id !== attachmentId),
         inputId: null,
         error: null,
+        uploadError: null,
       }),
     SubmittedDraft: submitted,
     SucceededCreate: ($, { id, inputId }) =>

@@ -1,9 +1,5 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import {
-  AttachmentId,
-  attachmentCountLimit,
-  InputAttachment,
-} from '@harness/contracts/input-attachment'
+import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
@@ -15,7 +11,7 @@ import { icon } from '#components/Icon'
 
 import { GetThread } from './queries/GetThread.ts'
 import { GetWorkspace } from './queries/GetWorkspace.ts'
-import { SelectedFiles } from './workspace/attachment-draft.ts'
+import { SelectedFiles, uploadedImages } from './workspace/attachment-draft.ts'
 import {
   CancelThreadRun,
   composer,
@@ -33,7 +29,6 @@ import {
   removedImage,
   ThreadDraft,
   updateDraft,
-  uploadedImages,
 } from './workspace/thread-draft.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
@@ -194,12 +189,9 @@ export const AppNoDeps = Html.component({
       }
 
       return $.evolve({
-        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, uploading: true, error: null } }),
+        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, uploading: true, uploadError: null } }),
       }).run(
-        UploadAttachments.make({
-          files,
-          remaining: attachmentCountLimit - draft.attachments.length,
-        }).pipe(
+        UploadAttachments.make({ files }).pipe(
           Command.match({
             onSuccess: (attachments) => AppMessage.UploadedAttachments({ id, attachments }),
             onFailure: ({ reason }) => AppMessage.FailedAttachments({ id, reason }),
@@ -209,12 +201,13 @@ export const AppNoDeps = Html.component({
     },
     UploadedAttachments: ($, { id, attachments }) =>
       $.evolve({
-        drafts: (drafts) => updateDraft(drafts, id, (draft) => uploadedImages(draft, attachments)),
+        drafts: (drafts) =>
+          updateDraft(drafts, id, (draft) => ({ ...draft, ...uploadedImages(draft, attachments) })),
       }),
     FailedAttachments: ($, { id, reason }) =>
       $.evolve({
         drafts: (drafts) =>
-          updateDraft(drafts, id, (draft) => ({ ...draft, uploading: false, error: reason })),
+          updateDraft(drafts, id, (draft) => ({ ...draft, uploading: false, uploadError: reason })),
       }),
     RemovedAttachment: ($, { id, attachmentId }) =>
       $.evolve({
@@ -235,7 +228,13 @@ export const AppNoDeps = Html.component({
 
       return $.evolve({
         drafts: (drafts) =>
-          updateDraft(drafts, id, () => ({ ...draft, inputId, sending: true, error: null })),
+          updateDraft(drafts, id, () => ({
+            ...draft,
+            inputId,
+            sending: true,
+            error: null,
+            uploadError: null,
+          })),
         stops: (stops) => ({ ...stops, [id]: idleStop }),
       }).run(
         SendThreadInput.make({
@@ -446,7 +445,7 @@ const renderDraft = (
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
-    notice: runNotice(thread, draft.error, stop),
+    notice: runNotice(thread, draft, stop),
     edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),
     submit: () =>
       AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
