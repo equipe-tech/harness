@@ -5,34 +5,21 @@ import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
-import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
+import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import type { ResponseId, RunId } from '@harness/contracts/ids'
-import type { ModelUsage, ThreadEvent } from '@harness/contracts/thread-event'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
+import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
 import { workToolsLayer } from '@harness/tools/work-tools'
-import {
-  Context,
-  Data,
-  Effect,
-  FileSystem,
-  Layer,
-  Option,
-  PubSub,
-  Ref,
-  Schema,
-  Semaphore,
-  Stream,
-} from 'effect'
-import type { Scope } from 'effect'
+import { Context, Data, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { observeRun } from './run-observation.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { storedThreadSettings, ThreadSettings } from './thread-settings.ts'
 import type { ThreadSettingsOpenRun, ThreadSettingsUpdate } from './thread-settings.ts'
@@ -350,108 +337,24 @@ export const threadRunIsLive = (filename: string, threadId: ThreadId) =>
     Effect.flatMap((path) => SqliteFileLock.isActive(path)),
   )
 
-export type RunOutput =
-  | {
-      readonly _tag: 'TextDelta'
-      readonly threadId: ThreadId
-      readonly runId: RunId
-      readonly responseId: ResponseId
-      readonly text: string
-    }
-  | { readonly _tag: 'EventAppended'; readonly threadId: ThreadId; readonly event: ThreadEvent }
+const patchLocks = (filename: string) =>
+  Layer.unwrap(
+    canonicalDatabase(filename).pipe(
+      Effect.map((database) =>
+        FileMutationLocks.layerDirectory(join(dirname(database), 'patch-locks')),
+      ),
+    ),
+  )
 
-type RunUsage = ModelUsage & { readonly responses: number }
-
-export class RunObservation extends Context.Service<
-  RunObservation,
-  {
-    readonly subscribe: Effect.Effect<PubSub.Subscription<RunOutput>, never, Scope.Scope>
-    readonly usage: Effect.Effect<RunUsage>
-  }
->()('@harness/thread-runtime/RunObservation') {}
-
-const observeRun = Layer.effectContext(
-  Effect.gen(function* () {
-    const store = yield* ThreadStore
-    const provider = yield* ModelProvider
-    const output = yield* Effect.acquireRelease(PubSub.unbounded<RunOutput>(), PubSub.shutdown)
-    const appends = yield* Semaphore.make(1)
-
-    const usage = yield* Ref.make<RunUsage>({
-      responses: 0,
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-    })
-
-    const publish = (threadId: ThreadId, event: ThreadEvent) =>
-      PubSub.publish(output, { _tag: 'EventAppended', threadId, event })
-
-    return Context.make(RunObservation, {
-      subscribe: PubSub.subscribe(output),
-      usage: Ref.get(usage),
-    }).pipe(
-      Context.add(ThreadStore, {
-        read: store.read,
-        append: (threadId, data) =>
-          appends.withPermit(
-            store.append(threadId, data).pipe(
-              Effect.tap((event) => publish(threadId, event)),
-              Effect.uninterruptible,
-            ),
-          ),
-        appendBatch: (threadId, events) =>
-          appends.withPermit(
-            store
-              .appendBatch(threadId, events)
-              .pipe(
-                Effect.tap(Effect.forEach((event) => publish(threadId, event), { discard: true })),
-                Effect.uninterruptible,
-              ),
-          ),
-      }),
-      Context.add(ModelProvider, {
-        ...provider,
-        stream: (request) =>
-          provider.stream(request).pipe(
-            Stream.tap((event) => {
-              switch (event._tag) {
-                case 'TextDelta':
-                  return PubSub.publish(output, {
-                    ...event,
-                    threadId: request.threadId,
-                    runId: request.runId,
-                    responseId: request.responseId,
-                  }).pipe(Effect.asVoid)
-                case 'ResponseEnded':
-                  return Ref.update(usage, (total) => ({
-                    responses: total.responses + 1,
-                    input: total.input + event.usage.input,
-                    output: total.output + event.usage.output,
-                    cacheRead: total.cacheRead + event.usage.cacheRead,
-                    cacheWrite: total.cacheWrite + event.usage.cacheWrite,
-                  }))
-                default:
-                  return Effect.void
-              }
-            }),
-          ),
-      }),
-    )
-  }),
-)
-
-export const workToolServices = Layer.mergeAll(FileMutationLocks.layer, CommandSessions.layer).pipe(
-  Layer.provide(BunServices.layer),
-)
+export const workToolServices = (filename: string) =>
+  Layer.mergeAll(patchLocks(filename), CommandSessions.layer).pipe(Layer.provide(BunServices.layer))
 
 const workTools = workToolsLayer.pipe(Layer.provide(BunServices.layer))
 
 export const runtimeToolDefinitions = (filename: string) =>
   Effect.map(ToolRegistry, ({ definitions }) => modelToolDefinitions(definitions)).pipe(
     Effect.provide(workTools),
-    Effect.provide([ThreadStore.sqlite(filename), workToolServices]),
+    Effect.provide([ThreadStore.sqlite(filename), workToolServices(filename)]),
   )
 
 export const runtimeConfiguration = (
@@ -465,12 +368,30 @@ export const runtimeConfiguration = (
   toolMode: thread.toolMode === 'code' ? 'code-mode' : 'direct',
 })
 
+const closeLostSessionsBeforeRun = Layer.effect(
+  AgentLoop,
+  Effect.gen(function* () {
+    const loop = yield* AgentLoop
+    const services = yield* Effect.context<ThreadStore | CommandSessions>()
+
+    return AgentLoop.of({
+      ...loop,
+      run: (threadId) =>
+        closeLostCommandSessions(threadId).pipe(
+          Effect.provide(services),
+          Effect.andThen(loop.run(threadId)),
+        ),
+    })
+  }),
+)
+
 export const harnessRuntimeLayer = (
   filename: string,
   cwd: string,
   configuration: typeof ModelSettings.Service,
 ) =>
-  AgentLoop.layer.pipe(
+  closeLostSessionsBeforeRun.pipe(
+    Layer.provide(AgentLoop.layer),
     Layer.provide([
       workTools,
       AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),

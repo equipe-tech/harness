@@ -202,7 +202,7 @@ test('runs and reads threads and New Chat when optional quota storage fails', as
     }).pipe(
       Effect.provide(
         harnessRuntimeLayer(database, cwd, runtimeConfiguration(thread)).pipe(
-          Layer.provide([providers, workToolServices]),
+          Layer.provide([providers, workToolServices(database)]),
         ),
       ),
     )
@@ -322,7 +322,7 @@ const quotaScenario = Effect.gen(function* () {
       const before = yield* client.GetThread({ id })
 
       const runtime = harnessRuntimeLayer(database, cwd, runtimeConfiguration(thread)).pipe(
-        Layer.provide([providers, workToolServices]),
+        Layer.provide([providers, workToolServices(database)]),
       )
 
       return yield* Effect.gen(function* () {

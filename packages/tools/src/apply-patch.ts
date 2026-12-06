@@ -5,6 +5,7 @@ import { parsePatch } from './codex-patch/patch-parser.ts'
 import type { PatchHunk } from './codex-patch/patch-parser.ts'
 import { fileErrorMessage } from './file-error.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
+import type { FileMutationLockError } from './file-mutation-locks.ts'
 import { fileIdentity } from './file-path.ts'
 import { commitPatch } from './patch-files/patch-commit.ts'
 import { maxPatchFileBytes } from './patch-files/patch-entry.ts'
@@ -34,6 +35,14 @@ Start with *** Begin Patch and end with *** End Patch. Use explicit paths, relat
 Harness validates the entire patch before changing files. If it fails, read the error and check the affected files before retrying. After success, inspect the changes and run the relevant checks.`
 
 const patchFailure = (error: unknown) => new ToolFailure({ message: fileErrorMessage(error) })
+
+const lockFailure = ({ reason }: FileMutationLockError) =>
+  new ToolFailure({
+    message:
+      reason === 'Timeout'
+        ? 'Another Harness process is changing these files. Read the affected files and retry.'
+        : 'Could not lock the files that this patch changes.',
+  })
 
 const summary = (hunks: ReadonlyArray<PatchHunk>) => {
   const touched = [
@@ -79,27 +88,29 @@ export const makeApplyPatchWithCommit = (commit: typeof commitPatch) =>
           )
 
           for (let attempt = 0; attempt < 3; attempt += 1) {
-            const result = yield* locks.withPaths(
-              [...keys],
-              Effect.gen(function* () {
-                const plan = yield* Effect.tryPromise({
-                  try: (signal) => planPatch(hunks, workingDirectory, signal),
-                  catch: patchFailure,
-                })
+            const result = yield* locks
+              .withPaths(
+                [...keys],
+                Effect.gen(function* () {
+                  const plan = yield* Effect.tryPromise({
+                    try: (signal) => planPatch(hunks, workingDirectory, signal),
+                    catch: patchFailure,
+                  })
 
-                const missingKeys = [...plan.lockKeys].filter((key) => !keys.has(key))
+                  const missingKeys = [...plan.lockKeys].filter((key) => !keys.has(key))
 
-                if (missingKeys.length) {
-                  return { missingKeys }
-                }
+                  if (missingKeys.length) {
+                    return { missingKeys }
+                  }
 
-                const warnings = yield* Effect.uninterruptible(
-                  Effect.tryPromise({ try: () => commit(plan), catch: patchFailure }),
-                )
+                  const warnings = yield* Effect.uninterruptible(
+                    Effect.tryPromise({ try: () => commit(plan), catch: patchFailure }),
+                  )
 
-                return { output: [summary(hunks), ...warnings].join('\n') }
-              }),
-            )
+                  return { output: [summary(hunks), ...warnings].join('\n') }
+                }),
+              )
+              .pipe(Effect.catchTag('FileMutationLockError', (error) => lockFailure(error)))
 
             if ('output' in result) {
               return result.output

@@ -33,6 +33,8 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0026](adr/0026-project-meters-from-quota-observations-and-history.md) | The shell projects quota observations and estimates context from history | Accepted |
 | [0027](adr/0027-share-thread-settings-updates.md) | The CLI and server share the thread settings update rule | Accepted |
 | [0028](adr/0028-store-input-attachments-by-content.md) | The attachment store keeps image bytes outside thread history | Accepted |
+| [0029](adr/0029-share-patch-locks-across-processes.md) | Harness processes that share a database take patch locks through the same lock files | Accepted |
+| [0030](adr/0030-record-command-session-closure-in-thread-history.md) | The thread history records command session closure, and each run start closes lost sessions | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -54,12 +56,12 @@ harness CLI ──────local socket───┘        │              �
 | Orchestration | Deciders, the transactional commit, the outbox worker, tasks, dispatches, and mailboxes |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
-| `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads. `CommandSessions` owns thread-scoped processes across runs. Orchestration tools are a later step |
+| `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads and across Harness processes. `CommandSessions` owns thread-scoped processes across runs and records their opening and closure in the thread history. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items, request usage, and quota observations. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
 | `packages/sqlite-file-lock` | Owns SQLite file locking across processes. Defines no application tables |
-| `packages/thread-runtime` | Shares the thread catalog, thread settings update rule, execution layers, and per-thread lock identity across the CLI and server |
+| `packages/thread-runtime` | Shares the thread catalog, thread settings update rule, execution layers, per-thread lock identity, and patch lock directory across the CLI and server. Closes lost command sessions before each run |
 | `apps/web` | Renders projects, activity, and the live timeline. Submits input to an existing thread through Effect UI |
-| `apps/cli` | Creates and runs local threads in its own process. Uses the same per-thread file lock as the server |
+| `apps/cli` | Creates and runs local threads in its own process. Uses the same per-thread file lock and patch lock files as the server |
 
 The remaining package names are decided when each component lands.
 
@@ -73,14 +75,17 @@ The developer sign-in script checks the OS credential store before starting brow
 
 The CLI composes the agent loop, providers, tools, and SQLite in its own process. Moving CLI execution to the local socket remains part of [ADR-0003](adr/0003-run-agents-through-one-local-server.md#decision).
 
-The server and CLI refuse to run the same thread concurrently. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. Harness leaves the file in place after release so later processes always lock the same file. `FileMutationLocks` coordinates patches within one process, so the CLI and server do not coordinate patches with each other.
+The server and CLI refuse to run the same thread concurrently. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. Harness leaves the file in place after release so later processes always lock the same file.
+
+The CLI and server take patch locks through the same lock files in `patch-locks`, next to the canonical database path. A patch waits up to 30 seconds for a patch in another process that shares a path or file identity, then fails. See [ADR-0029](adr/0029-share-patch-locks-across-processes.md).
 
 The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
 
 1. The CLI creates a thread or loads its working directory, system prompt, and model settings from `~/.harness/threads.sqlite`.
 2. The CLI acquires a per-thread file lock before it changes settings, submits input, recovers a run, or starts the agent loop. Other processes can run different threads against the same database.
 3. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas or line breaks of its own. When stdout is a terminal, the CLI streams text deltas, renders the committed text of a response that streamed none, and ends an open text line before each status line. If a retry or cancel discards streamed, uncommitted text, the CLI states the discard on stderr before the retry or cancellation status. When the run ends, the CLI prints the resume command and usage to stderr.
-4. The first Ctrl-C requests cancellation. On the second Ctrl-C, the CLI sends SIGKILL to its active command-session process groups and exits without waiting for cleanup. The CLI may have already printed the summary.
+4. When the run finishes, the CLI stops the thread's command sessions and records their closure in the thread history. The timeline names each closed session before the summary.
+5. The first Ctrl-C requests cancellation. On the second Ctrl-C, the CLI sends SIGKILL to its active command-session process groups and exits without waiting for cleanup. The CLI may have already printed the summary.
 
 ### A browser run
 
@@ -92,6 +97,8 @@ The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from
 6. The server cancels its own run or a run held after a provider failure through the owning loop. Without an owner, the server takes the thread lock and records the cancellation from saved history, without a provider or the working directory. The browser receives `Busy` while another process owns the thread.
 
 The server keeps one `FileMutationLocks` and one `CommandSessions` for all browser runs. A command session started in one browser run stays available to the next run in the same thread until the server exits.
+
+The thread history records each command session that outlives its tool call and each collected exit. Before a run starts, the CLI or server closes every open session that its process no longer holds. The next model request carries a run note for each such session, so the model does not use a stale session ID. A second Ctrl-C or a crash records nothing, and the next run start records the closure. See [ADR-0030](adr/0030-record-command-session-closure-in-thread-history.md).
 
 If a provider failure leaves a browser run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next browser send in that thread resumes the same run and collects its retained cells. The CLI receives `Busy` during this hold. When the hold ends, the server closes the runtime and releases the lock.
 

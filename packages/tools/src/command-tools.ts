@@ -1,4 +1,7 @@
-import { defineTool } from '@harness/agent-loop/tool-registry'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
+import type { ToolContext } from '@harness/agent-loop/tool-registry'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Schema } from 'effect'
 
 import { CommandSessions } from './command-sessions.ts'
@@ -45,6 +48,19 @@ const render = (result: ReturnType<typeof toOutput>) => {
 
 export const makeCommandTools = Effect.gen(function* () {
   const sessions = yield* CommandSessions
+  const store = yield* ThreadStore
+
+  const record = (
+    { threadId }: ToolContext,
+    event: Extract<ThreadEventData, { _tag: 'CommandSessionOpened' | 'CommandSessionClosed' }>,
+  ) =>
+    store
+      .append(threadId, event)
+      .pipe(
+        Effect.mapError(
+          () => new ToolFailure({ message: 'Could not record the command session.' }),
+        ),
+      )
 
   const exec = defineTool({
     name: 'exec_command',
@@ -84,7 +100,19 @@ export const makeCommandTools = Effect.gen(function* () {
       ),
       max_output_tokens: maxOutput,
     }),
-    run: (args, context, stop) => Effect.map(sessions.exec(args, context, stop), toOutput),
+    run: (args, context, stop) =>
+      sessions.exec(args, context, stop).pipe(
+        Effect.tap((result) =>
+          result._tag === 'Running'
+            ? record(context, {
+                _tag: 'CommandSessionOpened',
+                runId: context.runId,
+                sessionId: result.sessionId,
+              })
+            : Effect.void,
+        ),
+        Effect.map(toOutput),
+      ),
     renderDirect: render,
   })
 
@@ -115,7 +143,20 @@ export const makeCommandTools = Effect.gen(function* () {
       ),
       max_output_tokens: maxOutput,
     }),
-    run: (args, context, stop) => Effect.map(sessions.write(args, context, stop), toOutput),
+    run: (args, context, stop) =>
+      sessions.write(args, context, stop).pipe(
+        Effect.tap((result) =>
+          result._tag === 'Exited'
+            ? record(context, {
+                _tag: 'CommandSessionClosed',
+                runId: context.runId,
+                sessionId: args.session_id,
+                reason: 'Exited',
+              })
+            : Effect.void,
+        ),
+        Effect.map(toOutput),
+      ),
     renderDirect: render,
   })
 

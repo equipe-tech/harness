@@ -83,6 +83,8 @@ export const RunFailure = Schema.Struct({
 
 export type RunFailure = typeof RunFailure.Type
 
+const CommandSessionId = Schema.Int.check(Schema.isGreaterThan(0))
+
 const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
 
 export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
@@ -127,6 +129,12 @@ export const ThreadEventData = Schema.Union([
     toolCallId: ToolCallId,
     outcome: ToolOutcome,
     nested: Schema.optionalKey(Schema.Struct({ cellId: CellId, line: ScriptLine })),
+  }),
+  Schema.TaggedStruct('CommandSessionOpened', { runId: RunId, sessionId: CommandSessionId }),
+  Schema.TaggedStruct('CommandSessionClosed', {
+    runId: RunId,
+    sessionId: CommandSessionId,
+    reason: Schema.Literals(['Exited', 'Lost']),
   }),
   Schema.TaggedStruct('QuestionAsked', {
     runId: RunId,
