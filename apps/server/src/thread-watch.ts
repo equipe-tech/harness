@@ -16,6 +16,22 @@ type Sent = {
   readonly unseen: ReadonlyArray<ThreadEvent>
 }
 
+const replacementOffset = (previous: string, next: string) => {
+  let offset = 0
+
+  while (
+    offset < previous.length &&
+    offset < next.length &&
+    previous.charCodeAt(offset) === next.charCodeAt(offset)
+  ) {
+    offset++
+  }
+
+  const last = next.charCodeAt(offset - 1)
+
+  return last >= 0xd8_00 && last <= 0xdb_ff ? offset - 1 : offset
+}
+
 type Reader = Pick<WorkspaceReader['Service'], 'revision' | 'readThread'>
 
 type Source = {
@@ -113,7 +129,7 @@ export const watchThread = (reader: Reader, { changes, tail }: Source, id: Threa
         return
       }
 
-      const from = streaming.startsWith(sent.streaming) ? sent.streaming.length : 0
+      const from = replacementOffset(sent.streaming, streaming)
 
       sent = { ...sent, streaming }
 

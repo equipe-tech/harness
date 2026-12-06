@@ -233,6 +233,35 @@ test('keeps the open item text when a later item of the response commits first',
   ])
 })
 
+test('sends the streaming text from the first changed offset when an earlier item grows', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('First ', responseId, 0)
+
+    thread.delta('Second.', responseId, 1)
+
+    const pull = yield* Stream.toPull(thread.watch)
+    const first = yield* pull
+
+    thread.delta('draft. ', responseId, 0)
+
+    return [...first, ...(yield* pull)]
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toEqual([
+    {
+      _tag: 'Detail',
+      thread: expect.objectContaining({ sequence: 1, streaming: 'First Second.' }),
+    },
+    { _tag: 'Streaming', from: 6, text: 'draft. Second.' },
+  ])
+})
+
 test('shows the first delta when a paused run resumes without a new observed event', async () => {
   const resumed = await Effect.gen(function* () {
     const thread = fixture()
