@@ -4,6 +4,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
 import { projectThreadStatus, runLifecycleTags } from '@harness/agent-loop/thread-status'
+import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import type { Quota } from '@harness/contracts/provider-quota'
 import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
@@ -183,11 +184,7 @@ const makeReader = Effect.fnUntraced(function* (
           : Effect.succeed(undefined)
 
   const accountBinding =
-    tables.events && quotaExists
-      ? sql`(SELECT json_extract(payload, '$.account') FROM thread_events
-        WHERE thread_id = t.id AND json_extract(payload, '$._tag') = 'ProviderAccountBound'
-        ORDER BY sequence DESC LIMIT 1)`
-      : sql`NULL`
+    tables.events && quotaExists ? latestThreadAccount(sql, sql`t.id`) : sql`NULL`
 
   const project = tables.projects ? sql`COALESCE(t.project, t.cwd)` : sql`t.cwd`
   const readSequence = tables.readSequence ? sql`t.read_sequence` : sql`0`

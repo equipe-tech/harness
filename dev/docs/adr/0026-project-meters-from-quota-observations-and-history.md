@@ -28,7 +28,7 @@ Thread detail uses the same estimate, thread settings, and tool definitions as h
 
 ## Consequences
 
-The CLI and server share the ledger across processes. The ledger checks its schema without a write lock and rechecks inside a write transaction only when the table is missing. A failed observation write is logged without failing the model response. Claude can show an unknown quota until its provider emits another event.
+The CLI and server share the ledger across processes. The ledger creates its table, and the thread store creates a partial index on account binding events. Both check the schema before taking a write lock and recheck it inside the transaction. The detail and its revision seek the latest binding through the index instead of scanning the thread history. A failed observation write is logged without failing the model response. Claude can show an unknown quota until its provider emits another event.
 
 ## References
 

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -5,7 +6,9 @@ import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { estimateContext } from '@harness/agent-loop/history-compaction'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { RunId } from '@harness/contracts/ids'
 import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
 import {
   harnessRuntimeLayer,
@@ -28,7 +31,89 @@ import {
 } from '../../../packages/provider-codex/src/provider-codex.fixture.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
-import { localWorkspace } from './workspace.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+
+test('revisions select the latest saved binding and ignore unrelated unreadable history', async () => {
+  const revisions = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const cwd = yield* fs.makeTempDirectoryScoped()
+    const filename = join(cwd, 'threads.sqlite')
+    const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(filename)))
+
+    const storage = yield* Layer.build(
+      Layer.mergeAll(ThreadStore.sqlite(filename), QuotaLedger.sqlite(filename)),
+    )
+
+    const threads = yield* ThreadCatalog.pipe(Effect.provide(catalog))
+    const store = yield* ThreadStore.pipe(Effect.provide(storage))
+    const { observe } = yield* QuotaLedger.pipe(Effect.provide(storage))
+
+    const settings = {
+      cwd,
+      thinking: 'off',
+      systemPrompt,
+      speed: 'standard',
+      toolMode: 'code',
+    } as const
+
+    const codex = yield* threads.create({ ...settings, model: 'gpt-6-luna' })
+    const claude = yield* threads.create({ ...settings, model: 'claude-haiku-4-5-20251001' })
+
+    yield* store.append(codex, {
+      _tag: 'ProviderAccountBound',
+      runId: RunId.make('first'),
+      account: 'first',
+    })
+
+    yield* store.append(codex, {
+      _tag: 'ProviderAccountBound',
+      runId: RunId.make('later'),
+      account: 'latest',
+    })
+
+    using writer = new Database(filename)
+
+    writer.run(
+      'INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, 3, ?), (?, 1, ?)',
+      [codex, '{', claude, '{'],
+    )
+
+    yield* observe({
+      provider: 'Codex',
+      account: 'first',
+      window: 300,
+      usedPercent: 85,
+      resetsAt: 1000,
+      observedAt: 0,
+    })
+
+    yield* observe({
+      provider: 'Codex',
+      account: 'latest',
+      window: 300,
+      usedPercent: 25,
+      resetsAt: 1000,
+      observedAt: 0,
+    })
+
+    yield* observe({
+      provider: 'Claude',
+      window: 'five_hour',
+      usedPercent: 48,
+      resetsAt: 1000,
+      observedAt: 0,
+    })
+
+    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename, catalog)))
+
+    return yield* Effect.all([reader.revision(codex), reader.revision(claude)])
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
+
+  expect(revisions).toMatchObject([
+    { sequence: 3, quota: { window: 300, usedPercent: 25, resetsAt: 1000, observedAt: 0 } },
+    { sequence: 1, quota: { window: 'five_hour', usedPercent: 48, resetsAt: 1000, observedAt: 0 } },
+  ])
+})
 
 const access = Redacted.make('quota-fixture')
 

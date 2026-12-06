@@ -4,6 +4,7 @@ import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Clock, Context, Data, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
+import type { Statement } from 'effect/sql'
 
 export class ThreadStoreError extends Data.TaggedError('ThreadStoreError')<{
   readonly operation: 'open' | 'append' | 'read'
@@ -40,6 +41,19 @@ export class ThreadStore extends Context.Service<
 const hasRecordedAt = (columns: ReadonlyArray<{ readonly name: string }>) =>
   columns.some(({ name }) => name === 'recorded_at')
 
+const accountBinding = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ProviderAccountBound'
+    AND json_type(payload, '$.account') = 'text' AND json_extract(payload, '$.account') <> '' END
+`
+
+export const latestThreadAccount = (
+  sql: SqlClient.SqlClient,
+  threadId: Statement.Fragment,
+): Statement.Fragment => sql`(
+  SELECT json_extract(payload, '$.account') FROM thread_events INDEXED BY thread_events_account_binding
+  WHERE thread_id = ${threadId} AND ${accountBinding(sql)} ORDER BY sequence DESC LIMIT 1
+)`
+
 const sqliteStore = (filename: string) =>
   Layer.effect(
     ThreadStore,
@@ -50,7 +64,11 @@ const sqliteStore = (filename: string) =>
         readonly name: string
       }>`SELECT name FROM pragma_table_info('thread_events')`
 
-      if (!hasRecordedAt(yield* columns)) {
+      const accountIndex = sql`
+        SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_account_binding'
+      `
+
+      if (!hasRecordedAt(yield* columns) || (yield* accountIndex).length === 0) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const current = yield* columns
@@ -68,6 +86,11 @@ const sqliteStore = (filename: string) =>
             } else if (!hasRecordedAt(current)) {
               yield* sql`ALTER TABLE thread_events ADD COLUMN recorded_at INTEGER`
             }
+
+            yield* sql`
+              CREATE INDEX IF NOT EXISTS thread_events_account_binding
+              ON thread_events (thread_id, sequence) WHERE ${accountBinding(sql)}
+            `
           }),
         )
       }
