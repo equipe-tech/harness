@@ -501,13 +501,13 @@ const loopLayer = (
         systemPrompt: 'Run a test command.',
         toolMode: 'direct',
       }),
-      ThreadStore.sqlite(':memory:'),
       directories,
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       Layer.effect(ToolRegistry, makeCommandTools.pipe(Effect.map(ToolRegistry.make))).pipe(
         Layer.provide(commandLayer),
       ),
     ]),
+    Layer.provideMerge(ThreadStore.sqlite(':memory:')),
   )
 
 test('does not launch a command whose working directory resolves after an interrupt', () =>

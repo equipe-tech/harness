@@ -132,6 +132,16 @@ export const runNote = (
     }
   }
 
+  if (event._tag === 'CommandSessionClosed' && event.reason === 'Lost') {
+    return {
+      runId: event.runId,
+      message: {
+        _tag: 'RunNote',
+        text: `Harness no longer holds command session ${event.sessionId}. Its session ID no longer works. Start the command again if you still need it.`,
+      },
+    }
+  }
+
   return undefined
 }
 

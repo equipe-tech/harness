@@ -326,6 +326,20 @@ const orderedRead = () => {
   end('tool_use')
 }
 
+const yieldCommand = () => {
+  remaining = 1
+
+  const args = { cmd: 'read text', shell: '/bin/sh', login: false, yield_time_ms: 250 }
+
+  messageStart()
+
+  toolBlock(0, 'mcp__custom-tools__exec_command', args)
+
+  call(0, 'exec_command', args)
+
+  end('tool_use')
+}
+
 const holdCommand = () => {
   const name = 'exec_command'
 
@@ -361,6 +375,7 @@ const scenarios = new Map<string, () => void>([
   ],
   ['ordered-read', orderedRead],
   ['hold-command', holdCommand],
+  ['yield-command', yieldCommand],
   ['think', thinking],
   ['unknown-tool', unknownTool],
   [

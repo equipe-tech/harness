@@ -906,6 +906,42 @@ describe('forced cancellation', () => {
   })
 })
 
+describe('a command session that outlives its run', () => {
+  let exited: Awaited<ReturnType<typeof result>>
+  let history: ReadonlyArray<ThreadEvent>
+
+  beforeAll(async () => {
+    const state = join(home, 'session-closure')
+
+    exited = await result(
+      start(state, cwd, ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'yield-command']),
+    )
+
+    history = await Effect.runPromise(
+      Effect.service(ThreadStore).pipe(
+        Effect.flatMap((store) => store.read(threadFrom(exited.err))),
+        Effect.provide(ThreadStore.sqlite(join(state, '.harness', 'threads.sqlite'))),
+      ),
+    )
+  })
+
+  test('is recorded and reported as closed when the CLI exits', () => {
+    const opened = history.flatMap((event) =>
+      event._tag === 'CommandSessionOpened' ? [event.sessionId] : [],
+    )
+
+    expect(opened).toHaveLength(1)
+    expect(exited.code).toBe(0)
+    expect(exited.err).toContain(`Command session ${opened[0]} closed.`)
+
+    expect(history.at(-1)).toMatchObject({
+      _tag: 'CommandSessionClosed',
+      sessionId: opened[0],
+      reason: 'Lost',
+    })
+  })
+})
+
 describe('cancellation write failure', () => {
   let cancellation: Awaited<ReturnType<typeof observeCancellationFailure>>
 

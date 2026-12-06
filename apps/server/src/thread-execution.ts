@@ -142,7 +142,7 @@ export const threadExecutionLayer = <E>(
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const fs = yield* FileSystem.FileSystem
-      const tools = yield* Layer.build(workToolServices)
+      const tools = yield* Layer.build(workToolServices(database))
 
       const attempts = new Map<ThreadId, Attempt>()
       const paused = new Map<ThreadId, Queue.Queue<Attempt, Cause.Done>>()

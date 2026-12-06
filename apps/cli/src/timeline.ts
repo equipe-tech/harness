@@ -4,7 +4,7 @@ import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
-import type { RunOutput } from '@harness/thread-runtime/thread-runtime'
+import type { RunOutput } from '@harness/thread-runtime/run-observation'
 import { Effect, Match } from 'effect'
 import type { Schema } from 'effect'
 
@@ -80,6 +80,9 @@ const eventLine = (now: () => number) =>
 
         return `${nested ? nestedPrefix(nested) : ''}Result (${toolCallId.slice(0, 12)}) ${outcome._tag}${text ? `: ${text}` : ''}`
       },
+      CommandSessionOpened: () => undefined,
+      CommandSessionClosed: ({ sessionId, reason }) =>
+        reason === 'Lost' ? `Command session ${sessionId} closed.` : undefined,
       QuestionAsked: () => undefined,
       QuestionAnswered: () => 'Answer accepted.',
       ProviderAccountBound: () => undefined,

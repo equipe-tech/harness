@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./run-observation": "./src/run-observation.ts",
     "./thread-runtime": "./src/thread-runtime.ts",
     "./thread-settings": "./src/thread-settings.ts",
     "./provider-runtime": "./src/provider-runtime.ts",

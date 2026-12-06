@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./apply-patch": "./src/apply-patch.ts",
+    "./command-session-closure": "./src/command-session-closure.ts",
     "./command-sessions": "./src/command-sessions.ts",
     "./command-tools": "./src/command-tools.ts",
     "./file-mutation-locks": "./src/file-mutation-locks.ts",
@@ -14,6 +15,7 @@
   "dependencies": {
     "@harness/agent-loop": "workspace:*",
     "@harness/contracts": "workspace:*",
+    "@harness/sqlite-file-lock": "workspace:*",
     "@vscode/ripgrep": "1.18.0",
     "effect": "catalog:"
   },

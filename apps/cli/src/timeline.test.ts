@@ -5,11 +5,8 @@ import { join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import {
-  harnessRuntimeLayer,
-  RunObservation,
-  workToolServices,
-} from '@harness/thread-runtime/thread-runtime'
+import { RunObservation } from '@harness/thread-runtime/run-observation'
+import { harnessRuntimeLayer, workToolServices } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Layer, PubSub, Stream } from 'effect'
 
 import {
@@ -248,13 +245,15 @@ const scenario = async () => {
     () => Stream.make(assistantText('Found the marker.'), { ...responseEnded(), usage }),
   ])
 
-  const runtime = harnessRuntimeLayer(join(project, 'threads.sqlite'), project, {
+  const database = join(project, 'threads.sqlite')
+
+  const runtime = harnessRuntimeLayer(database, project, {
     model: 'stub',
     thinking: 'low',
     speed: 'standard',
     systemPrompt: 'Read the marker.',
     toolMode: 'direct',
-  }).pipe(Layer.provide([provider.layer, workToolServices]))
+  }).pipe(Layer.provide([provider.layer, workToolServices(database)]))
 
   return Effect.runPromise(
     Effect.gen(function* () {

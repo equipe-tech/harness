@@ -36,6 +36,8 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0026](0026-project-meters-from-quota-observations-and-history.md) | Project meters from quota observations and history | Accepted |
 | [0027](0027-share-thread-settings-updates.md) | Share thread settings updates | Accepted |
 | [0028](0028-store-input-attachments-by-content.md) | Store input attachments by content | Accepted |
+| [0029](0029-share-patch-locks-across-processes.md) | Share patch locks across processes | Accepted |
+| [0030](0030-record-command-session-closure-in-thread-history.md) | Record command session closure in thread history | Accepted |
 
 ## When to write an ADR
 

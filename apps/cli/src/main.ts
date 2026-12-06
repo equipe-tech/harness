@@ -13,9 +13,9 @@ import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
 import { liveProviders } from '@harness/thread-runtime/provider-runtime'
+import { RunObservation } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
-  RunObservation,
   runtimeConfiguration,
   ThreadCatalog,
   threadCatalogLayer,
@@ -30,6 +30,7 @@ import {
   sameThreadSettings,
 } from '@harness/thread-runtime/thread-settings'
 import type { NewThreadSettings, ThreadSettings } from '@harness/thread-runtime/thread-settings'
+import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import {
   Clock,
@@ -213,6 +214,7 @@ const runThread = (id: ThreadId, { prompt, signal, attachments }: RunInput) =>
     const store = yield* ThreadStore
     const observation = yield* RunObservation
     const catalog = yield* ThreadCatalog
+    const sessions = yield* CommandSessions
     const subscription = yield* observation.subscribe
     const terminal = process.stdout.isTTY === true
     const writer = makeWriter(terminal)
@@ -270,6 +272,14 @@ const runThread = (id: ThreadId, { prompt, signal, attachments }: RunInput) =>
     })
 
     const result = yield* Effect.result(trackThreadRun(database, id, execute))
+
+    yield* sessions.closeThread(id)
+
+    yield* closeLostCommandSessions(id).pipe(
+      Effect.catchTag('ThreadStoreError', ({ operation }) =>
+        Effect.sync(() => reportError(`Could not ${operation} thread history.`, writer.line)),
+      ),
+    )
 
     yield* Fiber.interrupt(outputWriter)
 
@@ -338,7 +348,7 @@ const runConfiguredThread = (
     Effect.scoped,
     Effect.provide(
       harnessRuntimeLayer(database, cwd, runtimeConfiguration({ systemPrompt, ...options })).pipe(
-        Layer.provideMerge(workToolServices),
+        Layer.provideMerge(workToolServices(database)),
       ),
     ),
   )

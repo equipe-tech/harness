@@ -158,6 +158,7 @@ export class CommandSessions extends Context.Service<
       context: ToolContext,
       stop?: ToolStop,
     ) => Effect.Effect<CommandResult, ToolFailure | ToolStopped>
+    readonly sessionIds: (thread: ThreadId) => Effect.Effect<ReadonlySet<number>>
     readonly closeThread: (thread: ThreadId) => Effect.Effect<void>
     readonly killAll: () => void
   }
@@ -185,6 +186,9 @@ export class CommandSessions extends Context.Service<
             }
           }
         }
+
+        const sessionIds = (thread: ThreadId) =>
+          Effect.sync(() => new Set(byThread.get(thread)?.keys()))
 
         const closeThread = (thread: ThreadId) =>
           Effect.promise(async () => {
@@ -330,7 +334,7 @@ export class CommandSessions extends Context.Service<
           return yield* readSession(context, sessions, session, started, args)
         })
 
-        return CommandSessions.of({ exec, write, closeThread, killAll })
+        return CommandSessions.of({ exec, write, sessionIds, closeThread, killAll })
       }),
     )
 

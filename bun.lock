@@ -108,6 +108,7 @@
       "dependencies": {
         "@harness/agent-loop": "workspace:*",
         "@harness/contracts": "workspace:*",
+        "@harness/sqlite-file-lock": "workspace:*",
         "@vscode/ripgrep": "1.18.0",
         "effect": "catalog:",
       },
