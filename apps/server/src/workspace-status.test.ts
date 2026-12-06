@@ -23,7 +23,7 @@ const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Ef
     db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE threads (
-        id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, system_prompt TEXT, tool_mode TEXT
+        id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT
       ) WITHOUT ROWID;
       CREATE TABLE thread_events (
         thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
@@ -34,9 +34,10 @@ const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Ef
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds'))
 
 const addThread = (db: Database, threadId: ThreadId, events: ReadonlyArray<string>) => {
-  db.run("INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', '', 'direct')", [
-    threadId,
-  ])
+  db.run(
+    "INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
+    [threadId],
+  )
 
   for (const [index, payload] of events.entries()) {
     db.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [

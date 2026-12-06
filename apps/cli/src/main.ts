@@ -4,7 +4,6 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ProviderError } from '@harness/agent-loop/model-provider'
 import { activeRun, pendingInput } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
@@ -18,17 +17,17 @@ import {
   runtimeConfiguration,
   ThreadCatalog,
   threadCatalogLayer,
-  newThreadDefaults,
   trackThreadRun,
   withThreadLock,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import type {
-  NewThreadSettings,
-  RunOutput,
-  StoredThread,
-  ThreadSettings,
-} from '@harness/thread-runtime/thread-runtime'
+import type { RunOutput, StoredThread } from '@harness/thread-runtime/thread-runtime'
+import {
+  newThreadDefaults,
+  resolveModelSettings,
+  sameThreadSettings,
+} from '@harness/thread-runtime/thread-settings'
+import type { NewThreadSettings, ThreadSettings } from '@harness/thread-runtime/thread-settings'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import {
   Clock,
@@ -87,43 +86,17 @@ const parameters = {
   ),
 }
 
-const invalidOption = (flag: string, value: string, choices: ReadonlyArray<string>) =>
-  new CommandError({
-    message: `Invalid --${flag} ${JSON.stringify(value)}. Valid values: ${choices.join(', ')}.`,
-  })
-
 const runOptions = (flags: SettingsFlags, stored: ThreadSettings = defaults) =>
-  Effect.gen(function* () {
-    const { models } = yield* ModelProvider
-    const modelId = Option.getOrElse(flags.model, () => stored.model)
-    const model = models.find(({ id }) => id === modelId)
-
-    if (!model) {
-      return yield* invalidOption(
-        'model',
-        modelId,
-        models.map(({ id }) => id),
-      )
-    }
-
-    const thinkingValue = Option.getOrElse(flags.thinking, () => stored.thinking)
-    const thinking = model.thinkingLevels.find((level) => level === thinkingValue)
-
-    if (!thinking) {
-      return yield* invalidOption('thinking', thinkingValue, model.thinkingLevels)
-    }
-
-    const speedValue = Option.getOrElse(flags.speed, () => stored.speed)
-    const speed = model.speeds.find((value) => value === speedValue)
-
-    if (!speed) {
-      return yield* invalidOption('speed', speedValue, model.speeds)
-    }
-
-    const toolMode = Option.getOrElse(flags.toolMode, () => stored.toolMode)
-
-    return { model: model.id, thinking, speed, toolMode } satisfies RunOptions
-  })
+  resolveModelSettings({
+    model: Option.getOrElse(flags.model, () => stored.model),
+    thinking: Option.getOrElse(flags.thinking, () => stored.thinking),
+    speed: Option.getOrElse(flags.speed, () => stored.speed),
+  }).pipe(
+    Effect.map((selection) => ({
+      ...selection,
+      toolMode: Option.getOrElse(flags.toolMode, () => stored.toolMode),
+    })),
+  )
 
 class CommandError extends Data.TaggedError('CommandError')<{ readonly message: string }> {}
 
@@ -339,40 +312,17 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
 
 const database = join(homedir(), '.harness', 'threads.sqlite')
 
-const saveSettings = (id: ThreadId, stored: ThreadSettings, options: RunOptions) =>
-  Effect.gen(function* () {
-    if (
-      stored.model === options.model &&
-      stored.thinking === options.thinking &&
-      stored.speed === options.speed &&
-      stored.toolMode === options.toolMode
-    ) {
-      return
-    }
-
-    const store = yield* ThreadStore
-
-    if (Option.isSome(activeRun(yield* store.read(id)))) {
-      return yield* new CommandError({
-        message:
-          'Cannot change --model, --thinking, --speed, or --tool-mode while the thread has an open run.',
-      })
-    }
-
-    const catalog = yield* ThreadCatalog
-
-    yield* catalog.updateSettings(id, options)
-  })
-
 const runConfiguredThread = (
   id: ThreadId,
   { cwd, systemPrompt, ...options }: Pick<StoredThread, 'cwd' | 'systemPrompt'> & RunOptions,
   input: RunInput,
-  stored?: ThreadSettings,
+  saveSettings = false,
 ) =>
   Effect.gen(function* () {
-    if (stored) {
-      yield* saveSettings(id, stored, options)
+    if (saveSettings) {
+      const catalog = yield* ThreadCatalog
+
+      yield* catalog.updateSettings(id, options)
     }
 
     const sessions = yield* CommandSessions
@@ -446,7 +396,12 @@ const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
         yield* Effect.gen(function* () {
           const options = yield* runOptions(args, thread)
 
-          yield* runConfiguredThread(id, { ...thread, ...options }, input, thread)
+          yield* runConfiguredThread(
+            id,
+            { ...thread, ...options },
+            input,
+            !sameThreadSettings(thread, options),
+          )
         }).pipe(Effect.provide(liveProviders(thread.cwd)))
       }),
     )
@@ -469,6 +424,18 @@ const command = Command.make('harness', parameters, (args) =>
     Effect.scoped,
     Effect.catchTags({
       CommandError: ({ message }) => Effect.sync(() => reportError(message)),
+      InvalidModelSelection: ({ field, value, choices }) =>
+        Effect.sync(() =>
+          reportError(
+            `Invalid --${field} ${JSON.stringify(value)}. Valid values: ${choices.join(', ')}.`,
+          ),
+        ),
+      ThreadSettingsOpenRun: () =>
+        Effect.sync(() =>
+          reportError(
+            'Cannot change --model, --thinking, --speed, or --tool-mode while the thread has an open run.',
+          ),
+        ),
       DuplicateModelDeclaration: ({ modelId }) =>
         Effect.sync(() => reportError(`Multiple providers declare ${modelId}.`)),
       ThreadCatalogError: ({ operation }) =>

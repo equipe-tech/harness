@@ -21,7 +21,7 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Schedule, Schema, Stream } from 'effect'
+import { Context, Effect, Equal, Layer, Option, Schedule, Schema, Stream } from 'effect'
 import type { FileSystem } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
@@ -30,13 +30,7 @@ import { machineName, ProjectFolders } from './project-folders.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { projectTimeline } from './timeline.ts'
-import {
-  contextPercent,
-  metersFor,
-  modelProvider,
-  noMeterSources,
-  sameQuota,
-} from './workspace-meters.ts'
+import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
 const ThreadRow = Schema.Struct({
@@ -57,6 +51,7 @@ const EventRow = Schema.Struct({
 
 const SavedThread = Schema.Struct({
   ...ThreadRow.fields,
+  speed: Schema.NonEmptyString,
   systemPrompt: Schema.NullOr(Schema.String),
   toolMode: Schema.NullOr(Schema.Literals(['code', 'direct'])),
 })
@@ -74,6 +69,7 @@ const SavedRevision = Schema.Struct({
   readSequence: Schema.Natural,
   model: Schema.NullOr(Schema.String),
   thinking: Schema.NullOr(Schema.String),
+  speed: Schema.NullOr(Schema.String),
 })
 
 type ThreadRevision = typeof SavedRevision.Type & {
@@ -109,6 +105,7 @@ const emptyRevision: ThreadRevision = {
   readSequence: 0,
   model: null,
   thinking: null,
+  speed: null,
   live: false,
   quota: undefined,
 }
@@ -265,7 +262,7 @@ const makeReader = Effect.fnUntraced(function* (
   const find = SqlSchema.findOneOption({
     Request: ThreadId,
     Result: SavedThread,
-    execute: (id) => sql`SELECT ${threadFields}, t.system_prompt AS systemPrompt,
+    execute: (id) => sql`SELECT ${threadFields}, t.speed, t.system_prompt AS systemPrompt,
       t.tool_mode AS toolMode FROM threads t WHERE t.id = ${id}`,
   })
 
@@ -273,8 +270,8 @@ const makeReader = Effect.fnUntraced(function* (
     Request: ThreadId,
     Result: SavedRevision,
     execute: (id) =>
-      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking
-        FROM threads t WHERE t.id = ${id}`,
+      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking,
+        t.speed FROM threads t WHERE t.id = ${id}`,
   })
 
   const events = SqlSchema.findAll({
@@ -370,6 +367,7 @@ const makeReader = Effect.fnUntraced(function* (
           host: machineName(),
           model: row.model,
           thinking: row.thinking,
+          speed: row.speed,
           timeline: projectTimeline(history),
           ...metersFor(context, quota),
         }
@@ -438,27 +436,17 @@ export const localWorkspace = (
   })
 }
 
-const sameRevision = (left: ThreadRevision, right: ThreadRevision) =>
-  left.live === right.live &&
-  left.sequence === right.sequence &&
-  left.readSequence === right.readSequence &&
-  left.model === right.model &&
-  left.thinking === right.thinking &&
-  sameQuota(left.quota, right.quota)
-
 export const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
   Stream.fromEffectSchedule(reader.revision(id), Schedule.spaced('250 millis')).pipe(
     Stream.mapAccumEffect(
       (): ThreadRevision | undefined => undefined,
-      Effect.fnUntraced(function* (emitted, revision: ThreadRevision) {
-        if (emitted && sameRevision(emitted, revision)) {
-          return [emitted, []] as const
-        }
-
-        const detail = yield* reader.GetThread({ id })
-
-        return [{ ...revision, quota: detail.meters?.quota }, [detail]] as const
-      }),
+      (emitted, revision: ThreadRevision) =>
+        Equal.equals(emitted, revision)
+          ? Effect.succeed([emitted, []] as const)
+          : Effect.map(
+              reader.GetThread({ id }),
+              (detail) => [{ ...revision, quota: detail.meters?.quota }, [detail]] as const,
+            ),
     ),
   )
 
@@ -477,6 +465,7 @@ export const workspaceHandlers = (live: boolean) =>
           MarkThreadRead: live
             ? reader.MarkThreadRead
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+          UpdateThreadSettings: execution.updateSettings,
           SubmitThreadInput: execution.submit,
           CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
           GetNewChat: () =>

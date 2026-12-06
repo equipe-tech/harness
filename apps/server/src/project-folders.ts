@@ -10,7 +10,8 @@ import type {
   ProjectChoice,
   ProjectFolder,
 } from '@harness/contracts/workspace-rpc'
-import { newThreadDefaults, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, FileSystem, Layer } from 'effect'
 
 import { localBranches, readCheckout } from './git-checkout.ts'
