@@ -158,6 +158,7 @@ export const makeResponseRunner = (
         const { request, stop, startAt } = phase
         let ended = Option.none<ResponseEnded>()
         const waits: Array<RunWait> = []
+        let account = Option.getOrUndefined(request.account)
         let staged = false
         let produced = false
 
@@ -241,6 +242,8 @@ export const makeResponseRunner = (
                     runId: request.runId,
                     account: event.account,
                   })
+
+                  account = event.account
                 }
 
                 return true
@@ -310,7 +313,9 @@ export const makeResponseRunner = (
           produced,
           toolsRan: staged || tools.length > 0,
           interrupted,
-          waits,
+          waits: waits.map((wait): RunWait =>
+            wait._tag === 'TaskDelegated' && account !== undefined ? { ...wait, account } : wait,
+          ),
         }
       }),
     )

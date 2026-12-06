@@ -46,12 +46,12 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.account') = 'text' AND json_extract(payload, '$.account') <> '' END
 `
 
-const taskWait = (sql: SqlClient.SqlClient) => sql`
-  CASE WHEN json_valid(payload)
-    THEN json_extract(payload, '$._tag') IN ('TaskDelegated', 'TaskFinished') END
+const taskProgress = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+    IN ('TaskDelegated', 'TaskFinished', 'RunEnded', 'RunCancelled', 'RunPaused') END
 `
 
-const storeIndexes = ['thread_events_account_binding', 'thread_events_task_waits']
+const storeIndexes = ['thread_events_account_binding', 'thread_events_task_progress']
 
 export const latestThreadAccount = (
   sql: SqlClient.SqlClient,
@@ -61,30 +61,56 @@ export const latestThreadAccount = (
   WHERE thread_id = ${threadId} AND ${accountBinding(sql)} ORDER BY sequence DESC LIMIT 1
 )`
 
-export const readThreadsWithPendingTasks = (filename: string) =>
+const TaskProgress = Schema.Struct({ threadId: ThreadId, sequence: ThreadSequence })
+
+const decodeTaskProgress = Schema.decodeUnknownEffect(Schema.Array(TaskProgress))
+
+const readTaskEvents = (
+  filename: string,
+  query: (sql: SqlClient.SqlClient) => Effect.Effect<ReadonlyArray<unknown>, unknown>,
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
 
     const index = yield* sql`
-      SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_task_waits'
+      SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_task_progress'
     `
 
-    if (index.length === 0) {
-      return []
-    }
-
-    const rows = yield* sql<{ readonly threadId: string }>`
-      SELECT thread_id AS threadId FROM thread_events INDEXED BY thread_events_task_waits
-      WHERE ${taskWait(sql)}
-      GROUP BY thread_id
-      HAVING SUM(CASE json_extract(payload, '$._tag') WHEN 'TaskDelegated' THEN 1 ELSE -1 END) > 0
-    `
-
-    return rows.map(({ threadId }) => ThreadId.make(threadId))
+    return index.length === 0 ? [] : yield* decodeTaskProgress(yield* query(sql))
   }).pipe(
     Effect.provide(SqliteClient.layer({ filename, readonly: true })),
     Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
   )
+
+export const readOpenTaskRuns = (filename: string) =>
+  readTaskEvents(
+    filename,
+    (sql) => sql`
+      SELECT open.threadId, (
+        SELECT MAX(sequence) FROM thread_events latest WHERE latest.thread_id = open.threadId
+      ) AS sequence
+      FROM (
+        SELECT thread_id AS threadId, MAX(sequence), json_extract(payload, '$._tag') AS tag
+        FROM thread_events INDEXED BY thread_events_task_progress
+        WHERE ${taskProgress(sql)}
+        GROUP BY thread_id
+      ) open
+      WHERE open.tag IN ('TaskDelegated', 'TaskFinished')
+    `,
+  )
+
+export const readTaskProgress = (filename: string, threads: ReadonlyArray<ThreadId>) =>
+  threads.length === 0
+    ? Effect.succeed([])
+    : readTaskEvents(
+        filename,
+        (sql) => sql`
+          SELECT thread_id AS threadId, MAX(sequence) AS sequence
+          FROM thread_events INDEXED BY thread_events_task_progress
+          WHERE thread_id IN ${sql.in(threads)} AND ${taskProgress(sql)}
+          GROUP BY thread_id
+        `,
+      )
 
 const sqliteStore = (filename: string) =>
   Layer.effect(
@@ -124,9 +150,11 @@ const sqliteStore = (filename: string) =>
               ON thread_events (thread_id, sequence) WHERE ${accountBinding(sql)}
             `
 
+            yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`
+
             yield* sql`
-              CREATE INDEX IF NOT EXISTS thread_events_task_waits
-              ON thread_events (thread_id, sequence) WHERE ${taskWait(sql)}
+              CREATE INDEX IF NOT EXISTS thread_events_task_progress
+              ON thread_events (thread_id, sequence) WHERE ${taskProgress(sql)}
             `
           }),
         )

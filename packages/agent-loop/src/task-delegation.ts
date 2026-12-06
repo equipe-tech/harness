@@ -69,49 +69,93 @@ const lastAssistantText = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => 
     .join('\n\n')
 }
 
+export const projectTaskRun = (
+  events: ReadonlyArray<ThreadEvent>,
+  inputId: InputId,
+): Option.Option<RunId> =>
+  Option.fromUndefinedOr(
+    events.find(
+      (event): event is Extract<ThreadEvent, { _tag: 'InputAccepted' }> =>
+        event._tag === 'InputAccepted' && event.inputId === inputId,
+    )?.runId,
+  )
+
 export const projectTaskResult = (
   events: ReadonlyArray<ThreadEvent>,
   inputId: InputId,
 ): Option.Option<ToolOutcome> => {
-  const accepted = events.find(
-    (event) => event._tag === 'InputAccepted' && event.inputId === inputId,
-  )
+  const run = projectTaskRun(events, inputId)
 
-  if (accepted?._tag !== 'InputAccepted') {
+  if (Option.isNone(run)) {
     return Option.none()
   }
 
-  const { runId } = accepted
+  const runId = run.value
 
-  const last = events.findLast(
+  const first = events.find(
     (event): event is Extract<ThreadEvent, { _tag: 'RunEnded' | 'RunCancelled' | 'RunPaused' }> =>
       (event._tag === 'RunEnded' || event._tag === 'RunCancelled' || event._tag === 'RunPaused') &&
       event.runId === runId,
   )
 
-  if (last === undefined) {
+  if (first === undefined) {
     return Option.none()
   }
 
-  if (last._tag === 'RunCancelled') {
-    return Option.some({
-      _tag: 'Failed',
-      message: 'The worker run was cancelled before it finished.',
-    })
+  return Option.some(taskOutcome(events.slice(0, events.indexOf(first)), first))
+}
+
+const taskOutcome = (
+  events: ReadonlyArray<ThreadEvent>,
+  end: Extract<ThreadEvent, { _tag: 'RunEnded' | 'RunCancelled' | 'RunPaused' }>,
+): ToolOutcome => {
+  if (end._tag === 'RunCancelled') {
+    return { _tag: 'Failed', message: 'The worker run was cancelled before it finished.' }
   }
 
-  if (last._tag === 'RunPaused') {
-    return Option.some({ _tag: 'Failed', message: `The worker stopped: ${last.message}` })
+  if (end._tag === 'RunPaused') {
+    return { _tag: 'Failed', message: `The worker stopped: ${end.message}` }
   }
 
-  if (last.failure !== undefined) {
-    return Option.some({ _tag: 'Failed', message: `The worker failed: ${last.failure.message}` })
+  if (end.failure !== undefined) {
+    return { _tag: 'Failed', message: `The worker failed: ${end.failure.message}` }
   }
 
-  return Option.some({
+  return {
     _tag: 'Completed',
-    content: lastAssistantText(events, runId) ?? 'The worker finished without a final message.',
-  })
+    content: lastAssistantText(events, end.runId) ?? 'The worker finished without a final message.',
+  }
+}
+
+export const awaitsTaskContinuation = (events: ReadonlyArray<ThreadEvent>) => {
+  const last = events.at(-1)
+  const finished = events.at(-2)
+
+  return (
+    last?._tag === 'ToolCallFinished' &&
+    finished?._tag === 'TaskFinished' &&
+    finished.toolCallId === last.toolCallId
+  )
+}
+
+export const projectCancelledTasks = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+): ReadonlyArray<PendingTask> => {
+  const cancelled = new Set(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallFinished' &&
+      event.runId === runId &&
+      event.outcome._tag === 'Cancelled'
+        ? [event.toolCallId]
+        : [],
+    ),
+  )
+
+  return events.filter(
+    (event): event is PendingTask =>
+      event._tag === 'TaskDelegated' && event.runId === runId && cancelled.has(event.toolCallId),
+  )
 }
 
 export const taskFinishEvents = (

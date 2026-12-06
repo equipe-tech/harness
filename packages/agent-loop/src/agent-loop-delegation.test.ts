@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, RunId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Layer, Option, Stream } from 'effect'
@@ -212,6 +212,165 @@ test('does not offer or park delegate when composition leaves delegation out', a
   )
 })
 
+test('answers a question and waits for the task when one response asks and delegates', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('delegate', 'task-files', { task: 'Count the files.' }),
+        toolCall('ask', 'question', { question: 'Which folder?' }),
+        responseEnded('ToolUse'),
+      ),
+    answer('Seven files.'),
+    stop,
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Measure the project.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      const parked = yield* store.read(thread)
+      const [files] = projectPendingTasks(parked)
+
+      expect(projectThreadStatus(parked, 0, false)).toMatchObject({
+        status: 'Waiting',
+        pendingQuestion: { toolCallId: 'question' },
+      })
+
+      yield* loop.submit(thread, 'The source folder.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      const answered = yield* store.read(thread)
+
+      expect(answered.slice(parked.length)).toMatchObject([
+        { _tag: 'QuestionAnswered', toolCallId: 'question', text: 'The source folder.' },
+        { _tag: 'ToolCallFinished', toolCallId: 'question' },
+      ])
+
+      expect(provider.requests).toHaveLength(1)
+      expect(projectPendingTasks(answered)).toMatchObject([{ toolCallId: 'task-files' }])
+
+      if (files === undefined) {
+        return
+      }
+
+      yield* loop.submit(files.worker, files.task, 'Interrupt', taskInputId(files.toolCallId))
+
+      yield* loop.run(files.worker)
+
+      yield* loop.run(thread)
+
+      expect(provider.requestAt(2).messages.slice(2)).toMatchObject([
+        {
+          _tag: 'ToolResult',
+          toolCallId: 'task-files',
+          outcome: { _tag: 'Completed', content: 'Seven files.' },
+        },
+        {
+          _tag: 'ToolResult',
+          toolCallId: 'question',
+          outcome: { _tag: 'Completed', content: 'The source folder.' },
+        },
+      ])
+    }),
+  )
+})
+
+test('never starts a run for a task input that was cancelled before a run accepted it', async () => {
+  const provider = scriptedProvider([stop])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const task = taskInputId(ToolCallId.make('call'))
+
+      yield* loop.submit(thread, 'Count the files.', 'Interrupt', task)
+
+      yield* loop.cancelInput(thread, task)
+
+      yield* loop.run(thread)
+
+      const events = yield* store.read(thread)
+
+      expect(provider.requests).toHaveLength(0)
+
+      expect(events).toMatchObject([
+        { _tag: 'InputQueued', inputId: task },
+        { _tag: 'InputAccepted', inputId: task },
+        { _tag: 'RunCancelled' },
+      ])
+
+      expect(projectTaskResult(events, task)).toEqual(
+        Option.some({
+          _tag: 'Failed',
+          message: 'The worker run was cancelled before it finished.',
+        }),
+      )
+    }),
+  )
+})
+
+test('cancels the run that accepted a task input and no later run of the worker', async () => {
+  const provider = scriptedProvider([
+    answer('Seven files.'),
+    () =>
+      Stream.make(
+        toolCall('ask', 'question', { question: 'Which folder?' }),
+        responseEnded('ToolUse'),
+      ),
+    () =>
+      Stream.make(
+        toolCall('ask', 'question', { question: 'Which folder?' }),
+        responseEnded('ToolUse'),
+      ),
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const finished = taskInputId(ToolCallId.make('finished'))
+      const open = taskInputId(ToolCallId.make('open'))
+      const other = ThreadId.make('other-worker')
+
+      yield* loop.submit(thread, 'Count the files.', 'Interrupt', finished)
+
+      yield* loop.run(thread)
+
+      yield* loop.submit(thread, 'Count them again.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      const later = yield* store.read(thread)
+
+      yield* loop.cancelInput(thread, finished)
+
+      expect(yield* store.read(thread)).toEqual(later)
+      expect(projectThreadStatus(later, 0, false)).toMatchObject({ status: 'Waiting' })
+
+      yield* loop.submit(other, 'Count the tests.', 'Interrupt', open)
+
+      yield* loop.run(other)
+
+      yield* loop.cancelInput(other, open)
+
+      expect((yield* store.read(other)).at(-1)).toMatchObject({
+        _tag: 'RunCancelled',
+        runId: provider.requestAt(2).runId,
+      })
+    }),
+  )
+})
+
 const runId = RunId.make('worker-run')
 const inputId = InputId.make('task:call')
 const failure = { reason: 'ProviderFailed', message: 'The provider failed.' } as const
@@ -252,7 +411,7 @@ const resultCases: ReadonlyArray<ResultCase> = [
   [
     'a paused run that later ended',
     history({ _tag: 'RunPaused', runId, ...failure }, { _tag: 'RunEnded', runId }),
-    Option.some({ _tag: 'Completed', content: 'The worker finished without a final message.' }),
+    Option.some({ _tag: 'Failed', message: 'The worker stopped: The provider failed.' }),
   ],
 ]
 

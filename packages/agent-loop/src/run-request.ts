@@ -64,7 +64,20 @@ export const makeModelRequest = (
       store.append(threadId, { _tag: 'InputAccepted', inputId, runId }),
     )
 
-    const events = [...history, ...accepted]
+    const required = input.find(({ account }) => account !== undefined)?.account
+
+    const binding =
+      required !== undefined && Option.isNone(runAccount(history, runId))
+        ? [
+            yield* store.append(threadId, {
+              _tag: 'ProviderAccountBound',
+              runId,
+              account: required,
+            }),
+          ]
+        : []
+
+    const events = [...history, ...accepted, ...binding]
 
     const context = Option.isSome(compaction)
       ? modelContext([...events, yield* store.append(threadId, compaction.value)])
