@@ -28,15 +28,15 @@ A cell cannot wait for a worker. A cell ends at five minutes, and a restart inte
 A coordinator delegates a task with the model-facing `delegate` tool. The coordinator's thread history records the task and its result, and the server derives every worker action from thread histories.
 
 1. `delegate` is available to the model beside `ask`, in direct mode and in code mode. A cell cannot call it. It takes the task as text.
-2. At the end of a response, the loop records `TaskDelegated` for each valid call, with the run ID, the tool call ID, a new worker thread ID, and the task. The events commit with the response end in one transaction. Sibling tools finish normally. Composition sets how many tasks one response can delegate, and a call past that limit gets a tool error.
+2. At the end of a response, the loop records `TaskDelegated` for each valid call, with the run ID, the tool call ID, a new worker thread ID, the task, and the provider account of the run when it has one. The events commit with the response end in one transaction. Sibling tools finish normally. Composition sets how many tasks one response can delegate, and a call past that limit gets a tool error.
 3. The run then parks as in [ADR-0023](0023-park-runs-for-user-questions.md). `run` returns without ending the run and releases the cell slots and the provider session. The caller releases the thread lock.
-4. The worker thread ID in `TaskDelegated` identifies the task. The server creates the worker thread with that ID and submits the task as input with an input ID derived from the tool call ID. A repeat of either step after a crash creates nothing.
+4. The worker thread ID in `TaskDelegated` identifies the task. The server creates the worker thread with that ID and submits the task as input with an input ID derived from the tool call ID. A repeat of either step after a crash creates nothing. The input carries the provider account of the task, and the worker run binds to that account before its first request, under [ADR-0018](0018-bind-each-run-to-its-provider-account.md).
 5. A worker thread starts with the working directory, the system prompt, and the thread settings of its coordinator. The thread catalog records the coordinator of each worker.
 6. A worker does not receive `delegate`.
-7. A task finishes when the worker run that accepted the task input ends, is cancelled, or pauses. An ended run gives its last assistant text as the result. Every other outcome gives a failure.
+7. A task finishes when the worker run that accepted the task input first ends, is cancelled, or pauses. An ended run gives its last assistant text as the result. Every other outcome gives a failure. A later event of the same run does not change the result.
 8. The coordinator's loop collects results. Before a run with pending tasks continues, the loop reads the history of each worker. For each finished task it commits `TaskFinished` and the tool result in one transaction. The result reaches the model as the result of the original tool call. The run continues when no task and no question is pending.
-9. The server calls `run` on a coordinator when one of its workers finishes. When the server starts, it reads the pending tasks from thread histories. It creates missing workers, continues worker runs that have no live owner, and continues coordinators whose results are ready.
-10. Cancel on a coordinator commits a `Cancelled` result for every pending task and ends the run in one transaction. The server then cancels the open runs of those workers.
+9. The server reconciles delegated tasks from thread histories when it starts, when one of its executions ends, and once each second. A reconciliation reads the runs whose latest task event has no later run end. It creates missing workers, continues worker runs that have no live owner, and calls `run` on a coordinator when a result is ready or when every result is committed and the run did not continue. The trigger carries no state, so a result that another process committed has the same effect as a result from the server. A continuation that fails repeats on the next tick.
+10. Cancel on a coordinator commits a `Cancelled` result for every pending task and ends the run in one transaction. The server then reads the cancelled tasks from the history and stops each worker. It cancels the run that accepted the task input and no other run of the worker. If no run accepted the input yet, the worker's history records the input as accepted by a cancelled run, so no later run starts the task. One reconciliation starts or stops workers at a time.
 11. Input for a coordinator with pending tasks waits until the tasks finish. A pending question still takes the next input as its answer.
 12. Only the server offers `delegate` and starts workers. A loop in the CLI still collects finished results before it continues a run, and it does not continue a run that has pending tasks.
 
@@ -65,7 +65,7 @@ The coordinator does not work while its tasks are pending, and input for it wait
 
 A coordinator with pending tasks has no live run owner. Its thread status is running while a task is pending.
 
-The server finds pending tasks at start through a partial index on `TaskDelegated` and `TaskFinished` events. The thread catalog gains a `coordinator` column.
+The server finds open task runs through a partial index on `TaskDelegated`, `TaskFinished`, and the run end events. The same index gives the latest progress of each worker, so a tick reads full histories only after a change. The thread catalog gains a `coordinator` column. `TaskDelegated` and `InputQueued` gain an optional provider account.
 
 Workers share the working directory of their coordinator. Patch locks under [ADR-0029](0029-share-patch-locks-across-processes.md) serialize patches to the same file, but they do not prevent two workers from making changes that conflict in meaning. A worktree for a task needs a later decision.
 
@@ -73,7 +73,11 @@ A worker can call `ask`. The question appears on the worker thread, and the task
 
 A paused worker run finishes its task with a failure, although the worker thread can still continue that run later. The coordinator does not receive a later result.
 
-No attempt budget exists. The server continues an ownerless worker run once on each start, and the loop never repeats a tool call. A task whose worker cannot start stays pending until the server starts again or the user cancels the coordinator run. A spend limit per worker and delegation from a worker need later decisions.
+No attempt budget exists. The server continues an ownerless worker run when it first reads the task and when the progress of the coordinator's tasks changes, and the loop never repeats a tool call. A task whose worker cannot start stays pending until then or until the user cancels the coordinator run.
+
+A worker whose account differs from the signed-in account does not send the task. Its run ends with the account failure of ADR-0018, and the task finishes with that failure.
+
+A stop that another process blocks stays in server memory and repeats on each reconciliation. A server restart drops it, and the worker run then has no owner. A spend limit per worker and delegation from a worker need later decisions.
 
 Workers cannot send messages to each other or to their coordinator before they finish. Tasks have no declared dependencies: a coordinator orders dependent work across responses.
 

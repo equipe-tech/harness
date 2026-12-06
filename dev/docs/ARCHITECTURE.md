@@ -50,7 +50,7 @@ harness CLI ──────local socket───┘        │              �
 | Component | Responsibility |
 | --- | --- |
 | `packages/contracts` | Shared thread identifiers, turn items, thread events, and browser RPC schemas |
-| `apps/server` | Serves the web app over loopback, reads saved threads, and owns executions started by the browser. Starts a worker thread for each delegated task, continues a coordinator when a worker finishes, and cancels workers with their coordinator |
+| `apps/server` | Serves the web app over loopback, reads saved threads, and owns executions started by the browser. Reconciles delegated tasks from thread histories: starts a worker thread for each task, continues a coordinator when a result is ready, and cancels workers with their coordinator |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Parks a run for a user question or for delegated tasks, and collects each worker result from the worker's history. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads and across Harness processes. `CommandSessions` owns thread-scoped processes across runs and records their opening and closure in the thread history. Orchestration tools are a later step |
@@ -174,17 +174,17 @@ The target flow adds the server and compaction:
 [ADR-0031](adr/0031-delegate-tasks-to-worker-threads-through-thread-history.md) defines delegation. Only the server offers it.
 
 1. The model of a coordinator calls `delegate` with a task as text. One response can delegate up to eight tasks.
-2. When the response ends, the loop commits `TaskDelegated` for each task in the same transaction as the response end. The event names a new worker thread ID. The run parks as it does for a user question.
-3. The server creates each worker thread in the thread catalog with the working directory, system prompt, and thread settings of the coordinator. It submits the task as input with an input ID derived from the tool call ID. A worker does not receive `delegate`.
-4. When a worker run ends, is cancelled, or pauses, the server continues the coordinator.
+2. When the response ends, the loop commits `TaskDelegated` for each task in the same transaction as the response end. The event names a new worker thread ID and the provider account of the run. The run parks as it does for a user question.
+3. The server creates each worker thread in the thread catalog with the working directory, system prompt, and thread settings of the coordinator. It submits the task as input with an input ID derived from the tool call ID. The worker run binds to the provider account of the task before its first request. A worker does not receive `delegate`.
+4. When the run that accepted the task first ends, is cancelled, or pauses, the server continues the coordinator.
 5. Before the coordinator's loop continues the run, it reads each worker's history. For each finished task it commits `TaskFinished` and the tool result in one transaction. An ended run gives its last assistant text, and every other outcome gives a failure.
 6. The run continues when no task and no question is pending. The model receives each result as the result of its `delegate` call.
 
-Stop on a coordinator commits a cancelled result for every pending task and then cancels the open worker runs. Input for a coordinator with pending tasks waits until the tasks finish.
+Stop on a coordinator commits a cancelled result for every pending task. The server then cancels the worker run that accepted each task. A task input that no run accepted is recorded as accepted by a cancelled run, so it never starts. Input for a coordinator with pending tasks waits until the tasks finish.
 
 A coordinator with pending tasks shows as running, although no process owns its run. Each worker appears as a thread in the same project, and the timeline of the coordinator shows each pending task as a started `delegate` call.
 
-When the server starts, it finds the threads with pending tasks through an index on the task events. It creates missing workers, continues worker runs that have no owner, and continues coordinators whose results are ready. This is the only recovery that starts without a request.
+The server reconciles delegated tasks when it starts, when an execution ends, and once each second. It finds the open task runs through an index on the task and run end events. It creates missing workers, continues worker runs that have no owner, and continues coordinators whose results are ready or already committed. A result that the CLI committed is collected on the next tick, and a continuation that fails repeats on the next tick. This is the only recovery that starts without a request.
 
 The CLI does not offer `delegate` and does not start workers.
 
