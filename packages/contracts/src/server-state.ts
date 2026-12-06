@@ -1,0 +1,21 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+import { Config, Schema } from 'effect'
+
+export const harnessDatabase = Config.String('HARNESS_DATABASE').pipe(
+  Config.withDefault(join(homedir(), '.harness', 'threads.sqlite')),
+)
+
+export const ServerState = Schema.Struct({
+  pid: Schema.Int,
+  url: Schema.NonEmptyString,
+})
+
+export type ServerState = typeof ServerState.Type
+
+export const serverStateFile = (database: string) => `${database}.server.json`
+
+export const accessTokenFile = (database: string) => `${database}.access-token`
+
+export const serverOwnerFile = (database: string) => `${database}.server-owner`

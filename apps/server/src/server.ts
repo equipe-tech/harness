@@ -17,8 +17,8 @@ import { RpcSerialization, RpcServer } from 'effect/rpc'
 import type { ProjectFolders } from './project-folders.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { workspaceHandlers } from './workspace-handlers.ts'
 import type { WorkspaceReader } from './workspace.ts'
-import { workspaceHandlers } from './workspace.ts'
 
 const web = new URL('../../web/', import.meta.url)
 

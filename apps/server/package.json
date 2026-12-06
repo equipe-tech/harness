@@ -2,11 +2,15 @@
   "name": "@harness/server",
   "private": true,
   "type": "module",
+  "exports": {
+    "./local-server": "./src/local-server.ts"
+  },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
     "@effect/sql-sqlite-bun": "catalog:",
     "@harness/agent-loop": "workspace:*",
     "@harness/contracts": "workspace:*",
+    "@harness/sqlite-file-lock": "workspace:*",
     "@harness/thread-runtime": "workspace:*",
     "effect": "catalog:"
   }

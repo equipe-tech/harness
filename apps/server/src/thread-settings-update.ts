@@ -36,6 +36,11 @@ export const threadSettingsUpdate =
 
       const { cwd } = saved.value
 
+      yield* fs.stat(cwd).pipe(
+        Effect.filterOrFail(({ type }) => type === 'Directory'),
+        Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
+      )
+
       yield* withThreadLock(
         database,
         id,
@@ -48,7 +53,10 @@ export const threadSettingsUpdate =
             Effect.provideContext(provider),
           )
 
-          yield* catalog.updateSettings(id, chosen)
+          yield* catalog.updateSettings(id, {
+            ...chosen,
+            ...(selection.toolMode && { toolMode: selection.toolMode }),
+          })
         }).pipe(Effect.scoped),
       ).pipe(
         Effect.catchTag('ThreadLockError', ({ reason }) =>

@@ -10,6 +10,7 @@ import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId } from '@harness/contracts/ids'
 import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
   runtimeConfiguration,
@@ -203,7 +204,7 @@ test('runs and reads threads and New Chat when optional quota storage fails', as
     }).pipe(
       Effect.provide(
         harnessRuntimeLayer(database, cwd, runtimeConfiguration(thread)).pipe(
-          Layer.provide([providers, workToolServices(database)]),
+          Layer.provide([providers, workToolServices(database), RunObserver.silent]),
         ),
       ),
     )
@@ -323,7 +324,7 @@ const quotaScenario = Effect.gen(function* () {
       const before = yield* client.GetThread({ id })
 
       const runtime = harnessRuntimeLayer(database, cwd, runtimeConfiguration(thread)).pipe(
-        Layer.provide([providers, workToolServices(database)]),
+        Layer.provide([providers, workToolServices(database), RunObserver.silent]),
       )
 
       return yield* Effect.gen(function* () {

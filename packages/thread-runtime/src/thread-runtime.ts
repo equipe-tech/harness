@@ -72,7 +72,6 @@ export class ThreadCatalog extends Context.Service<
     readonly worktrees: (
       project: string,
     ) => Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
-    readonly exists: (id: ThreadId) => Effect.Effect<boolean, ThreadCatalogError>
     readonly markRead: (
       id: ThreadId,
       sequence: number,
@@ -229,11 +228,6 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.asVoid,
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       ),
-    exists: (id) =>
-      sql`SELECT 1 FROM threads WHERE id = ${id}`.pipe(
-        Effect.map((rows) => rows.length > 0),
-        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
-      ),
     markRead: (id, sequence) =>
       markSavedThreadRead(sql, id, sequence).pipe(Effect.mapError(onUpdateError)),
     find: (id) =>
@@ -278,7 +272,7 @@ class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
   }
 }
 
-const canonicalDatabase = (filename: string) =>
+export const canonicalDatabase = (filename: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
 

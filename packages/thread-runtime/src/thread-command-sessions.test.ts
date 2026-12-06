@@ -16,6 +16,7 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../agent-loop/src/agent-loop.fixture.ts'
+import { RunObserver } from './run-observation.ts'
 import { harnessRuntimeLayer, workToolServices } from './thread-runtime.ts'
 
 const project = await mkdtemp(join(tmpdir(), 'harness-command-sessions-'))
@@ -62,7 +63,7 @@ const inProcess = (database: string, provider: Layer.Layer<ModelProvider>) =>
     speed: 'standard',
     systemPrompt: 'Run commands.',
     toolMode: 'direct',
-  }).pipe(Layer.provide([provider, workToolServices(database)]))
+  }).pipe(Layer.provide([provider, workToolServices(database), RunObserver.silent]))
 
 const runInput = (id: ThreadId, text: string) =>
   Effect.gen(function* () {

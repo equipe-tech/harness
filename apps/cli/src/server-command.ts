@@ -1,0 +1,41 @@
+import { runLocalServer } from '@harness/server/local-server'
+import { Effect, Option } from 'effect'
+import { Command } from 'effect/cli'
+
+import { readServerState } from './server-client.ts'
+import { reportError } from './terminal-output.ts'
+
+const terminated = Effect.callback<void>((resume) => {
+  const stop = () => resume(Effect.void)
+
+  process.once('SIGINT', stop)
+
+  process.once('SIGTERM', stop)
+
+  return Effect.sync(() => {
+    process.off('SIGINT', stop)
+
+    process.off('SIGTERM', stop)
+  })
+})
+
+export const serverCommand = Command.make('server', {}, () =>
+  runLocalServer.pipe(
+    Effect.raceFirst(terminated),
+    Effect.catchTag('ServerOwnershipError', (error) =>
+      Effect.map(readServerState(error.database), (state) =>
+        reportError(
+          Option.match(state, {
+            onNone: () => error.message,
+            onSome: ({ pid, url }) => `A Harness server already runs at ${url} (pid ${pid}).`,
+          }),
+        ),
+      ),
+    ),
+    Effect.catch((error) =>
+      Effect.sync(() =>
+        reportError(`Could not start the Harness server: ${error.message || error._tag}.`),
+      ),
+    ),
+  ),
+).pipe(Command.withDescription('Run the local server that owns thread execution.'))

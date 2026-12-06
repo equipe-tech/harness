@@ -147,7 +147,7 @@ export const threadCreationLayer = <E>(
               cwd,
               systemPrompt,
               ...chosen,
-              toolMode: newThreadDefaults.toolMode,
+              toolMode: request.toolMode ?? newThreadDefaults.toolMode,
               origin: request.inputId,
               project: cwd === request.project ? undefined : request.project,
             })

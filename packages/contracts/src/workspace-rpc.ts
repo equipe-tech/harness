@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
-import { InputId, RunId, ThreadId, ToolCallId } from './ids.ts'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
   attachmentCountLimit,
   AttachmentContent,
@@ -12,7 +12,7 @@ import {
   InputAttachment,
 } from './input-attachment.ts'
 import { MeterPercent, Quota } from './provider-quota.ts'
-import { Question, RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
+import { Question, RecordedAt, RunFailure, ThreadEvent, ThreadSequence } from './thread-event.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
 
@@ -60,6 +60,7 @@ const TimelineEntry = Schema.TaggedUnion({
 export const ThreadDetail = Schema.Struct({
   ...ThreadSummary.fields,
   timeline: Schema.Array(TimelineEntry),
+  cwd: Schema.optionalKey(Schema.NonEmptyString),
   model: Schema.String,
   imageInput: Schema.optionalKey(Schema.Boolean),
   thinking: Schema.String,
@@ -107,11 +108,14 @@ export class ThreadSettingsError extends Schema.TaggedError<ThreadSettingsError>
   },
 ) {}
 
+const ToolMode = Schema.Literals(['code', 'direct'])
+
 export const UpdateThreadSettings = Schema.Struct({
   id: ThreadId,
   model: Schema.String,
   thinking: Schema.String,
   speed: Schema.String,
+  toolMode: Schema.optionalKey(ToolMode),
 })
 
 export type UpdateThreadSettings = typeof UpdateThreadSettings.Type
@@ -202,9 +206,25 @@ export const CreateThread = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   speed: Schema.NonEmptyString,
+  toolMode: Schema.optionalKey(ToolMode),
 })
 
 export type CreateThread = typeof CreateThread.Type
+
+export const ThreadOutput = Schema.TaggedUnion({
+  EventAppended: { event: ThreadEvent },
+  TextDelta: { runId: RunId, responseId: ResponseId, text: Schema.String },
+})
+
+export type ThreadOutput = typeof ThreadOutput.Type
+
+export const FollowThread = Schema.Struct({
+  id: ThreadId,
+  after: Schema.Natural,
+  resume: Schema.Boolean,
+})
+
+export type FollowThread = typeof FollowThread.Type
 
 export const workspaceRpcPath = '/rpc/'
 export const workspaceUploadPath = '/rpc/upload-attachment/'
@@ -252,6 +272,10 @@ export const WorkspaceRpc = RpcGroup.make(
     payload: { id: ThreadId, runId: RunId },
     error: WorkspaceError,
   }),
+  Rpc.make('CancelThreadInput', {
+    payload: { id: ThreadId, inputId: SubmitThreadInput.fields.inputId },
+    error: WorkspaceError,
+  }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
   Rpc.make('BrowseFolders', {
     payload: { path: Schema.String.check(Schema.isMaxLength(1024)) },
@@ -279,6 +303,12 @@ export const WorkspaceLiveRpc = RpcGroup.make(
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },
     success: ThreadDetail,
+    error: WorkspaceError,
+    stream: true,
+  }),
+  Rpc.make('FollowThread', {
+    payload: FollowThread,
+    success: ThreadOutput,
     error: WorkspaceError,
     stream: true,
   }),

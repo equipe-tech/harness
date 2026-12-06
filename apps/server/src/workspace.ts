@@ -9,7 +9,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { Quota } from '@harness/contracts/provider-quota'
 import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   NewChat,
   ThreadDetail,
@@ -26,9 +26,7 @@ import type { FileSystem } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { readCheckout } from './git-checkout.ts'
-import { machineName, ProjectFolders } from './project-folders.ts'
-import { ThreadCreation } from './thread-creation.ts'
-import { ThreadExecution } from './thread-execution.ts'
+import { machineName } from './project-folders.ts'
 import { projectTimeline } from './timeline.ts'
 import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
@@ -369,6 +367,7 @@ const makeReader = Effect.fnUntraced(function* (
           ...status,
           sequence,
           host: machineName(),
+          cwd: row.cwd,
           model: row.model,
           imageInput: sources.models.some(({ id, imageInput }) => id === row.model && imageInput),
           thinking: row.thinking,
@@ -452,44 +451,5 @@ export const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
               reader.GetThread({ id }),
               (detail) => [{ ...revision, quota: detail.meters?.quota }, [detail]] as const,
             ),
-    ),
-  )
-
-export const workspaceHandlers = (live: boolean) =>
-  Layer.mergeAll(
-    WorkspaceRpc.toLayer(
-      Effect.gen(function* () {
-        const reader = yield* WorkspaceReader
-        const execution = yield* ThreadExecution
-        const folders = yield* ProjectFolders
-        const creation = yield* ThreadCreation
-
-        return {
-          GetWorkspace: reader.GetWorkspace,
-          GetThread: reader.GetThread,
-          MarkThreadRead: live
-            ? reader.MarkThreadRead
-            : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-          UpdateThreadSettings: execution.updateSettings,
-          UploadAttachment: execution.uploadAttachment,
-          GetThreadAttachment: ({ id, attachmentId }) => execution.getAttachment(id, attachmentId),
-          SubmitThreadInput: execution.submit,
-          CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
-          GetNewChat: () =>
-            Effect.all({
-              data: folders.newChat,
-              quotas: reader.GetQuotas().pipe(Effect.orElseSucceed(() => ({}))),
-            }).pipe(Effect.map(({ data, quotas }) => ({ ...data, quotas }))),
-          BrowseFolders: ({ path }) => folders.browse(path),
-          AddProject: ({ path }) => folders.add(path),
-          GetProjectCheckout: ({ project }) => folders.checkout(project),
-          CreateThread: creation.create,
-        }
-      }),
-    ),
-    WorkspaceLiveRpc.toLayer(
-      Effect.map(WorkspaceReader, (reader) => ({
-        WatchThread: ({ id }) => watchThread(reader, id),
-      })),
     ),
   )
