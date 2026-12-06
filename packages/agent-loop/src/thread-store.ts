@@ -25,6 +25,10 @@ export class ThreadStore extends Context.Service<
       threadId: ThreadId,
       event: ThreadEventData,
     ) => Effect.Effect<ThreadEvent, ThreadStoreError>
+    readonly appendBatch: (
+      threadId: ThreadId,
+      events: ReadonlyArray<ThreadEventData>,
+    ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
@@ -92,18 +96,22 @@ const sqliteStore = (filename: string) =>
         `,
       })
 
-      return ThreadStore.of({
-        append: (threadId, event) =>
-          sql
-            .withTransaction(
-              Effect.gen(function* () {
-                const recordedAt = yield* Clock.currentTimeMillis
-                const { sequence } = yield* insert({ threadId, payload: event, recordedAt })
+      const write = Effect.fnUntraced(function* (threadId: ThreadId, event: ThreadEventData) {
+        const recordedAt = yield* Clock.currentTimeMillis
+        const { sequence } = yield* insert({ threadId, payload: event, recordedAt })
 
-                return { ...event, sequence, recordedAt }
-              }),
-            )
-            .pipe(Effect.mapError((cause) => new ThreadStoreError({ operation: 'append', cause }))),
+        return { ...event, sequence, recordedAt }
+      })
+
+      const commit = <A, E>(effect: Effect.Effect<A, E>) =>
+        sql
+          .withTransaction(effect)
+          .pipe(Effect.mapError((cause) => new ThreadStoreError({ operation: 'append', cause })))
+
+      return ThreadStore.of({
+        append: (threadId, event) => commit(write(threadId, event)),
+        appendBatch: (threadId, events) =>
+          commit(Effect.forEach(events, (event) => write(threadId, event))),
         read: (threadId) =>
           select(threadId).pipe(
             Effect.map((rows) =>

@@ -6,7 +6,11 @@ import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ProviderError } from '@harness/agent-loop/model-provider'
-import { activeRun, pendingInput } from '@harness/agent-loop/thread-projections'
+import {
+  activeRun,
+  pendingInput,
+  projectPendingQuestion,
+} from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
@@ -138,8 +142,8 @@ const reportError = (message: string, line = writeStatus) => {
 const terminalText = (text: string) =>
   text.replaceAll(/\p{Cc}/gu, (char) => (char === '\n' || char === '\t' ? char : ''))
 
-const terminalPath = (path: string) =>
-  path.replaceAll(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (char) =>
+const terminalInline = (text: string) =>
+  text.replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) =>
     char === '\n' ? String.raw`\n` : `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
   )
 
@@ -291,16 +295,31 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
 
       if (error._tag === 'ProviderError') {
         showProviderError(error, writer.line)
+      } else if (error._tag === 'InputIdConflict') {
+        reportError('This input ID was already used for different text.', writer.line)
       } else {
         reportError(`Could not ${error.operation} thread history.`, writer.line)
       }
     }
 
+    const question = Result.isSuccess(result)
+      ? projectPendingQuestion(yield* store.read(id))
+      : undefined
+
+    if (question) {
+      writer.line(`Question: ${terminalInline(question.question)}`)
+
+      for (const option of question.options) {
+        writer.line(`  - ${terminalInline(option)}`)
+      }
+    }
+
+    const resume = `harness --thread ${id}${question ? ' "answer"' : ''}`
     const { responses, input, output, cacheRead, cacheWrite } = yield* observation.usage
     const elapsed = Number((yield* Clock.monotonicTimeNanos) - started) / 1e9
 
     writer.line(
-      `Thread ${id} | Resume: harness --thread ${id} | Responses: ${responses} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`,
+      `Thread ${id} | Resume: ${resume} | Responses: ${responses} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`,
     )
   })
 
@@ -346,7 +365,7 @@ const runConfiguredThread = (
 
     input.setForceExitCleanup(sessions.killAll)
 
-    writeStatus(`Thread ${id} in ${terminalPath(cwd)}`)
+    writeStatus(`Thread ${id} in ${terminalInline(cwd)}`)
 
     yield* runThread(id, input)
   }).pipe(

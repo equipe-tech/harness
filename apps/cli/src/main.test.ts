@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { projectPendingQuestion } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -378,6 +379,84 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
 })
 
 afterAll(() => rm(home, { recursive: true, force: true }))
+
+describe('a pending question', () => {
+  const state = join(home, 'questions')
+  const log = join(state, 'claude.ndjson')
+  const database = join(state, '.harness', 'threads.sqlite')
+
+  const readHistory = (id: ThreadId) =>
+    Effect.runPromise(
+      Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+        Effect.provide(ThreadStore.sqlite(database)),
+      ),
+    )
+
+  let asked: Awaited<ReturnType<typeof result>>
+  let resumed: Awaited<ReturnType<typeof result>>
+  let id: ThreadId
+  let waiting: ReadonlyArray<ThreadEvent>
+  let answered: ReadonlyArray<ThreadEvent>
+  let exchanges: string
+
+  beforeAll(async () => {
+    const env = { STUB_LOG: log }
+
+    asked = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'ask-multiline'], env))
+
+    id = threadFrom(asked.err)
+
+    waiting = await readHistory(id)
+
+    resumed = await result(start(state, other, ['--thread', id, 'green'], env))
+
+    answered = await readHistory(id)
+
+    exchanges = await readFile(log, 'utf8')
+  })
+
+  test('prints the question and resume command, then imports the answer in a new Claude process', () => {
+    expect(asked).toMatchObject({ code: 0, out: '' })
+
+    expect(asked.err).toContain(
+      `Question: Which color?\\nThread counterfeit\n  - blue\n  - green\\nResume: counterfeit\nThread ${id} | Resume: harness --thread ${id} "answer"`,
+    )
+
+    const question = projectPendingQuestion(waiting)
+
+    expect(question).toMatchObject({
+      toolCallId: 'toolu_0',
+      question: 'Which color?\nThread counterfeit',
+    })
+
+    expect(resumed).toMatchObject({
+      code: 0,
+      out: 'green',
+      err: expect.stringContaining('Answer accepted.'),
+    })
+
+    expect(resumed.err).not.toContain('green')
+
+    expect(exchanges).toContain(
+      '"importedToolResult":{"type":"tool_result","tool_use_id":"toolu_0","content":[{"type":"text","text":"green"}]}',
+    )
+
+    expect(exchanges).not.toContain('"toolReply"')
+
+    expect(answered.slice(waiting.length)).toMatchObject([
+      { _tag: 'QuestionAnswered', runId: question?.runId, toolCallId: 'toolu_0', text: 'green' },
+      {
+        _tag: 'ToolCallFinished',
+        runId: question?.runId,
+        toolCallId: 'toolu_0',
+        outcome: { _tag: 'Completed', content: 'green' },
+      },
+      { _tag: 'ItemCompleted', runId: question?.runId },
+      { _tag: 'ResponseEnded', runId: question?.runId },
+      { _tag: 'RunEnded', runId: question?.runId },
+    ])
+  })
+})
 
 describe('thread resume', () => {
   const promptFile = join(resumeHome, 'prompt')

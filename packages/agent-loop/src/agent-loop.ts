@@ -1,30 +1,30 @@
-import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import { RunId, ToolCallId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
-import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Result, Stream } from 'effect'
+import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 'effect'
 
+import { askTool } from './ask-tool.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools } from './code-mode-tools.ts'
-import { planCompaction } from './history-compaction.ts'
 import type { FileOperations } from './history-summary.ts'
-import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
+import type { ProviderError } from './model-provider.ts'
+import { ModelProvider, ModelSettings } from './model-provider.ts'
 import { retriesAfter, scheduleRetry } from './response-retry.ts'
-import { recoverRun } from './run-cancellation.ts'
+import { recordRunCancellation, recoverRun } from './run-cancellation.ts'
 import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
-import { makeResponseRunner } from './run-response.ts'
+import { makeModelRequest } from './run-request.ts'
+import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import { idle, makeControl, makeRun } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
+import { commitThreadInput } from './thread-input.ts'
+import type { InputIdConflict } from './thread-input.ts'
 import {
   activeRun,
-  contextMessages,
-  modelContext,
-  modelHistory,
   nextStep,
   pendingInput,
+  projectPendingQuestion,
   restartedCells,
-  runAccount,
-  withAcceptedInput,
 } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -55,7 +55,7 @@ export class AgentLoop extends Context.Service<
       text: string,
       delivery: Delivery,
       inputId?: InputId,
-    ) => Effect.Effect<InputId, ThreadStoreError>
+    ) => Effect.Effect<InputId, ThreadStoreError | InputIdConflict>
     readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
     readonly run: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
     readonly deltas: Stream.Stream<TextDelta>
@@ -76,15 +76,27 @@ export class AgentLoop extends Context.Service<
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
 
-      const nested = makeToolPipeline(store, registry, directories)
+      const workTools = ToolRegistry.of({
+        definitions: registry.definitions.filter(({ name }) => name !== askTool.name),
+        get: (name) => (name === askTool.name ? Option.none() : registry.get(name)),
+      })
+
+      const nested = makeToolPipeline(store, workTools, directories)
 
       const fileOperations: FileOperations = ({ name, arguments: input, nested: inCell }) =>
-        Option.match(registry.get(name), {
+        Option.match(workTools.get(name), {
           onNone: () => [],
           onSome: (tool) => tool.fileOperations(input, inCell),
         })
 
-      const runResponse = makeResponseRunner(store, provider, output.project, deltas)
+      const prepareRequest = makeModelRequest(store, settings, model, fileOperations)
+
+      const { streamResponse, settleQuestion } = makeResponseRunner(
+        store,
+        provider,
+        output.project,
+        deltas,
+      )
 
       const recover = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
         recoverRun(store, threadId, events)
@@ -128,13 +140,13 @@ export class AgentLoop extends Context.Service<
 
             const modelTools =
               settings.toolMode === 'direct'
-                ? registry
+                ? workTools
                 : ToolRegistry.make(
                     codeModeTools(
                       cells,
                       owner,
                       restarted,
-                      registry.definitions,
+                      workTools.definitions,
                       (cellId, call, project) =>
                         nested(
                           threadId,
@@ -157,52 +169,21 @@ export class AgentLoop extends Context.Service<
                     ),
                   )
 
-            const planned = withAcceptedInput(history, input, run.id)
-            const current = modelContext(planned)
+            const tools = [...modelTools.definitions, askTool]
 
-            const compaction = Option.flatMap(model, (capability) =>
-              planCompaction(
-                {
-                  events: planned,
-                  runId: run.id,
-                  model: capability,
-                  systemPrompt: settings.systemPrompt,
-                  tools: modelTools.definitions,
-                  fileOperations,
-                  reason: overflow ? 'Overflow' : 'Trigger',
-                },
-                current,
-              ),
-            )
-
-            if (overflow && Option.isNone(compaction)) {
-              return yield* failRun(run, overflow)
-            }
-
-            const accepted = yield* Effect.forEach(input, ({ inputId }) =>
-              store.append(threadId, { _tag: 'InputAccepted', inputId, runId: run.id }),
-            )
-
-            const events = [...history, ...accepted]
-
-            const context = Option.isSome(compaction)
-              ? [...events, yield* store.append(threadId, compaction.value)]
-              : events
+            const request = yield* prepareRequest(
+              threadId,
+              run.id,
+              history,
+              input,
+              tools,
+              overflow,
+            ).pipe(Effect.catchTag('ProviderError', (error) => failRun(run, error)))
 
             const phase: Streaming = {
               _tag: 'Streaming',
               run,
-              request: {
-                ...settings,
-                threadId,
-                runId: run.id,
-                responseId: ResponseId.make(crypto.randomUUID()),
-                account: runAccount(events, run.id),
-                messages: Option.isSome(compaction)
-                  ? modelHistory(context)
-                  : contextMessages(current),
-                tools: modelTools.definitions,
-              },
+              request,
               stop,
               compactedForOverflow,
               retries,
@@ -228,7 +209,7 @@ export class AgentLoop extends Context.Service<
               const pending = pendingInput(history)
               const [first] = pending
 
-              if (Option.isNone(id) && first === undefined) {
+              if (projectPendingQuestion(history) || (Option.isNone(id) && first === undefined)) {
                 return idle
               }
 
@@ -285,17 +266,29 @@ export class AgentLoop extends Context.Service<
 
         const advance = (
           phase: Streaming,
-          settled: Effect.Success<ReturnType<typeof runResponse>>,
+          settled: Effect.Success<ReturnType<typeof streamResponse>>,
         ) =>
           gate.withPermit(
             Effect.uninterruptible(
               Effect.gen(function* () {
                 const { run } = phase
-                const { response, ended, produced, toolsRan, interrupted } = settled
-                const failure = Result.isFailure(response) ? response.failure : undefined
+                const { ended, produced, toolsRan } = settled
+                const failure = responseFailure(settled)
 
                 if (failure?._tag === 'ThreadStoreError') {
                   return yield* failure
+                }
+
+                const parked = yield* settleQuestion(
+                  phase,
+                  settled,
+                  cells.closeRun({ threadId, runId: run.id }, 'Interrupted'),
+                ).pipe(Effect.catchTag('ProviderError', (error) => failRun(run, error)))
+
+                if (parked) {
+                  control.phase = idle
+
+                  return idle
                 }
 
                 if (Deferred.isDoneUnsafe(run.cancel)) {
@@ -308,16 +301,6 @@ export class AgentLoop extends Context.Service<
 
                 if (failure) {
                   return yield* recoverOrFail(phase, failure, produced)
-                }
-
-                if (Option.isNone(ended) && !interrupted) {
-                  return yield* retryOrFail(
-                    phase,
-                    new ProviderError({
-                      reason: 'MissingResponseEnd',
-                      message: 'The provider stream ended without a response end.',
-                    }),
-                  )
                 }
 
                 const history = yield* store.read(threadId)
@@ -358,7 +341,7 @@ export class AgentLoop extends Context.Service<
           while (phase._tag === 'Streaming') {
             const streaming = phase
 
-            const settled = yield* runResponse(
+            const settled = yield* streamResponse(
               streaming,
               Effect.sync(() => {
                 control.phase = { _tag: 'Settling', run: streaming.run, stop: streaming.stop }
@@ -411,7 +394,7 @@ export class AgentLoop extends Context.Service<
             yield* recover(threadId, events)
           }
 
-          yield* store.append(threadId, { _tag: 'RunCancelled', runId })
+          yield* recordRunCancellation(store, threadId, runId, events)
 
           pausedRuns.delete(threadId)
 
@@ -431,11 +414,15 @@ export class AgentLoop extends Context.Service<
               return yield* control.gate.withPermit(
                 Effect.uninterruptible(
                   Effect.gen(function* () {
-                    const inputId = requestedId ?? InputId.make(crypto.randomUUID())
+                    const { inputId, interrupt } = yield* commitThreadInput(
+                      store,
+                      threadId,
+                      text,
+                      delivery,
+                      requestedId,
+                    )
 
-                    yield* store.append(threadId, { _tag: 'InputQueued', inputId, text, delivery })
-
-                    if (delivery === 'Interrupt' && 'stop' in control.phase) {
+                    if (interrupt && 'stop' in control.phase) {
                       yield* Deferred.succeed(control.phase.stop, undefined)
                     }
 

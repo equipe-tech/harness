@@ -69,6 +69,10 @@ _Avoid_: Turn, request
 A recorded error that stops the agent loop without ending its run. The same run can continue later.
 _Avoid_: Cancel, retry
 
+**Pending question**:
+A question the agent has asked that the user has not answered. The run stays open while it waits.
+_Avoid_: Approval request, run pause
+
 **Turn item**:
 One entry that a run adds to a thread, such as a message, a tool call, a tool result, or an approval request.
 _Avoid_: Event, block, part

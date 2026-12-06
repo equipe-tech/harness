@@ -91,6 +91,19 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
         }),
     )
 
+  const checkBilling = (threadId: ThreadId) =>
+    Effect.suspend(() => {
+      const error = billingFailures.get(threadId)
+
+      if (!error) {
+        return Effect.void
+      }
+
+      billingFailures.delete(threadId)
+
+      return Effect.fail(error)
+    })
+
   const serve = Effect.fnUntraced(function* (request: ModelRequest) {
     const { threadId } = request
 
@@ -119,17 +132,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       Effect.uninterruptible,
     )
 
-    const checkBilling = Effect.suspend(() => {
-      const error = billingFailures.get(threadId)
-
-      if (!error) {
-        return Effect.void
-      }
-
-      billingFailures.delete(threadId)
-
-      return Effect.fail(error)
-    })
+    const checkRunBilling = checkBilling(threadId)
 
     const installed = yield* version
     const signature = launchSignature(request, command.cwd)
@@ -170,7 +173,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
       yield* retireActive
 
-      yield* checkBilling
+      yield* checkRunBilling
 
       const session = yield* launch()
 
@@ -181,7 +184,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
             request,
             aliases,
             cacheTtl,
-            checkBilling,
+            checkRunBilling,
           )
         : 'Unavailable'
 
@@ -197,7 +200,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
       const fallback =
         imported === 'Rejected'
-          ? yield* retireActive.pipe(Effect.andThen(checkBilling), Effect.andThen(launch()))
+          ? yield* retireActive.pipe(Effect.andThen(checkRunBilling), Effect.andThen(launch()))
           : session
 
       const [single] = request.messages
@@ -216,12 +219,12 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       parked && plan._tag === 'Continue' ? { parked, input: plan.input } : undefined
 
     const { child, exchange } = continuing
-      ? yield* checkBilling.pipe(
+      ? yield* checkRunBilling.pipe(
           Effect.andThen(resume(continuing.parked, continuing.input, aliases)),
         )
       : yield* start
 
-    return streamEpisode(child, exchange, continuing?.parked.held, checkBilling, (items, held) =>
+    return streamEpisode(child, exchange, continuing?.parked.held, checkRunBilling, (items, held) =>
       sessions
         .park(threadId, {
           process: child,
@@ -242,6 +245,23 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
   return ModelProvider.of({
     models: claudeModels,
     stream: (request) => Stream.unwrap(serve(request)),
+    releaseSession: ({ threadId }) =>
+      Effect.gen(function* () {
+        const session = yield* sessions.take(threadId)
+
+        yield* session?.process.retire ?? Effect.void
+
+        yield* checkBilling(threadId)
+
+        const installed = yield* version
+
+        if (!supportsStructuredImport(installed)) {
+          return yield* new ProviderError({
+            reason: 'ProviderUnavailable',
+            message: `Claude Code ${installed} cannot resume a question. Update Claude Code to 2.1.292 or later.`,
+          })
+        }
+      }).pipe(Effect.uninterruptible),
   })
 })
 

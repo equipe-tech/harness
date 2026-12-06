@@ -1,7 +1,7 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { cancelSavedRun } from '@harness/agent-loop/run-cancellation'
-import { activeRun } from '@harness/agent-loop/thread-projections'
+import { activeRun, submittedInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -48,19 +48,24 @@ const savedReceipt = (database: string, request: SubmitThreadInput) =>
       Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
     )
 
-    const prior = events.find(
-      (event) => event._tag === 'InputQueued' && event.inputId === request.inputId,
-    )
+    const prior = submittedInput(events, request.inputId)
 
-    if (prior?._tag !== 'InputQueued') {
-      return Option.none<InputId>()
+    if (prior === undefined) {
+      return Option.none<{ readonly inputId: InputId; readonly resumesAnswer: boolean }>()
     }
 
     if (prior.text !== request.text) {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 
-    return Option.some(prior.inputId)
+    const last = events.at(-1)
+
+    const resumesAnswer =
+      prior._tag === 'QuestionAnswered' &&
+      last?._tag === 'ToolCallFinished' &&
+      last.sequence === prior.sequence + 1
+
+    return Option.some({ inputId: prior.inputId, resumesAnswer })
   })
 
 const rejection = (cause: Cause.Cause<unknown>) => {
@@ -103,11 +108,12 @@ const cancelRun = (id: ThreadId, runId: RunId) =>
   Effect.flatMap(AgentLoop, (loop) => loop.cancel(id, runId)).pipe(Effect.mapError(unavailable))
 
 const cancelledAfter = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
-  const queued = events.findIndex(
-    (event) => event._tag === 'InputQueued' && event.inputId === inputId,
-  )
+  const receipt = submittedInput(events, inputId)
 
-  return queued >= 0 && events.slice(queued).some((event) => event._tag === 'RunCancelled')
+  return (
+    receipt !== undefined &&
+    events.some((event) => event._tag === 'RunCancelled' && event.sequence > receipt.sequence)
+  )
 }
 
 const cancelled = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
@@ -157,12 +163,25 @@ export const threadExecutionLayer = <E>(
         Effect.gen(function* () {
           const prior = yield* savedReceipt(database, request)
 
+          const loop = yield* AgentLoop
+
           if (Option.isSome(prior)) {
-            return yield* Deferred.succeed(accepted, prior.value)
+            yield* Deferred.succeed(accepted, prior.value.inputId)
+
+            if (prior.value.resumesAnswer) {
+              yield* loop.run(request.id)
+            }
+
+            return
           }
 
-          const loop = yield* AgentLoop
-          const id = yield* loop.submit(request.id, request.text, 'Interrupt', request.inputId)
+          const id = yield* loop
+            .submit(request.id, request.text, 'Interrupt', request.inputId)
+            .pipe(
+              Effect.catchTag('InputIdConflict', () =>
+                Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
+              ),
+            )
 
           yield* Deferred.succeed(accepted, id)
 
@@ -178,15 +197,11 @@ export const threadExecutionLayer = <E>(
           const { request, accepted } = current
 
           if (Exit.isSuccess(exit)) {
-            attempts.delete(request.id)
-
             return false
           }
 
           if (!(yield* Deferred.isDone(accepted))) {
             yield* Deferred.fail(accepted, rejection(exit.cause))
-
-            attempts.delete(request.id)
 
             return false
           }
@@ -199,9 +214,9 @@ export const threadExecutionLayer = <E>(
 
           if (retain) {
             paused.set(request.id, inbox)
-          }
 
-          attempts.delete(request.id)
+            attempts.delete(request.id)
+          }
 
           return retain
         })
@@ -225,7 +240,7 @@ export const threadExecutionLayer = <E>(
             const exit = yield* attempt(current).pipe(Effect.provideContext(context), Effect.exit)
 
             if (!(yield* settle(current, exit, inbox))) {
-              return
+              return current
             }
 
             const next = yield* Queue.take(inbox).pipe(
@@ -258,7 +273,9 @@ export const threadExecutionLayer = <E>(
                 yield* Deferred.fail(current.accepted, rejection(exit.cause))
               }
 
-              if (attempts.get(current.request.id) === current) {
+              const finished = Exit.isSuccess(exit) ? exit.value : current
+
+              if (attempts.get(current.request.id) === finished) {
                 attempts.delete(current.request.id)
               }
             }),
@@ -267,6 +284,17 @@ export const threadExecutionLayer = <E>(
           Effect.interruptible,
           Effect.forkIn(scope),
         )
+
+      const schedule = (next: Attempt) => {
+        const { id } = next.request
+        const inbox = paused.get(id)
+
+        attempts.set(id, next)
+
+        return inbox !== undefined && Queue.offerUnsafe(inbox, next)
+          ? Effect.void
+          : Effect.asVoid(start(next))
+      }
 
       const submit = (request: SubmitThreadInput) =>
         Effect.uninterruptibleMask((restore) =>
@@ -277,11 +305,11 @@ export const threadExecutionLayer = <E>(
 
             const saved = yield* savedReceipt(database, request)
 
-            if (Option.isSome(saved)) {
-              return saved.value
-            }
-
             const current = attempts.get(request.id)
+
+            if (Option.isSome(saved) && (!saved.value.resumesAnswer || current)) {
+              return saved.value.inputId
+            }
 
             if (current) {
               if (
@@ -295,16 +323,12 @@ export const threadExecutionLayer = <E>(
             }
 
             const accepted = yield* Deferred.make<InputId, WorkspaceError>()
-            const next = { request, accepted }
-            const inbox = paused.get(request.id)
 
-            attempts.set(request.id, next)
+            yield* schedule({ request, accepted })
 
-            if (inbox === undefined || !Queue.offerUnsafe(inbox, next)) {
-              yield* start(next)
-            }
-
-            return yield* restore(Deferred.await(accepted))
+            return Option.isSome(saved)
+              ? saved.value.inputId
+              : yield* restore(Deferred.await(accepted))
           }),
         )
 

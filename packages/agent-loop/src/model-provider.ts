@@ -61,6 +61,9 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
 interface ModelProviderService {
   readonly models: ReadonlyArray<ModelCapability>
   readonly stream: (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
+  readonly releaseSession?: (
+    request: Pick<ModelRequest, 'threadId' | 'model'>,
+  ) => Effect.Effect<void, ProviderError>
 }
 
 export class ModelProvider extends Context.Service<ModelProvider, ModelProviderService>()(
@@ -88,6 +91,8 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
 
   return ModelProvider.of({
     models: Array.from(routes.values(), ({ model }) => model),
+    releaseSession: (request) =>
+      routes.get(request.model)?.provider.releaseSession?.(request) ?? Effect.void,
     stream: (request) => {
       const route = routes.get(request.model)
 

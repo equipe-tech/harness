@@ -31,6 +31,13 @@ export const ThreadSequence = Schema.Int.check(Schema.isGreaterThan(0))
 
 export const RecordedAt = Schema.NullOr(Schema.Natural)
 
+const questionText = Schema.NonEmptyString.check(Schema.isTrimmed())
+
+export const Question = Schema.Struct({
+  question: questionText,
+  options: Schema.Array(questionText),
+})
+
 export const SummaryExcerpt = Schema.Struct({
   category: Schema.Literals(['Request', 'File', 'Failure', 'Result', 'AssistantText', 'RunNote']),
   source: ThreadSequence,
@@ -112,6 +119,17 @@ export const ThreadEventData = Schema.Union([
     toolCallId: ToolCallId,
     outcome: ToolOutcome,
     nested: Schema.optionalKey(Schema.Struct({ cellId: CellId, line: ScriptLine })),
+  }),
+  Schema.TaggedStruct('QuestionAsked', {
+    runId: RunId,
+    toolCallId: ToolCallId,
+    ...Question.fields,
+  }),
+  Schema.TaggedStruct('QuestionAnswered', {
+    runId: RunId,
+    toolCallId: ToolCallId,
+    inputId: InputId,
+    text: Schema.String,
   }),
   Schema.TaggedStruct('ProviderAccountBound', { runId: RunId, account: Schema.NonEmptyString }),
   Schema.TaggedStruct('ProviderAccountChanged', { runId: RunId }),

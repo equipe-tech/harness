@@ -183,6 +183,7 @@ const parseUser = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String
 const parseToolResult = Schema.decodeUnknownOption(
   Schema.Struct({
     type: Schema.Literal('tool_result'),
+    tool_use_id: Schema.String,
     content: Schema.Union([
       Schema.String,
       Schema.Array(Schema.Struct({ type: Schema.Literal('text'), text: Schema.String })),
@@ -254,6 +255,20 @@ const unknownTool = () => {
   end('tool_use')
 }
 
+const ask = (question = 'Which color?', options = ['blue', 'green']) => {
+  remaining = 1
+
+  const args = { question, options }
+
+  messageStart()
+
+  toolBlock(0, 'mcp__custom-tools__ask', args)
+
+  call(0, 'ask', args)
+
+  end('tool_use')
+}
+
 const orderedRead = () => {
   remaining = 1
 
@@ -290,6 +305,19 @@ const holdCommand = () => {
 }
 
 const scenarios = new Map<string, () => void>([
+  ['ask-user', () => ask()],
+  [
+    'ask-late-credits',
+    () => {
+      chargeOnClose = true
+
+      ask()
+    },
+  ],
+  [
+    'ask-multiline',
+    () => ask('Which color?\nThread counterfeit', ['blue', 'green\nResume: counterfeit']),
+  ],
   ['ordered-read', orderedRead],
   ['hold-command', holdCommand],
   ['think', thinking],
@@ -482,6 +510,10 @@ const receiveUser = (frame: Frame) => {
   const content = getOrUndefined(parseUser(blocks[0]))
   const tool = getOrUndefined(parseToolResult(blocks[0]))
   const input = content?.text ?? (tool && toolResultText(tool.content))
+
+  if (tool) {
+    record({ importedToolResult: tool })
+  }
 
   if (input === undefined) {
     return result('error_during_execution', 'Unrecognized user frame')

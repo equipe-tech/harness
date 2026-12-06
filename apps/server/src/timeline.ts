@@ -6,10 +6,17 @@ type Entry = ThreadDetail['timeline'][number]
 
 type Tool = Extract<Entry, { _tag: 'Tool' }>
 
-type ToolEvent = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
+type ToolEvent = Extract<
+  ThreadEvent,
+  { _tag: 'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' }
+>
 
-const toolKey = ({ runId, toolCallId, nested }: ToolEvent) =>
-  JSON.stringify([runId, toolCallId, nested?.cellId])
+const toolKey = (event: ToolEvent) =>
+  JSON.stringify([
+    event.runId,
+    event.toolCallId,
+    'nested' in event ? event.nested?.cellId : undefined,
+  ])
 
 const messages = (history: ReadonlyArray<ThreadEvent>) => {
   const pending = new Map<InputId, string>()
@@ -28,6 +35,10 @@ const messages = (history: ReadonlyArray<ThreadEvent>) => {
 
         pending.delete(event.inputId)
       }
+    }
+
+    if (event._tag === 'QuestionAnswered') {
+      entries.push({ _tag: 'Message', sequence: event.sequence, role: 'User', text: event.text })
     }
 
     if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
@@ -76,6 +87,20 @@ const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
         name,
         detail: '',
         result: 'Started',
+        succeeded: false,
+      })
+    }
+
+    if (event._tag === 'QuestionAsked') {
+      tools.set(toolKey(event), {
+        _tag: 'Tool',
+        sequence: event.sequence,
+        name: toolName(names, event),
+        detail:
+          event.options.length === 0
+            ? event.question
+            : `${event.question} ${event.options.join(' / ')}`,
+        result: 'Waiting',
         succeeded: false,
       })
     }
