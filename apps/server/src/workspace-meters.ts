@@ -7,13 +7,18 @@ import { Effect } from 'effect'
 
 export type MeterSources = {
   readonly models: ReadonlyArray<ModelCapability>
-  readonly tools: Readonly<Record<'code' | 'direct', ReadonlyArray<ToolDefinition>>>
+  readonly tools: Readonly<
+    Record<
+      'coordinator' | 'worker',
+      Readonly<Record<'code' | 'direct', ReadonlyArray<ToolDefinition>>>
+    >
+  >
   readonly currentCodexAccount: Effect.Effect<string | undefined>
 }
 
 export const noMeterSources: MeterSources = {
   models: [],
-  tools: { code: [], direct: [] },
+  tools: { coordinator: { code: [], direct: [] }, worker: { code: [], direct: [] } },
   currentCodexAccount: Effect.succeed(undefined),
 }
 
@@ -26,6 +31,7 @@ export const contextPercent = (
     readonly model: string
     readonly systemPrompt: string | null
     readonly toolMode: 'code' | 'direct' | null
+    readonly coordinator: string | null
   },
   history: ReadonlyArray<ThreadEvent>,
   sources: MeterSources,
@@ -45,7 +51,7 @@ export const contextPercent = (
     events: history,
     model,
     systemPrompt: row.systemPrompt,
-    tools: sources.tools[row.toolMode],
+    tools: sources.tools[row.coordinator === null ? 'coordinator' : 'worker'][row.toolMode],
   })
 
   return Math.min(100, Math.round((tokens * 100) / model.contextWindow))

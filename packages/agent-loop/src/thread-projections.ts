@@ -4,7 +4,7 @@ import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
 import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
-import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
+import { projectPendingQuestion, projectPendingTasks, projectThreadRun } from './thread-status.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -350,9 +350,19 @@ export const projectAttachmentWithholdings = (events: ReadonlyArray<ThreadEvent>
   return withheld
 }
 
+const parkedCalls = (events: ReadonlyArray<ThreadEvent>) => {
+  const question = projectPendingQuestion(events)
+
+  return new Set(
+    [...(question ? [question] : []), ...projectPendingTasks(events)].map(({ runId, toolCallId }) =>
+      callKey(runId, toolCallId),
+    ),
+  )
+}
+
 export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<FinishedCall> => {
   const calls = toolProgress(events)
-  const question = projectPendingQuestion(events)
+  const parked = parkedCalls(events)
   const recovered: Array<FinishedCall> = []
 
   for (const event of events) {
@@ -365,12 +375,10 @@ export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArra
       item: { toolCallId },
     } = event
 
-    const call = calls.get(callKey(runId, toolCallId))
+    const key = callKey(runId, toolCallId)
+    const call = calls.get(key)
 
-    if (
-      call?._tag === 'ToolCallFinished' ||
-      (question?.runId === runId && question.toolCallId === toolCallId)
-    ) {
+    if (call?._tag === 'ToolCallFinished' || parked.has(key)) {
       continue
     }
 

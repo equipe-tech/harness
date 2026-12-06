@@ -31,6 +31,7 @@ import {
 } from '../../../packages/provider-codex/src/provider-codex.fixture.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
+import { noMeterSources } from './workspace-meters.ts'
 import { localWorkspace, watchThread, WorkspaceReader } from './workspace.ts'
 
 test('revisions select the latest saved binding and ignore unrelated unreadable history', async () => {
@@ -255,7 +256,7 @@ test('clears the last emitted quota at reset without a new thread event', async 
 
     const workspace = localWorkspace(database, catalog, {
       models: [],
-      tools: { code: [], direct: [] },
+      tools: noMeterSources.tools,
       currentCodexAccount: Effect.sync(() => (reads++ === 0 ? undefined : 'acct-fixture')),
     })
 
@@ -418,7 +419,7 @@ test('keeps the latest observed quotas across responses without quota data', asy
       events: history,
       model: capability,
       systemPrompt,
-      tools: tools[toolMode],
+      tools: tools.coordinator[toolMode],
     })
 
     const context = Math.round((tokens * 100) / capability.contextWindow)

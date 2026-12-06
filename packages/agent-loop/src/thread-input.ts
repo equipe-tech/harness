@@ -68,6 +68,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   attachmentIds: ReadonlyArray<AttachmentId>,
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
+  account?: string,
 ) {
   const inputId = requestedId ?? InputId.make(crypto.randomUUID())
   const events = yield* store.read(threadId)
@@ -105,7 +106,14 @@ export const commitThreadInput = Effect.fnUntraced(function* (
 
   const attachments = yield* resolveInputAttachments(attachmentIds, imageInput, attachmentStore)
 
-  yield* store.append(threadId, { _tag: 'InputQueued', inputId, text, delivery, attachments })
+  yield* store.append(threadId, {
+    _tag: 'InputQueued',
+    inputId,
+    text,
+    delivery,
+    attachments,
+    ...(account !== undefined && { account }),
+  })
 
   return { inputId, interrupt: delivery === 'Interrupt' }
 })

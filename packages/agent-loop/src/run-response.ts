@@ -1,4 +1,5 @@
-import type { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadId } from '@harness/contracts/ids'
+import type { ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Clock, Deferred, Duration, Effect, Fiber, Option, PubSub, Result, Stream } from 'effect'
 import type { Scope, TxReentrantLock } from 'effect'
@@ -7,6 +8,7 @@ import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
+import { decodeTask, delegateTool } from './task-delegation.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -42,7 +44,14 @@ type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
 
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
-type QuestionAsked = Extract<ThreadEventData, { _tag: 'QuestionAsked' }>
+type RunWait = Extract<ThreadEventData, { _tag: 'QuestionAsked' | 'TaskDelegated' }>
+
+type StagedCall = Extract<ResponseItem, { _tag: 'ToolCall' }>
+
+const unsettledWait = {
+  QuestionAsked: 'The response did not finish asking the question.',
+  TaskDelegated: 'The response did not finish delegating the task.',
+} as const
 
 const responseEndEvent = (request: ModelRequest, { usage }: ResponseEnded) =>
   ({
@@ -89,14 +98,15 @@ export const makeResponseRunner = (
   project: ToolOutcomeProjection,
   deltas: PubSub.PubSub<TextDelta>,
   observeQuota: typeof QuotaLedger.Service.observe,
+  taskLimit?: number,
 ) => {
   const closeItem = (
     { run, request, stop, executeCall }: Streaming,
     item: ResponseItem,
     scope: Scope.Scope,
-    stageQuestion: (
-      item: Extract<ResponseItem, { _tag: 'ToolCall' }>,
-    ) => Effect.Effect<void, ThreadStoreError>,
+    stage: Readonly<
+      Record<'question' | 'task', (item: StagedCall) => Effect.Effect<void, ThreadStoreError>>
+    >,
   ) =>
     Effect.gen(function* () {
       const { threadId, runId, responseId } = request
@@ -119,7 +129,13 @@ export const makeResponseRunner = (
       run.callIds.add(toolCallId)
 
       if (name === askTool.name) {
-        yield* stageQuestion(item)
+        yield* stage.question(item)
+
+        return Option.none<ToolFiber>()
+      }
+
+      if (taskLimit !== undefined && name === delegateTool.name) {
+        yield* stage.task(item)
 
         return Option.none<ToolFiber>()
       }
@@ -141,40 +157,76 @@ export const makeResponseRunner = (
         const tools: Array<ToolFiber> = []
         const { request, stop, startAt } = phase
         let ended = Option.none<ResponseEnded>()
-        let question: QuestionAsked | undefined
-        let asked = false
+        const waits: Array<RunWait> = []
+        let account = Option.getOrUndefined(request.account)
+        let staged = false
         let produced = false
 
-        const stageQuestion = ({
-          toolCallId,
-          arguments: args,
-        }: Extract<ResponseItem, { _tag: 'ToolCall' }>) =>
-          Effect.gen(function* () {
-            const { threadId, runId } = request
-            const decoded = decodeAsk(args)
-
-            asked = true
-
-            if (Option.isSome(decoded) && question === undefined) {
-              const { question: text, options = [] } = decoded.value
-
-              question = { _tag: 'QuestionAsked', runId, toolCallId, question: text, options }
-
-              return
-            }
-
-            yield* store.append(threadId, {
+        const refuse = (toolCallId: ToolCallId, message: string) =>
+          store
+            .append(request.threadId, {
               _tag: 'ToolCallFinished',
-              runId,
+              runId: request.runId,
               toolCallId,
-              outcome: {
-                _tag: 'Failed',
-                message: Option.isNone(decoded)
-                  ? 'Ask requires a non-empty question and optional text options.'
-                  : 'Only one question can be pending at a time.',
-              },
+              outcome: { _tag: 'Failed', message },
             })
+            .pipe(Effect.asVoid)
+
+        const question = ({ toolCallId, arguments: args }: StagedCall) => {
+          const decoded = decodeAsk(args)
+
+          staged = true
+
+          if (Option.isNone(decoded)) {
+            return refuse(
+              toolCallId,
+              'Ask requires a non-empty question and optional text options.',
+            )
+          }
+
+          if (waits.some(({ _tag }) => _tag === 'QuestionAsked')) {
+            return refuse(toolCallId, 'Only one question can be pending at a time.')
+          }
+
+          const { question: text, options = [] } = decoded.value
+
+          waits.push({
+            _tag: 'QuestionAsked',
+            runId: request.runId,
+            toolCallId,
+            question: text,
+            options,
           })
+
+          return Effect.void
+        }
+
+        const task = ({ toolCallId, arguments: args }: StagedCall) => {
+          const decoded = decodeTask(args)
+
+          staged = true
+
+          if (Option.isNone(decoded)) {
+            return refuse(toolCallId, 'Delegate requires a non-empty task.')
+          }
+
+          if (waits.filter(({ _tag }) => _tag === 'TaskDelegated').length === taskLimit) {
+            return refuse(
+              toolCallId,
+              `One response can delegate at most ${taskLimit} tasks. Delegate the rest after these finish.`,
+            )
+          }
+
+          waits.push({
+            _tag: 'TaskDelegated',
+            runId: request.runId,
+            toolCallId,
+            worker: ThreadId.make(crypto.randomUUID()),
+            task: decoded.value,
+          })
+
+          return Effect.void
+        }
 
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
@@ -190,6 +242,8 @@ export const makeResponseRunner = (
                     runId: request.runId,
                     account: event.account,
                   })
+
+                  account = event.account
                 }
 
                 return true
@@ -213,7 +267,7 @@ export const makeResponseRunner = (
               case 'ItemClosed': {
                 produced = true
 
-                const tool = yield* closeItem(phase, event.item, toolScope, stageQuestion)
+                const tool = yield* closeItem(phase, event.item, toolScope, { question, task })
 
                 if (Option.isSome(tool)) {
                   tools.push(tool.value)
@@ -222,7 +276,7 @@ export const makeResponseRunner = (
                 return true
               }
               case 'ResponseEnded': {
-                if (question === undefined) {
+                if (waits.length === 0) {
                   yield* store.append(request.threadId, responseEndEvent(request, event))
                 }
 
@@ -257,21 +311,23 @@ export const makeResponseRunner = (
           response,
           ended,
           produced,
-          toolsRan: asked || tools.length > 0,
+          toolsRan: staged || tools.length > 0,
           interrupted,
-          question,
+          waits: waits.map((wait): RunWait =>
+            wait._tag === 'TaskDelegated' && account !== undefined ? { ...wait, account } : wait,
+          ),
         }
       }),
     )
 
   const releaseSession = provider.releaseSession ?? (() => Effect.void)
 
-  const settleQuestion = Effect.fnUntraced(function* (
+  const settleWaits = Effect.fnUntraced(function* (
     { request, stop }: Streaming,
-    { question, ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
+    { waits, ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
     closeCells: Effect.Effect<void>,
   ) {
-    if (question === undefined) {
+    if (waits.length === 0) {
       return false
     }
 
@@ -285,7 +341,7 @@ export const makeResponseRunner = (
       if (Result.isSuccess(released)) {
         yield* closeCells
 
-        yield* store.appendBatch(request.threadId, [end.value, question])
+        yield* store.appendBatch(request.threadId, [end.value, ...waits])
 
         return true
       }
@@ -295,17 +351,14 @@ export const makeResponseRunner = (
 
     yield* store.appendBatch(request.threadId, [
       ...Option.toArray(end),
-      {
+      ...waits.map(({ _tag, runId, toolCallId }): ThreadEventData => ({
         _tag: 'ToolCallFinished',
-        runId: question.runId,
-        toolCallId: question.toolCallId,
+        runId,
+        toolCallId,
         outcome: stopped
           ? { _tag: 'Cancelled' }
-          : {
-              _tag: 'Failed',
-              message: failure?.message ?? 'The response did not finish asking the question.',
-            },
-      },
+          : { _tag: 'Failed', message: failure?.message ?? unsettledWait[_tag] },
+      })),
     ])
 
     if (failure) {
@@ -315,5 +368,5 @@ export const makeResponseRunner = (
     return false
   })
 
-  return { streamResponse, settleQuestion }
+  return { streamResponse, settleWaits }
 }

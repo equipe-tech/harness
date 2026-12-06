@@ -12,9 +12,6 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0002](adr/0002-use-bun-and-shared-oxlint-presets.md) | Bun is the runtime and toolchain, and shared Oxlint presets define the lint policy | Accepted |
 | [0003](adr/0003-run-agents-through-one-local-server.md) | One local server owns execution, and clients call one RPC surface | Proposed |
 | [0009](adr/0009-own-the-agent-loop-and-call-providers-as-models.md) | Harness owns the agent loop, and providers only stream model responses | Accepted |
-| [0010](adr/0010-give-agents-orchestration-as-native-tools.md) | Agents reach orchestration through native tools | Proposed |
-| [0006](adr/0006-commit-orchestration-state-before-side-effects.md) | State and side-effect intent commit in one transaction before side effects run | Proposed |
-| [0007](adr/0007-coordinate-agents-through-tasks-dispatches-and-mailboxes.md) | Tasks, dispatches, and mailboxes coordinate agents | Proposed |
 | [0011](adr/0011-keep-one-history-and-cache-provider-sessions.md) | The thread history is the only record, and provider sessions are caches | Accepted |
 | [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Accepted |
 | [0013](adr/0013-compact-the-history-without-a-model-request.md) | The agent loop compacts before a model request with a compiled summary, and a recall tool reads older events | Accepted |
@@ -35,8 +32,9 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0028](adr/0028-store-input-attachments-by-content.md) | The attachment store keeps image bytes outside thread history | Accepted |
 | [0029](adr/0029-share-patch-locks-across-processes.md) | Harness processes that share a database take patch locks through the same lock files | Accepted |
 | [0030](adr/0030-record-command-session-closure-in-thread-history.md) | The thread history records command session closure, and each run start closes lost sessions | Accepted |
+| [0031](adr/0031-delegate-tasks-to-worker-threads-through-thread-history.md) | A coordinator delegates tasks to worker threads, and thread histories hold all task state | Accepted |
 
-ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
+ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005.
 
 ## Target components
 
@@ -44,17 +42,16 @@ ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 browser (Effect UI) ──WebSocket──┐
                                  ├── server (Bun) ── agent loop ── providers ─┬─ claude -p (Claude subscription)
 harness CLI ──────local socket───┘        │              │                    └─ ChatGPT backend (Codex)
-                                          │              └── code mode ── tools (files, commands, orchestration)
-                                          ├── SQLite (events, quota, read models, outbox, mailboxes)
+                                          │              └── code mode ── tools (files, commands)
+                                          ├── SQLite (events, quota, thread catalog)
                                           └── Git and worktrees
 ```
 
 | Component | Responsibility |
 | --- | --- |
 | `packages/contracts` | Shared thread identifiers, turn items, thread events, and browser RPC schemas |
-| `apps/server` | Serves the web app over loopback, reads saved threads, and owns executions started by the browser |
-| Orchestration | Deciders, the transactional commit, the outbox worker, tasks, dispatches, and mailboxes |
-| `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
+| `apps/server` | Serves the web app over loopback, reads saved threads, and owns executions started by the browser. Reconciles delegated tasks from thread histories: starts a worker thread for each task, continues a coordinator when a result is ready, and cancels workers with their coordinator |
+| `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Parks a run for a user question or for delegated tasks, and collects each worker result from the worker's history. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads and across Harness processes. `CommandSessions` owns thread-scoped processes across runs and records their opening and closure in the thread history. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items, request usage, and quota observations. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
@@ -102,13 +99,13 @@ The thread history records each command session that outlives its tool call and 
 
 If a provider failure leaves a browser run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next browser send in that thread resumes the same run and collects its retained cells. The CLI receives `Busy` during this hold. When the hold ends, the server closes the runtime and releases the lock.
 
-One projection supplies thread status to the sidebar and thread detail. A pending question takes precedence over a live run owner. An open run with no live owner is failed, even if the process exited without recording a pause. A failed end stays failed until the loop accepts later input. A successful run end above the catalog's read sequence is done. Queued input and cancellation do not count as a successful end.
+One projection supplies thread status to the sidebar and thread detail. A pending question takes precedence over a live run owner. An open run with no live owner is failed, even if the process exited without recording a pause. A run with a pending task is the exception and shows as running. A failed end stays failed until the loop accepts later input. A successful run end above the catalog's read sequence is done. Queued input and cancellation do not count as a successful end.
 
 The CLI and server publish live execution with a separate SQLite activity file for the thread. The server can retain the run lock after failure without publishing activity. A status reader never attempts to acquire the run lock. The browser acknowledges the sequence of the selected thread through `MarkThreadRead`. The CLI acknowledges the terminal event it prints. See [ADR-0025](adr/0025-project-thread-status-from-history-and-ownership.md).
 
 Retrying a saved input ID returns its receipt even while another run owns the thread. Reusing a saved input ID with different text fails.
 
-If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread.
+If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread. [Delegation](#delegation) is the exception.
 
 The thread store records the Effect clock's epoch milliseconds on each event append. Events saved before this field had no recorded time and read as `null`. The thread store and catalog check their schemas without taking a write lock. If a schema is behind, its owner checks again and migrates it in one SQLite write transaction.
 
@@ -160,25 +157,36 @@ When the Claude provider imports the committed history, it requests a prompt cac
 
 The API accepts up to four prompt cache markers. In the loopback probe with `tengu_basalt_spur` enabled, Claude Code 2.1.337 first sent five markers. After two HTTP 400 responses, the CLI dropped its extra marker and completed the request with the provider's held-history marker intact. The CLI recovered without a retry from the agent loop.
 
-The target flow adds the server, outbox, and compaction:
+The target flow adds the server and compaction:
 
 1. A client sends a command, such as a user message for a thread.
-2. The decider produces events and a side-effect intent to start a run. One transaction commits both.
-3. The outbox worker starts the agent loop for the thread.
+2. The server commits the input to the thread history.
+3. The server starts the agent loop for the thread.
 4. The loop sends a model request built from the thread history after its latest compaction. The provider reuses a provider session only when it holds a prefix of that history.
 5. A tool call from the model starts when its item closes in the stream. A nested call starts when its code mode cell makes it. Both use the same tool pipeline, which validates arguments, takes the run lock for operations that need it, and commits the start before execution.
 6. The server commits each closed item before its effect and publishes it in sequence order. Streaming deltas are published but not stored.
 7. Input during the run arrives as an interrupt, a follow-up, or a cancel. An interrupt stops the response, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.
 8. The loop compacts the history before a model request, when the context reaches its trigger or the provider reported a context overflow.
-9. The run ends when the model stops without tool calls and no input waits. The server then delivers waiting mailbox messages to the thread.
+9. The run ends when the model stops without tool calls and no input waits.
 
 ### Delegation
 
-1. A coordinator agent creates a task with an orchestration tool.
-2. When the task is ready, the server creates a dispatch and starts a worker thread with the task and its dispatch ID.
-3. The worker can send messages to the coordinator or to peers. The server delivers each one when its recipient is idle.
-4. The worker reports its result with its dispatch ID. The server refuses a report from a superseded dispatch.
-5. The result reaches the coordinator's mailbox and becomes the input of its next run.
+[ADR-0031](adr/0031-delegate-tasks-to-worker-threads-through-thread-history.md) defines delegation. Only the server offers it.
+
+1. The model of a coordinator calls `delegate` with a task as text. One response can delegate up to eight tasks.
+2. When the response ends, the loop commits `TaskDelegated` for each task in the same transaction as the response end. The event names a new worker thread ID and the provider account of the run. The run parks as it does for a user question.
+3. The server creates each worker thread in the thread catalog with the working directory, system prompt, and thread settings of the coordinator. It submits the task as input with an input ID derived from the tool call ID. The worker run binds to the provider account of the task before its first request. A worker does not receive `delegate`.
+4. When the run that accepted the task first ends, is cancelled, or pauses, the server continues the coordinator.
+5. Before the coordinator's loop continues the run, it reads each worker's history. For each finished task it commits `TaskFinished` and the tool result in one transaction. An ended run gives its last assistant text, and every other outcome gives a failure.
+6. The run continues when no task and no question is pending. The model receives each result as the result of its `delegate` call.
+
+Stop on a coordinator commits a cancelled result for every pending task. The server then cancels the worker run that accepted each task. A task input that no run accepted is recorded as accepted by a cancelled run, so it never starts. Input for a coordinator with pending tasks waits until the tasks finish.
+
+A coordinator with pending tasks shows as running, although no process owns its run. Each worker appears as a thread in the same project, and the timeline of the coordinator shows each pending task as a started `delegate` call.
+
+The server reconciles delegated tasks when it starts, when an execution ends, and once each second. It finds the open task runs through an index on the task and run end events. It creates missing workers, continues worker runs that have no owner, and continues coordinators whose results are ready or already committed. A result that the CLI committed is collected on the next tick, and a continuation that fails repeats on the next tick. This is the only recovery that starts without a request.
+
+The CLI does not offer `delegate` and does not start workers.
 
 ## Rendering
 
@@ -216,13 +224,13 @@ The [Effect UI practices](best_practices/effect-ui.md#project-structure) define 
 
 ## Reference implementations
 
-- [T3 Code at `0353e27`](https://github.com/pingdotgg/t3code/tree/0353e276be35d8ab1a84d0d009db8c5bb7388cdd): the transactional outbox and the run timeline.
-- [Orca at `594fe53`](https://github.com/stablyai/orca/tree/594fe53b6e3afc3cdab79367dbd6e4c0ef7834b1): tasks, dispatches, and mailboxes.
+- [T3 Code at `0353e27`](https://github.com/pingdotgg/t3code/tree/0353e276be35d8ab1a84d0d009db8c5bb7388cdd): the run timeline, and the transactional outbox that ADR-0031 rejects.
+- [Orca at `594fe53`](https://github.com/stablyai/orca/tree/594fe53b6e3afc3cdab79367dbd6e4c0ef7834b1): worktrees, and the tasks, dispatches, and mailboxes that ADR-0031 rejects.
 - [pi at `d1b37c4`](https://github.com/earendil-works/pi/tree/d1b37c4a9e473203244dec74d1beb49cf35bf85a): the agent loop, compaction, and the Codex provider.
 - [Codex at `d67d903`](https://github.com/openai/codex/tree/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd): tool dispatch during the stream, interrupts, phased compaction, and code mode.
 - [Eta at `c179359`](https://github.com/0xfe-project/eta/tree/c1793598b1920ab13b96bb31e4e6f4fb7a7936b5): an agent loop that keeps failed responses out of the history, and code mode conveniences.
 - [`pi-claude-cli` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/tree/b4102609d865b688cb2885e0c7dd73a3206f9b67): Claude as a model through the Claude Code CLI, on Effect 4.
-- [Tardigrade at `12818f8`](https://github.com/clavia-labs/tardigrade/tree/12818f854456f8d00d406990b37f30985796261e): compaction as events over the log, the usage-based context estimate, and the cut between tool exchanges.
+- [Tardigrade at `12818f8`](https://github.com/clavia-labs/tardigrade/tree/12818f854456f8d00d406990b37f30985796261e): compaction as events over the log, the usage-based context estimate, and the cut between tool exchanges. Also effect acceptance in the event log and delegation with a stable identity and a durable reply.
 - [`@nothingrotf/compact` at `a50ff8f`](https://github.com/nothingrotf/pi-extensions/tree/a50ff8fbe6c2b043c2bfcb91113a9307e16a86cb/packages/compact): the compiled summary with source-linked excerpts, and recall.
 
 Update this document when a change adds a component, moves a responsibility, or changes a flow.

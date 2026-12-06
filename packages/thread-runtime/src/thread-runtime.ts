@@ -32,6 +32,13 @@ const StoredThread = Schema.Struct({
 
 export type StoredThread = typeof StoredThread.Type
 
+const SavedThread = Schema.Struct({
+  ...StoredThread.fields,
+  coordinator: Schema.NullOr(ThreadId),
+})
+
+export type SavedThread = typeof SavedThread.Type
+
 class ThreadCatalogError extends Data.TaggedError('ThreadCatalogError')<{
   readonly operation: 'open' | 'create' | 'find' | 'update'
   readonly cause: unknown
@@ -53,6 +60,10 @@ export class ThreadCatalog extends Context.Service<
         readonly origin?: InputId | undefined
       },
     ) => Effect.Effect<ThreadId, ThreadCatalogError>
+    readonly createWorker: (
+      id: ThreadId,
+      coordinator: ThreadId,
+    ) => Effect.Effect<void, ThreadCatalogError>
     readonly createdBy: (
       origin: InputId,
     ) => Effect.Effect<Option.Option<ThreadId>, ThreadCatalogError>
@@ -66,7 +77,7 @@ export class ThreadCatalog extends Context.Service<
       id: ThreadId,
       sequence: number,
     ) => Effect.Effect<boolean, ThreadCatalogError>
-    readonly find: (id: ThreadId) => Effect.Effect<Option.Option<StoredThread>, ThreadCatalogError>
+    readonly find: (id: ThreadId) => Effect.Effect<Option.Option<SavedThread>, ThreadCatalogError>
     readonly ensureSettingsEditable: (
       id: ThreadId,
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
@@ -80,9 +91,9 @@ export class ThreadCatalog extends Context.Service<
 const findStoredThread = (sql: SqlClient.SqlClient) =>
   SqlSchema.findOneOption({
     Request: ThreadId,
-    Result: StoredThread,
+    Result: SavedThread,
     execute: (id) => sql`
-    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, tool_mode AS toolMode
+    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, tool_mode AS toolMode, coordinator
     FROM threads WHERE id = ${id}
   `,
   })
@@ -99,7 +110,7 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   const schemaReady = sql`
     SELECT 1
-    WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence')) = 3
+    WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator')) = 4
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'projects')
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
   `.pipe(Effect.map((rows) => rows.length > 0))
@@ -143,6 +154,10 @@ const makeThreadCatalog = Effect.gen(function* () {
           yield* sql`ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0`
         }
 
+        if (!named('coordinator')) {
+          yield* sql`ALTER TABLE threads ADD COLUMN coordinator TEXT`
+        }
+
         yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
       }),
     )
@@ -180,6 +195,16 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )
     },
+    createWorker: (id, coordinator) =>
+      sql`
+        INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode, project, coordinator)
+        SELECT ${id}, cwd, system_prompt, model, thinking, speed, tool_mode, project, ${coordinator}
+        FROM threads WHERE id = ${coordinator}
+        ON CONFLICT (id) DO NOTHING
+      `.pipe(
+        Effect.asVoid,
+        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
+      ),
     createdBy: (origin) =>
       byOrigin(origin).pipe(
         Effect.map(Option.map(({ id }) => id)),
@@ -352,7 +377,10 @@ export const workToolServices = (filename: string) =>
 const workTools = workToolsLayer.pipe(Layer.provide(BunServices.layer))
 
 export const runtimeToolDefinitions = (filename: string) =>
-  Effect.map(ToolRegistry, ({ definitions }) => modelToolDefinitions(definitions)).pipe(
+  Effect.map(ToolRegistry, ({ definitions }) => ({
+    coordinator: modelToolDefinitions(definitions, true),
+    worker: modelToolDefinitions(definitions),
+  })).pipe(
     Effect.provide(workTools),
     Effect.provide([ThreadStore.sqlite(filename), workToolServices(filename)]),
   )

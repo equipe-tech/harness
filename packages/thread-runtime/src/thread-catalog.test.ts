@@ -6,7 +6,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, FileSystem, Layer, Schema } from 'effect'
+import { Effect, FileSystem, Layer, Option, Schema } from 'effect'
 
 import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
 
@@ -204,4 +204,45 @@ test('rolls back the catalog migration and releases the write lock on failure', 
 
   expect(projects).toEqual([])
   expect(columns).toEqual([])
+})
+
+test('reads a thread saved before delegation as a coordinator after the upgrade', async () => {
+  const saved = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-' })
+      const filename = join(directory, 'threads.sqlite')
+      const id = ThreadId.make('saved-before-delegation')
+
+      {
+        using db = new Database(filename)
+
+        db.run(`CREATE TABLE threads (
+          id TEXT PRIMARY KEY NOT NULL,
+          cwd TEXT NOT NULL,
+          system_prompt TEXT NOT NULL,
+          model TEXT NOT NULL,
+          thinking TEXT NOT NULL,
+          speed TEXT NOT NULL,
+          tool_mode TEXT NOT NULL,
+          project TEXT,
+          origin_input TEXT,
+          read_sequence INTEGER NOT NULL DEFAULT 0
+        ) WITHOUT ROWID`)
+
+        db.run('CREATE TABLE projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID')
+
+        db.run('CREATE UNIQUE INDEX threads_origin_input ON threads (origin_input)')
+
+        db.run(`INSERT INTO threads VALUES
+          ('${id}', '/project', 'Prompt.', 'test', 'low', 'standard', 'code', '/project', NULL, 0)`)
+      }
+
+      return yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.find(id)).pipe(
+        Effect.provide(threadCatalogLayer(filename)),
+      )
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  )
+
+  expect(Option.getOrThrow(saved)).toMatchObject({ cwd: '/project', coordinator: null })
 })

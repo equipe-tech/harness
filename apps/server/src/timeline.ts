@@ -9,7 +9,7 @@ type Tool = Extract<Entry, { _tag: 'Tool' }>
 
 type ToolEvent = Extract<
   ThreadEvent,
-  { _tag: 'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' }
+  { _tag: 'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' | 'TaskDelegated' }
 >
 
 const toolKey = (event: ToolEvent) =>
@@ -78,6 +78,20 @@ const toolNames = (history: ReadonlyArray<ThreadEvent>) => {
 const toolName = (names: ReturnType<typeof toolNames>, { runId, toolCallId }: ToolEvent) =>
   names.get(runId)?.get(toolCallId) ?? 'Tool call'
 
+const parkedCall = (event: Extract<ToolEvent, { _tag: 'QuestionAsked' | 'TaskDelegated' }>) => {
+  if (event._tag === 'TaskDelegated') {
+    return { detail: event.task, result: 'Started' } as const
+  }
+
+  return {
+    detail:
+      event.options.length === 0
+        ? event.question
+        : `${event.question} ${event.options.join(' / ')}`,
+    result: 'Waiting',
+  } as const
+}
+
 const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
   const names = toolNames(history)
   const tools = new Map<string, Tool>()
@@ -98,7 +112,7 @@ const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
       })
     }
 
-    if (event._tag === 'QuestionAsked') {
+    if (event._tag === 'QuestionAsked' || event._tag === 'TaskDelegated') {
       const key = toolKey(event)
       const started = tools.get(key)
 
@@ -106,11 +120,7 @@ const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
         _tag: 'Tool',
         sequence: event.sequence,
         name: toolName(names, event),
-        detail:
-          event.options.length === 0
-            ? event.question
-            : `${event.question} ${event.options.join(' / ')}`,
-        result: 'Waiting',
+        ...parkedCall(event),
         succeeded: false,
         startedAt: started === undefined ? event.recordedAt : started.startedAt,
         finishedAt: null,
