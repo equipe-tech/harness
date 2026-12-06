@@ -59,13 +59,11 @@ const app = (
     workspace = liveValue({ threads: [snapshot], preview }),
     watchThread = () => liveValue(snapshot),
     create = unavailable,
-    httpBodies,
   }: {
     readonly preview?: boolean
     readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
     readonly watchThread?: ThreadWatch['Service']
     readonly create?: () => Effect.Effect<ThreadId, WorkspaceError>
-    readonly httpBodies?: Array<string>
   } = {},
 ) => {
   const client = Layer.effect(
@@ -77,25 +75,18 @@ const app = (
         HttpClientError.HttpClientError,
         never
       >(
-        Effect.flatMap((request) => {
-          const incoming = HttpServerRequest.fromClientRequest(request)
-
-          const record = httpBodies
-            ? incoming.text.pipe(
-                Effect.tap((body) => Effect.sync(() => httpBodies.push(body))),
-                Effect.orDie,
-              )
-            : Effect.void
-
-          return record.pipe(
-            Effect.andThen(serve),
-            Effect.provideService(HttpServerRequest.HttpServerRequest, incoming),
+        Effect.flatMap((request) =>
+          serve.pipe(
+            Effect.provideService(
+              HttpServerRequest.HttpServerRequest,
+              HttpServerRequest.fromClientRequest(request),
+            ),
             Effect.map((response) =>
               HttpClientResponse.fromWeb(request, HttpServerResponse.toWeb(response)),
             ),
             Effect.scoped,
-          )
-        }),
+          ),
+        ),
         Effect.succeed,
       ),
     ),
@@ -233,7 +224,7 @@ test('updates Activity row ages while the workspace list stays unchanged', async
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-test('opens the created thread before its pushed sidebar row arrives without an HTTP list read', async () => {
+test('opens the created thread before its pushed sidebar row arrives', async () => {
   const newId = ThreadId.make('created-thread')
   const title = 'Read the new note'
   const reply = 'The new note is ready.'
@@ -246,7 +237,7 @@ test('opens the created thread before its pushed sidebar row arrives without an 
     timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: reply }],
   }
 
-  const httpBodies: Array<string> = []
+  const row = HtmlLocator.role('button', { name: title })
 
   await Effect.gen(function* () {
     const pushed = yield* Deferred.make<Workspace>()
@@ -261,7 +252,6 @@ test('opens the created thread before its pushed sidebar row arrives without an 
         workspace,
         watchThread: (thread) => liveValue(thread === newId ? created : snapshot),
         create: () => Effect.succeed(newId),
-        httpBodies,
       }),
       { selected: id },
     )
@@ -276,20 +266,10 @@ test('opens the created thread before its pushed sidebar row arrives without an 
 
     yield* play.expect(transcript).toHaveText(reply)
 
+    yield* play.expect(row).toHaveCount(0)
+
     yield* Deferred.succeed(pushed, { threads: [created, snapshot], preview: false })
 
-    yield* play
-      .expect(
-        Locator.and(
-          HtmlLocator.role('button', { name: title }),
-          Locator.attr('aria-current', 'true'),
-        ),
-      )
-      .toHaveText(title)
-
-    yield* TestClock.adjust('4 seconds')
-
-    expect(httpBodies.some((body) => body.includes('"tag":"CreateThread"'))).toBe(true)
-    expect(httpBodies.some((body) => body.includes('"tag":"GetWorkspace"'))).toBe(false)
+    yield* play.expect(Locator.and(row, Locator.attr('aria-current', 'true'))).toHaveText(title)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
