@@ -79,7 +79,7 @@ const scenario = (after: number) => {
     end: () => {
       running = false
 
-      outputs.ownershipChanged(id)
+      outputs.ownershipChanged(id, false)
     },
   }
 }
@@ -192,4 +192,58 @@ test('a follower of an idle thread replays the events after its cursor and ends'
   )
 
   expect(labels).toEqual([2, 3])
+})
+
+test('a follower reads history again when ownership changes during its read', async () => {
+  const thread = scenario(0)
+
+  const labels = await Effect.runPromise(
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+
+      thread.commit(accepted(1))
+
+      const following = yield* thread.follow(
+        Effect.suspend(() => {
+          const snapshot = [...thread.saved]
+
+          return Deferred.succeed(reading, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(snapshot),
+          )
+        }),
+      )
+
+      yield* Deferred.await(reading)
+
+      thread.saved.push(ended(2))
+
+      thread.end()
+
+      yield* Deferred.succeed(release, undefined)
+
+      return yield* following
+    }),
+  )
+
+  expect(labels).toEqual([1, 2])
+})
+
+test('a follower that joins after execution released the thread receives no abandoned text', async () => {
+  const thread = scenario(0)
+
+  const labels = await Effect.runPromise(
+    Effect.gen(function* () {
+      thread.commit(accepted(1))
+
+      thread.delta('partial')
+
+      thread.end()
+
+      return yield* yield* thread.follow()
+    }),
+  )
+
+  expect(labels).toEqual([1])
 })

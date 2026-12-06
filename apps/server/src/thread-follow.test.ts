@@ -5,7 +5,11 @@ import { BunServices } from '@effect/platform-bun'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadOutput } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  withThreadLock,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Stream } from 'effect'
 import type { Scope } from 'effect'
 
@@ -47,7 +51,7 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
 
     yield* execution.submit({ id, inputId: InputId.make('measure'), text: 'Read the docs.' })
 
-    return { id, cwd, execution }
+    return { id, cwd, database, execution }
   })
 
 const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
@@ -140,4 +144,66 @@ test('continues a saved run for a follower that asks to resume and refuses a mis
   expect(result.refused).toBe('InvalidSettings')
   expect(result.resumed.at(-1)).toBe('RunEnded')
   expect(result.resumed).not.toContain('InputQueued')
+})
+
+test('finishes a resumed run after the follower that resumed it disconnects', async () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  const provider = scriptedProvider([
+    () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
+    () =>
+      Stream.unwrap(
+        signal(entered).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as(Stream.make(assistantText('Recovered.'), responseEnded())),
+        ),
+      ),
+  ])
+
+  const followed = await run(
+    Effect.gen(function* () {
+      const { id, execution } = yield* fixture(provider)
+      const idle = yield* Stream.runCollect(execution.follow({ id, after: 0, resume: false }))
+      const after = idle.length
+
+      const first = yield* execution
+        .follow({ id, after, resume: true })
+        .pipe(Stream.runDrain, Effect.forkChild({ startImmediately: true }))
+
+      yield* Deferred.await(entered)
+
+      yield* Fiber.interrupt(first)
+
+      const second = yield* execution
+        .follow({ id, after, resume: false })
+        .pipe(Stream.runCollect, Effect.forkChild({ startImmediately: true }))
+
+      yield* Deferred.succeed(release, undefined)
+
+      return tags(yield* Fiber.join(second))
+    }),
+  )
+
+  expect(followed).toContain('ItemCompleted')
+  expect(followed.at(-1)).toBe('RunEnded')
+})
+
+test('reports a busy thread to a follower whose resume cannot take the thread lock', async () => {
+  const provider = scriptedProvider([() => Stream.make(assistantText('Done.'), responseEnded())])
+
+  const refused = await run(
+    Effect.gen(function* () {
+      const { id, database, execution } = yield* fixture(provider)
+      const idle = yield* Stream.runCollect(execution.follow({ id, after: 0, resume: false }))
+
+      return yield* withThreadLock(
+        database,
+        id,
+        Effect.flip(Stream.runCollect(execution.follow({ id, after: idle.length, resume: true }))),
+      )
+    }),
+  )
+
+  expect(refused.reason).toBe('Busy')
 })

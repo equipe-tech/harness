@@ -15,16 +15,22 @@ export type Attempt =
       readonly account: string | undefined
       readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
     }
-  | { readonly _tag: 'Continuation'; readonly id: ThreadId }
+  | {
+      readonly _tag: 'Continuation'
+      readonly id: ThreadId
+      readonly started: Deferred.Deferred<void, WorkspaceError>
+    }
 
 export const threadOf = (attempt: Attempt) =>
   attempt._tag === 'Input' ? attempt.request.id : attempt.id
 
 export const isAnswered = (attempt: Attempt) =>
-  attempt._tag === 'Input' ? Deferred.isDone(attempt.accepted) : Effect.succeed(true)
+  attempt._tag === 'Input' ? Deferred.isDone(attempt.accepted) : Deferred.isDone(attempt.started)
 
 export const reject = (attempt: Attempt, error: WorkspaceError) =>
-  attempt._tag === 'Input' ? Deferred.fail(attempt.accepted, error) : Effect.succeed(false)
+  attempt._tag === 'Input'
+    ? Deferred.fail(attempt.accepted, error)
+    : Deferred.fail(attempt.started, error)
 
 export const rejection = (cause: Cause.Cause<unknown>) => {
   const error = cause.reasons.find((reason) => reason._tag === 'Fail')?.error

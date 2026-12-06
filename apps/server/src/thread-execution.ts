@@ -1,12 +1,9 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
-import { cancelSavedInput, cancelSavedRun } from '@harness/agent-loop/run-cancellation'
-import { projectTaskRun, TaskDelegation } from '@harness/agent-loop/task-delegation'
+import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion, projectPendingTasks } from '@harness/agent-loop/thread-status'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSettingsError } from '@harness/contracts/workspace-rpc'
 import type {
@@ -53,6 +50,8 @@ import {
   threadOf,
 } from './thread-attempt.ts'
 import type { Attempt } from './thread-attempt.ts'
+import { makeThreadCancellation } from './thread-cancellation.ts'
+import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
 
@@ -90,14 +89,6 @@ const pausedRunHold = '5 minutes'
 
 const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
-type RunOwner = {
-  readonly cancel: (runId: RunId) => Effect.Effect<void, WorkspaceError>
-  readonly cancelInput: (inputId: InputId) => Effect.Effect<void, WorkspaceError>
-}
-
-const cancelled = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
-  events.some((event) => event._tag === 'RunCancelled' && event.runId === runId)
-
 const storedThread = (database: string, id: ThreadId) =>
   readStoredThread(database, id).pipe(Effect.mapError(unavailable))
 
@@ -118,6 +109,8 @@ export const threadExecutionLayer = <E>(
       const owners = new Map<ThreadId, RunOwner>()
       const wakes = new Set<ThreadId>()
       const outputs = makeThreadOutputs()
+
+      const ownershipChanged = (id: ThreadId) => outputs.ownershipChanged(id, attempts.has(id))
 
       const workingDirectory = (thread: SavedThread) =>
         fs.stat(thread.cwd).pipe(
@@ -152,6 +145,8 @@ export const threadExecutionLayer = <E>(
           const loop = yield* AgentLoop
 
           if (current._tag === 'Continuation') {
+            yield* Deferred.succeed(current.started, undefined)
+
             yield* loop.run(current.id)
 
             return
@@ -218,7 +213,7 @@ export const threadExecutionLayer = <E>(
 
             attempts.delete(id)
 
-            outputs.ownershipChanged(id)
+            ownershipChanged(id)
           }
 
           if (rejected) {
@@ -321,7 +316,7 @@ export const threadExecutionLayer = <E>(
                 yield* resume(id)
               }
 
-              outputs.ownershipChanged(id)
+              ownershipChanged(id)
             }),
           ),
           Effect.exit,
@@ -340,6 +335,12 @@ export const threadExecutionLayer = <E>(
         return inbox !== undefined && Queue.offerUnsafe(inbox, next) ? Effect.void : start(next)
       }
 
+      const continuation = (id: ThreadId) => {
+        const started = Deferred.makeUnsafe<void, WorkspaceError>()
+
+        return Effect.as(schedule({ _tag: 'Continuation', id, started }), started)
+      }
+
       const resume = (id: ThreadId): Effect.Effect<void> =>
         Effect.suspend(() => {
           if (attempts.has(id)) {
@@ -348,7 +349,7 @@ export const threadExecutionLayer = <E>(
             return Effect.void
           }
 
-          return schedule({ _tag: 'Continuation', id })
+          return Effect.asVoid(continuation(id))
         })
 
       const submit = (request: SubmitThreadInput, account?: string) =>
@@ -380,79 +381,19 @@ export const threadExecutionLayer = <E>(
           }),
         )
 
-      const cancelSaved = (id: ThreadId, cancel: Effect.Effect<void, unknown, ThreadStore>) =>
-        withThreadLock(
-          database,
-          id,
-          cancel.pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.mapError(unavailable)),
-        ).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.catchTag('ThreadLockError', ({ reason }) =>
-            Effect.fail(new WorkspaceError({ reason: reason === 'Busy' ? 'Busy' : 'Unavailable' })),
-          ),
-        )
-
-      const cancelIn = (
-        id: ThreadId,
-        saved: Effect.Effect<void, unknown, ThreadStore>,
-        owned: (owner: RunOwner) => Effect.Effect<void, WorkspaceError>,
-        target: (events: ReadonlyArray<ThreadEvent>) => RunId | undefined,
-      ) =>
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            if (Option.isNone(yield* storedThread(database, id))) {
-              return yield* new WorkspaceError({ reason: 'NotFound' })
-            }
-
-            const owner = owners.get(id)
-
-            if (owner === undefined) {
-              if (attempts.has(id)) {
-                return yield* new WorkspaceError({ reason: 'Busy' })
-              }
-
-              yield* cancelSaved(id, saved)
-
-              outputs.ownershipChanged(id)
-
-              return
-            }
-
-            yield* owned(owner)
-
-            const events = yield* savedEvents(database, id).pipe(Effect.mapError(unavailable))
-            const runId = target(events)
-
-            if (runId === undefined || !cancelled(events, runId)) {
-              return
-            }
-
-            const inbox = paused.get(id)
-
-            if (inbox !== undefined) {
-              yield* Queue.end(inbox)
-            }
-          }),
-        )
-
-      const cancelInput = (id: ThreadId, inputId: InputId) =>
-        cancelIn(
-          id,
-          cancelSavedInput(id, inputId),
-          (owner) => owner.cancelInput(inputId),
-          (events) => Option.getOrUndefined(projectTaskRun(events, inputId)),
-        )
+      const { cancelRun, cancelInput } = makeThreadCancellation({
+        database,
+        fs,
+        owner: (id) => owners.get(id),
+        isRunning: (id) => attempts.has(id),
+        pausedInbox: (id) => paused.get(id),
+        ownershipChanged,
+      })
 
       const tasks = yield* makeDelegatedTasks(database, catalogLayer, {
         submit,
         resume,
-        cancel: (id, runId) =>
-          cancelIn(
-            id,
-            cancelSavedRun(id, runId),
-            (owner) => owner.cancel(runId),
-            () => runId,
-          ),
+        cancel: cancelRun,
         cancelInput,
         isRunning: (id) => attempts.has(id),
       })
@@ -476,7 +417,9 @@ export const threadExecutionLayer = <E>(
             if (resumes && !attempts.has(id)) {
               yield* workingDirectory(found.value)
 
-              yield* resume(id)
+              yield* Effect.suspend(() =>
+                attempts.has(id) ? Effect.void : Effect.flatMap(continuation(id), Deferred.await),
+              )
             }
           }),
         })

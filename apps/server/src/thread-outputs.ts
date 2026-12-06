@@ -211,10 +211,15 @@ export const makeThreadOutputs = () => {
           const loaded = reload || pending.some(({ _tag }) => _tag === 'OwnershipChanged')
           const history = loaded ? yield* options.events : undefined
 
-          const idle = yield* Effect.sync(() => {
-            pending = [...pending, ...drain(queue)]
+          const { idle, stale } = yield* Effect.sync(() => {
+            const arrived = drain(queue)
 
-            return history !== undefined && !options.isOwned(history)
+            pending = [...pending, ...arrived]
+
+            return {
+              idle: history !== undefined && !options.isOwned(history),
+              stale: arrived.some(({ _tag }) => _tag === 'OwnershipChanged'),
+            }
           })
 
           if (history !== undefined) {
@@ -233,7 +238,7 @@ export const makeThreadOutputs = () => {
 
           pending = merged.rest
 
-          reload = pending.length > 0
+          reload = pending.length > 0 || stale
 
           return [output, idle && !reload ? Option.none() : Option.some(undefined)] as const
         })
@@ -245,6 +250,12 @@ export const makeThreadOutputs = () => {
   return {
     observe,
     follow,
-    ownershipChanged: (id: ThreadId) => signal(id, { _tag: 'OwnershipChanged' }),
+    ownershipChanged: (id: ThreadId, owned: boolean) => {
+      if (!owned) {
+        tails.delete(id)
+      }
+
+      signal(id, { _tag: 'OwnershipChanged' })
+    },
   }
 }
