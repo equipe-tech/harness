@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, Exit, Fiber, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeThreadChanges } from './thread-changes.ts'
-import { watchWorkspace } from './workspace-watch.ts'
+import { makeWorkspaceWatch } from './workspace-watch.ts'
 
 const thread: ThreadSummary = {
   id: ThreadId.make('listed-thread'),
@@ -20,7 +20,7 @@ const thread: ThreadSummary = {
 
 const anotherThread = ThreadId.make('other-thread')
 
-const fixture = (preview = false) => {
+const fixture = Effect.fnUntraced(function* (preview = false) {
   const changes = makeThreadChanges()
   let status = thread.status
   let reads = 0
@@ -34,20 +34,20 @@ const fixture = (preview = false) => {
 
   return {
     changes,
-    watch: watchWorkspace({ readWorkspace }, changes),
+    watch: yield* makeWorkspaceWatch({ readWorkspace }, changes),
     reads: () => reads,
     save: (next: ThreadSummary['status']) => {
       status = next
     },
   }
-}
+})
 
 const runTimed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.timeout('30 seconds'))
 
 test('sends the current list first and refreshes on any durable hint but not on text', async () => {
   const result = await Effect.gen(function* () {
-    const workspace = fixture()
+    const workspace = yield* fixture()
     const pull = yield* Stream.toPull(workspace.watch)
     const first = yield* pull
     const next = yield* Effect.forkChild(pull, { startImmediately: true })
@@ -79,7 +79,7 @@ test('refreshes a list when a durable hint arrives during its first read', async
     const release = yield* Deferred.make<void>()
     let status = thread.status
 
-    const watch = watchWorkspace(
+    const watch = yield* makeWorkspaceWatch(
       {
         readWorkspace: () =>
           Effect.gen(function* () {
@@ -124,7 +124,7 @@ test('refreshes a list when a durable hint arrives during its first read', async
 
 test('checks at the five-second tick without sending an unchanged list', async () => {
   const result = await Effect.gen(function* () {
-    const workspace = fixture()
+    const workspace = yield* fixture()
     const pull = yield* Stream.toPull(workspace.watch)
 
     yield* pull
@@ -155,7 +155,7 @@ test('checks at the five-second tick without sending an unchanged list', async (
 
 test('spaces reads and coalesces durable hints while the watcher is not reading', async () => {
   const result = await Effect.gen(function* () {
-    const workspace = fixture()
+    const workspace = yield* fixture()
     const pull = yield* Stream.toPull(workspace.watch)
 
     yield* pull
@@ -193,9 +193,149 @@ test('spaces reads and coalesces durable hints while the watcher is not reading'
   })
 })
 
+test('shares one read for a burst of hints across subscribers', async () => {
+  const result = await Effect.gen(function* () {
+    const workspace = yield* fixture()
+    const left = yield* Stream.toPull(workspace.watch)
+    const right = yield* Stream.toPull(workspace.watch)
+
+    yield* left
+
+    yield* right
+
+    workspace.save('Running')
+
+    for (let index = 0; index < 1000; index++) {
+      workspace.changes.publish(anotherThread, 'Durable')
+    }
+
+    yield* TestClock.adjust('250 millis')
+
+    return { left: yield* left, right: yield* right, reads: workspace.reads() }
+  }).pipe(runTimed, Effect.runPromise)
+
+  const updated: readonly [Workspace] = [
+    { threads: [{ ...thread, status: 'Running' }], preview: false },
+  ]
+
+  expect(result).toEqual({ left: updated, right: updated, reads: 2 })
+})
+
+test('replays the current list to a new subscriber without another read', async () => {
+  const result = await Effect.gen(function* () {
+    const workspace = yield* fixture()
+    const first = yield* Stream.toPull(workspace.watch)
+
+    yield* first
+
+    workspace.save('Running')
+
+    workspace.changes.publish(thread.id, 'Durable')
+
+    yield* TestClock.adjust('250 millis')
+
+    yield* first
+
+    workspace.save('Done')
+
+    const late = yield* Stream.toPull(workspace.watch)
+    const replay = yield* Effect.forkChild(late, { startImmediately: true })
+    const received = replay.pollUnsafe()
+
+    return {
+      replay: received === undefined ? undefined : yield* received,
+      reads: workspace.reads(),
+    }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    replay: [{ threads: [{ ...thread, status: 'Running' }], preview: false }],
+    reads: 2,
+  })
+})
+
+test('reads while a subscriber remains and stops when the last subscriber leaves', async () => {
+  const result = await Effect.gen(function* () {
+    const workspace = yield* fixture()
+    const owner = yield* Scope.Scope
+    const leftScope = yield* Scope.fork(owner)
+    const rightScope = yield* Scope.fork(owner)
+    const left = yield* Stream.toPull(workspace.watch).pipe(Scope.provide(leftScope))
+    const right = yield* Stream.toPull(workspace.watch).pipe(Scope.provide(rightScope))
+
+    yield* left
+
+    yield* right
+
+    yield* Scope.close(leftScope, Exit.void)
+
+    workspace.save('Running')
+
+    workspace.changes.publish(thread.id, 'Durable')
+
+    yield* TestClock.adjust('250 millis')
+
+    const remaining = yield* right
+
+    yield* Scope.close(rightScope, Exit.void)
+
+    workspace.save('Done')
+
+    workspace.changes.publish(thread.id, 'Durable')
+
+    yield* TestClock.adjust('10 seconds')
+
+    const idleReads = workspace.reads()
+    const reopened = yield* Stream.toPull(workspace.watch)
+
+    return { remaining, idleReads, reopened: yield* reopened, reads: workspace.reads() }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    remaining: [{ threads: [{ ...thread, status: 'Running' }], preview: false }],
+    idleReads: 2,
+    reopened: [{ threads: [{ ...thread, status: 'Done' }], preview: false }],
+    reads: 3,
+  })
+})
+
+test('keeps only the latest list for a slow subscriber', async () => {
+  const result = await Effect.gen(function* () {
+    const workspace = yield* fixture()
+    const fast = yield* Stream.toPull(workspace.watch)
+    const slow = yield* Stream.toPull(workspace.watch)
+
+    yield* fast
+
+    yield* slow
+
+    workspace.save('Running')
+
+    workspace.changes.publish(thread.id, 'Durable')
+
+    yield* TestClock.adjust('250 millis')
+
+    yield* fast
+
+    workspace.save('Done')
+
+    workspace.changes.publish(thread.id, 'Durable')
+
+    yield* TestClock.adjust('250 millis')
+
+    return { fast: yield* fast, slow: yield* slow }
+  }).pipe(runTimed, Effect.runPromise)
+
+  const latest: readonly [Workspace] = [
+    { threads: [{ ...thread, status: 'Done' }], preview: false },
+  ]
+
+  expect(result).toEqual({ fast: latest, slow: latest })
+})
+
 test('sends the preview list once without reading it again', async () => {
   const result = await Effect.gen(function* () {
-    const workspace = fixture(true)
+    const workspace = yield* fixture(true)
     const pull = yield* Stream.toPull(workspace.watch)
     const first = yield* pull
     const next = yield* Effect.forkChild(pull, { startImmediately: true })

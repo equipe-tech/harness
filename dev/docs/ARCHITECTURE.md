@@ -213,7 +213,7 @@ The frontend uses a thin browser entry, Effect UI queries, and feature-owned vie
 
 `WatchWorkspace` sends the current, server-ordered thread list when a browser subscribes, including after a reconnect. Each new snapshot replaces the list. The selected thread's live detail still supplies its status in the sidebar.
 
-Thread creation and durable hints from any thread wake workspace watchers. Text hints do not. A five-second tick catches changes without a hint. Each watcher spaces its reads by at least 250 milliseconds, coalesces wakes in one slot, and sends a snapshot only when the list changes. Preview sends its list once.
+One workspace watcher per server shares reads across subscribers and stops when the last subscriber leaves. It keeps only the latest pending snapshot for a slow subscriber. Thread creation and durable hints from any thread wake the watcher. Text hints do not. A five-second tick catches changes without a hint. The watcher spaces reads by at least 250 milliseconds, coalesces wakes in one slot, and sends a snapshot only when the list changes. Preview sends its list once.
 
 ### Thread streaming
 

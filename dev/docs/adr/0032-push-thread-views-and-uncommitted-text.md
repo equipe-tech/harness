@@ -18,7 +18,9 @@ Each subscription starts with a `Detail` frame, so reconnecting needs no cursor.
 
 Durable and text hints wake thread watchers without queuing events. Each thread watcher checks the revision on durable wakes and at a two-second fallback tick. The tick covers changes without a hint, such as quota expiry and appends from another process.
 
-`WatchWorkspace` starts with the full `Workspace` and sends a new snapshot only when it differs from the last one sent. The server owns the list order. Durable hints from any thread and successful `CreateThread` calls wake the watcher. Text hints do not. Each workspace watcher spaces reads by at least 250 milliseconds and checks for changes without hints every five seconds. Preview sends only its first snapshot. Reconnecting replaces the list without a cursor.
+One workspace watcher per server reads and compares the full `Workspace` while at least one `WatchWorkspace` subscriber is connected. A new subscriber gets the latest snapshot, or waits for the first read. The watcher keeps only the newest pending snapshot for a slow subscriber. Reconnecting replaces the list without a cursor. The server owns the list order.
+
+Durable hints from any thread and successful `CreateThread` calls wake the watcher. Text hints do not. The watcher spaces reads by at least 250 milliseconds and checks for changes without hints every five seconds. It sends a new snapshot only when the list changes. Preview sends only its first snapshot. The watcher stops when the last subscriber leaves.
 
 ## Alternatives considered
 

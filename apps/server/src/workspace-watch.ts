@@ -1,11 +1,11 @@
 import type { Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Equal } from 'effect'
+import { Effect, Equal, Stream } from 'effect'
 
 import { pace, watchChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
-export const watchWorkspace = (
+export const makeWorkspaceWatch = (
   reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
   changes: ThreadChanges,
 ) =>
@@ -38,4 +38,4 @@ export const watchWorkspace = (
         return workspace
       }
     })
-  })
+  }).pipe(Stream.share({ capacity: 1, strategy: 'sliding', replay: 1 }))

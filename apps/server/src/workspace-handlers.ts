@@ -6,7 +6,7 @@ import { ProjectFolders } from './project-folders.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { watchThread } from './thread-watch.ts'
-import { watchWorkspace } from './workspace-watch.ts'
+import { makeWorkspaceWatch } from './workspace-watch.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 export const workspaceHandlers = (live: boolean) =>
@@ -52,9 +52,10 @@ export const workspaceHandlers = (live: boolean) =>
       Effect.gen(function* () {
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
+        const workspace = yield* makeWorkspaceWatch(reader, execution.changes)
 
         return {
-          WatchWorkspace: () => watchWorkspace(reader, execution.changes),
+          WatchWorkspace: () => workspace,
           WatchThread: ({ id }) => watchThread(reader, execution, id),
           FollowThread: execution.follow,
         }
