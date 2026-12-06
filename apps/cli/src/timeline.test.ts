@@ -303,9 +303,13 @@ test('prints committed assistant text only when no delta was printed for its res
     printed.push(text)
   }
 
-  observed.output.forEach(
-    makeTimeline({ text: write, line: write }, () => 0, { streamDeltas: true }),
-  )
+  const render = makeTimeline({ text: write, line: write }, () => 0, { streamDeltas: true })
+
+  for (const entry of observed.output) {
+    if (entry._tag !== 'TextClosed') {
+      render(entry)
+    }
+  }
 
   expect(printed).toEqual([
     'Input accepted.',

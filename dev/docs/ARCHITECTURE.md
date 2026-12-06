@@ -222,6 +222,12 @@ One workspace watcher per server shares reads across subscribers and stops when 
 
 `WatchThread` starts each subscription with a `Detail` frame, including after a reconnect. The detail includes any assistant text that has streamed but is not yet in the thread history. The HTTP `GetThread` response omits uncommitted text.
 
+The server keeps the uncommitted text of a response as one draft per provider item index. Codex reports the output index and Claude reports the content block index with text deltas and closed items. The index is optional. Text without an index shares one draft. The run observer reports each closed text item before the item commits.
+
+A committed text item with an index removes the whole draft with the same index, even when a later item closes first. A commit without an index trims its text from the front of the shared draft. If only the commit or only the draft has an index, the commit removes a draft only when its text identifies exactly one draft. The server ignores empty deltas and keeps at most 32 drafts per response.
+
+The watcher sends the drafts in order of their first delta. A `Streaming` frame starts at the first UTF-16 offset that changed. A follower that joins during a response receives the uncommitted text only when one draft is open, so the CLI never prints interleaved text twice.
+
 Observed appends, ownership changes, and thread commands wake the thread's watchers. A durable wake checks the revision. It reads the detail if the revision changed or the observed event sequence is ahead of the last detail. A two-second tick catches changes without a hint, such as a quota expiry. One wake slot per watcher coalesces hints instead of queuing events.
 
 The watcher retains only the saved events it may need to reconcile uncommitted text. If the provider sends text before the observer sees an event, the watcher uses the first saved event for that response as the start of reconciliation. If there is no such event, it retains none. If the observer outpaces three detail reads, the watcher sends the third saved detail without uncommitted text and tries again on the next wake.

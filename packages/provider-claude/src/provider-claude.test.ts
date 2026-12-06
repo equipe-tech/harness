@@ -26,9 +26,10 @@ import {
 
 const usage = { input: 17, output: 9, cacheRead: 5, cacheWrite: 3 }
 
-const text = (value: string): ProviderEvent => ({
+const text = (value: string, itemIndex = 0): ProviderEvent => ({
   _tag: 'ItemClosed',
   item: { _tag: 'AssistantText', text: value },
+  itemIndex,
 })
 
 const run = <A, E>(program: Effect.Effect<A, E, ModelProvider>, layer = stubLayer()) =>
@@ -418,10 +419,11 @@ describe('responses and tool handoffs', () => {
           text: 'private thought',
           signature: { model: 'stub-model', value: 'signature-token' },
         },
+        itemIndex: 0,
       },
-      { _tag: 'TextDelta', text: 'Hello' },
-      { _tag: 'TextDelta', text: ' there' },
-      text('Hello there'),
+      { _tag: 'TextDelta', text: 'Hello', itemIndex: 1 },
+      { _tag: 'TextDelta', text: ' there', itemIndex: 1 },
+      text('Hello there', 1),
       { _tag: 'ResponseEnded', stopReason: 'Stop', unfinished: false, usage },
     ])
   })
@@ -438,8 +440,8 @@ describe('responses and tool handoffs', () => {
 
   test('correlates concurrent same-name calls when results arrive in reverse order', () => {
     expect(parallel.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
-      { _tag: 'ItemClosed', item: toolResponse(0) },
-      { _tag: 'ItemClosed', item: toolResponse(1) },
+      { _tag: 'ItemClosed', item: toolResponse(0), itemIndex: 0 },
+      { _tag: 'ItemClosed', item: toolResponse(1), itemIndex: 1 },
       text(
         '[{"id":"mcp-11","value":"second","failed":false},{"id":"mcp-10","value":"first","failed":false}]',
       ),
@@ -448,8 +450,8 @@ describe('responses and tool handoffs', () => {
 
   test('queues a result until the CLI issues its matching serial tools/call', () => {
     expect(serial.filter(({ _tag }) => _tag === 'ItemClosed')).toEqual([
-      { _tag: 'ItemClosed', item: toolResponse(0) },
-      { _tag: 'ItemClosed', item: toolResponse(1) },
+      { _tag: 'ItemClosed', item: toolResponse(0), itemIndex: 0 },
+      { _tag: 'ItemClosed', item: toolResponse(1), itemIndex: 1 },
       text(
         '[{"id":"mcp-10","value":"first","failed":false},{"id":"mcp-11","value":"second","failed":false}]',
       ),
@@ -751,7 +753,10 @@ describe('interrupt', () => {
   })
 
   test('sends an interrupt control frame and retires the process', () => {
-    expect(interrupted.output.partial).toEqual([{ _tag: 'TextDelta', text: 'partial' }])
+    expect(interrupted.output.partial).toEqual([
+      { _tag: 'TextDelta', text: 'partial', itemIndex: 0 },
+    ])
+
     expect(interrupted.log).toContain('{"interrupt":true}')
     expect(interrupted.log.match(/"launch":/g)).toHaveLength(2)
     expect(interrupted.output.next).toContainEqual(text('turn 1'))

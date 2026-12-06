@@ -74,8 +74,17 @@ const scenario = (after: number) => {
     saved,
     commit,
     follow,
-    delta: (value: string) =>
-      outputs.observe({ _tag: 'TextDelta', threadId: id, runId, responseId, text: value }),
+    delta: (value: string, itemIndex?: number) =>
+      outputs.observe({
+        _tag: 'TextDelta',
+        threadId: id,
+        runId,
+        responseId,
+        itemIndex,
+        text: value,
+      }),
+    closeText: (itemIndex: number) =>
+      outputs.observe({ _tag: 'TextClosed', threadId: id, runId, responseId, itemIndex }),
     end: () => {
       running = false
 
@@ -114,6 +123,38 @@ test('a late follower receives the uncommitted text once, after the events commi
   )
 
   expect(labels).toEqual([2, 3, 'wor', 'ld', 4, 5])
+})
+
+test('a late follower receives no replay while two items of the response are open', async () => {
+  const thread = scenario(0)
+
+  const labels = await Effect.runPromise(
+    Effect.gen(function* () {
+      thread.commit(accepted(1))
+
+      thread.delta('First.', 0)
+
+      thread.delta('Second.', 1)
+
+      const following = yield* thread.follow()
+
+      thread.closeText(1)
+
+      thread.commit(text(2, 'Second.'))
+
+      thread.closeText(0)
+
+      thread.commit(text(3, 'First.'))
+
+      thread.commit(ended(4))
+
+      thread.end()
+
+      return yield* following
+    }),
+  )
+
+  expect(labels).toEqual([1, 2, 3, 4])
 })
 
 test('an event committed during a history read stays after the text that streamed before it', async () => {

@@ -307,8 +307,9 @@ test('fails a cut response as a transport failure and keeps its cut text block o
         text: 'plan',
         signature: { model: 'claude-haiku-4-5-20251001', value: 'signed' },
       },
+      itemIndex: 0,
     },
-    { _tag: 'TextDelta', text: 'Durable wr' },
+    { _tag: 'TextDelta', text: 'Durable wr', itemIndex: 1 },
   ])
 })
 
@@ -344,7 +345,7 @@ test('keeps a closed tool block unconfirmed until a later block or the stop reas
   const { events, result } = await replay(interleavedCut)
 
   expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'TransportFailed' } })
-  expect(events).toEqual([{ _tag: 'TextDelta', text: 'Still' }])
+  expect(events).toEqual([{ _tag: 'TextDelta', text: 'Still', itemIndex: 0 }])
 })
 
 const claimedToolCut = [

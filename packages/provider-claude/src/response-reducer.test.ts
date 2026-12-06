@@ -61,6 +61,7 @@ test('reconstructs fragmented tool arguments by block index and merges sampling 
         name: 'second',
         arguments: { n: 2 },
       },
+      itemIndex: 1,
     },
     {
       _tag: 'ItemClosed',
@@ -70,6 +71,7 @@ test('reconstructs fragmented tool arguments by block index and merges sampling 
         name: 'first',
         arguments: { n: 1 },
       },
+      itemIndex: 0,
     },
     {
       _tag: 'ResponseEnded',

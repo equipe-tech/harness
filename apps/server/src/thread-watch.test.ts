@@ -32,6 +32,12 @@ const completed: ThreadEvent = {
   recordedAt: null,
 }
 
+const committed = (sequence: number, text: string): ThreadEvent => ({
+  ...completed,
+  item: { _tag: 'AssistantText', text },
+  sequence,
+})
+
 const paused: ThreadEvent = {
   _tag: 'RunPaused',
   runId,
@@ -99,11 +105,20 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
       changes.publish(id, 'Durable')
     },
     release: () => outputs.ownershipChanged(id, false),
-    delta: (text: string, response = responseId) => {
-      outputs.observe({ _tag: 'TextDelta', threadId: id, runId, responseId: response, text })
+    delta: (text: string, response = responseId, itemIndex?: number) => {
+      outputs.observe({
+        _tag: 'TextDelta',
+        threadId: id,
+        runId,
+        responseId: response,
+        itemIndex,
+        text,
+      })
 
       changes.publish(id, 'Text')
     },
+    closeText: (itemIndex: number) =>
+      outputs.observe({ _tag: 'TextClosed', threadId: id, runId, responseId, itemIndex }),
   }
 }
 
@@ -162,6 +177,150 @@ test('does not repeat a message saved before the observer sees the commit', asyn
   ])
 
   expect(frames[1]).not.toHaveProperty('thread.streaming')
+})
+
+test('keeps the open item text when a later item of the response commits first', async () => {
+  const second: ThreadEvent = {
+    ...completed,
+    item: { _tag: 'AssistantText', text: 'Second.' },
+  }
+
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('First ', responseId, 0)
+
+    thread.delta('Second.', responseId, 1)
+
+    thread.closeText(1)
+
+    const pull = yield* Stream.toPull(thread.watch)
+    const first = yield* pull
+
+    thread.save(second)
+
+    thread.durable()
+
+    const saved = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    const detail = yield* Fiber.join(saved)
+
+    thread.observe(second)
+
+    thread.delta('draft.', responseId, 0)
+
+    const continued = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    return [...first, ...detail, ...(yield* Fiber.join(continued))]
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toEqual([
+    {
+      _tag: 'Detail',
+      thread: expect.objectContaining({ sequence: 1, streaming: 'First Second.' }),
+    },
+    {
+      _tag: 'Detail',
+      thread: expect.objectContaining({
+        sequence: 2,
+        timeline: [{ _tag: 'Message', sequence: 2, role: 'Assistant', text: 'Second.' }],
+        streaming: 'First ',
+      }),
+    },
+    { _tag: 'Streaming', from: 6, text: 'draft.' },
+  ])
+})
+
+test('sends the streaming text from the first changed offset when an earlier item grows', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('First ', responseId, 0)
+
+    thread.delta('Second.', responseId, 1)
+
+    const pull = yield* Stream.toPull(thread.watch)
+    const first = yield* pull
+
+    thread.delta('draft. ', responseId, 0)
+
+    return [...first, ...(yield* pull)]
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toEqual([
+    {
+      _tag: 'Detail',
+      thread: expect.objectContaining({ sequence: 1, streaming: 'First Second.' }),
+    },
+    { _tag: 'Streaming', from: 6, text: 'draft. Second.' },
+  ])
+})
+
+test('removes only the draft whose index matches each committed item', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.closeText(0)
+
+    thread.delta('Second draft', responseId, 1)
+
+    const pull = yield* Stream.toPull(thread.watch)
+    const first = yield* pull
+
+    thread.save(committed(2, 'Second'))
+
+    thread.durable()
+
+    const saved = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    const unstreamed = yield* Fiber.join(saved)
+
+    thread.observe(committed(2, 'Second'))
+
+    thread.closeText(1)
+
+    thread.save(committed(3, 'Second'))
+
+    thread.observe(committed(3, 'Second'))
+
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    return [...first, ...unstreamed, ...(yield* Fiber.join(next))]
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toEqual([
+    {
+      _tag: 'Detail',
+      thread: expect.objectContaining({ sequence: 1, streaming: 'Second draft' }),
+    },
+    {
+      _tag: 'Detail',
+      thread: expect.objectContaining({ sequence: 2, streaming: 'Second draft' }),
+    },
+    { _tag: 'Detail', thread: expect.objectContaining({ sequence: 3 }) },
+  ])
+
+  expect(frames[2]).not.toHaveProperty('thread.streaming')
 })
 
 test('shows the first delta when a paused run resumes without a new observed event', async () => {

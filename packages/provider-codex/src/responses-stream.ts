@@ -278,7 +278,11 @@ const closeOutput = Effect.fnUntraced(function* (
     state.progress = 'Output'
   }
 
-  return Option.some<ProviderEvent>({ _tag: 'ItemClosed', item: closed.value })
+  return Option.some<ProviderEvent>({
+    _tag: 'ItemClosed',
+    item: closed.value,
+    itemIndex: output_index,
+  })
 })
 
 const translate = Effect.fnUntraced(function* (
@@ -299,7 +303,7 @@ const translate = Effect.fnUntraced(function* (
         state.openText.add(output_index)
       }
 
-      return Option.some<ProviderEvent>({ _tag: 'TextDelta', text: delta })
+      return Option.some<ProviderEvent>({ _tag: 'TextDelta', text: delta, itemIndex: output_index })
     }
     case 'response.output_item.done':
       return yield* closeOutput(data, model, state)

@@ -48,8 +48,12 @@ export type ModelRequest = ModelConfiguration & {
 export type ProviderEvent =
   | { readonly _tag: 'AccountBound'; readonly account: string }
   | { readonly _tag: 'QuotaObserved'; readonly observation: QuotaObservation }
-  | { readonly _tag: 'TextDelta'; readonly text: string }
-  | { readonly _tag: 'ItemClosed'; readonly item: ResponseItem }
+  | { readonly _tag: 'TextDelta'; readonly text: string; readonly itemIndex?: number | undefined }
+  | {
+      readonly _tag: 'ItemClosed'
+      readonly item: ResponseItem
+      readonly itemIndex?: number | undefined
+    }
   | {
       readonly _tag: 'ResponseEnded'
       readonly stopReason: 'Stop' | 'ToolUse' | 'Length'
