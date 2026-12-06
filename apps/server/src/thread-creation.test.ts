@@ -77,7 +77,7 @@ const scenario = Effect.gen(function* () {
     const worktreeCheckout = yield* readCheckout(stored.cwd)
     const checkout = yield* folders.checkout(project)
     const reader = yield* WorkspaceReader
-    const listed = yield* reader.GetWorkspace()
+    const listed = yield* reader.readWorkspace()
     const detail = yield* reader.GetThread({ id })
 
     yield* fs.writeFileString(join(project, 'note.txt'), 'Unsaved change.\n')

@@ -66,13 +66,25 @@ export const watchChanges = <A, E, R>(
 
 export const makeThreadChanges = () => {
   const watchers = new Map<ThreadId, Set<Inbox>>()
+  const workspaceWatchers = new Set<Inbox>()
 
   return {
     publish: (id: ThreadId, change: Change) => {
       for (const inbox of watchers.get(id) ?? []) {
         inbox.wake(change)
       }
+
+      if (change === 'Durable') {
+        for (const inbox of workspaceWatchers) {
+          inbox.wake(change)
+        }
+      }
     },
+    subscribeWorkspace: () =>
+      Effect.acquireRelease(
+        Effect.tap(makeInbox, (inbox) => Effect.sync(() => workspaceWatchers.add(inbox))),
+        (inbox) => Effect.sync(() => workspaceWatchers.delete(inbox)),
+      ),
     subscribe: (id: ThreadId) =>
       Effect.acquireRelease(
         Effect.map(makeInbox, (inbox) => {

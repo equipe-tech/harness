@@ -6,6 +6,7 @@ import { ProjectFolders } from './project-folders.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { watchThread } from './thread-watch.ts'
+import { watchWorkspace } from './workspace-watch.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 export const workspaceHandlers = (live: boolean) =>
@@ -21,7 +22,6 @@ export const workspaceHandlers = (live: boolean) =>
           Effect.sync(() => execution.changes.publish(id, 'Durable'))
 
         return {
-          GetWorkspace: reader.GetWorkspace,
           GetThread: reader.GetThread,
           MarkThreadRead: live
             ? (request) => reader.MarkThreadRead(request).pipe(Effect.tap(changed(request.id)))
@@ -44,7 +44,7 @@ export const workspaceHandlers = (live: boolean) =>
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: ({ path }) => folders.add(path),
           GetProjectCheckout: ({ project }) => folders.checkout(project),
-          CreateThread: creation.create,
+          CreateThread: (request) => creation.create(request).pipe(Effect.tap(changed)),
         }
       }),
     ),
@@ -54,6 +54,7 @@ export const workspaceHandlers = (live: boolean) =>
         const execution = yield* ThreadExecution
 
         return {
+          WatchWorkspace: () => watchWorkspace(reader, execution.changes),
           WatchThread: ({ id }) => watchThread(reader, execution, id),
           FollowThread: execution.follow,
         }

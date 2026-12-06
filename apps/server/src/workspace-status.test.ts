@@ -90,7 +90,7 @@ const endingDuringProbe = (view: 'list' | 'detail', endAt: 'before' | 'after') =
 
       return yield* (
         view === 'list'
-          ? reader.GetWorkspace().pipe(Effect.map(({ threads }) => threads[0]))
+          ? reader.readWorkspace().pipe(Effect.map(({ threads }) => threads[0]))
           : reader.GetThread({ id })
       ).pipe(Effect.ensuring(Deferred.succeed(stop, undefined)))
     }),
@@ -134,7 +134,7 @@ test('the list does not probe activity for a pending question', async () => {
           Effect.provide(localWorkspace(filename, undefined, undefined, unexpectedActivityProbe)),
         )
 
-        return (yield* reader.GetWorkspace()).threads
+        return (yield* reader.readWorkspace()).threads
       }),
     ),
   )
@@ -181,7 +181,7 @@ test('the list keeps healthy threads when one activity file or saved run is unre
         yield* fs.writeFileString(join(locks, `${key}.lock.active`), 'not a SQLite file'.repeat(16))
 
         const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
-        const { threads } = yield* reader.GetWorkspace()
+        const { threads } = yield* reader.readWorkspace()
 
         return {
           threads: threads.map(({ id: threadId, status }) => [String(threadId), status]),

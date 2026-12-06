@@ -251,7 +251,6 @@ const UploadAttachment = Rpc.make('UploadAttachment', {
 export const WorkspaceUploadRpc = RpcGroup.make(UploadAttachment).middleware(WorkspaceAccess)
 
 export const WorkspaceRpc = RpcGroup.make(
-  Rpc.make('GetWorkspace', { success: Workspace, error: WorkspaceError }),
   Rpc.make('GetThread', {
     payload: { id: ThreadId },
     success: ThreadDetail,
@@ -308,6 +307,7 @@ export const WorkspaceRpc = RpcGroup.make(
 ).middleware(WorkspaceAccess)
 
 export const WorkspaceLiveRpc = RpcGroup.make(
+  Rpc.make('WatchWorkspace', { success: Workspace, error: WorkspaceError, stream: true }),
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },
     success: ThreadFrame,

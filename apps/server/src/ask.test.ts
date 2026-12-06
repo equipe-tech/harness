@@ -148,7 +148,7 @@ test('reports the same waiting status in the saved thread list and detail', asyn
     const { id, database } = yield* seed(waiting)
     const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
     const detail = yield* reader.GetThread({ id })
-    const workspace = yield* reader.GetWorkspace()
+    const workspace = yield* reader.readWorkspace()
 
     return { detail, summary: workspace.threads.find((thread) => thread.id === id) }
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)

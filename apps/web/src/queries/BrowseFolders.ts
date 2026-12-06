@@ -2,8 +2,8 @@ import { ProjectFolder, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Query } from 'effect/ui'
 
+import { ProjectsTag } from '../workspace/projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
-import { ProjectsTag } from './GetWorkspace.ts'
 
 export class BrowseFolders extends Query.Service<BrowseFolders>()('workspace/BrowseFolders', {
   args: { path: Schema.String },

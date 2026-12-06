@@ -187,7 +187,7 @@ test('reports a coordinator with a pending task as running in the thread list an
 
       const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
       const detail = yield* reader.GetThread({ id })
-      const workspace = yield* reader.GetWorkspace()
+      const workspace = yield* reader.readWorkspace()
 
       return { detail, summary: workspace.threads.find((thread) => thread.id === id) }
     }),

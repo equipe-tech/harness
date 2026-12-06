@@ -2,8 +2,8 @@ import { ProjectCheckout, WorkspaceError } from '@harness/contracts/workspace-rp
 import { Effect, Schema } from 'effect'
 import { Query } from 'effect/ui'
 
+import { ProjectsTag } from '../workspace/projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
-import { ProjectsTag } from './GetWorkspace.ts'
 
 export class GetProjectCheckout extends Query.Service<GetProjectCheckout>()(
   'workspace/GetProjectCheckout',

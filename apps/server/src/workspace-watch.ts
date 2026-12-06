@@ -1,0 +1,41 @@
+import type { Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Effect, Equal } from 'effect'
+
+import { pace, watchChanges } from './thread-changes.ts'
+import type { ThreadChanges } from './thread-changes.ts'
+import type { WorkspaceReader } from './workspace.ts'
+
+export const watchWorkspace = (
+  reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
+  changes: ThreadChanges,
+) =>
+  watchChanges(changes.subscribeWorkspace(), '5 seconds', (take, clock) => {
+    const reads = pace(clock, 250_000_000n)
+    let sent: Workspace | undefined
+
+    return Effect.gen(function* (): Effect.fn.Return<Workspace | undefined, WorkspaceError> {
+      if (sent?.preview) {
+        return yield* Effect.never
+      }
+
+      if (sent !== undefined) {
+        yield* reads.wait
+
+        const pending = yield* take
+
+        if (!pending.has('Durable')) {
+          return
+        }
+      }
+
+      reads.mark()
+
+      const workspace = yield* reader.readWorkspace()
+
+      if (!Equal.equals(sent, workspace)) {
+        sent = workspace
+
+        return workspace
+      }
+    })
+  })

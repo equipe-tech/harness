@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
 import {
   WorkspaceError,
   WorkspaceLiveRpc,
@@ -10,6 +10,7 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Redacted, Schedule, Stream } from 'effect'
+import type { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 
@@ -70,20 +71,22 @@ export const applyThreadFrame = (thread: ThreadDetail | undefined, frame: Thread
   return updated === '' ? detail : { ...detail, streaming: updated }
 }
 
-const watchThread = (id: ThreadId) =>
+const watch = <A, E extends { readonly _tag: string }>(
+  request: (
+    client: Effect.Success<typeof watchClient>,
+    headers: Headers.Input | undefined,
+  ) => Stream.Stream<A, E>,
+) =>
   Stream.unwrap(
-    Effect.gen(function* () {
-      const client = yield* watchClient
+    Effect.map(watchClient, (client) => {
       const token = accessToken()
 
       const headers =
         token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(token)}` }
 
-      return client.WatchThread({ id }, { headers })
+      return request(client, headers)
     }),
   ).pipe(
-    Stream.scan((): ThreadDetail | undefined => undefined, applyThreadFrame),
-    Stream.filter((thread) => thread !== undefined),
     Stream.provide(socketProtocol),
     Stream.mapError(workspaceFailure),
     Stream.retry(
@@ -95,6 +98,14 @@ const watchThread = (id: ThreadId) =>
     ),
   )
 
+const watchThread = (id: ThreadId) =>
+  watch((client, headers) =>
+    client.WatchThread({ id }, { headers }).pipe(
+      Stream.scan((): ThreadDetail | undefined => undefined, applyThreadFrame),
+      Stream.filter((thread) => thread !== undefined),
+    ),
+  )
+
 export const workspaceFailure = (error: { readonly _tag: string }) =>
   error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' })
 
@@ -103,4 +114,14 @@ export class ThreadWatch extends Context.Service<
   (id: ThreadId) => Stream.Stream<ThreadDetail, WorkspaceError>
 >()('web/ThreadWatch') {
   static readonly layer = Layer.succeed(ThreadWatch, watchThread)
+}
+
+export class WorkspaceWatch extends Context.Service<
+  WorkspaceWatch,
+  Stream.Stream<Workspace, WorkspaceError>
+>()('web/WorkspaceWatch') {
+  static readonly layer = Layer.succeed(
+    WorkspaceWatch,
+    watch((client, headers) => client.WatchWorkspace(undefined, { headers })),
+  )
 }

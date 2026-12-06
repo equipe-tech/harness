@@ -5,13 +5,14 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
-import { Effect, Exit, FileSystem, Layer, Redacted, Scope } from 'effect'
+import { Effect, Exit, FileSystem, Layer, Option, Redacted, Scope, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Statement } from 'effect/sql'
 
 import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
+import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
@@ -191,7 +192,13 @@ test('reads saved thread history without pending input or private tool payloads'
 
     const client = yield* RpcClient.make(WorkspaceRpc).pipe(Effect.provide(protocol))
 
-    return { workspace: yield* client.GetWorkspace(), thread: yield* client.GetThread({ id }) }
+    const workspace = yield* workspaceStream(url, (live) =>
+      live.WatchWorkspace(undefined, {
+        headers: { authorization: `Bearer ${Redacted.value(access)}` },
+      }),
+    ).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
+
+    return { workspace, thread: yield* client.GetThread({ id }) }
   }).pipe(Effect.scoped, Effect.runPromise)
 
   expect(result.workspace).toEqual({
@@ -313,7 +320,7 @@ test('lists saved threads before the event table exists', async () => {
     const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
 
     return {
-      workspace: yield* reader.GetWorkspace(),
+      workspace: yield* reader.readWorkspace(),
       thread: yield* reader.GetThread({ id }),
       revision: yield* reader.revision(id),
     }

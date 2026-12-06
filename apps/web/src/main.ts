@@ -4,8 +4,18 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { BrowserHost } from 'effect/ui/html'
 
 import { accessToken, bindAccess, lockAccess } from './Access.ts'
-import { App } from './App.ts'
-import { ThreadWatch } from './workspace/services/WorkspaceClient.ts'
+import { App, RememberThread } from './App.ts'
+import { ThreadWatch, WorkspaceWatch } from './workspace/services/WorkspaceClient.ts'
+
+const rememberThread = RememberThread.toLayer(({ id }) =>
+  Effect.sync(() => {
+    const url = new URL(location.href)
+
+    url.searchParams.set('thread', id)
+
+    history.replaceState(null, '', url)
+  }),
+)
 
 const container = document.getElementById('app')
 const access = document.querySelector<HTMLFormElement>('form#access-form')
@@ -35,7 +45,7 @@ if (container) {
   const selected = Option.getOrNull(Schema.decodeUnknownOption(ThreadId)(query.get('thread')))
 
   BrowserHost.mount(App, { selected }, container).pipe(
-    Layer.provide([http, ThreadWatch.layer]),
+    Layer.provide([http, rememberThread, ThreadWatch.layer, WorkspaceWatch.layer]),
     Layer.launch,
     Effect.runFork,
   )

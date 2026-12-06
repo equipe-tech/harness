@@ -2,17 +2,12 @@ import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { BunServices, BunSocket } from '@effect/platform-bun'
+import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import {
-  WorkspaceLiveRpc,
-  WorkspaceRpc,
-  workspaceRpcPath,
-  workspaceSocketPath,
-} from '@harness/contracts/workspace-rpc'
+import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -33,7 +28,6 @@ import {
 } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
-import { Socket } from 'effect/socket'
 
 import {
   assistantText,
@@ -45,6 +39,7 @@ import {
 import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
+import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
@@ -74,32 +69,13 @@ const httpClient = (url: URL) => {
   )
 }
 
-const watch = (url: URL, id: ThreadId, credential: string) => {
-  const address = new URL(workspaceSocketPath, url)
-
-  address.protocol = 'ws:'
-
-  const transport = RpcClient.layerProtocolSocket().pipe(
-    Layer.provide([
-      RpcSerialization.layerJson,
-      Socket.layerWebSocket(address.href, { headers: { Origin: url.origin } }).pipe(
-        Layer.provide(BunSocket.layerWebSocketConstructor),
-      ),
-    ]),
-  )
-
-  return Stream.unwrap(
-    RpcClient.make(WorkspaceLiveRpc).pipe(
-      Effect.map((client) =>
-        client.WatchThread({ id }, { headers: { authorization: credential } }),
-      ),
-    ),
+const watch = (url: URL, id: ThreadId, credential: string) =>
+  workspaceStream(url, (client) =>
+    client.WatchThread({ id }, { headers: { authorization: credential } }),
   ).pipe(
-    Stream.provide(transport),
     Stream.filter((frame) => frame._tag === 'Detail'),
     Stream.map(({ thread }) => thread),
   )
-}
 
 const history = (request: ModelRequest) => JSON.stringify(request.messages)
 
@@ -329,7 +305,12 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     yield* rpc.MarkThreadRead({ id, sequence: saved.sequence - 1 })
 
     const read = Option.getOrThrow(yield* Fiber.join(readObserver))
-    const readSummary = (yield* rpc.GetWorkspace()).threads.find((thread) => thread.id === id)
+
+    const workspace = yield* workspaceStream(url, (live) =>
+      live.WatchWorkspace(undefined, { headers: { authorization } }),
+    ).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
+
+    const readSummary = workspace.threads.find((thread) => thread.id === id)
 
     const later = { id, inputId: InputId.make('later-input'), text: 'Check the note again.' }
 
