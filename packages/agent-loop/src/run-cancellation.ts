@@ -3,7 +3,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
-import { projectTaskRun, taskFinishEvents } from './task-delegation.ts'
+import { taskFinishEvents } from './task-delegation.ts'
 import { activeRun, recoverCells, recoveryEvents, submittedInput } from './thread-projections.ts'
 import { projectPendingQuestion, projectPendingTasks } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -57,6 +57,15 @@ export const cancelSavedRun = (threadId: ThreadId, runId: RunId) =>
     yield* recordRunCancellation(store, threadId, runId, events)
   })
 
+export const inputRun = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
+  Option.fromUndefinedOr(
+    events.find(
+      (event): event is Extract<ThreadEvent, { _tag: 'InputAccepted' | 'QuestionAnswered' }> =>
+        (event._tag === 'InputAccepted' || event._tag === 'QuestionAnswered') &&
+        event.inputId === inputId,
+    )?.runId,
+  )
+
 export const withdrawInput = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -64,32 +73,29 @@ export const withdrawInput = (
   events: ReadonlyArray<ThreadEvent>,
 ) =>
   Effect.gen(function* () {
-    const accepted = projectTaskRun(events, inputId)
+    const joined = inputRun(events, inputId)
 
-    if (
-      Option.isSome(accepted) ||
-      Option.isSome(activeRun(events)) ||
-      submittedInput(events, inputId)?._tag !== 'InputQueued'
-    ) {
-      return accepted
+    if (Option.isSome(joined) || submittedInput(events, inputId)?._tag !== 'InputQueued') {
+      return joined
     }
 
-    const runId = RunId.make(crypto.randomUUID())
+    const open = activeRun(events)
+    const runId = Option.getOrElse(open, () => RunId.make(crypto.randomUUID()))
 
     yield* store.appendBatch(threadId, [
       { _tag: 'InputAccepted', inputId, runId },
-      { _tag: 'RunCancelled', runId },
+      ...(Option.isNone(open) ? [{ _tag: 'RunCancelled', runId } as const] : []),
     ])
 
-    return Option.none<RunId>()
+    return open
   })
 
 export const cancelSavedInput = (threadId: ThreadId, inputId: InputId) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore
-    const accepted = yield* withdrawInput(store, threadId, inputId, yield* store.read(threadId))
+    const joined = yield* withdrawInput(store, threadId, inputId, yield* store.read(threadId))
 
-    if (Option.isSome(accepted)) {
-      yield* cancelSavedRun(threadId, accepted.value)
+    if (Option.isSome(joined)) {
+      yield* cancelSavedRun(threadId, joined.value)
     }
   })
