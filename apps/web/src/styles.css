@@ -742,6 +742,7 @@ button:disabled {
 }
 .step-prose {
   overflow: visible;
+  overflow-wrap: anywhere;
   font-family: inherit;
   white-space: normal;
 }
