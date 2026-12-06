@@ -110,6 +110,8 @@ export const watch = (url: URL, id: ThreadId) => {
         ]),
       ),
     ),
+    Stream.filter((frame) => frame._tag === 'Detail'),
+    Stream.map(({ thread }) => thread),
   )
 }
 

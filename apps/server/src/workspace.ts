@@ -21,7 +21,7 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Equal, Layer, Option, Schedule, Schema, Stream } from 'effect'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
 import type { FileSystem } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
@@ -71,7 +71,7 @@ const SavedRevision = Schema.Struct({
   speed: Schema.NullOr(Schema.String),
 })
 
-type ThreadRevision = typeof SavedRevision.Type & {
+export type ThreadRevision = typeof SavedRevision.Type & {
   readonly live: boolean | null
   readonly quota: Quota | undefined
 }
@@ -448,17 +448,3 @@ export const localWorkspace = (
       ),
   })
 }
-
-export const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
-  Stream.fromEffectSchedule(reader.revision(id), Schedule.spaced('250 millis')).pipe(
-    Stream.mapAccumEffect(
-      (): ThreadRevision | undefined => undefined,
-      (emitted, revision: ThreadRevision) =>
-        Equal.equals(emitted, revision)
-          ? Effect.succeed([emitted, []] as const)
-          : Effect.map(
-              reader.readThread(id),
-              ({ detail }) => [{ ...revision, quota: detail.meters?.quota }, [detail]] as const,
-            ),
-    ),
-  )

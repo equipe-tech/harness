@@ -94,7 +94,11 @@ const watch = (url: URL, id: ThreadId, credential: string) => {
         client.WatchThread({ id }, { headers: { authorization: credential } }),
       ),
     ),
-  ).pipe(Stream.provide(transport))
+  ).pipe(
+    Stream.provide(transport),
+    Stream.filter((frame) => frame._tag === 'Detail'),
+    Stream.map(({ thread }) => thread),
+  )
 }
 
 const history = (request: ModelRequest) => JSON.stringify(request.messages)

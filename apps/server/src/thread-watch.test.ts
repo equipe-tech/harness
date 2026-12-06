@@ -1,0 +1,311 @@
+import { expect, test } from 'bun:test'
+
+import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { makeThreadChanges } from './thread-changes.ts'
+import { makeThreadOutputs } from './thread-outputs.ts'
+import { watchThread } from './thread-watch.ts'
+import { projectTimeline } from './timeline.ts'
+
+const id = ThreadId.make('thread')
+const runId = RunId.make('run')
+const responseId = ResponseId.make('response')
+
+const accepted: ThreadEvent = {
+  _tag: 'InputAccepted',
+  inputId: InputId.make('input'),
+  runId,
+  sequence: 1,
+  recordedAt: null,
+}
+
+const completed: ThreadEvent = {
+  _tag: 'ItemCompleted',
+  runId,
+  responseId,
+  item: { _tag: 'AssistantText', text: 'Hello ' },
+  sequence: 2,
+  recordedAt: null,
+}
+
+const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
+  const changes = makeThreadChanges()
+  const outputs = makeThreadOutputs()
+  const events: Array<ThreadEvent> = []
+  let revisionReads = 0
+  let detailReads = 0
+
+  const readThread = Effect.sync(() => {
+    detailReads++
+
+    const detail: ThreadDetail = {
+      id,
+      project: '/work',
+      projectName: 'work',
+      title: 'Thread',
+      provider: 'Codex',
+      status: 'Running',
+      lastActivityAt: null,
+      timeline: projectTimeline(events),
+      model: 'fixture',
+      thinking: 'low',
+      speed: 'standard',
+      sequence: events.at(-1)?.sequence ?? 0,
+      runStartedAt: null,
+    }
+
+    return { detail, events: [...events] }
+  }).pipe(Effect.tap(afterRead))
+
+  const reader = {
+    readThread: () => readThread,
+    revision: () =>
+      Effect.sync(() => {
+        revisionReads++
+
+        return {
+          sequence: events.at(-1)?.sequence ?? 0,
+          readSequence: 0,
+          model: 'fixture',
+          thinking: 'low',
+          speed: 'standard',
+          live: true,
+          quota: undefined,
+        }
+      }),
+  }
+
+  return {
+    watch: watchThread(reader, { changes, tail: outputs.tail }, id),
+    counts: () => [revisionReads, detailReads],
+    save: (event: ThreadEvent) => events.push(event),
+    durable: () => changes.publish(id, 'Durable'),
+    observe: (event: ThreadEvent) => {
+      outputs.observe({ _tag: 'EventAppended', threadId: id, event })
+
+      changes.publish(id, 'Durable')
+    },
+    delta: (text: string) => {
+      outputs.observe({ _tag: 'TextDelta', threadId: id, runId, responseId, text })
+
+      changes.publish(id, 'Text')
+    },
+  }
+}
+
+const runTimed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.timeout('30 seconds'))
+
+test('does not repeat a message saved before the observer sees the commit', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('Hello ')
+
+    const pull = yield* Stream.toPull(thread.watch)
+    const first = yield* pull
+
+    thread.save(completed)
+
+    thread.durable()
+
+    const committed = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    const detail = yield* Fiber.join(committed)
+
+    thread.delta('wor')
+
+    const partial = yield* pull
+
+    thread.observe(completed)
+
+    thread.delta('ld')
+
+    const continued = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    return [...first, ...detail, ...partial, ...(yield* Fiber.join(continued))]
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toEqual([
+    { _tag: 'Detail', thread: expect.objectContaining({ sequence: 1, streaming: 'Hello ' }) },
+    {
+      _tag: 'Detail',
+      thread: expect.objectContaining({
+        sequence: 2,
+        timeline: [{ _tag: 'Message', sequence: 2, role: 'Assistant', text: 'Hello ' }],
+      }),
+    },
+    { _tag: 'Streaming', from: 0, text: 'wor' },
+    { _tag: 'Streaming', from: 3, text: 'ld' },
+  ])
+
+  expect(frames[1]).not.toHaveProperty('thread.streaming')
+})
+
+test('a watcher joining during a response sees the text so far in its first frame', async () => {
+  const first = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('Hello ')
+
+    thread.delta('world')
+
+    const pull = yield* Stream.toPull(thread.watch)
+
+    return yield* pull
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(first).toEqual([
+    { _tag: 'Detail', thread: expect.objectContaining({ sequence: 1, streaming: 'Hello world' }) },
+  ])
+})
+
+test('a stalled watcher receives one coalesced frame when it resumes reading', async () => {
+  const result = await Effect.gen(function* () {
+    const thread = fixture()
+    const pull = yield* Stream.toPull(thread.watch)
+
+    yield* pull
+
+    for (let index = 0; index < 1000; index++) {
+      thread.delta('🪴')
+    }
+
+    const burst = yield* pull
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    thread.delta(' growing')
+
+    yield* TestClock.adjust('49 millis')
+
+    const beforePace = next.pollUnsafe()
+
+    yield* TestClock.adjust('1 millis')
+
+    return { burst, beforePace, next: yield* Fiber.join(next), reads: thread.counts() }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    burst: [{ _tag: 'Streaming', from: 0, text: '🪴'.repeat(1000) }],
+    beforePace: undefined,
+    next: [{ _tag: 'Streaming', from: 2000, text: ' growing' }],
+    reads: [1, 1],
+  })
+})
+
+test('an idle watcher checks the revision once per tick without sending a frame', async () => {
+  const result = await Effect.gen(function* () {
+    const thread = fixture()
+    const pull = yield* Stream.toPull(thread.watch)
+
+    yield* pull
+
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+    const counts = [thread.counts()]
+
+    yield* TestClock.adjust('1999 millis')
+
+    counts.push(thread.counts())
+
+    yield* TestClock.adjust('1 millis')
+
+    counts.push(thread.counts())
+
+    yield* TestClock.adjust('2 seconds')
+
+    counts.push(thread.counts())
+
+    return { counts, frame: next.pollUnsafe() }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    counts: [
+      [1, 1],
+      [1, 1],
+      [2, 1],
+      [3, 1],
+    ],
+    frame: undefined,
+  })
+})
+
+test('the next tick sends a detail for a change with no hint', async () => {
+  const result = await Effect.gen(function* () {
+    const thread = fixture()
+    const pull = yield* Stream.toPull(thread.watch)
+
+    yield* pull
+
+    thread.save(accepted)
+
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('1999 millis')
+
+    const beforeTick = next.pollUnsafe()
+
+    yield* TestClock.adjust('1 millis')
+
+    return { beforeTick, updated: yield* Fiber.join(next) }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    beforeTick: undefined,
+    updated: [{ _tag: 'Detail', thread: expect.objectContaining({ sequence: 1 }) }],
+  })
+})
+
+test('does not emit a detail older than the observed tail', async () => {
+  const result = await Effect.gen(function* () {
+    const reading = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+
+    const thread = fixture(
+      Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    )
+
+    const pull = yield* Stream.toPull(thread.watch)
+    const first = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* Deferred.await(reading)
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('Hello ')
+
+    yield* Deferred.succeed(release, undefined)
+
+    yield* TestClock.adjust('249 millis')
+
+    const beforePace = first.pollUnsafe()
+
+    yield* TestClock.adjust('1 millis')
+
+    return { beforePace, first: yield* Fiber.join(first) }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    beforePace: undefined,
+    first: [
+      { _tag: 'Detail', thread: expect.objectContaining({ sequence: 1, streaming: 'Hello ' }) },
+    ],
+  })
+})

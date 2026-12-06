@@ -1,5 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { TurnItem } from '@harness/contracts/turn-item'
 import type { ThreadOutput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { RunOutput } from '@harness/thread-runtime/run-observation'
 import { Effect, Option, Queue, Stream } from 'effect'
@@ -8,35 +9,63 @@ type Signal = RunOutput | { readonly _tag: 'OwnershipChanged' }
 
 type Delta = Extract<ThreadOutput, { _tag: 'TextDelta' }>
 
-type Tail = {
+export type ThreadTail = {
   readonly sequence: number
   readonly uncommitted: Delta | undefined
 }
 
-const strip = (uncommitted: Delta, text: string) =>
-  uncommitted.text.startsWith(text)
-    ? { ...uncommitted, text: uncommitted.text.slice(text.length) }
+const afterItem = (uncommitted: Delta, item: TurnItem) => {
+  if (item._tag !== 'AssistantText') {
+    return uncommitted
+  }
+
+  return uncommitted.text.startsWith(item.text)
+    ? { ...uncommitted, text: uncommitted.text.slice(item.text.length) }
     : undefined
+}
 
 const afterEvent = (uncommitted: Delta, event: ThreadEvent) => {
   switch (event._tag) {
     case 'RunCancelled':
     case 'RunEnded':
     case 'RunPaused':
-      return undefined
+      return event.runId === uncommitted.runId ? undefined : uncommitted
     case 'ResponseEnded':
     case 'ResponseRetryScheduled':
       return event.responseId === uncommitted.responseId ? undefined : uncommitted
     case 'ItemCompleted':
-      return event.item._tag === 'AssistantText' && event.responseId === uncommitted.responseId
-        ? strip(uncommitted, event.item.text)
+      return event.responseId === uncommitted.responseId
+        ? afterItem(uncommitted, event.item)
         : uncommitted
     default:
       return uncommitted
   }
 }
 
-const afterDelta = (tail: Tail | undefined, { runId, responseId, text }: Delta): Tail => {
+export const streamingText = (tail: ThreadTail | undefined, events: ReadonlyArray<ThreadEvent>) => {
+  if (tail === undefined) {
+    return ''
+  }
+
+  let uncommitted = tail.uncommitted
+
+  for (const event of events) {
+    if (uncommitted === undefined) {
+      break
+    }
+
+    if (event.sequence > tail.sequence) {
+      uncommitted = afterEvent(uncommitted, event)
+    }
+  }
+
+  return uncommitted?.text ?? ''
+}
+
+const afterDelta = (
+  tail: ThreadTail | undefined,
+  { runId, responseId, text }: Delta,
+): ThreadTail => {
   const previous = tail?.uncommitted?.responseId === responseId ? tail.uncommitted.text : ''
 
   return {
@@ -98,7 +127,7 @@ const makeCursor = (after: number) => {
     load: (events: ReadonlyArray<ThreadEvent>) => {
       saved = events.filter((event) => event.sequence > sequence)
     },
-    open: (output: Array<ThreadOutput>, tail: Tail | undefined) => {
+    open: (output: Array<ThreadOutput>, tail: ThreadTail | undefined) => {
       if (tail?.uncommitted?.text) {
         emitSavedBefore(output, tail.sequence + 1)
 
@@ -135,7 +164,7 @@ const makeCursor = (after: number) => {
 
 export const makeThreadOutputs = () => {
   const followers = new Map<ThreadId, Set<Queue.Queue<Signal>>>()
-  const tails = new Map<ThreadId, Tail>()
+  const tails = new Map<ThreadId, ThreadTail>()
 
   const signal = (id: ThreadId, value: Signal) => {
     for (const queue of followers.get(id) ?? []) {
@@ -250,6 +279,7 @@ export const makeThreadOutputs = () => {
   return {
     observe,
     follow,
+    tail: (id: ThreadId) => tails.get(id),
     ownershipChanged: (id: ThreadId, owned: boolean) => {
       if (!owned) {
         tails.delete(id)
