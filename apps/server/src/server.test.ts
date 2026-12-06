@@ -158,6 +158,18 @@ test('requires the local origin and access token for workspace RPC', async () =>
   expect(otherOrigin.status).toBe(403)
 })
 
+test('serves the browser client without a separate build step', async () => {
+  const first = await fetch(new URL('/main.js', url))
+
+  const script = await fetch(new URL('/main.js', url))
+
+  const text = await script.text()
+
+  expect(first.status).toBe(200)
+  expect(script.headers.get('content-type')).toContain('javascript')
+  expect(text).toContain('/live')
+})
+
 test('reads saved thread history without pending input or private tool payloads', async () => {
   const result = await Effect.gen(function* () {
     const http = Layer.effect(

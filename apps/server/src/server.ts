@@ -35,12 +35,28 @@ const fileResponse = (path: string) =>
 
 const denied = (status: 401 | 403) => HttpServerResponse.empty({ status, headers })
 
-const pages = (preview: boolean) =>
+const browserClient = Effect.promise(() =>
+  Bun.build({
+    entrypoints: [Bun.fileURLToPath(new URL('src/main.ts', web))],
+    target: 'browser',
+    minify: true,
+  }),
+).pipe(Effect.map(({ outputs: [script] }) => script))
+
+const pages = (preview: boolean, client: typeof browserClient) =>
   Layer.mergeAll(
     HttpRouter.add('GET', '/', fileResponse(preview ? 'index.html' : 'access.html')),
     HttpRouter.add('GET', '/app', fileResponse('index.html')),
     HttpRouter.add('POST', '/session', HttpServerResponse.empty({ status: 204 })),
-    HttpRouter.add('GET', '/main.js', fileResponse('dist/main.js')),
+    HttpRouter.add(
+      'GET',
+      '/main.js',
+      Effect.map(client, (script) =>
+        script === undefined
+          ? HttpServerResponse.empty({ status: 500 })
+          : HttpServerResponse.fromWeb(new Response(script)),
+      ),
+    ),
     HttpRouter.add('GET', '/tokens.css', fileResponse('src/tokens.css')),
     HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),
     HttpRouter.add('GET', '/geist.woff2', fileResponse('assets/geist.woff2')),
@@ -153,7 +169,9 @@ export const serveWorkspace = (options: {
       }),
     ).pipe(Layer.provide([runtime, authorization, RpcSerialization.layerJson]))
 
-    const routes = Layer.mergeAll(rpc, pages(expected === undefined)).pipe(
+    const client = yield* Effect.cached(browserClient)
+
+    const routes = Layer.mergeAll(rpc, pages(expected === undefined, client)).pipe(
       Layer.provide(requestGuard(url, expected)),
     )
 
