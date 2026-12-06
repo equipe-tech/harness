@@ -160,6 +160,14 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
     : threadDetail
 }
 
+const readThread = (id: ThreadId) => {
+  const summary = threads.find((entry) => entry.id === id)
+
+  return summary
+    ? Effect.succeed({ detail: detail(summary), events: [] })
+    : Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
+}
+
 export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   GetQuotas: () => Effect.succeed({ Codex: previewQuota }),
   revision: () =>
@@ -174,13 +182,8 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
     }),
   MarkThreadRead: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   GetWorkspace: () => Effect.succeed({ threads, preview: true }),
-  GetThread: ({ id }) => {
-    const summary = threads.find((entry) => entry.id === id)
-
-    return summary
-      ? Effect.succeed(detail(summary))
-      : Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
-  },
+  readThread,
+  GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
 })
 
 const previewProjects = ['serra-corretora', 'vetor-jurimetria', 'atlas-api'].map(projectChoice)

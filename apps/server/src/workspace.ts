@@ -76,11 +76,14 @@ type ThreadRevision = typeof SavedRevision.Type & {
   readonly quota: Quota | undefined
 }
 
+type ThreadRead = {
+  readonly detail: ThreadDetail
+  readonly events: ReadonlyArray<ThreadEvent>
+}
+
 type WorkspaceSnapshots<R = never> = {
   readonly GetWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
-  readonly GetThread: (request: {
-    readonly id: ThreadId
-  }) => Effect.Effect<ThreadDetail, WorkspaceError, R>
+  readonly readThread: (id: ThreadId) => Effect.Effect<ThreadRead, WorkspaceError, R>
   readonly revision: (id: ThreadId) => Effect.Effect<ThreadRevision, WorkspaceError, R>
   readonly GetQuotas: () => Effect.Effect<NewChat['quotas'], WorkspaceError, R>
 }
@@ -88,6 +91,9 @@ type WorkspaceSnapshots<R = never> = {
 export class WorkspaceReader extends Context.Service<
   WorkspaceReader,
   WorkspaceSnapshots & {
+    readonly GetThread: (request: {
+      readonly id: ThreadId
+    }) => Effect.Effect<ThreadDetail, WorkspaceError>
     readonly MarkThreadRead: (request: {
       readonly id: ThreadId
       readonly sequence: number
@@ -111,7 +117,7 @@ const emptyRevision: ThreadRevision = {
 
 const emptyWorkspace: WorkspaceSnapshots = {
   GetWorkspace: () => Effect.succeed({ threads: [], preview: false }),
-  GetThread: () => Effect.fail(notFound()),
+  readThread: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
   GetQuotas: () => Effect.succeed({}),
 }
@@ -338,7 +344,7 @@ const makeReader = Effect.fnUntraced(function* (
         Effect.map((threads) => ({ threads, preview: false })),
         Effect.mapError(unavailable),
       ),
-    GetThread: ({ id }) =>
+    readThread: (id) =>
       Effect.gen(function* () {
         const result = yield* find(id).pipe(Effect.mapError(unavailable))
 
@@ -376,7 +382,7 @@ const makeReader = Effect.fnUntraced(function* (
           ...metersFor(context, quota),
         }
 
-        return branch === null ? detail : { ...detail, branch }
+        return { detail: branch === null ? detail : { ...detail, branch }, events: history }
       }),
     revision: (id) =>
       revision(id).pipe(
@@ -426,11 +432,14 @@ export const localWorkspace = (
       )
     }).pipe(Effect.provide(BunFileSystem.layer))
 
+  const readThread = (id: ThreadId) => read((reader) => reader.readThread(id))
+
   return Layer.succeed(WorkspaceReader, {
     GetQuotas: () => read((reader) => reader.GetQuotas()),
     revision: (id) => read((reader) => reader.revision(id)),
     GetWorkspace: () => read((reader) => reader.GetWorkspace()),
-    GetThread: (request) => read((reader) => reader.GetThread(request)),
+    readThread,
+    GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
     MarkThreadRead: ({ id, sequence }) =>
       Effect.flatMap(ThreadCatalog, (threads) => threads.markRead(id, sequence)).pipe(
         Effect.provide(catalog),
@@ -448,8 +457,8 @@ export const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
         Equal.equals(emitted, revision)
           ? Effect.succeed([emitted, []] as const)
           : Effect.map(
-              reader.GetThread({ id }),
-              (detail) => [{ ...revision, quota: detail.meters?.quota }, [detail]] as const,
+              reader.readThread(id),
+              ({ detail }) => [{ ...revision, quota: detail.meters?.quota }, [detail]] as const,
             ),
     ),
   )
