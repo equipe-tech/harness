@@ -37,3 +37,7 @@ Execution still uses the per-thread lock from [ADR-0022](0022-share-sqlite-file-
 The server can report a run interrupted by process exit without inventing a saved pause. Activity files stay in place, but their existence alone never means a run is live. The list skips activity probes for pending questions and closed runs. For an open run without a pending question, the list refreshes the saved run between two activity probes. The detail brackets its history read with activity probes. Either live result keeps the snapshot running unless the saved history shows a pending question or a run end. Event times remain `null` when the history did not record them.
 
 Earlier CLI versions do not publish activity. Upgrade the CLI and server together to report live runs across processes.
+
+## Later clarification
+
+2026-12-05: If neither probe confirms activity and a probe fails, ownership is unknown. An open run without a pending question shows `Failed` and keeps its recorded failure, if any. Otherwise the detail reports `RunActivityUnavailable`, not `RunInterrupted`. The saved conversation remains available.

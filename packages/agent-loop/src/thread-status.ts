@@ -74,10 +74,18 @@ type ThreadStatus = Pick<
   'status' | 'runId' | 'runStartedAt' | 'failure' | 'pendingQuestion'
 >
 
+const unobservedRunFailure = (live: false | null): NonNullable<ThreadStatus['failure']> =>
+  live === null
+    ? {
+        reason: 'RunActivityUnavailable',
+        message: 'Could not check whether the run is still active.',
+      }
+    : { reason: 'RunInterrupted', message: 'The run stopped before it finished.' }
+
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,
   readSequence: number,
-  live: boolean,
+  live: boolean | null,
 ): ThreadStatus => {
   const { runId, lastRunId, completedSequence, failure } = projectThreadRun(events)
 
@@ -99,7 +107,7 @@ export const projectThreadStatus = (
       }
     }
 
-    if (live) {
+    if (live === true) {
       return { status: 'Running', runId, runStartedAt }
     }
 
@@ -107,10 +115,7 @@ export const projectThreadStatus = (
       status: 'Failed',
       runId,
       runStartedAt,
-      failure: failure ?? {
-        reason: 'RunInterrupted',
-        message: 'The run stopped before it finished.',
-      },
+      failure: failure ?? unobservedRunFailure(live),
     }
   }
 

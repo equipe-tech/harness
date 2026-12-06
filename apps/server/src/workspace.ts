@@ -54,7 +54,7 @@ const SavedRevision = Schema.Struct({
   thinking: Schema.NullOr(Schema.String),
 })
 
-type ThreadRevision = typeof SavedRevision.Type & { readonly live: boolean }
+type ThreadRevision = typeof SavedRevision.Type & { readonly live: boolean | null }
 
 type WorkspaceSnapshots<R = never> = {
   readonly GetWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
@@ -228,12 +228,12 @@ const makeReader = Effect.fnUntraced(function* (
   })
 
   const isLive = (id: ThreadId) =>
-    probeActivity(filename, id).pipe(Effect.orElseSucceed(() => false))
+    probeActivity(filename, id).pipe(Effect.orElseSucceed(() => null))
 
   const statusOf = Effect.fnUntraced(function* (
     { id, readSequence }: typeof ThreadRow.Type,
     history: ReadonlyArray<ThreadEvent>,
-    liveBefore: boolean,
+    liveBefore: boolean | null,
   ) {
     const status = projectThreadStatus(history, readSequence, liveBefore)
 
@@ -243,7 +243,10 @@ const makeReader = Effect.fnUntraced(function* (
 
     const liveAfter = yield* isLive(id)
 
-    return liveAfter && !liveBefore ? projectThreadStatus(history, readSequence, true) : status
+    const live =
+      liveBefore || liveAfter || (liveBefore === false && liveAfter === false ? false : null)
+
+    return live === liveBefore ? status : projectThreadStatus(history, readSequence, live)
   })
 
   const summarize = (row: typeof ActivityRow.Type) =>

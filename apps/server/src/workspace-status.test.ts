@@ -138,7 +138,7 @@ test('the list does not probe activity for a pending question', async () => {
 })
 
 test('the list keeps healthy threads when one activity file or saved run is unreadable', async () => {
-  const threads = await Effect.runPromise(
+  const { threads, detail } = await Effect.runPromise(
     withHistory((db, filename) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
@@ -150,7 +150,15 @@ test('the list keeps healthy threads when one activity file or saved run is unre
         const locks = join(filename, '..', 'thread-locks')
         const invalid = JSON.stringify({ _tag: 'RunPaused', runId: 'old-run' })
 
-        addThread(db, active, [started])
+        addThread(db, active, [
+          JSON.stringify({
+            _tag: 'InputQueued',
+            inputId: 'input',
+            text: 'Read the file.',
+            delivery: 'Interrupt',
+          }),
+          started,
+        ])
 
         addThread(db, corrupt, [started, invalid])
 
@@ -170,7 +178,10 @@ test('the list keeps healthy threads when one activity file or saved run is unre
         const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
         const { threads } = yield* reader.GetWorkspace()
 
-        return threads.map(({ id: threadId, status }) => [String(threadId), status])
+        return {
+          threads: threads.map(({ id: threadId, status }) => [String(threadId), status]),
+          detail: yield* reader.GetThread({ id: active }),
+        }
       }),
     ),
   )
@@ -181,4 +192,10 @@ test('the list keeps healthy threads when one activity file or saved run is unre
     ['invalid-json', 'Failed'],
     ['only-old-run-is-broken', 'Done'],
   ])
+
+  expect(detail).toMatchObject({
+    status: 'Failed',
+    failure: { reason: 'RunActivityUnavailable' },
+    timeline: [{ _tag: 'Message', role: 'User', text: 'Read the file.' }],
+  })
 })

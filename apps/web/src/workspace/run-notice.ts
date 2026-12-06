@@ -26,7 +26,7 @@ const stopError: Record<Reason, string> = {
 }
 
 export const runNotice = (
-  thread: Pick<ThreadDetail, 'status' | 'runId'>,
+  thread: Pick<ThreadDetail, 'status' | 'runId' | 'failure'>,
   draft: Reason | null,
   stop: { readonly runId: RunId | null; readonly error: Reason | null },
 ) => {
@@ -36,6 +36,10 @@ export const runNotice = (
 
   if (draft !== null) {
     return draftError[draft]
+  }
+
+  if (thread.failure?.reason === 'RunActivityUnavailable') {
+    return thread.failure.message
   }
 
   return thread.status === 'Failed' ? 'The run stopped before it finished.' : undefined

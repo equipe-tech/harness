@@ -8,7 +8,10 @@ const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'I
 
 const ThreadFailure = Schema.Struct({
   ...RunFailure.fields,
-  reason: Schema.Union([RunFailure.fields.reason, Schema.Literal('RunInterrupted')]),
+  reason: Schema.Union([
+    RunFailure.fields.reason,
+    Schema.Literals(['RunInterrupted', 'RunActivityUnavailable']),
+  ]),
 })
 
 const PendingQuestion = Schema.Struct({ runId: RunId, toolCallId: ToolCallId, ...Question.fields })
