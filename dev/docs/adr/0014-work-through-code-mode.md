@@ -55,6 +55,10 @@ Claude sends scripts as escaped JSON strings, so its edit error rate needs the e
 The runtime is a new runtime dependency or a new component. A later ADR chooses it after a test of yield and cancellation, as [ADR-0001](0001-build-on-effect-and-effect-ui.md) requires. `@earendil-works/pi-codemode` with QuickJS is the first candidate.
 Self-extending capabilities, such as the Eta `esmrunandkeep` tool, need a separate decision.
 
+## Later decision
+
+2026-12-06: [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) supersedes ADR-0007 and ADR-0010. `delegate` is a model-facing tool under item 1, and a cell cannot call it. Items 2 and 12 no longer cover orchestration, because a cell cannot wait for a worker across a restart.
+
 ## References
 
 - [ADR-0012](0012-run-the-agent-loop-item-by-item.md).

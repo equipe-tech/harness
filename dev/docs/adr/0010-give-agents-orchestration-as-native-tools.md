@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Proposed
+**Status:** Superseded by [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md)
 
 **Supersedes:** [ADR-0005](0005-expose-orchestration-through-a-cli-and-skill.md)
 

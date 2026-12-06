@@ -1,33 +1,47 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { cancelSavedRun } from '@harness/agent-loop/run-cancellation'
+import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { matchInput, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import { activeRun, submittedInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { ThreadSettingsError, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadSettingsError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput, UpdateThreadSettings } from '@harness/contracts/workspace-rpc'
 import {
   harnessRuntimeLayer,
   readStoredThread,
   runtimeConfiguration,
-  ThreadCatalog,
   threadCatalogLayer,
   trackThreadRun,
   withThreadLock,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
-import { resolveModelSettings, sameThreadSettings } from '@harness/thread-runtime/thread-settings'
+import type { SavedThread, StoredThread } from '@harness/thread-runtime/thread-runtime'
+import { resolveModelSettings } from '@harness/thread-runtime/thread-settings'
 import { Cause, Context, Deferred, Effect, Exit, FileSystem, Layer, Option, Queue } from 'effect'
 
+import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { attachmentRejection, threadAttachments } from './thread-attachments.ts'
+import { threadSettingsUpdate } from './thread-settings-update.ts'
 
-type Attempt = {
-  readonly request: SubmitThreadInput
-  readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
-}
+type Attempt =
+  | {
+      readonly _tag: 'Input'
+      readonly request: SubmitThreadInput
+      readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
+    }
+  | { readonly _tag: 'Continuation'; readonly id: ThreadId }
+
+const threadOf = (attempt: Attempt) => (attempt._tag === 'Input' ? attempt.request.id : attempt.id)
+
+const isAnswered = (attempt: Attempt) =>
+  attempt._tag === 'Input' ? Deferred.isDone(attempt.accepted) : Effect.succeed(true)
+
+const reject = (attempt: Attempt, error: WorkspaceError) =>
+  attempt._tag === 'Input' ? Deferred.fail(attempt.accepted, error) : Effect.succeed(false)
 
 export class ThreadExecution extends Context.Service<
   ThreadExecution,
@@ -104,12 +118,6 @@ const configuration = (thread: StoredThread) =>
     Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
   )
 
-const invalidSelectionReasons = {
-  model: 'InvalidModel',
-  thinking: 'InvalidThinking',
-  speed: 'InvalidSpeed',
-} as const
-
 const pausedRunHold = '5 minutes'
 
 const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
@@ -132,6 +140,20 @@ const cancelled = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
 const storedThread = (database: string, id: ThreadId) =>
   readStoredThread(database, id).pipe(Effect.mapError(unavailable))
 
+const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
+  if (current._tag !== 'Input' || current.request.inputId !== request.inputId) {
+    return Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+  }
+
+  return current.request.text === request.text &&
+    sameAttachmentIds(current.request.attachmentIds, request.attachmentIds)
+    ? Deferred.await(current.accepted)
+    : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
+}
+
+const cancelledBy = (attempt: Attempt, events: ReadonlyArray<ThreadEvent>) =>
+  attempt._tag === 'Input' && cancelledAfter(events, attempt.request.inputId)
+
 export const threadExecutionLayer = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
@@ -147,8 +169,9 @@ export const threadExecutionLayer = <E>(
       const attempts = new Map<ThreadId, Attempt>()
       const paused = new Map<ThreadId, Queue.Queue<Attempt, Cause.Done>>()
       const owners = new Map<ThreadId, (runId: RunId) => Effect.Effect<void, WorkspaceError>>()
+      const wakes = new Set<ThreadId>()
 
-      const runtime = (thread: StoredThread) =>
+      const runtime = (thread: SavedThread) =>
         Effect.gen(function* () {
           const cwd = yield* fs
             .stat(thread.cwd)
@@ -166,16 +189,27 @@ export const threadExecutionLayer = <E>(
 
           return yield* Layer.build(
             harnessRuntimeLayer(database, thread.cwd, settings).pipe(
-              Layer.provide([Layer.succeedContext(tools), Layer.succeedContext(provider)]),
+              Layer.provide([
+                Layer.succeedContext(tools),
+                Layer.succeedContext(provider),
+                thread.coordinator === null ? TaskDelegation.layer() : Layer.empty,
+              ]),
             ),
           )
         })
 
-      const attempt = ({ request, accepted }: Attempt) =>
+      const attempt = (current: Attempt) =>
         Effect.gen(function* () {
-          const prior = yield* savedReceipt(database, request)
-
           const loop = yield* AgentLoop
+
+          if (current._tag === 'Continuation') {
+            yield* loop.run(current.id)
+
+            return
+          }
+
+          const { request, accepted } = current
+          const prior = yield* savedReceipt(database, request)
 
           if (Option.isSome(prior)) {
             yield* Deferred.succeed(accepted, prior.value.inputId)
@@ -208,29 +242,29 @@ export const threadExecutionLayer = <E>(
         previouslyPaused: boolean,
       ) =>
         Effect.gen(function* () {
-          const { request, accepted } = current
+          const id = threadOf(current)
 
           if (Exit.isSuccess(exit)) {
             return false
           }
 
-          const rejected = !(yield* Deferred.isDone(accepted))
+          const rejected = !(yield* isAnswered(current))
 
           const saved =
             !rejected || previouslyPaused
-              ? yield* savedEvents(database, request.id).pipe(Effect.orElseSucceed(() => []))
+              ? yield* savedEvents(database, id).pipe(Effect.orElseSucceed(() => []))
               : []
 
-          const retain = !cancelledAfter(saved, request.inputId) && Option.isSome(activeRun(saved))
+          const retain = !cancelledBy(current, saved) && Option.isSome(activeRun(saved))
 
           if (retain) {
-            paused.set(request.id, inbox)
+            paused.set(id, inbox)
 
-            attempts.delete(request.id)
+            attempts.delete(id)
           }
 
           if (rejected) {
-            yield* Deferred.fail(accepted, rejection(exit.cause))
+            yield* reject(current, rejection(exit.cause))
           }
 
           return retain
@@ -238,13 +272,14 @@ export const threadExecutionLayer = <E>(
 
       const own = (first: Attempt) =>
         Effect.gen(function* () {
-          const found = yield* storedThread(database, first.request.id)
+          const id = threadOf(first)
+          const found = yield* storedThread(database, id)
 
           if (Option.isNone(found)) {
             return yield* new WorkspaceError({ reason: 'NotFound' })
           }
 
-          const id = first.request.id
+          const { coordinator } = found.value
           const context = yield* runtime(found.value)
           const inbox = yield* Queue.unbounded<Attempt, Cause.Done>()
           let current = first
@@ -267,12 +302,14 @@ export const threadExecutionLayer = <E>(
                     attempts.delete(id)
                   }
 
-                  yield* Deferred.fail(current.accepted, unavailable())
+                  yield* reject(current, unavailable())
 
                   return false
                 }),
               ),
             )
+
+            yield* Effect.forkIn(tasks.advance(id, coordinator), scope)
 
             if (!retain) {
               return current
@@ -297,39 +334,56 @@ export const threadExecutionLayer = <E>(
 
             current = queued.value
           }
-        }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => owners.delete(first.request.id))))
+        }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => owners.delete(threadOf(first)))))
 
-      const start = (current: Attempt) =>
-        withThreadLock(database, current.request.id, own(current)).pipe(
+      const start = (current: Attempt): Effect.Effect<void> => {
+        const id = threadOf(current)
+
+        return withThreadLock(database, id, own(current)).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.onExit((exit) =>
             Effect.gen(function* () {
-              if (Exit.isFailure(exit) && !(yield* Deferred.isDone(current.accepted))) {
-                yield* Deferred.fail(current.accepted, rejection(exit.cause))
+              if (Exit.isFailure(exit) && !(yield* isAnswered(current))) {
+                yield* reject(current, rejection(exit.cause))
               }
 
               const finished = Exit.isSuccess(exit) ? exit.value : current
 
-              if (attempts.get(current.request.id) === finished) {
-                attempts.delete(current.request.id)
+              if (attempts.get(id) === finished) {
+                attempts.delete(id)
+              }
+
+              if (wakes.delete(id)) {
+                yield* resume(id)
               }
             }),
           ),
           Effect.exit,
           Effect.interruptible,
           Effect.forkIn(scope),
+          Effect.asVoid,
         )
+      }
 
       const schedule = (next: Attempt) => {
-        const { id } = next.request
+        const id = threadOf(next)
         const inbox = paused.get(id)
 
         attempts.set(id, next)
 
-        return inbox !== undefined && Queue.offerUnsafe(inbox, next)
-          ? Effect.void
-          : Effect.asVoid(start(next))
+        return inbox !== undefined && Queue.offerUnsafe(inbox, next) ? Effect.void : start(next)
       }
+
+      const resume = (id: ThreadId): Effect.Effect<void> =>
+        Effect.suspend(() => {
+          if (attempts.has(id)) {
+            wakes.add(id)
+
+            return Effect.void
+          }
+
+          return schedule({ _tag: 'Continuation', id })
+        })
 
       const submit = (request: SubmitThreadInput) =>
         Effect.uninterruptibleMask((restore) =>
@@ -347,23 +401,12 @@ export const threadExecutionLayer = <E>(
             }
 
             if (current) {
-              if (current.request.inputId !== request.inputId) {
-                return yield* new WorkspaceError({ reason: 'Busy' })
-              }
-
-              if (
-                current.request.text !== request.text ||
-                !sameAttachmentIds(current.request.attachmentIds, request.attachmentIds)
-              ) {
-                return yield* new WorkspaceError({ reason: 'InvalidInput' })
-              }
-
-              return yield* restore(Deferred.await(current.accepted))
+              return yield* restore(joinAttempt(current, request))
             }
 
             const accepted = yield* Deferred.make<InputId, WorkspaceError>()
 
-            yield* schedule({ request, accepted })
+            yield* schedule({ _tag: 'Input', request, accepted })
 
             return Option.isSome(saved)
               ? saved.value.inputId
@@ -386,7 +429,7 @@ export const threadExecutionLayer = <E>(
           ),
         )
 
-      const cancel = (id: ThreadId, runId: RunId) =>
+      const cancelRunOf = (id: ThreadId, runId: RunId) =>
         Effect.uninterruptible(
           Effect.gen(function* () {
             if (Option.isNone(yield* storedThread(database, id))) {
@@ -421,65 +464,21 @@ export const threadExecutionLayer = <E>(
           }),
         )
 
-      const updateSettings = ({ id, ...selection }: UpdateThreadSettings) =>
-        Effect.gen(function* () {
-          const catalog = yield* ThreadCatalog
-          const saved = yield* catalog.find(id)
+      const tasks = makeDelegatedTasks(database, catalogLayer, {
+        submit,
+        resume,
+        cancel: cancelRunOf,
+        isRunning: (id) => attempts.has(id),
+      })
 
-          if (Option.isNone(saved)) {
-            return yield* new WorkspaceError({ reason: 'NotFound' })
-          }
+      yield* Effect.forkIn(tasks.recover, scope)
 
-          if (sameThreadSettings(saved.value, selection)) {
-            return
-          }
-
-          const { cwd } = saved.value
-
-          yield* withThreadLock(
-            database,
-            id,
-            Effect.gen(function* () {
-              yield* catalog.ensureSettingsEditable(id)
-
-              const provider = yield* Layer.build(providers(cwd)).pipe(Effect.mapError(unavailable))
-
-              const chosen = yield* resolveModelSettings(selection).pipe(
-                Effect.provideContext(provider),
-              )
-
-              yield* catalog.updateSettings(id, chosen)
-            }).pipe(Effect.scoped),
-          ).pipe(
-            Effect.catchTag('ThreadLockError', ({ reason }) =>
-              reason === 'Busy'
-                ? catalog
-                    .ensureSettingsEditable(id)
-                    .pipe(Effect.andThen(Effect.fail(new WorkspaceError({ reason: 'Busy' }))))
-                : Effect.fail(unavailable()),
-            ),
-          )
-        }).pipe(
-          Effect.provide(catalogLayer),
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.mapError((error) => {
-            switch (error._tag) {
-              case 'WorkspaceError':
-                return error
-              case 'ThreadSettingsOpenRun':
-                return new ThreadSettingsError({ reason: 'OpenRun' })
-              case 'InvalidModelSelection':
-                return new ThreadSettingsError({ reason: invalidSelectionReasons[error.field] })
-              default:
-                return unavailable()
-            }
-          }),
-        )
+      const updateSettings = threadSettingsUpdate(database, providers, catalogLayer, fs)
 
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
         submit,
-        cancel,
+        cancel: tasks.cancel,
         updateSettings,
       })
     }),

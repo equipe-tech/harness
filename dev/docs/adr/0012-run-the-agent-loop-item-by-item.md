@@ -87,6 +87,8 @@ Compaction and code mode follow in [ADR-0013](0013-compact-the-history-without-a
 
 2026-12-04: The loop now makes the retry of item 8 itself for a transient failure, and commits `ResponseRetryScheduled` before the wait. A second `run` call still continues a run that another failure left open. See [ADR-0021](0021-retry-transient-model-request-failures.md).
 
+2026-12-06: [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) supersedes ADR-0006 and ADR-0007. No outbox and no mailbox exist. In item 9, each closed item commits through the thread store. In item 10, recovery records the result of a stored tool call, and nothing requeues it. A delegated task reaches the coordinator as a tool result, not as a mailbox message.
+
 ## References
 
 - Codex sampling loop and tool dispatch at item close: [`codex-rs/core/src/session/turn.rs` at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/session/turn.rs).

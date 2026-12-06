@@ -85,6 +85,9 @@ const eventLine = (now: () => number) =>
         reason === 'Lost' ? `Command session ${sessionId} closed.` : undefined,
       QuestionAsked: () => undefined,
       QuestionAnswered: () => 'Answer accepted.',
+      TaskDelegated: ({ worker, task }) =>
+        `Task delegated to worker ${worker.slice(0, 8)}: ${preview(task)}`,
+      TaskFinished: () => undefined,
       ProviderAccountBound: () => undefined,
       ProviderAccountChanged: () => 'Provider account changed.',
       HistoryCompacted: () => 'History compacted.',

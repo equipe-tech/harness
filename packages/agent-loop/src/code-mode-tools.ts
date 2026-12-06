@@ -5,6 +5,7 @@ import { askTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
 import { cellOutputLimit, cellTransportLimit, clipCellText } from './cell-protocol.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
+import { delegateTool } from './task-delegation.ts'
 import { defineTool, toolDefinition, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolDefinition } from './tool-registry.ts'
 
@@ -265,12 +266,15 @@ const waitSpec = {
 
 export const modelToolDefinitions = (
   definitions: ReadonlyArray<ToolDefinition>,
+  delegation = false,
 ): Readonly<Record<'code' | 'direct', ReadonlyArray<ToolDefinition>>> => {
-  const work = definitions.filter(({ name }) => name !== askTool.name)
+  const work = definitions.filter(({ name }) => name !== askTool.name && name !== delegateTool.name)
+
+  const parking = delegation ? [askTool, delegateTool] : [askTool]
 
   return {
-    direct: [...work, askTool],
-    code: [toolDefinition(execSpec(work)), toolDefinition(waitSpec), askTool],
+    direct: [...work, ...parking],
+    code: [toolDefinition(execSpec(work)), toolDefinition(waitSpec), ...parking],
   }
 }
 

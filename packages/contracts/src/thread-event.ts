@@ -1,6 +1,6 @@
 import { Schema, Tuple } from 'effect'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from './ids.ts'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { InputAttachments } from './input-attachment.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
 
@@ -147,6 +147,13 @@ export const ThreadEventData = Schema.Union([
     inputId: InputId,
     text: Schema.String,
   }),
+  Schema.TaggedStruct('TaskDelegated', {
+    runId: RunId,
+    toolCallId: ToolCallId,
+    worker: ThreadId,
+    task: Schema.NonEmptyString,
+  }),
+  Schema.TaggedStruct('TaskFinished', { runId: RunId, toolCallId: ToolCallId }),
   Schema.TaggedStruct('ProviderAccountBound', { runId: RunId, account: Schema.NonEmptyString }),
   Schema.TaggedStruct('ProviderAccountChanged', { runId: RunId }),
   Schema.TaggedStruct('HistoryCompacted', {

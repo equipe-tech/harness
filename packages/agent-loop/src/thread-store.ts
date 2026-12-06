@@ -46,6 +46,13 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.account') = 'text' AND json_extract(payload, '$.account') <> '' END
 `
 
+const taskWait = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload)
+    THEN json_extract(payload, '$._tag') IN ('TaskDelegated', 'TaskFinished') END
+`
+
+const storeIndexes = ['thread_events_account_binding', 'thread_events_task_waits']
+
 export const latestThreadAccount = (
   sql: SqlClient.SqlClient,
   threadId: Statement.Fragment,
@@ -53,6 +60,31 @@ export const latestThreadAccount = (
   SELECT json_extract(payload, '$.account') FROM thread_events INDEXED BY thread_events_account_binding
   WHERE thread_id = ${threadId} AND ${accountBinding(sql)} ORDER BY sequence DESC LIMIT 1
 )`
+
+export const readThreadsWithPendingTasks = (filename: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+
+    const index = yield* sql`
+      SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_task_waits'
+    `
+
+    if (index.length === 0) {
+      return []
+    }
+
+    const rows = yield* sql<{ readonly threadId: string }>`
+      SELECT thread_id AS threadId FROM thread_events INDEXED BY thread_events_task_waits
+      WHERE ${taskWait(sql)}
+      GROUP BY thread_id
+      HAVING SUM(CASE json_extract(payload, '$._tag') WHEN 'TaskDelegated' THEN 1 ELSE -1 END) > 0
+    `
+
+    return rows.map(({ threadId }) => ThreadId.make(threadId))
+  }).pipe(
+    Effect.provide(SqliteClient.layer({ filename, readonly: true })),
+    Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
+  )
 
 const sqliteStore = (filename: string) =>
   Layer.effect(
@@ -64,11 +96,11 @@ const sqliteStore = (filename: string) =>
         readonly name: string
       }>`SELECT name FROM pragma_table_info('thread_events')`
 
-      const accountIndex = sql`
-        SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_account_binding'
+      const indexes = sql`
+        SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name IN ${sql.in(storeIndexes)}
       `
 
-      if (!hasRecordedAt(yield* columns) || (yield* accountIndex).length === 0) {
+      if (!hasRecordedAt(yield* columns) || (yield* indexes).length < storeIndexes.length) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
             const current = yield* columns
@@ -90,6 +122,11 @@ const sqliteStore = (filename: string) =>
             yield* sql`
               CREATE INDEX IF NOT EXISTS thread_events_account_binding
               ON thread_events (thread_id, sequence) WHERE ${accountBinding(sql)}
+            `
+
+            yield* sql`
+              CREATE INDEX IF NOT EXISTS thread_events_task_waits
+              ON thread_events (thread_id, sequence) WHERE ${taskWait(sql)}
             `
           }),
         )

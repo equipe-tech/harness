@@ -141,25 +141,13 @@ _Avoid_: Memory, retrieval
 ## Coordination
 
 **Coordinator**:
-An agent that splits work into tasks and assigns them to workers.
+An agent that delegates tasks to workers and continues its run with their results.
 _Avoid_: Orchestrator, parent, lead
 
 **Worker**:
-An agent that works on one dispatch and reports its result.
+An agent that works on one task in its own thread. Its final message is the result of the task.
 _Avoid_: Subagent, child
 
 **Task**:
-A unit of work that a coordinator assigns, which can depend on other tasks.
-_Avoid_: Job, ticket
-
-**Dispatch**:
-One attempt to complete a task in a worker thread. A new attempt is a new dispatch.
-_Avoid_: Assignment, execution, retry
-
-**Mailbox**:
-The inbox of one thread, which holds the messages addressed to it in order.
-_Avoid_: Queue, inbox
-
-**Message**:
-A typed note from one thread to another, such as a question, a reply, or a result.
-_Avoid_: Event, notification
+A unit of work that a coordinator delegates to one worker. It is pending until the worker run ends, is cancelled, or pauses.
+_Avoid_: Job, ticket, dispatch

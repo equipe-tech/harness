@@ -1,4 +1,4 @@
-import type { RunId } from '@harness/contracts/ids'
+import type { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { RunFailure, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
@@ -6,6 +6,8 @@ export const runLifecycleTags = [
   'InputAccepted',
   'QuestionAsked',
   'QuestionAnswered',
+  'TaskDelegated',
+  'TaskFinished',
   'RunPaused',
   'RunCancelled',
   'RunEnded',
@@ -69,18 +71,46 @@ export const projectPendingQuestion = (
   return question?._tag === 'QuestionAsked' ? question : undefined
 }
 
+export type PendingTask = Extract<ThreadEvent, { _tag: 'TaskDelegated' }>
+
+export const projectPendingTasks = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId = projectThreadRun(events).runId,
+): ReadonlyArray<PendingTask> => {
+  const pending = new Map<ToolCallId, PendingTask>()
+
+  if (runId === undefined) {
+    return []
+  }
+
+  for (const event of events) {
+    if (event._tag === 'TaskDelegated' && event.runId === runId) {
+      pending.set(event.toolCallId, event)
+    }
+
+    if (event._tag === 'TaskFinished' && event.runId === runId) {
+      pending.delete(event.toolCallId)
+    }
+  }
+
+  return Array.from(pending.values())
+}
+
 type ThreadStatus = Pick<
   ThreadDetail,
   'status' | 'runId' | 'runStartedAt' | 'failure' | 'pendingQuestion'
 >
 
-const unobservedRunFailure = (live: false | null): NonNullable<ThreadStatus['failure']> =>
+const unobservedRunFailure = (live: boolean | null): NonNullable<ThreadStatus['failure']> =>
   live === null
     ? {
         reason: 'RunActivityUnavailable',
         message: 'Could not check whether the run is still active.',
       }
     : { reason: 'RunInterrupted', message: 'The run stopped before it finished.' }
+
+const runIsObserved = (events: ReadonlyArray<ThreadEvent>, runId: RunId, live: boolean | null) =>
+  live === true || projectPendingTasks(events, runId).length > 0
 
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,
@@ -107,7 +137,7 @@ export const projectThreadStatus = (
       }
     }
 
-    if (live === true) {
+    if (runIsObserved(events, runId, live)) {
       return { status: 'Running', runId, runStartedAt }
     }
 

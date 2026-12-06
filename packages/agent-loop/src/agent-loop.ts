@@ -21,13 +21,14 @@ import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
+import { collectTaskResults, delegateTool, TaskDelegation } from './task-delegation.ts'
 import { idle, makeControl, makeRun } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput } from './thread-input.ts'
 import type { InputIdConflict } from './thread-input.ts'
 import { activeRun, nextStep, pendingInput, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
-import { projectPendingQuestion } from './thread-status.ts'
+import { projectPendingQuestion, projectPendingTasks } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
@@ -56,6 +57,7 @@ export class AgentLoop extends Context.Service<
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
+      const delegation = Option.getOrUndefined(yield* Effect.serviceOption(TaskDelegation))
       const provider = yield* ModelProvider
       const quota = yield* QuotaLedger
       const registry = yield* ToolRegistry
@@ -68,11 +70,12 @@ export class AgentLoop extends Context.Service<
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
       const toolMode = settings.toolMode === 'direct' ? 'direct' : 'code'
-      const tools = modelToolDefinitions(registry.definitions)[toolMode]
+      const tools = modelToolDefinitions(registry.definitions, delegation !== undefined)[toolMode]
+      const reserved = new Set([askTool.name, delegateTool.name])
 
       const workTools = ToolRegistry.of({
-        definitions: registry.definitions.filter(({ name }) => name !== askTool.name),
-        get: (name) => (name === askTool.name ? Option.none() : registry.get(name)),
+        definitions: registry.definitions.filter(({ name }) => !reserved.has(name)),
+        get: (name) => (reserved.has(name) ? Option.none() : registry.get(name)),
       })
 
       const nested = makeToolPipeline(store, workTools, directories)
@@ -93,12 +96,13 @@ export class AgentLoop extends Context.Service<
 
       const imageInput = Option.exists(model, (capability) => capability.imageInput)
 
-      const { streamResponse, settleQuestion } = makeResponseRunner(
+      const { streamResponse, settleWaits } = makeResponseRunner(
         store,
         provider,
         output.project,
         deltas,
         quota.observe,
+        delegation?.taskLimit,
       )
 
       const recover = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>
@@ -213,11 +217,17 @@ export class AgentLoop extends Context.Service<
               const resumed = paused?.id === Option.getOrUndefined(id) ? paused : undefined
               const recovered = resumed ? [] : yield* recover(threadId, events)
 
-              const history = [...events, ...recovered]
+              const settled = [...events, ...recovered]
+              const collected = yield* collectTaskResults(store, threadId, settled, output.project)
+              const history = [...settled, ...collected]
               const pending = pendingInput(history)
               const [first] = pending
 
-              if (projectPendingQuestion(history) || (Option.isNone(id) && first === undefined)) {
+              if (
+                projectPendingQuestion(history) ||
+                projectPendingTasks(history).length > 0 ||
+                (Option.isNone(id) && first === undefined)
+              ) {
                 return idle
               }
 
@@ -259,7 +269,7 @@ export class AgentLoop extends Context.Service<
                   return yield* failure
                 }
 
-                const parked = yield* settleQuestion(
+                const parked = yield* settleWaits(
                   phase,
                   settled,
                   cells.closeRun({ threadId, runId: run.id }, 'Interrupted'),

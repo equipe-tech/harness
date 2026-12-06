@@ -31,7 +31,7 @@ One Bun server per machine owns execution, and every client controls it through 
 ## Consequences
 
 Remote access, mobile clients, and a desktop shell can connect later without moving execution.
-The server is a single point of failure on the machine. A crash stops every agent until restart, which [ADR-0006](0006-commit-orchestration-state-before-side-effects.md) makes recoverable.
+The server is a single point of failure on the machine. A crash stops every agent until restart. [ADR-0012](0012-run-the-agent-loop-item-by-item.md) makes each run recoverable, and [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) makes delegated tasks recoverable.
 The browser client requires the server to stay running. A service manager or a desktop shell is a later decision.
 
 ## References
