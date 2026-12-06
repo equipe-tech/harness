@@ -825,7 +825,7 @@ button:disabled {
 }
 @media (prefers-reduced-motion: no-preference) {
   .working-text,
-  .work[data-live] .step[data-status='Running'] .step-verb {
+  .step[data-status='Running'] .step-verb {
     background: linear-gradient(
         90deg,
         var(--ink-text-muted) 40%,

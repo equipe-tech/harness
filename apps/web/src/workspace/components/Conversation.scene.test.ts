@@ -81,6 +81,29 @@ test('keeps the work block of a running thread open and folds it when the run en
     .toHaveText('Worked for 1m 24s · ran 1 command')
 })
 
+test('keeps a tool call running after a message closes its work block', () => {
+  const step = Locator.className('step')
+
+  const timeline: ThreadDetail['timeline'] = [
+    {
+      _tag: 'Work',
+      sequence: 3,
+      open: false,
+      startedAt: 1000,
+      finishedAt: 2000,
+      steps: [{ ...command, status: 'Running', finishedAt: null }],
+    },
+    { _tag: 'Message', sequence: 4, role: 'Assistant', text: 'The tests are running.' },
+  ]
+
+  scene({ ...thread, timeline })
+    .expect(step)
+    .toHaveText('Running a command')
+    .props({ markRead: false, thread: { ...thread, status: 'Idle', timeline } })
+    .expect(step)
+    .toHaveText('Ran a commandinterrupted')
+})
+
 test('counts the run time on the working line until the run ends', () => {
   scene(thread)
     .given({ now: 84_000 })

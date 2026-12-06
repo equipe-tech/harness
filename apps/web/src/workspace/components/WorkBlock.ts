@@ -42,8 +42,8 @@ const thought = <M>(h: Html.H<M>, text: string) =>
           h.p.class('thought-text').children(text),
         )
 
-const toolRow = <M>(h: Html.H<M>, step: Tool, live: boolean) => {
-  const { verb, target, status, note } = toolLabel(step, live)
+const toolRow = <M>(h: Html.H<M>, step: Tool, active: boolean) => {
+  const { verb, target, status, note } = toolLabel(step, active)
 
   return h.li
     .key(String(step.sequence))
@@ -69,10 +69,10 @@ const noteRow = <M>(h: Html.H<M>, sequence: number, name: IconName, text: string
     .class('step')
     .children(icon(h, name), h.span.class('step-label').children(text))
 
-const stepRow = <M>(h: Html.H<M>, step: WorkStep, live: boolean) => {
+const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean) => {
   switch (step._tag) {
     case 'Tool':
-      return toolRow(h, step, live)
+      return toolRow(h, step, active)
     case 'Thought':
       return h.li
         .key(String(step.sequence))
@@ -85,11 +85,11 @@ const stepRow = <M>(h: Html.H<M>, step: WorkStep, live: boolean) => {
   }
 }
 
-export const workBlock = <M>(h: Html.H<M>, work: Work, live: boolean) =>
+export const workBlock = <M>(h: Html.H<M>, work: Work, active: boolean) =>
   h.details
     .key(`work-${work.sequence}`)
     .class('work')
-    .attrs({ open: live ? '' : undefined, 'data-live': live ? '' : undefined })
+    .attr('open', work.open && active ? '' : undefined)
     .children(
       h.summary
         .class('work-summary')
@@ -97,5 +97,5 @@ export const workBlock = <M>(h: Html.H<M>, work: Work, live: boolean) =>
       h.ol
         .class('work-steps')
         .attr('aria-label', 'Steps')
-        .children(work.steps.map((step) => stepRow(h, step, live))),
+        .children(work.steps.map((step) => stepRow(h, step, active))),
     )

@@ -104,9 +104,9 @@ const notes: Record<Tool['status'], string | undefined> = {
   Interrupted: 'interrupted',
 }
 
-export const toolLabel = ({ kind, name, target, ...step }: Tool, live: boolean) => {
+export const toolLabel = ({ kind, name, target, ...step }: Tool, active: boolean) => {
   const [running, done, bare] = verbs[kind]
-  const status = step.status === 'Running' && !live ? 'Interrupted' : step.status
+  const status = step.status === 'Running' && !active ? 'Interrupted' : step.status
   const verb = status === 'Running' ? running : done
 
   return {
