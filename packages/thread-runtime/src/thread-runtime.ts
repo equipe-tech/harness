@@ -377,7 +377,10 @@ export const workToolServices = (filename: string) =>
 const workTools = workToolsLayer.pipe(Layer.provide(BunServices.layer))
 
 export const runtimeToolDefinitions = (filename: string) =>
-  Effect.map(ToolRegistry, ({ definitions }) => modelToolDefinitions(definitions)).pipe(
+  Effect.map(ToolRegistry, ({ definitions }) => ({
+    coordinator: modelToolDefinitions(definitions, true),
+    worker: modelToolDefinitions(definitions),
+  })).pipe(
     Effect.provide(workTools),
     Effect.provide([ThreadStore.sqlite(filename), workToolServices(filename)]),
   )

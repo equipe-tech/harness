@@ -54,6 +54,7 @@ const SavedThread = Schema.Struct({
   speed: Schema.NonEmptyString,
   systemPrompt: Schema.NullOr(Schema.String),
   toolMode: Schema.NullOr(Schema.Literals(['code', 'direct'])),
+  coordinator: Schema.NullOr(ThreadId),
 })
 
 const ActivityRow = Schema.Struct({
@@ -144,12 +145,14 @@ const savedTables = (sql: SqlClient.SqlClient) =>
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events')
     UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
     UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
+    UNION ALL SELECT 'threads.coordinator' FROM pragma_table_info('threads') WHERE name = 'coordinator'
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`.pipe(
     Effect.map((rows) => ({
       threads: rows.some(({ name }) => name === 'threads'),
       events: rows.some(({ name }) => name === 'thread_events'),
       projects: rows.some(({ name }) => name === 'threads.project'),
       readSequence: rows.some(({ name }) => name === 'threads.read_sequence'),
+      coordinator: rows.some(({ name }) => name === 'threads.coordinator'),
       recordedAt: rows.some(({ name }) => name === 'thread_events.recorded_at'),
     })),
   )
@@ -195,6 +198,7 @@ const makeReader = Effect.fnUntraced(function* (
 
   const project = tables.projects ? sql`COALESCE(t.project, t.cwd)` : sql`t.cwd`
   const readSequence = tables.readSequence ? sql`t.read_sequence` : sql`0`
+  const coordinator = tables.coordinator ? sql`t.coordinator` : sql`NULL`
   const recordedAt = tables.recordedAt ? sql`recorded_at` : sql`NULL`
 
   const lastSequence = tables.events
@@ -263,7 +267,7 @@ const makeReader = Effect.fnUntraced(function* (
     Request: ThreadId,
     Result: SavedThread,
     execute: (id) => sql`SELECT ${threadFields}, t.speed, t.system_prompt AS systemPrompt,
-      t.tool_mode AS toolMode FROM threads t WHERE t.id = ${id}`,
+      t.tool_mode AS toolMode, ${coordinator} AS coordinator FROM threads t WHERE t.id = ${id}`,
   })
 
   const revision = SqlSchema.findOneOption({
