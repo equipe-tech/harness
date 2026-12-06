@@ -392,6 +392,7 @@ describe('an image attachment', () => {
   let first: Awaited<ReturnType<typeof result>>
   let resumed: Awaited<ReturnType<typeof result>>
   let fallback: Awaited<ReturnType<typeof result>>
+  let withheld: Awaited<ReturnType<typeof result>>
   let refusedName: Awaited<ReturnType<typeof result>>
   let exchanges: string
 
@@ -452,6 +453,24 @@ describe('an image attachment', () => {
     )
 
     exchanges = await readFile(log, 'utf8')
+
+    const files = ['broken.png', 'also-broken.png'].map((name) => join(home, name))
+
+    await Promise.all(files.map((path) => writeFile(path, imageUpload.bytes.subarray(0, 8))))
+
+    withheld = await result(
+      start(
+        state,
+        other,
+        [
+          '--thread',
+          threadFrom(first.err),
+          ...files.flatMap((path) => ['--attach', path]),
+          'Try these images.',
+        ],
+        { STUB_IMAGE_REJECTION: 'truncated' },
+      ),
+    )
   })
 
   test('sends repeatable image flags and reimports their bytes in a new Claude process', () => {
@@ -474,6 +493,14 @@ describe('an image attachment', () => {
     expect(fallback.code).toBe(0)
     expect(fallback.out).toContain('USER: Read the image.')
     expect(exchanges.match(/"held":false/g)).toHaveLength(2)
+  })
+
+  test('prints the filenames the provider could not use, including earlier images now skipped', () => {
+    expect(withheld.code).toBe(0)
+
+    expect(withheld.err.split('\n')).toContain(
+      'The provider rejected an image, so Harness skipped "calibration.png", "broken.png", "also-broken.png".',
+    )
   })
 
   test('escapes control characters in invalid attachment names', () => {

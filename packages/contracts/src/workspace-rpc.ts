@@ -6,6 +6,7 @@ import {
   attachmentCountLimit,
   AttachmentContent,
   AttachmentId,
+  AttachmentName,
   AttachmentRejection,
   AttachmentUpload,
   InputAttachment,
@@ -44,7 +45,7 @@ const TimelineEntry = Schema.TaggedUnion({
     text: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
   },
-  AttachmentsWithheld: { sequence: ThreadSequence, reason: Schema.Literal('ImageRejected') },
+  AttachmentsWithheld: { sequence: ThreadSequence, names: Schema.Array(AttachmentName) },
   Tool: {
     sequence: ThreadSequence,
     name: Schema.String,

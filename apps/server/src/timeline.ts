@@ -1,3 +1,4 @@
+import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
 import type { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
@@ -39,14 +40,6 @@ const messages = (history: ReadonlyArray<ThreadEvent>) => {
 
         pending.delete(event.inputId)
       }
-    }
-
-    if (event._tag === 'AttachmentsWithheld') {
-      entries.push({
-        _tag: 'AttachmentsWithheld',
-        sequence: event.sequence,
-        reason: 'ImageRejected',
-      })
     }
 
     if (event._tag === 'QuestionAnswered') {
@@ -147,7 +140,14 @@ const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
   return tools.values()
 }
 
+const withholdingNotices = (history: ReadonlyArray<ThreadEvent>) =>
+  Array.from(projectAttachmentWithholdings(history), ([sequence, names]) => ({
+    _tag: 'AttachmentsWithheld' as const,
+    sequence,
+    names,
+  }))
+
 export const projectTimeline = (history: ReadonlyArray<ThreadEvent>): ThreadDetail['timeline'] =>
-  [...messages(history), ...toolCalls(history)].sort(
+  [...messages(history), ...toolCalls(history), ...withholdingNotices(history)].sort(
     (left, right) => left.sequence - right.sequence,
   )

@@ -50,14 +50,11 @@ test('continues a thread after its provider rejects a truncated PNG', async () =
       const first = yield* watch(url, id).pipe(
         Stream.filter(({ status }) => status === 'Done' || status === 'Failed'),
         Stream.runHead,
+        Effect.map(Option.getOrUndefined),
       )
 
-      if (Option.getOrUndefined(first)?.status !== 'Done') {
-        return {
-          first: Option.getOrUndefined(first)?.status,
-          requests,
-          history: yield* store.read(id),
-        }
+      if (first?.status !== 'Done') {
+        return { first, requests, history: yield* store.read(id) }
       }
 
       yield* submit('Read this corrected image.', [fixed.id])
@@ -71,11 +68,15 @@ test('continues a thread after its provider rejects a truncated PNG', async () =
         Stream.runHead,
       )
 
-      return { first: 'Done', requests, history: yield* store.read(id) }
+      return { first, requests, history: yield* store.read(id) }
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('10 seconds')),
   )
 
-  expect(observed.first).toBe('Done')
+  expect(observed.first?.status).toBe('Done')
+
+  expect(observed.first?.timeline.filter(({ _tag }) => _tag === 'AttachmentsWithheld')).toEqual([
+    { _tag: 'AttachmentsWithheld', sequence: 3, names: ['broken.png'] },
+  ])
 
   expect(observed.requests.map((request) => request.flatMap(({ names }) => names))).toEqual([
     ['broken.png'],

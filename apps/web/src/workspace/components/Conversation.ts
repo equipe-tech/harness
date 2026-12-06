@@ -1,4 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
@@ -74,7 +75,7 @@ const timelineContent = <M>(h: Html.H<M>, items: ReadonlyArray<Entry>) => {
           h.p
             .key(String(entry.sequence))
             .class('workspace-notice')
-            .children(`Images withheld because the provider rejected them (${entry.reason}).`),
+            .children(attachmentWithholdingNotice(entry.names)),
         )
 
         continue

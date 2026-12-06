@@ -50,6 +50,9 @@ export const AttachmentName = Schema.NonEmptyString.check(
   Schema.isPattern(/^[^/\\\p{Cc}]+$/u),
 )
 
+export const attachmentWithholdingNotice = (names: ReadonlyArray<string>) =>
+  `The provider rejected an image, so Harness skipped ${names.length > 0 ? names.map((name) => JSON.stringify(name)).join(', ') : 'the attached files'}.`
+
 export const InputAttachment = Schema.Struct({
   id: AttachmentId,
   name: AttachmentName,

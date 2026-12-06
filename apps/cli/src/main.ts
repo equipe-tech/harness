@@ -23,7 +23,7 @@ import {
   withThreadLock,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import type { RunOutput, StoredThread } from '@harness/thread-runtime/thread-runtime'
+import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
 import {
   newThreadDefaults,
   resolveModelSettings,
@@ -49,7 +49,7 @@ import { Argument, Command, Flag } from 'effect/cli'
 
 import { attachmentErrorMessage, uploadPaths } from './cli-attachments.ts'
 import { terminalInline } from './terminal-inline.ts'
-import { makeTimeline } from './timeline.ts'
+import { makeThreadTimeline } from './timeline.ts'
 
 type RunOptions = NewThreadSettings
 
@@ -217,27 +217,11 @@ const runThread = (id: ThreadId, { prompt, signal, attachments }: RunInput) =>
     const terminal = process.stdout.isTTY === true
     const writer = makeWriter(terminal)
     const started = yield* Clock.monotonicTimeNanos
-    const renderEntry = makeTimeline(writer, Date.now, { streamDeltas: terminal })
-
-    let endSequence: number | undefined
-
-    const render = (entry: RunOutput) =>
-      Effect.sync(() => {
-        if (entry.threadId === id) {
-          renderEntry(entry)
-
-          if (
-            entry._tag === 'EventAppended' &&
-            (entry.event._tag === 'RunEnded' || entry.event._tag === 'RunCancelled')
-          ) {
-            endSequence = entry.event.sequence
-          }
-        }
-      })
+    const timeline = makeThreadTimeline(writer, Date.now, { id, store, streamDeltas: terminal })
 
     const outputWriter = yield* Effect.forever(
       Effect.uninterruptibleMask((restore) =>
-        restore(PubSub.take(subscription)).pipe(Effect.flatMap(render)),
+        restore(PubSub.take(subscription)).pipe(Effect.flatMap(timeline.render)),
       ),
     ).pipe(Effect.forkChild({ startImmediately: true }))
 
@@ -289,7 +273,9 @@ const runThread = (id: ThreadId, { prompt, signal, attachments }: RunInput) =>
 
     yield* Fiber.interrupt(outputWriter)
 
-    yield* Effect.forEach(yield* PubSub.takeUpTo(subscription, Infinity), render, { discard: true })
+    yield* Effect.forEach(yield* PubSub.takeUpTo(subscription, Infinity), timeline.render, {
+      discard: true,
+    })
 
     if (Result.isFailure(result)) {
       const error = result.failure
@@ -321,8 +307,8 @@ const runThread = (id: ThreadId, { prompt, signal, attachments }: RunInput) =>
       `Thread ${id} | Resume: ${resume} | Responses: ${responses} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`,
     )
 
-    if (endSequence !== undefined) {
-      yield* catalog.markRead(id, endSequence)
+    if (timeline.endSequence !== undefined) {
+      yield* catalog.markRead(id, timeline.endSequence)
     }
   })
 
