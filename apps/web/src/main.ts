@@ -1,11 +1,14 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
 import { accessToken, bindAccess, lockAccess } from './Access.ts'
 import { App, RememberThread } from './App.ts'
-import { ThreadWatch, WorkspaceWatch } from './workspace/services/WorkspaceClient.ts'
+import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const rememberThread = RememberThread.toLayer(({ id }) =>
   Effect.sync(() => {
@@ -44,8 +47,25 @@ if (container) {
   const query = new URLSearchParams(location.search)
   const selected = Option.getOrNull(Schema.decodeUnknownOption(ThreadId)(query.get('thread')))
 
+  const socketUrl = new URL(workspaceSocketPath, location.origin)
+
+  socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:'
+
+  const socket = RpcClient.layerProtocolSocket().pipe(
+    Layer.provide([
+      RpcSerialization.layerJson,
+      Socket.layerWebSocket(socketUrl.href).pipe(
+        Layer.provide(Socket.layerWebSocketConstructorGlobal),
+      ),
+    ]),
+  )
+
   BrowserHost.mount(App, { selected }, container).pipe(
-    Layer.provide([http, rememberThread, ThreadWatch.layer, WorkspaceWatch.layer]),
+    Layer.provide([
+      http,
+      rememberThread,
+      workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
+    ]),
     Layer.launch,
     Effect.runFork,
   )
