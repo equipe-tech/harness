@@ -205,6 +205,7 @@ export const threadExecutionLayer = <E>(
         current: Attempt,
         exit: Exit.Exit<unknown, unknown>,
         inbox: Queue.Queue<Attempt, Cause.Done>,
+        previouslyPaused: boolean,
       ) =>
         Effect.gen(function* () {
           const { request, accepted } = current
@@ -213,15 +214,12 @@ export const threadExecutionLayer = <E>(
             return false
           }
 
-          if (!(yield* Deferred.isDone(accepted))) {
-            yield* Deferred.fail(accepted, rejection(exit.cause))
+          const rejected = !(yield* Deferred.isDone(accepted))
 
-            return false
-          }
-
-          const saved = yield* savedEvents(database, request.id).pipe(
-            Effect.orElseSucceed(() => []),
-          )
+          const saved =
+            !rejected || previouslyPaused
+              ? yield* savedEvents(database, request.id).pipe(Effect.orElseSucceed(() => []))
+              : []
 
           const retain = !cancelledAfter(saved, request.inputId) && Option.isSome(activeRun(saved))
 
@@ -229,6 +227,10 @@ export const threadExecutionLayer = <E>(
             paused.set(request.id, inbox)
 
             attempts.delete(request.id)
+          }
+
+          if (rejected) {
+            yield* Deferred.fail(accepted, rejection(exit.cause))
           }
 
           return retain
@@ -256,7 +258,7 @@ export const threadExecutionLayer = <E>(
               attempt(current).pipe(
                 Effect.provideContext(context),
                 Effect.exit,
-                Effect.flatMap((exit) => settle(current, exit, inbox)),
+                Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
               ),
             ).pipe(
               Effect.catchTag('ThreadLockError', () =>

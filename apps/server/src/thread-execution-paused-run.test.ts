@@ -2,12 +2,13 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { ProviderError } from '@harness/agent-loop/model-provider'
+import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
+import { AttachmentId } from '@harness/contracts/input-attachment'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -96,7 +97,19 @@ const executionThread = (providerLayer: typeof provider.layer) =>
   })
 
 const scenario = Effect.gen(function* () {
-  const { database, id, execution } = yield* executionThread(provider.layer)
+  const vision = Layer.effect(
+    ModelProvider,
+    Effect.map(ModelProvider, (p) => ({
+      ...p,
+      models: p.models.map((model) => ({
+        ...model,
+        imageInput: true,
+        imageRequestByteLimit: 1024,
+      })),
+    })),
+  ).pipe(Layer.provide(provider.layer))
+
+  const { database, id, execution } = yield* executionThread(vision)
 
   yield* execution.submit({ id, inputId: InputId.make('start-cell'), text: 'Start the cell.' })
 
@@ -106,16 +119,28 @@ const scenario = Effect.gen(function* () {
 
   const terminal = yield* withThreadLock(database, id, Effect.void).pipe(Effect.result)
 
+  const rejected = yield* execution
+    .submit({
+      id,
+      inputId: InputId.make('bad-image'),
+      text: 'Collect it with an image.',
+      attachmentIds: [AttachmentId.make('0'.repeat(64))],
+    })
+    .pipe(Effect.result)
+
+  yield* settled(database, id, () => true)
+
   yield* execution.submit({ id, inputId: InputId.make('collect-cell'), text: 'Collect it.' })
 
   const finished = yield* settled(database, id, (events) => Option.isNone(activeRun(events)))
 
-  return { failed, terminal, finished }
+  return { failed, terminal, rejected, finished }
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
 test('keeps a failed browser run and its cells until the next send resumes it', async () => {
-  const { failed, terminal, finished } = await Effect.runPromise(scenario)
+  const { failed, terminal, rejected, finished } = await Effect.runPromise(scenario)
 
+  expect(rejected).toMatchObject({ _tag: 'Failure', failure: { reason: 'UnknownAttachment' } })
   expect(Option.isSome(activeRun(failed))).toBe(true)
 
   expect(Result.isFailure(terminal) ? terminal.failure : undefined).toMatchObject({
