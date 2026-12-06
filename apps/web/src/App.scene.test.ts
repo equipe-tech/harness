@@ -4,6 +4,7 @@ import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { AppNoDeps } from './App.ts'
 import {
@@ -52,6 +53,46 @@ const scene = (detail: ThreadDetail) =>
   HtmlScene.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
     .loaded('thread', detail)
+
+const titleStatus = Locator.and(HtmlLocator.role('status'), Locator.className('title-status'))
+
+const glyphRows = (status: ThreadDetail['status']) => {
+  const cells = scene({ ...thread, status }).all(Locator.inside(titleStatus, Locator.tag('rect')))
+
+  const lit = new Set(
+    cells
+      .filter((cell) => cell.attrs?.['class']?.split(' ').includes('lit'))
+      .map((cell) => `${cell.attrs?.['x']},${cell.attrs?.['y']}`),
+  )
+
+  return [0, 3, 6, 9].map((y) =>
+    [0, 3, 6, 9].map((x) => (lit.has(`${x},${y}`) ? '#' : '.')).join(''),
+  )
+}
+
+test('lights the dither cells that the System defines for each thread status', () => {
+  expect(glyphRows('Running')).toEqual(['###.', '.#..', '#...', '...#'])
+  expect(glyphRows('Waiting')).toEqual(['#.#.', '.#.#', '#.#.', '.#.#'])
+  expect(glyphRows('Done')).toEqual(['####', '####', '####', '####'])
+  expect(glyphRows('Failed')).toEqual(['#..#', '.##.', '.##.', '#..#'])
+  expect(glyphRows('Idle')).toEqual(['....', '....', '....', '....'])
+})
+
+test('replaces the summary status in the title bar when the thread detail arrives', () => {
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .expect(titleStatus)
+    .toHaveText('Idle')
+    .loaded('thread', { ...thread, status: 'Waiting' })
+    .expect(titleStatus)
+    .toHaveText('Waiting for you')
+})
+
+test('names the project, branch, and host of the thread in the title bar', () => {
+  scene({ ...thread, branch: 'fix/composer', host: 'studio' })
+    .expect(Locator.text('harness · fix/composer · studio'))
+    .toHaveAttribute('title', '/work/harness')
+})
 
 test('sends the draft on Enter and keeps Shift+Enter for a new line', () => {
   const view = scene(thread).type(draft, 'Run the checks.').keydown(draft, 'Enter', { shift: true })

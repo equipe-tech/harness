@@ -19,6 +19,7 @@ import type { View } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
 import type { Html } from 'effect/ui/html'
 
+import { buttonClass } from '#components/Button'
 import { icon, providerIcon } from '#components/Icon'
 
 import { SelectedFiles } from '../attachment-draft.ts'
@@ -95,28 +96,14 @@ export class UploadAttachments extends Command.Service<UploadAttachments>()(
 
 type IconName = Parameters<typeof icon>[1]
 
-const meter = <M>(h: Html.H<M>, label: string, value: number) =>
-  h.span
-    .class('metric')
-    .children(
-      h.span(label),
-      h.meter.attrs({ min: '0', max: '100', value: String(value), 'aria-label': label }),
-      h.span.class('metric-value').children(`${value}%`),
-    )
-
 export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [
   icon(h, name),
   h.span.class('truncate').children(label),
   detail && h.span.class('muted context-detail').children(`· ${detail}`),
 ]
 
-const contextItem = <M>(h: Html.H<M>, name: IconName, label: string, title?: string) =>
-  h.div
-    .class('context-item')
-    .attrs({ title })
-    .children(...contextLabel(h, name, label))
-
 type Field<M> = {
+  readonly rows: 1 | 2
   readonly text: string
   readonly placeholder: string
   readonly readOnly: boolean
@@ -127,7 +114,7 @@ type Field<M> = {
 export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
   h.textarea
     .attrs({
-      rows: '2',
+      rows: String(field.rows),
       readonly: field.readOnly ? '' : undefined,
       'aria-label': 'Message draft',
       placeholder: field.placeholder || undefined,
@@ -142,7 +129,7 @@ export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
       { preventDefault: true },
     )
 
-type Model = Pick<ThreadDetail, 'provider' | 'model' | 'thinking' | 'meters'>
+type Model = Pick<ThreadDetail, 'provider' | 'model' | 'thinking'>
 
 type AttachmentControls<M> = {
   readonly attachments: ReadonlyArray<InputAttachment>
@@ -154,25 +141,27 @@ type AttachmentControls<M> = {
 }
 
 const attachmentPicker = <M>(h: Html.H<M>, controls?: AttachmentControls<M>) =>
-  h.label.class('add-attachment').children(
-    icon(h, 'plus'),
-    h.input
-      .key(String(controls?.uploading ?? false))
-      .class('attachment-input')
-      .attrs({
-        type: 'file',
-        multiple: '',
-        accept: ImageMediaType.literals.join(','),
-        'aria-label': 'Add attachment',
-      })
-      .disabled(
-        controls === undefined ||
-          controls.locked ||
-          !controls.canAttach ||
-          controls.attachments.length >= attachmentCountLimit,
-      )
-      .on('change', ({ files }) => (files.length === 0 ? undefined : controls?.pick(files))),
-  )
+  h.label
+    .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }), 'add-attachment')
+    .children(
+      icon(h, 'plus'),
+      h.input
+        .key(String(controls?.uploading ?? false))
+        .class('attachment-input')
+        .attrs({
+          type: 'file',
+          multiple: '',
+          accept: ImageMediaType.literals.join(','),
+          'aria-label': 'Add attachment',
+        })
+        .disabled(
+          controls === undefined ||
+            controls.locked ||
+            !controls.canAttach ||
+            controls.attachments.length >= attachmentCountLimit,
+        )
+        .on('change', ({ files }) => (files.length === 0 ? undefined : controls?.pick(files))),
+    )
 
 export const attachmentList = <M>(h: Html.H<M>, controls: AttachmentControls<M>) =>
   controls.attachments.length > 0 &&
@@ -195,8 +184,8 @@ export const attachmentList = <M>(h: Html.H<M>, controls: AttachmentControls<M>)
 export const composerToolbar = <M>(
   h: Html.H<M>,
   model: Model,
-  running: boolean,
-  attachments?: AttachmentControls<M>,
+  attachments: AttachmentControls<M> | undefined,
+  actions: View.Children<M, never>,
 ) =>
   h.div
     .class('composer-toolbar')
@@ -206,17 +195,10 @@ export const composerToolbar = <M>(
         .class('model-label')
         .children(
           providerIcon(h, model.provider),
-          h.span(model.model),
+          h.span.class('truncate').children(model.model),
           h.span.class('muted').children(`· ${model.thinking}`),
         ),
-      running && h.span.class('composer-status').attr('role', 'status').children('Running'),
-      model.meters &&
-        h.div
-          .class('metrics')
-          .children(
-            model.meters.context !== undefined && meter(h, 'Context', model.meters.context),
-            model.meters.quota && meter(h, 'Quota', model.meters.quota.usedPercent),
-          ),
+      h.div.class('composer-actions').children(...actions),
     )
 
 type Send = {
@@ -226,7 +208,7 @@ type Send = {
 
 export const sendButton = <M>(h: Html.H<M>, send: Send) =>
   h.button
-    .class('send')
+    .class(buttonClass({ iconOnly: true }), 'send')
     .attrs({
       type: 'submit',
       'aria-label': send.sending ? 'Sending message' : 'Send message',
@@ -243,7 +225,10 @@ type Stop<M> = {
 
 export const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
   h.button
-    .class(stop.primary ? 'send stop' : 'send stop quiet')
+    .class(
+      buttonClass({ variant: stop.primary ? 'primary' : 'secondary', iconOnly: true }),
+      'send stop',
+    )
     .attrs({
       type: 'button',
       'aria-label': stop.stopping ? 'Stopping run' : 'Stop run',
@@ -259,7 +244,7 @@ type Frame<M> = {
   readonly notice: string | undefined
   readonly submit: (() => M) | undefined
   readonly raised: View.Children<M, never>
-  readonly context: View.Children<M, never>
+  readonly context: View.Children<M, never> | undefined
 }
 
 export const composerFrame = <M>(h: Html.H<M>, frame: Frame<M>) =>
@@ -274,7 +259,7 @@ export const composerFrame = <M>(h: Html.H<M>, frame: Frame<M>) =>
         .on('submit', () => frame.submit?.())
         .children(
           h.div.class('composer-raised').children(...frame.raised),
-          h.div.class('composer-context').children(...frame.context),
+          frame.context && h.div.class('composer-context').children(...frame.context),
         ),
     )
 
@@ -291,41 +276,35 @@ type Controls<M> = {
   readonly attachments: AttachmentControls<M>
 }
 
-const threadContext = <M>(h: Html.H<M>, thread: ThreadDetail) => [
-  contextItem(h, 'folder', thread.projectName, thread.project),
-  thread.branch && contextItem(h, 'branch', thread.branch),
-  h.div
-    .class('context-item host-context')
-    .children(icon(h, 'screen'), thread.host && h.span(thread.host)),
-]
-
 const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail) =>
   composerFrame(h, {
-    label: 'Thread context',
+    label: 'Reply',
     live: false,
     notice: undefined,
     submit: undefined,
     raised: [
       messageField(h, {
+        rows: 1,
         text: thread.draft ?? '',
         placeholder: '',
         readOnly: true,
         edit: undefined,
         submit: undefined,
       }),
-      composerToolbar(h, thread, false),
+      composerToolbar(h, thread, undefined, [sendButton(h, { sending: false, disabled: true })]),
     ],
-    context: [...threadContext(h, thread), sendButton(h, { sending: false, disabled: true })],
+    context: undefined,
   })
 
 const liveComposer = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<M>) =>
   composerFrame(h, {
-    label: 'Thread context',
+    label: 'Reply',
     live: true,
     notice: controls.notice,
     submit: controls.submit,
     raised: [
       messageField(h, {
+        rows: 1,
         text: controls.text,
         placeholder: 'Continue this thread',
         readOnly: controls.sending,
@@ -333,22 +312,21 @@ const liveComposer = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<
         submit: controls.submit,
       }),
       attachmentList(h, controls.attachments),
-      composerToolbar(h, thread, controls.running, controls.attachments),
+      composerToolbar(h, thread, controls.attachments, [
+        (controls.running || controls.stop !== undefined) &&
+          stopButton(h, {
+            stopping: controls.stopping,
+            primary: controls.running,
+            stop: controls.stop,
+          }),
+        !controls.running &&
+          sendButton(h, {
+            sending: controls.sending,
+            disabled: controls.locked || controls.text.trim().length === 0,
+          }),
+      ]),
     ],
-    context: [
-      ...threadContext(h, thread),
-      (controls.running || controls.stop !== undefined) &&
-        stopButton(h, {
-          stopping: controls.stopping,
-          primary: controls.running,
-          stop: controls.stop,
-        }),
-      !controls.running &&
-        sendButton(h, {
-          sending: controls.sending,
-          disabled: controls.locked || controls.text.trim().length === 0,
-        }),
-    ],
+    context: undefined,
   })
 
 export const composer = <M>(

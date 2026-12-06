@@ -43,7 +43,7 @@ const threads = [
     'serra-corretora',
     'Audit emission copy',
     'Claude',
-    'Done',
+    'Idle',
     previewTime - 2 * hour,
   ),
   thread('court-numbers', 'vetor-jurimetria', 'Map CNJ numbers to courts', 'Claude', 'Waiting'),
@@ -53,7 +53,7 @@ const threads = [
     'vetor-jurimetria',
     'Normalize party names',
     'Claude',
-    'Done',
+    'Idle',
     previewTime - 24 * hour,
   ),
   thread(
@@ -61,7 +61,7 @@ const threads = [
     'atlas-api',
     'Rate limit per tenant',
     'Codex',
-    'Done',
+    'Idle',
     previewTime - 72 * hour,
   ),
 ]

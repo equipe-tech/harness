@@ -46,6 +46,25 @@ An Effect UI app lays out its `src/` directory like the guide fixtures:
 - Declare `#components/*`, `#domain/*`, and `#queries/*` once in the app's `package.json` `imports`. Every other import is relative, with its `.ts` extension.
 - Keep a Command in the file of the component that runs it. Never create a shared `commands/` folder.
 
+## Design system
+
+The Wonder file `Harness · Shell` is the source for the visual system. Its `System Design` page defines the tokens and the components.
+
+| Path in `apps/web/src` | Contents |
+| --- | --- |
+| `tokens.css` | The System tokens: gray ramps, surfaces, ink, edges, states, status, controls, elevation, type, space, and radius |
+| `styles.css` | The component and shell rules, written with those tokens |
+| `components/Button.ts`, `Badge.ts`, `Input.ts` | The class lists of the System components and their variants |
+| `components/ThreadStatus.ts` | The dither glyph for the five thread statuses |
+
+- A token keeps the Wonder name without the theme prefix. `dark/surface/sheet` and `light/surface/sheet` become `--surface-sheet`.
+- A color token defaults to its dark value. An `@supports` block at the end of `tokens.css` redefines it with `light-dark()` for both themes.
+- Change the dark value of a color token in both places. The `color-scheme` of the page selects the theme.
+- The app sets `color-scheme: dark` in `styles.css` and in both HTML entries, so only the dark theme renders.
+- Use a token for every color, size, space, and radius that the System defines. Never add a token that the Wonder file does not have.
+- Status colors mark the state of an agent or a pull request only. Every other element is gray.
+- The server blocks inline styles. Express a state with a class or an attribute.
+
 ## Layers
 
 - A component provides its own domain Layers with `Component.provide`. The plain name is the provided component.

@@ -21,6 +21,7 @@ import {
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { SidebarView, sidebar } from './workspace/components/Sidebar.ts'
+import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
@@ -30,6 +31,7 @@ import {
   ThreadDraft,
   updateDraft,
 } from './workspace/thread-draft.ts'
+import { workspaceNotice } from './workspace/workspace-notice.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
@@ -348,7 +350,11 @@ type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
 const isComposing = (workspace: WorkspaceResult, composing: boolean, selected: ThreadId | null) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
 
-const sheetHeader = (h: H, state: typeof AppModel.Type, title: string) =>
+const sheetHeader = (
+  h: H,
+  state: typeof AppModel.Type,
+  bar: Parameters<typeof threadTitleBar>[1],
+) =>
   h.header.class('sheet-header').children(
     h.button
       .class('toggle-sidebar')
@@ -360,7 +366,7 @@ const sheetHeader = (h: H, state: typeof AppModel.Type, title: string) =>
       })
       .on('click', AppMessage.ToggledSidebar())
       .children(icon(h, 'panel')),
-    h.h1.class('truncate').children(title),
+    ...threadTitleBar(h, bar),
   )
 
 const newChat = (h: H, project: string | null) =>
@@ -374,15 +380,18 @@ const newChat = (h: H, project: string | null) =>
         .children('Could not open a new chat. Refresh to try again.'),
   })
 
+const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
+  AsyncResult.isSuccess(thread) && thread.value.id === selected ? thread.value : undefined
+
 const threadView = (
   h: H,
   workspace: WorkspaceResult,
   thread: ThreadResult,
   state: typeof AppModel.Type,
 ) => {
-  if (AsyncResult.isSuccess(thread) && thread.value.id === state.selected) {
-    const data = thread.value
+  const data = openThread(thread, state.selected)
 
+  if (data) {
     return [
       conversation(h, data, AsyncResult.isSuccess(workspace) && !workspace.value.preview),
       composer(
@@ -416,14 +425,23 @@ const sheet = (
     ? workspace.value.threads.find(({ id }) => id === state.selected)
     : undefined
 
-  const composing = isComposing(workspace, state.composing, state.selected)
+  if (isComposing(workspace, state.composing, state.selected)) {
+    return h.main
+      .class('sheet sheet-home')
+      .children(
+        sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
+        newChat(h, summary?.project ?? null),
+      )
+  }
 
-  return h.main
-    .class('sheet')
-    .children(
-      sheetHeader(h, state, composing ? 'New chat' : (summary?.title ?? 'Harness')),
-      composing ? newChat(h, summary?.project ?? null) : threadView(h, workspace, thread, state),
-    )
+  return h.main.class('sheet').children(
+    sheetHeader(h, state, {
+      title: summary?.title ?? 'Harness',
+      summary,
+      detail: openThread(thread, state.selected),
+    }),
+    threadView(h, workspace, thread, state),
+  )
 }
 
 const renderDraft = (
@@ -460,30 +478,6 @@ const renderDraft = (
         AppMessage.RemovedAttachment({ id: thread.id, attachmentId }),
     },
   }
-}
-
-const workspaceNotice = (
-  workspace: AsyncResult.AsyncResult<unknown, unknown>,
-  thread: AsyncResult.AsyncResult<unknown, unknown>,
-  id: ThreadId | null,
-) => {
-  if (AsyncResult.isFailure(workspace)) {
-    return 'Could not load the workspace. Refresh to try again.'
-  }
-
-  if (AsyncResult.isInitial(workspace)) {
-    return 'Loading workspace…'
-  }
-
-  if (id === null) {
-    return 'No threads yet.'
-  }
-
-  if (AsyncResult.isFailure(thread)) {
-    return 'Could not load the thread. Refresh to try again.'
-  }
-
-  return 'Loading thread…'
 }
 
 export const App = AppNoDeps.pipe(

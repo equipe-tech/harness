@@ -39,9 +39,7 @@ const toolRow = <M>(h: Html.H<M>, entry: Tool) =>
       h.span.class('tool-sequence').children(String(entry.sequence).padStart(3, '0')),
       h.span.class('tool-name').children(entry.name),
       h.span.class('tool-detail').children(entry.detail),
-      h.span
-        .class(entry.succeeded ? 'tool-result tool-success' : 'tool-result')
-        .children(entry.result),
+      h.span.class('tool-result').children(entry.result),
     )
 
 const timelineContent = <M>(h: Html.H<M>, items: ReadonlyArray<Entry>) => {
