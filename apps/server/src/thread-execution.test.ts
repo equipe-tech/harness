@@ -249,6 +249,21 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       }),
     )
 
+    const subscribed = yield* Deferred.make<void>()
+
+    const settingsObserver = yield* stream.pipe(
+      Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild,
+    )
+
+    yield* Deferred.await(subscribed)
+
+    yield* rpc.UpdateThreadSettings({ id, ...fastSettings })
+
+    const refreshed = Array.from(yield* Fiber.join(settingsObserver), ({ speed }) => speed)
+
     const observer = yield* stream.pipe(
       Stream.filter((snapshot) =>
         snapshot.timeline.some((entry) => entry._tag === 'Tool' && entry.succeeded),
@@ -263,9 +278,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const active = Option.getOrThrow(yield* Fiber.join(observer))
 
-    const activeUpdate = yield* rpc
-      .UpdateThreadSettings({ id, ...fastSettings })
-      .pipe(Effect.result)
+    const activeUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
 
     const activeSettings = yield* rpc.GetThread({ id })
 
@@ -313,21 +326,6 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const read = Option.getOrThrow(yield* Fiber.join(readObserver))
     const readSummary = (yield* rpc.GetWorkspace()).threads.find((thread) => thread.id === id)
-
-    const subscribed = yield* Deferred.make<void>()
-
-    const settingsObserver = yield* stream.pipe(
-      Stream.tap(() => Deferred.succeed(subscribed, undefined)),
-      Stream.take(2),
-      Stream.runCollect,
-      Effect.forkChild,
-    )
-
-    yield* Deferred.await(subscribed)
-
-    yield* rpc.UpdateThreadSettings({ id, ...fastSettings })
-
-    const refreshed = Array.from(yield* Fiber.join(settingsObserver), ({ speed }) => speed)
 
     const later = { id, inputId: InputId.make('later-input'), text: 'Check the note again.' }
 
@@ -503,7 +501,7 @@ test('rejects changes while the thread lock is held, a run is active, or a run i
     reason: 'OpenRun',
   })
 
-  expect(observed.activeSettings).toMatchObject({ ...settings, status: 'Running' })
+  expect(observed.activeSettings).toMatchObject({ ...fastSettings, status: 'Running' })
 
   expect(failure(observed.pausedUpdate)).toMatchObject({
     _tag: 'ThreadSettingsError',
