@@ -180,3 +180,88 @@ test('shows a placeholder until the detail of the selected thread arrives', () =
     .expect(HtmlLocator.role('status', { name: 'Loading thread' }))
     .toExist()
 })
+
+const workBlock = Locator.and(Locator.tag('details'), Locator.className('work'))
+const workTitle = Locator.inside(workBlock, Locator.tag('summary'))
+const step = Locator.className('step')
+
+const command = {
+  _tag: 'Tool',
+  sequence: 3,
+  kind: 'Command',
+  name: 'exec_command',
+  target: '',
+  startedAt: 1000,
+} as const
+
+test('keeps the work block of a running thread open and folds it when the run ends', () => {
+  scene({
+    ...thread,
+    status: 'Running',
+    runId,
+    timeline: [
+      {
+        _tag: 'Work',
+        sequence: 3,
+        open: true,
+        startedAt: 1000,
+        finishedAt: null,
+        steps: [{ ...command, status: 'Running', finishedAt: null }],
+      },
+    ],
+  })
+    .expect(workBlock)
+    .toHaveAttribute('open', '')
+    .expect(workTitle)
+    .toHaveText('Ran 1 command')
+    .loaded('thread', {
+      ...thread,
+      status: 'Done',
+      timeline: [
+        {
+          _tag: 'Work',
+          sequence: 3,
+          open: false,
+          startedAt: 1000,
+          finishedAt: 85_000,
+          steps: [{ ...command, status: 'Completed', finishedAt: 84_000 }],
+        },
+      ],
+    })
+    .expect(workBlock)
+    .toHaveAttribute('open', false)
+    .expect(workTitle)
+    .toHaveText('Worked for 1m 24s · ran 1 command')
+})
+
+test('keeps a tool call running after a message closes its work block', () => {
+  const timeline: ThreadDetail['timeline'] = [
+    {
+      _tag: 'Work',
+      sequence: 3,
+      open: false,
+      startedAt: 1000,
+      finishedAt: 2000,
+      steps: [{ ...command, status: 'Running', finishedAt: null }],
+    },
+    { _tag: 'Message', sequence: 4, role: 'Assistant', text: 'The tests are running.' },
+  ]
+
+  scene({ ...thread, status: 'Running', runId, timeline })
+    .expect(step)
+    .toHaveText('Running a command')
+    .loaded('thread', { ...thread, timeline })
+    .expect(step)
+    .toHaveText('Ran a commandinterrupted')
+})
+
+test('reports in the timeline why a run paused', () => {
+  scene({
+    ...thread,
+    status: 'Failed',
+    runId,
+    timeline: [{ _tag: 'RunStopped', sequence: 4, cause: 'Paused', reason: 'UsageLimitReached' }],
+  })
+    .expect(Locator.text('Run paused. The provider usage limit was reached.'))
+    .toExist()
+})

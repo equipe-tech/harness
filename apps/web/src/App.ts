@@ -18,7 +18,7 @@ import {
   SendThreadInput,
   UploadAttachments,
 } from './workspace/components/Composer.ts'
-import { Conversation } from './workspace/components/Conversation.ts'
+import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { SidebarView, sidebar, sidebarTime } from './workspace/components/Sidebar.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
@@ -398,12 +398,7 @@ const threadView = (
 
   if (data) {
     return [
-      Conversation(h, {
-        props: {
-          thread: data,
-          markRead: AsyncResult.isSuccess(workspace) && !workspace.value.preview,
-        },
-      }),
+      conversation(h, data, AsyncResult.isSuccess(workspace) && !workspace.value.preview),
       composer(
         h,
         data,
