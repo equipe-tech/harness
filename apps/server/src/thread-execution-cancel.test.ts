@@ -177,7 +177,7 @@ test('cancels a failed run that the server still holds and stops its cells', asy
 
   expect(before.status).toBe('Failed')
   expect(before.runId).toBe(runId)
-  expect(after.status).toBe('Done')
+  expect(after.status).toBe('Idle')
   expect(after.failure).toBeUndefined()
   expect(after.runId).toBeUndefined()
   expect(cancelled(events)).toBe(true)
