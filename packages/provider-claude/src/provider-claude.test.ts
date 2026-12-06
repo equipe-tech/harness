@@ -8,7 +8,9 @@ import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provi
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Result, Stream } from 'effect'
+import type { Schema } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
+import { TestClock } from 'effect/testing'
 
 import {
   assistant,
@@ -52,6 +54,33 @@ test('rejects fast on Claude before launching the CLI', async () => {
 })
 
 const read = (prompt: string) => readEvents(request([user(prompt)]))
+
+test('reports quota without window status and only shows 100 at exhaustion', async () => {
+  const events = await run(
+    read('follow-up').pipe(Effect.provide(TestClock.layer())),
+    stubLayer({ env: { STUB_QUOTA: 'limits' } }),
+  )
+
+  expect(
+    events.flatMap((event) => (event._tag === 'QuotaObserved' ? [event.observation] : [])),
+  ).toEqual([
+    { provider: 'Claude', window: 'five_hour', usedPercent: 1, resetsAt: 3_600_000, observedAt: 0 },
+    {
+      provider: 'Claude',
+      window: 'seven_day',
+      usedPercent: 99,
+      resetsAt: 7_200_000,
+      observedAt: 0,
+    },
+    {
+      provider: 'Claude',
+      window: 'seven_day_opus',
+      usedPercent: 100,
+      resetsAt: 7_200_000,
+      observedAt: 0,
+    },
+  ])
+})
 
 const heldScenario = Effect.gen(function* () {
   const first = request([user('tool')])
@@ -245,14 +274,14 @@ const reviewScenarios = () =>
     run(read('overflow').pipe(Effect.result)),
   ])
 
-const parkedHandoffCharge = () =>
+const parkedHandoffFrame = (rateLimitInfo: Schema.Json) =>
   withStubLog((path) => {
     const releaseOverage = Deferred.makeUnsafe<void>()
     const overageRead = Deferred.makeUnsafe<void>()
 
     const line = JSON.stringify({
       type: 'rate_limit_event',
-      rate_limit_info: { isUsingOverage: true },
+      rate_limit_info: rateLimitInfo,
     })
 
     const frame = Stream.succeed(`${line}\n`).pipe(
@@ -294,6 +323,8 @@ const parkedHandoffCharge = () =>
 
         yield* Deferred.await(overageRead)
 
+        yield* TestClock.adjust('1 second')
+
         return yield* readEvents(
           request([
             ...first.messages,
@@ -302,7 +333,7 @@ const parkedHandoffCharge = () =>
             outcome(1, 'second'),
           ]),
         ).pipe(Effect.result)
-      }),
+      }).pipe(Effect.provide(TestClock.layer())),
       stubLayer({ env: { STUB_LOG: path } }, platform),
     )
   })
@@ -559,14 +590,14 @@ describe('usage credits', () => {
   let denied: ProviderError
   let allowed: ReadonlyArray<ProviderEvent>
   let freshCharge: ProviderError
-  let parkedCharge: Awaited<ReturnType<typeof parkedHandoffCharge>>
+  let parkedCharge: Awaited<ReturnType<typeof parkedHandoffFrame>>
 
   beforeAll(async () => {
     const results = await Promise.all([
       run(read('credits').pipe(Effect.flip)),
       run(read('credits'), stubLayer({ allowUsageCredits: true })),
       run(freshCredits),
-      parkedHandoffCharge(),
+      parkedHandoffFrame({ isUsingOverage: true }),
     ])
 
     denied = results[0]
@@ -601,6 +632,35 @@ describe('usage credits', () => {
       _tag: 'Failure',
       failure: { reason: 'BillingRestricted' },
     })
+  })
+})
+
+test('rejects a malformed Claude overage flag before replying to parked tools', async () => {
+  const { output, log } = await parkedHandoffFrame({ isUsingOverage: 'true' })
+
+  expect(output).toMatchObject({
+    _tag: 'Failure',
+    failure: { reason: 'InvalidResponse' },
+  })
+
+  expect(log).not.toContain('"toolReply":')
+})
+
+test('reports when a parked Claude process first received quota', async () => {
+  const { output } = await parkedHandoffFrame({
+    isUsingOverage: false,
+    unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: 3600 } },
+  })
+
+  expect(Result.getOrThrow(output)).toContainEqual({
+    _tag: 'QuotaObserved',
+    observation: {
+      provider: 'Claude',
+      window: 'five_hour',
+      usedPercent: 25,
+      resetsAt: 3_600_000,
+      observedAt: 0,
+    },
   })
 })
 

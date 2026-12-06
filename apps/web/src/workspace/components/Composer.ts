@@ -79,9 +79,8 @@ export const composerToolbar = <M>(h: Html.H<M>, model: Model, running: boolean)
       h.div
         .class('metrics')
         .children(
-          meter(h, 'Context', model.meters.context),
-          meter(h, 'Cache', model.meters.cache),
-          meter(h, 'Quota', model.meters.quota),
+          model.meters.context !== undefined && meter(h, 'Context', model.meters.context),
+          model.meters.quota && meter(h, 'Quota', model.meters.quota.usedPercent),
         ),
   )
 

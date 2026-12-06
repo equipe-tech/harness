@@ -46,7 +46,8 @@ const report = (section: string, value: Readonly<Record<string, Schema.Json>>) =
 const read = (child: ClaudeProcess) =>
   child.read.pipe(
     Effect.flatMap((message) =>
-      message.type === 'rate_limit_event' && message.rate_limit_info.isUsingOverage
+      message.type === 'rate_limit_event' &&
+      Option.getOrUndefined(message.info)?.isUsingOverage === true
         ? Effect.fail('Claude reported a usage-credits charge. The probe stopped.')
         : Effect.succeed(message),
     ),

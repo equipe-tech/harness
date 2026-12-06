@@ -7,6 +7,7 @@ import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
@@ -109,6 +110,7 @@ test('reads and patches a thread file and replays both committed tool results', 
         makeApplyPatch.pipe(Effect.map((applyPatch) => ToolRegistry.make([read, applyPatch]))),
       ).pipe(Layer.provide(FileMutationLocks.layer)),
       ThreadStore.sqlite(':memory:'),
+      QuotaLedger.discard,
       replay(requests),
     ]),
   )
@@ -211,6 +213,7 @@ test('replays file discovery, content matches, regex errors, and line reads to t
         ),
       ).pipe(Layer.provide(BunServices.layer)),
       ThreadStore.sqlite(':memory:'),
+      QuotaLedger.discard,
       searchReplay(requests),
     ]),
   )

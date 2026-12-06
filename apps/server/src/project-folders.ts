@@ -20,7 +20,7 @@ const folderLimit = 100
 export class ProjectFolders extends Context.Service<
   ProjectFolders,
   {
-    readonly newChat: Effect.Effect<NewChat, WorkspaceError>
+    readonly newChat: Effect.Effect<Omit<NewChat, 'quotas'>, WorkspaceError>
     readonly browse: (path: string) => Effect.Effect<ReadonlyArray<ProjectFolder>, WorkspaceError>
     readonly add: (path: string) => Effect.Effect<ProjectChoice, WorkspaceError>
     readonly checkout: (project: string) => Effect.Effect<ProjectCheckout, WorkspaceError>
@@ -39,7 +39,7 @@ export const projectChoice = (path: string): ProjectChoice => ({
 export const modelChoice = (model: ModelCapability): ModelChoice => ({
   id: model.id,
   name: model.name,
-  provider: model.id.startsWith('claude-') ? 'Claude' : 'Codex',
+  provider: model.provider,
   thinkingLevels: model.thinkingLevels,
   speeds: model.speeds,
 })

@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
@@ -23,6 +24,7 @@ let resumedLog: string
 
 const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
   AgentLoop.layer.pipe(
+    Layer.provide(QuotaLedger.discard),
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(ModelSettings, {

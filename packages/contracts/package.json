@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./ids": "./src/ids.ts",
+    "./provider-quota": "./src/provider-quota.ts",
     "./thread-event": "./src/thread-event.ts",
     "./turn-item": "./src/turn-item.ts",
     "./workspace-rpc": "./src/workspace-rpc.ts"

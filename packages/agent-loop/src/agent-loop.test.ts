@@ -17,10 +17,39 @@ import {
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
+import { modelToolDefinitions } from './code-mode-tools.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { Tool } from './tool-registry.ts'
+
+test('estimates and sends one built-in ask even when the work registry declares that name', async () => {
+  const provider = scriptedProvider([stop])
+
+  const tools = ['read', 'ask'].map((name) =>
+    testTool(name, { lockMode: 'none', run: () => Effect.succeed(null) }),
+  )
+
+  await runWithLoop(
+    provider.layer,
+    tools,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(thread, 'read this', 'Interrupt')
+
+      yield* loop.run(thread)
+    }),
+  )
+
+  const request = provider.requestAt(0)
+  const estimation = modelToolDefinitions(tools.map(({ definition }) => definition))
+
+  expect(request.tools.map(({ name }) => name)).toEqual(['read', 'ask'])
+  expect(estimation.direct).toEqual(request.tools)
+  expect(estimation.code.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
+  expect(estimation.code[0]?.description).not.toContain('tools.ask(')
+})
 
 test('interrupts a response without discarding closed items or stopping started tools', async () => {
   const started = Deferred.makeUnsafe<void>()

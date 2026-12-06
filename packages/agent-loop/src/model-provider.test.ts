@@ -30,6 +30,7 @@ const fixture = (models = ['sample-a', 'sample-b']) => {
           name: id,
           thinkingLevels: ['low'],
           speeds: ['standard', 'fast'],
+          provider: 'Codex',
           imageInput: false,
           contextWindow: 1024,
         },

@@ -2,12 +2,20 @@ import { basename } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
+import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
 import { projectThreadStatus, runLifecycleTags } from '@harness/agent-loop/thread-status'
+import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
+import type { Quota } from '@harness/contracts/provider-quota'
 import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import type {
+  NewChat,
+  ThreadDetail,
+  ThreadSummary,
+  Workspace,
+} from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -22,6 +30,14 @@ import { machineName, ProjectFolders } from './project-folders.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { projectTimeline } from './timeline.ts'
+import {
+  contextPercent,
+  metersFor,
+  modelProvider,
+  noMeterSources,
+  sameQuota,
+} from './workspace-meters.ts'
+import type { MeterSources } from './workspace-meters.ts'
 
 const ThreadRow = Schema.Struct({
   id: ThreadId,
@@ -39,6 +55,12 @@ const EventRow = Schema.Struct({
   data: Schema.fromJsonString(ThreadEventData),
 })
 
+const SavedThread = Schema.Struct({
+  ...ThreadRow.fields,
+  systemPrompt: Schema.NullOr(Schema.String),
+  toolMode: Schema.NullOr(Schema.Literals(['code', 'direct'])),
+})
+
 const ActivityRow = Schema.Struct({
   ...ThreadRow.fields,
   lastActivityAt: RecordedAt,
@@ -54,7 +76,10 @@ const SavedRevision = Schema.Struct({
   thinking: Schema.NullOr(Schema.String),
 })
 
-type ThreadRevision = typeof SavedRevision.Type & { readonly live: boolean | null }
+type ThreadRevision = typeof SavedRevision.Type & {
+  readonly live: boolean | null
+  readonly quota: Quota | undefined
+}
 
 type WorkspaceSnapshots<R = never> = {
   readonly GetWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
@@ -62,6 +87,7 @@ type WorkspaceSnapshots<R = never> = {
     readonly id: ThreadId
   }) => Effect.Effect<ThreadDetail, WorkspaceError, R>
   readonly revision: (id: ThreadId) => Effect.Effect<ThreadRevision, WorkspaceError, R>
+  readonly GetQuotas: () => Effect.Effect<NewChat['quotas'], WorkspaceError, R>
 }
 
 export class WorkspaceReader extends Context.Service<
@@ -84,15 +110,18 @@ const emptyRevision: ThreadRevision = {
   model: null,
   thinking: null,
   live: false,
+  quota: undefined,
 }
 
 const emptyWorkspace: WorkspaceSnapshots = {
   GetWorkspace: () => Effect.succeed({ threads: [], preview: false }),
   GetThread: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
+  GetQuotas: () => Effect.succeed({}),
 }
 
 const toSummary = (
+  sources: MeterSources,
   row: typeof ThreadRow.Type,
   status: ThreadSummary['status'],
   lastActivityAt: ThreadSummary['lastActivityAt'],
@@ -100,7 +129,7 @@ const toSummary = (
   id: row.id,
   project: row.project,
   projectName: basename(row.project) || row.project,
-  provider: row.model.startsWith('claude-') ? 'Claude' : 'Codex',
+  provider: modelProvider(sources, row.model),
   title: row.title?.trim().split('\n', 1)[0]?.slice(0, 120) || 'Untitled thread',
   status,
   lastActivityAt,
@@ -130,6 +159,7 @@ const savedTables = (sql: SqlClient.SqlClient) =>
 
 const makeReader = Effect.fnUntraced(function* (
   filename: string,
+  sources: MeterSources,
   probeActivity: typeof threadRunIsLive,
 ) {
   const sql = yield* SqlClient.SqlClient
@@ -138,6 +168,33 @@ const makeReader = Effect.fnUntraced(function* (
   if (!tables.threads) {
     return emptyWorkspace
   }
+
+  const readWindow = readQuota(sql)
+
+  const boundAccount = (id: ThreadId) =>
+    sql<{
+      readonly account: string | null
+    }>`SELECT ${latestThreadAccount(sql, sql`${id}`)} AS account`.pipe(
+      Effect.map(([row]) => row?.account),
+    )
+
+  const quotaFor = Effect.fnUntraced(
+    function* (provider: ThreadSummary['provider'], id?: ThreadId) {
+      if (!(yield* quotaTableExists(sql))) {
+        return undefined
+      }
+
+      if (provider === 'Claude') {
+        return yield* readWindow({ provider })
+      }
+
+      const bound = id && tables.events ? yield* boundAccount(id) : undefined
+      const account = bound ?? (yield* sources.currentCodexAccount)
+
+      return account ? yield* readWindow({ provider, account }) : undefined
+    },
+    Effect.orElseSucceed(() => undefined),
+  )
 
   const project = tables.projects ? sql`COALESCE(t.project, t.cwd)` : sql`t.cwd`
   const readSequence = tables.readSequence ? sql`t.read_sequence` : sql`0`
@@ -207,15 +264,17 @@ const makeReader = Effect.fnUntraced(function* (
 
   const find = SqlSchema.findOneOption({
     Request: ThreadId,
-    Result: ThreadRow,
-    execute: (id) => sql`SELECT ${threadFields} FROM threads t WHERE t.id = ${id}`,
+    Result: SavedThread,
+    execute: (id) => sql`SELECT ${threadFields}, t.system_prompt AS systemPrompt,
+      t.tool_mode AS toolMode FROM threads t WHERE t.id = ${id}`,
   })
 
   const revision = SqlSchema.findOneOption({
     Request: ThreadId,
     Result: SavedRevision,
     execute: (id) =>
-      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking FROM threads t WHERE t.id = ${id}`,
+      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking
+        FROM threads t WHERE t.id = ${id}`,
   })
 
   const events = SqlSchema.findAll({
@@ -255,7 +314,7 @@ const makeReader = Effect.fnUntraced(function* (
       const saved = projectThreadStatus(history, row.readSequence, false)
 
       if (saved.runId === undefined || saved.status === 'Waiting') {
-        return toSummary(row, saved.status, row.lastActivityAt)
+        return toSummary(sources, row, saved.status, row.lastActivityAt)
       }
 
       const liveBefore = yield* isLive(row.id)
@@ -263,10 +322,17 @@ const makeReader = Effect.fnUntraced(function* (
       const latest = (yield* decodeLifecycle(current.lifecycle)).map(toEvent)
       const status = yield* statusOf(current, latest, liveBefore)
 
-      return toSummary(current, status.status, current.lastActivityAt)
-    }).pipe(Effect.orElseSucceed(() => toSummary(row, 'Failed', row.lastActivityAt)))
+      return toSummary(sources, current, status.status, current.lastActivityAt)
+    }).pipe(Effect.orElseSucceed(() => toSummary(sources, row, 'Failed', row.lastActivityAt)))
 
   return {
+    GetQuotas: () =>
+      Effect.gen(function* () {
+        const Claude = yield* quotaFor('Claude')
+        const Codex = yield* quotaFor('Codex')
+
+        return { ...(Claude && { Claude }), ...(Codex && { Codex }) }
+      }),
     GetWorkspace: () =>
       list(undefined).pipe(
         Effect.flatMap((rows) => Effect.forEach(rows, summarize, { concurrency: 8 })),
@@ -293,14 +359,19 @@ const makeReader = Effect.fnUntraced(function* (
         const status = yield* statusOf(row, history, liveBefore)
         const { branch } = yield* readCheckout(row.cwd)
 
+        const quota = yield* quotaFor(modelProvider(sources, row.model), id)
+
+        const context = contextPercent(row, history, sources)
+
         const detail: ThreadDetail = {
-          ...toSummary(row, status.status, last?.recordedAt ?? null),
+          ...toSummary(sources, row, status.status, last?.recordedAt ?? null),
           ...status,
           sequence,
           host: machineName(),
           model: row.model,
           thinking: row.thinking,
           timeline: projectTimeline(history),
+          ...metersFor(context, quota),
         }
 
         return branch === null ? detail : { ...detail, branch }
@@ -310,7 +381,13 @@ const makeReader = Effect.fnUntraced(function* (
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.succeed(emptyRevision),
-            onSome: (saved) => isLive(id).pipe(Effect.map((live) => ({ ...saved, live }))),
+            onSome: (saved) =>
+              Effect.all({
+                live: isLive(id),
+                quota: saved.model
+                  ? quotaFor(modelProvider(sources, saved.model), id)
+                  : Effect.succeed(undefined),
+              }).pipe(Effect.map((fields) => ({ ...saved, ...fields }))),
           }),
         ),
         Effect.mapError(unavailable),
@@ -321,6 +398,7 @@ const makeReader = Effect.fnUntraced(function* (
 export const localWorkspace = (
   filename: string,
   catalog = threadCatalogLayer(filename),
+  sources = noMeterSources,
   probeActivity = threadRunIsLive,
 ) => {
   const sqlite = SqliteClient.layer({ filename, readonly: true, busyTimeout: '250 millis' })
@@ -339,7 +417,7 @@ export const localWorkspace = (
         return yield* use(emptyWorkspace)
       }
 
-      return yield* makeReader(filename, probeActivity).pipe(
+      return yield* makeReader(filename, sources, probeActivity).pipe(
         Effect.flatMap(use),
         Effect.provide(sqlite),
         Effect.mapError((error) => (error._tag === 'WorkspaceError' ? error : unavailable())),
@@ -347,6 +425,7 @@ export const localWorkspace = (
     }).pipe(Effect.provide(BunFileSystem.layer))
 
   return Layer.succeed(WorkspaceReader, {
+    GetQuotas: () => read((reader) => reader.GetQuotas()),
     revision: (id) => read((reader) => reader.revision(id)),
     GetWorkspace: () => read((reader) => reader.GetWorkspace()),
     GetThread: (request) => read((reader) => reader.GetThread(request)),
@@ -359,17 +438,28 @@ export const localWorkspace = (
   })
 }
 
-const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
+const sameRevision = (left: ThreadRevision, right: ThreadRevision) =>
+  left.live === right.live &&
+  left.sequence === right.sequence &&
+  left.readSequence === right.readSequence &&
+  left.model === right.model &&
+  left.thinking === right.thinking &&
+  sameQuota(left.quota, right.quota)
+
+export const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
   Stream.fromEffectSchedule(reader.revision(id), Schedule.spaced('250 millis')).pipe(
-    Stream.changesWith(
-      (left, right) =>
-        left.live === right.live &&
-        left.sequence === right.sequence &&
-        left.readSequence === right.readSequence &&
-        left.model === right.model &&
-        left.thinking === right.thinking,
+    Stream.mapAccumEffect(
+      (): ThreadRevision | undefined => undefined,
+      Effect.fnUntraced(function* (emitted, revision: ThreadRevision) {
+        if (emitted && sameRevision(emitted, revision)) {
+          return [emitted, []] as const
+        }
+
+        const detail = yield* reader.GetThread({ id })
+
+        return [{ ...revision, quota: detail.meters?.quota }, [detail]] as const
+      }),
     ),
-    Stream.mapEffect(() => reader.GetThread({ id })),
   )
 
 export const workspaceHandlers = (live: boolean) =>
@@ -389,7 +479,11 @@ export const workspaceHandlers = (live: boolean) =>
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           SubmitThreadInput: execution.submit,
           CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
-          GetNewChat: () => folders.newChat,
+          GetNewChat: () =>
+            Effect.all({
+              data: folders.newChat,
+              quotas: reader.GetQuotas().pipe(Effect.orElseSucceed(() => ({}))),
+            }).pipe(Effect.map(({ data, quotas }) => ({ ...data, quotas }))),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: ({ path }) => folders.add(path),
           GetProjectCheckout: ({ project }) => folders.checkout(project),

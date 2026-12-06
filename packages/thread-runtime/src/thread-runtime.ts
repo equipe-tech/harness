@@ -3,15 +3,15 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
+import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ResponseId, RunId } from '@harness/contracts/ids'
 import type { ModelUsage, ThreadEvent } from '@harness/contracts/thread-event'
-import { claudeLayer } from '@harness/provider-claude/provider-claude'
-import { codexLayerBun } from '@harness/provider-codex/provider-codex'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
@@ -461,8 +461,11 @@ export const workToolServices = Layer.mergeAll(FileMutationLocks.layer, CommandS
 
 const workTools = workToolsLayer.pipe(Layer.provide(BunServices.layer))
 
-export const liveProviders = (cwd: string) =>
-  modelRouterLayer([codexLayerBun, claudeLayer({ cwd }).pipe(Layer.provide(BunServices.layer))])
+export const runtimeToolDefinitions = (filename: string) =>
+  Effect.map(ToolRegistry, ({ definitions }) => modelToolDefinitions(definitions)).pipe(
+    Effect.provide(workTools),
+    Effect.provide([ThreadStore.sqlite(filename), workToolServices]),
+  )
 
 export const runtimeConfiguration = (
   thread: Pick<StoredThread, 'systemPrompt' | 'toolMode'> &
@@ -483,6 +486,11 @@ export const harnessRuntimeLayer = (
   AgentLoop.layer.pipe(
     Layer.provide([
       workTools,
+      QuotaLedger.sqlite(filename).pipe(
+        Layer.catch(() =>
+          QuotaLedger.discard.pipe(Layer.tap(() => Effect.logWarning('Quota ledger unavailable.'))),
+        ),
+      ),
       Layer.succeed(ModelSettings, configuration),
       ToolWorkingDirectory.layer(cwd),
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),

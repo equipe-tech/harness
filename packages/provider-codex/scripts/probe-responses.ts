@@ -122,6 +122,8 @@ export const collect = Effect.fnUntraced(function* (
             account = Option.some(event.account)
 
             break
+          case 'QuotaObserved':
+            break
           case 'ResponseEnded':
             terminal = { event, at: now }
 

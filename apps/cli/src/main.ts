@@ -11,9 +11,9 @@ import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
+import { liveProviders } from '@harness/thread-runtime/provider-runtime'
 import {
   harnessRuntimeLayer,
-  liveProviders,
   RunObservation,
   runtimeConfiguration,
   ThreadCatalog,

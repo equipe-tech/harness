@@ -2,6 +2,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { InputId, RunId, ThreadId, ToolCallId } from './ids.ts'
+import { MeterPercent, Quota } from './provider-quota.ts'
 import { Question, RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
@@ -59,7 +60,7 @@ export const ThreadDetail = Schema.Struct({
   failure: Schema.optionalKey(ThreadFailure),
   pendingQuestion: Schema.optionalKey(PendingQuestion),
   meters: Schema.optionalKey(
-    Schema.Struct({ context: Schema.Natural, cache: Schema.Natural, quota: Schema.Natural }),
+    Schema.Struct({ context: Schema.optionalKey(MeterPercent), quota: Schema.optionalKey(Quota) }),
   ),
 })
 
@@ -123,6 +124,7 @@ export const ModelChoice = Schema.Struct({
 export type ModelChoice = typeof ModelChoice.Type
 
 export const NewChat = Schema.Struct({
+  quotas: Schema.Struct({ Claude: Schema.optionalKey(Quota), Codex: Schema.optionalKey(Quota) }),
   host: Schema.NonEmptyString,
   projects: Schema.Array(ProjectChoice),
   models: Schema.Array(ModelChoice),

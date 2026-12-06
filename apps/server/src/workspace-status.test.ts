@@ -22,7 +22,9 @@ const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Ef
 
     db.exec(`
       PRAGMA journal_mode = WAL;
-      CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT) WITHOUT ROWID;
+      CREATE TABLE threads (
+        id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, system_prompt TEXT, tool_mode TEXT
+      ) WITHOUT ROWID;
       CREATE TABLE thread_events (
         thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
       ) WITHOUT ROWID;
@@ -32,7 +34,9 @@ const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Ef
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds'))
 
 const addThread = (db: Database, threadId: ThreadId, events: ReadonlyArray<string>) => {
-  db.run("INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium')", [threadId])
+  db.run("INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', '', 'direct')", [
+    threadId,
+  ])
 
   for (const [index, payload] of events.entries()) {
     db.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
@@ -80,7 +84,7 @@ const endingDuringProbe = (view: 'list' | 'detail', endAt: 'before' | 'after') =
         })
 
       const reader = yield* WorkspaceReader.pipe(
-        Effect.provide(localWorkspace(filename, undefined, probe)),
+        Effect.provide(localWorkspace(filename, undefined, undefined, probe)),
       )
 
       return yield* (
@@ -126,7 +130,7 @@ test('the list does not probe activity for a pending question', async () => {
         addThread(db, id, [started, question])
 
         const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, undefined, unexpectedActivityProbe)),
+          Effect.provide(localWorkspace(filename, undefined, undefined, unexpectedActivityProbe)),
         )
 
         return (yield* reader.GetWorkspace()).threads

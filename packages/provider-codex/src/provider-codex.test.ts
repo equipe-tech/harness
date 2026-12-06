@@ -35,6 +35,41 @@ const runRequest = (respond: Endpoint, input = request) =>
 
 const invoke = (respond: Endpoint, input = request) => execute(runRequest(respond, input))
 
+test.each([
+  ['0', 0],
+  ['0.01', 1],
+  ['99.99', 99],
+  ['100', 100],
+])(
+  'reports %s quota as %s without rounding across a boundary',
+  async (wirePercent, usedPercent) => {
+    const response = sse(terminal)
+
+    response.headers.set('x-codex-primary-used-percent', wirePercent)
+
+    response.headers.set('x-codex-primary-window-minutes', '300')
+
+    response.headers.set('x-codex-primary-reset-at', '7200')
+
+    expect(await invoke(() => Effect.succeed(response))).toMatchObject({
+      _tag: 'Success',
+      success: [
+        {
+          _tag: 'QuotaObserved',
+          observation: {
+            provider: 'Codex',
+            account: 'acct-fixture',
+            window: 300,
+            usedPercent,
+            resetsAt: 7_200_000,
+          },
+        },
+        { _tag: 'ResponseEnded' },
+      ],
+    })
+  },
+)
+
 const wireRequestAtSpeed = async (speed: ModelRequest['speed']) => {
   const bodies: Array<unknown> = []
 

@@ -4,7 +4,10 @@
   "type": "module",
   "exports": {
     "./agent-loop": "./src/agent-loop.ts",
+    "./code-mode-tools": "./src/code-mode-tools.ts",
+    "./history-compaction": "./src/history-compaction.ts",
     "./model-provider": "./src/model-provider.ts",
+    "./quota-ledger": "./src/quota-ledger.ts",
     "./run-cancellation": "./src/run-cancellation.ts",
     "./thread-projections": "./src/thread-projections.ts",
     "./thread-recall": "./src/thread-recall.ts",

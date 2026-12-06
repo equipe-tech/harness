@@ -1,7 +1,8 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
-import { Effect, Stream } from 'effect'
+import { roundQuotaPercent } from '@harness/contracts/provider-quota'
+import { Effect, Option, Schema, Stream } from 'effect'
 
 import type { ClaudeProcess } from './claude-process.ts'
 import {
@@ -99,6 +100,25 @@ const resultFailure = (result: CliResult) => {
   })
 }
 
+const rateLimitBillingError = (
+  message: Extract<CliMessage, { type: 'rate_limit_event' }>,
+  allowUsageCredits: boolean,
+) => {
+  if (Option.isNone(message.info)) {
+    return invalidResponse('Malformed Claude CLI rate limit information.')
+  }
+
+  if (message.info.value.isUsingOverage && !allowUsageCredits) {
+    return new ProviderError({
+      reason: 'BillingRestricted',
+      message:
+        'Claude charged this request to usage credits. Further requests in this run stopped.',
+    })
+  }
+
+  return undefined
+}
+
 export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {
   if (message.type === 'result' && !isSuccess(message)) {
     const details = [message.error, ...(message.errors ?? [])]
@@ -115,20 +135,47 @@ export const billingError = (message: CliMessage, allowUsageCredits: boolean) =>
     }
   }
 
-  if (
-    message.type === 'rate_limit_event' &&
-    message.rate_limit_info.isUsingOverage &&
-    !allowUsageCredits
-  ) {
-    return new ProviderError({
-      reason: 'BillingRestricted',
-      message:
-        'Claude charged this request to usage credits. Further requests in this run stopped.',
-    })
-  }
-
-  return undefined
+  return message.type === 'rate_limit_event'
+    ? rateLimitBillingError(message, allowUsageCredits)
+    : undefined
 }
+
+const readWindows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+
+const readWindow = Schema.decodeUnknownOption(
+  Schema.Struct({
+    utilization: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    resetsAt: Schema.Int.check(
+      Schema.isBetween({ minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / 1000) }),
+    ),
+  }),
+)
+
+const quotaEvents = (unifiedWindows: unknown, observedAt: number): ReadonlyArray<ProviderEvent> =>
+  Option.match(readWindows(unifiedWindows), {
+    onNone: () => [],
+    onSome: (entries) =>
+      Object.entries(entries).flatMap(([window, fields]) =>
+        Option.match(readWindow(fields), {
+          onNone: () => [],
+          onSome: ({ utilization, resetsAt }): ReadonlyArray<ProviderEvent> =>
+            window
+              ? [
+                  {
+                    _tag: 'QuotaObserved',
+                    observation: {
+                      provider: 'Claude',
+                      window,
+                      usedPercent: roundQuotaPercent(utilization * 100),
+                      resetsAt: resetsAt * 1000,
+                      observedAt,
+                    },
+                  },
+                ]
+              : [],
+        }),
+      ),
+  })
 
 const historyReplyDeadline = '30 seconds'
 
@@ -393,6 +440,10 @@ export const streamEpisode = (
         return control(message)
       case 'result':
         return complete(message)
+      case 'rate_limit_event':
+        return Effect.succeed(
+          quotaEvents(Option.getOrUndefined(message.info)?.unifiedWindows, message.observedAt),
+        )
       default:
         return Effect.succeed([])
     }

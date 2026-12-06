@@ -7,6 +7,7 @@ import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
@@ -52,6 +53,7 @@ const runCell = async (code: string, cwd = process.cwd()) => {
   )
 
   const layer = AgentLoop.layer.pipe(
+    Layer.provide(QuotaLedger.discard),
     Layer.provideMerge([
       registry,
       ToolWorkingDirectory.layer(cwd),

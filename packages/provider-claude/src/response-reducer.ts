@@ -30,7 +30,7 @@ type ResponseState = {
 
 type Transition = {
   readonly state: ResponseState
-  readonly event?: Exclude<ProviderEvent, { _tag: 'AccountBound' }>
+  readonly event?: Extract<ProviderEvent, { _tag: 'TextDelta' | 'ItemClosed' | 'ResponseEnded' }>
   readonly invalid?: true
   readonly cut?: true
   readonly confirms?: true
