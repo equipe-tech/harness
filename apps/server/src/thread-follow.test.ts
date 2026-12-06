@@ -196,9 +196,9 @@ test('a late follower keeps the open item text after a later item commits first'
   const provider = scriptedProvider([
     () =>
       Stream.make(
-        { _tag: 'TextDelta', itemIndex: 0, text: 'First ' },
-        { _tag: 'TextDelta', itemIndex: 1, text: 'Second.' },
-        { _tag: 'ItemClosed', itemIndex: 1, item: { _tag: 'AssistantText', text: 'Second.' } },
+        { _tag: 'TextDelta', itemIndex: 0, text: 'Done ' },
+        { _tag: 'TextDelta', itemIndex: 1, text: 'Done' },
+        { _tag: 'ItemClosed', itemIndex: 1, item: { _tag: 'AssistantText', text: 'Done' } },
       ).pipe(
         Stream.concat(
           Stream.unwrap(
@@ -206,11 +206,11 @@ test('a late follower keeps the open item text after a later item commits first'
               Effect.andThen(Deferred.await(release)),
               Effect.as(
                 Stream.make(
-                  { _tag: 'TextDelta', itemIndex: 0, text: 'draft.' },
+                  { _tag: 'TextDelta', itemIndex: 0, text: 'later.' },
                   {
                     _tag: 'ItemClosed',
                     itemIndex: 0,
-                    item: { _tag: 'AssistantText', text: 'First draft.' },
+                    item: { _tag: 'AssistantText', text: 'Done later.' },
                   },
                   responseEnded(),
                 ),
@@ -241,8 +241,8 @@ test('a late follower keeps the open item text after a later item commits first'
     'InputQueued',
     'InputAccepted',
     'ItemCompleted',
-    'First ',
-    'draft.',
+    'Done ',
+    'later.',
     'ItemCompleted',
     'ResponseEnded',
     'RunEnded',
