@@ -19,19 +19,23 @@ const toolKey = (event: ToolEvent) =>
   ])
 
 const messages = (history: ReadonlyArray<ThreadEvent>) => {
-  const pending = new Map<InputId, string>()
+  const pending = new Map<InputId, Extract<ThreadEvent, { _tag: 'InputQueued' }>>()
   const entries: Array<Entry> = []
 
   for (const event of history) {
     if (event._tag === 'InputQueued') {
-      pending.set(event.inputId, event.text)
+      pending.set(event.inputId, event)
     }
 
     if (event._tag === 'InputAccepted') {
-      const text = pending.get(event.inputId)
+      const input = pending.get(event.inputId)
 
-      if (text !== undefined) {
-        entries.push({ _tag: 'Message', sequence: event.sequence, role: 'User', text })
+      if (input) {
+        const { text, attachments } = input
+
+        const message = { _tag: 'Message', sequence: event.sequence, role: 'User', text } as const
+
+        entries.push(attachments.length > 0 ? { ...message, attachments } : message)
 
         pending.delete(event.inputId)
       }

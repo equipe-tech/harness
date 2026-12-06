@@ -1,9 +1,12 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
 
+import { attachmentFailureCopy } from './attachment-draft.ts'
+
 type Reason = WorkspaceError['reason']
 
 const draftError: Record<Reason, string> = {
+  ...attachmentFailureCopy,
   Unavailable: 'Could not confirm the send. Try again to check the same message.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to send a message.',
@@ -15,6 +18,7 @@ const draftError: Record<Reason, string> = {
 }
 
 const stopError: Record<Reason, string> = {
+  ...attachmentFailureCopy,
   Unavailable: 'Could not stop the run. Try again.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to stop the run.',

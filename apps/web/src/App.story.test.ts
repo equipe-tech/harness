@@ -4,7 +4,8 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
-import { AppMessage, AppNoDeps, SendThreadInput } from './App.ts'
+import { AppMessage, AppNoDeps } from './App.ts'
+import { SendThreadInput } from './workspace/components/Composer.ts'
 
 const id = ThreadId.make('thread-retry')
 const first = InputId.make('first-input')

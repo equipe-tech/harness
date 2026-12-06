@@ -74,7 +74,10 @@ const timelineContent = <M>(h: Html.H<M>, items: ReadonlyArray<Entry>) => {
           .key(String(entry.sequence))
           .class(`message message-${entry.role.toLowerCase()}`)
           .attrs({ 'aria-label': entry.role })
-          .children(entry.text),
+          .children(
+            entry.text,
+            entry.attachments?.map(({ name }) => `\n${name}`),
+          ),
       )
     }
   }

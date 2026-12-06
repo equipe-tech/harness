@@ -366,6 +366,7 @@ const makeReader = Effect.fnUntraced(function* (
           sequence,
           host: machineName(),
           model: row.model,
+          imageInput: sources.models.some(({ id, imageInput }) => id === row.model && imageInput),
           thinking: row.thinking,
           speed: row.speed,
           timeline: projectTimeline(history),
@@ -466,6 +467,8 @@ export const workspaceHandlers = (live: boolean) =>
             ? reader.MarkThreadRead
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           UpdateThreadSettings: execution.updateSettings,
+          UploadAttachment: execution.uploadAttachment,
+          GetThreadAttachment: ({ id, attachmentId }) => execution.getAttachment(id, attachmentId),
           SubmitThreadInput: execution.submit,
           CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
           GetNewChat: () =>

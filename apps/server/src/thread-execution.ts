@@ -1,6 +1,7 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { cancelSavedRun } from '@harness/agent-loop/run-cancellation'
+import { matchInput, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import { activeRun, submittedInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
@@ -21,6 +22,8 @@ import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
 import { resolveModelSettings, sameThreadSettings } from '@harness/thread-runtime/thread-settings'
 import { Cause, Context, Deferred, Effect, Exit, FileSystem, Layer, Option, Queue } from 'effect'
 
+import { attachmentRejection, threadAttachments } from './thread-attachments.ts'
+
 type Attempt = {
   readonly request: SubmitThreadInput
   readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
@@ -28,7 +31,7 @@ type Attempt = {
 
 export class ThreadExecution extends Context.Service<
   ThreadExecution,
-  {
+  ReturnType<typeof threadAttachments> & {
     readonly submit: (request: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
     readonly updateSettings: (
@@ -37,6 +40,9 @@ export class ThreadExecution extends Context.Service<
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
+    uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    getAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    validateAttachments: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -60,7 +66,7 @@ const savedReceipt = (database: string, request: SubmitThreadInput) =>
       return Option.none<{ readonly inputId: InputId; readonly resumesAnswer: boolean }>()
     }
 
-    if (prior.text !== request.text) {
+    if (!matchInput(prior, request.text, request.attachmentIds ?? [])) {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 
@@ -137,6 +143,7 @@ export const threadExecutionLayer = <E>(
       const scope = yield* Effect.scope
       const fs = yield* FileSystem.FileSystem
       const tools = yield* Layer.build(workToolServices)
+
       const attempts = new Map<ThreadId, Attempt>()
       const paused = new Map<ThreadId, Queue.Queue<Attempt, Cause.Done>>()
       const owners = new Map<ThreadId, (runId: RunId) => Effect.Effect<void, WorkspaceError>>()
@@ -181,11 +188,12 @@ export const threadExecutionLayer = <E>(
           }
 
           const id = yield* loop
-            .submit(request.id, request.text, 'Interrupt', request.inputId)
+            .submit(request.id, request.text, 'Interrupt', request.inputId, request.attachmentIds)
             .pipe(
-              Effect.catchTag('InputIdConflict', () =>
-                Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
-              ),
+              Effect.catchTags({
+                InputIdConflict: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
+                AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
+              }),
             )
 
           yield* Deferred.succeed(accepted, id)
@@ -337,14 +345,18 @@ export const threadExecutionLayer = <E>(
             }
 
             if (current) {
-              if (
-                current.request.inputId === request.inputId &&
-                current.request.text === request.text
-              ) {
-                return yield* restore(Deferred.await(current.accepted))
+              if (current.request.inputId !== request.inputId) {
+                return yield* new WorkspaceError({ reason: 'Busy' })
               }
 
-              return yield* new WorkspaceError({ reason: 'Busy' })
+              if (
+                current.request.text !== request.text ||
+                !sameAttachmentIds(current.request.attachmentIds, request.attachmentIds)
+              ) {
+                return yield* new WorkspaceError({ reason: 'InvalidInput' })
+              }
+
+              return yield* restore(Deferred.await(current.accepted))
             }
 
             const accepted = yield* Deferred.make<InputId, WorkspaceError>()
@@ -462,6 +474,11 @@ export const threadExecutionLayer = <E>(
           }),
         )
 
-      return ThreadExecution.of({ submit, cancel, updateSettings })
+      return ThreadExecution.of({
+        ...threadAttachments(database, fs),
+        submit,
+        cancel,
+        updateSettings,
+      })
     }),
   )

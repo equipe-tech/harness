@@ -1,4 +1,5 @@
 import { BunHttpServer } from '@effect/platform-bun'
+import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
 import {
   WorkspaceAccess,
   WorkspaceError,
@@ -86,7 +87,7 @@ export const serveWorkspace = (options: {
     const server = yield* BunHttpServer.make({
       hostname: '127.0.0.1',
       port: options.port,
-      maxRequestBodySize: 64 * 1024,
+      maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
       websocket: { maxPayloadLength: 64 * 1024, highWaterMark: 128 * 1024 },
       gracefulShutdownTimeout: '1 second',
     })

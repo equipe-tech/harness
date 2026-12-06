@@ -1,4 +1,6 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { attachmentCountLimit } from '@harness/contracts/input-attachment'
+import type { AttachmentId } from '@harness/contracts/input-attachment'
 import {
   CreateThread as CreateThreadRequest,
   ProjectChoice,
@@ -14,6 +16,7 @@ import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { ProjectsTag, WorkspaceTag } from '../../queries/GetWorkspace.ts'
+import { addAttachments, emptyAttachments } from '../attachment-draft.ts'
 import { branchMenu, machineMenu, projectMenu } from '../new-chat-menus.ts'
 import {
   NewChatMessage,
@@ -27,7 +30,14 @@ import {
   sendBlocked,
 } from '../new-chat-state.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
-import { composerFrame, composerToolbar, messageField, sendButton } from './Composer.ts'
+import {
+  attachmentList,
+  composerFrame,
+  composerToolbar,
+  messageField,
+  sendButton,
+  UploadAttachments,
+} from './Composer.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({ Created: { id: ThreadId } })
 
@@ -165,7 +175,7 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   const data = $.queries.newChat
   const loaded = $.queries.checkout
 
-  if (!$.props.live || !AsyncResult.isSuccess(data) || text.length === 0 || $.model.sending) {
+  if (!AsyncResult.isSuccess(data) || sendBlocked($.model, $.props.live)) {
     return $.model
   }
 
@@ -182,6 +192,9 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
     CreateThread.make({
       inputId,
       text,
+      ...($.model.attachments.length > 0 && {
+        attachmentIds: $.model.attachments.map(({ id }) => id),
+      }),
       project,
       checkout,
       model: data.value.model,
@@ -204,6 +217,16 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
   const ready = project !== undefined && checkoutChoice(loaded, model) !== undefined
 
+  const attachments = {
+    attachments: model.attachments,
+    uploading: model.uploading,
+    locked: model.sending || model.uploading,
+    canAttach:
+      h.props.live && data.models.some(({ id, imageInput }) => id === data.model && imageInput),
+    pick: (files: ReadonlyArray<File>) => NewChatMessage.PickedAttachments({ files }),
+    remove: (attachmentId: AttachmentId) => NewChatMessage.RemovedAttachment({ attachmentId }),
+  }
+
   return h.div.class('new-chat').children(
     composerFrame(h, {
       label: 'New chat',
@@ -218,7 +241,8 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           edit: (text) => NewChatMessage.EditedDraft({ text }),
           submit,
         }),
-        composerToolbar(h, modelSettings(data), false),
+        attachmentList(h, attachments),
+        composerToolbar(h, modelSettings(data), false, attachments),
       ],
       context: [
         projectMenu(
@@ -244,6 +268,7 @@ const NewChatNoDeps = NewChatDef.make({
     text: '',
     inputId: null,
     sending: false,
+    ...emptyAttachments,
     error: null,
     open: null,
     search: '',
@@ -255,10 +280,42 @@ const NewChatNoDeps = NewChatDef.make({
   }),
   update: {
     EditedDraft: ($, { text }) => $.evolve({ text, inputId: null, error: null }),
+    PickedAttachments: ($, { files }) => {
+      if ($.model.sending || $.model.uploading) {
+        return $.model
+      }
+
+      return $.evolve({ uploading: true, error: null }).run(
+        UploadAttachments.make({
+          files,
+          remaining: attachmentCountLimit - $.model.attachments.length,
+        }).pipe(
+          Command.match({
+            onSuccess: (attachments) => NewChatMessage.UploadedAttachments({ attachments }),
+            onFailure: ({ reason }) => NewChatMessage.FailedAttachments({ reason }),
+          }),
+        ),
+      )
+    },
+    UploadedAttachments: ($, { attachments }) =>
+      $.evolve({
+        uploading: false,
+        attachments: (current) => addAttachments(current, attachments),
+        inputId: null,
+      }),
+    FailedAttachments: ($, { reason }) => $.evolve({ uploading: false, error: reason }),
+    RemovedAttachment: ($, { attachmentId }) =>
+      $.evolve({
+        attachments: (current) => current.filter(({ id }) => id !== attachmentId),
+        inputId: null,
+        error: null,
+      }),
     SubmittedDraft: submitted,
     SucceededCreate: ($, { id, inputId }) =>
       $.model.inputId === inputId
-        ? $.evolve({ text: '', inputId: null, sending: false }).emit(NewChatEvents.Created({ id }))
+        ? $.evolve({ text: '', inputId: null, sending: false, ...emptyAttachments }).emit(
+            NewChatEvents.Created({ id }),
+          )
         : $.model,
     FailedCreate: ($, { inputId, reason }) =>
       $.model.inputId === inputId ? $.evolve({ sending: false, error: reason }) : $.model,
@@ -304,6 +361,7 @@ export const NewChat = NewChatNoDeps.pipe(
       GetProjectCheckout.layer,
       CreateThread.layer,
       AddProject.layer,
+      UploadAttachments.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )

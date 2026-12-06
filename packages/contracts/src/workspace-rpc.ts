@@ -2,6 +2,13 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { InputId, RunId, ThreadId, ToolCallId } from './ids.ts'
+import {
+  AttachmentContent,
+  AttachmentId,
+  AttachmentRejection,
+  AttachmentUpload,
+  InputAttachment,
+} from './input-attachment.ts'
 import { MeterPercent, Quota } from './provider-quota.ts'
 import { Question, RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
 
@@ -34,6 +41,7 @@ const TimelineEntry = Schema.TaggedUnion({
     sequence: ThreadSequence,
     role: Schema.Literals(['User', 'Assistant']),
     text: Schema.String,
+    attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
   },
   Tool: {
     sequence: ThreadSequence,
@@ -50,6 +58,7 @@ export const ThreadDetail = Schema.Struct({
   ...ThreadSummary.fields,
   timeline: Schema.Array(TimelineEntry),
   model: Schema.String,
+  imageInput: Schema.optionalKey(Schema.Boolean),
   thinking: Schema.String,
   speed: Schema.String,
   host: Schema.optionalKey(Schema.String),
@@ -82,6 +91,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'Busy',
     'InvalidSettings',
     'InvalidInput',
+    ...AttachmentRejection.literals,
     'ReadOnly',
     'UncommittedChanges',
   ]),
@@ -109,6 +119,7 @@ export const SubmitThreadInput = Schema.Struct({
   id: ThreadId,
   inputId: InputId.check(Schema.isMaxLength(100)),
   text: Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(threadInputLength)),
+  attachmentIds: Schema.optionalKey(Schema.Array(AttachmentId)),
 })
 
 export type SubmitThreadInput = typeof SubmitThreadInput.Type
@@ -136,6 +147,7 @@ export const ModelChoice = Schema.Struct({
   provider: ThreadSummary.fields.provider,
   thinkingLevels: Schema.Array(Schema.NonEmptyString),
   speeds: Schema.Array(Schema.NonEmptyString),
+  imageInput: Schema.optionalKey(Schema.Boolean),
 })
 
 export type ModelChoice = typeof ModelChoice.Type
@@ -179,6 +191,7 @@ export type Checkout = typeof Checkout.Type
 export const CreateThread = Schema.Struct({
   inputId: SubmitThreadInput.fields.inputId,
   text: SubmitThreadInput.fields.text,
+  attachmentIds: SubmitThreadInput.fields.attachmentIds,
   project: Schema.NonEmptyString,
   checkout: Checkout,
   model: Schema.NonEmptyString,
@@ -209,6 +222,16 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('UpdateThreadSettings', {
     payload: UpdateThreadSettings,
     error: Schema.Union([WorkspaceError, ThreadSettingsError]),
+  }),
+  Rpc.make('UploadAttachment', {
+    payload: AttachmentUpload,
+    success: InputAttachment,
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetThreadAttachment', {
+    payload: { id: ThreadId, attachmentId: AttachmentId },
+    success: AttachmentContent,
+    error: WorkspaceError,
   }),
   Rpc.make('SubmitThreadInput', {
     payload: SubmitThreadInput,

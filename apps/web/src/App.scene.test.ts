@@ -5,7 +5,8 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
-import { AppNoDeps, CancelThreadRun, SendThreadInput } from './App.ts'
+import { AppNoDeps } from './App.ts'
+import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 
 const id = ThreadId.make('thread-scene')
 const runId = RunId.make('run-scene')
