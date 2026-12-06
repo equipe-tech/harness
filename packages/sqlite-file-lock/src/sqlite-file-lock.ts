@@ -33,7 +33,13 @@ const openDatabase = (filename: string) =>
 
 const begin = (database: Database, statement: string) =>
   Effect.try({
-    try: () => database.run(statement),
+    try: () => {
+      if (statement === 'BEGIN EXCLUSIVE') {
+        database.run('PRAGMA journal_mode = MEMORY')
+      }
+
+      database.run(statement)
+    },
     catch: (error) => error,
   }).pipe(
     Effect.as(true),

@@ -25,7 +25,7 @@ The list and detail call the same projection. The list reads the lifecycle event
 
 The catalog owns each thread's read sequence. `MarkThreadRead` clamps the acknowledgment to the thread's latest saved sequence before advancing the read sequence. The browser acknowledges only the thread it shows. The CLI acknowledges a run's end after printing it. The migration follows [ADR-0024](0024-record-event-times-and-run-pauses.md): read the schema first, enter a write transaction only when behind, and recheck under the lock.
 
-Execution still uses the per-thread lock from [ADR-0022](0022-share-sqlite-file-locking.md). While executing, a runner also holds an exclusive transaction on a separate activity file beside that lock. A read-only SQLite query on the activity file detects the transaction. SQLite releases it if the process exits. A retained runtime holds only the thread lock, and a pending question needs neither lock.
+Execution still uses the per-thread lock from [ADR-0022](0022-share-sqlite-file-locking.md). While executing, a runner also holds an exclusive transaction on a separate activity file beside that lock. A read-only SQLite query on the activity file detects the transaction. The activity file uses an in-memory journal so a crash cannot leave a hot journal that a read-only connection cannot recover. SQLite releases the lock if the process exits. A retained runtime holds only the thread lock, and a pending question needs neither lock.
 
 ## Alternatives considered
 
