@@ -48,29 +48,46 @@ const countedAs = (step: WorkStep): Counted => {
   return step.kind === 'CommandSession' ? 'Other' : step.kind
 }
 
-export const workSummary = (steps: ReadonlyArray<WorkStep>) => {
-  const counts = new Map<string, number>()
+const toolStatus = ({ status }: Tool, active: boolean) =>
+  status === 'Running' && !active ? 'Interrupted' : status
+
+const stopWords: Record<Tool['status'], string | undefined> = {
+  Running: undefined,
+  Waiting: undefined,
+  Completed: undefined,
+  Failed: 'failed',
+  Cancelled: 'cancelled',
+  Interrupted: 'interrupted',
+}
+
+export const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => {
+  const done = new Map<string, number>()
+  const stopped = new Map<string, number>()
 
   for (const step of steps) {
-    const key = countedAs(step)
+    const word = step._tag === 'Tool' ? stopWords[toolStatus(step, active)] : undefined
+    const counts = word === undefined ? done : stopped
+    const key = word ?? countedAs(step)
 
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
 
-  const failed = steps.filter((step) => step._tag === 'Tool' && step.status === 'Failed').length
-
   return [
     ...Object.entries(phrases).flatMap(([key, phrase]) => {
-      const count = counts.get(key)
+      const count = done.get(key)
 
       return count === undefined ? [] : [phrase(count)]
     }),
-    ...(failed > 0 ? [`${failed} failed`] : []),
+    ...Object.values(stopWords).flatMap((word) => {
+      const count = word === undefined ? undefined : stopped.get(word)
+
+      return count === undefined ? [] : [`${count} ${word}`]
+    }),
   ].join(' · ')
 }
 
-export const workTitle = ({ open, startedAt, finishedAt, steps }: Work) => {
-  const summary = workSummary(steps)
+export const workTitle = ({ open, startedAt, finishedAt, steps }: Work, active: boolean) => {
+  const summary = workSummary(steps, active)
 
   if (open) {
     return summary.charAt(0).toUpperCase() + summary.slice(1)
@@ -104,9 +121,10 @@ const notes: Record<Tool['status'], string | undefined> = {
   Interrupted: 'interrupted',
 }
 
-export const toolLabel = ({ kind, name, target, ...step }: Tool, active: boolean) => {
+export const toolLabel = (step: Tool, active: boolean) => {
+  const { kind, name, target } = step
   const [running, done, bare] = verbs[kind]
-  const status = step.status === 'Running' && !active ? 'Interrupted' : step.status
+  const status = toolStatus(step, active)
   const verb = status === 'Running' ? running : done
 
   return {

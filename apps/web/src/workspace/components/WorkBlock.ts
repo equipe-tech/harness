@@ -93,7 +93,10 @@ export const workBlock = <M>(h: Html.H<M>, work: Work, active: boolean) =>
     .children(
       h.summary
         .class('work-summary')
-        .children(h.span.class('work-title').children(workTitle(work)), icon(h, 'chevronDown')),
+        .children(
+          h.span.class('work-title').children(workTitle(work, active)),
+          icon(h, 'chevronDown'),
+        ),
       h.ol
         .class('work-steps')
         .attr('aria-label', 'Steps')

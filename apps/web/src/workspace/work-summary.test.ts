@@ -17,8 +17,8 @@ const tool = (step: Partial<Tool> & Pick<Tool, 'kind'>): Tool => ({
   ...step,
 })
 
-test('counts each kind of step and the failed tool calls of a closed work block', () => {
-  const title = workTitle({
+test('counts failed, cancelled, and interrupted tool calls apart from the work that was done', () => {
+  const work = {
     _tag: 'Work',
     sequence: 1,
     open: false,
@@ -28,14 +28,18 @@ test('counts each kind of step and the failed tool calls of a closed work block'
       { _tag: 'Thought', sequence: 1, text: 'Plan.' },
       tool({ kind: 'Edit' }),
       tool({ kind: 'Edit' }),
+      tool({ kind: 'Edit', status: 'Interrupted' }),
       tool({ kind: 'Command', status: 'Failed' }),
+      tool({ kind: 'Command', status: 'Cancelled' }),
+      tool({ kind: 'Read', status: 'Running' }),
       tool({ kind: 'CommandSession' }),
     ],
-  })
+  } as const
 
-  expect(title).toBe(
-    'Worked for 1h 2m · thought · ran 1 command · made 2 edits · made 1 other tool call · 1 failed',
-  )
+  expect([workTitle(work, true), workTitle(work, false)]).toEqual([
+    'Worked for 1h 2m · thought · read 1 file · made 2 edits · made 1 other tool call · 1 failed · 1 cancelled · 1 interrupted',
+    'Worked for 1h 2m · thought · made 2 edits · made 1 other tool call · 1 failed · 1 cancelled · 2 interrupted',
+  ])
 })
 
 test('labels a running tool call as interrupted when its work block is no longer live', () => {
