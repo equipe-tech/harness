@@ -32,6 +32,8 @@ import {
 import type { Scope } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { markSavedThreadRead } from './thread-read-sequence.ts'
+
 const ThreadSettings = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
@@ -194,6 +196,10 @@ const makeThreadCatalog = Effect.gen(function* () {
     `,
   })
 
+  const onUpdateError = Effect.mapError(
+    (cause) => new ThreadCatalogError({ operation: 'update', cause }),
+  )
+
   return ThreadCatalog.of({
     create: ({ project, origin, ...thread }) => {
       const id = ThreadId.make(crypto.randomUUID())
@@ -232,25 +238,12 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.map((rows) => rows.length > 0),
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
-    markRead: (id, sequence) =>
-      Effect.gen(function* () {
-        const eventTable = yield* sql`SELECT 1 FROM pragma_table_info('thread_events') LIMIT 1`
-        const lastEvent = sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = ${id})`
-        const latest = eventTable.length === 0 ? sql`0` : lastEvent
-
-        return (
-          (yield* sql`UPDATE threads SET read_sequence = MAX(read_sequence, MIN(${sequence}, ${latest})) WHERE id = ${id} RETURNING id`)
-            .length > 0
-        )
-      }).pipe(Effect.mapError((cause) => new ThreadCatalogError({ operation: 'update', cause }))),
+    markRead: (id, sequence) => markSavedThreadRead(sql, id, sequence).pipe(onUpdateError),
     find: (id) =>
       find(id).pipe(
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
-    updateSettings: (id, settings) =>
-      update({ id, ...settings }).pipe(
-        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'update', cause })),
-      ),
+    updateSettings: (id, settings) => update({ id, ...settings }).pipe(onUpdateError),
   })
 })
 
