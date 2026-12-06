@@ -12,7 +12,7 @@ type TitleBar = {
 }
 
 const location = (detail: ThreadDetail | undefined) =>
-  [detail?.branch, detail?.host].filter(Boolean).join(' · ')
+  [detail?.projectName, detail?.branch, detail?.host].filter(Boolean).join(' · ')
 
 const usage = <M>(h: Html.H<M>, meters: ThreadDetail['meters']) =>
   meters &&
@@ -28,9 +28,21 @@ export const threadTitleBar = <M>(h: Html.H<M>, { title, summary, detail }: Titl
   const where = location(detail)
 
   return [
-    status && threadStatus(h, status, threadStatusLabel[status]),
-    h.h1.class('truncate').children(title),
-    where && h.span.class('title-where truncate').children(where),
+    status &&
+      h.span
+        .class('title-status')
+        .attr('role', 'status')
+        .children(
+          threadStatus(h, status),
+          h.span.class('visually-hidden').children(threadStatusLabel[status]),
+        ),
+    h.div
+      .class('title-text')
+      .children(
+        h.h1.class('truncate').children(title),
+        where &&
+          h.span.class('title-where truncate').attrs({ title: detail?.project }).children(where),
+      ),
     usage(h, detail?.meters),
   ]
 }

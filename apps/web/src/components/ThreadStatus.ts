@@ -30,8 +30,6 @@ const lit: Record<Status, (cell: Cell) => boolean> = {
   Idle: () => false,
 }
 
-export const threadStatusCells = (status: Status) => cells.map(lit[status])
-
 export const threadStatusLabel: Record<Status, string> = {
   Waiting: 'Waiting for you',
   Running: 'Running',
@@ -40,17 +38,12 @@ export const threadStatusLabel: Record<Status, string> = {
   Idle: 'Idle',
 }
 
-export const threadStatus = <M>(h: Html.H<M>, status: Status, label?: string) =>
+export const threadStatus = <M>(h: Html.H<M>, status: Status) =>
   h.span
     .class('thread-status')
-    .attrs({
-      'data-status': status,
-      role: label === undefined ? undefined : 'img',
-      'aria-label': label,
-      'aria-hidden': label === undefined ? 'true' : undefined,
-    })
+    .attrs({ 'data-status': status, 'aria-hidden': 'true' })
     .children(
-      h.svg.attrs({ viewBox: '0 0 11 11', 'aria-hidden': 'true' }).children(
+      h.svg.attr('viewBox', '0 0 11 11').children(
         cells.map((cell) =>
           h.rect
             .key(`${cell.x}:${cell.y}`)

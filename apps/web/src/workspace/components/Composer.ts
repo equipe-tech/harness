@@ -195,7 +195,7 @@ export const composerToolbar = <M>(
         .class('model-label')
         .children(
           providerIcon(h, model.provider),
-          h.span(model.model),
+          h.span.class('truncate').children(model.model),
           h.span.class('muted').children(`· ${model.thinking}`),
         ),
       h.div.class('composer-actions').children(...actions),
