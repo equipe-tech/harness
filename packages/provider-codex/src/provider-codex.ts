@@ -1,5 +1,6 @@
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { roundQuotaPercent } from '@harness/contracts/provider-quota'
 import { Clock, Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import type { HttpClientResponse } from 'effect/http'
@@ -82,16 +83,13 @@ const quotaEvents = (
     const window = headerNumber(headers[`${prefix}window-minutes`])
     const used = headerNumber(headers[`${prefix}used-percent`])
     const resetsAt = headerNumber(headers[`${prefix}reset-at`]) * 1000
-    const resetAfter = headerNumber(headers[`${prefix}reset-after-seconds`])
 
     return Number.isSafeInteger(window) &&
       window > 0 &&
       used >= 0 &&
       used <= 100 &&
       Number.isSafeInteger(resetsAt) &&
-      resetsAt > 0 &&
-      Number.isSafeInteger(resetAfter) &&
-      resetAfter >= 0
+      resetsAt > 0
       ? [
           {
             _tag: 'QuotaObserved',
@@ -99,7 +97,7 @@ const quotaEvents = (
               provider: 'Codex',
               account,
               window,
-              usedPercent: Math.round(used),
+              usedPercent: roundQuotaPercent(used),
               resetsAt,
               observedAt,
             },

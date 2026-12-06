@@ -59,11 +59,10 @@ const codexHeaders = {
   'X-Codex-Primary-Used-Percent': '29.4',
   'X-Codex-Primary-Window-Minutes': '10080',
   'X-Codex-Primary-Reset-At': '7200',
-  'X-Codex-Primary-Reset-After-Seconds': '7200',
-  'X-Codex-Secondary-Used-Percent': '99',
+  'X-Codex-Secondary-Used-Percent': '0',
   'X-Codex-Secondary-Window-Minutes': '0',
-  'X-Codex-Secondary-Reset-At': '3600',
-  'X-Codex-Secondary-Reset-After-Seconds': '3600',
+  'X-Codex-Secondary-Reset-At': '',
+  'X-Codex-Secondary-Reset-After-Seconds': '0',
 }
 
 const codexResponse =

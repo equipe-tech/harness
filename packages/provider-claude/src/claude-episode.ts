@@ -1,6 +1,7 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
+import { roundQuotaPercent } from '@harness/contracts/provider-quota'
 import { Clock, Effect, Option, Schema, Stream } from 'effect'
 
 import type { ClaudeProcess } from './claude-process.ts'
@@ -138,11 +139,10 @@ const readWindows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Sche
 
 const readWindow = Schema.decodeUnknownOption(
   Schema.Struct({
-    utilization: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+    utilization: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
     resetsAt: Schema.Int.check(
       Schema.isBetween({ minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / 1000) }),
     ),
-    status: Schema.NonEmptyString,
   }),
 )
 
@@ -165,7 +165,7 @@ const quotaEvents = (info: unknown, observedAt: number): ReadonlyArray<ProviderE
                     observation: {
                       provider: 'Claude',
                       window,
-                      usedPercent: Math.round(utilization * 100),
+                      usedPercent: roundQuotaPercent(utilization * 100),
                       resetsAt: resetsAt * 1000,
                       observedAt,
                     },

@@ -9,6 +9,7 @@ import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-pro
 import { ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Result, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
+import { TestClock } from 'effect/testing'
 
 import {
   assistant,
@@ -52,6 +53,33 @@ test('rejects fast on Claude before launching the CLI', async () => {
 })
 
 const read = (prompt: string) => readEvents(request([user(prompt)]))
+
+test('reports quota without window status and only shows 100 at exhaustion', async () => {
+  const events = await run(
+    read('follow-up').pipe(Effect.provide(TestClock.layer())),
+    stubLayer({ env: { STUB_QUOTA: 'limits' } }),
+  )
+
+  expect(
+    events.flatMap((event) => (event._tag === 'QuotaObserved' ? [event.observation] : [])),
+  ).toEqual([
+    { provider: 'Claude', window: 'five_hour', usedPercent: 1, resetsAt: 3_600_000, observedAt: 0 },
+    {
+      provider: 'Claude',
+      window: 'seven_day',
+      usedPercent: 99,
+      resetsAt: 7_200_000,
+      observedAt: 0,
+    },
+    {
+      provider: 'Claude',
+      window: 'seven_day_opus',
+      usedPercent: 100,
+      resetsAt: 7_200_000,
+      observedAt: 0,
+    },
+  ])
+})
 
 const heldScenario = Effect.gen(function* () {
   const first = request([user('tool')])

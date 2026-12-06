@@ -148,6 +148,17 @@ const reply = (text: string, overage = false) => {
         },
       })
     }
+  } else if (process.env.STUB_QUOTA === 'limits') {
+    emit({
+      type: 'rate_limit_event',
+      rate_limit_info: {
+        unifiedWindows: {
+          five_hour: { utilization: 0.0001, resetsAt: 3600 },
+          seven_day: { utilization: 0.9999, resetsAt: 7200 },
+          seven_day_opus: { utilization: 1.01, resetsAt: 7200 },
+        },
+      },
+    })
   } else {
     limit(overage)
   }
