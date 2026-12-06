@@ -224,7 +224,7 @@ test('updates Activity row ages while the workspace list stays unchanged', async
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-test('counts the run time on the working line without a new thread snapshot', async () => {
+test('names the run activity and counts its time without a new thread snapshot', async () => {
   const running = { ...snapshot, status: 'Running', runStartedAt: 100_000 } as const
   const elapsed = Locator.className('working-elapsed')
 
@@ -238,6 +238,8 @@ test('counts the run time on the working line without a new thread snapshot', as
       }),
       { selected: id },
     )
+
+    yield* play.expect(Locator.className('working-text')).toHaveText('Thinking')
 
     yield* play.expect(elapsed).toHaveText('for 5s')
 

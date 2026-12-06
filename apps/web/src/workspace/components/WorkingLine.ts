@@ -15,7 +15,10 @@ const runTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
 
 export const WorkingLine = Html.component({
   name: 'WorkingLine',
-  props: Schema.Struct({ startedAt: ThreadDetail.fields.runStartedAt }),
+  props: Schema.Struct({
+    activity: Schema.String,
+    startedAt: ThreadDetail.fields.runStartedAt,
+  }),
   model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
   message: WorkingLineMessage,
 }).make({
@@ -35,7 +38,7 @@ export const WorkingLine = Html.component({
       .attr('role', 'status')
       .children(
         threadStatus(h, 'Running'),
-        h.span.class('working-text').children('Working'),
+        h.span.class('working-text').children(h.props.activity),
         elapsed !== undefined &&
           h.span.class('working-elapsed').attr('aria-hidden', 'true').children(elapsed),
       )
