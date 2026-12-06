@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeThreadChanges } from './thread-changes.ts'
@@ -69,6 +69,56 @@ test('sends the current list first and refreshes on any durable hint but not on 
     first: [{ threads: [thread], preview: false }],
     afterText: { reads: 1, value: undefined },
     afterDurable: [{ threads: [{ ...thread, status: 'Running' }], preview: false }],
+  })
+})
+
+test('refreshes a list when a durable hint arrives during its first read', async () => {
+  const result = await Effect.gen(function* () {
+    const changes = makeThreadChanges()
+    const captured = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    let status = thread.status
+
+    const watch = watchWorkspace(
+      {
+        readWorkspace: () =>
+          Effect.gen(function* () {
+            const snapshot = { threads: [{ ...thread, status }], preview: false }
+
+            yield* Deferred.succeed(captured, undefined)
+
+            yield* Deferred.await(release)
+
+            return snapshot
+          }),
+      },
+      changes,
+    )
+
+    const pull = yield* Stream.toPull(watch)
+    const first = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* Deferred.await(captured)
+
+    status = 'Done'
+
+    changes.publish(anotherThread, 'Durable')
+
+    yield* Deferred.succeed(release, undefined)
+
+    const initial = yield* Fiber.join(first)
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    const updated = next.pollUnsafe()
+
+    return { initial, next: updated === undefined ? undefined : yield* updated }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    initial: [{ threads: [thread], preview: false }],
+    next: [{ threads: [{ ...thread, status: 'Done' }], preview: false }],
   })
 })
 
