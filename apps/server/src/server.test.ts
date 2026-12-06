@@ -60,6 +60,7 @@ const seedDatabase = (filename: string) => {
     1,
     JSON.stringify({
       _tag: 'InputQueued',
+      attachments: [],
       inputId: 'never-accepted',
       text: 'Private draft that was never accepted.',
       delivery: 'Interrupt',
@@ -69,6 +70,7 @@ const seedDatabase = (filename: string) => {
   const events = [
     {
       _tag: 'InputQueued',
+      attachments: [],
       inputId: 'first',
       text: 'Review the dossier\nKeep the saved progress.',
       delivery: 'FollowUp',
@@ -76,6 +78,7 @@ const seedDatabase = (filename: string) => {
     { _tag: 'InputAccepted', inputId: 'first', runId: 'run-1' },
     {
       _tag: 'InputQueued',
+      attachments: [],
       inputId: 'pending',
       text: 'This input is still pending.',
       delivery: 'FollowUp',

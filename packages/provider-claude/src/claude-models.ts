@@ -16,7 +16,7 @@ const model = (
   provider: 'Claude',
   thinkingLevels,
   speeds: ['standard'],
-  imageInput: false,
+  imageInput: id === 'claude-haiku-4-5-20251001',
   contextWindow,
 })
 

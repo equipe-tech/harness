@@ -44,7 +44,13 @@ const seed = (filename: string) => {
 
         const payload =
           offset === 0
-            ? { _tag: 'InputQueued', inputId, text: 'Review this change.', delivery: 'Interrupt' }
+            ? {
+                _tag: 'InputQueued',
+                attachments: [],
+                inputId,
+                text: 'Review this change.',
+                delivery: 'Interrupt',
+              }
             : offset === 1
               ? { _tag: 'InputAccepted', inputId, runId }
               : offset === 9

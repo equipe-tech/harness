@@ -14,6 +14,8 @@ import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
 import type { Option } from 'effect'
 
+import { imageBase64, imageUpload } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+
 const entrypoint = fileURLToPath(new URL('./main.ts', import.meta.url))
 
 const provider = fileURLToPath(
@@ -108,6 +110,7 @@ const seedOpenRun = async (stateDirectory: string, model: string, account?: stri
 
       yield* events.append(id, {
         _tag: 'InputQueued',
+        attachments: [],
         inputId,
         text: 'recover this input',
         delivery: 'Interrupt',
@@ -379,6 +382,63 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
 })
 
 afterAll(() => rm(home, { recursive: true, force: true }))
+
+describe('an image attachment', () => {
+  const state = join(home, 'images')
+  const file = join(home, imageUpload.name)
+  const log = join(state, 'claude.ndjson')
+
+  let first: Awaited<ReturnType<typeof result>>
+  let resumed: Awaited<ReturnType<typeof result>>
+  let exchanges: string
+
+  beforeAll(async () => {
+    await writeFile(file, imageUpload.bytes)
+
+    const env = { STUB_LOG: log }
+
+    first = await result(
+      start(
+        state,
+        cwd,
+        [
+          '--model',
+          'claude-haiku-4-5-20251001',
+          '--thinking',
+          'off',
+          '--attach',
+          file,
+          '--attach',
+          file,
+          'Read the image.',
+        ],
+        env,
+      ),
+    )
+
+    resumed = await result(
+      start(state, other, ['--thread', threadFrom(first.err), 'Continue.'], env),
+    )
+
+    exchanges = await readFile(log, 'utf8')
+  })
+
+  test('sends repeatable image flags and reimports their bytes in a new Claude process', () => {
+    expect(first.code).toBe(0)
+    expect(resumed.code).toBe(0)
+
+    const image = {
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: imageBase64 },
+    }
+
+    const live = JSON.stringify({ images: [image, image], held: false })
+    const held = JSON.stringify({ images: [image, image], held: true })
+
+    expect(exchanges).toContain(live)
+    expect(exchanges).toContain(held)
+  })
+})
 
 describe('a pending question', () => {
   const state = join(home, 'questions')

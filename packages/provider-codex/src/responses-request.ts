@@ -1,4 +1,4 @@
-import type { ModelRequest, Speed } from '@harness/agent-loop/model-provider'
+import type { ModelRequest, RequestImages, Speed } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
@@ -73,9 +73,29 @@ const responseInput = (item: ResponseItem, model: string): ReadonlyArray<Schema.
   }
 }
 
-const messageInput = (message: ModelMessage, model: string): ReadonlyArray<Schema.Json> => {
+const messageInput = (
+  message: ModelMessage,
+  model: string,
+  images: RequestImages,
+): ReadonlyArray<Schema.Json> => {
   switch (message._tag) {
     case 'UserMessage':
+      return [
+        {
+          role: 'user',
+          content:
+            message.attachments.length === 0
+              ? message.text
+              : [
+                  { type: 'input_text', text: message.text },
+                  ...message.attachments.map((attachment) => ({
+                    type: 'input_image',
+                    image_url: `data:${attachment.mediaType};base64,${images(attachment)}`,
+                    detail: 'auto',
+                  })),
+                ],
+        },
+      ]
     case 'RunNote':
       return [{ role: 'user', content: message.text }]
     case 'ModelResponse':
@@ -97,15 +117,10 @@ const serviceTiers: Record<Speed, 'priority' | 'ultrafast' | undefined> = {
   ultrafast: 'ultrafast',
 }
 
-export const responsesRequest = ({
-  threadId,
-  model,
-  systemPrompt,
-  messages,
-  tools,
-  thinking,
-  speed,
-}: ModelRequest) => {
+export const responsesRequest = (
+  { threadId, model, systemPrompt, messages, tools, thinking, speed }: ModelRequest,
+  images: RequestImages,
+) => {
   const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
 
   return {
@@ -119,7 +134,7 @@ export const responsesRequest = ({
       prompt_cache_key: key,
       input: [
         { role: 'developer', content: systemPrompt },
-        ...messages.flatMap((message) => messageInput(message, model)),
+        ...messages.flatMap((message) => messageInput(message, model, images)),
       ],
       tools: tools.map(({ name, description, inputSchema, format }) =>
         format !== undefined

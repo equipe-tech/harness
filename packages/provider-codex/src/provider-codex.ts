@@ -1,4 +1,4 @@
-import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
+import { ModelProvider, ProviderError, readRequestImages } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { roundQuotaPercent } from '@harness/contracts/provider-quota'
 import { Clock, Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
@@ -161,36 +161,37 @@ const makeProvider = Effect.gen(function* () {
     models: codexModels,
     stream: (request) =>
       Stream.unwrap(
-        Effect.map(
-          Option.match(request.account, {
+        Effect.gen(function* () {
+          const images = yield* readRequestImages(request)
+
+          const access = yield* Option.match(request.account, {
             onNone: () => auth.credential,
             onSome: (account) => auth.accountCredential(ChatGptAccountId.make(account)),
-          }),
-          (access) => {
-            const wire = responsesRequest(request)
+          }).pipe(Effect.mapError(authError))
 
-            const response = Stream.unwrap(send(wire, access)).pipe(
-              Stream.catchTag('Unauthorized', () =>
-                Stream.unwrap(
-                  auth.refreshRejectedAccess(access).pipe(
-                    Effect.mapError(authError),
-                    Effect.filterOrFail(
-                      (renewed) => renewed.accountId === access.accountId,
-                      accountChanged,
-                    ),
-                    Effect.flatMap((renewed) => send(wire, renewed)),
+          const wire = responsesRequest(request, images)
+
+          const response = Stream.unwrap(send(wire, access)).pipe(
+            Stream.catchTag('Unauthorized', () =>
+              Stream.unwrap(
+                auth.refreshRejectedAccess(access).pipe(
+                  Effect.mapError(authError),
+                  Effect.filterOrFail(
+                    (renewed) => renewed.accountId === access.accountId,
+                    accountChanged,
                   ),
-                ).pipe(
-                  Stream.catchTag('Unauthorized', ({ response }) =>
-                    Stream.fromEffect(rejectResponse(response)),
-                  ),
+                  Effect.flatMap((renewed) => send(wire, renewed)),
+                ),
+              ).pipe(
+                Stream.catchTag('Unauthorized', ({ response }) =>
+                  Stream.fromEffect(rejectResponse(response)),
                 ),
               ),
-            )
+            ),
+          )
 
-            return accountBinding(request, access).pipe(Stream.concat(response))
-          },
-        ).pipe(Effect.mapError(authError)),
+          return accountBinding(request, access).pipe(Stream.concat(response))
+        }),
       ),
   })
 })

@@ -3,6 +3,7 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
+import type { ReadAttachment } from './attachment-store.ts'
 import { planCompaction } from './history-compaction.ts'
 import type { FileOperations } from './history-summary.ts'
 import type {
@@ -26,6 +27,7 @@ export const makeModelRequest = (
   settings: ModelSettings['Service'],
   model: Option.Option<ModelCapability>,
   fileOperations: FileOperations,
+  readAttachment: ReadAttachment | undefined,
 ) =>
   Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -75,6 +77,7 @@ export const makeModelRequest = (
       responseId: ResponseId.make(crypto.randomUUID()),
       account: runAccount(events, runId),
       messages,
+      readAttachment,
       tools,
     } satisfies ModelRequest
   })

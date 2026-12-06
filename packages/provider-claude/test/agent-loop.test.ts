@@ -187,7 +187,7 @@ test.each([
 
 test('runs and commits an AgentLoop tool round through the Claude process', () => {
   expect(history).toMatchObject([
-    { _tag: 'UserMessage', text: 'tool' },
+    { _tag: 'UserMessage', attachments: [], text: 'tool' },
     {
       _tag: 'ModelResponse',
       items: [{ _tag: 'ToolCall', name: 'sample', toolCallId: 'toolu_0', arguments: { index: 0 } }],

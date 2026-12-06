@@ -1,9 +1,12 @@
 import { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { AttachmentId } from '@harness/contracts/input-attachment'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 'effect'
 
 import { askTool } from './ask-tool.ts'
+import { AttachmentStore } from './attachment-store.ts'
+import type { AttachmentError } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools, modelToolDefinitions } from './code-mode-tools.ts'
 import type { FileOperations } from './history-summary.ts'
@@ -51,7 +54,8 @@ export class AgentLoop extends Context.Service<
       text: string,
       delivery: Delivery,
       inputId?: InputId,
-    ) => Effect.Effect<InputId, ThreadStoreError | InputIdConflict>
+      attachmentIds?: ReadonlyArray<AttachmentId>,
+    ) => Effect.Effect<InputId, ThreadStoreError | InputIdConflict | AttachmentError>
     readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
     readonly run: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
     readonly deltas: Stream.Stream<TextDelta>
@@ -61,6 +65,7 @@ export class AgentLoop extends Context.Service<
     AgentLoop,
     Effect.gen(function* () {
       const store = yield* ThreadStore
+      const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
       const provider = yield* ModelProvider
       const quota = yield* QuotaLedger
       const registry = yield* ToolRegistry
@@ -88,7 +93,15 @@ export class AgentLoop extends Context.Service<
           onSome: (tool) => tool.fileOperations(input, inCell),
         })
 
-      const prepareRequest = makeModelRequest(store, settings, model, fileOperations)
+      const prepareRequest = makeModelRequest(
+        store,
+        settings,
+        model,
+        fileOperations,
+        attachments?.read,
+      )
+
+      const imageInput = Option.exists(model, (capability) => capability.imageInput)
 
       const { streamResponse, settleQuestion } = makeResponseRunner(
         store,
@@ -404,7 +417,7 @@ export class AgentLoop extends Context.Service<
         })
 
       return AgentLoop.of({
-        submit: (threadId, text, delivery, requestedId) =>
+        submit: (threadId, text, delivery, requestedId, attachmentIds = []) =>
           Effect.scoped(
             Effect.gen(function* () {
               const control = yield* RcMap.get(threads, threadId)
@@ -418,6 +431,9 @@ export class AgentLoop extends Context.Service<
                       text,
                       delivery,
                       requestedId,
+                      attachmentIds,
+                      imageInput,
+                      attachments,
                     )
 
                     if (interrupt && 'stop' in control.phase) {

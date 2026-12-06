@@ -9,6 +9,8 @@ import { activeRun, pendingInput } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
+import { attachmentCountLimit } from '@harness/contracts/input-attachment'
+import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
 import { liveProviders } from '@harness/thread-runtime/provider-runtime'
 import {
@@ -45,6 +47,7 @@ import {
 } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 
+import { attachmentErrorMessage, uploadPaths } from './cli-attachments.ts'
 import { makeTimeline } from './timeline.ts'
 
 type RunOptions = NewThreadSettings
@@ -54,6 +57,7 @@ type SettingsFlags = { readonly [K in keyof ThreadSettings]: Option.Option<Threa
 type ThreadArguments = SettingsFlags & {
   readonly prompt: Option.Option<string>
   readonly thread: Option.Option<string>
+  readonly attach: ReadonlyArray<string>
 }
 
 type RunInterrupt = {
@@ -61,12 +65,19 @@ type RunInterrupt = {
   readonly setForceExitCleanup: (cleanup: () => void) => void
 }
 
-type RunInput = RunInterrupt & { readonly prompt: Option.Option<string> }
+type RunInput = RunInterrupt & {
+  readonly prompt: Option.Option<string>
+  readonly attachments: ReadonlyArray<AttachmentId>
+}
 
 const defaults: RunOptions = newThreadDefaults
 
 const parameters = {
   prompt: Argument.String('prompt').pipe(Argument.optional),
+  attach: Flag.String('attach').pipe(
+    Flag.atMost(attachmentCountLimit),
+    Flag.withDescription('Attach an image by path. Repeat to attach more images.'),
+  ),
   thread: Flag.String('thread').pipe(Flag.optional, Flag.withDescription('Resume a thread by id.')),
   model: Flag.String('model').pipe(
     Flag.optional,
@@ -187,7 +198,20 @@ const showProviderError = (error: ProviderError, line: typeof writeStatus) => {
   }
 }
 
-const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
+const writePendingQuestion = (
+  question: ReturnType<typeof projectPendingQuestion>,
+  line: typeof writeStatus,
+) => {
+  if (question) {
+    line(`Question: ${terminalInline(question.question)}`)
+
+    for (const option of question.options) {
+      line(`  - ${terminalInline(option)}`)
+    }
+  }
+}
+
+const runThread = (id: ThreadId, { prompt, signal, attachments }: RunInput) =>
   Effect.gen(function* () {
     const loop = yield* AgentLoop
     const store = yield* ThreadStore
@@ -237,7 +261,7 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
 
     const execute = Effect.gen(function* () {
       if (Option.isSome(prompt)) {
-        yield* loop.submit(id, prompt.value, 'Interrupt')
+        yield* loop.submit(id, prompt.value, 'Interrupt', undefined, attachments)
       } else {
         const history = yield* store.read(id)
 
@@ -279,7 +303,9 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       } else if (error._tag === 'ThreadLockError') {
         reportError(error.message, writer.line)
       } else if (error._tag === 'InputIdConflict') {
-        reportError('This input ID was already used for different text.', writer.line)
+        reportError('This input ID was already used for different input.', writer.line)
+      } else if (error._tag === 'AttachmentError') {
+        reportError(attachmentErrorMessage(error), writer.line)
       } else {
         reportError(`Could not ${error.operation} thread history.`, writer.line)
       }
@@ -289,13 +315,7 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       ? projectPendingQuestion(yield* store.read(id))
       : undefined
 
-    if (question) {
-      writer.line(`Question: ${terminalInline(question.question)}`)
-
-      for (const option of question.options) {
-        writer.line(`  - ${terminalInline(option)}`)
-      }
-    }
+    writePendingQuestion(question, writer.line)
 
     const resume = `harness --thread ${id}${question ? ' "answer"' : ''}`
     const { responses, input, output, cacheRead, cacheWrite } = yield* observation.usage
@@ -351,6 +371,7 @@ const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
 
       return yield* Effect.gen(function* () {
         const options = yield* runOptions(args)
+        const attachments = yield* uploadPaths(database, options.model, args.attach)
 
         const systemPrompt = yield* projectPrompt(cwd).pipe(
           Effect.mapError(({ message }) => new CommandError({ message })),
@@ -359,7 +380,11 @@ const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
         const thread = { cwd, systemPrompt, ...options }
         const id = yield* catalog.create(thread)
 
-        yield* withThreadLock(database, id, runConfiguredThread(id, thread, input))
+        yield* withThreadLock(
+          database,
+          id,
+          runConfiguredThread(id, thread, { ...input, attachments }),
+        )
       }).pipe(Effect.provide(liveProviders(cwd)))
     }
 
@@ -396,10 +421,12 @@ const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
         yield* Effect.gen(function* () {
           const options = yield* runOptions(args, thread)
 
+          const attachments = yield* uploadPaths(database, options.model, args.attach)
+
           yield* runConfiguredThread(
             id,
             { ...thread, ...options },
-            input,
+            { ...input, attachments },
             !sameThreadSettings(thread, options),
           )
         }).pipe(Effect.provide(liveProviders(thread.cwd)))
@@ -417,6 +444,10 @@ const command = Command.make('harness', parameters, (args) =>
       return yield* new CommandError({ message: 'Supply a prompt or --thread <id>.' })
     }
 
+    if (args.attach.length > 0 && Option.isNone(args.prompt)) {
+      return yield* new CommandError({ message: 'Supply a prompt with --attach.' })
+    }
+
     const { runInterrupt } = yield* interruptSignal
 
     yield* openThread(args, runInterrupt)
@@ -424,6 +455,8 @@ const command = Command.make('harness', parameters, (args) =>
     Effect.scoped,
     Effect.catchTags({
       CommandError: ({ message }) => Effect.sync(() => reportError(message)),
+      AttachmentPathError: ({ message }) => Effect.sync(() => reportError(message)),
+      AttachmentError: (error) => Effect.sync(() => reportError(attachmentErrorMessage(error))),
       InvalidModelSelection: ({ field, value, choices }) =>
         Effect.sync(() =>
           reportError(

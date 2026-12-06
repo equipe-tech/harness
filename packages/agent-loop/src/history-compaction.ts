@@ -35,7 +35,14 @@ const assumedCharactersPerToken = 4
 const assumedFraction = 0.05
 const summaryBudget = { minimum: 1000, maximum: 32_000 }
 
-const characters = (messages: ReadonlyArray<ModelMessage>) => JSON.stringify(messages).length
+const characters = (messages: ReadonlyArray<ModelMessage>) =>
+  JSON.stringify(
+    messages.map((message) =>
+      message._tag === 'UserMessage' && message.attachments.length === 0
+        ? { _tag: message._tag, text: message.text }
+        : message,
+    ),
+  ).length
 
 const measuredMessages = (
   events: ReadonlyArray<ThreadEvent>,

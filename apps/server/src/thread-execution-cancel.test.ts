@@ -199,6 +199,7 @@ test('cancels an open saved run after its working directory is gone', async () =
         Effect.gen(function* () {
           yield* store.append(id, {
             _tag: 'InputQueued',
+            attachments: [],
             inputId: InputId.make('orphan'),
             text: 'Left open by a terminal.',
             delivery: 'FollowUp',

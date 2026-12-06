@@ -221,10 +221,11 @@ export const importHistory = Effect.fnUntraced(function* (
   aliases: ToolAliases,
   cacheTtl: PromptCacheTtl,
   checkBilling: Effect.Effect<void, ProviderError>,
+  images?: Parameters<typeof structuredHistory>[4],
 ) {
   const resolveAlias = hasDifferentSigner(request.messages, request.model)
 
-  if (resolveAlias && !structuredHistory(request.messages, undefined, aliases, cacheTtl)) {
+  if (resolveAlias && !structuredHistory(request.messages, undefined, aliases, cacheTtl, images)) {
     return 'Unrepresentable'
   }
 
@@ -232,7 +233,7 @@ export const importHistory = Effect.fnUntraced(function* (
     ? yield* resolveReplayModel(process, exchange, request.model)
     : request.model
 
-  const history = structuredHistory(request.messages, model, aliases, cacheTtl)
+  const history = structuredHistory(request.messages, model, aliases, cacheTtl, images)
 
   if (!history) {
     return 'Unrepresentable'

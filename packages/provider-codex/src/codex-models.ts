@@ -15,7 +15,7 @@ const model = (
   provider: 'Codex',
   thinkingLevels,
   speeds,
-  imageInput: false,
+  imageInput: id === 'gpt-5.6-luna' || id === 'gpt-6.2-sol',
   contextWindow,
 })
 

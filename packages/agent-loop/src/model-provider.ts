@@ -1,8 +1,10 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ModelUsage, ProviderFailureReason } from '@harness/contracts/thread-event'
 import { Context, Data, Effect, Layer, Stream } from 'effect'
 import type { Duration, Option } from 'effect'
 
+import type { ReadAttachment } from './attachment-store.ts'
 import type { QuotaObservation } from './quota-ledger.ts'
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
@@ -39,6 +41,7 @@ export type ModelRequest = ModelConfiguration & {
   readonly responseId: ResponseId
   readonly account: Option.Option<string>
   readonly messages: ReadonlyArray<ModelMessage>
+  readonly readAttachment?: ReadAttachment | undefined
   readonly tools: ReadonlyArray<ToolDefinition>
 }
 
@@ -72,6 +75,50 @@ interface ModelProviderService {
 export class ModelProvider extends Context.Service<ModelProvider, ModelProviderService>()(
   '@harness/agent-loop/ModelProvider',
 ) {}
+
+export type RequestImages = (attachment: InputAttachment) => string
+
+export const readRequestImages = Effect.fnUntraced(function* (request: ModelRequest) {
+  const images = new Map<string, string>()
+
+  for (const message of request.messages) {
+    if (message._tag !== 'UserMessage') {
+      continue
+    }
+
+    for (const attachment of message.attachments) {
+      if (images.has(attachment.sha256)) {
+        continue
+      }
+
+      const missing = () =>
+        new ProviderError({
+          reason: 'AttachmentMissing',
+          message: `Cannot read attachment ${JSON.stringify(attachment.name)}.`,
+        })
+
+      if (!request.readAttachment) {
+        return yield* missing()
+      }
+
+      const bytes = yield* request.readAttachment(attachment).pipe(Effect.mapError(missing))
+
+      images.set(attachment.sha256, Buffer.from(bytes).toString('base64'))
+    }
+  }
+
+  const data: RequestImages = ({ sha256 }) => {
+    const encoded = images.get(sha256)
+
+    if (encoded === undefined) {
+      throw new Error('Provider requested image data outside the model request.')
+    }
+
+    return encoded
+  }
+
+  return data
+})
 
 class DuplicateModelDeclaration extends Data.TaggedError('DuplicateModelDeclaration')<{
   readonly modelId: string

@@ -76,13 +76,13 @@ const compactedMessages = (
   provider: ReturnType<typeof scriptedProvider>,
 ): ReadonlyArray<ModelMessage> => [
   { _tag: 'RunNote', text: summary },
-  { _tag: 'UserMessage', text: 'second request' },
+  { _tag: 'UserMessage', attachments: [], text: 'second request' },
   {
     _tag: 'ModelResponse',
     responseId: provider.requestAt(1).responseId,
     items: [{ _tag: 'AssistantText', text: 'short answer' }],
   },
-  { _tag: 'UserMessage', text: 'third request' },
+  { _tag: 'UserMessage', attachments: [], text: 'third request' },
 ]
 
 test('compacts before the model request that reaches the trigger', async () => {
@@ -235,6 +235,7 @@ test('carries interrupt input that arrives during the overflowing request into t
       hook.queueInterrupt = store
         .append(thread, {
           _tag: 'InputQueued',
+          attachments: [],
           inputId: InputId.make('late'),
           text: late,
           delivery: 'Interrupt',
@@ -256,7 +257,7 @@ test('carries interrupt input that arrives during the overflowing request into t
   expect(provider.requests).toHaveLength(4)
 
   expect(provider.requestAt(3).messages.slice(-2)).toEqual([
-    { _tag: 'UserMessage', text: 'third request' },
-    { _tag: 'UserMessage', text: late },
+    { _tag: 'UserMessage', attachments: [], text: 'third request' },
+    { _tag: 'UserMessage', attachments: [], text: late },
   ])
 })

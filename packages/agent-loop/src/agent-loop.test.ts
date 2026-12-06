@@ -173,7 +173,7 @@ test('interrupts a response without discarding closed items or stopping started 
   })
 
   expect(next.messages).toEqual([
-    { _tag: 'UserMessage', text: 'read this' },
+    { _tag: 'UserMessage', attachments: [], text: 'read this' },
     {
       _tag: 'ModelResponse',
       responseId: initial.responseId,
@@ -188,7 +188,7 @@ test('interrupts a response without discarding closed items or stopping started 
       toolCallId: ToolCallId.make('read'),
       outcome: { _tag: 'Completed', content: 'contents' },
     },
-    { _tag: 'UserMessage', text: 'read that instead' },
+    { _tag: 'UserMessage', attachments: [], text: 'read that instead' },
   ])
 })
 
@@ -268,7 +268,13 @@ test('ends a billing-restricted run and waits for new input before calling the m
   expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'BillingRestricted' })
   expect(retry._tag).toBe('Success')
   expect(provider.requests).toHaveLength(2)
-  expect(provider.requestAt(1).messages.at(-1)).toEqual({ _tag: 'UserMessage', text: 'new input' })
+
+  expect(provider.requestAt(1).messages.at(-1)).toEqual({
+    _tag: 'UserMessage',
+    attachments: [],
+    text: 'new input',
+  })
+
   expect(provider.requestAt(1).runId).not.toBe(provider.requestAt(0).runId)
 
   expect(events).toContainEqual(
@@ -393,7 +399,7 @@ test('holds follow-up input until the previous run ends', async () => {
   expect(continuation.runId).toBe(initial.runId)
 
   expect(continuation.messages).toEqual([
-    { _tag: 'UserMessage', text: 'first input' },
+    { _tag: 'UserMessage', attachments: [], text: 'first input' },
     {
       _tag: 'ModelResponse',
       responseId: initial.responseId,
@@ -402,7 +408,12 @@ test('holds follow-up input until the previous run ends', async () => {
   ])
 
   expect(next.runId).not.toBe(initial.runId)
-  expect(next.messages.at(-1)).toEqual({ _tag: 'UserMessage', text: 'later input' })
+
+  expect(next.messages.at(-1)).toEqual({
+    _tag: 'UserMessage',
+    attachments: [],
+    text: 'later input',
+  })
 
   expect(
     events.filter((event) => event._tag === 'RunEnded' || event._tag === 'InputAccepted'),
@@ -477,14 +488,14 @@ test('records cancellation once and tells the next model request', async () => {
   ).toEqual(['ToolCall'])
 
   expect(provider.requestAt(1).messages).toMatchObject([
-    { _tag: 'UserMessage', text: 'wait for this' },
+    { _tag: 'UserMessage', attachments: [], text: 'wait for this' },
     { _tag: 'ModelResponse' },
     { _tag: 'ToolResult', toolCallId: 'wait', outcome: { _tag: 'Cancelled' } },
     {
       _tag: 'RunNote',
       text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
     },
-    { _tag: 'UserMessage', text: 'what happened?' },
+    { _tag: 'UserMessage', attachments: [], text: 'what happened?' },
   ])
 })
 
@@ -562,7 +573,7 @@ test('discards an open item at the output limit and runs closed tool calls', asy
   ).toEqual(['ToolCall'])
 
   expect(provider.requestAt(1).messages).toEqual([
-    { _tag: 'UserMessage', text: 'read this' },
+    { _tag: 'UserMessage', attachments: [], text: 'read this' },
     {
       _tag: 'ModelResponse',
       responseId: provider.requestAt(0).responseId,
@@ -620,7 +631,7 @@ test('resumes a failed provider response from committed items', async () => {
   ).toEqual(['read'])
 
   expect(provider.requestAt(1).messages).toEqual([
-    { _tag: 'UserMessage', text: 'read this' },
+    { _tag: 'UserMessage', attachments: [], text: 'read this' },
     {
       _tag: 'ModelResponse',
       responseId: provider.requestAt(0).responseId,

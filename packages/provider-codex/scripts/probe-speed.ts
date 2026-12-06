@@ -70,7 +70,11 @@ export const runSpeeds = Effect.fnUntraced(function* (
     ...baseRequest,
     systemPrompt: 'Copy the text verbatim. Do not use Markdown or add an introduction.',
     messages: [
-      { _tag: 'UserMessage', text: `Copy all 40 lines exactly, with no extra text:\n${answer}` },
+      {
+        _tag: 'UserMessage',
+        attachments: [],
+        text: `Copy all 40 lines exactly, with no extra text:\n${answer}`,
+      },
     ],
   }
 

@@ -10,9 +10,9 @@ const model = 'claude-haiku-4-5-20251001'
 const response = (id: string, ...items: ReadonlyArray<ResponseItem>) =>
   ({ _tag: 'ModelResponse', responseId: ResponseId.make(id), items }) as const
 
-const earlierPrompt = { _tag: 'UserMessage', text: 'Start at 16.' } as const
+const earlierPrompt = { _tag: 'UserMessage', attachments: [], text: 'Start at 16.' } as const
 const earlierAnswer = response('earlier', { _tag: 'AssistantText', text: 'Starting at 16.' })
-const prompt = { _tag: 'UserMessage', text: 'Find the next prime.' } as const
+const prompt = { _tag: 'UserMessage', attachments: [], text: 'Find the next prime.' } as const
 
 const keptReasoning = response('cut-thinking', {
   _tag: 'Reasoning',
@@ -22,7 +22,7 @@ const keptReasoning = response('cut-thinking', {
 
 const keptText = response('cut-text', { _tag: 'AssistantText', text: '17 is prime.' })
 const retryAnswer = response('retry', { _tag: 'AssistantText', text: 'The answer is 17.' })
-const nextPrompt = { _tag: 'UserMessage', text: 'And after that?' } as const
+const nextPrompt = { _tag: 'UserMessage', attachments: [], text: 'And after that?' } as const
 const cache = { type: 'ephemeral', ttl: '1h' } as const
 
 const continuation = {

@@ -210,6 +210,17 @@ const call = (index: number, name = 'sample', args: Json = { index }) =>
 
 const parseUser = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))
 
+const parseImage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal('image'),
+    source: Schema.Struct({
+      type: Schema.Literal('base64'),
+      media_type: Schema.String,
+      data: Schema.String,
+    }),
+  }),
+)
+
 const parseToolResult = Schema.decodeUnknownOption(
   Schema.Struct({
     type: Schema.Literal('tool_result'),
@@ -530,8 +541,22 @@ const holdUser = (content: ReadonlyArray<Json>) => {
   return result(process.env.STUB_REFUSE_IMPORT === '1' ? 'error_during_execution' : 'success')
 }
 
+const recordImages = (blocks: ReadonlyArray<Json>, held: boolean) => {
+  const images = blocks.flatMap((block) => {
+    const image = getOrUndefined(parseImage(block))
+
+    return image ? [image] : []
+  })
+
+  if (images.length > 0) {
+    record({ images, held })
+  }
+}
+
 const receiveUser = (frame: Frame) => {
   const blocks = frame.message?.content ?? []
+
+  recordImages(blocks, frame.shouldQuery === false)
 
   if (frame.shouldQuery === false) {
     return holdUser(blocks)
