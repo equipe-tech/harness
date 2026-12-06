@@ -6,7 +6,7 @@ import { ChildProcessSpawner } from 'effect/process'
 
 import { checkCli, startProcess } from '../src/claude-process.ts'
 import type { ClaudeLaunch, ClaudeProcess } from '../src/claude-process.ts'
-import { interruptLine, userLine } from '../src/cli-protocol.ts'
+import { interruptLine, rateLimitInfo, userLine } from '../src/cli-protocol.ts'
 import type { ApiEvent, CliMessage } from '../src/cli-protocol.ts'
 import { textBlock } from '../src/history-import.ts'
 import { makeToolAliases, respondToControl, toolReply } from '../src/mcp-inband.ts'
@@ -46,7 +46,8 @@ const report = (section: string, value: Readonly<Record<string, Schema.Json>>) =
 const read = (child: ClaudeProcess) =>
   child.read.pipe(
     Effect.flatMap((message) =>
-      message.type === 'rate_limit_event' && message.rate_limit_info.isUsingOverage
+      message.type === 'rate_limit_event' &&
+      Option.getOrUndefined(rateLimitInfo(message.rate_limit_info))?.isUsingOverage === true
         ? Effect.fail('Claude reported a usage-credits charge. The probe stopped.')
         : Effect.succeed(message),
     ),

@@ -84,7 +84,11 @@ const messageStart = () =>
   event('message_start', {
     message: {
       model: 'stub-model',
-      usage: { input_tokens: 17, cache_read_input_tokens: 5, cache_creation_input_tokens: 3 },
+      usage: {
+        input_tokens: process.env.STUB_QUOTA === '1' ? 10_000 : 17,
+        cache_read_input_tokens: 5,
+        cache_creation_input_tokens: 3,
+      },
     },
   })
 
@@ -131,7 +135,22 @@ const reply = (text: string, overage = false) => {
 
   end('end_turn')
 
-  limit(overage)
+  if (process.env.STUB_QUOTA === '1') {
+    if (turns === 1) {
+      emit({
+        type: 'rate_limit_event',
+        rate_limit_info: {
+          unifiedWindows: {
+            seven_day: { utilization: 0.314, resetsAt: 7200, status: 'allowed' },
+            five_hour: { utilization: 0.21, resetsAt: 3600, status: 'allowed' },
+            malformed: { utilization: 0.99, resetsAt: '7200', status: 'allowed' },
+          },
+        },
+      })
+    }
+  } else {
+    limit(overage)
+  }
 
   result('success', text)
 }

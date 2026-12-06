@@ -6,6 +6,7 @@ import type { Scope, TxReentrantLock } from 'effect'
 import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
+import type { QuotaLedger } from './quota-ledger.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -86,6 +87,7 @@ export const makeResponseRunner = (
   provider: typeof ModelProvider.Service,
   project: ToolOutcomeProjection,
   deltas: PubSub.PubSub<TextDelta>,
+  observeQuota: typeof QuotaLedger.Service.observe,
 ) => {
   const closeItem = (
     { run, request, stop, executeCall }: Streaming,
@@ -188,6 +190,13 @@ export const makeResponseRunner = (
                     account: event.account,
                   })
                 }
+
+                return true
+              }
+              case 'QuotaObserved': {
+                yield* observeQuota(event.observation).pipe(
+                  Effect.catch(() => Effect.logWarning('Could not store provider quota.')),
+                )
 
                 return true
               }

@@ -3,6 +3,7 @@ import type { ModelUsage, ProviderFailureReason } from '@harness/contracts/threa
 import { Context, Data, Effect, Layer, Stream } from 'effect'
 import type { Duration, Option } from 'effect'
 
+import type { QuotaObservation } from './quota-ledger.ts'
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
@@ -13,6 +14,7 @@ export type Speed = 'standard' | 'fast' | 'ultrafast'
 export interface ModelCapability {
   readonly id: string
   readonly name: string
+  readonly provider: 'Claude' | 'Codex'
   readonly thinkingLevels: ReadonlyArray<ThinkingLevel>
   readonly speeds: readonly ['standard', ...Array<Exclude<Speed, 'standard'>>]
   readonly imageInput: boolean
@@ -42,6 +44,7 @@ export type ModelRequest = ModelConfiguration & {
 
 export type ProviderEvent =
   | { readonly _tag: 'AccountBound'; readonly account: string }
+  | { readonly _tag: 'QuotaObserved'; readonly observation: QuotaObservation }
   | { readonly _tag: 'TextDelta'; readonly text: string }
   | { readonly _tag: 'ItemClosed'; readonly item: ResponseItem }
   | {

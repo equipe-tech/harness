@@ -93,9 +93,7 @@ const KnownMessage = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal('rate_limit_event'),
-    rate_limit_info: Schema.Struct({
-      isUsingOverage: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
-    }),
+    rate_limit_info: Schema.optionalKey(Schema.Unknown),
   }),
   Schema.Struct({
     type: Schema.Literal('control_response'),
@@ -121,6 +119,13 @@ const KnownMessage = Schema.Union([
 export type CliMessage = typeof KnownMessage.Type | ControlRequest | { readonly type: 'other' }
 
 export type CliResult = Extract<CliMessage, { type: 'result' }>
+
+export const rateLimitInfo = Schema.decodeUnknownOption(
+  Schema.Struct({
+    isUsingOverage: Schema.optionalKey(Schema.Unknown),
+    unifiedWindows: Schema.optionalKey(Schema.Unknown),
+  }),
+)
 
 const decodeJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json))
 const decodeEnvelope = Schema.decodeUnknownOption(Schema.Struct({ type: Schema.String }))

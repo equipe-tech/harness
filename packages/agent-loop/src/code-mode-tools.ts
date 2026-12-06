@@ -1,10 +1,11 @@
 import { CellId } from '@harness/contracts/ids'
 import { Effect, Option, Schema } from 'effect'
 
+import { askTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
 import { cellOutputLimit, cellTransportLimit, clipCellText } from './cell-protocol.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
-import { defineTool, ToolFailure } from './tool-registry.ts'
+import { defineTool, toolDefinition, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolDefinition } from './tool-registry.ts'
 
 const defaultYieldMs = 10_000
@@ -248,6 +249,25 @@ const present = ({ cellId, state, output }: CellObservation, maxTokens?: number 
   }
 }
 
+const execSpec = (definitions: ReadonlyArray<ToolDefinition>) => ({
+  name: 'exec',
+  description: execDescription(definitions),
+  inputSchema: ExecInput,
+  format: { type: 'grammar', syntax: 'lark', definition: grammar } as const,
+})
+
+const waitSpec = {
+  name: waitToolName,
+  description:
+    'Wait for a yielded exec cell. Pass its cell_id. Returns new output and completion, or yields the same ID again after 10000 ms by default. Set terminate to stop the cell and cancel its pending calls.',
+  inputSchema: WaitInput,
+}
+
+export const modelToolDefinitions = (definitions: ReadonlyArray<ToolDefinition>) => ({
+  direct: [...definitions, askTool],
+  code: [toolDefinition(execSpec(definitions)), toolDefinition(waitSpec), askTool],
+})
+
 export const codeModeTools = (
   cells: typeof CodeModeCells.Service,
   owner: CellOwner,
@@ -256,12 +276,9 @@ export const codeModeTools = (
   invoke: Parameters<typeof CodeModeCells.Service.start>[0]['invoke'],
 ): ReadonlyArray<Tool> => [
   defineTool({
-    name: 'exec',
-    description: execDescription(definitions),
-    inputSchema: ExecInput,
+    ...execSpec(definitions),
     lockMode: 'none',
     yieldOnStop: true,
-    format: { type: 'grammar', syntax: 'lark', definition: grammar },
     run: ({ code }, { toolCallId }, stop) =>
       Effect.gen(function* () {
         const { source, yieldTimeMs, maxTokens } = yield* parseSource(code)
@@ -283,10 +300,7 @@ export const codeModeTools = (
       }),
   }),
   defineTool({
-    name: waitToolName,
-    description:
-      'Wait for a yielded exec cell. Pass its cell_id. Returns new output and completion, or yields the same ID again after 10000 ms by default. Set terminate to stop the cell and cancel its pending calls.',
-    inputSchema: WaitInput,
+    ...waitSpec,
     lockMode: 'none',
     yieldOnStop: true,
     allowExtraArguments: true,

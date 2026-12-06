@@ -1,13 +1,14 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
-import { Effect, Stream } from 'effect'
+import { Clock, Effect, Option, Schema, Stream } from 'effect'
 
 import type { ClaudeProcess } from './claude-process.ts'
 import {
   assistantLine,
   initializeLine,
   invalidResponse,
+  rateLimitInfo,
   resolvedModelFrom,
   userLine,
 } from './cli-protocol.ts'
@@ -99,6 +100,9 @@ const resultFailure = (result: CliResult) => {
   })
 }
 
+const hasOverage = (info: unknown) =>
+  Option.getOrUndefined(rateLimitInfo(info))?.isUsingOverage === true
+
 export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {
   if (message.type === 'result' && !isSuccess(message)) {
     const details = [message.error, ...(message.errors ?? [])]
@@ -117,7 +121,7 @@ export const billingError = (message: CliMessage, allowUsageCredits: boolean) =>
 
   if (
     message.type === 'rate_limit_event' &&
-    message.rate_limit_info.isUsingOverage &&
+    hasOverage(message.rate_limit_info) &&
     !allowUsageCredits
   ) {
     return new ProviderError({
@@ -128,6 +132,49 @@ export const billingError = (message: CliMessage, allowUsageCredits: boolean) =>
   }
 
   return undefined
+}
+
+const readWindows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+
+const readWindow = Schema.decodeUnknownOption(
+  Schema.Struct({
+    utilization: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+    resetsAt: Schema.Int.check(
+      Schema.isBetween({ minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / 1000) }),
+    ),
+    status: Schema.NonEmptyString,
+  }),
+)
+
+const quotaEvents = (info: unknown, observedAt: number): ReadonlyArray<ProviderEvent> => {
+  const windows = Option.flatMap(rateLimitInfo(info), ({ unifiedWindows }) =>
+    readWindows(unifiedWindows),
+  )
+
+  return Option.match(windows, {
+    onNone: () => [],
+    onSome: (entries) =>
+      Object.entries(entries).flatMap(([window, fields]) =>
+        Option.match(readWindow(fields), {
+          onNone: () => [],
+          onSome: ({ utilization, resetsAt }): ReadonlyArray<ProviderEvent> =>
+            window
+              ? [
+                  {
+                    _tag: 'QuotaObserved',
+                    observation: {
+                      provider: 'Claude',
+                      window,
+                      usedPercent: Math.round(utilization * 100),
+                      resetsAt: resetsAt * 1000,
+                      observedAt,
+                    },
+                  },
+                ]
+              : [],
+        }),
+      ),
+  })
 }
 
 const historyReplyDeadline = '30 seconds'
@@ -393,6 +440,10 @@ export const streamEpisode = (
         return control(message)
       case 'result':
         return complete(message)
+      case 'rate_limit_event':
+        return Clock.currentTimeMillis.pipe(
+          Effect.map((observedAt) => quotaEvents(message.rate_limit_info, observedAt)),
+        )
       default:
         return Effect.succeed([])
     }

@@ -1,6 +1,6 @@
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
+import { Clock, Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import type { HttpClientResponse } from 'effect/http'
 
@@ -69,6 +69,45 @@ const rejectResponse = Effect.fnUntraced(function* (
     : new ProviderError({ reason, message })
 })
 
+const headerNumber = (value: string | undefined) =>
+  value !== undefined && /^\d+(?:\.\d+)?$/.test(value) ? Number(value) : Number.NaN
+
+const quotaEvents = (
+  { headers }: HttpClientResponse.HttpClientResponse,
+  account: string,
+  observedAt: number,
+): ReadonlyArray<ProviderEvent> =>
+  ['primary', 'secondary'].flatMap((slot) => {
+    const prefix = `x-codex-${slot}-`
+    const window = headerNumber(headers[`${prefix}window-minutes`])
+    const used = headerNumber(headers[`${prefix}used-percent`])
+    const resetsAt = headerNumber(headers[`${prefix}reset-at`]) * 1000
+    const resetAfter = headerNumber(headers[`${prefix}reset-after-seconds`])
+
+    return Number.isSafeInteger(window) &&
+      window > 0 &&
+      used >= 0 &&
+      used <= 100 &&
+      Number.isSafeInteger(resetsAt) &&
+      resetsAt > 0 &&
+      Number.isSafeInteger(resetAfter) &&
+      resetAfter >= 0
+      ? [
+          {
+            _tag: 'QuotaObserved',
+            observation: {
+              provider: 'Codex',
+              account,
+              window,
+              usedPercent: Math.round(used),
+              resetsAt,
+              observedAt,
+            },
+          },
+        ]
+      : []
+  })
+
 const makeProvider = Effect.gen(function* () {
   const auth = yield* ChatGptAuth
   const client = HttpClient.withScope(yield* HttpClient.HttpClient)
@@ -107,15 +146,17 @@ const makeProvider = Effect.gen(function* () {
       ),
     )
 
-    if (response.status === 401) {
-      return yield* new Unauthorized({ response })
-    }
+    const observedAt = yield* Clock.currentTimeMillis
+    const quota = Stream.fromIterable(quotaEvents(response, access.accountId, observedAt))
 
-    if (response.status !== 200) {
-      return yield* rejectResponse(response)
-    }
+    const output: Stream.Stream<ProviderEvent, ProviderError | Unauthorized> =
+      response.status === 401
+        ? Stream.fail(new Unauthorized({ response }))
+        : response.status === 200
+          ? responsesStream(response, body.model)
+          : Stream.fromEffect(rejectResponse(response))
 
-    return responsesStream(response, body.model)
+    return Stream.concat(quota, output)
   })
 
   return ModelProvider.of({
@@ -140,7 +181,10 @@ const makeProvider = Effect.gen(function* () {
                       accountChanged,
                     ),
                     Effect.flatMap((renewed) => send(wire, renewed)),
-                    Effect.catchTag('Unauthorized', ({ response }) => rejectResponse(response)),
+                  ),
+                ).pipe(
+                  Stream.catchTag('Unauthorized', ({ response }) =>
+                    Stream.fromEffect(rejectResponse(response)),
                   ),
                 ),
               ),

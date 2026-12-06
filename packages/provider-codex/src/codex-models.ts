@@ -9,7 +9,15 @@ const model = (
   thinkingLevels: ReadonlyArray<ThinkingLevel>,
   contextWindow = 272_000,
   speeds: ModelCapability['speeds'] = ['standard', 'fast'],
-): ModelCapability => ({ id, name, thinkingLevels, speeds, imageInput: false, contextWindow })
+): ModelCapability => ({
+  id,
+  name,
+  provider: 'Codex',
+  thinkingLevels,
+  speeds,
+  imageInput: false,
+  contextWindow,
+})
 
 export const codexModels = [
   model('gpt-6.2-astra', 'GPT-6.2 Astra', efforts),

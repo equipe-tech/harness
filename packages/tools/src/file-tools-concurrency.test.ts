@@ -7,6 +7,7 @@ import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
@@ -44,6 +45,7 @@ const loopLayer = (
   tools: ReadonlyArray<Tool> = [],
 ) =>
   AgentLoop.layer.pipe(
+    Layer.provide(QuotaLedger.discard),
     Layer.provideMerge([
       Layer.succeed(ModelProvider, {
         models: [],

@@ -3,6 +3,7 @@ import { dirname } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
@@ -46,6 +47,7 @@ const provider = backendLayer((input) =>
 )
 
 const services = AgentLoop.layer.pipe(
+  Layer.provide(QuotaLedger.discard),
   Layer.provideMerge([
     provider,
     ThreadStore.sqlite(database),

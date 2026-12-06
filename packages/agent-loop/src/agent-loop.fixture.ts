@@ -8,6 +8,7 @@ import type { Scope } from 'effect'
 import { AgentLoop } from './agent-loop.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import type { ModelRequest, ProviderEvent } from './model-provider.ts'
+import { QuotaLedger } from './quota-ledger.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
@@ -26,6 +27,7 @@ export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
       {
         id: 'stub',
         name: 'Fixture',
+        provider: 'Codex',
         thinkingLevels: ['low'],
         speeds: ['standard', 'fast'],
         imageInput: false,
@@ -78,6 +80,7 @@ export const loopLayer = (
   } as const
 
   return AgentLoop.layer.pipe(
+    Layer.provide(QuotaLedger.discard),
     Layer.provideMerge(
       Layer.mergeAll(
         provider,

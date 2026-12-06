@@ -9,6 +9,7 @@ import { codeModeTools } from './code-mode-tools.ts'
 import type { FileOperations } from './history-summary.ts'
 import type { ProviderError } from './model-provider.ts'
 import { ModelProvider, ModelSettings } from './model-provider.ts'
+import { QuotaLedger } from './quota-ledger.ts'
 import { retriesAfter, scheduleRetry } from './response-retry.ts'
 import { recordRunCancellation, recoverRun } from './run-cancellation.ts'
 import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
@@ -61,6 +62,7 @@ export class AgentLoop extends Context.Service<
     Effect.gen(function* () {
       const store = yield* ThreadStore
       const provider = yield* ModelProvider
+      const quota = yield* QuotaLedger
       const registry = yield* ToolRegistry
       const directories = yield* ToolWorkingDirectory
       const output = yield* ToolOutputSpill
@@ -91,6 +93,7 @@ export class AgentLoop extends Context.Service<
         provider,
         output.project,
         deltas,
+        quota.observe,
       )
 
       const recover = (threadId: ThreadId, events: ReadonlyArray<ThreadEvent>) =>

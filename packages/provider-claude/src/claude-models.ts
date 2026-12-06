@@ -13,6 +13,7 @@ const model = (
 ): ModelCapability => ({
   id,
   name,
+  provider: 'Claude',
   thinkingLevels,
   speeds: ['standard'],
   imageInput: false,

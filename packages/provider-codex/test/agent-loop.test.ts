@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
 import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
@@ -88,6 +89,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
       )
 
       const layer = AgentLoop.layer.pipe(
+        Layer.provide(QuotaLedger.discard),
         Layer.provideMerge([
           router,
           tool,
@@ -169,6 +171,7 @@ test('advertises a grammar and replays a multiline Codex call with its custom ou
   )
 
   const layer = AgentLoop.layer.pipe(
+    Layer.provide(QuotaLedger.discard),
     Layer.provide([
       provider,
       ToolRegistry.layer([]),
@@ -243,6 +246,7 @@ const accountLoop = (
   )
 
   return AgentLoop.layer.pipe(
+    Layer.provide(QuotaLedger.discard),
     Layer.provideMerge([
       modelRouterLayer([codex]),
       ToolRegistry.layer(
