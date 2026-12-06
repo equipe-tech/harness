@@ -30,13 +30,22 @@ export const toolKind = (name: string): ToolStep['kind'] => kinds.get(name) ?? '
 
 const decodeExit = Schema.decodeUnknownOption(Schema.Struct({ exit_code: Schema.Number }))
 
+const exitLine = /^Process exited with code (-?\d+)$/u
+
+const exitCode = (content: Schema.Json) =>
+  typeof content === 'string'
+    ? Option.map(Option.fromNullishOr(exitLine.exec(content.split('\n', 3)[2] ?? '')?.[1]), Number)
+    : Option.map(decodeExit(content), ({ exit_code }) => exit_code)
+
 const exitedWithError = (content: Schema.Json) =>
-  Option.exists(decodeExit(content), ({ exit_code }) => exit_code !== 0)
+  Option.exists(exitCode(content), (code) => code !== 0)
+
+const commands = new Set<ToolStep['kind']>(['Command', 'CommandSession'])
 
 export const toolStatus = (kind: ToolStep['kind'], outcome: ToolOutcome): ToolStep['status'] => {
   switch (outcome._tag) {
     case 'Completed':
-      return kind === 'Command' && exitedWithError(outcome.content) ? 'Failed' : 'Completed'
+      return commands.has(kind) && exitedWithError(outcome.content) ? 'Failed' : 'Completed'
     case 'Failed':
       return 'Failed'
     case 'Cancelled':

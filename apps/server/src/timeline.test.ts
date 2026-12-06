@@ -178,15 +178,39 @@ test('keeps a yielded cell running, then shows how the cell ended instead of its
   ])
 })
 
-test('marks a command that exits with an error code as failed', () => {
+const directExit = (code: number) =>
+  [
+    'Chunk ID: 0a1b2c',
+    'Wall time: 0.4200 seconds',
+    `Process exited with code ${code}`,
+    'Original token count: 12',
+    'Output:',
+    'Process exited with code 1',
+  ].join('\n')
+
+test('marks a command that exits with an error code as failed in each result format', () => {
   expect(
     steps([
       ...input,
-      call('run-tests', 'exec_command', { cmd: 'bun test\n  ./invoices.test.ts' }),
+      call('run-tests', 'exec_command', { cmd: 'bun test' }),
       started('run-tests'),
       finished('run-tests', { _tag: 'Completed', content: { exit_code: 1, output: '1 fail' } }),
+      call('run-lint', 'exec_command', { cmd: 'bun lint' }),
+      started('run-lint'),
+      finished('run-lint', { _tag: 'Completed', content: directExit(2) }),
+      call('poll', 'write_stdin', { session_id: 1 }),
+      started('poll'),
+      finished('poll', { _tag: 'Completed', content: directExit(1) }),
+      call('run-echo', 'exec_command', { cmd: 'echo "Process exited with code 1"' }),
+      started('run-echo'),
+      finished('run-echo', { _tag: 'Completed', content: directExit(0) }),
     ]),
-  ).toEqual([['Command', 'Failed']])
+  ).toEqual([
+    ['Command', 'Failed'],
+    ['Command', 'Failed'],
+    ['CommandSession', 'Failed'],
+    ['Command', 'Completed'],
+  ])
 })
 
 test('keeps the work block open while its run can still add steps', () => {
