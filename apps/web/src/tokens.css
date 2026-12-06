@@ -27,58 +27,58 @@
   --light-gray-11: #5b5b5b;
   --light-gray-12: #121212;
 
-  --surface-frame: light-dark(var(--light-gray-5), var(--dark-gray-0));
-  --surface-sheet: light-dark(var(--light-gray-3), var(--dark-gray-1));
-  --surface-tray: light-dark(var(--light-gray-4), var(--dark-gray-2));
-  --surface-muted: light-dark(var(--light-gray-6), var(--dark-gray-3));
-  --surface-raised: light-dark(var(--light-gray-1), var(--dark-gray-4));
-  --surface-popover: light-dark(var(--light-gray-1), var(--dark-gray-0));
+  --surface-frame: var(--dark-gray-0);
+  --surface-sheet: var(--dark-gray-1);
+  --surface-tray: var(--dark-gray-2);
+  --surface-muted: var(--dark-gray-3);
+  --surface-raised: var(--dark-gray-4);
+  --surface-popover: var(--dark-gray-0);
 
-  --ink-text: light-dark(var(--light-gray-12), var(--dark-gray-12));
-  --ink-text-muted: light-dark(var(--light-gray-10), var(--dark-gray-11));
-  --ink-text-faint: light-dark(var(--light-gray-9), var(--dark-gray-10));
-  --ink-primary: light-dark(var(--light-gray-12), var(--dark-gray-12));
-  --ink-on-primary: light-dark(var(--light-gray-1), var(--dark-gray-1));
+  --ink-text: var(--dark-gray-12);
+  --ink-text-muted: var(--dark-gray-11);
+  --ink-text-faint: var(--dark-gray-10);
+  --ink-primary: var(--dark-gray-12);
+  --ink-on-primary: var(--dark-gray-1);
 
-  --edge-default: light-dark(oklch(0 0 0 / 0.08), oklch(1 0 0 / 0.08));
-  --edge-soft: light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.06));
+  --edge-default: oklch(1 0 0 / 0.08);
+  --edge-soft: oklch(1 0 0 / 0.06);
   --edge-hairline-width: 0.5px;
 
-  --state-hover: light-dark(oklch(0 0 0 / 0.04), oklch(1 0 0 / 0.05));
-  --state-selected: light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.08));
-  --state-press: light-dark(oklch(0 0 0 / 0.09), oklch(1 0 0 / 0.12));
+  --state-hover: oklch(1 0 0 / 0.05);
+  --state-selected: oklch(1 0 0 / 0.08);
+  --state-press: oklch(1 0 0 / 0.12);
 
-  --status-running: light-dark(#04869c, oklch(0.72 0.11 215));
-  --status-waiting: light-dark(#bb6e00, oklch(0.76 0.14 72));
-  --status-ready: light-dark(#33903c, oklch(0.65 0.16 145));
-  --status-failed: light-dark(#e02c10, oklch(0.66 0.2 25));
-  --status-progress: light-dark(#3268d8, #6e9bff);
-  --status-merged: light-dark(#7d40c8, oklch(0.68 0.17 300));
+  --status-running: oklch(0.72 0.11 215);
+  --status-waiting: oklch(0.76 0.14 72);
+  --status-ready: oklch(0.65 0.16 145);
+  --status-failed: oklch(0.66 0.2 25);
+  --status-progress: #6e9bff;
+  --status-merged: oklch(0.68 0.17 300);
 
-  --control-primary: light-dark(#1e1e1e, oklch(0.93 0 0));
-  --control-primary-hover: light-dark(#2e2e2e, oklch(0.96 0 0));
-  --control-on-primary: light-dark(var(--light-gray-0), #1e1e1e);
-  --control-secondary: light-dark(var(--light-gray-1), oklch(0.229 0 0));
-  --control-secondary-hover: light-dark(var(--light-gray-0), oklch(0.275 0 0));
-  --control-field: light-dark(var(--light-gray-5), var(--dark-gray-4));
-  --control-field-ring: light-dark(#1212121a, oklch(0.95 0 0 / 0.1));
-  --control-placeholder: light-dark(var(--light-gray-10), var(--dark-gray-10));
-  --control-destructive: light-dark(oklch(0.62 0.2 25), oklch(0.57 0.21 25));
-  --control-destructive-bg: light-dark(oklch(0.62 0.2 25 / 0.12), oklch(0.57 0.21 25 / 0.12));
-  --control-destructive-bg-hover: light-dark(oklch(0.62 0.2 25 / 0.18), oklch(0.57 0.21 25 / 0.18));
-  --control-destructive-ink: light-dark(oklch(0.5 0.2 25), #ff8589);
-  --control-focus-ring: light-dark(#1212129e, var(--dark-gray-11));
-  --control-badge: light-dark(#12121212, oklch(0.95 0 0 / 0.1));
-  --control-outline: light-dark(#12121233, var(--dark-gray-7));
-  --control-link-underline: light-dark(#1212124d, oklch(0.95 0 0 / 0.3));
+  --control-primary: oklch(0.93 0 0);
+  --control-primary-hover: oklch(0.96 0 0);
+  --control-on-primary: #1e1e1e;
+  --control-secondary: oklch(0.229 0 0);
+  --control-secondary-hover: oklch(0.275 0 0);
+  --control-field: var(--dark-gray-4);
+  --control-field-ring: oklch(0.95 0 0 / 0.1);
+  --control-placeholder: var(--dark-gray-10);
+  --control-destructive: oklch(0.57 0.21 25);
+  --control-destructive-bg: oklch(0.57 0.21 25 / 0.12);
+  --control-destructive-bg-hover: oklch(0.57 0.21 25 / 0.18);
+  --control-destructive-ink: #ff8589;
+  --control-focus-ring: var(--dark-gray-11);
+  --control-badge: oklch(0.95 0 0 / 0.1);
+  --control-outline: var(--dark-gray-7);
+  --control-link-underline: oklch(0.95 0 0 / 0.3);
 
-  --elevation-2-ring: light-dark(#00000024, #ffffff1a);
-  --elevation-2-contact: light-dark(#0000000f, #00000080);
-  --elevation-2-drop: light-dark(#0000001f, #00000099);
-  --elevation-3-contact: light-dark(#00000014, #00000080);
-  --elevation-3-drop: light-dark(#0000002e, #00000099);
-  --elevation-4-contact: light-dark(#00000014, #00000080);
-  --elevation-4-drop: light-dark(#00000038, #000000cc);
+  --elevation-2-ring: #ffffff1a;
+  --elevation-2-contact: #00000080;
+  --elevation-2-drop: #00000099;
+  --elevation-3-contact: #00000080;
+  --elevation-3-drop: #00000099;
+  --elevation-4-contact: #00000080;
+  --elevation-4-drop: #000000cc;
 
   --provider-claude: #d97757;
 
@@ -148,4 +148,57 @@
   --thread-status-gap: 1px;
   --thread-status-dim: 0.2;
   --thread-status-dim-idle: 0.32;
+}
+
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    --surface-frame: light-dark(var(--light-gray-5), var(--dark-gray-0));
+    --surface-sheet: light-dark(var(--light-gray-3), var(--dark-gray-1));
+    --surface-tray: light-dark(var(--light-gray-4), var(--dark-gray-2));
+    --surface-muted: light-dark(var(--light-gray-6), var(--dark-gray-3));
+    --surface-raised: light-dark(var(--light-gray-1), var(--dark-gray-4));
+    --surface-popover: light-dark(var(--light-gray-1), var(--dark-gray-0));
+    --ink-text: light-dark(var(--light-gray-12), var(--dark-gray-12));
+    --ink-text-muted: light-dark(var(--light-gray-10), var(--dark-gray-11));
+    --ink-text-faint: light-dark(var(--light-gray-9), var(--dark-gray-10));
+    --ink-primary: light-dark(var(--light-gray-12), var(--dark-gray-12));
+    --ink-on-primary: light-dark(var(--light-gray-1), var(--dark-gray-1));
+    --edge-default: light-dark(oklch(0 0 0 / 0.08), oklch(1 0 0 / 0.08));
+    --edge-soft: light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.06));
+    --state-hover: light-dark(oklch(0 0 0 / 0.04), oklch(1 0 0 / 0.05));
+    --state-selected: light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.08));
+    --state-press: light-dark(oklch(0 0 0 / 0.09), oklch(1 0 0 / 0.12));
+    --status-running: light-dark(#04869c, oklch(0.72 0.11 215));
+    --status-waiting: light-dark(#bb6e00, oklch(0.76 0.14 72));
+    --status-ready: light-dark(#33903c, oklch(0.65 0.16 145));
+    --status-failed: light-dark(#e02c10, oklch(0.66 0.2 25));
+    --status-progress: light-dark(#3268d8, #6e9bff);
+    --status-merged: light-dark(#7d40c8, oklch(0.68 0.17 300));
+    --control-primary: light-dark(#1e1e1e, oklch(0.93 0 0));
+    --control-primary-hover: light-dark(#2e2e2e, oklch(0.96 0 0));
+    --control-on-primary: light-dark(var(--light-gray-0), #1e1e1e);
+    --control-secondary: light-dark(var(--light-gray-1), oklch(0.229 0 0));
+    --control-secondary-hover: light-dark(var(--light-gray-0), oklch(0.275 0 0));
+    --control-field: light-dark(var(--light-gray-5), var(--dark-gray-4));
+    --control-field-ring: light-dark(#1212121a, oklch(0.95 0 0 / 0.1));
+    --control-placeholder: light-dark(var(--light-gray-10), var(--dark-gray-10));
+    --control-destructive: light-dark(oklch(0.62 0.2 25), oklch(0.57 0.21 25));
+    --control-destructive-bg: light-dark(oklch(0.62 0.2 25 / 0.12), oklch(0.57 0.21 25 / 0.12));
+    --control-destructive-bg-hover: light-dark(
+      oklch(0.62 0.2 25 / 0.18),
+      oklch(0.57 0.21 25 / 0.18)
+    );
+    --control-destructive-ink: light-dark(oklch(0.5 0.2 25), #ff8589);
+    --control-focus-ring: light-dark(#1212129e, var(--dark-gray-11));
+    --control-badge: light-dark(#12121212, oklch(0.95 0 0 / 0.1));
+    --control-outline: light-dark(#12121233, var(--dark-gray-7));
+    --control-link-underline: light-dark(#1212124d, oklch(0.95 0 0 / 0.3));
+    --elevation-2-ring: light-dark(#00000024, #ffffff1a);
+    --elevation-2-contact: light-dark(#0000000f, #00000080);
+    --elevation-2-drop: light-dark(#0000001f, #00000099);
+    --elevation-3-contact: light-dark(#00000014, #00000080);
+    --elevation-3-drop: light-dark(#0000002e, #00000099);
+    --elevation-4-contact: light-dark(#00000014, #00000080);
+    --elevation-4-drop: light-dark(#00000038, #000000cc);
+  }
 }

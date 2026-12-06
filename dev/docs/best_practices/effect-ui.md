@@ -58,7 +58,8 @@ The Wonder file `Harness · Shell` is the source for the visual system. Its `Sys
 | `components/ThreadStatus.ts` | The dither glyph for the five thread statuses |
 
 - A token keeps the Wonder name without the theme prefix. `dark/surface/sheet` and `light/surface/sheet` become `--surface-sheet`.
-- A color token holds both themes through `light-dark()`. The `color-scheme` of the page selects the theme.
+- A color token defaults to its dark value. An `@supports` block at the end of `tokens.css` redefines it with `light-dark()` for both themes.
+- Change the dark value of a color token in both places. The `color-scheme` of the page selects the theme.
 - The app sets `color-scheme: dark` in `styles.css` and in both HTML entries, so only the dark theme renders.
 - Use a token for every color, size, space, and radius that the System defines. Never add a token that the Wonder file does not have.
 - Status colors mark the state of an agent or a pull request only. Every other element is gray.
