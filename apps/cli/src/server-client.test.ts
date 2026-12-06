@@ -100,3 +100,21 @@ test('refuses a server address outside the loopback interface', async () => {
 
   expect(refused._tag).toBe('UntrustedServerFile')
 })
+
+test('refuses a link at the path of the server address file', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { fs, stateFile, authorizations, client } = yield* fixture
+      const target = `${stateFile}.target`
+
+      yield* fs.rename(stateFile, target)
+
+      yield* fs.symlink(target, stateFile)
+
+      return { refused: yield* Effect.flip(client), authorizations }
+    }),
+  )
+
+  expect(result.refused._tag).toBe('ServerNotRunning')
+  expect(result.authorizations).toEqual([])
+})

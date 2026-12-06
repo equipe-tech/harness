@@ -34,20 +34,28 @@ export class UntrustedServerFile extends Data.TaggedError('UntrustedServerFile')
   readonly path: string
 }> {}
 
-const readPrivateFile = Effect.fnUntraced(function* (path: string) {
-  const fs = yield* FileSystem.FileSystem
-  const info = yield* fs.stat(path)
-  const user = process.getuid?.()
+const privateFileSize = 4096
 
-  if (
-    (info.mode & 0o022) !== 0 ||
-    (user !== undefined && Option.getOrUndefined(info.uid) !== user)
-  ) {
-    return yield* new UntrustedServerFile({ path })
-  }
+const readPrivateFile = (path: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const file = yield* fs.open(path, { flag: 'r', noFollow: true })
+    const info = yield* file.stat
+    const user = process.getuid?.()
 
-  return yield* fs.readFileString(path)
-})
+    if (
+      info.type !== 'File' ||
+      Number(info.size) > privateFileSize ||
+      (info.mode & 0o022) !== 0 ||
+      (user !== undefined && Option.getOrUndefined(info.uid) !== user)
+    ) {
+      return yield* new UntrustedServerFile({ path })
+    }
+
+    const bytes = yield* file.readAlloc(privateFileSize)
+
+    return new TextDecoder().decode(Option.getOrElse(bytes, () => new Uint8Array()))
+  }).pipe(Effect.scoped)
 
 const publishedServer = (database: string) =>
   Effect.gen(function* () {
