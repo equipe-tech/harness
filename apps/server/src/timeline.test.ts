@@ -104,7 +104,11 @@ test('groups the reasoning and tool calls between two messages into one closed w
   ])
 })
 
-const nested = (id: string, name: string, args: Schema.Json): ReadonlyArray<ThreadEventData> => [
+const nested = (
+  id: string,
+  name: string,
+  args: Schema.Json,
+): readonly [ThreadEventData, ThreadEventData] => [
   {
     _tag: 'ToolCallStarted',
     runId,
@@ -157,6 +161,38 @@ test('shows an exec call whose cell makes no nested tool call', () => {
       finished('script', completed),
     ]),
   ).toEqual([['Script', 'Completed']])
+})
+
+test('finishes a nested tool call above the message that interrupted its cell', () => {
+  const [searchStarted, searchFinished] = nested('search-round', 'search', { pattern: 'round' })
+
+  const timeline = projectTimeline(
+    history([
+      ...input,
+      call('script', 'exec', 'await tools.search({ pattern: "round" })'),
+      started('script'),
+      { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+      searchStarted,
+      finished('script', { _tag: 'Completed', content: `Script running with cell ID ${cellId}` }),
+      {
+        _tag: 'InputQueued',
+        attachments: [],
+        inputId: InputId.make('timeline-interrupt'),
+        text: 'Also check the tax.',
+        delivery: 'Interrupt',
+      },
+      { _tag: 'InputAccepted', runId, inputId: InputId.make('timeline-interrupt') },
+      searchFinished,
+    ]),
+  )
+
+  expect(
+    timeline.map((entry) =>
+      entry._tag === 'Work'
+        ? entry.steps.map((step) => (step._tag === 'Tool' ? [step.kind, step.status] : []))
+        : entry._tag,
+    ),
+  ).toEqual(['Message', [['Search', 'Completed']], 'Message'])
 })
 
 test('keeps a yielded cell running, then shows how the cell ended instead of its wait call', () => {
