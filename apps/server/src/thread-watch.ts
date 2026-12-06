@@ -4,7 +4,7 @@ import type { ThreadFrame, WorkspaceError } from '@harness/contracts/workspace-r
 import { Clock, Duration, Effect, Equal, Stream } from 'effect'
 
 import type { ThreadChanges } from './thread-changes.ts'
-import { streamingText } from './thread-outputs.ts'
+import { streamingText, unseenTextEvents } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
 import type { ThreadRevision, WorkspaceReader } from './workspace.ts'
 
@@ -53,19 +53,10 @@ export const watchThread = (reader: Reader, { changes, tail }: Source, id: Threa
         Effect.forkScoped({ startImmediately: true }),
       )
 
-      const refresh = Effect.gen(function* (): Effect.fn.Return<
-        ThreadFrame | undefined,
-        WorkspaceError
-      > {
-        yield* revisions.wait
-
-        revisions.mark()
-
-        const revision = yield* reader.revision(id)
-
-        if (Equal.equals(sent?.revision, revision)) {
-          return
-        }
+      const readDetail = Effect.fnUntraced(function* (
+        revision: ThreadRevision,
+      ): Effect.fn.Return<ThreadFrame, WorkspaceError> {
+        let remaining = 3
 
         while (true) {
           yield* details.wait
@@ -74,14 +65,14 @@ export const watchThread = (reader: Reader, { changes, tail }: Source, id: Threa
 
           const { detail, events } = yield* reader.readThread(id)
           const current = tail(id)
-          const sequence = current?.sequence ?? 0
+          const stale = (current?.sequence ?? 0) > detail.sequence
 
-          if (sequence > detail.sequence) {
+          if (stale && --remaining > 0) {
             continue
           }
 
-          const unseen = events.filter((event) => event.sequence > sequence)
-          const streaming = streamingText(current, unseen)
+          const unseen = stale ? [] : unseenTextEvents(current, detail.sequence, events)
+          const streaming = stale ? '' : streamingText(current, detail.sequence, unseen)
 
           sent = {
             revision: { ...revision, quota: detail.meters?.quota },
@@ -92,6 +83,24 @@ export const watchThread = (reader: Reader, { changes, tail }: Source, id: Threa
 
           return { _tag: 'Detail', thread: streaming === '' ? detail : { ...detail, streaming } }
         }
+      })
+
+      const refresh = Effect.gen(function* () {
+        yield* revisions.wait
+
+        revisions.mark()
+
+        const revision = yield* reader.revision(id)
+
+        if (
+          sent !== undefined &&
+          Equal.equals(sent.revision, revision) &&
+          (tail(id)?.sequence ?? 0) <= sent.sequence
+        ) {
+          return
+        }
+
+        return yield* readDetail(revision)
       })
 
       const next = Effect.gen(function* () {
@@ -121,7 +130,7 @@ export const watchThread = (reader: Reader, { changes, tail }: Source, id: Threa
           return yield* refresh
         }
 
-        const streaming = streamingText(current, sent.unseen)
+        const streaming = streamingText(current, sent.sequence, sent.unseen)
 
         if (streaming === sent.streaming) {
           return

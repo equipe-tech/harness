@@ -213,7 +213,9 @@ The frontend uses a thin browser entry, Effect UI queries, and feature-owned vie
 
 `WatchThread` starts each subscription with a `Detail` frame, including after a reconnect. The detail includes any assistant text that has streamed but is not yet in the thread history. The HTTP `GetThread` response omits uncommitted text.
 
-Observed appends, ownership changes, and thread commands wake the thread's watchers. A durable wake checks the revision and reads the detail only if the revision changed. A two-second tick catches changes without a hint, such as a quota expiry. One wake slot per watcher coalesces hints instead of queuing events.
+Observed appends, ownership changes, and thread commands wake the thread's watchers. A durable wake checks the revision. It reads the detail if the revision changed or the observed event sequence is ahead of the last detail. A two-second tick catches changes without a hint, such as a quota expiry. One wake slot per watcher coalesces hints instead of queuing events.
+
+The watcher retains only the saved events it may need to reconcile uncommitted text. If the provider sends text before the observer sees an event, the watcher uses the first saved event for that response as the start of reconciliation. If there is no such event, it retains none. If the observer outpaces three detail reads, the watcher sends the third saved detail without uncommitted text and tries again on the next wake.
 
 A text wake updates the uncommitted text without another SQLite read when the saved detail is current. The server sends a `Streaming` frame with a UTF-16 offset and replacement text. The browser replaces the detail or applies the text to its last assistant row. It never projects events. See [ADR-0032](adr/0032-push-thread-views-and-uncommitted-text.md).
 

@@ -10,7 +10,7 @@ type Signal = RunOutput | { readonly _tag: 'OwnershipChanged' }
 type Delta = Extract<ThreadOutput, { _tag: 'TextDelta' }>
 
 export type ThreadTail = {
-  readonly sequence: number
+  readonly sequence: number | undefined
   readonly uncommitted: Delta | undefined
 }
 
@@ -42,19 +42,50 @@ const afterEvent = (uncommitted: Delta, event: ThreadEvent) => {
   }
 }
 
-export const streamingText = (tail: ThreadTail | undefined, events: ReadonlyArray<ThreadEvent>) => {
-  if (tail === undefined) {
+const textBase = (tail: ThreadTail, detailSequence: number, events: ReadonlyArray<ThreadEvent>) => {
+  if (tail.sequence !== undefined) {
+    return tail.sequence
+  }
+
+  const first = events.find(
+    (event) => 'responseId' in event && event.responseId === tail.uncommitted?.responseId,
+  )
+
+  return first === undefined ? detailSequence : first.sequence - 1
+}
+
+export const unseenTextEvents = (
+  tail: ThreadTail | undefined,
+  detailSequence: number,
+  events: ReadonlyArray<ThreadEvent>,
+) => {
+  if (!tail?.uncommitted?.text) {
+    return []
+  }
+
+  const base = textBase(tail, detailSequence, events)
+
+  return events.filter((event) => event.sequence > base)
+}
+
+export const streamingText = (
+  tail: ThreadTail | undefined,
+  detailSequence: number,
+  events: ReadonlyArray<ThreadEvent>,
+) => {
+  if (!tail?.uncommitted?.text) {
     return ''
   }
 
-  let uncommitted = tail.uncommitted
+  const base = textBase(tail, detailSequence, events)
+  let uncommitted: Delta | undefined = tail.uncommitted
 
   for (const event of events) {
     if (uncommitted === undefined) {
       break
     }
 
-    if (event.sequence > tail.sequence) {
+    if (event.sequence > base) {
       uncommitted = afterEvent(uncommitted, event)
     }
   }
@@ -69,7 +100,7 @@ const afterDelta = (
   const previous = tail?.uncommitted?.responseId === responseId ? tail.uncommitted.text : ''
 
   return {
-    sequence: tail?.sequence ?? 0,
+    sequence: tail?.sequence,
     uncommitted: { _tag: 'TextDelta', runId, responseId, text: previous + text },
   }
 }
@@ -129,7 +160,7 @@ const makeCursor = (after: number) => {
     },
     open: (output: Array<ThreadOutput>, tail: ThreadTail | undefined) => {
       if (tail?.uncommitted?.text) {
-        emitSavedBefore(output, tail.sequence + 1)
+        emitSavedBefore(output, (tail.sequence ?? 0) + 1)
 
         output.push(tail.uncommitted)
       }

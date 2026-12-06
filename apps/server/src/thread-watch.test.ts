@@ -3,11 +3,11 @@ import { expect, test } from 'bun:test'
 import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeThreadChanges } from './thread-changes.ts'
-import { makeThreadOutputs } from './thread-outputs.ts'
+import { makeThreadOutputs, unseenTextEvents } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
 import { projectTimeline } from './timeline.ts'
 
@@ -28,6 +28,15 @@ const completed: ThreadEvent = {
   runId,
   responseId,
   item: { _tag: 'AssistantText', text: 'Hello ' },
+  sequence: 2,
+  recordedAt: null,
+}
+
+const paused: ThreadEvent = {
+  _tag: 'RunPaused',
+  runId,
+  reason: 'InvalidRequest',
+  message: 'Fixture failure.',
   sequence: 2,
   recordedAt: null,
 }
@@ -81,7 +90,7 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
 
   return {
     watch: watchThread(reader, { changes, tail: outputs.tail }, id),
-    counts: () => [revisionReads, detailReads],
+    counts: () => [revisionReads, detailReads] as const,
     save: (event: ThreadEvent) => events.push(event),
     durable: () => changes.publish(id, 'Durable'),
     observe: (event: ThreadEvent) => {
@@ -89,8 +98,9 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
 
       changes.publish(id, 'Durable')
     },
-    delta: (text: string) => {
-      outputs.observe({ _tag: 'TextDelta', threadId: id, runId, responseId, text })
+    release: () => outputs.ownershipChanged(id, false),
+    delta: (text: string, response = responseId) => {
+      outputs.observe({ _tag: 'TextDelta', threadId: id, runId, responseId: response, text })
 
       changes.publish(id, 'Text')
     },
@@ -149,6 +159,98 @@ test('does not repeat a message saved before the observer sees the commit', asyn
     },
     { _tag: 'Streaming', from: 0, text: 'wor' },
     { _tag: 'Streaming', from: 3, text: 'ld' },
+  ])
+
+  expect(frames[1]).not.toHaveProperty('thread.streaming')
+})
+
+test('shows the first delta when a paused run resumes without a new observed event', async () => {
+  const resumed = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('Abandoned draft.')
+
+    const pull = yield* Stream.toPull(thread.watch)
+
+    yield* pull
+
+    thread.save(paused)
+
+    thread.observe(paused)
+
+    thread.release()
+
+    thread.delta('Resumed text.', ResponseId.make('resumed'))
+
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    return yield* Fiber.join(next)
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(resumed).toEqual([
+    {
+      _tag: 'Detail',
+      thread: expect.objectContaining({ sequence: 2, streaming: 'Resumed text.' }),
+    },
+  ])
+})
+
+test('keeps no history when a watcher has no tail or the tail has no draft', () => {
+  const outputs = makeThreadOutputs()
+  const history = [accepted, completed]
+
+  expect(unseenTextEvents(outputs.tail(id), 2, history)).toEqual([])
+
+  outputs.observe({ _tag: 'EventAppended', threadId: id, event: accepted })
+
+  expect(unseenTextEvents(outputs.tail(id), 2, history)).toEqual([])
+})
+
+test('omits a failed draft when a saved retry reaches the watcher before the observer', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.save(paused)
+
+    thread.delta('Failed draft.')
+
+    const pull = yield* Stream.toPull(thread.watch)
+    const first = yield* pull
+
+    thread.save({
+      _tag: 'ResponseRetryScheduled',
+      runId,
+      responseId,
+      reason: 'StreamFailed',
+      attempt: 1,
+      retryAt: 1000,
+      sequence: 3,
+      recordedAt: null,
+    })
+
+    thread.durable()
+
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    return [...first, ...(yield* Fiber.join(next))]
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toEqual([
+    {
+      _tag: 'Detail',
+      thread: expect.objectContaining({ sequence: 2, streaming: 'Failed draft.' }),
+    },
+    { _tag: 'Detail', thread: expect.objectContaining({ sequence: 3 }) },
   ])
 
   expect(frames[1]).not.toHaveProperty('thread.streaming')
@@ -271,7 +373,65 @@ test('the next tick sends a detail for a change with no hint', async () => {
   })
 })
 
-test('does not emit a detail older than the observed tail', async () => {
+test('sends the third stale detail without streaming and catches up on the next wake', async () => {
+  const result = await Effect.gen(function* () {
+    const thread = fixture(
+      Effect.sync(() => {
+        const sequence = thread.counts()[1]
+
+        if (sequence <= 3) {
+          const event = { ...accepted, sequence }
+
+          thread.save(event)
+
+          thread.observe(event)
+
+          if (sequence === 3) {
+            thread.delta('Newer draft.')
+          }
+        }
+      }),
+    )
+
+    const pull = yield* Stream.toPull(thread.watch)
+    const first = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('500 millis')
+
+    const atLimit = first.pollUnsafe()?._tag
+
+    yield* TestClock.adjust('250 millis')
+
+    const initial = yield* Fiber.join(first)
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('2 seconds')
+
+    return { atLimit, initial, next: next.pollUnsafe() }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result.atLimit).toBe('Success')
+
+  expect(result.initial).toEqual([
+    { _tag: 'Detail', thread: expect.objectContaining({ sequence: 2 }) },
+  ])
+
+  expect(result.initial[0]).not.toHaveProperty('thread.streaming')
+
+  expect(result.next).toEqual(
+    Exit.succeed([
+      {
+        _tag: 'Detail',
+        thread: expect.objectContaining({
+          sequence: 3,
+          streaming: 'Newer draft.',
+        }),
+      },
+    ]),
+  )
+})
+
+test('re-reads a detail older than the observed tail within the retry limit', async () => {
   const result = await Effect.gen(function* () {
     const reading = yield* Deferred.make<void>()
     const release = yield* Deferred.make<void>()
