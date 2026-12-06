@@ -3,6 +3,7 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
+import type { ReadAttachment } from './attachment-store.ts'
 import { planCompaction } from './history-compaction.ts'
 import type { FileOperations } from './history-summary.ts'
 import type {
@@ -11,10 +12,10 @@ import type {
   ModelSettings,
   ProviderError,
 } from './model-provider.ts'
+import { projectRequestAttachments, withheldThrough } from './request-attachments.ts'
 import {
   contextMessages,
   modelContext,
-  modelHistory,
   runAccount,
   withAcceptedInput,
 } from './thread-projections.ts'
@@ -26,6 +27,7 @@ export const makeModelRequest = (
   settings: ModelSettings['Service'],
   model: Option.Option<ModelCapability>,
   fileOperations: FileOperations,
+  readAttachment: ReadAttachment | undefined,
 ) =>
   Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -64,9 +66,17 @@ export const makeModelRequest = (
 
     const events = [...history, ...accepted]
 
-    const messages = Option.isSome(compaction)
-      ? modelHistory([...events, yield* store.append(threadId, compaction.value)])
-      : contextMessages(current)
+    const context = Option.isSome(compaction)
+      ? modelContext([...events, yield* store.append(threadId, compaction.value)])
+      : current
+
+    const messages = contextMessages(
+      projectRequestAttachments(
+        context,
+        Option.getOrElse(model, () => ({ imageInput: false as const })),
+        withheldThrough(events),
+      ),
+    )
 
     return {
       ...settings,
@@ -75,6 +85,7 @@ export const makeModelRequest = (
       responseId: ResponseId.make(crypto.randomUUID()),
       account: runAccount(events, runId),
       messages,
+      readAttachment,
       tools,
     } satisfies ModelRequest
   })

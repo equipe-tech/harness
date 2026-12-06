@@ -1,9 +1,12 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
 
+import { attachmentFailureCopy, uploadFailureText } from './attachment-draft.ts'
+
 type Reason = WorkspaceError['reason']
 
 const draftError: Record<Reason, string> = {
+  ...attachmentFailureCopy,
   Unavailable: 'Could not confirm the send. Try again to check the same message.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to send a message.',
@@ -15,6 +18,7 @@ const draftError: Record<Reason, string> = {
 }
 
 const stopError: Record<Reason, string> = {
+  ...attachmentFailureCopy,
   Unavailable: 'Could not stop the run. Try again.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to stop the run.',
@@ -27,15 +31,19 @@ const stopError: Record<Reason, string> = {
 
 export const runNotice = (
   thread: Pick<ThreadDetail, 'status' | 'runId' | 'failure'>,
-  draft: Reason | null,
+  draft: { readonly error: Reason | null; readonly uploadError: Reason | null },
   stop: { readonly runId: RunId | null; readonly error: Reason | null },
 ) => {
   if (stop.error !== null && stop.runId === thread.runId) {
     return stopError[stop.error]
   }
 
-  if (draft !== null) {
-    return draftError[draft]
+  if (draft.uploadError !== null) {
+    return uploadFailureText(draft.uploadError)
+  }
+
+  if (draft.error !== null) {
+    return draftError[draft.error]
   }
 
   if (thread.failure?.reason === 'RunActivityUnavailable') {

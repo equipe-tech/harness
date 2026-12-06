@@ -4,11 +4,13 @@
   "type": "module",
   "exports": {
     "./agent-loop": "./src/agent-loop.ts",
+    "./attachment-store": "./src/attachment-store.ts",
     "./code-mode-tools": "./src/code-mode-tools.ts",
     "./history-compaction": "./src/history-compaction.ts",
     "./model-provider": "./src/model-provider.ts",
     "./quota-ledger": "./src/quota-ledger.ts",
     "./run-cancellation": "./src/run-cancellation.ts",
+    "./thread-input": "./src/thread-input.ts",
     "./thread-projections": "./src/thread-projections.ts",
     "./thread-recall": "./src/thread-recall.ts",
     "./thread-status": "./src/thread-status.ts",

@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 
 import { ToolCallId } from './ids.ts'
+import { InputAttachments } from './input-attachment.ts'
 
 export const ToolOutcome = Schema.TaggedUnion({
   Completed: { content: Schema.Json },
@@ -13,7 +14,7 @@ export const ToolOutcome = Schema.TaggedUnion({
 export type ToolOutcome = typeof ToolOutcome.Type
 
 export const TurnItem = Schema.TaggedUnion({
-  UserMessage: { text: Schema.String },
+  UserMessage: { text: Schema.String, attachments: InputAttachments },
   AssistantText: { text: Schema.String },
   Reasoning: {
     text: Schema.String,

@@ -4,8 +4,10 @@ import {
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
+  WorkspaceUploadRpc,
   workspaceRpcPath,
   workspaceSocketPath,
+  workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Redacted, Schedule, Stream } from 'effect'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
@@ -13,18 +15,27 @@ import { Socket } from 'effect/socket'
 
 import { accessToken } from '../../Access.ts'
 
-const protocol = RpcClient.layerProtocolHttp({ url: workspaceRpcPath }).pipe(
-  Layer.provide(RpcSerialization.layerJson),
-)
+const protocol = (url: string) =>
+  RpcClient.layerProtocolHttp({ url }).pipe(Layer.provide(RpcSerialization.layerJson))
 
-const connect = RpcClient.make(WorkspaceRpc)
+const connect = Effect.gen(function* () {
+  const client = yield* RpcClient.make(WorkspaceRpc.omit('UploadAttachment')).pipe(
+    Effect.provide(protocol(workspaceRpcPath)),
+  )
+
+  const uploads = yield* RpcClient.make(WorkspaceUploadRpc).pipe(
+    Effect.provide(protocol(workspaceUploadPath)),
+  )
+
+  return { ...client, ...uploads }
+})
 
 type Client = Effect.Success<typeof connect>
 
 export class WorkspaceClient extends Context.Service<WorkspaceClient, Client>()(
   'web/WorkspaceClient',
 ) {
-  static readonly layer = Layer.effect(WorkspaceClient, connect).pipe(Layer.provide(protocol))
+  static readonly layer = Layer.effect(WorkspaceClient, connect)
 }
 
 const socketProtocol = RpcClient.layerProtocolSocket().pipe(

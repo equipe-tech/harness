@@ -210,6 +210,17 @@ const call = (index: number, name = 'sample', args: Json = { index }) =>
 
 const parseUser = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))
 
+const parseImage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal('image'),
+    source: Schema.Struct({
+      type: Schema.Literal('base64'),
+      media_type: Schema.String,
+      data: Schema.String,
+    }),
+  }),
+)
+
 const parseToolResult = Schema.decodeUnknownOption(
   Schema.Struct({
     type: Schema.Literal('tool_result'),
@@ -530,8 +541,45 @@ const holdUser = (content: ReadonlyArray<Json>) => {
   return result(process.env.STUB_REFUSE_IMPORT === '1' ? 'error_during_execution' : 'success')
 }
 
+const recordImages = (blocks: ReadonlyArray<Json>, held: boolean) => {
+  const images = blocks.flatMap((block) => {
+    const image = getOrUndefined(parseImage(block))
+
+    return image ? [image] : []
+  })
+
+  if (images.length > 0) {
+    record({ images, held })
+  }
+}
+
+const rejectsImage = (blocks: ReadonlyArray<Json>) => {
+  const rejection = process.env.STUB_IMAGE_REJECTION
+
+  if (!rejection) {
+    return false
+  }
+
+  record({ imageRequest: blocks })
+
+  return rejection === 'always' || JSON.stringify(blocks).includes('iVBORw0KGgo=')
+}
+
+const userContent = (frame: Frame) => frame.message?.content ?? []
+
 const receiveUser = (frame: Frame) => {
-  const blocks = frame.message?.content ?? []
+  const blocks = userContent(frame)
+
+  recordImages(blocks, frame.shouldQuery === false)
+
+  if (rejectsImage(blocks)) {
+    return emit({
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      terminal_reason: 'image_error',
+    })
+  }
 
   if (frame.shouldQuery === false) {
     return holdUser(blocks)

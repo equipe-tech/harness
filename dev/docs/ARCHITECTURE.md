@@ -32,6 +32,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0025](adr/0025-project-thread-status-from-history-and-ownership.md) | The list and detail project the same thread status | Accepted |
 | [0026](adr/0026-project-meters-from-quota-observations-and-history.md) | The shell projects quota observations and estimates context from history | Accepted |
 | [0027](adr/0027-share-thread-settings-updates.md) | The CLI and server share the thread settings update rule | Accepted |
+| [0028](adr/0028-store-input-attachments-by-content.md) | The attachment store keeps image bytes outside thread history | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -85,7 +86,7 @@ The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from
 
 1. The browser sends input for a saved thread with a stable input ID.
 2. The server rejects an unknown thread or returns a saved receipt before it takes the shared thread lock. It then loads the thread's saved settings.
-3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID and text returns the same receipt.
+3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID, text, and attachment IDs returns the same receipt.
 4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page does not stop or restart it.
 5. Stop names the open run that the browser shows. The server cancels that run only if it is still open, so a delayed Stop never ends a later run.
 6. The server cancels its own run or a run held after a provider failure through the owning loop. Without an owner, the server takes the thread lock and records the cancellation from saved history, without a provider or the working directory. The browser receives `Busy` while another process owns the thread.
@@ -109,6 +110,10 @@ The thread store records the Effect clock's epoch milliseconds on each event app
 The CLI and `UpdateThreadSettings` hold the per-thread lock when changing settings. The thread catalog checks the saved settings and run history in the write transaction. A running, waiting, or paused run keeps its settings. An RPC that repeats the saved selection succeeds without taking the lock or writing. The RPC can change the model, thinking level, and speed without changing the tool mode. The next run loads the saved settings. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
 
 `GetThread` and `WatchThread` report the saved settings exposed by the RPC. `GetNewChat` already reports the model choices and each model's thinking levels and speeds. Those choices are the same for new and existing threads.
+
+### Input attachments
+
+The CLI and server share a private attachment store next to the thread database. The store publishes bytes by SHA-256 and registers an attachment ID derived from the name and digest. The thread history carries metadata, not bytes. The server checks that the requested thread references an attachment before returning its bytes. One projection selects inline images for the providers and context estimate. When a provider rejects an image before output, the loop records a withholding mark and repeats the request once. Later requests name the withheld files without reading them. See [ADR-0028](adr/0028-store-input-attachments-by-content.md).
 
 ### Provider meters
 

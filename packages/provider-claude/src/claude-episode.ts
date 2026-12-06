@@ -38,6 +38,7 @@ const isSuccess = (result: CliResult) => !result.is_error && result.subtype === 
 
 const failureMessages = {
   ContextOverflow: 'Claude rejected the request because the prompt is too long.',
+  ImageRejected: 'Claude rejected the request images.',
   UsageLimitReached: 'The Claude account has reached its usage limit.',
   TransportFailed: 'The request could not reach Claude.',
   RateLimited: 'Claude temporarily limited the request rate.',
@@ -74,11 +75,16 @@ const statusReason = (status: CliResult['api_error_status']) => {
   return code >= 400 ? 'InvalidRequest' : 'StreamFailed'
 }
 
-const resultFailure = (result: CliResult) => {
+const isImageRejection = (result: CliResult, hasImages: boolean) =>
+  result.terminal_reason === 'image_error' ||
+  (hasImages && (result.api_error_status === 413 || result.api_error_type === 'request_too_large'))
+
+const resultFailure = (result: CliResult, hasImages: boolean) => {
   const details = [result.result, result.error, result.api_error, ...(result.errors ?? [])]
 
-  const reason =
-    result.terminal_reason === 'prompt_too_long' || details.some(isContextOverflowText)
+  const reason = isImageRejection(result, hasImages)
+    ? 'ImageRejected'
+    : result.terminal_reason === 'prompt_too_long' || details.some(isContextOverflowText)
       ? 'ContextOverflow'
       : (apiErrorReasons.get(result.api_error ?? '') ?? statusReason(result.api_error_status))
 
@@ -221,10 +227,11 @@ export const importHistory = Effect.fnUntraced(function* (
   aliases: ToolAliases,
   cacheTtl: PromptCacheTtl,
   checkBilling: Effect.Effect<void, ProviderError>,
+  images: Parameters<typeof structuredHistory>[4],
 ) {
   const resolveAlias = hasDifferentSigner(request.messages, request.model)
 
-  if (resolveAlias && !structuredHistory(request.messages, undefined, aliases, cacheTtl)) {
+  if (resolveAlias && !structuredHistory(request.messages, undefined, aliases, cacheTtl, images)) {
     return 'Unrepresentable'
   }
 
@@ -232,7 +239,7 @@ export const importHistory = Effect.fnUntraced(function* (
     ? yield* resolveReplayModel(process, exchange, request.model)
     : request.model
 
-  const history = structuredHistory(request.messages, model, aliases, cacheTtl)
+  const history = structuredHistory(request.messages, model, aliases, cacheTtl, images)
 
   if (!history) {
     return 'Unrepresentable'
@@ -249,7 +256,14 @@ export const importHistory = Effect.fnUntraced(function* (
 
     yield* process.write(userLine(frame.content, true))
 
-    if (!(yield* confirmImport(process, exchange, checkBilling))) {
+    if (
+      !(yield* confirmImport(
+        process,
+        exchange,
+        checkBilling,
+        frame.content.some(({ type }) => type === 'image'),
+      ))
+    ) {
       return 'Rejected'
     }
   }
@@ -266,6 +280,7 @@ const confirmImport = Effect.fnUntraced(
     process: ClaudeProcess,
     exchange: ToolExchange,
     checkBilling: Effect.Effect<void, ProviderError>,
+    hasImages: boolean,
   ) {
     while (true) {
       const message = yield* process.read
@@ -274,6 +289,10 @@ const confirmImport = Effect.fnUntraced(
 
       switch (message.type) {
         case 'result':
+          if (!isSuccess(message) && isImageRejection(message, hasImages)) {
+            return yield* resultFailure(message, hasImages)
+          }
+
           return isSuccess(message) && !message.result
         case 'stream_event':
           return false
@@ -295,6 +314,7 @@ export const streamEpisode = (
   previous: ToolExchange | undefined,
   checkBilling: Effect.Effect<void, ProviderError>,
   park: (items: ReadonlyArray<ResponseItem>, held: ToolExchange | undefined) => Effect.Effect<void>,
+  hasImages = false,
 ) => {
   let response = startResponse()
   let candidate: ResponseEnd | undefined
@@ -402,7 +422,7 @@ export const streamEpisode = (
 
   const complete = (result: CliResult) => {
     if (!isSuccess(result)) {
-      return Effect.fail(resultFailure(result))
+      return Effect.fail(resultFailure(result, hasImages))
     }
 
     if (malformedBlock) {

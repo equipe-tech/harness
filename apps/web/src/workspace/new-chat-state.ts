@@ -1,4 +1,5 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
 import { ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   Checkout,
@@ -8,6 +9,8 @@ import type {
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
+import { attachmentDraftFields, attachmentFailureCopy, SelectedFiles } from './attachment-draft.ts'
+
 export const Menu = Schema.Literals(['Project', 'Branch', 'Machine'])
 
 export type Menu = typeof Menu.Type
@@ -16,6 +19,10 @@ export const Reason = WorkspaceError.fields.reason
 
 export const NewChatMessage = UiSchema.TaggedEnum({
   EditedDraft: { text: Schema.String },
+  PickedAttachments: { files: SelectedFiles },
+  UploadedAttachments: { attachments: Schema.Array(InputAttachment) },
+  FailedAttachments: { reason: Reason },
+  RemovedAttachment: { attachmentId: AttachmentId },
   SubmittedDraft: { newInputId: InputId },
   SucceededCreate: { id: ThreadId, inputId: InputId },
   FailedCreate: { inputId: InputId, reason: Reason },
@@ -32,6 +39,7 @@ export const NewChatModel = Schema.Struct({
   text: Schema.String,
   inputId: Schema.NullOr(InputId),
   sending: Schema.Boolean,
+  ...attachmentDraftFields,
   error: Schema.NullOr(Reason),
   open: Schema.NullOr(Menu),
   search: Schema.String,
@@ -45,6 +53,7 @@ export const NewChatModel = Schema.Struct({
 export type NewChatModel = typeof NewChatModel.Type
 
 export const failureCopy = {
+  ...attachmentFailureCopy,
   Unavailable: 'Could not start the chat. Try again to send the same message.',
   NotFound: 'This project or worktree is no longer available.',
   Unauthorized: 'Unlock Harness again to start a chat.',
@@ -138,7 +147,7 @@ export const modelSettings = (data: NewChatData) => {
 }
 
 export const sendBlocked = (model: NewChatModel, available: boolean) =>
-  !available || model.sending || model.text.trim().length === 0
+  !available || model.sending || model.uploading || model.text.trim().length === 0
 
 export const orderedBranches = (checkout: ProjectCheckout, base: string | null) =>
   base === null

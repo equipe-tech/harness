@@ -1,13 +1,16 @@
 import { BunHttpServer } from '@effect/platform-bun'
+import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
 import {
   WorkspaceAccess,
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
+  WorkspaceUploadRpc,
   workspaceRpcPath,
   workspaceSocketPath,
+  workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Redacted } from 'effect'
+import { ByteSize, Effect, Layer, Redacted } from 'effect'
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
@@ -69,7 +72,15 @@ const requestGuard = (url: URL, expected: string | undefined) =>
           return denied(401)
         }
 
-        return yield* next.pipe(Effect.map(HttpServerResponse.setHeaders(headers)))
+        const response =
+          request.method === 'POST' &&
+          new URL(request.originalUrl, url).pathname !== workspaceUploadPath
+            ? next.pipe(
+                Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(64)),
+              )
+            : next
+
+        return yield* response.pipe(Effect.map(HttpServerResponse.setHeaders(headers)))
       }),
     { global: true },
   )
@@ -86,7 +97,7 @@ export const serveWorkspace = (options: {
     const server = yield* BunHttpServer.make({
       hostname: '127.0.0.1',
       port: options.port,
-      maxRequestBodySize: 64 * 1024,
+      maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
       websocket: { maxPayloadLength: 64 * 1024, highWaterMark: 128 * 1024 },
       gracefulShutdownTimeout: '1 second',
     })
@@ -122,8 +133,14 @@ export const serveWorkspace = (options: {
 
     const rpc = Layer.mergeAll(
       RpcServer.layerHttp({
-        group: WorkspaceRpc,
+        group: WorkspaceRpc.omit('UploadAttachment'),
         path: workspaceRpcPath,
+        protocol: 'http',
+        disableTracing: true,
+      }),
+      RpcServer.layerHttp({
+        group: WorkspaceUploadRpc,
+        path: workspaceUploadPath,
         protocol: 'http',
         disableTracing: true,
       }),

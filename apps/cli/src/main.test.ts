@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -13,6 +14,8 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
 import type { Option } from 'effect'
+
+import { imageBase64, imageUpload } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 
 const entrypoint = fileURLToPath(new URL('./main.ts', import.meta.url))
 
@@ -108,6 +111,7 @@ const seedOpenRun = async (stateDirectory: string, model: string, account?: stri
 
       yield* events.append(id, {
         _tag: 'InputQueued',
+        attachments: [],
         inputId,
         text: 'recover this input',
         delivery: 'Interrupt',
@@ -380,6 +384,131 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
 
 afterAll(() => rm(home, { recursive: true, force: true }))
 
+describe('an image attachment', () => {
+  const state = join(home, 'images')
+  const file = join(home, imageUpload.name)
+  const log = join(state, 'claude.ndjson')
+
+  let first: Awaited<ReturnType<typeof result>>
+  let resumed: Awaited<ReturnType<typeof result>>
+  let fallback: Awaited<ReturnType<typeof result>>
+  let withheld: Awaited<ReturnType<typeof result>>
+  let refusedName: Awaited<ReturnType<typeof result>>
+  let exchanges: string
+
+  beforeAll(async () => {
+    await writeFile(file, imageUpload.bytes)
+
+    const env = { STUB_LOG: log }
+
+    first = await result(
+      start(
+        state,
+        cwd,
+        [
+          '--model',
+          'claude-haiku-4-5-20251001',
+          '--thinking',
+          'off',
+          '--attach',
+          file,
+          '--attach',
+          file,
+          'Read the image.',
+        ],
+        env,
+      ),
+    )
+
+    resumed = await result(
+      start(state, other, ['--thread', threadFrom(first.err), 'Continue.'], env),
+    )
+
+    const version = join(state, 'old-version')
+
+    await writeFile(version, '2.1.265')
+
+    fallback = await result(
+      start(state, other, ['--thread', threadFrom(first.err), 'Continue in fallback.'], {
+        ...env,
+        STUB_VERSION_FILE: version,
+      }),
+    )
+
+    refusedName = await result(
+      start(
+        state,
+        cwd,
+        [
+          '--model',
+          'claude-haiku-4-5-20251001',
+          '--thinking',
+          'off',
+          '--attach',
+          join(state, 'bad\u009bname.png'),
+          'Read the image.',
+        ],
+        env,
+      ),
+    )
+
+    exchanges = await readFile(log, 'utf8')
+
+    const files = ['broken.png', 'also-broken.png'].map((name) => join(home, name))
+
+    await Promise.all(files.map((path) => writeFile(path, imageUpload.bytes.subarray(0, 8))))
+
+    withheld = await result(
+      start(
+        state,
+        other,
+        [
+          '--thread',
+          threadFrom(first.err),
+          ...files.flatMap((path) => ['--attach', path]),
+          'Try these images.',
+        ],
+        { STUB_IMAGE_REJECTION: 'truncated' },
+      ),
+    )
+  })
+
+  test('sends repeatable image flags and reimports their bytes in a new Claude process', () => {
+    expect(first.code).toBe(0)
+    expect(resumed.code).toBe(0)
+
+    const image = {
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: imageBase64 },
+    }
+
+    const live = JSON.stringify({ images: [image, image], held: false })
+    const held = JSON.stringify({ images: [image, image], held: true })
+
+    expect(exchanges).toContain(live)
+    expect(exchanges).toContain(held)
+  })
+
+  test('sends the image bytes in the labeled-history fallback', () => {
+    expect(fallback.code).toBe(0)
+    expect(fallback.out).toContain('USER: Read the image.')
+    expect(exchanges.match(/"held":false/g)).toHaveLength(2)
+  })
+
+  test('prints the filenames the provider could not use, including earlier images now skipped', () => {
+    expect(withheld.code).toBe(0)
+
+    expect(withheld.err.split('\n')).toContain(
+      'The provider rejected an image, so Harness skipped "calibration.png", "broken.png", "also-broken.png".',
+    )
+  })
+
+  test('escapes control characters in invalid attachment names', () => {
+    expect(refusedName.code).toBe(1)
+    expect(refusedName.err).toContain(String.raw`bad\u009bname.png`)
+  })
+})
+
 describe('a pending question', () => {
   const state = join(home, 'questions')
   const log = join(state, 'claude.ndjson')
@@ -397,6 +526,8 @@ describe('a pending question', () => {
   let id: ThreadId
   let waiting: ReadonlyArray<ThreadEvent>
   let blocked: Awaited<ReturnType<typeof result>>
+  let refusedImage: Awaited<ReturnType<typeof result>>
+  let attachmentDirectoryExists: boolean
   let afterBlocked: ReadonlyArray<ThreadEvent>
   let answered: ReadonlyArray<ThreadEvent>
   let exchanges: string
@@ -435,6 +566,16 @@ describe('a pending question', () => {
       await writeFile(activity, savedActivity)
     }
 
+    const image = join(state, 'question.png')
+
+    await writeFile(image, imageUpload.bytes)
+
+    refusedImage = await result(
+      start(state, other, ['--thread', id, '--attach', image, 'green'], env),
+    )
+
+    attachmentDirectoryExists = existsSync(`${database}.attachments`)
+
     resumed = await result(start(state, other, ['--thread', id, 'green'], env))
 
     answered = await readHistory(id)
@@ -442,6 +583,12 @@ describe('a pending question', () => {
     readAfterAnswer = readSequence()
 
     exchanges = await readFile(log, 'utf8')
+  })
+
+  test('refuses images before uploading any bytes for a pending question', () => {
+    expect(refusedImage.code).toBe(1)
+    expect(refusedImage.err).toContain('Answer the pending question without attachments.')
+    expect(attachmentDirectoryExists).toBe(false)
   })
 
   test('leaves the question unanswered when it cannot publish run activity', () => {

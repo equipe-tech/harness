@@ -33,7 +33,7 @@ export const readEvents = (request: ModelRequest) =>
     return yield* Stream.runCollect(provider.stream(request))
   })
 
-export const user = (text: string): ModelMessage => ({ _tag: 'UserMessage', text })
+export const user = (text: string): ModelMessage => ({ _tag: 'UserMessage', attachments: [], text })
 
 export const assistant = (
   request: ModelRequest,

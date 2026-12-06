@@ -4,7 +4,9 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
-import { AppMessage, AppNoDeps, SendThreadInput } from './App.ts'
+import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { AppMessage, AppNoDeps } from './App.ts'
+import { SendThreadInput } from './workspace/components/Composer.ts'
 
 const id = ThreadId.make('thread-retry')
 const first = InputId.make('first-input')
@@ -47,4 +49,23 @@ test('reuses the unconfirmed input ID until the sent text changes', () => {
     { id, inputId: first, text },
     { id, inputId: InputId.make('fourth-input'), text: 'A different message.' },
   ])
+})
+
+test('keeps the receipt ID when an upload adds no new attachment', () => {
+  const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
+
+  story.send(AppMessage.EditedDraft({ id, text }))
+
+  story.send(AppMessage.UploadedAttachments({ id, attachments: [imageAttachment] }))
+
+  const sent = submit(story, first)
+
+  story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+
+  story.send(AppMessage.UploadedAttachments({ id, attachments: [imageAttachment] }))
+
+  const retried = submit(story, 'second-input')
+
+  expect(sent).toEqual({ id, inputId: first, text, attachmentIds: [imageAttachment.id] })
+  expect(retried).toEqual(sent)
 })

@@ -475,14 +475,31 @@ button:disabled {
   padding: 0 12px;
 }
 .add-attachment {
+  position: relative;
   display: grid;
   place-items: center;
   width: 24px;
   height: 24px;
   color: var(--text-muted);
 }
-.add-attachment:disabled {
-  color: var(--text-muted);
+.attachment-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+}
+.add-attachment:focus-within {
+  outline: auto;
+}
+.attachment-input:not(:disabled) {
+  cursor: pointer;
+}
+.attachment-list {
+  margin: 0 12px;
+  padding-inline-start: 16px;
+}
+.attachment-list button {
+  margin-inline-start: 8px;
 }
 .model-label {
   flex: none;

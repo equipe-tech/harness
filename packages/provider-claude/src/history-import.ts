@@ -1,3 +1,4 @@
+import type { RequestImages } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 
@@ -10,12 +11,24 @@ import type {
 } from './cli-protocol.ts'
 import { replayToolName, toolResult } from './mcp-inband.ts'
 import type { ToolAliases } from './mcp-inband.ts'
+import type { UserMessage } from './session-plan.ts'
 
 type ReplayFrame =
   | { readonly _tag: 'User'; readonly content: Array<UserBlock> }
   | { readonly _tag: 'Assistant'; readonly content: ReadonlyArray<AssistantBlock> }
 
 export const textBlock = (text: string): Text => ({ type: 'text', text })
+
+const imageBlocks = (message: UserMessage, images: RequestImages): ReadonlyArray<UserBlock> =>
+  message.attachments.map((attachment) => ({
+    type: 'image',
+    source: { type: 'base64', media_type: attachment.mediaType, data: images(attachment) },
+  }))
+
+export const userBlocks = (message: UserMessage, images: RequestImages) => [
+  textBlock(message.text),
+  ...imageBlocks(message, images),
+]
 
 const isNonThinkingContent = (block: UserBlock | AssistantBlock) =>
   block.type !== 'thinking' && (block.type !== 'text' || block.text.trim() !== '')
@@ -73,8 +86,16 @@ const formatMessage = (message: ModelMessage): string => {
   }
 }
 
-export const labeledHistory = (messages: ReadonlyArray<ModelMessage>): Text =>
-  textBlock(messages.map(formatMessage).join('\n\n'))
+export const labeledHistory = (
+  messages: ReadonlyArray<ModelMessage>,
+  images: RequestImages,
+): ReadonlyArray<UserBlock> =>
+  messages.some((message) => message._tag === 'UserMessage' && message.attachments.length > 0)
+    ? messages.flatMap((message) => [
+        textBlock(formatMessage(message)),
+        ...(message._tag === 'UserMessage' ? imageBlocks(message, images) : []),
+      ])
+    : [textBlock(messages.map(formatMessage).join('\n\n'))]
 
 const validId = /^[a-zA-Z0-9_-]{1,64}$/
 
@@ -182,24 +203,25 @@ export const structuredHistory = (
   model: string | undefined,
   aliases: ToolAliases,
   cacheTtl: PromptCacheTtl,
+  images: RequestImages,
 ) => {
   const frames: Array<ReplayFrame> = []
   const toWireId = replayIds(messages)
   const unanswered = new Set<string>()
 
-  const appendUser = (block: UserBlock, previousMessage?: ModelMessage) => {
+  const appendUser = (content: Array<UserBlock>, previousMessage?: ModelMessage) => {
     const last = frames.at(-1)
 
     if (previousMessage?._tag !== 'ModelResponse' && last?._tag === 'User') {
-      last.content.push(block)
+      last.content.push(...content)
     } else {
-      frames.push({ _tag: 'User', content: [block] })
+      frames.push({ _tag: 'User', content })
     }
   }
 
   const continueAfterAssistant = () => {
     if (frames.at(-1)?._tag === 'Assistant') {
-      appendUser(textBlock('Continue.'))
+      appendUser([textBlock('Continue.')])
     }
   }
 
@@ -245,11 +267,11 @@ export const structuredHistory = (
 
         const { text, isError } = toolResult(message.outcome)
 
-        appendUser(
+        appendUser([
           isError
             ? { type: 'tool_result', tool_use_id, content: text, is_error: true }
             : { type: 'tool_result', tool_use_id, content: text ? [textBlock(text)] : text },
-        )
+        ])
 
         return true
       }
@@ -259,7 +281,9 @@ export const structuredHistory = (
         }
 
         appendUser(
-          textBlock(message._tag === 'RunNote' ? formatMessage(message) : message.text),
+          message._tag === 'RunNote'
+            ? [textBlock(formatMessage(message))]
+            : userBlocks(message, images),
           messages[index - 1],
         )
 

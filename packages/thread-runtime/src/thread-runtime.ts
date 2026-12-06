@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
 import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
@@ -472,6 +473,7 @@ export const harnessRuntimeLayer = (
   AgentLoop.layer.pipe(
     Layer.provide([
       workTools,
+      AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),
       QuotaLedger.sqlite(filename).pipe(
         Layer.catch(() =>
           QuotaLedger.discard.pipe(Layer.tap(() => Effect.logWarning('Quota ledger unavailable.'))),

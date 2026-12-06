@@ -1,3 +1,4 @@
+import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
@@ -16,6 +17,17 @@ export const clipExcerpt = (text: string, limit: number) => {
 
   return `${normalized.slice(0, head)}${omission}${normalized.slice(normalized.length - (room - head))}`
 }
+
+export const inputText = ({
+  text,
+  attachments,
+}: {
+  readonly text: string
+  readonly attachments: ReadonlyArray<InputAttachment>
+}) =>
+  attachments.length === 0
+    ? text
+    : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${text}`
 
 export const jsonText = (value: Schema.Json) =>
   typeof value === 'string' ? value : JSON.stringify(value)

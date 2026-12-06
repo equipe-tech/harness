@@ -153,7 +153,7 @@ const failedResults = [
   [
     'request too large',
     { terminal_reason: 'image_error', api_error_status: 413, api_error_type: 'request_too_large' },
-    'InvalidRequest',
+    'ImageRejected',
   ],
   ['malformed stream', { terminal_reason: 'api_error', api_error_status: null }, 'StreamFailed'],
   [

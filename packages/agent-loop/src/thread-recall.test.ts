@@ -17,7 +17,7 @@ const input = (index: number, text: string): ReadonlyArray<ThreadEventData> => {
   const inputId = InputId.make(`input-${index}`)
 
   return [
-    { _tag: 'InputQueued', inputId, text, delivery: 'Interrupt' },
+    { _tag: 'InputQueued', attachments: [], inputId, text, delivery: 'Interrupt' },
     { _tag: 'InputAccepted', inputId, runId },
   ]
 }
@@ -173,6 +173,7 @@ test('leaves out input that no run accepted', () => {
     ...input(0, 'first parser task'),
     {
       _tag: 'InputQueued',
+      attachments: [],
       inputId: InputId.make('input-later'),
       text: 'later parser task',
       delivery: 'FollowUp',
@@ -254,7 +255,7 @@ test('returns the event of every excerpt in a compiled summary', () => {
     planCompaction({
       events,
       runId,
-      model: { id: 'stub', contextWindow: 1000 },
+      model: { id: 'stub', imageInput: false, contextWindow: 1000 },
       systemPrompt: 'prompt',
       tools: [],
       fileOperations: ({ name, arguments: path }) =>
@@ -321,7 +322,7 @@ test('returns the nested result that a file excerpt names', () => {
     planCompaction({
       events: edited,
       runId,
-      model: { id: 'stub', contextWindow: 1000 },
+      model: { id: 'stub', imageInput: false, contextWindow: 1000 },
       systemPrompt: 'prompt',
       tools: [],
       fileOperations: ({ name, arguments: path }) =>

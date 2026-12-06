@@ -1,5 +1,6 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -10,12 +11,25 @@ import { icon } from '#components/Icon'
 
 import { GetThread } from './queries/GetThread.ts'
 import { GetWorkspace } from './queries/GetWorkspace.ts'
-import { composer } from './workspace/components/Composer.ts'
+import { SelectedFiles, uploadedImages } from './workspace/attachment-draft.ts'
+import {
+  CancelThreadRun,
+  composer,
+  SendThreadInput,
+  UploadAttachments,
+} from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { SidebarView, sidebar } from './workspace/components/Sidebar.ts'
 import { runNotice } from './workspace/run-notice.ts'
-import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
+import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
+import {
+  blankDraft,
+  editedText,
+  removedImage,
+  ThreadDraft,
+  updateDraft,
+} from './workspace/thread-draft.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
@@ -29,6 +43,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedSidebar: {},
   PressedEscape: {},
   EditedDraft: { id: ThreadId, text: Schema.String },
+  PickedAttachments: { id: ThreadId, files: SelectedFiles },
+  UploadedAttachments: { id: ThreadId, attachments: Schema.Array(InputAttachment) },
+  FailedAttachments: { id: ThreadId, reason: WorkspaceError.fields.reason },
+  RemovedAttachment: { id: ThreadId, attachmentId: AttachmentId },
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
   RejectedDraft: { id: ThreadId, inputId: InputId, reason: WorkspaceError.fields.reason },
@@ -37,15 +55,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
 })
 
-const Draft = Schema.Struct({
-  text: Schema.String,
-  inputId: Schema.NullOr(InputId),
-  sending: Schema.Boolean,
-  error: Schema.NullOr(WorkspaceError.fields.reason),
-})
-
-const blankDraft = { text: '', inputId: null, sending: false, error: null }
-
 const Stop = Schema.Struct({
   runId: Schema.NullOr(RunId),
   sending: Schema.Boolean,
@@ -53,36 +62,6 @@ const Stop = Schema.Struct({
 })
 
 const idleStop = { runId: null, sending: false, error: null }
-
-export class SendThreadInput extends Command.Service<SendThreadInput>()(
-  'workspace/SendThreadInput',
-  {
-    args: SubmitThreadInput.fields,
-    success: InputId,
-    error: WorkspaceError,
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.SubmitThreadInput(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
-}
-
-export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
-  'workspace/CancelThreadRun',
-  { args: { id: ThreadId, runId: RunId }, error: WorkspaceError },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.CancelThreadRun(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
-}
 
 const RememberThread = Command.make(
   'workspace/RememberThread',
@@ -104,7 +83,7 @@ const AppModel = Schema.Struct({
   search: Schema.NullOr(Schema.String),
   panelOpen: Schema.Boolean,
   composing: Schema.Boolean,
-  drafts: Schema.Record(Schema.String, Draft),
+  drafts: Schema.Record(Schema.String, ThreadDraft),
   stops: Schema.Record(Schema.String, Stop),
 })
 
@@ -201,13 +180,38 @@ export const AppNoDeps = Html.component({
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
     EditedDraft: ($, { id, text }) =>
-      $.evolve({
-        drafts: (drafts) => {
-          const draft = drafts[id] ?? blankDraft
-          const inputId = draft.text.trim() === text.trim() ? draft.inputId : null
+      $.evolve({ drafts: (drafts) => updateDraft(drafts, id, (draft) => editedText(draft, text)) }),
+    PickedAttachments: ($, { id, files }) => {
+      const draft = $.model.drafts[id] ?? blankDraft
 
-          return { ...drafts, [id]: { ...blankDraft, text, inputId } }
-        },
+      if (draft.sending || draft.uploading) {
+        return $.model
+      }
+
+      return $.evolve({
+        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, uploading: true, uploadError: null } }),
+      }).run(
+        UploadAttachments.make({ files }).pipe(
+          Command.match({
+            onSuccess: (attachments) => AppMessage.UploadedAttachments({ id, attachments }),
+            onFailure: ({ reason }) => AppMessage.FailedAttachments({ id, reason }),
+          }),
+        ),
+      )
+    },
+    UploadedAttachments: ($, { id, attachments }) =>
+      $.evolve({
+        drafts: (drafts) =>
+          updateDraft(drafts, id, (draft) => ({ ...draft, ...uploadedImages(draft, attachments) })),
+      }),
+    FailedAttachments: ($, { id, reason }) =>
+      $.evolve({
+        drafts: (drafts) =>
+          updateDraft(drafts, id, (draft) => ({ ...draft, uploading: false, uploadError: reason })),
+      }),
+    RemovedAttachment: ($, { id, attachmentId }) =>
+      $.evolve({
+        drafts: (drafts) => updateDraft(drafts, id, (draft) => removedImage(draft, attachmentId)),
       }),
     SubmittedDraft: ($, { id, newInputId }) => {
       const draft = $.model.drafts[id] ?? blankDraft
@@ -216,20 +220,31 @@ export const AppNoDeps = Html.component({
       const thread = $.queries.thread
       const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
 
-      if (text.length === 0 || draft.sending || running) {
+      if (text.length === 0 || draft.sending || draft.uploading || running) {
         return $.model
       }
 
       const inputId = draft.inputId ?? newInputId
 
       return $.evolve({
-        drafts: (drafts) => ({
-          ...drafts,
-          [id]: { ...draft, inputId, sending: true, error: null },
-        }),
+        drafts: (drafts) =>
+          updateDraft(drafts, id, () => ({
+            ...draft,
+            inputId,
+            sending: true,
+            error: null,
+            uploadError: null,
+          })),
         stops: (stops) => ({ ...stops, [id]: idleStop }),
       }).run(
-        SendThreadInput.make({ id, inputId, text }).pipe(
+        SendThreadInput.make({
+          id,
+          inputId,
+          text,
+          ...(draft.attachments.length > 0 && {
+            attachmentIds: draft.attachments.map((attachment) => attachment.id),
+          }),
+        }).pipe(
           Command.match({
             onSuccess: () => AppMessage.AcceptedDraft({ id, inputId }),
             onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
@@ -365,10 +380,9 @@ const threadView = (
   thread: ThreadResult,
   state: typeof AppModel.Type,
 ) => {
-  const data =
-    AsyncResult.isSuccess(thread) && thread.value.id === state.selected ? thread.value : undefined
+  if (AsyncResult.isSuccess(thread) && thread.value.id === state.selected) {
+    const data = thread.value
 
-  if (data) {
     return [
       conversation(h, data, AsyncResult.isSuccess(workspace) && !workspace.value.preview),
       composer(
@@ -412,30 +426,39 @@ const sheet = (
     )
 }
 
-const stopRun = ({ id, runId }: ThreadDetail) =>
-  runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId })
-
 const renderDraft = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
   thread: ThreadDetail,
-  draft: typeof Draft.Type,
+  draft: ThreadDraft,
   stop: typeof Stop.Type,
 ) => {
   if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
     return undefined
   }
 
+  const locked = draft.sending || draft.uploading || thread.status === 'Running'
+  const { id, runId } = thread
+
   return {
     text: draft.text,
-    locked: draft.sending || thread.status === 'Running',
+    locked,
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
-    notice: runNotice(thread, draft.error, stop),
+    notice: runNotice(thread, draft, stop),
     edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),
     submit: () =>
       AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
-    stop: stopRun(thread),
+    stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
+    attachments: {
+      attachments: draft.attachments,
+      uploading: draft.uploading,
+      locked,
+      canAttach: thread.imageInput === true && thread.status !== 'Waiting',
+      pick: (files: ReadonlyArray<File>) => AppMessage.PickedAttachments({ id: thread.id, files }),
+      remove: (attachmentId: AttachmentId) =>
+        AppMessage.RemovedAttachment({ id: thread.id, attachmentId }),
+    },
   }
 }
 
@@ -470,6 +493,7 @@ export const App = AppNoDeps.pipe(
       GetThread.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
+      UploadAttachments.layer,
     ).pipe(Layer.provideMerge(WorkspaceClient.layer)),
   ),
 )

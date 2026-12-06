@@ -1,4 +1,5 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
+import type { ImageMediaType } from '@harness/contracts/input-attachment'
 import { Clock, Effect, Option, Schema } from 'effect'
 
 const TokenCount = Schema.optionalKey(Schema.NullOr(Schema.Natural))
@@ -85,6 +86,7 @@ const KnownMessage = Schema.Union([
     is_error: Schema.optionalKey(Schema.Boolean),
     result: Schema.optionalKey(Schema.NullOr(Schema.String)),
     api_error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    api_error_type: Schema.optionalKey(Schema.NullOr(Schema.String)),
     api_error_status: Schema.optionalKey(Schema.NullOr(Schema.Number)),
     terminal_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
     error: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -275,6 +277,15 @@ export type Text = {
 
 export type UserBlock =
   | Text
+  | {
+      readonly type: 'image'
+      readonly source: {
+        readonly type: 'base64'
+        readonly media_type: ImageMediaType
+        readonly data: string
+      }
+      readonly cache_control?: CacheControl
+    }
   | {
       readonly type: 'tool_result'
       readonly tool_use_id: string

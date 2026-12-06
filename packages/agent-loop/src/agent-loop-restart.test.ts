@@ -274,6 +274,7 @@ test('delivers input queued before restart exactly once', async () => {
   expect(observed.queued.events).toEqual([
     {
       _tag: 'InputQueued',
+      attachments: [],
       sequence: 1,
       recordedAt: expect.any(Number),
       inputId: observed.queued.inputId,
@@ -290,7 +291,7 @@ test('delivers input queued before restart exactly once', async () => {
   ])
 
   expect(observed.requests.map((request) => request.messages)).toEqual([
-    [{ _tag: 'UserMessage', text: 'queued before restart' }],
+    [{ _tag: 'UserMessage', attachments: [], text: 'queued before restart' }],
   ])
 })
 
@@ -345,14 +346,19 @@ test('keeps queued follow-up input out of a resumed run', async () => {
   expect(resumed.runId).toBe(initialRun)
 
   expect(resumed.messages).toEqual([
-    { _tag: 'UserMessage', text: 'initial input' },
-    { _tag: 'UserMessage', text: 'newer interrupt' },
+    { _tag: 'UserMessage', attachments: [], text: 'initial input' },
+    { _tag: 'UserMessage', attachments: [], text: 'newer interrupt' },
   ])
 
   const next = after.requestAt(1)
 
   expect(next.runId).not.toBe(initialRun)
-  expect(next.messages.at(-1)).toEqual({ _tag: 'UserMessage', text: 'older follow-up' })
+
+  expect(next.messages.at(-1)).toEqual({
+    _tag: 'UserMessage',
+    attachments: [],
+    text: 'older follow-up',
+  })
 
   expect(events.filter((event) => event._tag !== 'InputQueued')).toMatchObject([
     { _tag: 'InputAccepted', inputId: queued.initial, runId: initialRun },

@@ -155,7 +155,7 @@ const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<Histo
           _tag: 'Message',
           sequence,
           runId: event.runId,
-          message: { _tag: 'UserMessage', text: input.text },
+          message: { _tag: 'UserMessage', text: input.text, attachments: input.attachments },
         })
 
         inputs.delete(event.inputId)
@@ -304,6 +304,40 @@ export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
   const pending = [...queued.values()]
 
   return pending.some(({ sequence }) => sequence > accountChange) ? pending : []
+}
+
+export const projectAttachmentWithholdings = (events: ReadonlyArray<ThreadEvent>) => {
+  const pending = new Map<InputId, ReadonlyArray<string>>()
+  const accepted: Array<{ readonly sequence: number; readonly names: ReadonlyArray<string> }> = []
+  const withheld = new Map<number, ReadonlyArray<string>>()
+
+  for (const event of events) {
+    if (event._tag === 'InputQueued' && event.attachments.length > 0) {
+      pending.set(
+        event.inputId,
+        event.attachments.map(({ name }) => name),
+      )
+    }
+
+    if (event._tag === 'InputAccepted') {
+      const names = pending.get(event.inputId)
+
+      if (names) {
+        accepted.push({ sequence: event.sequence, names })
+
+        pending.delete(event.inputId)
+      }
+    }
+
+    if (event._tag === 'AttachmentsWithheld') {
+      const next = accepted.findIndex(({ sequence }) => sequence > event.through)
+      const skipped = accepted.splice(0, next < 0 ? accepted.length : next)
+
+      withheld.set(event.sequence, [...new Set(skipped.flatMap(({ names }) => names))])
+    }
+  }
+
+  return withheld
 }
 
 export const recoveryEvents = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<FinishedCall> => {

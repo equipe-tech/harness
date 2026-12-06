@@ -27,7 +27,13 @@ const turn = (index: number, size: number, usage = noUsage): ReadonlyArray<Threa
   const earlier = RunId.make(`run-${index}`)
 
   return [
-    { _tag: 'InputQueued', inputId, text: `request ${index}`, delivery: 'Interrupt' },
+    {
+      _tag: 'InputQueued',
+      attachments: [],
+      inputId,
+      text: `request ${index}`,
+      delivery: 'Interrupt',
+    },
     { _tag: 'InputAccepted', inputId, runId: earlier },
     {
       _tag: 'ItemCompleted',
@@ -68,7 +74,7 @@ const plan = (
   planCompaction({
     events,
     runId,
-    model: { id: 'stub', contextWindow },
+    model: { id: 'stub', imageInput: false, contextWindow },
     systemPrompt: 'prompt',
     tools: [],
     fileOperations,
@@ -78,7 +84,7 @@ const plan = (
 const estimatedTokens = (events: ReadonlyArray<ThreadEvent>) =>
   estimateContext({
     events,
-    model: { id: 'stub', contextWindow: 100_000 },
+    model: { id: 'stub', imageInput: false, contextWindow: 100_000 },
     systemPrompt: 'prompt',
     tools: [],
   }).tokens
@@ -167,7 +173,7 @@ test('measures the context from the last usage of the same model', () => {
   const estimate = (model: string) =>
     estimateContext({
       events,
-      model: { id: model, contextWindow: 1000 },
+      model: { id: model, imageInput: false, contextWindow: 1000 },
       systemPrompt: 'prompt',
       tools: [],
     })
@@ -186,7 +192,12 @@ test('adds the change of the prompt since the measured response to the estimate'
   ])
 
   const estimate = (systemPrompt: string) =>
-    estimateContext({ events, model: { id: 'stub', contextWindow: 1000 }, systemPrompt, tools: [] })
+    estimateContext({
+      events,
+      model: { id: 'stub', imageInput: false, contextWindow: 1000 },
+      systemPrompt,
+      tools: [],
+    })
 
   expect(estimate(`prompt${'p'.repeat(400)}`).tokens - estimate('prompt').tokens).toBe(715)
 })
@@ -220,7 +231,7 @@ test('holds the input of the compacting run before the cut and sizes the tail ar
 
   const events = sequenced([
     ...turn(0, 400),
-    { _tag: 'InputQueued', inputId, text, delivery: 'Interrupt' },
+    { _tag: 'InputQueued', attachments: [], inputId, text, delivery: 'Interrupt' },
     { _tag: 'InputAccepted', inputId, runId },
     ...[1, 2, 3, 4].map((index): ThreadEventData => ({
       _tag: 'ItemCompleted',
@@ -236,7 +247,7 @@ test('holds the input of the compacting run before the cut and sizes the tail ar
 
   expect(modelHistory(sequenced([...events, compaction]))).toEqual([
     { _tag: 'RunNote', text: compaction.summary },
-    { _tag: 'UserMessage', text },
+    { _tag: 'UserMessage', attachments: [], text },
     {
       _tag: 'ModelResponse',
       responseId: ResponseId.make('response-4'),
@@ -254,7 +265,13 @@ test('holds a response between the summary and the tail until the model collects
   const script = `build(${'b'.repeat(2000)})`
 
   const events = sequenced([
-    { _tag: 'InputQueued', inputId: first, text: 'start the build', delivery: 'Interrupt' },
+    {
+      _tag: 'InputQueued',
+      attachments: [],
+      inputId: first,
+      text: 'start the build',
+      delivery: 'Interrupt',
+    },
     { _tag: 'InputAccepted', inputId: first, runId },
     {
       _tag: 'ItemCompleted',
@@ -276,7 +293,13 @@ test('holds a response between the summary and the tail until the model collects
       responseId: ResponseId.make('response-1'),
       item: { _tag: 'AssistantText', text: 'The build runs.' },
     },
-    { _tag: 'InputQueued', inputId: second, text: 'check it', delivery: 'Interrupt' },
+    {
+      _tag: 'InputQueued',
+      attachments: [],
+      inputId: second,
+      text: 'check it',
+      delivery: 'Interrupt',
+    },
     { _tag: 'InputAccepted', inputId: second, runId },
     {
       _tag: 'HistoryCompacted',
@@ -289,11 +312,11 @@ test('holds a response between the summary and the tail until the model collects
     },
   ])
 
-  const tail = [{ _tag: 'UserMessage', text: 'check it' }] as const
+  const tail = [{ _tag: 'UserMessage', attachments: [], text: 'check it' }] as const
 
   const held = [
     { _tag: 'RunNote', text: 'summary' },
-    { _tag: 'UserMessage', text: 'start the build' },
+    { _tag: 'UserMessage', attachments: [], text: 'start the build' },
   ] as const
 
   const execEntry = [
@@ -428,7 +451,13 @@ test('reapplies the latest cut to release the input that an earlier run held', (
   const second = InputId.make('input-1')
 
   const events = sequenced([
-    { _tag: 'InputQueued', inputId: first, text: answer(0, 3000), delivery: 'Interrupt' },
+    {
+      _tag: 'InputQueued',
+      attachments: [],
+      inputId: first,
+      text: answer(0, 3000),
+      delivery: 'Interrupt',
+    },
     { _tag: 'InputAccepted', inputId: first, runId: earlier },
     {
       _tag: 'ItemCompleted',
@@ -445,7 +474,13 @@ test('reapplies the latest cut to release the input that an earlier run held', (
       excerpts: [],
       dropped: 0,
     },
-    { _tag: 'InputQueued', inputId: second, text: 'next request', delivery: 'Interrupt' },
+    {
+      _tag: 'InputQueued',
+      attachments: [],
+      inputId: second,
+      text: 'next request',
+      delivery: 'Interrupt',
+    },
     { _tag: 'InputAccepted', inputId: second, runId },
   ])
 
@@ -462,7 +497,7 @@ test('reapplies the latest cut to release the input that an earlier run held', (
       responseId: ResponseId.make('response-0'),
       items: [{ _tag: 'AssistantText', text: 'done' }],
     },
-    { _tag: 'UserMessage', text: 'next request' },
+    { _tag: 'UserMessage', attachments: [], text: 'next request' },
   ])
 })
 
@@ -512,7 +547,13 @@ test('records the latest read and change of each file from completed calls', () 
   const compaction = Option.getOrThrow(
     plan(
       sequenced([
-        { _tag: 'InputQueued', inputId, text: 'edit the config', delivery: 'Interrupt' },
+        {
+          _tag: 'InputQueued',
+          attachments: [],
+          inputId,
+          text: 'edit the config',
+          delivery: 'Interrupt',
+        },
         { _tag: 'InputAccepted', inputId, runId },
         ...call(0, 'read', 'config.ts', 'old contents'),
         ...nested(1, 'apply_patch', 'config.ts', { _tag: 'Completed', content: 'patched' }),
@@ -577,7 +618,13 @@ test('limits the summary to the size of the entries that it replaces', () => {
 
   const compaction = plan(
     sequenced([
-      { _tag: 'InputQueued', inputId, text: 'count the modules', delivery: 'Interrupt' },
+      {
+        _tag: 'InputQueued',
+        attachments: [],
+        inputId,
+        text: 'count the modules',
+        delivery: 'Interrupt',
+      },
       { _tag: 'InputAccepted', inputId, runId },
       {
         _tag: 'ItemCompleted',

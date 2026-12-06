@@ -1,16 +1,21 @@
 import { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { AttachmentId } from '@harness/contracts/input-attachment'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 'effect'
 
 import { askTool } from './ask-tool.ts'
+import { AttachmentStore } from './attachment-store.ts'
+import type { AttachmentError } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools, modelToolDefinitions } from './code-mode-tools.ts'
 import type { FileOperations } from './history-summary.ts'
 import type { ProviderError } from './model-provider.ts'
 import { ModelProvider, ModelSettings } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
-import { retriesAfter, scheduleRetry } from './response-retry.ts'
+import { firstRequest, recoverResponse } from './response-recovery.ts'
+import type { RequestStart } from './response-recovery.ts'
+import { retriesAfter } from './response-retry.ts'
 import { recordRunCancellation, recoverRun } from './run-cancellation.ts'
 import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
@@ -31,18 +36,6 @@ import { ToolFailure, ToolRegistry, ToolWorkingDirectory } from './tool-registry
 
 export type AgentLoopError = ProviderError | ThreadStoreError
 
-type RequestStart = {
-  readonly overflow?: ProviderError
-  readonly compactedForOverflow: boolean
-  readonly retries: number
-  readonly startAt: number
-}
-
-const firstRequest: RequestStart = { compactedForOverflow: false, retries: 0, startAt: 0 }
-
-const interruptInput = (history: ReadonlyArray<ThreadEvent>) =>
-  pendingInput(history).filter(({ delivery }) => delivery === 'Interrupt')
-
 export class AgentLoop extends Context.Service<
   AgentLoop,
   {
@@ -51,7 +44,8 @@ export class AgentLoop extends Context.Service<
       text: string,
       delivery: Delivery,
       inputId?: InputId,
-    ) => Effect.Effect<InputId, ThreadStoreError | InputIdConflict>
+      attachmentIds?: ReadonlyArray<AttachmentId>,
+    ) => Effect.Effect<InputId, ThreadStoreError | InputIdConflict | AttachmentError>
     readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
     readonly run: (threadId: ThreadId) => Effect.Effect<void, AgentLoopError>
     readonly deltas: Stream.Stream<TextDelta>
@@ -61,6 +55,7 @@ export class AgentLoop extends Context.Service<
     AgentLoop,
     Effect.gen(function* () {
       const store = yield* ThreadStore
+      const attachments = Option.getOrUndefined(yield* Effect.serviceOption(AttachmentStore))
       const provider = yield* ModelProvider
       const quota = yield* QuotaLedger
       const registry = yield* ToolRegistry
@@ -88,7 +83,15 @@ export class AgentLoop extends Context.Service<
           onSome: (tool) => tool.fileOperations(input, inCell),
         })
 
-      const prepareRequest = makeModelRequest(store, settings, model, fileOperations)
+      const prepareRequest = makeModelRequest(
+        store,
+        settings,
+        model,
+        fileOperations,
+        attachments?.read,
+      )
+
+      const imageInput = Option.exists(model, (capability) => capability.imageInput)
 
       const { streamResponse, settleQuestion } = makeResponseRunner(
         store,
@@ -130,7 +133,13 @@ export class AgentLoop extends Context.Service<
           run: Run,
           history: ReadonlyArray<ThreadEvent>,
           input: ReadonlyArray<PendingInput>,
-          { overflow, compactedForOverflow, retries, startAt }: RequestStart = firstRequest,
+          {
+            overflow,
+            compactedForOverflow,
+            withheldForRejection,
+            retries,
+            startAt,
+          }: RequestStart = firstRequest,
         ) =>
           Effect.gen(function* () {
             const stop = Deferred.makeUnsafe<void>()
@@ -184,6 +193,7 @@ export class AgentLoop extends Context.Service<
               request,
               stop,
               compactedForOverflow,
+              withheldForRejection,
               retries,
               startAt,
               executeCall: makeToolPipeline(store, modelTools, directories),
@@ -232,35 +242,7 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
-        const retryOrFail = (phase: Streaming, failure: ProviderError) =>
-          Effect.gen(function* () {
-            const history = yield* store.read(threadId)
-            const input = interruptInput(history)
-            const retry = yield* scheduleRetry(store, phase, failure, input.length > 0)
-
-            if (Option.isNone(retry)) {
-              return yield* failRun(phase.run, failure)
-            }
-
-            const { scheduled, start } = retry.value
-
-            return yield* openResponse(phase.run, [...history, scheduled], input, {
-              ...start,
-              compactedForOverflow: phase.compactedForOverflow,
-            })
-          })
-
-        const recoverOrFail = (phase: Streaming, failure: ProviderError, produced: boolean) =>
-          failure.reason === 'ContextOverflow' && !phase.compactedForOverflow && !produced
-            ? Effect.flatMap(store.read(threadId), (history) =>
-                openResponse(phase.run, history, interruptInput(history), {
-                  ...firstRequest,
-                  overflow: failure,
-                  compactedForOverflow: true,
-                  retries: phase.retries,
-                }),
-              )
-            : retryOrFail(phase, failure)
+        const recoverOrFail = recoverResponse(store, threadId, openResponse, failRun)
 
         const advance = (
           phase: Streaming,
@@ -404,7 +386,7 @@ export class AgentLoop extends Context.Service<
         })
 
       return AgentLoop.of({
-        submit: (threadId, text, delivery, requestedId) =>
+        submit: (threadId, text, delivery, requestedId, attachmentIds = []) =>
           Effect.scoped(
             Effect.gen(function* () {
               const control = yield* RcMap.get(threads, threadId)
@@ -418,6 +400,9 @@ export class AgentLoop extends Context.Service<
                       text,
                       delivery,
                       requestedId,
+                      attachmentIds,
+                      imageInput,
+                      attachments,
                     )
 
                     if (interrupt && 'stop' in control.phase) {

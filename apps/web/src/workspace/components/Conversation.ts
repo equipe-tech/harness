@@ -1,4 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
@@ -69,12 +70,26 @@ const timelineContent = <M>(h: Html.H<M>, items: ReadonlyArray<Entry>) => {
     } else {
       flush()
 
+      if (entry._tag === 'AttachmentsWithheld') {
+        blocks.push(
+          h.p
+            .key(String(entry.sequence))
+            .class('workspace-notice')
+            .children(attachmentWithholdingNotice(entry.names)),
+        )
+
+        continue
+      }
+
       blocks.push(
         h.p
           .key(String(entry.sequence))
           .class(`message message-${entry.role.toLowerCase()}`)
           .attrs({ 'aria-label': entry.role })
-          .children(entry.text),
+          .children(
+            entry.text,
+            entry.attachments?.map(({ name }) => `\n${name}`),
+          ),
       )
     }
   }

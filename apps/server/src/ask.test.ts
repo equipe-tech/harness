@@ -30,7 +30,13 @@ const question = 'Which color?'
 const options = ['blue', 'green']
 
 const waiting: ReadonlyArray<ThreadEventData> = [
-  { _tag: 'InputQueued', inputId: promptId, text: 'Ask me for a color.', delivery: 'Interrupt' },
+  {
+    _tag: 'InputQueued',
+    attachments: [],
+    inputId: promptId,
+    text: 'Ask me for a color.',
+    delivery: 'Interrupt',
+  },
   { _tag: 'InputAccepted', runId, inputId: promptId },
   {
     _tag: 'ItemCompleted',

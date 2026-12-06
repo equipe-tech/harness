@@ -3,7 +3,7 @@ import { Option, Result } from 'effect'
 import type { Schema } from 'effect'
 
 import { callKey, waitedCell } from './cell-collection.ts'
-import { clipExcerpt, jsonText, outcomeOutput, outcomeStatus } from './event-text.ts'
+import { clipExcerpt, inputText, jsonText, outcomeOutput, outcomeStatus } from './event-text.ts'
 import { runNote } from './thread-projections.ts'
 import { ToolFailure } from './tool-registry.ts'
 
@@ -123,7 +123,7 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<Re
   switch (event._tag) {
     case 'InputQueued':
       return sources.accepted.has(event.inputId)
-        ? [{ sequence, label: 'user input', text: event.text }]
+        ? [{ sequence, label: 'user input', text: inputText(event) }]
         : []
     case 'ItemCompleted':
       return itemEvent(event)

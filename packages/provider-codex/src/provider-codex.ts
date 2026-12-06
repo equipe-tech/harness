@@ -1,4 +1,9 @@
-import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
+import {
+  hasRequestImages,
+  ModelProvider,
+  ProviderError,
+  readRequestImages,
+} from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { roundQuotaPercent } from '@harness/contracts/provider-quota'
 import { Clock, Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
@@ -9,7 +14,7 @@ import { ChatGptAuth } from './chatgpt-auth.ts'
 import type { ChatGptAccess } from './chatgpt-auth.ts'
 import { codexModels } from './codex-models.ts'
 import { ChatGptAccountId } from './credential-store.ts'
-import { ErrorBody, responsesFailure } from './responses-errors.ts'
+import { ErrorBody, responsesFailure, responsesHttpFailure } from './responses-errors.ts'
 import { responsesRequest } from './responses-request.ts'
 import { responsesStream } from './responses-stream.ts'
 
@@ -47,6 +52,7 @@ const accountBinding = (
 
 const rejectResponse = Effect.fnUntraced(function* (
   response: HttpClientResponse.HttpClientResponse,
+  hasImages: boolean,
 ) {
   const { status } = response
 
@@ -62,7 +68,7 @@ const rejectResponse = Effect.fnUntraced(function* (
     return yield* responsesFailure(status, error?.code)
   }
 
-  const { reason, message } = responsesFailure(status, error?.code, error?.type)
+  const { reason, message } = responsesHttpFailure(status, error, hasImages)
   const seconds = response.headers['retry-after']
 
   return yield* seconds !== undefined && /^\d+$/.test(seconds)
@@ -113,6 +119,7 @@ const makeProvider = Effect.gen(function* () {
   const send = Effect.fnUntraced(function* (
     request: ReturnType<typeof responsesRequest>,
     access: ChatGptAccess,
+    hasImages: boolean,
   ) {
     const { key, body } = request
 
@@ -151,8 +158,8 @@ const makeProvider = Effect.gen(function* () {
       response.status === 401
         ? Stream.fail(new Unauthorized({ response }))
         : response.status === 200
-          ? responsesStream(response, body.model)
-          : Stream.fromEffect(rejectResponse(response))
+          ? responsesStream(response, body.model, hasImages)
+          : Stream.fromEffect(rejectResponse(response, hasImages))
 
     return Stream.concat(quota, output)
   })
@@ -161,36 +168,38 @@ const makeProvider = Effect.gen(function* () {
     models: codexModels,
     stream: (request) =>
       Stream.unwrap(
-        Effect.map(
-          Option.match(request.account, {
+        Effect.gen(function* () {
+          const images = yield* readRequestImages(request)
+
+          const access = yield* Option.match(request.account, {
             onNone: () => auth.credential,
             onSome: (account) => auth.accountCredential(ChatGptAccountId.make(account)),
-          }),
-          (access) => {
-            const wire = responsesRequest(request)
+          }).pipe(Effect.mapError(authError))
 
-            const response = Stream.unwrap(send(wire, access)).pipe(
-              Stream.catchTag('Unauthorized', () =>
-                Stream.unwrap(
-                  auth.refreshRejectedAccess(access).pipe(
-                    Effect.mapError(authError),
-                    Effect.filterOrFail(
-                      (renewed) => renewed.accountId === access.accountId,
-                      accountChanged,
-                    ),
-                    Effect.flatMap((renewed) => send(wire, renewed)),
+          const wire = responsesRequest(request, images)
+          const hasImages = hasRequestImages(request.messages)
+
+          const response = Stream.unwrap(send(wire, access, hasImages)).pipe(
+            Stream.catchTag('Unauthorized', () =>
+              Stream.unwrap(
+                auth.refreshRejectedAccess(access).pipe(
+                  Effect.mapError(authError),
+                  Effect.filterOrFail(
+                    (renewed) => renewed.accountId === access.accountId,
+                    accountChanged,
                   ),
-                ).pipe(
-                  Stream.catchTag('Unauthorized', ({ response }) =>
-                    Stream.fromEffect(rejectResponse(response)),
-                  ),
+                  Effect.flatMap((renewed) => send(wire, renewed, hasImages)),
+                ),
+              ).pipe(
+                Stream.catchTag('Unauthorized', ({ response }) =>
+                  Stream.fromEffect(rejectResponse(response, hasImages)),
                 ),
               ),
-            )
+            ),
+          )
 
-            return accountBinding(request, access).pipe(Stream.concat(response))
-          },
-        ).pipe(Effect.mapError(authError)),
+          return accountBinding(request, access).pipe(Stream.concat(response))
+        }),
       ),
   })
 })

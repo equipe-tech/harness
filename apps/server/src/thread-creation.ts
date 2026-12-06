@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import type { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
@@ -114,9 +114,26 @@ export const threadCreationLayer = <E>(
             return yield* new WorkspaceError({ reason: 'NotFound' })
           }
 
-          const chosen = yield* resolveModelSettings(request).pipe(
+          const chosen = yield* Effect.gen(function* () {
+            const selection = yield* resolveModelSettings(request).pipe(
+              Effect.mapError(rejected('InvalidSettings')),
+            )
+
+            const { models } = yield* ModelProvider
+
+            yield* execution.validateAttachments(
+              request.attachmentIds ?? [],
+              models.some((model) => model.id === selection.model && model.imageInput),
+            )
+
+            return selection
+          }).pipe(
             Effect.provide(providers(request.project)),
-            Effect.mapError(rejected('InvalidSettings')),
+            Effect.mapError((error) =>
+              error instanceof WorkspaceError
+                ? error
+                : new WorkspaceError({ reason: 'InvalidSettings' }),
+            ),
           )
 
           const cwd = yield* checkout(request.project, request.checkout, request.text)
@@ -177,7 +194,12 @@ export const threadCreationLayer = <E>(
                 })
               })
 
-          yield* execution.submit({ id, inputId: request.inputId, text: request.text })
+          yield* execution.submit({
+            id,
+            inputId: request.inputId,
+            text: request.text,
+            attachmentIds: request.attachmentIds ?? [],
+          })
 
           return id
         })

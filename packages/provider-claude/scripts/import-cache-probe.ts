@@ -36,7 +36,7 @@ const makeRequest = (secondMarker: boolean): ModelRequest => ({
   speed: 'standard',
   tools: [],
   messages: [
-    { _tag: 'UserMessage', text: heldQuestion },
+    { _tag: 'UserMessage', attachments: [], text: heldQuestion },
     {
       _tag: 'ModelResponse',
       responseId: ResponseId.make('held-response'),
@@ -45,7 +45,7 @@ const makeRequest = (secondMarker: boolean): ModelRequest => ({
         ...(secondMarker ? [signedThinking] : []),
       ],
     },
-    { _tag: 'UserMessage', text: 'Which word did I ask you to remember?' },
+    { _tag: 'UserMessage', attachments: [], text: 'Which word did I ask you to remember?' },
   ],
 })
 
@@ -316,7 +316,15 @@ const observe = Effect.fnUntraced(function* (name: string, env: Record<string, s
   const aliases = yield* makeToolAliases(request.tools)
   const exchange = makeExchange(child, aliases)
 
-  const imported = yield* importHistory(child, exchange, request, aliases, cacheTtl, Effect.void)
+  const imported = yield* importHistory(
+    child,
+    exchange,
+    request,
+    aliases,
+    cacheTtl,
+    Effect.void,
+    () => '',
+  )
 
   let completed = false
   let cliStatus: number | undefined

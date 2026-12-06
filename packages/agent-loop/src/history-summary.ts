@@ -3,7 +3,7 @@ import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-even
 import type { Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
-import { clipExcerpt, outcomeStatus } from './event-text.ts'
+import { clipExcerpt, inputText, outcomeStatus } from './event-text.ts'
 import { runNote } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { recallResults } from './thread-recall.ts'
@@ -219,7 +219,7 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
     case 'InputAccepted': {
       const input = sources.inputs.get(event.inputId)
 
-      return input ? [{ category: 'Request', source: input.sequence, text: input.text }] : []
+      return input ? [{ category: 'Request', source: input.sequence, text: inputText(input) }] : []
     }
     case 'ItemCompleted':
       return event.item._tag === 'AssistantText'

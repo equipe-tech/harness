@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -73,7 +73,12 @@ const scenario = Effect.gen(function* () {
   db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
     id,
     1,
-    JSON.stringify({ _tag: 'RunEnded', runId: 'old-run' }),
+    JSON.stringify({
+      _tag: 'InputQueued',
+      inputId: InputId.make('old-input'),
+      text: 'Legacy input.',
+      delivery: 'Interrupt',
+    }),
   ])
 
   const opened = yield* openers(filename)
@@ -148,7 +153,15 @@ test('stores the Effect clock time when appending an event', () => {
   expect(result.appended).toMatchObject({ sequence: 2, recordedAt: 1_800_000_000_000 })
 
   expect(result.saved).toEqual([
-    { _tag: 'RunEnded', runId: RunId.make('old-run'), sequence: 1, recordedAt: null },
+    {
+      _tag: 'InputQueued',
+      inputId: InputId.make('old-input'),
+      text: 'Legacy input.',
+      delivery: 'Interrupt',
+      attachments: [],
+      sequence: 1,
+      recordedAt: null,
+    },
     { _tag: 'RunEnded', runId: RunId.make('new-run'), sequence: 2, recordedAt: 1_800_000_000_000 },
   ])
 })

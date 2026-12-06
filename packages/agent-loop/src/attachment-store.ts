@@ -1,0 +1,271 @@
+import { constants } from 'node:fs'
+import { lstat, open } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+
+import { SqliteClient } from '@effect/sql-sqlite-bun'
+import {
+  AttachmentId,
+  attachmentSizeLimit,
+  detectImageMediaType,
+  InputAttachment,
+} from '@harness/contracts/input-attachment'
+import type { AttachmentRejection, AttachmentUpload } from '@harness/contracts/input-attachment'
+import { Clock, Context, Data, Duration, Effect, FileSystem, Layer, Option } from 'effect'
+import { SqlClient, SqlSchema } from 'effect/sql'
+
+export class AttachmentError extends Data.TaggedError('AttachmentError')<{
+  readonly reason: AttachmentRejection | 'AttachmentStoreUnavailable' | 'AttachmentMissing'
+}> {}
+
+const unavailable = () => new AttachmentError({ reason: 'AttachmentStoreUnavailable' })
+const missing = () => new AttachmentError({ reason: 'AttachmentMissing' })
+
+export type ReadAttachment = (
+  attachment: InputAttachment,
+) => Effect.Effect<Uint8Array, AttachmentError>
+
+export class AttachmentStore extends Context.Service<
+  AttachmentStore,
+  {
+    readonly upload: (input: AttachmentUpload) => Effect.Effect<InputAttachment, AttachmentError>
+    readonly find: (id: AttachmentId) => Effect.Effect<InputAttachment, AttachmentError>
+    readonly read: ReadAttachment
+  }
+>()('@harness/agent-loop/AttachmentStore') {
+  static readonly sqlite = (filename: string) => storeLayer(filename)
+}
+
+const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
+
+const privateDirectory = (path: string) =>
+  Effect.tryPromise(async () => {
+    const directory = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY,
+    )
+
+    try {
+      const { mode, uid } = await directory.stat()
+
+      if (process.getuid && uid !== process.getuid()) {
+        throw unavailable()
+      }
+
+      if ((mode & 0o777) !== 0o700) {
+        await directory.chmod(0o700)
+      }
+    } finally {
+      await directory.close()
+    }
+  })
+
+const verifiedBytes = (path: string, size: number, digest: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const file = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      )
+
+      try {
+        const info = await file.stat()
+
+        if (!info.isFile() || info.size !== size) {
+          throw missing()
+        }
+
+        const data = new Uint8Array(size + 1)
+        let offset = 0
+
+        while (offset < data.length) {
+          const { bytesRead } = await file.read(data, offset, data.length - offset, null)
+
+          if (bytesRead === 0) {
+            break
+          }
+
+          offset += bytesRead
+        }
+
+        const bytes = data.subarray(0, offset)
+
+        if (offset !== size || sha256(bytes) !== digest) {
+          throw missing()
+        }
+
+        return bytes
+      } finally {
+        await file.close()
+      }
+    },
+    catch: missing,
+  })
+
+const storeLayer = (filename: string) =>
+  Layer.effect(
+    AttachmentStore,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const sql = yield* SqlClient.SqlClient
+      const database = yield* fs.realPath(filename)
+      const directory = join(dirname(database), `${basename(database)}.attachments`)
+
+      if ((yield* Effect.tryPromise(() => lstat(directory)).pipe(Effect.option))._tag === 'Some') {
+        yield* privateDirectory(directory)
+
+        const cutoff = (yield* Clock.currentTimeMillis) - 60 * 60 * 1000
+
+        for (const entry of yield* fs.readDirectory(directory)) {
+          if (!entry.startsWith('.upload-')) {
+            continue
+          }
+
+          const path = join(directory, entry)
+          const info = yield* Effect.tryPromise(() => lstat(path)).pipe(Effect.option)
+
+          if (Option.exists(info, (stat) => stat.isDirectory() && stat.mtimeMs < cutoff)) {
+            yield* fs.remove(path, { recursive: true, force: true })
+          }
+        }
+      }
+
+      const columns = sql<{ name: string }>`PRAGMA table_info(attachment_uploads)`
+
+      const createTable = sql`
+        CREATE TABLE attachment_uploads (
+          id TEXT PRIMARY KEY NOT NULL,
+          sha256 TEXT NOT NULL,
+          name TEXT NOT NULL,
+          media_type TEXT NOT NULL,
+          size INTEGER NOT NULL
+        ) WITHOUT ROWID
+      `
+
+      const initializeUploads = yield* Effect.cachedWithTTL(
+        Effect.gen(function* () {
+          if ((yield* columns).some(({ name }) => name === 'id')) {
+            return
+          }
+
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const current = yield* columns
+
+              if (current.some(({ name }) => name === 'id')) {
+                return
+              }
+
+              if (current.length === 0) {
+                yield* createTable
+
+                return
+              }
+
+              yield* sql`ALTER TABLE attachment_uploads RENAME TO attachment_uploads_legacy`
+
+              yield* createTable
+
+              yield* sql`
+              INSERT INTO attachment_uploads (id, sha256, name, media_type, size)
+              SELECT sha256, sha256, name, media_type, size FROM attachment_uploads_legacy
+            `
+
+              yield* sql`DROP TABLE attachment_uploads_legacy`
+            }),
+          )
+        }).pipe(Effect.mapError(unavailable)),
+        (exit) => (exit._tag === 'Success' ? Duration.infinity : 0),
+      )
+
+      const select = SqlSchema.findOneOption({
+        Request: AttachmentId,
+        Result: InputAttachment,
+        execute: (id) => sql`
+          SELECT id, name, media_type AS mediaType, size, sha256
+          FROM attachment_uploads WHERE id = ${id}
+        `,
+      })
+
+      const find = (id: AttachmentId) =>
+        initializeUploads.pipe(
+          Effect.andThen(select(id).pipe(Effect.mapError(unavailable))),
+          Effect.flatMap((value) =>
+            Option.isSome(value)
+              ? Effect.succeed(value.value)
+              : new AttachmentError({ reason: 'UnknownAttachment' }),
+          ),
+        )
+
+      const publish = (hash: string, bytes: Uint8Array) =>
+        Effect.gen(function* () {
+          yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+
+          yield* privateDirectory(directory)
+
+          const path = join(directory, hash)
+          const existing = yield* verifiedBytes(path, bytes.length, hash).pipe(Effect.option)
+
+          if (Option.isSome(existing)) {
+            return
+          }
+
+          const staging = yield* fs.makeTempDirectoryScoped({ directory, prefix: '.upload-' })
+          const temporary = join(staging, hash)
+
+          yield* fs.open(temporary, { flag: 'wx', mode: 0o600 }).pipe(
+            Effect.flatMap((file) => file.writeAll(bytes).pipe(Effect.andThen(file.sync))),
+            Effect.scoped,
+          )
+
+          yield* fs.rename(temporary, path)
+        }).pipe(Effect.scoped, Effect.mapError(unavailable))
+
+      const upload = Effect.fnUntraced(function* ({
+        name,
+        mediaType: declared,
+        bytes,
+      }: AttachmentUpload) {
+        if (bytes.length > attachmentSizeLimit) {
+          return yield* new AttachmentError({ reason: 'AttachmentTooLarge' })
+        }
+
+        const mediaType = detectImageMediaType(bytes)
+
+        if (mediaType === undefined || (declared !== '' && declared !== mediaType)) {
+          return yield* new AttachmentError({ reason: 'InvalidAttachmentType' })
+        }
+
+        const hash = sha256(bytes)
+
+        const id = AttachmentId.make(
+          new Bun.CryptoHasher('sha256').update(JSON.stringify([name, hash])).digest('hex'),
+        )
+
+        yield* initializeUploads
+
+        yield* publish(hash, bytes)
+
+        yield* sql`
+          INSERT INTO attachment_uploads (id, sha256, name, media_type, size)
+          VALUES (${id}, ${hash}, ${name}, ${mediaType}, ${bytes.length})
+          ON CONFLICT (id) DO NOTHING
+        `.pipe(Effect.mapError(unavailable))
+
+        return { id, sha256: hash, name, mediaType, size: bytes.length }
+      })
+
+      const read: ReadAttachment = ({ sha256: hash, size }) =>
+        verifiedBytes(join(directory, hash), size, hash)
+
+      return AttachmentStore.of({ upload, find, read })
+    }),
+  ).pipe(
+    Layer.provide(SqliteClient.layer({ filename })),
+    Layer.catch(() =>
+      Layer.succeed(AttachmentStore, {
+        upload: () => unavailable(),
+        find: () => unavailable(),
+        read: () => unavailable(),
+      }),
+    ),
+  )

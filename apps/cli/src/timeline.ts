@@ -1,9 +1,14 @@
-import type { ResponseId, RunId } from '@harness/contracts/ids'
+import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
+import type { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
 import type { RunOutput } from '@harness/thread-runtime/thread-runtime'
-import { Match } from 'effect'
+import { Effect, Match } from 'effect'
 import type { Schema } from 'effect'
+
+import { terminalInline } from './terminal-inline.ts'
 
 const preview = (value: Schema.Json) => {
   const text = (typeof value === 'string' ? value : JSON.stringify(value))
@@ -80,6 +85,7 @@ const eventLine = (now: () => number) =>
       ProviderAccountBound: () => undefined,
       ProviderAccountChanged: () => 'Provider account changed.',
       HistoryCompacted: () => 'History compacted.',
+      AttachmentsWithheld: () => undefined,
       RunPaused: () => undefined,
       RunCancelled: () => 'Run cancelled.',
       RunEnded: () => undefined,
@@ -206,5 +212,53 @@ export const makeTimeline = (
     }
 
     renderEventLine(event)
+  }
+}
+
+export const makeThreadTimeline = (
+  writer: TimelineWriter,
+  now: () => number,
+  {
+    id,
+    store,
+    streamDeltas,
+  }: TimelineOptions & {
+    readonly id: ThreadId
+    readonly store: Pick<ThreadStore['Service'], 'read'>
+  },
+) => {
+  const renderEntry = makeTimeline(writer, now, { streamDeltas })
+  let endSequence: number | undefined
+
+  const render = Effect.fnUntraced(function* (entry: RunOutput) {
+    if (entry.threadId !== id) {
+      return
+    }
+
+    if (entry._tag === 'EventAppended') {
+      const { event } = entry
+
+      if (event._tag === 'AttachmentsWithheld') {
+        const names = yield* store.read(id).pipe(
+          Effect.map((history) => projectAttachmentWithholdings(history).get(event.sequence)),
+          Effect.orElseSucceed(() => undefined),
+        )
+
+        return writer.line(terminalInline(attachmentWithholdingNotice(names ?? [])))
+      }
+
+      if (event._tag === 'RunEnded' || event._tag === 'RunCancelled') {
+        endSequence = event.sequence
+      }
+    }
+
+    renderEntry(entry)
+  })
+
+  return {
+    render,
+    get endSequence() {
+      return endSequence
+    },
   }
 }

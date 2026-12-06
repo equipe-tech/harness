@@ -1,5 +1,10 @@
-import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
-import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import {
+  hasRequestImages,
+  ModelProvider,
+  ProviderError,
+  readRequestImages,
+} from '@harness/agent-loop/model-provider'
+import type { ModelRequest, RequestImages } from '@harness/agent-loop/model-provider'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Clock, ConfigProvider, Duration, Effect, Exit, FileSystem, Layer, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
@@ -10,7 +15,7 @@ import { claudeModels } from './claude-models.ts'
 import { checkCli, startProcess } from './claude-process.ts'
 import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
 import { invalidResponse, userLine } from './cli-protocol.ts'
-import { labeledHistory, textBlock } from './history-import.ts'
+import { labeledHistory, userBlocks } from './history-import.ts'
 import { makeToolAliases } from './mcp-inband.ts'
 import type { ToolAliases } from './mcp-inband.ts'
 import { makeSessionCache } from './session-cache.ts'
@@ -25,9 +30,12 @@ const resume = Effect.fnUntraced(function* (
   session: Parked,
   input: Extract<RequestPlan, { _tag: 'Continue' }>['input'],
   aliases: ToolAliases,
+  images: RequestImages,
 ) {
   if (input._tag === 'User') {
-    yield* session.process.write(userLine(input.messages.map(({ text }) => textBlock(text))))
+    yield* session.process.write(
+      userLine(input.messages.flatMap((message) => userBlocks(message, images))),
+    )
   } else {
     if (!session.held) {
       return yield* invalidResponse(
@@ -142,6 +150,15 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
     const plan = planRequest(state, request, signature)
 
+    const images = yield* readRequestImages(
+      request,
+      plan._tag === 'Fresh'
+        ? request.messages
+        : plan.input._tag === 'User'
+          ? plan.input.messages
+          : [],
+    )
+
     const launch = Effect.fnUntraced(function* () {
       const child = yield* startProcess(spawner, fs, owner, command, request, (message) => {
         const error = billingError(message, allowUsageCredits)
@@ -185,6 +202,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
             aliases,
             cacheTtl,
             checkRunBilling,
+            images,
           )
         : 'Unavailable'
 
@@ -207,10 +225,10 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
       const content =
         request.messages.length === 1 && single?._tag === 'UserMessage'
-          ? textBlock(single.text)
-          : labeledHistory(request.messages)
+          ? userBlocks(single, images)
+          : labeledHistory(request.messages, images)
 
-      yield* fallback.child.write(userLine([content]))
+      yield* fallback.child.write(userLine(content))
 
       return fallback
     })
@@ -220,11 +238,11 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
     const { child, exchange } = continuing
       ? yield* checkRunBilling.pipe(
-          Effect.andThen(resume(continuing.parked, continuing.input, aliases)),
+          Effect.andThen(resume(continuing.parked, continuing.input, aliases, images)),
         )
       : yield* start
 
-    return streamEpisode(child, exchange, continuing?.parked.held, checkRunBilling, (items, held) =>
+    const park = (items: Parameters<typeof acknowledge>[2], held: typeof exchange | undefined) =>
       sessions
         .park(threadId, {
           process: child,
@@ -238,7 +256,15 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
             }),
           ),
           Effect.uninterruptible,
-        ),
+        )
+
+    return streamEpisode(
+      child,
+      exchange,
+      continuing?.parked.held,
+      checkRunBilling,
+      park,
+      hasRequestImages(request.messages),
     )
   })
 

@@ -6,7 +6,7 @@ import { Array, Effect, Option, Schema, Stream } from 'effect'
 import { Sse } from 'effect/encoding'
 import type { HttpClientResponse } from 'effect/http'
 
-import { ErrorBody, responsesFailure } from './responses-errors.ts'
+import { ErrorBody, responsesFailure, responsesStreamFailure } from './responses-errors.ts'
 
 const EventData = Schema.fromJsonString(Schema.Json)
 const Envelope = Schema.Struct({ type: Schema.NonEmptyString })
@@ -250,10 +250,10 @@ const endResponse = Effect.fnUntraced(function* (
   })
 })
 
-const streamError = Effect.fnUntraced(function* (data: Schema.Json) {
+const streamError = Effect.fnUntraced(function* (data: Schema.Json, hasImages: boolean) {
   const { code, error } = yield* decode(ErrorEvent, data, 'error event')
 
-  return yield* responsesFailure(undefined, code, error?.code, error?.type)
+  return yield* responsesStreamFailure(code, error, hasImages)
 })
 
 const closeOutput = Effect.fnUntraced(function* (
@@ -281,7 +281,12 @@ const closeOutput = Effect.fnUntraced(function* (
   return Option.some<ProviderEvent>({ _tag: 'ItemClosed', item: closed.value })
 })
 
-const translate = Effect.fnUntraced(function* (raw: string, model: string, state: ResponseState) {
+const translate = Effect.fnUntraced(function* (
+  raw: string,
+  model: string,
+  hasImages: boolean,
+  state: ResponseState,
+) {
   const data = yield* decode(EventData, raw, 'SSE data')
   const { type } = yield* decode(Envelope, data, 'event envelope')
 
@@ -304,13 +309,17 @@ const translate = Effect.fnUntraced(function* (raw: string, model: string, state
     case 'response.failed':
       return yield* endResponse(data, type, state)
     case 'error':
-      return yield* streamError(data)
+      return yield* streamError(data, hasImages)
     default:
       return Option.none<ProviderEvent>()
   }
 })
 
-export const responsesStream = (response: HttpClientResponse.HttpClientResponse, model: string) =>
+export const responsesStream = (
+  response: HttpClientResponse.HttpClientResponse,
+  model: string,
+  hasImages: boolean,
+) =>
   response.stream.pipe(
     Stream.mapError(
       () =>
@@ -335,7 +344,7 @@ export const responsesStream = (response: HttpClientResponse.HttpClientResponse,
     Stream.mapAccumEffect(
       (): ResponseState => ({ progress: 'Empty', openText: new Set() }),
       (state, { data }) =>
-        translate(data, model, state).pipe(
+        translate(data, model, hasImages, state).pipe(
           Effect.map((event) => [state, Option.toArray(event)] as const),
         ),
     ),

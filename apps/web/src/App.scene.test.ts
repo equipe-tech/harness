@@ -5,7 +5,12 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
-import { AppNoDeps, CancelThreadRun, SendThreadInput } from './App.ts'
+import { AppNoDeps } from './App.ts'
+import {
+  CancelThreadRun,
+  SendThreadInput,
+  UploadAttachments,
+} from './workspace/components/Composer.ts'
 
 const id = ThreadId.make('thread-scene')
 const runId = RunId.make('run-scene')
@@ -117,4 +122,13 @@ test('shows the latest Stop failure only while its run is open', () => {
     .loaded('thread', thread)
 
   view.expect(HtmlLocator.role('alert')).toHaveCount(0)
+})
+
+test('tells the user to select the images again when their upload fails', () => {
+  scene({ ...thread, imageInput: true })
+    .change(HtmlLocator.label('Add attachment'), { files: [new File(['image'], 'image.png')] })
+    .expectExact(UploadAttachments)
+    .fail(UploadAttachments, new WorkspaceError({ reason: 'Unavailable' }))
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Could not upload the images. Select them again to retry.')
 })

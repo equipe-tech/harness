@@ -47,7 +47,7 @@ const makeRequest = (
   tools,
 })
 
-const user = (text: string): ModelMessage => ({ _tag: 'UserMessage', text })
+const user = (text: string): ModelMessage => ({ _tag: 'UserMessage', attachments: [], text })
 
 const result = (toolCallId: ToolCallId, content: string): ModelMessage => ({
   _tag: 'ToolResult',

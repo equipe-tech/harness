@@ -127,7 +127,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
   })
 
   expect(history).toMatchObject([
-    { _tag: 'UserMessage', text: 'Look up teal.' },
+    { _tag: 'UserMessage', attachments: [], text: 'Look up teal.' },
     {
       _tag: 'ModelResponse',
       items: [

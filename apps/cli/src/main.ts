@@ -9,6 +9,8 @@ import { activeRun, pendingInput } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
+import { attachmentCountLimit } from '@harness/contracts/input-attachment'
+import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
 import { liveProviders } from '@harness/thread-runtime/provider-runtime'
 import {
@@ -21,7 +23,7 @@ import {
   withThreadLock,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import type { RunOutput, StoredThread } from '@harness/thread-runtime/thread-runtime'
+import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
 import {
   newThreadDefaults,
   resolveModelSettings,
@@ -45,7 +47,9 @@ import {
 } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 
-import { makeTimeline } from './timeline.ts'
+import { attachmentErrorMessage, uploadPaths } from './cli-attachments.ts'
+import { terminalInline } from './terminal-inline.ts'
+import { makeThreadTimeline } from './timeline.ts'
 
 type RunOptions = NewThreadSettings
 
@@ -54,6 +58,7 @@ type SettingsFlags = { readonly [K in keyof ThreadSettings]: Option.Option<Threa
 type ThreadArguments = SettingsFlags & {
   readonly prompt: Option.Option<string>
   readonly thread: Option.Option<string>
+  readonly attach: ReadonlyArray<string>
 }
 
 type RunInterrupt = {
@@ -61,12 +66,19 @@ type RunInterrupt = {
   readonly setForceExitCleanup: (cleanup: () => void) => void
 }
 
-type RunInput = RunInterrupt & { readonly prompt: Option.Option<string> }
+type RunInput = RunInterrupt & {
+  readonly prompt: Option.Option<string>
+  readonly attachments: ReadonlyArray<AttachmentId>
+}
 
 const defaults: RunOptions = newThreadDefaults
 
 const parameters = {
   prompt: Argument.String('prompt').pipe(Argument.optional),
+  attach: Flag.String('attach').pipe(
+    Flag.atMost(attachmentCountLimit),
+    Flag.withDescription('Attach an image by path. Repeat to attach more images.'),
+  ),
   thread: Flag.String('thread').pipe(Flag.optional, Flag.withDescription('Resume a thread by id.')),
   model: Flag.String('model').pipe(
     Flag.optional,
@@ -112,11 +124,6 @@ const reportError = (message: string, line = writeStatus) => {
 
 const terminalText = (text: string) =>
   text.replaceAll(/\p{Cc}/gu, (char) => (char === '\n' || char === '\t' ? char : ''))
-
-const terminalInline = (text: string) =>
-  text.replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) =>
-    char === '\n' ? String.raw`\n` : `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  )
 
 const makeWriter = (terminal: boolean) => {
   let lineOpen = false
@@ -187,7 +194,20 @@ const showProviderError = (error: ProviderError, line: typeof writeStatus) => {
   }
 }
 
-const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
+const writePendingQuestion = (
+  question: ReturnType<typeof projectPendingQuestion>,
+  line: typeof writeStatus,
+) => {
+  if (question) {
+    line(`Question: ${terminalInline(question.question)}`)
+
+    for (const option of question.options) {
+      line(`  - ${terminalInline(option)}`)
+    }
+  }
+}
+
+const runThread = (id: ThreadId, { prompt, signal, attachments }: RunInput) =>
   Effect.gen(function* () {
     const loop = yield* AgentLoop
     const store = yield* ThreadStore
@@ -197,27 +217,11 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
     const terminal = process.stdout.isTTY === true
     const writer = makeWriter(terminal)
     const started = yield* Clock.monotonicTimeNanos
-    const renderEntry = makeTimeline(writer, Date.now, { streamDeltas: terminal })
-
-    let endSequence: number | undefined
-
-    const render = (entry: RunOutput) =>
-      Effect.sync(() => {
-        if (entry.threadId === id) {
-          renderEntry(entry)
-
-          if (
-            entry._tag === 'EventAppended' &&
-            (entry.event._tag === 'RunEnded' || entry.event._tag === 'RunCancelled')
-          ) {
-            endSequence = entry.event.sequence
-          }
-        }
-      })
+    const timeline = makeThreadTimeline(writer, Date.now, { id, store, streamDeltas: terminal })
 
     const outputWriter = yield* Effect.forever(
       Effect.uninterruptibleMask((restore) =>
-        restore(PubSub.take(subscription)).pipe(Effect.flatMap(render)),
+        restore(PubSub.take(subscription)).pipe(Effect.flatMap(timeline.render)),
       ),
     ).pipe(Effect.forkChild({ startImmediately: true }))
 
@@ -237,7 +241,7 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
 
     const execute = Effect.gen(function* () {
       if (Option.isSome(prompt)) {
-        yield* loop.submit(id, prompt.value, 'Interrupt')
+        yield* loop.submit(id, prompt.value, 'Interrupt', undefined, attachments)
       } else {
         const history = yield* store.read(id)
 
@@ -269,7 +273,9 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
 
     yield* Fiber.interrupt(outputWriter)
 
-    yield* Effect.forEach(yield* PubSub.takeUpTo(subscription, Infinity), render, { discard: true })
+    yield* Effect.forEach(yield* PubSub.takeUpTo(subscription, Infinity), timeline.render, {
+      discard: true,
+    })
 
     if (Result.isFailure(result)) {
       const error = result.failure
@@ -279,7 +285,9 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       } else if (error._tag === 'ThreadLockError') {
         reportError(error.message, writer.line)
       } else if (error._tag === 'InputIdConflict') {
-        reportError('This input ID was already used for different text.', writer.line)
+        reportError('This input ID was already used for different input.', writer.line)
+      } else if (error._tag === 'AttachmentError') {
+        reportError(attachmentErrorMessage(error), writer.line)
       } else {
         reportError(`Could not ${error.operation} thread history.`, writer.line)
       }
@@ -289,13 +297,7 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       ? projectPendingQuestion(yield* store.read(id))
       : undefined
 
-    if (question) {
-      writer.line(`Question: ${terminalInline(question.question)}`)
-
-      for (const option of question.options) {
-        writer.line(`  - ${terminalInline(option)}`)
-      }
-    }
+    writePendingQuestion(question, writer.line)
 
     const resume = `harness --thread ${id}${question ? ' "answer"' : ''}`
     const { responses, input, output, cacheRead, cacheWrite } = yield* observation.usage
@@ -305,8 +307,8 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       `Thread ${id} | Resume: ${resume} | Responses: ${responses} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`,
     )
 
-    if (endSequence !== undefined) {
-      yield* catalog.markRead(id, endSequence)
+    if (timeline.endSequence !== undefined) {
+      yield* catalog.markRead(id, timeline.endSequence)
     }
   })
 
@@ -356,10 +358,16 @@ const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
           Effect.mapError(({ message }) => new CommandError({ message })),
         )
 
+        const attachments = yield* uploadPaths(database, options.model, args.attach)
+
         const thread = { cwd, systemPrompt, ...options }
         const id = yield* catalog.create(thread)
 
-        yield* withThreadLock(database, id, runConfiguredThread(id, thread, input))
+        yield* withThreadLock(
+          database,
+          id,
+          runConfiguredThread(id, thread, { ...input, attachments }),
+        )
       }).pipe(Effect.provide(liveProviders(cwd)))
     }
 
@@ -396,11 +404,19 @@ const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
         yield* Effect.gen(function* () {
           const options = yield* runOptions(args, thread)
 
+          const changing = !sameThreadSettings(thread, options)
+
+          if (args.attach.length > 0 && changing) {
+            yield* catalog.ensureSettingsEditable(id)
+          }
+
+          const attachments = yield* uploadPaths(database, options.model, args.attach, id)
+
           yield* runConfiguredThread(
             id,
             { ...thread, ...options },
-            input,
-            !sameThreadSettings(thread, options),
+            { ...input, attachments },
+            changing,
           )
         }).pipe(Effect.provide(liveProviders(thread.cwd)))
       }),
@@ -417,6 +433,10 @@ const command = Command.make('harness', parameters, (args) =>
       return yield* new CommandError({ message: 'Supply a prompt or --thread <id>.' })
     }
 
+    if (args.attach.length > 0 && Option.isNone(args.prompt)) {
+      return yield* new CommandError({ message: 'Supply a prompt with --attach.' })
+    }
+
     const { runInterrupt } = yield* interruptSignal
 
     yield* openThread(args, runInterrupt)
@@ -424,6 +444,8 @@ const command = Command.make('harness', parameters, (args) =>
     Effect.scoped,
     Effect.catchTags({
       CommandError: ({ message }) => Effect.sync(() => reportError(message)),
+      AttachmentPathError: ({ message }) => Effect.sync(() => reportError(message)),
+      AttachmentError: (error) => Effect.sync(() => reportError(attachmentErrorMessage(error))),
       InvalidModelSelection: ({ field, value, choices }) =>
         Effect.sync(() =>
           reportError(

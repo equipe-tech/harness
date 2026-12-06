@@ -1,6 +1,7 @@
 import { Schema, Tuple } from 'effect'
 
 import { CellId, InputId, ResponseId, RunId, ToolCallId } from './ids.ts'
+import { InputAttachments } from './input-attachment.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
 
 export const Delivery = Schema.Literals(['Interrupt', 'FollowUp'])
@@ -68,6 +69,8 @@ export const ProviderFailureReason = Schema.Literals([
   'InvalidRequest',
   'ContextOverflow',
   'InvalidResponse',
+  'AttachmentMissing',
+  'ImageRejected',
   'ThreadBusy',
 ])
 
@@ -85,7 +88,12 @@ const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
 export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
 
 export const ThreadEventData = Schema.Union([
-  Schema.TaggedStruct('InputQueued', { inputId: InputId, text: Schema.String, delivery: Delivery }),
+  Schema.TaggedStruct('InputQueued', {
+    inputId: InputId,
+    text: Schema.String,
+    delivery: Delivery,
+    attachments: InputAttachments,
+  }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
   Schema.TaggedStruct('ItemCompleted', { runId: RunId, responseId: ResponseId, item: TurnItem }),
   Schema.TaggedStruct('ResponseEnded', {
@@ -141,6 +149,7 @@ export const ThreadEventData = Schema.Union([
     excerpts: Schema.Array(SummaryExcerpt),
     dropped: Schema.Natural,
   }),
+  Schema.TaggedStruct('AttachmentsWithheld', { runId: RunId, through: ThreadSequence }),
   Schema.TaggedStruct('RunPaused', { runId: RunId, ...RunFailure.fields }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
   Schema.TaggedStruct('RunEnded', { runId: RunId, failure: Schema.optionalKey(RunFailure) }),
