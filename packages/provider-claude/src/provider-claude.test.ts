@@ -8,6 +8,7 @@ import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provi
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Result, Stream } from 'effect'
+import type { Schema } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
@@ -273,14 +274,14 @@ const reviewScenarios = () =>
     run(read('overflow').pipe(Effect.result)),
   ])
 
-const parkedHandoffCharge = () =>
+const parkedHandoffFrame = (rateLimitInfo: Schema.Json) =>
   withStubLog((path) => {
     const releaseOverage = Deferred.makeUnsafe<void>()
     const overageRead = Deferred.makeUnsafe<void>()
 
     const line = JSON.stringify({
       type: 'rate_limit_event',
-      rate_limit_info: { isUsingOverage: true },
+      rate_limit_info: rateLimitInfo,
     })
 
     const frame = Stream.succeed(`${line}\n`).pipe(
@@ -322,6 +323,8 @@ const parkedHandoffCharge = () =>
 
         yield* Deferred.await(overageRead)
 
+        yield* TestClock.adjust('1 second')
+
         return yield* readEvents(
           request([
             ...first.messages,
@@ -330,7 +333,7 @@ const parkedHandoffCharge = () =>
             outcome(1, 'second'),
           ]),
         ).pipe(Effect.result)
-      }),
+      }).pipe(Effect.provide(TestClock.layer())),
       stubLayer({ env: { STUB_LOG: path } }, platform),
     )
   })
@@ -587,14 +590,14 @@ describe('usage credits', () => {
   let denied: ProviderError
   let allowed: ReadonlyArray<ProviderEvent>
   let freshCharge: ProviderError
-  let parkedCharge: Awaited<ReturnType<typeof parkedHandoffCharge>>
+  let parkedCharge: Awaited<ReturnType<typeof parkedHandoffFrame>>
 
   beforeAll(async () => {
     const results = await Promise.all([
       run(read('credits').pipe(Effect.flip)),
       run(read('credits'), stubLayer({ allowUsageCredits: true })),
       run(freshCredits),
-      parkedHandoffCharge(),
+      parkedHandoffFrame({ isUsingOverage: true }),
     ])
 
     denied = results[0]
@@ -629,6 +632,35 @@ describe('usage credits', () => {
       _tag: 'Failure',
       failure: { reason: 'BillingRestricted' },
     })
+  })
+})
+
+test('rejects a malformed Claude overage flag before replying to parked tools', async () => {
+  const { output, log } = await parkedHandoffFrame({ isUsingOverage: 'true' })
+
+  expect(output).toMatchObject({
+    _tag: 'Failure',
+    failure: { reason: 'InvalidResponse' },
+  })
+
+  expect(log).not.toContain('"toolReply":')
+})
+
+test('reports when a parked Claude process first received quota', async () => {
+  const { output } = await parkedHandoffFrame({
+    isUsingOverage: false,
+    unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: 3600 } },
+  })
+
+  expect(Result.getOrThrow(output)).toContainEqual({
+    _tag: 'QuotaObserved',
+    observation: {
+      provider: 'Claude',
+      window: 'five_hour',
+      usedPercent: 25,
+      resetsAt: 3_600_000,
+      observedAt: 0,
+    },
   })
 })
 

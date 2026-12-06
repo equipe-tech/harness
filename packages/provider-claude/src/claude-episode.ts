@@ -2,14 +2,13 @@ import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { roundQuotaPercent } from '@harness/contracts/provider-quota'
-import { Clock, Effect, Option, Schema, Stream } from 'effect'
+import { Effect, Option, Schema, Stream } from 'effect'
 
 import type { ClaudeProcess } from './claude-process.ts'
 import {
   assistantLine,
   initializeLine,
   invalidResponse,
-  rateLimitInfo,
   resolvedModelFrom,
   userLine,
 } from './cli-protocol.ts'
@@ -101,8 +100,24 @@ const resultFailure = (result: CliResult) => {
   })
 }
 
-const hasOverage = (info: unknown) =>
-  Option.getOrUndefined(rateLimitInfo(info))?.isUsingOverage === true
+const rateLimitBillingError = (
+  message: Extract<CliMessage, { type: 'rate_limit_event' }>,
+  allowUsageCredits: boolean,
+) => {
+  if (Option.isNone(message.info)) {
+    return invalidResponse('Malformed Claude CLI rate limit information.')
+  }
+
+  if (message.info.value.isUsingOverage && !allowUsageCredits) {
+    return new ProviderError({
+      reason: 'BillingRestricted',
+      message:
+        'Claude charged this request to usage credits. Further requests in this run stopped.',
+    })
+  }
+
+  return undefined
+}
 
 export const billingError = (message: CliMessage, allowUsageCredits: boolean) => {
   if (message.type === 'result' && !isSuccess(message)) {
@@ -120,19 +135,9 @@ export const billingError = (message: CliMessage, allowUsageCredits: boolean) =>
     }
   }
 
-  if (
-    message.type === 'rate_limit_event' &&
-    hasOverage(message.rate_limit_info) &&
-    !allowUsageCredits
-  ) {
-    return new ProviderError({
-      reason: 'BillingRestricted',
-      message:
-        'Claude charged this request to usage credits. Further requests in this run stopped.',
-    })
-  }
-
-  return undefined
+  return message.type === 'rate_limit_event'
+    ? rateLimitBillingError(message, allowUsageCredits)
+    : undefined
 }
 
 const readWindows = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
@@ -146,12 +151,8 @@ const readWindow = Schema.decodeUnknownOption(
   }),
 )
 
-const quotaEvents = (info: unknown, observedAt: number): ReadonlyArray<ProviderEvent> => {
-  const windows = Option.flatMap(rateLimitInfo(info), ({ unifiedWindows }) =>
-    readWindows(unifiedWindows),
-  )
-
-  return Option.match(windows, {
+const quotaEvents = (unifiedWindows: unknown, observedAt: number): ReadonlyArray<ProviderEvent> =>
+  Option.match(readWindows(unifiedWindows), {
     onNone: () => [],
     onSome: (entries) =>
       Object.entries(entries).flatMap(([window, fields]) =>
@@ -175,7 +176,6 @@ const quotaEvents = (info: unknown, observedAt: number): ReadonlyArray<ProviderE
         }),
       ),
   })
-}
 
 const historyReplyDeadline = '30 seconds'
 
@@ -441,8 +441,8 @@ export const streamEpisode = (
       case 'result':
         return complete(message)
       case 'rate_limit_event':
-        return Clock.currentTimeMillis.pipe(
-          Effect.map((observedAt) => quotaEvents(message.rate_limit_info, observedAt)),
+        return Effect.succeed(
+          quotaEvents(Option.getOrUndefined(message.info)?.unifiedWindows, message.observedAt),
         )
       default:
         return Effect.succeed([])

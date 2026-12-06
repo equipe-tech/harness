@@ -1,5 +1,5 @@
 import { ProviderError } from '@harness/agent-loop/model-provider'
-import { Effect, Option, Schema } from 'effect'
+import { Clock, Effect, Option, Schema } from 'effect'
 
 const TokenCount = Schema.optionalKey(Schema.NullOr(Schema.Natural))
 
@@ -116,16 +116,24 @@ const KnownMessage = Schema.Union([
   }),
 ])
 
-export type CliMessage = typeof KnownMessage.Type | ControlRequest | { readonly type: 'other' }
+const RateLimitInfo = Schema.Struct({
+  isUsingOverage: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  unifiedWindows: Schema.optionalKey(Schema.Unknown),
+})
+
+const decodeRateLimitInfo = Schema.decodeUnknownOption(RateLimitInfo)
+
+export type CliMessage =
+  | Exclude<typeof KnownMessage.Type, { type: 'rate_limit_event' }>
+  | ControlRequest
+  | { readonly type: 'other' }
+  | {
+      readonly type: 'rate_limit_event'
+      readonly info: Option.Option<typeof RateLimitInfo.Type>
+      readonly observedAt: number
+    }
 
 export type CliResult = Extract<CliMessage, { type: 'result' }>
-
-export const rateLimitInfo = Schema.decodeUnknownOption(
-  Schema.Struct({
-    isUsingOverage: Schema.optionalKey(Schema.Unknown),
-    unifiedWindows: Schema.optionalKey(Schema.Unknown),
-  }),
-)
 
 const decodeJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json))
 const decodeEnvelope = Schema.decodeUnknownOption(Schema.Struct({ type: Schema.String }))
@@ -222,9 +230,22 @@ export const decodeLine = (line: string): Effect.Effect<CliMessage, ProviderErro
     return Effect.succeed({ type: 'other' })
   }
 
-  const message = Option.getOrUndefined(decodeKnown(json))
+  return Option.match(decodeKnown(json), {
+    onNone: () => malformed(frame),
+    onSome: (message): Effect.Effect<CliMessage> => {
+      if (message.type !== 'rate_limit_event') {
+        return Effect.succeed(message)
+      }
 
-  return message ? Effect.succeed(message) : malformed(frame)
+      const info = decodeRateLimitInfo(message.rate_limit_info ?? {})
+
+      return Effect.map(Clock.currentTimeMillis, (observedAt) => ({
+        type: message.type,
+        info,
+        observedAt,
+      }))
+    },
+  })
 }
 
 export const decodeToolArguments = Schema.decodeUnknownOption(
