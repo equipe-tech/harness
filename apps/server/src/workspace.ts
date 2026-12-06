@@ -2,9 +2,9 @@ import { basename } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import { activeRun } from '@harness/agent-loop/thread-projections'
+import { projectThreadRun } from '@harness/agent-loop/thread-projections'
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Option, Schedule, Schema, Stream } from 'effect'
@@ -23,11 +23,16 @@ const ThreadRow = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   title: Schema.NullOr(Schema.String),
+})
+
+const ThreadSummaryRow = Schema.Struct({
+  ...ThreadRow.fields,
   lastRunEvent: Schema.NullOr(Schema.String),
 })
 
 const EventRow = Schema.Struct({
   sequence: ThreadSequence,
+  recordedAt: RecordedAt,
   data: Schema.fromJsonString(ThreadEventData),
 })
 
@@ -58,24 +63,26 @@ const emptyWorkspace = WorkspaceReader.of({
   revision: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
 })
 
-const toSummary = (row: typeof ThreadRow.Type): ThreadSummary => ({
+const toSummary = (row: typeof ThreadRow.Type, status: ThreadSummary['status']): ThreadSummary => ({
   id: row.id,
   project: row.project,
   projectName: basename(row.project) || row.project,
   provider: row.model.startsWith('claude-') ? 'Claude' : 'Codex',
   title: row.title?.trim().split('\n', 1)[0]?.slice(0, 120) || 'Untitled thread',
-  status: row.lastRunEvent === 'InputAccepted' ? 'Open' : 'Done',
+  status,
 })
 
 const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events')
-    UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'`.pipe(
+    UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
+    UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`.pipe(
     Effect.map((rows) => ({
       threads: rows.some(({ name }) => name === 'threads'),
       events: rows.some(({ name }) => name === 'thread_events'),
       projects: rows.some(({ name }) => name === 'threads.project'),
+      recordedAt: rows.some(({ name }) => name === 'thread_events.recorded_at'),
     })),
   )
 
@@ -98,17 +105,21 @@ const makeReader = Effect.gen(function* () {
         AND EXISTS (SELECT 1 FROM thread_events a
           WHERE a.thread_id = t.id AND json_extract(a.payload, '$._tag') = 'InputAccepted'
             AND json_extract(a.payload, '$.inputId') = json_extract(q.payload, '$.inputId'))
-      ORDER BY q.sequence LIMIT 1) AS title,
-    (SELECT json_extract(e.payload, '$._tag') FROM thread_events e
-      WHERE e.thread_id = t.id AND json_extract(e.payload, '$._tag') IN ('InputAccepted', 'RunEnded', 'RunCancelled')
-      ORDER BY e.sequence DESC LIMIT 1) AS lastRunEvent
+      ORDER BY q.sequence LIMIT 1) AS title
   `
-    : sql`t.id, t.cwd, ${project} AS project, t.model, t.thinking, NULL AS title, NULL AS lastRunEvent`
+    : sql`t.id, t.cwd, ${project} AS project, t.model, t.thinking, NULL AS title`
+
+  const lastRunEvent = tables.events
+    ? sql`(SELECT json_extract(e.payload, '$._tag') FROM thread_events e
+      WHERE e.thread_id = t.id AND json_extract(e.payload, '$._tag') IN ('InputAccepted', 'RunEnded', 'RunCancelled')
+      ORDER BY e.sequence DESC LIMIT 1)`
+    : sql`NULL`
 
   const list = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: ThreadRow,
-    execute: () => sql`SELECT ${summaryFields} FROM threads t ORDER BY ${project}, t.id`,
+    Result: ThreadSummaryRow,
+    execute: () => sql`SELECT ${summaryFields}, ${lastRunEvent} AS lastRunEvent
+      FROM threads t ORDER BY ${project}, t.id`,
   })
 
   const find = SqlSchema.findOneOption({
@@ -117,17 +128,26 @@ const makeReader = Effect.gen(function* () {
     execute: (id) => sql`SELECT ${summaryFields} FROM threads t WHERE t.id = ${id}`,
   })
 
+  const recordedAt = tables.recordedAt ? sql`recorded_at` : sql`NULL`
+
   const events = SqlSchema.findAll({
     Request: ThreadId,
     Result: EventRow,
-    execute: (id) =>
-      sql`SELECT sequence, payload AS data FROM thread_events WHERE thread_id = ${id} ORDER BY sequence`,
+    execute: (id) => sql`
+      SELECT sequence, ${recordedAt} AS recordedAt, payload AS data
+      FROM thread_events WHERE thread_id = ${id} ORDER BY sequence
+    `,
   })
 
   return {
     GetWorkspace: () =>
       list(undefined).pipe(
-        Effect.map((rows) => ({ threads: rows.map(toSummary), preview: false })),
+        Effect.map((rows) => ({
+          threads: rows.map((row) =>
+            toSummary(row, row.lastRunEvent === 'InputAccepted' ? 'Open' : 'Done'),
+          ),
+          preview: false,
+        })),
         Effect.mapError(unavailable),
       ),
     GetThread: ({ id }) =>
@@ -144,20 +164,26 @@ const makeReader = Effect.gen(function* () {
           Effect.provide(BunFileSystem.layer),
         )
 
-        const saved = history.map(({ sequence, data }) => ({ ...data, sequence }))
-        const runId = Option.getOrUndefined(activeRun(saved))
+        const saved = history.map(({ sequence, recordedAt, data }) => ({
+          ...data,
+          sequence,
+          recordedAt,
+        }))
+
+        const { runId, failure } = projectThreadRun(saved)
 
         const base: ThreadDetail = {
-          ...toSummary(row.value),
+          ...toSummary(row.value, runId === undefined ? 'Done' : 'Open'),
           host: machineName(),
           model: row.value.model,
           thinking: row.value.thinking,
           timeline: projectTimeline(saved),
         }
 
-        const detail = runId === undefined ? base : { ...base, runId }
+        const withRun = runId === undefined ? base : { ...base, runId }
+        const detail = branch === null ? withRun : { ...withRun, branch }
 
-        return branch === null ? detail : { ...detail, branch }
+        return failure === undefined ? detail : { ...detail, execution: 'Failed' }
       }),
   } satisfies Omit<WorkspaceReader['Service'], 'revision'>
 })
@@ -226,11 +252,7 @@ const threadViews = Effect.gen(function* () {
   const reader = yield* WorkspaceReader
   const execution = yield* ThreadExecution
 
-  const get = (
-    id: ThreadId,
-    revision: ThreadRevision,
-    state = execution.status(id, revision.sequence),
-  ) =>
+  const get = (id: ThreadId, state = execution.status(id)) =>
     reader.GetThread({ id }).pipe(
       Effect.map((thread): ThreadDetail => {
         if (state === undefined) {
@@ -240,7 +262,7 @@ const threadViews = Effect.gen(function* () {
         return {
           ...thread,
           execution: state,
-          status: state === 'Running' ? 'Running' : thread.status,
+          status: state,
         }
       }),
     )
@@ -248,9 +270,7 @@ const threadViews = Effect.gen(function* () {
   const watch = (id: ThreadId) => {
     const update = reader
       .revision(id)
-      .pipe(
-        Effect.map((revision) => ({ revision, state: execution.status(id, revision.sequence) })),
-      )
+      .pipe(Effect.map((revision) => ({ revision, state: execution.status(id) })))
 
     return Stream.fromEffectSchedule(update, Schedule.spaced('250 millis')).pipe(
       Stream.changesWith(
@@ -260,7 +280,7 @@ const threadViews = Effect.gen(function* () {
           left.revision.model === right.revision.model &&
           left.revision.thinking === right.revision.thinking,
       ),
-      Stream.mapEffect(({ revision, state }) => get(id, revision, state)),
+      Stream.mapEffect(({ state }) => get(id, state)),
     )
   }
 
@@ -286,7 +306,7 @@ export const workspaceHandlers = Layer.mergeAll(
               ),
             })),
           ),
-        GetThread: ({ id }) => Effect.flatMap(reader.revision(id), (revision) => get(id, revision)),
+        GetThread: ({ id }) => get(id),
         SubmitThreadInput: execution.submit,
         CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
         GetNewChat: () => folders.newChat,

@@ -110,39 +110,52 @@ export const readStoredThread = (filename: string, id: ThreadId) =>
 const makeThreadCatalog = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
 
-  yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* sql`
-        CREATE TABLE IF NOT EXISTS threads (
-          id TEXT PRIMARY KEY NOT NULL,
-          cwd TEXT NOT NULL,
-          system_prompt TEXT NOT NULL,
-          model TEXT NOT NULL,
-          thinking TEXT NOT NULL,
-          speed TEXT NOT NULL,
-          tool_mode TEXT NOT NULL
-        ) WITHOUT ROWID
-      `
+  const schemaReady = sql`
+    SELECT 1
+    WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input')) = 2
+      AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'projects')
+      AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
+  `.pipe(Effect.map((rows) => rows.length > 0))
 
-      yield* sql`CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID`
+  if (!(yield* schemaReady)) {
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        if (yield* schemaReady) {
+          return
+        }
 
-      const columns = yield* sql<{
-        readonly name: string
-      }>`SELECT name FROM pragma_table_info('threads')`
+        yield* sql`
+          CREATE TABLE IF NOT EXISTS threads (
+            id TEXT PRIMARY KEY NOT NULL,
+            cwd TEXT NOT NULL,
+            system_prompt TEXT NOT NULL,
+            model TEXT NOT NULL,
+            thinking TEXT NOT NULL,
+            speed TEXT NOT NULL,
+            tool_mode TEXT NOT NULL
+          ) WITHOUT ROWID
+        `
 
-      const named = (name: string) => columns.some((column) => column.name === name)
+        yield* sql`CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID`
 
-      if (!named('project')) {
-        yield* sql`ALTER TABLE threads ADD COLUMN project TEXT`
-      }
+        const columns = yield* sql<{
+          readonly name: string
+        }>`SELECT name FROM pragma_table_info('threads')`
 
-      if (!named('origin_input')) {
-        yield* sql`ALTER TABLE threads ADD COLUMN origin_input TEXT`
-      }
+        const named = (name: string) => columns.some((column) => column.name === name)
 
-      yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
-    }),
-  )
+        if (!named('project')) {
+          yield* sql`ALTER TABLE threads ADD COLUMN project TEXT`
+        }
+
+        if (!named('origin_input')) {
+          yield* sql`ALTER TABLE threads ADD COLUMN origin_input TEXT`
+        }
+
+        yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
+      }),
+    )
+  }
 
   const insert = SqlSchema.void({
     Request: Schema.Struct({

@@ -60,7 +60,7 @@ const events: ReadonlyArray<ThreadEvent> = (
     { _tag: 'RunCancelled', runId },
     { _tag: 'ToolCallFinished', runId, toolCallId: migrate, outcome: { _tag: 'Cancelled' } },
   ] satisfies ReadonlyArray<ThreadEventData>
-).map((event, index) => ({ ...event, sequence: index + 1 }))
+).map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null }))
 
 test('names a tool call without its arguments or output and follows the call to a result after the cut', () => {
   expect(compileSummary({ ...summarized, events, from: 1, until: 12 }).excerpts).toEqual([
@@ -140,7 +140,7 @@ test('keeps the latest operation of each exact path across cuts', () => {
         outcome: { _tag: 'Completed', content: 'other notes' },
       },
     ] satisfies ReadonlyArray<ThreadEventData>
-  ).map((event, index) => ({ ...event, sequence: index + 1 }))
+  ).map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null }))
 
   const first = compileSummary({
     ...summarized,

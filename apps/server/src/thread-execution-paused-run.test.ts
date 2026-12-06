@@ -84,10 +84,11 @@ const scenario = Effect.gen(function* () {
 
   yield* execution.submit({ id, inputId: InputId.make('start-cell'), text: 'Start the cell.' })
 
-  const failed = yield* settled(database, id, (events) =>
-    Option.isSome(activeRun(events))
-      ? execution.status(id, events.at(-1)?.sequence) === 'Failed'
-      : false,
+  const failed = yield* settled(
+    database,
+    id,
+    (events) =>
+      events.some((event) => event._tag === 'RunPaused') && execution.status(id) === undefined,
   )
 
   const terminal = yield* withThreadLock(database, id, Effect.void).pipe(Effect.result)

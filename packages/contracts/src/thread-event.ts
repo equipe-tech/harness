@@ -29,6 +29,8 @@ export type ModelUsage = typeof ModelUsage.Type
 
 export const ThreadSequence = Schema.Int.check(Schema.isGreaterThan(0))
 
+export const RecordedAt = Schema.NullOr(Schema.Natural)
+
 export const SummaryExcerpt = Schema.Struct({
   category: Schema.Literals(['Request', 'File', 'Failure', 'Result', 'AssistantText', 'RunNote']),
   source: ThreadSequence,
@@ -47,6 +49,29 @@ export const RetriedFailure = Schema.Literals([
 ])
 
 export type RetriedFailure = typeof RetriedFailure.Type
+
+export const ProviderFailureReason = Schema.Literals([
+  ...RetriedFailure.literals,
+  'DuplicateToolCall',
+  'ProviderUnavailable',
+  'SignedOut',
+  'BillingRestricted',
+  'AccountChanged',
+  'UsageLimitReached',
+  'InvalidRequest',
+  'ContextOverflow',
+  'InvalidResponse',
+  'ThreadBusy',
+])
+
+export type ProviderFailureReason = typeof ProviderFailureReason.Type
+
+const RunFailure = Schema.Struct({
+  reason: Schema.Union([ProviderFailureReason, Schema.Literal('ThreadStoreFailed')]),
+  message: Schema.String,
+})
+
+export type RunFailure = typeof RunFailure.Type
 
 const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
 
@@ -98,14 +123,15 @@ export const ThreadEventData = Schema.Union([
     excerpts: Schema.Array(SummaryExcerpt),
     dropped: Schema.Natural,
   }),
+  Schema.TaggedStruct('RunPaused', { runId: RunId, ...RunFailure.fields }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
-  Schema.TaggedStruct('RunEnded', { runId: RunId }),
+  Schema.TaggedStruct('RunEnded', { runId: RunId, failure: Schema.optionalKey(RunFailure) }),
 ]).pipe(Schema.toTaggedUnion('_tag'))
 
 export type ThreadEventData = typeof ThreadEventData.Type
 
 export const ThreadEvent = ThreadEventData.mapMembers(
-  Tuple.map(Schema.fieldsAssign({ sequence: ThreadSequence })),
+  Tuple.map(Schema.fieldsAssign({ sequence: ThreadSequence, recordedAt: RecordedAt })),
 ).pipe(Schema.toTaggedUnion('_tag'))
 
 export type ThreadEvent = typeof ThreadEvent.Type

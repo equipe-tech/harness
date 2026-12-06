@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 
 import {
   assistantText,
   hold,
+  loopLayer,
   responseEnded,
   runWithLoop,
   scriptedProvider,
@@ -193,6 +194,7 @@ test('commits the usage of each ended response with its model and prompt size', 
     {
       _tag: 'ResponseEnded',
       sequence: 4,
+      recordedAt: expect.any(Number),
       runId: request.runId,
       responseId: request.responseId,
       model: 'stub',
@@ -240,6 +242,77 @@ test('ends a billing-restricted run and waits for new input before calling the m
   expect(events).toContainEqual(
     expect.objectContaining({ _tag: 'RunEnded', runId: provider.requestAt(0).runId }),
   )
+
+  expect(events.some((event) => event._tag === 'RunPaused')).toBe(false)
+})
+
+test('a late cancellation leaves the saved terminal failure intact', async () => {
+  const ended = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.fail(
+        new ProviderError({ reason: 'BillingRestricted', message: 'Usage credits denied' }),
+      ),
+  ])
+
+  const gatedStore = Layer.effect(
+    ThreadStore,
+    ThreadStore.use((store) =>
+      Effect.succeed(
+        ThreadStore.of({
+          ...store,
+          append: (id, event) =>
+            store
+              .append(id, event)
+              .pipe(
+                Effect.tap(() =>
+                  event._tag === 'RunEnded'
+                    ? signal(ended).pipe(Effect.andThen(Deferred.await(release)))
+                    : Effect.void,
+                ),
+              ),
+        }),
+      ),
+    ),
+  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+
+  const { failure, events } = await Effect.gen(function* () {
+    const loop = yield* AgentLoop
+    const store = yield* ThreadStore
+
+    yield* loop.submit(thread, 'start a run', 'Interrupt')
+
+    const running = yield* loop.run(thread).pipe(Effect.flip, Effect.forkScoped)
+
+    yield* Deferred.await(ended)
+
+    const runId = provider.requestAt(0).runId
+
+    const cancelling = yield* loop
+      .cancel(thread, runId)
+      .pipe(Effect.forkScoped({ startImmediately: true }))
+
+    yield* signal(release)
+
+    yield* Fiber.join(cancelling)
+
+    return { failure: yield* Fiber.join(running), events: yield* store.read(thread) }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(loopLayer(provider.layer, [], gatedStore)),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'BillingRestricted' })
+
+  expect(events.at(-1)).toMatchObject({
+    _tag: 'RunEnded',
+    runId: provider.requestAt(0).runId,
+    failure: { reason: 'BillingRestricted', message: 'Usage credits denied' },
+  })
 })
 
 test('holds follow-up input until the previous run ends', async () => {
@@ -415,7 +488,13 @@ test('cancels a run left open by a provider failure', async () => {
   const { runId } = provider.requestAt(0)
 
   expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'ProviderUnavailable' })
-  expect(beforeCancel.map((event) => event._tag)).toEqual(['InputQueued', 'InputAccepted'])
+
+  expect(beforeCancel.map((event) => event._tag)).toEqual([
+    'InputQueued',
+    'InputAccepted',
+    'RunPaused',
+  ])
+
   expect(events).toMatchObject([...beforeCancel, { _tag: 'RunCancelled', runId }])
   expect(provider.requests).toHaveLength(1)
 })

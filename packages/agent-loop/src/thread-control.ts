@@ -12,7 +12,9 @@ type Settling = {
   readonly stop: Streaming['stop']
 }
 
-type RunPhase = Idle | Streaming | Settling
+type Ended = { readonly _tag: 'Ended'; readonly run: Run }
+
+type RunPhase = Idle | Streaming | Settling | Ended
 
 export type ThreadControl = {
   readonly gate: Semaphore.Semaphore

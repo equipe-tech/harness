@@ -8,6 +8,7 @@ import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc
 import { Effect, Exit, FileSystem, Layer, Redacted, Scope } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { Statement } from 'effect/sql'
 
 import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
@@ -218,6 +219,55 @@ test('reads saved thread history without pending input or private tool payloads'
       succeeded: false,
     },
   ])
+})
+
+test('reads the same run status when a failed end commits during a detail read', async () => {
+  const { raced, settled } = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-run-end-' })
+    const filename = join(directory, 'threads.sqlite')
+
+    seedDatabase(filename)
+
+    using writer = new Database(filename)
+
+    writer.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+      pendingId,
+      2,
+      JSON.stringify({ _tag: 'InputAccepted', inputId: 'never-accepted', runId: 'draft-run' }),
+    ])
+
+    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+    const get = reader.GetThread({ id: pendingId })
+    let committed = false
+
+    const raced = yield* get.pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) =>
+        Effect.sync(() => {
+          if (!committed && statement.compile()[0].includes('payload AS data')) {
+            writer.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+              pendingId,
+              3,
+              JSON.stringify({
+                _tag: 'RunEnded',
+                runId: 'draft-run',
+                failure: { reason: 'BillingRestricted', message: 'Usage credits denied' },
+              }),
+            ])
+
+            committed = true
+          }
+
+          return statement
+        }),
+      ),
+    )
+
+    return { raced, settled: yield* get }
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(raced.runId).toBeUndefined()
+  expect(raced.status).toBe(settled.status)
 })
 
 test('lists saved threads before the event table exists', async () => {

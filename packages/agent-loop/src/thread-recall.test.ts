@@ -11,7 +11,7 @@ const runId = RunId.make('run')
 const cellId = CellId.make('cell-1')
 
 const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
-  events.map((event, index) => ({ ...event, sequence: index + 1 }))
+  events.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null }))
 
 const input = (index: number, text: string): ReadonlyArray<ThreadEventData> => {
   const inputId = InputId.make(`input-${index}`)

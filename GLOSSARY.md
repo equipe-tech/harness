@@ -65,6 +65,10 @@ _Avoid_: Chat, session, conversation
 One pass of the agent loop in a thread, from an input to the model's final response.
 _Avoid_: Turn, request
 
+**Run pause**:
+A recorded error that stops the agent loop without ending its run. The same run can continue later.
+_Avoid_: Cancel, retry
+
 **Turn item**:
 One entry that a run adds to a thread, such as a message, a tool call, a tool result, or an approval request.
 _Avoid_: Event, block, part

@@ -10,6 +10,7 @@ import type { FileOperations } from './history-summary.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { retriesAfter, scheduleRetry } from './response-retry.ts'
 import { recoverRun } from './run-cancellation.ts'
+import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeResponseRunner } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import { idle, makeControl, makeRun } from './thread-control.ts'
@@ -94,15 +95,19 @@ export class AgentLoop extends Context.Service<
 
         const failRun = (run: Run, error: ProviderError) =>
           Effect.gen(function* () {
-            const runId = run.id
-
             if (error.reason === 'AccountChanged') {
-              yield* store.append(threadId, { _tag: 'ProviderAccountChanged', runId })
+              yield* store.append(threadId, { _tag: 'ProviderAccountChanged', runId: run.id })
             }
 
             if (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged') {
-              yield* store.append(threadId, { _tag: 'RunEnded', runId })
-            } else if (yield* cells.hasRun({ threadId, runId })) {
+              yield* store.append(threadId, {
+                _tag: 'RunEnded',
+                runId: run.id,
+                failure: recordedRunFailure(error),
+              })
+
+              control.phase = { _tag: 'Ended', run }
+            } else if (yield* cells.hasRun({ threadId, runId: run.id })) {
               pausedRuns.set(threadId, run)
             }
 
@@ -334,13 +339,13 @@ export class AgentLoop extends Context.Service<
 
                 yield* store.append(threadId, { _tag: 'RunEnded', runId: run.id })
 
+                control.phase = idle
+
                 if (step._tag === 'FollowUp') {
                   const nextRun = yield* makeRun(RunId.make(crypto.randomUUID()), [], done)
 
                   return yield* openResponse(nextRun, yield* store.read(threadId), [step.input])
                 }
-
-                control.phase = idle
 
                 return idle
               }),
@@ -363,6 +368,9 @@ export class AgentLoop extends Context.Service<
             phase = yield* advance(streaming, settled)
           }
         }).pipe(
+          Effect.tapError((error) =>
+            Effect.uninterruptible(gate.withPermit(recordOpenRunPause(store, threadId, error))),
+          ),
           Effect.ensuring(
             gate.withPermit(
               Effect.gen(function* () {
@@ -427,7 +435,7 @@ export class AgentLoop extends Context.Service<
 
                     yield* store.append(threadId, { _tag: 'InputQueued', inputId, text, delivery })
 
-                    if (delivery === 'Interrupt' && control.phase._tag !== 'Idle') {
+                    if (delivery === 'Interrupt' && 'stop' in control.phase) {
                       yield* Deferred.succeed(control.phase.stop, undefined)
                     }
 
@@ -457,7 +465,7 @@ export class AgentLoop extends Context.Service<
                       return Option.none()
                     }
 
-                    if (!Deferred.isDoneUnsafe(phase.run.cancel)) {
+                    if (phase._tag !== 'Ended' && !Deferred.isDoneUnsafe(phase.run.cancel)) {
                       yield* store.append(threadId, { _tag: 'RunCancelled', runId: phase.run.id })
 
                       yield* Deferred.succeed(phase.run.cancel, undefined)

@@ -9,6 +9,7 @@ import { ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Stream } from 'effect'
 
 import {
+  assistantText,
   hold,
   responseEnded,
   loopScenario,
@@ -189,6 +190,49 @@ test('acknowledges durable cancellation when the run fails while settling', asyn
   ])
 })
 
+test('records a thread store failure when the run remains open', async () => {
+  const provider = scriptedProvider([
+    () => Stream.make(assistantText('Not committed'), responseEnded()),
+  ])
+
+  const { failure, events } = await withDatabase(function* (database) {
+    using sqlite = new Database(database)
+
+    yield* ThreadStore.use((store) => store.read(thread)).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
+    )
+
+    sqlite.run(`
+      CREATE TRIGGER reject_assistant_item BEFORE INSERT ON thread_events
+      WHEN json_extract(NEW.payload, '$._tag') = 'ItemCompleted'
+      BEGIN SELECT RAISE(ABORT, 'assistant item write failed'); END
+    `)
+
+    return yield* loopScenario(
+      provider.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.submit(thread, 'Save an answer.', 'Interrupt')
+
+        return { failure: yield* Effect.flip(loop.run(thread)), events: yield* store.read(thread) }
+      }),
+      database,
+    )
+  })
+
+  expect(failure).toMatchObject({ _tag: 'ThreadStoreError', operation: 'append' })
+
+  expect(events.at(-1)).toMatchObject({
+    _tag: 'RunPaused',
+    runId: provider.requestAt(0).runId,
+    reason: 'ThreadStoreFailed',
+    message: 'The agent loop could not read or write the thread history.',
+  })
+})
+
 test('delivers input queued before restart exactly once', async () => {
   const observed = await withDatabase(function* (database) {
     const before = scriptedProvider([])
@@ -231,6 +275,7 @@ test('delivers input queued before restart exactly once', async () => {
     {
       _tag: 'InputQueued',
       sequence: 1,
+      recordedAt: expect.any(Number),
       inputId: observed.queued.inputId,
       delivery: 'Interrupt',
       text: 'queued before restart',
@@ -312,6 +357,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
   expect(events.filter((event) => event._tag !== 'InputQueued')).toMatchObject([
     { _tag: 'InputAccepted', inputId: queued.initial, runId: initialRun },
     { _tag: 'ResponseEnded', runId: initialRun },
+    { _tag: 'RunPaused', runId: initialRun, reason: 'ProviderUnavailable' },
     { _tag: 'InputAccepted', inputId: queued.interrupt, runId: initialRun },
     { _tag: 'ResponseEnded', runId: initialRun },
     { _tag: 'RunEnded', runId: initialRun },
