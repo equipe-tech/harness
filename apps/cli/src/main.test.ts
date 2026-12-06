@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -390,6 +391,8 @@ describe('an image attachment', () => {
 
   let first: Awaited<ReturnType<typeof result>>
   let resumed: Awaited<ReturnType<typeof result>>
+  let fallback: Awaited<ReturnType<typeof result>>
+  let refusedName: Awaited<ReturnType<typeof result>>
   let exchanges: string
 
   beforeAll(async () => {
@@ -420,6 +423,34 @@ describe('an image attachment', () => {
       start(state, other, ['--thread', threadFrom(first.err), 'Continue.'], env),
     )
 
+    const version = join(state, 'old-version')
+
+    await writeFile(version, '2.1.265')
+
+    fallback = await result(
+      start(state, other, ['--thread', threadFrom(first.err), 'Continue in fallback.'], {
+        ...env,
+        STUB_VERSION_FILE: version,
+      }),
+    )
+
+    refusedName = await result(
+      start(
+        state,
+        cwd,
+        [
+          '--model',
+          'claude-haiku-4-5-20251001',
+          '--thinking',
+          'off',
+          '--attach',
+          join(state, 'bad\u009bname.png'),
+          'Read the image.',
+        ],
+        env,
+      ),
+    )
+
     exchanges = await readFile(log, 'utf8')
   })
 
@@ -437,6 +468,17 @@ describe('an image attachment', () => {
 
     expect(exchanges).toContain(live)
     expect(exchanges).toContain(held)
+  })
+
+  test('sends the image bytes in the labeled-history fallback', () => {
+    expect(fallback.code).toBe(0)
+    expect(fallback.out).toContain('USER: Read the image.')
+    expect(exchanges.match(/"held":false/g)).toHaveLength(2)
+  })
+
+  test('escapes control characters in invalid attachment names', () => {
+    expect(refusedName.code).toBe(1)
+    expect(refusedName.err).toContain(String.raw`bad\u009bname.png`)
   })
 })
 
@@ -457,6 +499,8 @@ describe('a pending question', () => {
   let id: ThreadId
   let waiting: ReadonlyArray<ThreadEvent>
   let blocked: Awaited<ReturnType<typeof result>>
+  let refusedImage: Awaited<ReturnType<typeof result>>
+  let attachmentDirectoryExists: boolean
   let afterBlocked: ReadonlyArray<ThreadEvent>
   let answered: ReadonlyArray<ThreadEvent>
   let exchanges: string
@@ -495,6 +539,16 @@ describe('a pending question', () => {
       await writeFile(activity, savedActivity)
     }
 
+    const image = join(state, 'question.png')
+
+    await writeFile(image, imageUpload.bytes)
+
+    refusedImage = await result(
+      start(state, other, ['--thread', id, '--attach', image, 'green'], env),
+    )
+
+    attachmentDirectoryExists = existsSync(`${database}.attachments`)
+
     resumed = await result(start(state, other, ['--thread', id, 'green'], env))
 
     answered = await readHistory(id)
@@ -502,6 +556,12 @@ describe('a pending question', () => {
     readAfterAnswer = readSequence()
 
     exchanges = await readFile(log, 'utf8')
+  })
+
+  test('refuses images before uploading any bytes for a pending question', () => {
+    expect(refusedImage.code).toBe(1)
+    expect(refusedImage.err).toContain('Answer the pending question without attachments.')
+    expect(attachmentDirectoryExists).toBe(false)
   })
 
   test('leaves the question unanswered when it cannot publish run activity', () => {

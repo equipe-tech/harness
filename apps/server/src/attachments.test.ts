@@ -1,154 +1,32 @@
 import { beforeAll, expect, test } from 'bun:test'
+import { symlink, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { ModelProvider } from '@harness/agent-loop/model-provider'
-import type { ModelCapability } from '@harness/agent-loop/model-provider'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { InputId } from '@harness/contracts/ids'
 import { AttachmentId, attachmentSizeLimit } from '@harness/contracts/input-attachment'
-import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, FileSystem, Layer, Option, Redacted, Stream } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
-import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, Option } from 'effect'
 
-import {
-  assistantText,
-  responseEnded,
-} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import {
   imageAttachment,
   imageSha256,
-  imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { localProjectFolders } from './project-folders.ts'
-import { serveWorkspace } from './server.ts'
-import { threadCreationLayer } from './thread-creation.ts'
-import { threadExecutionLayer } from './thread-execution.ts'
-import { localWorkspace } from './workspace.ts'
+import { selection, setup, upload } from './attachments.fixture.ts'
 
-const models = [
-  {
-    id: 'fixture-vision',
-    name: 'Vision',
-    provider: 'Codex',
-    imageInput: true,
-    thinkingLevels: ['off'],
-    speeds: ['standard'],
-    contextWindow: 200_000,
-  },
-  {
-    id: 'fixture-text',
-    name: 'Text',
-    provider: 'Codex',
-    imageInput: false,
-    thinkingLevels: ['off'],
-    speeds: ['standard'],
-    contextWindow: 200_000,
-  },
-] as const satisfies ReadonlyArray<ModelCapability>
-
-const selection = { model: 'fixture-vision', thinking: 'off', speed: 'standard' }
-const upload = { ...imageUpload, bytes: new Uint8Array(imageUpload.bytes) }
 const invalidId = AttachmentId.make('0'.repeat(64))
-const access = Redacted.make('attachment-rpc-fixture')
-
-const client = (url: URL) =>
-  RpcClient.make(WorkspaceRpc).pipe(
-    Effect.provide(
-      RpcClient.layerProtocolHttp({ url: new URL(workspaceRpcPath, url).href }).pipe(
-        Layer.provide([
-          RpcSerialization.layerJson,
-          Layer.effect(
-            HttpClient.HttpClient,
-            Effect.map(
-              HttpClient.HttpClient,
-              HttpClient.mapRequest(
-                HttpClientRequest.setHeaders({
-                  Origin: url.origin,
-                  Authorization: `Bearer ${Redacted.value(access)}`,
-                }),
-              ),
-            ),
-          ).pipe(Layer.provide(FetchHttpClient.layer)),
-        ]),
-      ),
-    ),
-  )
-
-const setup = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-
-  const directory = yield* fs.realPath(
-    yield* fs.makeTempDirectoryScoped({ prefix: 'harness-attachment-rpc-' }),
-  )
-
-  const database = join(directory, 'threads.sqlite')
-  const images = `${database}.attachments`
-  const catalogContext = yield* Layer.build(threadCatalogLayer(database))
-  const catalog = Layer.succeedContext(catalogContext)
-  const threads = Context.get(catalogContext, ThreadCatalog)
-  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-
-  const create = (model = selection.model) =>
-    threads.create({
-      ...selection,
-      model,
-      cwd: directory,
-      systemPrompt: 'Fixture',
-      toolMode: 'direct',
-    })
-
-  const id = yield* create()
-  const other = yield* create('fixture-text')
-  const waiting = yield* create()
-  const waitingRun = RunId.make('waiting')
-
-  yield* store.append(waiting, {
-    _tag: 'QuestionAsked',
-    runId: waitingRun,
-    toolCallId: ToolCallId.make('ask'),
-    question: 'Which color?',
-    options: [],
-  })
-
-  yield* threads.addProject(directory)
-
-  const sent = yield* Deferred.make<void>()
-
-  const providers = () =>
-    Layer.succeed(ModelProvider, {
-      models,
-      stream: () =>
-        Stream.fromEffect(Deferred.succeed(sent, undefined)).pipe(
-          Stream.drain,
-          Stream.concat(Stream.make(assistantText('Seen.'), responseEnded())),
-        ),
-    })
-
-  const { url } = yield* serveWorkspace({
-    port: 0,
-    token: access,
-    workspace: localWorkspace(database),
-    folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
-    execution: threadExecutionLayer(database, providers, catalog).pipe(
-      Layer.provide(BunServices.layer),
-    ),
-    creation: threadCreationLayer(providers).pipe(Layer.provide([catalog, BunServices.layer])),
-  })
-
-  const rpc = yield* client(url)
-
-  return { fs, directory, images, threads, store, id, other, waiting, waitingRun, sent, rpc, url }
-})
 
 const scenario = Effect.gen(function* () {
   const { fs, directory, images, threads, store, id, other, waiting, waitingRun, sent, rpc, url } =
-    yield* setup
+    yield* setup()
 
   const attachment = yield* rpc.UploadAttachment(upload)
-  const repeatedUpload = yield* rpc.UploadAttachment({ ...upload, name: 'later-name.png' })
+
+  const repeatedUpload = yield* rpc.UploadAttachment({
+    ...upload,
+    mediaType: '',
+    name: 'later-name.png',
+  })
 
   const missing = yield* rpc
     .GetThreadAttachment({ id, attachmentId: attachment.id })
@@ -179,7 +57,7 @@ const scenario = Effect.gen(function* () {
       ...request,
       attachmentIds: Array.from({ length: 5 }, () => attachment.id),
     })
-    .pipe(Effect.flip)
+    .pipe(Effect.exit)
 
   const unsupported = yield* rpc.SubmitThreadInput({ ...request, id: other }).pipe(Effect.flip)
   const answer = yield* rpc.SubmitThreadInput({ ...request, id: waiting }).pipe(Effect.flip)
@@ -197,7 +75,11 @@ const scenario = Effect.gen(function* () {
   yield* Deferred.await(sent)
 
   const sameReceipt = yield* rpc.SubmitThreadInput(request)
-  const changed = yield* rpc.SubmitThreadInput({ ...request, attachmentIds: [] }).pipe(Effect.flip)
+
+  const changed = yield* rpc
+    .SubmitThreadInput({ ...request, attachmentIds: [repeatedUpload.id] })
+    .pipe(Effect.flip)
+
   const saved = yield* rpc.GetThreadAttachment({ id, attachmentId: attachment.id })
 
   const wrongThread = yield* rpc
@@ -292,7 +174,8 @@ test('publishes one private file per digest and exposes only thread attachments 
   } = observed
 
   expect(attachment).toEqual(imageAttachment)
-  expect(repeatedUpload).toEqual(imageAttachment)
+  expect(repeatedUpload).toMatchObject({ name: 'later-name.png', sha256: imageSha256 })
+  expect(repeatedUpload.id).not.toBe(attachment.id)
   expect(missing.reason).toBe('NotFound')
   expect(wrongThread.reason).toBe('NotFound')
   expect(saved).toEqual({ attachment: imageAttachment, bytes: upload.bytes })
@@ -333,7 +216,7 @@ test('returns named upload and submission rejections without recording input', (
   expect(notImage.reason).toBe('InvalidAttachmentType')
   expect(size.reason).toBe('AttachmentTooLarge')
   expect(unknown.reason).toBe('UnknownAttachment')
-  expect(tooMany.reason).toBe('TooManyAttachments')
+  expect(tooMany._tag).toBe('Failure')
   expect(unsupported.reason).toBe('ImageInputUnsupported')
   expect(answer.reason).toBe('QuestionAttachmentsUnsupported')
   expect(initial).toEqual([])
@@ -354,5 +237,78 @@ test('returns the saved receipt for the same input and rejects changed attachmen
     { attachments: [imageAttachment] },
   ])
 
-  expect(JSON.stringify(history)).not.toContain('base64')
+  expect(JSON.stringify(history)).not.toContain(Buffer.from(upload.bytes).toString('base64'))
+})
+
+test('repairs a damaged named attachment without reading a link target', async () => {
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const { fs, images, directory, rpc, id } = yield* setup()
+      const attachment = yield* rpc.UploadAttachment(upload)
+      const blob = join(images, attachment.sha256)
+      const renamed = yield* rpc.UploadAttachment({ ...upload, name: 'final.png' })
+      const repeated = yield* rpc.UploadAttachment(upload)
+
+      yield* rpc.SubmitThreadInput({
+        id,
+        text: 'Read.',
+        inputId: InputId.make('repair'),
+        attachmentIds: [attachment.id],
+      })
+
+      const read = rpc.GetThreadAttachment({ id, attachmentId: attachment.id })
+      const changed = Uint8Array.from(upload.bytes, (byte) => byte ^ 1)
+
+      yield* fs.writeFile(blob, changed)
+
+      const corrupted = yield* read.pipe(Effect.flip)
+
+      yield* rpc.UploadAttachment(upload)
+
+      const restored = yield* read.pipe(Effect.result)
+
+      const target = join(directory, 'not-an-upload')
+
+      yield* fs.writeFile(target, upload.bytes)
+
+      yield* fs.remove(blob)
+
+      yield* Effect.promise(() => symlink(target, blob))
+
+      const linked = yield* read.pipe(Effect.result)
+
+      const old = join(images, '.upload-old')
+      const newStage = join(images, '.upload-new')
+
+      yield* fs.makeDirectory(old)
+
+      yield* fs.makeDirectory(newStage)
+
+      yield* fs.chmod(images, 0o755)
+
+      yield* Effect.promise(() => utimes(old, new Date(0), new Date(0)))
+
+      yield* rpc.UploadAttachment(upload)
+
+      return {
+        renamed,
+        repeated,
+        attachment,
+        corrupted,
+        restored,
+        linked,
+        remaining: (yield* fs.readDirectory(images)).sort(),
+        mode: (yield* fs.stat(images)).mode & 0o777,
+      }
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('10 seconds')),
+  )
+
+  expect(observed.corrupted.reason).toBe('NotFound')
+  expect(observed.restored).toMatchObject({ _tag: 'Success', success: { bytes: upload.bytes } })
+  expect(observed.linked).toMatchObject({ _tag: 'Failure', failure: { reason: 'NotFound' } })
+  expect(observed.repeated).toEqual(observed.attachment)
+  expect(observed.renamed).toMatchObject({ name: 'final.png', sha256: observed.attachment.sha256 })
+  expect(observed.renamed.id).not.toBe(observed.attachment.id)
+  expect(observed.remaining).toEqual(['.upload-new', observed.attachment.sha256])
+  expect(observed.mode).toBe(0o700)
 })

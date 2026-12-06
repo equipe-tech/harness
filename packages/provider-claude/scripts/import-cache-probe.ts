@@ -316,7 +316,15 @@ const observe = Effect.fnUntraced(function* (name: string, env: Record<string, s
   const aliases = yield* makeToolAliases(request.tools)
   const exchange = makeExchange(child, aliases)
 
-  const imported = yield* importHistory(child, exchange, request, aliases, cacheTtl, Effect.void)
+  const imported = yield* importHistory(
+    child,
+    exchange,
+    request,
+    aliases,
+    cacheTtl,
+    Effect.void,
+    () => '',
+  )
 
   let completed = false
   let cliStatus: number | undefined

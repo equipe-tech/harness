@@ -2,6 +2,7 @@ import type { ModelCapability, ThinkingLevel } from '@harness/agent-loop/model-p
 
 const efforts: ReadonlyArray<ThinkingLevel> = ['low', 'medium', 'high', 'xhigh', 'max']
 const withOff: ReadonlyArray<ThinkingLevel> = ['off', ...efforts]
+const codexImageRequestByteLimit = 10 * 1024 * 1024
 
 const model = (
   id: string,
@@ -15,7 +16,8 @@ const model = (
   provider: 'Codex',
   thinkingLevels,
   speeds,
-  imageInput: id === 'gpt-5.6-luna' || id === 'gpt-6.2-sol',
+  imageInput: true,
+  imageRequestByteLimit: codexImageRequestByteLimit,
   contextWindow,
 })
 

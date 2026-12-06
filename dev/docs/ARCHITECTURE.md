@@ -113,7 +113,7 @@ The CLI and `UpdateThreadSettings` hold the per-thread lock when changing settin
 
 ### Input attachments
 
-The CLI and server share an attachment store next to the thread database. The store registers an image upload after it publishes the bytes by SHA-256. The thread history carries attachment metadata, not bytes. The server checks that the requested thread references an attachment before returning its bytes. Providers load images when they build their requests. Compaction and recall name the files without loading them. See [ADR-0028](adr/0028-store-input-attachments-by-content.md).
+The CLI and server share a private attachment store next to the thread database. The store publishes bytes by SHA-256 and registers an attachment ID derived from the name and digest. The thread history carries metadata, not bytes. The server checks that the requested thread references an attachment before returning its bytes. One projection selects inline images for the providers and context estimate. When a provider rejects an image before output, the loop records a withholding mark and repeats the request once. Later requests name the withheld files without reading them. See [ADR-0028](adr/0028-store-input-attachments-by-content.md).
 
 ### Provider meters
 

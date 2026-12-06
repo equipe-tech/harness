@@ -4,6 +4,7 @@ const budget: ReadonlyArray<ThinkingLevel> = ['off', 'minimal', 'low', 'medium',
 const adaptive: ReadonlyArray<ThinkingLevel> = ['low', 'medium', 'high', 'xhigh', 'max']
 const optional: ReadonlyArray<ThinkingLevel> = ['off', ...adaptive]
 const earlierAdaptive: ReadonlyArray<ThinkingLevel> = ['off', 'low', 'medium', 'high', 'max']
+const claudeImageRequestByteLimit = 10 * 1024 * 1024
 
 const model = (
   id: string,
@@ -16,7 +17,9 @@ const model = (
   provider: 'Claude',
   thinkingLevels,
   speeds: ['standard'],
-  imageInput: id === 'claude-haiku-4-5-20251001',
+  ...(id === 'claude-sonnet-4-5-20250929'
+    ? { imageInput: false }
+    : { imageInput: true, imageRequestByteLimit: claudeImageRequestByteLimit }),
   contextWindow,
 })
 

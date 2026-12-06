@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { modelHistory } from '@harness/agent-loop/thread-projections'
@@ -14,6 +15,7 @@ import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-l
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Schema } from 'effect'
 
+import { imageBase64, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
 import { definition, stubLayer, withStubLog } from '../src/provider-claude.fixture.ts'
 
 let history: ReadonlyArray<ModelMessage>
@@ -22,13 +24,17 @@ let coldHistory: ReadonlyArray<ModelMessage>
 let waitingLog: string
 let resumedLog: string
 
-const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
+const loopLayer = (
+  database: string,
+  provider: ReturnType<typeof stubLayer>,
+  model = 'stub-model',
+) =>
   AgentLoop.layer.pipe(
     Layer.provide(QuotaLedger.discard),
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(ModelSettings, {
-          model: 'stub-model',
+          model,
           thinking: 'off',
           speed: 'standard',
           systemPrompt: 'Fixture',
@@ -269,3 +275,69 @@ test('lets the loop answer an unlisted tool and sends that error to the matching
     },
   ])
 })
+
+test.each([
+  ['truncated', 'Success', { _tag: 'RunEnded' }, true],
+  ['always', 'Failure', { _tag: 'RunPaused', reason: 'ImageRejected' }, false],
+] as const)(
+  'repeats a Claude %s image rejection only once',
+  async (rejection, firstOutcome, endEvent, sendsNewImage) => {
+    const { output, log } = await withStubLog((path) => {
+      const database = join(dirname(path), 'images.sqlite')
+      const provider = stubLayer({ env: { STUB_LOG: path, STUB_IMAGE_REJECTION: rejection } })
+
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const loop = yield* AgentLoop
+          const store = yield* ThreadStore
+          const images = yield* AttachmentStore
+          const thread = ThreadId.make('claude-image-rejection')
+
+          const broken = yield* images.upload({
+            ...imageUpload,
+            name: 'broken.png',
+            bytes: imageUpload.bytes.subarray(0, 8),
+          })
+
+          yield* loop.submit(thread, 'Read the first file.', 'Interrupt', undefined, [broken.id])
+
+          const first = yield* loop.run(thread).pipe(Effect.result)
+
+          if (rejection === 'truncated') {
+            yield* loop.submit(thread, 'Continue without the first image.', 'Interrupt')
+
+            yield* loop.run(thread)
+
+            const fixed = yield* images.upload(imageUpload)
+
+            yield* loop.submit(thread, 'Read the second file.', 'Interrupt', undefined, [fixed.id])
+
+            yield* loop.run(thread)
+          }
+
+          return { first, events: yield* store.read(thread) }
+        }).pipe(
+          Effect.provide(
+            loopLayer(database, provider, 'claude-haiku-4-5-20251001').pipe(
+              Layer.provideMerge(
+                AttachmentStore.sqlite(database).pipe(Layer.provide(BunServices.layer)),
+              ),
+            ),
+          ),
+          Effect.timeout('30 seconds'),
+        ),
+      )
+    })
+
+    const requests = log.split('\n').filter((line) => line.startsWith('{"imageRequest":'))
+    const mark = output.events.filter(({ _tag }) => _tag === 'AttachmentsWithheld')
+
+    expect(mark).toMatchObject([{ through: 2 }])
+    expect(requests[0]).toContain('iVBORw0KGgo=')
+    expect(requests[1]).toContain('broken.png')
+    expect(requests.slice(1).join('\n')).not.toContain('iVBORw0KGgo=')
+    expect(output.first._tag).toBe(firstOutcome)
+    expect(output.events.at(-1)).toMatchObject(endEvent)
+    expect(requests.slice(2).join('\n').includes(imageBase64)).toBe(sendsNewImage)
+  },
+)

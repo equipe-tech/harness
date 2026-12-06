@@ -70,6 +70,7 @@ export const ProviderFailureReason = Schema.Literals([
   'ContextOverflow',
   'InvalidResponse',
   'AttachmentMissing',
+  'ImageRejected',
   'ThreadBusy',
 ])
 
@@ -148,6 +149,7 @@ export const ThreadEventData = Schema.Union([
     excerpts: Schema.Array(SummaryExcerpt),
     dropped: Schema.Natural,
   }),
+  Schema.TaggedStruct('AttachmentsWithheld', { runId: RunId, through: ThreadSequence }),
   Schema.TaggedStruct('RunPaused', { runId: RunId, ...RunFailure.fields }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
   Schema.TaggedStruct('RunEnded', { runId: RunId, failure: Schema.optionalKey(RunFailure) }),

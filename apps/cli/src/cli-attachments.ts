@@ -1,14 +1,19 @@
 import { basename } from 'node:path'
 
-import {
-  AttachmentError,
-  AttachmentStore,
-  detectImageMediaType,
-} from '@harness/agent-loop/attachment-store'
+import { AttachmentError, AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { validateInputAttachments } from '@harness/agent-loop/thread-input'
-import { AttachmentName, attachmentSizeLimit } from '@harness/contracts/input-attachment'
-import { Data, Effect, FileSystem, Option, Schema } from 'effect'
+import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { ThreadId } from '@harness/contracts/ids'
+import {
+  AttachmentName,
+  attachmentSizeLimit,
+  detectImageMediaType,
+} from '@harness/contracts/input-attachment'
+import { Data, Effect, FileSystem, Schema } from 'effect'
+
+import { terminalInline } from './terminal-inline.ts'
 
 export class AttachmentPathError extends Data.TaggedError('AttachmentPathError')<{
   readonly message: string
@@ -37,13 +42,13 @@ const uploadPath = Effect.fnUntraced(function* (store: AttachmentStore['Service'
   const fs = yield* FileSystem.FileSystem
 
   const unreadable = () =>
-    new AttachmentPathError({ message: `Could not read attachment ${JSON.stringify(path)}.` })
+    new AttachmentPathError({ message: `Could not read attachment ${terminalInline(path)}.` })
 
   const name = yield* Schema.decodeUnknownEffect(AttachmentName)(basename(path)).pipe(
     Effect.mapError(
       () =>
         new AttachmentPathError({
-          message: `Invalid attachment file name ${JSON.stringify(basename(path))}.`,
+          message: `Invalid attachment file name ${terminalInline(basename(path))}.`,
         }),
     ),
   )
@@ -58,9 +63,7 @@ const uploadPath = Effect.fnUntraced(function* (store: AttachmentStore['Service'
     return yield* new AttachmentError({ reason: 'AttachmentTooLarge' })
   }
 
-  const file = yield* fs.open(path).pipe(Effect.mapError(unreadable))
-  const data = yield* file.readAlloc(attachmentSizeLimit + 1).pipe(Effect.mapError(unreadable))
-  const bytes = Option.getOrElse(data, () => new Uint8Array(0))
+  const bytes = yield* fs.readFile(path).pipe(Effect.mapError(unreadable))
 
   const attachment = yield* store.upload({
     name,
@@ -69,15 +72,26 @@ const uploadPath = Effect.fnUntraced(function* (store: AttachmentStore['Service'
   })
 
   return attachment.id
-}, Effect.scoped)
+})
 
 export const uploadPaths = Effect.fnUntraced(function* (
   database: string,
   model: string,
   paths: ReadonlyArray<string>,
+  threadId?: ThreadId,
 ) {
   if (paths.length === 0) {
     return []
+  }
+
+  if (threadId !== undefined) {
+    const history = yield* ThreadStore.use((store) => store.read(threadId)).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
+    )
+
+    if (projectPendingQuestion(history)) {
+      return yield* new AttachmentError({ reason: 'QuestionAttachmentsUnsupported' })
+    }
   }
 
   const { models } = yield* ModelProvider

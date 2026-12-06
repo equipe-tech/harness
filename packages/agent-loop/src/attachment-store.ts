@@ -1,17 +1,16 @@
+import { constants } from 'node:fs'
+import { lstat, open } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import {
   AttachmentId,
   attachmentSizeLimit,
+  detectImageMediaType,
   InputAttachment,
 } from '@harness/contracts/input-attachment'
-import type {
-  AttachmentRejection,
-  AttachmentUpload,
-  ImageMediaType,
-} from '@harness/contracts/input-attachment'
-import { Context, Data, Effect, FileSystem, Layer, Option } from 'effect'
+import type { AttachmentRejection, AttachmentUpload } from '@harness/contracts/input-attachment'
+import { Clock, Context, Data, Duration, Effect, FileSystem, Layer, Option } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 export class AttachmentError extends Data.TaggedError('AttachmentError')<{
@@ -36,34 +35,71 @@ export class AttachmentStore extends Context.Service<
   static readonly sqlite = (filename: string) => storeLayer(filename)
 }
 
-const signature = (bytes: Uint8Array, prefix: ReadonlyArray<number>, offset = 0) =>
-  prefix.every((byte, index) => bytes[offset + index] === byte)
-
-export const detectImageMediaType = (bytes: Uint8Array): ImageMediaType | undefined => {
-  if (signature(bytes, [137, 80, 78, 71, 13, 10, 26, 10])) {
-    return 'image/png'
-  }
-
-  if (signature(bytes, [255, 216, 255])) {
-    return 'image/jpeg'
-  }
-
-  if (
-    signature(bytes, [71, 73, 70, 56]) &&
-    signature(bytes, [97], 5) &&
-    (bytes[4] === 55 || bytes[4] === 57)
-  ) {
-    return 'image/gif'
-  }
-
-  if (signature(bytes, [82, 73, 70, 70]) && signature(bytes, [87, 69, 66, 80], 8)) {
-    return 'image/webp'
-  }
-
-  return undefined
-}
-
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
+
+const privateDirectory = (path: string) =>
+  Effect.tryPromise(async () => {
+    const directory = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY,
+    )
+
+    try {
+      const { mode, uid } = await directory.stat()
+
+      if (process.getuid && uid !== process.getuid()) {
+        throw unavailable()
+      }
+
+      if ((mode & 0o777) !== 0o700) {
+        await directory.chmod(0o700)
+      }
+    } finally {
+      await directory.close()
+    }
+  })
+
+const verifiedBytes = (path: string, size: number, digest: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const file = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      )
+
+      try {
+        const info = await file.stat()
+
+        if (!info.isFile() || info.size !== size) {
+          throw missing()
+        }
+
+        const data = new Uint8Array(size + 1)
+        let offset = 0
+
+        while (offset < data.length) {
+          const { bytesRead } = await file.read(data, offset, data.length - offset, null)
+
+          if (bytesRead === 0) {
+            break
+          }
+
+          offset += bytesRead
+        }
+
+        const bytes = data.subarray(0, offset)
+
+        if (offset !== size || sha256(bytes) !== digest) {
+          throw missing()
+        }
+
+        return bytes
+      } finally {
+        await file.close()
+      }
+    },
+    catch: missing,
+  })
 
 const storeLayer = (filename: string) =>
   Layer.effect(
@@ -74,31 +110,85 @@ const storeLayer = (filename: string) =>
       const database = yield* fs.realPath(filename)
       const directory = join(dirname(database), `${basename(database)}.attachments`)
 
-      const table = sql`SELECT name FROM sqlite_schema WHERE name = 'attachment_uploads' AND type = 'table'`
+      if ((yield* Effect.tryPromise(() => lstat(directory)).pipe(Effect.option))._tag === 'Some') {
+        yield* privateDirectory(directory)
 
-      if ((yield* table).length === 0) {
-        yield* sql.withTransaction(sql`
-          CREATE TABLE IF NOT EXISTS attachment_uploads (
-            sha256 TEXT PRIMARY KEY NOT NULL,
-            name TEXT NOT NULL,
-            media_type TEXT NOT NULL,
-            size INTEGER NOT NULL
-          ) WITHOUT ROWID
-        `)
+        const cutoff = (yield* Clock.currentTimeMillis) - 60 * 60 * 1000
+
+        for (const entry of yield* fs.readDirectory(directory)) {
+          if (!entry.startsWith('.upload-')) {
+            continue
+          }
+
+          const path = join(directory, entry)
+          const info = yield* Effect.tryPromise(() => lstat(path)).pipe(Effect.option)
+
+          if (Option.exists(info, (stat) => stat.isDirectory() && stat.mtimeMs < cutoff)) {
+            yield* fs.remove(path, { recursive: true, force: true })
+          }
+        }
       }
+
+      const columns = sql<{ name: string }>`PRAGMA table_info(attachment_uploads)`
+
+      const createTable = sql`
+        CREATE TABLE attachment_uploads (
+          id TEXT PRIMARY KEY NOT NULL,
+          sha256 TEXT NOT NULL,
+          name TEXT NOT NULL,
+          media_type TEXT NOT NULL,
+          size INTEGER NOT NULL
+        ) WITHOUT ROWID
+      `
+
+      const initializeUploads = yield* Effect.cachedWithTTL(
+        Effect.gen(function* () {
+          if ((yield* columns).some(({ name }) => name === 'id')) {
+            return
+          }
+
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const current = yield* columns
+
+              if (current.some(({ name }) => name === 'id')) {
+                return
+              }
+
+              if (current.length === 0) {
+                yield* createTable
+
+                return
+              }
+
+              yield* sql`ALTER TABLE attachment_uploads RENAME TO attachment_uploads_legacy`
+
+              yield* createTable
+
+              yield* sql`
+              INSERT INTO attachment_uploads (id, sha256, name, media_type, size)
+              SELECT sha256, sha256, name, media_type, size FROM attachment_uploads_legacy
+            `
+
+              yield* sql`DROP TABLE attachment_uploads_legacy`
+            }),
+          )
+        }).pipe(Effect.mapError(unavailable)),
+        (exit) => (exit._tag === 'Success' ? Duration.infinity : 0),
+      )
 
       const select = SqlSchema.findOneOption({
         Request: AttachmentId,
         Result: InputAttachment,
         execute: (id) => sql`
-          SELECT sha256 AS id, name, media_type AS mediaType, size, sha256
-          FROM attachment_uploads WHERE sha256 = ${id}
+          SELECT id, name, media_type AS mediaType, size, sha256
+          FROM attachment_uploads WHERE id = ${id}
         `,
       })
 
       const find = (id: AttachmentId) =>
-        select(id).pipe(
-          Effect.mapError(unavailable),
+        initializeUploads.pipe(
+          Effect.andThen(select(id).pipe(Effect.mapError(unavailable))),
           Effect.flatMap((value) =>
             Option.isSome(value)
               ? Effect.succeed(value.value)
@@ -106,18 +196,21 @@ const storeLayer = (filename: string) =>
           ),
         )
 
-      const publish = (id: AttachmentId, bytes: Uint8Array) =>
+      const publish = (hash: string, bytes: Uint8Array) =>
         Effect.gen(function* () {
-          const path = join(directory, id)
+          yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
 
-          if (yield* fs.exists(path)) {
+          yield* privateDirectory(directory)
+
+          const path = join(directory, hash)
+          const existing = yield* verifiedBytes(path, bytes.length, hash).pipe(Effect.option)
+
+          if (Option.isSome(existing)) {
             return
           }
 
-          yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
-
           const staging = yield* fs.makeTempDirectoryScoped({ directory, prefix: '.upload-' })
-          const temporary = join(staging, id)
+          const temporary = join(staging, hash)
 
           yield* fs.open(temporary, { flag: 'wx', mode: 0o600 }).pipe(
             Effect.flatMap((file) => file.writeAll(bytes).pipe(Effect.andThen(file.sync))),
@@ -138,36 +231,41 @@ const storeLayer = (filename: string) =>
 
         const mediaType = detectImageMediaType(bytes)
 
-        if (mediaType === undefined || mediaType !== declared) {
+        if (mediaType === undefined || (declared !== '' && declared !== mediaType)) {
           return yield* new AttachmentError({ reason: 'InvalidAttachmentType' })
         }
 
         const hash = sha256(bytes)
-        const id = AttachmentId.make(hash)
 
-        yield* publish(id, bytes)
+        const id = AttachmentId.make(
+          new Bun.CryptoHasher('sha256').update(JSON.stringify([name, hash])).digest('hex'),
+        )
+
+        yield* initializeUploads
+
+        yield* publish(hash, bytes)
 
         yield* sql`
-          INSERT INTO attachment_uploads (sha256, name, media_type, size)
-          VALUES (${hash}, ${name}, ${mediaType}, ${bytes.length})
-          ON CONFLICT (sha256) DO NOTHING
+          INSERT INTO attachment_uploads (id, sha256, name, media_type, size)
+          VALUES (${id}, ${hash}, ${name}, ${mediaType}, ${bytes.length})
+          ON CONFLICT (id) DO NOTHING
         `.pipe(Effect.mapError(unavailable))
 
-        return yield* find(id)
+        return { id, sha256: hash, name, mediaType, size: bytes.length }
       })
 
-      const read: ReadAttachment = (attachment) =>
-        fs.readFile(join(directory, attachment.sha256)).pipe(
-          Effect.mapError(missing),
-          Effect.filterOrFail(
-            (bytes) => bytes.length === attachment.size && sha256(bytes) === attachment.sha256,
-            missing,
-          ),
-        )
+      const read: ReadAttachment = ({ sha256: hash, size }) =>
+        verifiedBytes(join(directory, hash), size, hash)
 
       return AttachmentStore.of({ upload, find, read })
     }),
   ).pipe(
     Layer.provide(SqliteClient.layer({ filename })),
-    Layer.catch(() => Layer.effect(AttachmentStore, unavailable())),
+    Layer.catch(() =>
+      Layer.succeed(AttachmentStore, {
+        upload: () => unavailable(),
+        find: () => unavailable(),
+        read: () => unavailable(),
+      }),
+    ),
   )

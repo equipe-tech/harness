@@ -12,7 +12,7 @@ export const imageUpload = {
 }
 
 export const imageAttachment = {
-  id: AttachmentId.make(imageSha256),
+  id: AttachmentId.make('509ac7ebfc88fc92cc71efe06fe45566a6668ab036876e4dade9c3f3d18742ef'),
   name: imageUpload.name,
   mediaType: 'image/png',
   size: 68,

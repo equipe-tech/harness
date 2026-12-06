@@ -1,4 +1,9 @@
-import { ModelProvider, ProviderError, readRequestImages } from '@harness/agent-loop/model-provider'
+import {
+  hasRequestImages,
+  ModelProvider,
+  ProviderError,
+  readRequestImages,
+} from '@harness/agent-loop/model-provider'
 import type { ModelRequest, RequestImages } from '@harness/agent-loop/model-provider'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Clock, ConfigProvider, Duration, Effect, Exit, FileSystem, Layer, Stream } from 'effect'
@@ -112,7 +117,6 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
     yield* acquire(threadId)
 
-    const images = yield* readRequestImages(request)
     const aliases = yield* makeToolAliases(request.tools)
 
     let active: ClaudeProcess | undefined
@@ -145,6 +149,15 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       parked && (yield* parked.process.isRunning) ? parked.state : { _tag: 'Retired' }
 
     const plan = planRequest(state, request, signature)
+
+    const images = yield* readRequestImages(
+      request,
+      plan._tag === 'Fresh'
+        ? request.messages
+        : plan.input._tag === 'User'
+          ? plan.input.messages
+          : [],
+    )
 
     const launch = Effect.fnUntraced(function* () {
       const child = yield* startProcess(spawner, fs, owner, command, request, (message) => {
@@ -229,7 +242,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
         )
       : yield* start
 
-    return streamEpisode(child, exchange, continuing?.parked.held, checkRunBilling, (items, held) =>
+    const park = (items: Parameters<typeof acknowledge>[2], held: typeof exchange | undefined) =>
       sessions
         .park(threadId, {
           process: child,
@@ -243,7 +256,15 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
             }),
           ),
           Effect.uninterruptible,
-        ),
+        )
+
+    return streamEpisode(
+      child,
+      exchange,
+      continuing?.parked.held,
+      checkRunBilling,
+      park,
+      hasRequestImages(request.messages),
     )
   })
 

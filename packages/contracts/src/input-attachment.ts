@@ -12,6 +12,33 @@ export const ImageMediaType = Schema.Literals([
 
 export type ImageMediaType = typeof ImageMediaType.Type
 
+const signature = (bytes: Uint8Array, prefix: ReadonlyArray<number>, offset = 0) =>
+  prefix.every((byte, index) => bytes[offset + index] === byte)
+
+export const detectImageMediaType = (bytes: Uint8Array): ImageMediaType | undefined => {
+  if (signature(bytes, [137, 80, 78, 71, 13, 10, 26, 10])) {
+    return 'image/png'
+  }
+
+  if (signature(bytes, [255, 216, 255])) {
+    return 'image/jpeg'
+  }
+
+  if (
+    signature(bytes, [71, 73, 70, 56]) &&
+    signature(bytes, [97], 5) &&
+    (bytes[4] === 55 || bytes[4] === 57)
+  ) {
+    return 'image/gif'
+  }
+
+  if (signature(bytes, [82, 73, 70, 70]) && signature(bytes, [87, 69, 66, 80], 8)) {
+    return 'image/webp'
+  }
+
+  return undefined
+}
+
 const Sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 
 export const AttachmentId = Sha256.pipe(Schema.brand('AttachmentId'))

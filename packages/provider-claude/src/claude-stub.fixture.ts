@@ -553,10 +553,33 @@ const recordImages = (blocks: ReadonlyArray<Json>, held: boolean) => {
   }
 }
 
+const rejectsImage = (blocks: ReadonlyArray<Json>) => {
+  const rejection = process.env.STUB_IMAGE_REJECTION
+
+  if (!rejection) {
+    return false
+  }
+
+  record({ imageRequest: blocks })
+
+  return rejection === 'always' || JSON.stringify(blocks).includes('iVBORw0KGgo=')
+}
+
+const userContent = (frame: Frame) => frame.message?.content ?? []
+
 const receiveUser = (frame: Frame) => {
-  const blocks = frame.message?.content ?? []
+  const blocks = userContent(frame)
 
   recordImages(blocks, frame.shouldQuery === false)
+
+  if (rejectsImage(blocks)) {
+    return emit({
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      terminal_reason: 'image_error',
+    })
+  }
 
   if (frame.shouldQuery === false) {
     return holdUser(blocks)

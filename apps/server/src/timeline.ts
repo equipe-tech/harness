@@ -41,6 +41,14 @@ const messages = (history: ReadonlyArray<ThreadEvent>) => {
       }
     }
 
+    if (event._tag === 'AttachmentsWithheld') {
+      entries.push({
+        _tag: 'AttachmentsWithheld',
+        sequence: event.sequence,
+        reason: 'ImageRejected',
+      })
+    }
+
     if (event._tag === 'QuestionAnswered') {
       entries.push({ _tag: 'Message', sequence: event.sequence, role: 'User', text: event.text })
     }

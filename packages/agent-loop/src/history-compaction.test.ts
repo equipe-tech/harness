@@ -74,7 +74,7 @@ const plan = (
   planCompaction({
     events,
     runId,
-    model: { id: 'stub', contextWindow },
+    model: { id: 'stub', imageInput: false, contextWindow },
     systemPrompt: 'prompt',
     tools: [],
     fileOperations,
@@ -84,7 +84,7 @@ const plan = (
 const estimatedTokens = (events: ReadonlyArray<ThreadEvent>) =>
   estimateContext({
     events,
-    model: { id: 'stub', contextWindow: 100_000 },
+    model: { id: 'stub', imageInput: false, contextWindow: 100_000 },
     systemPrompt: 'prompt',
     tools: [],
   }).tokens
@@ -173,7 +173,7 @@ test('measures the context from the last usage of the same model', () => {
   const estimate = (model: string) =>
     estimateContext({
       events,
-      model: { id: model, contextWindow: 1000 },
+      model: { id: model, imageInput: false, contextWindow: 1000 },
       systemPrompt: 'prompt',
       tools: [],
     })
@@ -192,7 +192,12 @@ test('adds the change of the prompt since the measured response to the estimate'
   ])
 
   const estimate = (systemPrompt: string) =>
-    estimateContext({ events, model: { id: 'stub', contextWindow: 1000 }, systemPrompt, tools: [] })
+    estimateContext({
+      events,
+      model: { id: 'stub', imageInput: false, contextWindow: 1000 },
+      systemPrompt,
+      tools: [],
+    })
 
   expect(estimate(`prompt${'p'.repeat(400)}`).tokens - estimate('prompt').tokens).toBe(715)
 })

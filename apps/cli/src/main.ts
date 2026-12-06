@@ -48,6 +48,7 @@ import {
 import { Argument, Command, Flag } from 'effect/cli'
 
 import { attachmentErrorMessage, uploadPaths } from './cli-attachments.ts'
+import { terminalInline } from './terminal-inline.ts'
 import { makeTimeline } from './timeline.ts'
 
 type RunOptions = NewThreadSettings
@@ -123,11 +124,6 @@ const reportError = (message: string, line = writeStatus) => {
 
 const terminalText = (text: string) =>
   text.replaceAll(/\p{Cc}/gu, (char) => (char === '\n' || char === '\t' ? char : ''))
-
-const terminalInline = (text: string) =>
-  text.replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) =>
-    char === '\n' ? String.raw`\n` : `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  )
 
 const makeWriter = (terminal: boolean) => {
   let lineOpen = false
@@ -371,11 +367,12 @@ const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
 
       return yield* Effect.gen(function* () {
         const options = yield* runOptions(args)
-        const attachments = yield* uploadPaths(database, options.model, args.attach)
 
         const systemPrompt = yield* projectPrompt(cwd).pipe(
           Effect.mapError(({ message }) => new CommandError({ message })),
         )
+
+        const attachments = yield* uploadPaths(database, options.model, args.attach)
 
         const thread = { cwd, systemPrompt, ...options }
         const id = yield* catalog.create(thread)
@@ -421,13 +418,19 @@ const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
         yield* Effect.gen(function* () {
           const options = yield* runOptions(args, thread)
 
-          const attachments = yield* uploadPaths(database, options.model, args.attach)
+          const changing = !sameThreadSettings(thread, options)
+
+          if (args.attach.length > 0 && changing) {
+            yield* catalog.ensureSettingsEditable(id)
+          }
+
+          const attachments = yield* uploadPaths(database, options.model, args.attach, id)
 
           yield* runConfiguredThread(
             id,
             { ...thread, ...options },
             { ...input, attachments },
-            !sameThreadSettings(thread, options),
+            changing,
           )
         }).pipe(Effect.provide(liveProviders(thread.cwd)))
       }),

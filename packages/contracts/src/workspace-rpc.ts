@@ -3,6 +3,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { InputId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
+  attachmentCountLimit,
   AttachmentContent,
   AttachmentId,
   AttachmentRejection,
@@ -43,6 +44,7 @@ const TimelineEntry = Schema.TaggedUnion({
     text: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
   },
+  AttachmentsWithheld: { sequence: ThreadSequence, reason: Schema.Literal('ImageRejected') },
   Tool: {
     sequence: ThreadSequence,
     name: Schema.String,
@@ -119,7 +121,9 @@ export const SubmitThreadInput = Schema.Struct({
   id: ThreadId,
   inputId: InputId.check(Schema.isMaxLength(100)),
   text: Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(threadInputLength)),
-  attachmentIds: Schema.optionalKey(Schema.Array(AttachmentId)),
+  attachmentIds: Schema.optionalKey(
+    Schema.Array(AttachmentId).check(Schema.isMaxLength(attachmentCountLimit)),
+  ),
 })
 
 export type SubmitThreadInput = typeof SubmitThreadInput.Type
@@ -202,11 +206,20 @@ export const CreateThread = Schema.Struct({
 export type CreateThread = typeof CreateThread.Type
 
 export const workspaceRpcPath = '/rpc/'
+export const workspaceUploadPath = '/rpc/upload-attachment/'
 export const workspaceSocketPath = '/live'
 
 export class WorkspaceAccess extends RpcMiddleware.Service<WorkspaceAccess>()('WorkspaceAccess', {
   error: WorkspaceError,
 }) {}
+
+const UploadAttachment = Rpc.make('UploadAttachment', {
+  payload: AttachmentUpload,
+  success: InputAttachment,
+  error: WorkspaceError,
+})
+
+export const WorkspaceUploadRpc = RpcGroup.make(UploadAttachment).middleware(WorkspaceAccess)
 
 export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetWorkspace', { success: Workspace, error: WorkspaceError }),
@@ -223,11 +236,7 @@ export const WorkspaceRpc = RpcGroup.make(
     payload: UpdateThreadSettings,
     error: Schema.Union([WorkspaceError, ThreadSettingsError]),
   }),
-  Rpc.make('UploadAttachment', {
-    payload: AttachmentUpload,
-    success: InputAttachment,
-    error: WorkspaceError,
-  }),
+  UploadAttachment,
   Rpc.make('GetThreadAttachment', {
     payload: { id: ThreadId, attachmentId: AttachmentId },
     success: AttachmentContent,

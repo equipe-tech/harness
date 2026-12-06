@@ -69,6 +69,17 @@ const timelineContent = <M>(h: Html.H<M>, items: ReadonlyArray<Entry>) => {
     } else {
       flush()
 
+      if (entry._tag === 'AttachmentsWithheld') {
+        blocks.push(
+          h.p
+            .key(String(entry.sequence))
+            .class('workspace-notice')
+            .children(`Images withheld because the provider rejected them (${entry.reason}).`),
+        )
+
+        continue
+      }
+
       blocks.push(
         h.p
           .key(String(entry.sequence))

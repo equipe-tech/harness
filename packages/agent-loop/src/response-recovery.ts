@@ -1,0 +1,104 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Effect, Option } from 'effect'
+
+import { hasRequestImages } from './model-provider.ts'
+import type { ProviderError } from './model-provider.ts'
+import { scheduleRetry } from './response-retry.ts'
+import type { Run, Streaming } from './run-response.ts'
+import { pendingInput } from './thread-projections.ts'
+import type { PendingInput } from './thread-projections.ts'
+import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
+
+export type RequestStart = {
+  readonly overflow?: ProviderError
+  readonly compactedForOverflow: boolean
+  readonly withheldForRejection: boolean
+  readonly retries: number
+  readonly startAt: number
+}
+
+export const firstRequest: RequestStart = {
+  compactedForOverflow: false,
+  withheldForRejection: false,
+  retries: 0,
+  startAt: 0,
+}
+
+const interruptInput = (history: ReadonlyArray<ThreadEvent>) =>
+  pendingInput(history).filter(({ delivery }) => delivery === 'Interrupt')
+
+export const recoverResponse = (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  openResponse: (
+    run: Run,
+    history: ReadonlyArray<ThreadEvent>,
+    input: ReadonlyArray<PendingInput>,
+    start: RequestStart,
+  ) => Effect.Effect<Streaming, ThreadStoreError | ProviderError>,
+  failRun: (
+    run: Run,
+    failure: ProviderError,
+  ) => Effect.Effect<never, ThreadStoreError | ProviderError>,
+) => {
+  const retryOrFail = (phase: Streaming, failure: ProviderError) =>
+    Effect.gen(function* () {
+      const history = yield* store.read(threadId)
+      const input = interruptInput(history)
+      const retry = yield* scheduleRetry(store, phase, failure, input.length > 0)
+
+      if (Option.isNone(retry)) {
+        return yield* failRun(phase.run, failure)
+      }
+
+      const { scheduled, start } = retry.value
+
+      return yield* openResponse(phase.run, [...history, scheduled], input, {
+        ...start,
+        compactedForOverflow: phase.compactedForOverflow,
+        withheldForRejection: phase.withheldForRejection,
+      })
+    })
+
+  return Effect.fnUntraced(function* (phase: Streaming, failure: ProviderError, produced: boolean) {
+    if (!produced && failure.reason === 'ContextOverflow' && !phase.compactedForOverflow) {
+      const history = yield* store.read(threadId)
+
+      return yield* openResponse(phase.run, history, interruptInput(history), {
+        ...firstRequest,
+        overflow: failure,
+        compactedForOverflow: true,
+        withheldForRejection: phase.withheldForRejection,
+        retries: phase.retries,
+      })
+    }
+
+    if (
+      !produced &&
+      failure.reason === 'ImageRejected' &&
+      !phase.withheldForRejection &&
+      hasRequestImages(phase.request.messages)
+    ) {
+      const history = yield* store.read(threadId)
+      const accepted = history.findLast(({ _tag }) => _tag === 'InputAccepted')
+
+      if (accepted) {
+        const withheld = yield* store.append(threadId, {
+          _tag: 'AttachmentsWithheld',
+          runId: phase.run.id,
+          through: accepted.sequence,
+        })
+
+        return yield* openResponse(phase.run, [...history, withheld], [], {
+          ...firstRequest,
+          compactedForOverflow: phase.compactedForOverflow,
+          withheldForRejection: true,
+          retries: phase.retries,
+        })
+      }
+    }
+
+    return yield* retryOrFail(phase, failure)
+  })
+}

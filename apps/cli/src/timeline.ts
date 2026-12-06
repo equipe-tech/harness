@@ -80,6 +80,8 @@ const eventLine = (now: () => number) =>
       ProviderAccountBound: () => undefined,
       ProviderAccountChanged: () => 'Provider account changed.',
       HistoryCompacted: () => 'History compacted.',
+      AttachmentsWithheld: () =>
+        'Images withheld because the provider rejected them (ImageRejected).',
       RunPaused: () => undefined,
       RunCancelled: () => 'Run cancelled.',
       RunEnded: () => undefined,

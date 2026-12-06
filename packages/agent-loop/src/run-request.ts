@@ -12,10 +12,10 @@ import type {
   ModelSettings,
   ProviderError,
 } from './model-provider.ts'
+import { projectRequestAttachments, withheldThrough } from './request-attachments.ts'
 import {
   contextMessages,
   modelContext,
-  modelHistory,
   runAccount,
   withAcceptedInput,
 } from './thread-projections.ts'
@@ -66,9 +66,17 @@ export const makeModelRequest = (
 
     const events = [...history, ...accepted]
 
-    const messages = Option.isSome(compaction)
-      ? modelHistory([...events, yield* store.append(threadId, compaction.value)])
-      : contextMessages(current)
+    const context = Option.isSome(compaction)
+      ? modelContext([...events, yield* store.append(threadId, compaction.value)])
+      : current
+
+    const messages = contextMessages(
+      projectRequestAttachments(
+        context,
+        Option.getOrElse(model, () => ({ imageInput: false as const })),
+        withheldThrough(events),
+      ),
+    )
 
     return {
       ...settings,

@@ -74,7 +74,7 @@ const report = await execute(
 
     if (stage === 'missing') {
       yield* fs.remove(
-        join(dirname(database), `${basename(database)}.attachments`, imageAttachment.id),
+        join(dirname(database), `${basename(database)}.attachments`, imageAttachment.sha256),
       )
     }
 

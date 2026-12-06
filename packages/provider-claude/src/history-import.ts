@@ -19,10 +19,6 @@ type ReplayFrame =
 
 export const textBlock = (text: string): Text => ({ type: 'text', text })
 
-const noImages: RequestImages = () => {
-  throw new Error('Image data is required for Claude history import.')
-}
-
 const imageBlocks = (message: UserMessage, images: RequestImages): ReadonlyArray<UserBlock> =>
   message.attachments.map((attachment) => ({
     type: 'image',
@@ -207,7 +203,7 @@ export const structuredHistory = (
   model: string | undefined,
   aliases: ToolAliases,
   cacheTtl: PromptCacheTtl,
-  images: RequestImages = noImages,
+  images: RequestImages,
 ) => {
   const frames: Array<ReplayFrame> = []
   const toWireId = replayIds(messages)

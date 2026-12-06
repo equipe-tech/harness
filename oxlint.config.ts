@@ -60,7 +60,10 @@ export default {
       rules: { 'no-restricted-imports': runtimeImports() },
     },
     {
-      files: ['packages/tools/src/patch-files/{patch-commit,patch-entry}.ts'],
+      files: [
+        'packages/tools/src/patch-files/{patch-commit,patch-entry}.ts',
+        'packages/agent-loop/src/attachment-store.ts',
+      ],
       rules: { 'no-restricted-imports': runtimeImports('!node:fs', '!node:fs/promises') },
     },
     {

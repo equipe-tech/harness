@@ -99,7 +99,10 @@ One entry that a run adds to a thread, such as a message, a tool call, a tool re
 _Avoid_: Event, block, part
 
 **Input attachment**:
-An image supplied with a user message. It is part of the thread history even when a compaction leaves the image out of the model context.
+An image supplied with a user message. Its name and digest remain in thread history even if a request does not send the bytes.
+
+**Attachment withholding**:
+A recorded decision to send earlier attachments by name after a provider rejects an image. It does not delete the attachment or affect new uploads.
 
 **Interrupt**:
 The default delivery of user input to a running thread. It stops the response at once, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.

@@ -5,6 +5,8 @@ import { Option } from 'effect'
 import { compileSummary } from './history-summary.ts'
 import type { FileOperations } from './history-summary.ts'
 import type { ModelCapability } from './model-provider.ts'
+import { projectRequestAttachments, withheldThrough } from './request-attachments.ts'
+import type { ModelImageInput } from './request-attachments.ts'
 import { promptCharacters } from './run-response.ts'
 import {
   contextMessages,
@@ -21,7 +23,7 @@ export type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompact
 type CompactionInput = {
   readonly events: ReadonlyArray<ThreadEvent>
   readonly runId: RunId
-  readonly model: Pick<ModelCapability, 'id' | 'contextWindow'>
+  readonly model: Pick<ModelCapability, 'id' | 'contextWindow'> & ModelImageInput
   readonly systemPrompt: string
   readonly tools: ReadonlyArray<ToolDefinition>
   readonly fileOperations: FileOperations
@@ -35,20 +37,37 @@ const assumedCharactersPerToken = 4
 const assumedFraction = 0.05
 const summaryBudget = { minimum: 1000, maximum: 32_000 }
 
-const characters = (messages: ReadonlyArray<ModelMessage>) =>
-  JSON.stringify(
-    messages.map((message) =>
-      message._tag === 'UserMessage' && message.attachments.length === 0
-        ? { _tag: message._tag, text: message.text }
-        : message,
-    ),
-  ).length
+const inlineImageTokens = 1600
+
+const requestSize = (messages: ReadonlyArray<ModelMessage>) => {
+  let images = 0
+
+  const text = messages.map((message) => {
+    if (message._tag !== 'UserMessage') {
+      return message
+    }
+
+    images += message.attachments.length
+
+    return { _tag: message._tag, text: message.text }
+  })
+
+  return { characters: JSON.stringify(text).length, imageTokens: images * inlineImageTokens }
+}
 
 const measuredMessages = (
   events: ReadonlyArray<ThreadEvent>,
   measured: Extract<ThreadEvent, { _tag: 'ResponseEnded' }>,
+  model: ModelImageInput,
 ) => {
-  const context = modelContext(events.filter(({ sequence }) => sequence <= measured.sequence))
+  const measuredEvents = events.filter(({ sequence }) => sequence <= measured.sequence)
+
+  const context = projectRequestAttachments(
+    modelContext(measuredEvents),
+    model,
+    withheldThrough(measuredEvents),
+  )
+
   const entries = [...context.held, ...context.tail]
 
   const index = entries.findIndex(
@@ -88,23 +107,35 @@ export const estimateContext = (
   )
 
   const prompt = promptCharacters({ systemPrompt, tools })
-  const request = prompt + characters(contextMessages(context))
+
+  const request = requestSize(
+    contextMessages(projectRequestAttachments(context, model, withheldThrough(events))),
+  )
 
   if (!measured) {
     return {
-      tokens: Math.ceil(request / assumedCharactersPerToken),
+      tokens:
+        Math.ceil((prompt + request.characters) / assumedCharactersPerToken) + request.imageTokens,
       charactersPerToken: assumedCharactersPerToken,
     }
   }
 
   const { input, output, cacheRead, cacheWrite } = measured.usage
   const used = input + output + cacheRead + cacheWrite
-  const sent = measured.promptCharacters + characters(measuredMessages(events, measured))
+  const sent = requestSize(measuredMessages(events, measured, model))
+  const textTokens = Math.max(0, used - sent.imageTokens)
+  const sentCharacters = measured.promptCharacters + sent.characters
   const assumed = model.contextWindow * assumedFraction
-  const charactersPerToken = (sent + assumed * assumedCharactersPerToken) / (used + assumed)
+
+  const charactersPerToken =
+    (sentCharacters + assumed * assumedCharactersPerToken) / (textTokens + assumed)
 
   return {
-    tokens: Math.max(0, used + Math.ceil((request - sent) / charactersPerToken)),
+    tokens:
+      Math.max(
+        0,
+        textTokens + Math.ceil((prompt + request.characters - sentCharacters) / charactersPerToken),
+      ) + request.imageTokens,
     charactersPerToken,
   }
 }
@@ -155,18 +186,32 @@ export const planCompaction = (
   }
 
   const held = heldBeforeCut(events, runId)
+  const through = withheldThrough(events)
+  const projected = projectRequestAttachments(context, model, through)
 
-  const entryTokens = (entry: HistoryEntry) =>
-    Math.ceil(characters(entryMessages(entry)) / charactersPerToken)
+  const contextCharacters = (value: typeof context) => {
+    const size = requestSize(contextMessages(value))
 
-  const heldTokens = [...context.held, ...context.tail]
+    return size.characters + Math.ceil(size.imageTokens * charactersPerToken)
+  }
+
+  const entryTokens = (entry: HistoryEntry) => {
+    const size = requestSize(entryMessages(entry))
+
+    return Math.ceil(size.characters / charactersPerToken) + size.imageTokens
+  }
+
+  const heldTokens = [...projected.held, ...projected.tail]
     .filter(held)
     .reduce((sum, entry) => sum + entryTokens(entry), 0)
 
   const retained = retainedFraction * (reason === 'Overflow' ? Math.min(window, tokens) : window)
 
   const previous = latestCompaction(events)
-  const before = characters(contextMessages(context))
+  const before = contextCharacters(projected)
+
+  const projectedCut = (cut: Parameters<typeof modelContext>[1]) =>
+    projectRequestAttachments(modelContext(events, cut), model, through)
 
   const windowBudget = Math.min(
     summaryBudget.maximum,
@@ -175,10 +220,7 @@ export const planCompaction = (
 
   const compact = ({ sequence: firstKept }: HistoryEntry): Option.Option<HistoryCompaction> => {
     const removed =
-      before -
-      characters(
-        contextMessages(modelContext(events, Option.some({ firstKept, runId, summary: '' }))),
-      )
+      before - contextCharacters(projectedCut(Option.some({ firstKept, runId, summary: '' })))
 
     const budget = Math.min(windowBudget, removed - 1)
 
@@ -203,17 +245,17 @@ export const planCompaction = (
       ...compiled,
     }
 
-    return characters(contextMessages(modelContext(events, Option.some(compaction)))) < before
+    return contextCharacters(projectedCut(Option.some(compaction))) < before
       ? Option.some(compaction)
       : Option.none()
   }
 
   return Option.firstSomeOf(
     cutCandidates(
-      context.tail,
+      projected.tail,
       (entry) => (held(entry) ? 0 : entryTokens(entry)),
       retained - heldTokens,
-      context.held.some((entry) => !held(entry)),
+      projected.held.some((entry) => !held(entry)),
     )
       .values()
       .map(compact),

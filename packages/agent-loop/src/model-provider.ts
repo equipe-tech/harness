@@ -6,6 +6,7 @@ import type { Duration, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
 import type { QuotaObservation } from './quota-ledger.ts'
+import type { ModelImageInput } from './request-attachments.ts'
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
@@ -13,13 +14,12 @@ export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhi
 
 export type Speed = 'standard' | 'fast' | 'ultrafast'
 
-export interface ModelCapability {
+export type ModelCapability = ModelImageInput & {
   readonly id: string
   readonly name: string
   readonly provider: 'Claude' | 'Codex'
   readonly thinkingLevels: ReadonlyArray<ThinkingLevel>
   readonly speeds: readonly ['standard', ...Array<Exclude<Speed, 'standard'>>]
-  readonly imageInput: boolean
   readonly contextWindow: number
 }
 
@@ -78,7 +78,20 @@ export class ModelProvider extends Context.Service<ModelProvider, ModelProviderS
 
 export type RequestImages = (attachment: InputAttachment) => string
 
-export const readRequestImages = Effect.fnUntraced(function* (request: ModelRequest) {
+export const hasRequestImages = (messages: ReadonlyArray<ModelMessage>) =>
+  messages.some((message) => message._tag === 'UserMessage' && message.attachments.length > 0)
+
+export const readRequestImages = Effect.fnUntraced(function* (
+  request: ModelRequest,
+  encode: ReadonlyArray<ModelMessage> = request.messages,
+) {
+  const needed = new Set(
+    encode.flatMap((message) =>
+      message._tag === 'UserMessage' ? message.attachments.map(({ sha256 }) => sha256) : [],
+    ),
+  )
+
+  const checked = new Set<string>()
   const images = new Map<string, string>()
 
   for (const message of request.messages) {
@@ -87,7 +100,7 @@ export const readRequestImages = Effect.fnUntraced(function* (request: ModelRequ
     }
 
     for (const attachment of message.attachments) {
-      if (images.has(attachment.sha256)) {
+      if (checked.has(attachment.sha256)) {
         continue
       }
 
@@ -103,7 +116,11 @@ export const readRequestImages = Effect.fnUntraced(function* (request: ModelRequ
 
       const bytes = yield* request.readAttachment(attachment).pipe(Effect.mapError(missing))
 
-      images.set(attachment.sha256, Buffer.from(bytes).toString('base64'))
+      checked.add(attachment.sha256)
+
+      if (needed.has(attachment.sha256)) {
+        images.set(attachment.sha256, Buffer.from(bytes).toString('base64'))
+      }
     }
   }
 
