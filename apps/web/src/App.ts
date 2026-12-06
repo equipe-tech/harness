@@ -18,7 +18,7 @@ import {
   SendThreadInput,
   UploadAttachments,
 } from './workspace/components/Composer.ts'
-import { conversation } from './workspace/components/Conversation.ts'
+import { Conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { SidebarView, sidebar, sidebarTime } from './workspace/components/Sidebar.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
@@ -398,7 +398,12 @@ const threadView = (
 
   if (data) {
     return [
-      conversation(h, data, AsyncResult.isSuccess(workspace) && !workspace.value.preview),
+      Conversation(h, {
+        props: {
+          thread: data,
+          markRead: AsyncResult.isSuccess(workspace) && !workspace.value.preview,
+        },
+      }),
       composer(
         h,
         data,
@@ -412,12 +417,7 @@ const threadView = (
     ]
   }
 
-  const failed = AsyncResult.isFailure(thread) || AsyncResult.isFailure(workspace)
-
-  return h.div
-    .class('workspace-notice')
-    .attr('role', failed ? 'alert' : 'status')
-    .children(workspaceNotice(workspace, thread, state.selected))
+  return workspaceNotice(h, workspace, thread, state.selected)
 }
 
 const sheet = (

@@ -1,10 +1,11 @@
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 
+import { previewCases, previewDossier } from './preview-cases.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
+import { projectTimeline } from './timeline.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 const thread = (
@@ -35,6 +36,9 @@ const dossier = thread(
   'Running',
 )
 
+const cases = previewCases(previewTime)
+const dossierEvents = previewDossier(previewTime)
+
 const threads = [
   dossier,
   thread('plan-selection', 'serra-corretora', 'Plan selection by city', 'Claude', 'Waiting'),
@@ -64,53 +68,8 @@ const threads = [
     'Idle',
     previewTime - 72 * hour,
   ),
-]
-
-type Entry = ThreadDetail['timeline'][number]
-
-const message = (sequence: number, role: 'User' | 'Assistant', text: string): Entry => ({
-  _tag: 'Message',
-  sequence: ThreadSequence.make(sequence),
-  role,
-  text,
-})
-
-const tool = (
-  sequence: number,
-  name: string,
-  detail: string,
-  result: string,
-  succeeded = false,
-): Entry => ({
-  _tag: 'Tool',
-  sequence: ThreadSequence.make(sequence),
-  name,
-  detail,
-  result,
-  succeeded,
-  startedAt: null,
-  finishedAt: null,
-})
-
-const timeline = [
-  message(
-    39,
-    'User',
-    'When a dossier is reopened the progress resets to zero. Keep the saved progress and add a regression test.',
-  ),
-  message(
-    40,
-    'Assistant',
-    "The reset comes from the reopen path rebuilding the state from the draft. I'll read the progress feature first, then run its tests.",
-  ),
-  tool(41, 'search', 'progress apps/web/src/features/dossier', '6 matches'),
-  tool(42, 'read', 'features/dossier/dossier-progress.tsx', '212 lines'),
-  tool(43, 'apply_patch', 'features/dossier/dossier-progress.tsx', '+14 -3'),
-  tool(44, 'exec_command', 'bun test ./dossier-progress.test.ts', '3 passed', true),
-  message(
-    45,
-    'Assistant',
-    'Reopen now reads the saved progress instead of the draft. The new test fails on the old code and passes now.',
+  ...cases.map(({ id, title, status, events }) =>
+    thread(id, 'transcript-cases', title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
   ),
 ]
 
@@ -133,6 +92,17 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
     runStartedAt: null,
   }
 
+  const found = cases.find(({ id }) => id === summary.id)
+
+  if (found) {
+    return {
+      ...threadDetail,
+      timeline: projectTimeline(found.events),
+      sequence: found.events.length,
+      ...found.detail,
+    }
+  }
+
   if (summary.status === 'Waiting') {
     const runId = RunId.make(summary.id)
 
@@ -151,8 +121,9 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
   return summary.id === dossier.id
     ? {
         ...threadDetail,
-        timeline,
-        sequence: timeline.at(-1)?.sequence ?? 0,
+        timeline: projectTimeline(dossierEvents),
+        sequence: dossierEvents.length,
+        runStartedAt: previewTime - 2 * 60 * 1000,
         branch: 'fix/dossier-progress',
         draft: 'Also cover the case where the draft is newer than the saved progress',
         meters: { context: 38, quota: previewQuota },

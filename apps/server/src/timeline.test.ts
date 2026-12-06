@@ -1,0 +1,212 @@
+import { expect, test } from 'bun:test'
+
+import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ToolOutcome } from '@harness/contracts/turn-item'
+import type { Schema } from 'effect'
+
+import { projectTimeline } from './timeline.ts'
+
+const runId = RunId.make('timeline-run')
+const responseId = ResponseId.make('timeline-response')
+const cellId = CellId.make('timeline-cell')
+
+const history = (events: ReadonlyArray<ThreadEventData>) =>
+  events.map((event, index): ThreadEvent => ({
+    ...event,
+    sequence: index + 1,
+    recordedAt: (index + 1) * 100,
+  }))
+
+const input: ReadonlyArray<ThreadEventData> = [
+  {
+    _tag: 'InputQueued',
+    attachments: [],
+    inputId: InputId.make('timeline-input'),
+    text: 'Fix the rounding.',
+    delivery: 'Interrupt',
+  },
+  { _tag: 'InputAccepted', runId, inputId: InputId.make('timeline-input') },
+]
+
+const call = (id: string, name: string, args: Schema.Json): ThreadEventData => ({
+  _tag: 'ItemCompleted',
+  runId,
+  responseId,
+  item: { _tag: 'ToolCall', toolCallId: ToolCallId.make(id), name, arguments: args },
+})
+
+const started = (id: string): ThreadEventData => ({
+  _tag: 'ToolCallStarted',
+  runId,
+  toolCallId: ToolCallId.make(id),
+})
+
+const finished = (id: string, outcome: ToolOutcome): ThreadEventData => ({
+  _tag: 'ToolCallFinished',
+  runId,
+  toolCallId: ToolCallId.make(id),
+  outcome,
+})
+
+const completed: ToolOutcome = { _tag: 'Completed', content: 'done' }
+
+test('groups the reasoning and tool calls between two messages into one closed work block without tool arguments', () => {
+  const timeline = projectTimeline(
+    history([
+      ...input,
+      {
+        _tag: 'ItemCompleted',
+        runId,
+        responseId,
+        item: { _tag: 'Reasoning', text: 'The total rounds per line.' },
+      },
+      call('read-invoices', 'read', { path: 'src/invoices.ts' }),
+      started('read-invoices'),
+      finished('read-invoices', completed),
+      {
+        _tag: 'ItemCompleted',
+        runId,
+        responseId,
+        item: { _tag: 'AssistantText', text: 'It rounds once now.' },
+      },
+      { _tag: 'RunEnded', runId },
+    ]),
+  )
+
+  expect(timeline).toEqual([
+    { _tag: 'Message', sequence: 2, role: 'User', text: 'Fix the rounding.' },
+    {
+      _tag: 'Work',
+      sequence: 3,
+      open: false,
+      startedAt: 200,
+      finishedAt: 700,
+      steps: [
+        { _tag: 'Thought', sequence: 3, text: 'The total rounds per line.' },
+        {
+          _tag: 'Tool',
+          sequence: 5,
+          kind: 'Read',
+          name: 'read',
+          target: '',
+          status: 'Completed',
+          startedAt: 500,
+          finishedAt: 600,
+        },
+      ],
+    },
+    { _tag: 'Message', sequence: 7, role: 'Assistant', text: 'It rounds once now.' },
+  ])
+})
+
+const nested = (id: string, name: string, args: Schema.Json): ReadonlyArray<ThreadEventData> => [
+  {
+    _tag: 'ToolCallStarted',
+    runId,
+    toolCallId: ToolCallId.make(id),
+    nested: { cellId, line: 1, name, arguments: args },
+  },
+  {
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId: ToolCallId.make(id),
+    outcome: completed,
+    nested: { cellId, line: 1 },
+  },
+]
+
+const cell = (outcome: ToolOutcome): ReadonlyArray<ThreadEventData> => [
+  ...input,
+  call('script', 'exec', 'await tools.search({ pattern: "round" })'),
+  started('script'),
+  { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+  ...nested('search-round', 'search', { pattern: 'round' }),
+  { _tag: 'CellEnded', runId, cellId, status: 'Completed' },
+  finished('script', outcome),
+]
+
+const steps = (events: ReadonlyArray<ThreadEventData>) =>
+  projectTimeline(history(events)).flatMap((entry) =>
+    entry._tag === 'Work'
+      ? entry.steps.flatMap((step) => (step._tag === 'Tool' ? [[step.kind, step.status]] : []))
+      : [],
+  )
+
+test('shows the nested tool calls of a cell instead of its exec call', () => {
+  expect(steps(cell(completed))).toEqual([['Search', 'Completed']])
+})
+
+test('keeps a failed exec call above the nested tool calls of its cell', () => {
+  expect(steps(cell({ _tag: 'Failed', message: 'Script failed on line 2.' }))).toEqual([
+    ['Script', 'Failed'],
+    ['Search', 'Completed'],
+  ])
+})
+
+test('shows an exec call whose cell makes no nested tool call', () => {
+  expect(
+    steps([
+      ...input,
+      call('script', 'exec', '1 + 1'),
+      started('script'),
+      finished('script', completed),
+    ]),
+  ).toEqual([['Script', 'Completed']])
+})
+
+test('marks a command that exits with an error code as failed', () => {
+  expect(
+    steps([
+      ...input,
+      call('run-tests', 'exec_command', { cmd: 'bun test\n  ./invoices.test.ts' }),
+      started('run-tests'),
+      finished('run-tests', { _tag: 'Completed', content: { exit_code: 1, output: '1 fail' } }),
+    ]),
+  ).toEqual([['Command', 'Failed']])
+})
+
+test('keeps the work block open while its run can still add steps', () => {
+  const [, work] = projectTimeline(
+    history([
+      ...input,
+      call('patch', 'apply_patch', { input: '*** Begin Patch' }),
+      started('patch'),
+    ]),
+  )
+
+  expect(work).toMatchObject({
+    open: true,
+    finishedAt: null,
+    steps: [{ kind: 'Edit', target: '', status: 'Running' }],
+  })
+})
+
+test('closes the work block and records the reason when the run pauses', () => {
+  const timeline = projectTimeline(
+    history([
+      ...input,
+      {
+        _tag: 'ResponseRetryScheduled',
+        runId,
+        responseId,
+        reason: 'RateLimited',
+        attempt: 1,
+        retryAt: 5000,
+      },
+      { _tag: 'RunPaused', runId, reason: 'UsageLimitReached', message: 'Limit reached.' },
+    ]),
+  )
+
+  expect(timeline.slice(1)).toEqual([
+    {
+      _tag: 'Work',
+      sequence: 3,
+      open: false,
+      startedAt: 200,
+      finishedAt: 400,
+      steps: [{ _tag: 'Retry', sequence: 3, reason: 'RateLimited', attempt: 1, retryAt: 5000 }],
+    },
+    { _tag: 'RunStopped', sequence: 4, cause: 'Paused', reason: 'UsageLimitReached' },
+  ])
+})

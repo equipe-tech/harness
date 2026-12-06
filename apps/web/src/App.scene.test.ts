@@ -173,3 +173,10 @@ test('tells the user to select the images again when their upload fails', () => 
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Could not upload the images. Select them again to retry.')
 })
+
+test('shows a placeholder until the detail of the selected thread arrives', () => {
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .expect(HtmlLocator.role('status', { name: 'Loading thread' }))
+    .toExist()
+})

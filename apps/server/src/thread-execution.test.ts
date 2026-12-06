@@ -246,7 +246,11 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const observer = yield* stream.pipe(
       Stream.filter((snapshot) =>
-        snapshot.timeline.some((entry) => entry._tag === 'Tool' && entry.succeeded),
+        snapshot.timeline.some(
+          (entry) =>
+            entry._tag === 'Work' &&
+            entry.steps.some((step) => step._tag === 'Tool' && step.status === 'Completed'),
+        ),
       ),
       Stream.runHead,
       Effect.forkChild,
@@ -802,7 +806,10 @@ test('keeps one durable input across repeated sends and streams committed work a
   expect(observed.active.status).toBe('Running')
 
   expect(observed.active.timeline).toContainEqual(
-    expect.objectContaining({ _tag: 'Tool', name: 'read', result: 'Completed' }),
+    expect.objectContaining({
+      _tag: 'Work',
+      steps: [expect.objectContaining({ _tag: 'Tool', name: 'read', status: 'Completed' })],
+    }),
   )
 
   expect(observed.restored.timeline).toEqual(observed.saved.timeline)

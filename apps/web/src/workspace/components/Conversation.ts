@@ -1,12 +1,17 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Schedule, Schema, Stream } from 'effect'
-import { Component, Mount } from 'effect/ui'
-import type { View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
+import { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
+import { Clock, Effect, Schedule, Schema, Stream } from 'effect'
+import { Component, Mount, Subscription, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
+import { threadStatus } from '#components/ThreadStatus'
+
+import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { workingElapsed } from '../work-summary.ts'
+import { workBlock } from './WorkBlock.ts'
 
 const AcknowledgeThreadRead = Mount.make(
   'AcknowledgeThreadRead',
@@ -27,98 +32,102 @@ const AcknowledgeThreadRead = Mount.make(
     ).pipe(Effect.as(Component.noop)),
 )
 
-type Entry = ThreadDetail['timeline'][number]
+const ConversationMessage = UiSchema.TaggedEnum({ UpdatedRunTime: { now: Schema.Number } })
 
-type Tool = Extract<Entry, { _tag: 'Tool' }>
+const runTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
+  Stream.repeat(Schedule.spaced('1 second')),
+)
 
-const toolRow = <M>(h: Html.H<M>, entry: Tool) =>
-  h.li
-    .key(String(entry.sequence))
-    .class('tool-row')
-    .children(
-      h.span.class('tool-sequence').children(String(entry.sequence).padStart(3, '0')),
-      h.span.class('tool-name').children(entry.name),
-      h.span.class('tool-detail').children(entry.detail),
-      h.span.class('tool-result').children(entry.result),
-    )
+type H = Html.H<typeof ConversationMessage.Type>
 
-const timelineContent = <M>(h: Html.H<M>, items: ReadonlyArray<Entry>) => {
-  const blocks: Array<View.Children<M, never>[number]> = []
-  let tools: Array<Tool> = []
+const isActive = ({ status }: ThreadDetail) => status === 'Running' || status === 'Waiting'
 
-  const flush = () => {
-    const first = tools[0]
-
-    if (first) {
-      blocks.push(
-        h.ul
-          .key(String(first.sequence))
-          .class('tool-log')
-          .attr('aria-label', 'Tool calls')
-          .children(tools.map((entry) => toolRow(h, entry))),
-      )
-    }
-
-    tools = []
-  }
-
-  for (const entry of items) {
-    if (entry._tag === 'Tool') {
-      tools.push(entry)
-    } else {
-      flush()
-
-      if (entry._tag === 'AttachmentsWithheld') {
-        blocks.push(
-          h.p
-            .key(String(entry.sequence))
-            .class('workspace-notice')
-            .children(attachmentWithholdingNotice(entry.names)),
+const entryView = (h: H, thread: ThreadDetail, entry: TimelineEntry) => {
+  switch (entry._tag) {
+    case 'Work':
+      return workBlock(h, entry, entry.open && isActive(thread))
+    case 'AttachmentsWithheld':
+      return h.p
+        .key(String(entry.sequence))
+        .class('workspace-notice')
+        .children(attachmentWithholdingNotice(entry.names))
+    case 'RunStopped':
+      return h.p
+        .key(String(entry.sequence))
+        .class('run-stop')
+        .attr('data-cause', entry.cause)
+        .children(runStopText(entry))
+    case 'Message':
+      return h.p
+        .key(String(entry.sequence))
+        .class(`message message-${entry.role.toLowerCase()}`)
+        .attrs({ 'aria-label': entry.role })
+        .children(
+          entry.text,
+          entry.attachments?.map(({ name }) => `\n${name}`),
         )
+  }
+}
 
-        continue
-      }
+const workingLine = (h: H, thread: ThreadDetail, now: number | null) => {
+  const elapsed = workingElapsed(thread.runStartedAt, now)
 
-      blocks.push(
-        h.p
-          .key(String(entry.sequence))
-          .class(`message message-${entry.role.toLowerCase()}`)
-          .attrs({ 'aria-label': entry.role })
+  return h.p
+    .key('working')
+    .class('working-line')
+    .attr('role', 'status')
+    .children(
+      threadStatus(h, 'Running'),
+      h.span.class('working-text').children('Working'),
+      elapsed !== undefined &&
+        h.span.class('working-elapsed').attr('aria-hidden', 'true').children(elapsed),
+    )
+}
+
+const isEmpty = ({ timeline, streaming, status }: ThreadDetail) =>
+  timeline.length === 0 && !streaming && status !== 'Running'
+
+export const Conversation = Html.component({
+  name: 'Conversation',
+  props: Schema.Struct({ thread: ThreadDetail, markRead: Schema.Boolean }),
+  model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
+  message: ConversationMessage,
+}).make({
+  init: () => ({ now: null }),
+  update: { UpdatedRunTime: ($, { now }) => $.evolve({ now }) },
+  subscriptions: ({ props }) => [
+    props.thread.status === 'Running' &&
+      Subscription.make(
+        'run-clock',
+        Stream.map(runTime, (now) => ConversationMessage.UpdatedRunTime({ now })),
+      ),
+  ],
+  view: (h, model) => {
+    const { thread, markRead } = h.props
+
+    const timeline = h.section
+      .key(thread.id)
+      .class('timeline')
+      .attr('aria-label', 'Conversation timeline')
+      .children(
+        h.div
+          .class('timeline-content')
           .children(
-            entry.text,
-            entry.attachments?.map(({ name }) => `\n${name}`),
+            isEmpty(thread)
+              ? h.p.class('workspace-notice').children('No messages in this thread.')
+              : thread.timeline.map((entry) => entryView(h, thread, entry)),
+            thread.streaming &&
+              h.p
+                .key('streaming')
+                .class('message message-assistant')
+                .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
+                .children(thread.streaming),
+            thread.status === 'Running' && workingLine(h, thread, model.now),
           ),
       )
-    }
-  }
 
-  flush()
-
-  return blocks
-}
-
-export const conversation = <M>(h: Html.H<M>, thread: ThreadDetail, markRead: boolean) => {
-  const timeline = h.section
-    .key(thread.id)
-    .class('timeline')
-    .attr('aria-label', 'Conversation timeline')
-    .children(
-      h.div
-        .class('timeline-content')
-        .children(
-          thread.timeline.length === 0 && !thread.streaming
-            ? h.p.class('workspace-notice').children('No messages in this thread.')
-            : timelineContent(h, thread.timeline),
-          thread.streaming &&
-            h.p
-              .key('streaming')
-              .class('message message-assistant')
-              .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
-              .children(thread.streaming),
-        ),
-    )
-
-  return markRead && thread.sequence > 0
-    ? timeline.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
-    : timeline
-}
+    return markRead && thread.sequence > 0
+      ? timeline.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
+      : timeline
+  },
+})
