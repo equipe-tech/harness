@@ -9,6 +9,7 @@ import { AgentLoop } from './agent-loop.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import type { ModelRequest, ProviderEvent } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
+import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool, ToolFailure, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 import type { Tool, ToolLockMode } from './tool-registry.ts'
@@ -64,7 +65,7 @@ export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
 export const loopLayer = (
   provider: Layer.Layer<ModelProvider>,
   tools: ReadonlyArray<Tool>,
-  filename = ':memory:',
+  store: string | Layer.Layer<ThreadStore, ThreadStoreError> = ':memory:',
   directories = ToolWorkingDirectory.layer(process.cwd()),
   spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
   toolMode: 'direct' | 'code-mode' = 'direct',
@@ -83,7 +84,7 @@ export const loopLayer = (
         ToolRegistry.layer(tools),
         directories,
         spill,
-        ThreadStore.sqlite(filename),
+        typeof store === 'string' ? ThreadStore.sqlite(store) : store,
         Layer.succeed(ModelSettings, toolMode === 'direct' ? { ...settings, toolMode } : settings),
       ),
     ),
