@@ -51,7 +51,7 @@ const finished = (id: string, outcome: ToolOutcome): ThreadEventData => ({
 
 const completed: ToolOutcome = { _tag: 'Completed', content: 'done' }
 
-test('groups the reasoning and tool calls between two messages into one closed work block without tool arguments', () => {
+test('groups the reasoning and tool calls between two messages into one closed work block', () => {
   const timeline = projectTimeline(
     history([
       ...input,
@@ -65,7 +65,7 @@ test('groups the reasoning and tool calls between two messages into one closed w
           signature: { model: 'claude-opus-5-5', value: 'provider-signature' },
         },
       },
-      call('read-invoices', 'read', { path: 'src/invoices.ts' }),
+      call('read-invoices', 'read', { path: 'src/invoices.ts', limit: 40 }),
       started('read-invoices'),
       finished('read-invoices', completed),
       {
@@ -93,7 +93,7 @@ test('groups the reasoning and tool calls between two messages into one closed w
           sequence: 5,
           kind: 'Read',
           name: 'read',
-          target: '',
+          target: 'src/invoices.ts',
           status: 'Completed',
           startedAt: 500,
           finishedAt: 600,
@@ -265,6 +265,49 @@ test('names a tool call that restart retired before it started', () => {
   expect(work).toMatchObject({
     steps: [{ name: 'apply_patch', kind: 'Edit', status: 'Interrupted', startedAt: null }],
   })
+})
+
+test('shows one clipped line from the arguments of each tool call as its target', () => {
+  const patch = [
+    '*** Begin Patch',
+    '*** Update File: src/invoices.ts',
+    '@@',
+    '-  return round(line) + tax',
+    '+  return round(line + tax)',
+    '*** Add File: src/rounding.md',
+    '+Round once, after tax.',
+    '*** End Patch',
+  ].join('\n')
+
+  const [, work] = projectTimeline(
+    history([
+      ...input,
+      call('run-tests', 'exec_command', {
+        cmd: 'bun test\n  ./invoices.test.ts',
+        workdir: '/work',
+      }),
+      started('run-tests'),
+      call('run-long', 'exec_command', { cmd: 'echo '.padEnd(200, 'a') }),
+      started('run-long'),
+      call('find', 'search', { pattern: 'roundInvoiceTotal', path: 'src' }),
+      started('find'),
+      call('patch', 'apply_patch', { input: patch }),
+      started('patch'),
+      call('script', 'exec', 'await tools.read({ path: "secrets.env" })'),
+      started('script'),
+    ]),
+  )
+
+  expect(
+    work?._tag === 'Work' &&
+      work.steps.map((step) => (step._tag === 'Tool' ? [step.target, step.changes] : [])),
+  ).toEqual([
+    ['bun test ./invoices.test.ts', undefined],
+    [`${'echo '.padEnd(159, 'a')}…`, undefined],
+    ['roundInvoiceTotal', undefined],
+    ['src/invoices.ts, src/rounding.md', { files: 2, added: 2, removed: 1 }],
+    ['', undefined],
+  ])
 })
 
 test('keeps the work block open while its run can still add steps', () => {

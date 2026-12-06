@@ -30,7 +30,7 @@ const phrases: Record<Counted, (count: number) => string> = {
   Files: counted('listed files', (count) => `listed files ${count} times`),
   Read: counted('read 1 file', (count) => `read ${count} files`),
   Command: counted('ran 1 command', (count) => `ran ${count} commands`),
-  Edit: counted('made 1 edit', (count) => `made ${count} edits`),
+  Edit: counted('edited 1 file', (count) => `edited ${count} files`),
   Script: counted('ran 1 script', (count) => `ran ${count} scripts`),
   Recall: counted('recalled once', (count) => `recalled ${count} times`),
   Question: counted('asked 1 question', (count) => `asked ${count} questions`),
@@ -47,6 +47,9 @@ const countedAs = (step: WorkStep): Counted => {
 
   return step.kind === 'CommandSession' ? 'Other' : step.kind
 }
+
+const weight = (step: WorkStep) =>
+  step._tag === 'Tool' && step.kind === 'Edit' ? (step.changes?.files ?? 1) : 1
 
 const toolStatus = ({ status }: Tool, active: boolean) =>
   status === 'Running' && !active ? 'Interrupted' : status
@@ -69,7 +72,7 @@ export const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => 
     const counts = word === undefined ? done : stopped
     const key = word ?? countedAs(step)
 
-    counts.set(key, (counts.get(key) ?? 0) + 1)
+    counts.set(key, (counts.get(key) ?? 0) + (word === undefined ? weight(step) : 1))
   }
 
   return [

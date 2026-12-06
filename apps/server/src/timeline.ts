@@ -5,7 +5,7 @@ import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Match, Option, Schema } from 'effect'
 
-import { clipTarget, toolKind, toolStatus } from './tool-step.ts'
+import { clipTarget, describeToolCall, toolStatus } from './tool-step.ts'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
@@ -129,8 +129,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       _tag: 'Tool',
       sequence: event.sequence,
       name,
-      kind: toolKind(name),
-      target: '',
+      ...describeToolCall(name, args),
       status: 'Running',
       startedAt,
       finishedAt: null,

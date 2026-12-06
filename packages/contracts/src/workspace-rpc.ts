@@ -76,6 +76,9 @@ const WorkStep = Schema.TaggedUnion({
     name: Schema.String,
     target: Schema.String,
     status: ToolStatus,
+    changes: Schema.optionalKey(
+      Schema.Struct({ files: Schema.Natural, added: Schema.Natural, removed: Schema.Natural }),
+    ),
     startedAt: RecordedAt,
     finishedAt: RecordedAt,
   },

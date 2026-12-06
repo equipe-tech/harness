@@ -26,9 +26,9 @@ test('counts failed, cancelled, and interrupted tool calls apart from the work t
     finishedAt: 3_726_000,
     steps: [
       { _tag: 'Thought', sequence: 1, text: 'Plan.' },
+      tool({ kind: 'Edit', changes: { files: 2, added: 4, removed: 1 } }),
       tool({ kind: 'Edit' }),
-      tool({ kind: 'Edit' }),
-      tool({ kind: 'Edit', status: 'Interrupted' }),
+      tool({ kind: 'Edit', status: 'Interrupted', changes: { files: 5, added: 9, removed: 0 } }),
       tool({ kind: 'Command', status: 'Failed' }),
       tool({ kind: 'Command', status: 'Cancelled' }),
       tool({ kind: 'Read', status: 'Running' }),
@@ -37,18 +37,22 @@ test('counts failed, cancelled, and interrupted tool calls apart from the work t
   } as const
 
   expect([workTitle(work, true), workTitle(work, false)]).toEqual([
-    'Worked for 1h 2m · thought · read 1 file · made 2 edits · made 1 other tool call · 1 failed · 1 cancelled · 1 interrupted',
-    'Worked for 1h 2m · thought · made 2 edits · made 1 other tool call · 1 failed · 1 cancelled · 2 interrupted',
+    'Worked for 1h 2m · thought · read 1 file · edited 3 files · made 1 other tool call · 1 failed · 1 cancelled · 1 interrupted',
+    'Worked for 1h 2m · thought · edited 3 files · made 1 other tool call · 1 failed · 1 cancelled · 2 interrupted',
   ])
 })
 
-test('labels a running tool call as interrupted when its work block is no longer live', () => {
-  const running = tool({ kind: 'Command', status: 'Running' })
+test('labels a running tool call as interrupted when its thread no longer runs', () => {
+  const running = tool({ kind: 'Command', target: 'bun test', status: 'Running' })
 
   expect([toolLabel(running, true), toolLabel(running, false)]).toEqual([
-    { verb: 'Running a command', target: '', status: 'Running', note: undefined },
-    { verb: 'Ran a command', target: '', status: 'Interrupted', note: 'interrupted' },
+    { verb: 'Running', target: 'bun test', status: 'Running', note: undefined },
+    { verb: 'Ran', target: 'bun test', status: 'Interrupted', note: 'interrupted' },
   ])
+})
+
+test('names the kind of a tool call that has no target', () => {
+  expect(toolLabel(tool({ kind: 'Script' }), true).verb).toBe('Ran a script')
 })
 
 test('shows the question of a waiting tool call as its target', () => {
