@@ -23,6 +23,10 @@ const ThreadRow = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   title: Schema.NullOr(Schema.String),
+})
+
+const ThreadSummaryRow = Schema.Struct({
+  ...ThreadRow.fields,
   lastRunEvent: Schema.NullOr(Schema.String),
 })
 
@@ -59,13 +63,13 @@ const emptyWorkspace = WorkspaceReader.of({
   revision: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
 })
 
-const toSummary = (row: typeof ThreadRow.Type): ThreadSummary => ({
+const toSummary = (row: typeof ThreadRow.Type, status: ThreadSummary['status']): ThreadSummary => ({
   id: row.id,
   project: row.project,
   projectName: basename(row.project) || row.project,
   provider: row.model.startsWith('claude-') ? 'Claude' : 'Codex',
   title: row.title?.trim().split('\n', 1)[0]?.slice(0, 120) || 'Untitled thread',
-  status: row.lastRunEvent === 'InputAccepted' ? 'Open' : 'Done',
+  status,
 })
 
 const savedTables = (sql: SqlClient.SqlClient) =>
@@ -101,17 +105,21 @@ const makeReader = Effect.gen(function* () {
         AND EXISTS (SELECT 1 FROM thread_events a
           WHERE a.thread_id = t.id AND json_extract(a.payload, '$._tag') = 'InputAccepted'
             AND json_extract(a.payload, '$.inputId') = json_extract(q.payload, '$.inputId'))
-      ORDER BY q.sequence LIMIT 1) AS title,
-    (SELECT json_extract(e.payload, '$._tag') FROM thread_events e
-      WHERE e.thread_id = t.id AND json_extract(e.payload, '$._tag') IN ('InputAccepted', 'RunEnded', 'RunCancelled')
-      ORDER BY e.sequence DESC LIMIT 1) AS lastRunEvent
+      ORDER BY q.sequence LIMIT 1) AS title
   `
-    : sql`t.id, t.cwd, ${project} AS project, t.model, t.thinking, NULL AS title, NULL AS lastRunEvent`
+    : sql`t.id, t.cwd, ${project} AS project, t.model, t.thinking, NULL AS title`
+
+  const lastRunEvent = tables.events
+    ? sql`(SELECT json_extract(e.payload, '$._tag') FROM thread_events e
+      WHERE e.thread_id = t.id AND json_extract(e.payload, '$._tag') IN ('InputAccepted', 'RunEnded', 'RunCancelled')
+      ORDER BY e.sequence DESC LIMIT 1)`
+    : sql`NULL`
 
   const list = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: ThreadRow,
-    execute: () => sql`SELECT ${summaryFields} FROM threads t ORDER BY ${project}, t.id`,
+    Result: ThreadSummaryRow,
+    execute: () => sql`SELECT ${summaryFields}, ${lastRunEvent} AS lastRunEvent
+      FROM threads t ORDER BY ${project}, t.id`,
   })
 
   const find = SqlSchema.findOneOption({
@@ -134,7 +142,12 @@ const makeReader = Effect.gen(function* () {
   return {
     GetWorkspace: () =>
       list(undefined).pipe(
-        Effect.map((rows) => ({ threads: rows.map(toSummary), preview: false })),
+        Effect.map((rows) => ({
+          threads: rows.map((row) =>
+            toSummary(row, row.lastRunEvent === 'InputAccepted' ? 'Open' : 'Done'),
+          ),
+          preview: false,
+        })),
         Effect.mapError(unavailable),
       ),
     GetThread: ({ id }) =>
@@ -160,7 +173,7 @@ const makeReader = Effect.gen(function* () {
         const { runId, failure } = projectThreadRun(saved)
 
         const base: ThreadDetail = {
-          ...toSummary(row.value),
+          ...toSummary(row.value, runId === undefined ? 'Done' : 'Open'),
           host: machineName(),
           model: row.value.model,
           thinking: row.value.thinking,
