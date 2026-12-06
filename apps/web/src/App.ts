@@ -2,9 +2,9 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
-import { Layer, Schema } from 'effect'
+import { Layer, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
@@ -20,7 +20,7 @@ import {
 } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
-import { SidebarView, sidebar } from './workspace/components/Sidebar.ts'
+import { SidebarView, sidebar, sidebarTime } from './workspace/components/Sidebar.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
@@ -38,6 +38,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   StartedChat: {},
   CreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
+  UpdatedSidebarTime: { now: Schema.Number },
   ToggledProject: { project: Schema.String },
   ToggledSearch: {},
   ChangedSearch: { text: Schema.String },
@@ -72,6 +73,7 @@ export class RememberThread extends Command.Service<RememberThread>()('workspace
 
 const AppModel = Schema.Struct({
   view: SidebarView,
+  sidebarNow: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(ThreadId),
   collapsed: Schema.Array(Schema.String),
   search: Schema.NullOr(Schema.String),
@@ -145,6 +147,7 @@ export const AppNoDeps = Html.component({
 }).make({
   init: () => ({
     view: 'Threads',
+    sidebarNow: null,
     selected: null,
     collapsed: [],
     search: null,
@@ -164,6 +167,7 @@ export const AppNoDeps = Html.component({
         RememberThread.make({ id }).pipe(Command.asNoop),
       ),
     SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
+    UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
     ToggledProject: ($, { project }) =>
       $.evolve({
         collapsed: (current) =>
@@ -295,7 +299,12 @@ export const AppNoDeps = Html.component({
             : stops,
       }),
   },
-  subscriptions: ({ model }) => [
+  subscriptions: ({ model, queries }) => [
+    AsyncResult.isSuccess(queries.workspace) &&
+      Subscription.make(
+        'sidebar-clock',
+        Stream.map(sidebarTime, (now) => AppMessage.UpdatedSidebarTime({ now })),
+      ),
     HtmlSubscription.shortcuts([
       { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
       { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat() },

@@ -208,6 +208,31 @@ test('keeps the preview conversation visible after the new chat shortcut', async
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('updates Activity row ages while the workspace list stays unchanged', async () => {
+  const active = { ...snapshot, lastActivityAt: 100_000 }
+  const age = Locator.className('row-age')
+
+  await Effect.gen(function* () {
+    yield* TestClock.setTime(105_000)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [active], preview: false }),
+        watchThread: () => liveValue(active),
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Activity' }))
+
+    yield* play.expect(age).toHaveText('5s')
+
+    yield* TestClock.adjust('2 seconds')
+
+    yield* play.expect(age).toHaveText('7s')
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('opens the created thread before its pushed sidebar row arrives without an HTTP list read', async () => {
   const newId = ThreadId.make('created-thread')
   const title = 'Read the new note'

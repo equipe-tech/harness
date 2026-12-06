@@ -1,6 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Clock, Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -13,8 +13,13 @@ export const SidebarView = Schema.Literals(['Threads', 'Activity'])
 
 export type SidebarView = typeof SidebarView.Type
 
+export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
+  Stream.repeat(Schedule.spaced('2 seconds')),
+)
+
 type SidebarState = {
   readonly view: SidebarView
+  readonly sidebarNow: number | null
   readonly selected: ThreadId | null
   readonly collapsed: ReadonlyArray<string>
   readonly search: string | null
@@ -41,8 +46,8 @@ const statuses: ReadonlyArray<ThreadSummary['status']> = [
   'Idle',
 ]
 
-const activityAge = (timestamp: number) => {
-  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000))
+const activityAge = (timestamp: number, now: number) => {
+  const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
 
   if (seconds < 60) {
     return `${seconds}s`
@@ -59,9 +64,10 @@ const activityAge = (timestamp: number) => {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
 
-const rowAge = <M>(h: Html.H<M>, thread: ThreadSummary) =>
+const rowAge = <M>(h: Html.H<M>, thread: ThreadSummary, now: number | null) =>
   thread.lastActivityAt !== null &&
-  h.span.class('row-age').children(activityAge(thread.lastActivityAt))
+  now !== null &&
+  h.span.class('row-age').children(activityAge(thread.lastActivityAt, now))
 
 const avatar = <M>(h: Html.H<M>, thread: ThreadSummary) =>
   h.span
@@ -119,8 +125,12 @@ const threadRow = <M>(
           providerIcon(h, thread.provider),
           h.span.class('thread-title').children(thread.title),
           ...(tree
-            ? [thread.status === 'Idle' ? rowAge(h, thread) : threadStatus(h, thread.status)]
-            : [rowAge(h, thread), avatar(h, thread)]),
+            ? [
+                thread.status === 'Idle'
+                  ? rowAge(h, thread, state.sidebarNow)
+                  : threadStatus(h, thread.status),
+              ]
+            : [rowAge(h, thread, state.sidebarNow), avatar(h, thread)]),
         ),
     )
 
