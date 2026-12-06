@@ -213,7 +213,7 @@ test('keeps the work block of a running thread open and folds it when the run en
     .expect(workBlock)
     .toHaveAttribute('open', '')
     .expect(workTitle)
-    .toHaveText('Ran 1 command')
+    .toHaveText('Working')
     .loaded('thread', {
       ...thread,
       status: 'Done',

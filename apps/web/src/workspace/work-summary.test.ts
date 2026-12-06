@@ -37,9 +37,20 @@ test('counts failed, cancelled, and interrupted tool calls apart from the work t
   } as const
 
   expect([workTitle(work, true), workTitle(work, false)]).toEqual([
-    'Worked for 1h 2m · thought · read 1 file · edited 3 files · made 1 other tool call · 1 failed · 1 cancelled · 1 interrupted',
+    'Worked for 1h 2m · thought · edited 3 files · made 1 other tool call · 1 failed · 1 cancelled · 1 interrupted',
     'Worked for 1h 2m · thought · edited 3 files · made 1 other tool call · 1 failed · 1 cancelled · 2 interrupted',
   ])
+})
+
+test('titles an open work block by the work finished so far', () => {
+  const running = tool({ kind: 'Command', status: 'Running' })
+  const open = { _tag: 'Work', sequence: 1, open: true, startedAt: 1000, finishedAt: null } as const
+  const started = { ...open, steps: [running] }
+  const advanced = { ...open, steps: [tool({ kind: 'Read' }), running] }
+
+  expect([workTitle(started, true), workTitle(advanced, true), workTitle(advanced, false)]).toEqual(
+    ['Working', 'Read 1 file', 'Worked · read 1 file · 1 interrupted'],
+  )
 })
 
 test('labels a running tool call as interrupted when its thread no longer runs', () => {
