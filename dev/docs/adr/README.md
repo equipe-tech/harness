@@ -35,6 +35,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0025](0025-project-thread-status-from-history-and-ownership.md) | Project thread status from history and ownership | Accepted |
 | [0026](0026-project-meters-from-quota-observations-and-history.md) | Project meters from quota observations and history | Accepted |
 | [0027](0027-share-thread-settings-updates.md) | Share thread settings updates | Accepted |
+| [0028](0028-store-input-attachments-by-content.md) | Store input attachments by content | Accepted |
 
 ## When to write an ADR
 

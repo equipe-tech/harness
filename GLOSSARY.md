@@ -98,6 +98,9 @@ A Harness process currently executing a run. A process that retains a paused run
 One entry that a run adds to a thread, such as a message, a tool call, a tool result, or an approval request.
 _Avoid_: Event, block, part
 
+**Input attachment**:
+An image supplied with a user message. It is part of the thread history even when a compaction leaves the image out of the model context.
+
 **Interrupt**:
 The default delivery of user input to a running thread. It stops the response at once, and the next model request carries the input. During a compaction, the input waits for the compaction to finish.
 _Avoid_: Steer, preempt
