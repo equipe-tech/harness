@@ -174,14 +174,22 @@ const makeReader = Effect.fnUntraced(function* (
   const quotaExists = yield* quotaTableExists(sql)
   const readWindow = readQuota(sql)
 
-  const quotaFor = (model: string | null, account: string | null | undefined) =>
-    !quotaExists || !model
-      ? Effect.succeed(undefined)
-      : modelProvider(sources, model) === 'Claude'
-        ? readWindow({ provider: 'Claude' })
-        : account
-          ? readWindow({ provider: 'Codex', account })
-          : Effect.succeed(undefined)
+  const quotaFor = Effect.fnUntraced(function* (
+    provider: ThreadSummary['provider'],
+    boundAccount?: string | null,
+  ) {
+    if (!quotaExists) {
+      return undefined
+    }
+
+    if (provider === 'Claude') {
+      return yield* readWindow({ provider })
+    }
+
+    const account = boundAccount ?? (yield* sources.currentCodexAccount)
+
+    return account ? yield* readWindow({ provider, account }) : undefined
+  })
 
   const accountBinding =
     tables.events && quotaExists ? latestThreadAccount(sql, sql`t.id`) : sql`NULL`
@@ -318,13 +326,8 @@ const makeReader = Effect.fnUntraced(function* (
   return {
     GetQuotas: () =>
       Effect.gen(function* () {
-        if (!quotaExists) {
-          return {}
-        }
-
-        const account = yield* sources.currentCodexAccount
-        const Claude = yield* readWindow({ provider: 'Claude' })
-        const Codex = account ? yield* readWindow({ provider: 'Codex', account }) : undefined
+        const Claude = yield* quotaFor('Claude')
+        const Codex = yield* quotaFor('Codex')
 
         return { ...(Claude && { Claude }), ...(Codex && { Codex }) }
       }).pipe(Effect.mapError(unavailable)),
@@ -353,7 +356,11 @@ const makeReader = Effect.fnUntraced(function* (
         const sequence = last?.sequence ?? 0
         const status = yield* statusOf(row, history, liveBefore)
         const { branch } = yield* readCheckout(row.cwd)
-        const quota = yield* quotaFor(row.model, row.account).pipe(Effect.mapError(unavailable))
+
+        const quota = yield* quotaFor(modelProvider(sources, row.model), row.account).pipe(
+          Effect.mapError(unavailable),
+        )
+
         const context = contextPercent(row, history, sources)
 
         const detail: ThreadDetail = {
@@ -377,7 +384,9 @@ const makeReader = Effect.fnUntraced(function* (
             onSome: ({ account, ...saved }) =>
               Effect.all({
                 live: isLive(id),
-                quota: quotaFor(saved.model, account),
+                quota: saved.model
+                  ? quotaFor(modelProvider(sources, saved.model), account)
+                  : Effect.succeed(undefined),
               }).pipe(Effect.map((fields) => ({ ...saved, ...fields }))),
           }),
         ),

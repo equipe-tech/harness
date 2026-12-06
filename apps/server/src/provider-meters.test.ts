@@ -225,25 +225,50 @@ const quotaScenario = Effect.gen(function* () {
       }).pipe(Effect.provide(runtime))
     })
 
-  const runs = [yield* run('gpt-6-luna', 'code', 'off'), yield* run('haiku', 'direct', 'low')]
+  const codexRun = yield* run('gpt-6-luna', 'code', 'off')
+  const claudeRun = yield* run('haiku', 'direct', 'low')
 
   yield* TestClock.setTime(900_001)
 
   const home = yield* client.GetNewChat()
 
+  const draftId = yield* threads.create({
+    cwd,
+    model: 'gpt-6-luna',
+    thinking: 'off',
+    speed: 'standard',
+    systemPrompt,
+    toolMode: 'code',
+  })
+
+  const draft = yield* client.GetThread({ id: draftId })
+
   codexAccount = 'acct-other'
 
   const switched = yield* client.GetNewChat()
+  const switchedDraft = yield* client.GetThread({ id: draftId })
+  const switchedBound = yield* client.GetThread({ id: codexRun.later.id })
 
-  return { empty, runs, home, switched, models, tools }
+  return {
+    empty,
+    runs: [codexRun, claudeRun],
+    home,
+    switched,
+    draft,
+    switchedDraft,
+    switchedBound,
+    models,
+    tools,
+  }
 })
 
 test('keeps the latest observed quotas across responses without quota data', async () => {
-  const { empty, runs, home, switched, models, tools } = await quotaScenario.pipe(
-    Effect.scoped,
-    Effect.provide([BunServices.layer, TestClock.layer()]),
-    Effect.runPromise,
-  )
+  const { empty, runs, home, switched, draft, switchedDraft, switchedBound, models, tools } =
+    await quotaScenario.pipe(
+      Effect.scoped,
+      Effect.provide([BunServices.layer, TestClock.layer()]),
+      Effect.runPromise,
+    )
 
   const expected = {
     Codex: { usedPercent: 29, window: 10_080, resetsAt: 7_200_000, observedAt: 0 },
@@ -253,6 +278,9 @@ test('keeps the latest observed quotas across responses without quota data', asy
   expect(empty.quotas).toEqual({})
   expect(home.quotas).toEqual(expected)
   expect(switched.quotas).toEqual({ Claude: expected.Claude })
+  expect(draft.meters).toEqual({ quota: expected.Codex })
+  expect(switchedDraft.meters).toBeUndefined()
+  expect(switchedBound.meters?.quota).toEqual(expected.Codex)
   expect(runs.map(({ first }) => first.provider)).toEqual(['Codex', 'Claude'])
   expect(runs.map(({ later }) => later.meters?.context)).toEqual([7, 5])
 
