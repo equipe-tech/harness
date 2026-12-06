@@ -59,7 +59,11 @@ test('groups the reasoning and tool calls between two messages into one closed w
         _tag: 'ItemCompleted',
         runId,
         responseId,
-        item: { _tag: 'Reasoning', text: 'The total rounds per line.' },
+        item: {
+          _tag: 'Reasoning',
+          text: 'The total rounds per line.',
+          signature: { model: 'claude-opus-5-5', value: 'provider-signature' },
+        },
       },
       call('read-invoices', 'read', { path: 'src/invoices.ts' }),
       started('read-invoices'),
