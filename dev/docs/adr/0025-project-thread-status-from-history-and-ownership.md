@@ -12,7 +12,7 @@ The server and CLI run threads in separate processes. The sidebar and thread det
 
 ## Decision
 
-The list and detail call the same projection. The list reads the lifecycle events that the projection needs. Neither view stores a status. The first matching row wins.
+The list and detail call the same projection. The list searches backward to the latest run and decodes only its lifecycle events. An unreadable run or activity file affects only its own thread. Neither view stores a status. The first matching row wins.
 
 | Saved history | Live run owner | Status |
 | --- | --- | --- |
@@ -34,6 +34,6 @@ Execution still uses the per-thread lock from [ADR-0022](0022-share-sqlite-file-
 
 ## Consequences
 
-The server can report a run interrupted by process exit without inventing a saved pause. Activity files stay in place, but their existence alone never means a run is live. The list and detail report the state at the time of each read. Event times remain `null` when the history did not record them.
+The server can report a run interrupted by process exit without inventing a saved pause. Activity files stay in place, but their existence alone never means a run is live. The list skips activity probes for pending questions and closed runs. For an open run without a pending question, the list refreshes the saved run between two activity probes. The detail brackets its history read with activity probes. Either live result keeps the snapshot running unless the saved history shows a pending question or a run end. Event times remain `null` when the history did not record them.
 
 Earlier CLI versions do not publish activity. Upgrade the CLI and server together to report live runs across processes.
