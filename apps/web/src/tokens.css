@@ -1,0 +1,151 @@
+:root {
+  --dark-gray-0: oklch(0.145 0 0);
+  --dark-gray-1: oklch(0.178 0 0);
+  --dark-gray-2: oklch(0.205 0 0);
+  --dark-gray-3: oklch(0.209 0 0);
+  --dark-gray-4: oklch(0.252 0 0);
+  --dark-gray-5: oklch(0.31 0 0);
+  --dark-gray-6: oklch(0.34 0 0);
+  --dark-gray-7: oklch(0.39 0 0);
+  --dark-gray-8: oklch(0.44 0 0);
+  --dark-gray-9: oklch(0.6 0 0);
+  --dark-gray-10: oklch(0.66 0 0);
+  --dark-gray-11: oklch(0.72 0 0);
+  --dark-gray-12: oklch(0.95 0 0);
+
+  --light-gray-0: #ffffff;
+  --light-gray-1: #fcfcfc;
+  --light-gray-2: #f9f9f9;
+  --light-gray-3: #f4f4f4;
+  --light-gray-4: #efefef;
+  --light-gray-5: #eaeaea;
+  --light-gray-6: #e3e3e3;
+  --light-gray-7: #dcdcdc;
+  --light-gray-8: #d2d2d2;
+  --light-gray-9: #8a8a8a;
+  --light-gray-10: #656565;
+  --light-gray-11: #5b5b5b;
+  --light-gray-12: #121212;
+
+  --surface-frame: light-dark(var(--light-gray-5), var(--dark-gray-0));
+  --surface-sheet: light-dark(var(--light-gray-3), var(--dark-gray-1));
+  --surface-tray: light-dark(var(--light-gray-4), var(--dark-gray-2));
+  --surface-muted: light-dark(var(--light-gray-6), var(--dark-gray-3));
+  --surface-raised: light-dark(var(--light-gray-1), var(--dark-gray-4));
+  --surface-popover: light-dark(var(--light-gray-1), var(--dark-gray-0));
+
+  --ink-text: light-dark(var(--light-gray-12), var(--dark-gray-12));
+  --ink-text-muted: light-dark(var(--light-gray-10), var(--dark-gray-11));
+  --ink-text-faint: light-dark(var(--light-gray-9), var(--dark-gray-10));
+  --ink-primary: light-dark(var(--light-gray-12), var(--dark-gray-12));
+  --ink-on-primary: light-dark(var(--light-gray-1), var(--dark-gray-1));
+
+  --edge-default: light-dark(oklch(0 0 0 / 0.08), oklch(1 0 0 / 0.08));
+  --edge-soft: light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.06));
+  --edge-hairline-width: 0.5px;
+
+  --state-hover: light-dark(oklch(0 0 0 / 0.04), oklch(1 0 0 / 0.05));
+  --state-selected: light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.08));
+  --state-press: light-dark(oklch(0 0 0 / 0.09), oklch(1 0 0 / 0.12));
+
+  --status-running: light-dark(#04869c, oklch(0.72 0.11 215));
+  --status-waiting: light-dark(#bb6e00, oklch(0.76 0.14 72));
+  --status-ready: light-dark(#33903c, oklch(0.65 0.16 145));
+  --status-failed: light-dark(#e02c10, oklch(0.66 0.2 25));
+  --status-progress: light-dark(#3268d8, #6e9bff);
+  --status-merged: light-dark(#7d40c8, oklch(0.68 0.17 300));
+
+  --control-primary: light-dark(#1e1e1e, oklch(0.93 0 0));
+  --control-primary-hover: light-dark(#2e2e2e, oklch(0.96 0 0));
+  --control-on-primary: light-dark(var(--light-gray-0), #1e1e1e);
+  --control-secondary: light-dark(var(--light-gray-1), oklch(0.229 0 0));
+  --control-secondary-hover: light-dark(var(--light-gray-0), oklch(0.275 0 0));
+  --control-field: light-dark(var(--light-gray-5), var(--dark-gray-4));
+  --control-field-ring: light-dark(#1212121a, oklch(0.95 0 0 / 0.1));
+  --control-placeholder: light-dark(var(--light-gray-10), var(--dark-gray-10));
+  --control-destructive: light-dark(oklch(0.62 0.2 25), oklch(0.57 0.21 25));
+  --control-destructive-bg: light-dark(oklch(0.62 0.2 25 / 0.12), oklch(0.57 0.21 25 / 0.12));
+  --control-destructive-bg-hover: light-dark(oklch(0.62 0.2 25 / 0.18), oklch(0.57 0.21 25 / 0.18));
+  --control-destructive-ink: light-dark(oklch(0.5 0.2 25), #ff8589);
+  --control-focus-ring: light-dark(#1212129e, var(--dark-gray-11));
+  --control-badge: light-dark(#12121212, oklch(0.95 0 0 / 0.1));
+  --control-outline: light-dark(#12121233, var(--dark-gray-7));
+  --control-link-underline: light-dark(#1212124d, oklch(0.95 0 0 / 0.3));
+
+  --elevation-2-ring: light-dark(#00000024, #ffffff1a);
+  --elevation-2-contact: light-dark(#0000000f, #00000080);
+  --elevation-2-drop: light-dark(#0000001f, #00000099);
+  --elevation-3-contact: light-dark(#00000014, #00000080);
+  --elevation-3-drop: light-dark(#0000002e, #00000099);
+  --elevation-4-contact: light-dark(#00000014, #00000080);
+  --elevation-4-drop: light-dark(#00000038, #000000cc);
+
+  --provider-claude: #d97757;
+
+  --type-sans: Geist, system-ui, sans-serif;
+  --type-mono: 'Geist Mono', ui-monospace, monospace;
+  --type-title1-size: 26px;
+  --type-title1-leading: 32px;
+  --type-title2-size: 22px;
+  --type-title2-leading: 28px;
+  --type-title3-size: 18px;
+  --type-title3-leading: 24px;
+  --type-large-size: 16px;
+  --type-large-leading: 22px;
+  --type-regular-size: 14px;
+  --type-regular-leading: 20px;
+  --type-small-size: 13px;
+  --type-small-leading: 18px;
+  --type-mini-size: 12px;
+  --type-mini-leading: 16px;
+  --type-micro-size: 11px;
+  --type-micro-leading: 16px;
+  --type-weight-regular: 400;
+  --type-weight-medium: 500;
+  --type-weight-semibold: 600;
+
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+
+  --rounded-xs: 4px;
+  --rounded-sm: 6px;
+  --rounded-md: 8px;
+  --rounded-control-sm: 10px;
+  --rounded-lg: 12px;
+  --rounded-control-lg: 14px;
+  --rounded-xl: 18px;
+  --rounded-2xl: 24px;
+  --rounded-3xl: 32px;
+  --rounded-full: 9999px;
+
+  --control-height-xs: 28px;
+  --control-height-sm: 32px;
+  --control-height-md: 36px;
+  --control-height-lg: 40px;
+  --control-icon: 14px;
+  --control-field-inset: 13px;
+  --control-focus-width: 2px;
+
+  --badge-height: 20px;
+  --badge-height-sm: 16px;
+  --badge-icon: 12px;
+
+  --thread-status-box: 16px;
+  --thread-status-glyph: 11px;
+  --thread-status-cell: 2px;
+  --thread-status-gap: 1px;
+  --thread-status-dim: 0.2;
+  --thread-status-dim-idle: 0.32;
+}

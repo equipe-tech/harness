@@ -37,6 +37,7 @@ import {
   sendButton,
   UploadAttachments,
 } from './Composer.ts'
+import { usageMeter } from './UsageMeter.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({ Created: { id: ThreadId } })
 
@@ -218,6 +219,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const project = chosenProject(data, model, h.props.project)
   const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
   const ready = project !== undefined && checkoutChoice(loaded, model) !== undefined
+  const settings = modelSettings(data)
 
   const attachments = {
     attachments: model.attachments,
@@ -237,6 +239,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       submit,
       raised: [
         messageField(h, {
+          rows: 2,
           text: model.text,
           placeholder: 'Ask anything, @ to mention, / for actions',
           readOnly: model.sending,
@@ -244,7 +247,9 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           submit,
         }),
         attachmentList(h, attachments),
-        composerToolbar(h, modelSettings(data), false, attachments),
+        composerToolbar(h, settings, attachments, [
+          settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),
+        ]),
       ],
       context: [
         projectMenu(

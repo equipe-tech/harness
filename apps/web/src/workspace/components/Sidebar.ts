@@ -4,7 +4,10 @@ import { Effect, Schema } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { badgeClass } from '#components/Badge'
 import { icon, providerIcon } from '#components/Icon'
+import { inputClass } from '#components/Input'
+import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 export const SidebarView = Schema.Literals(['Threads', 'Activity'])
 
@@ -28,13 +31,7 @@ type Actions<M> = {
   readonly startedChat: M | false
 }
 
-const statusLabel = {
-  Waiting: 'Waiting for you',
-  Running: 'Running',
-  Failed: 'Failed',
-  Done: 'Done',
-  Idle: 'Idle',
-}
+const glyphBadge = badgeClass({ size: 'sm', glyph: true })
 
 const statuses: ReadonlyArray<ThreadSummary['status']> = [
   'Waiting',
@@ -62,8 +59,9 @@ const activityAge = (timestamp: number) => {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
 
-const dot = <M>(h: Html.H<M>, status: ThreadSummary['status']) =>
-  h.span.class(`status-dot status-${status.toLowerCase()}`).attr('aria-hidden', 'true')
+const rowAge = <M>(h: Html.H<M>, thread: ThreadSummary) =>
+  thread.lastActivityAt !== null &&
+  h.span.class('row-age').children(activityAge(thread.lastActivityAt))
 
 const avatar = <M>(h: Html.H<M>, thread: ThreadSummary) =>
   h.span
@@ -85,11 +83,14 @@ const shortcut = <M>(h: Html.H<M>, name: 'New chat' | 'Search', enabled: false |
       : button.on('click', enabled)
   ).children(
     icon(h, search ? 'search' : 'newChat'),
-    h.span(name),
+    h.span.class('shortcut-label').children(name),
     h.span
       .class('keys')
       .attr('aria-hidden', 'true')
-      .children(h.kbd(icon(h, 'command')), h.kbd(search ? 'K' : 'N')),
+      .children(
+        h.kbd.class(glyphBadge).children(icon(h, 'command')),
+        h.kbd.class(glyphBadge).children(search ? 'K' : 'N'),
+      ),
   )
 }
 
@@ -109,17 +110,17 @@ const threadRow = <M>(
         .attrs({
           type: 'button',
           'aria-current': state.selected === thread.id ? 'true' : 'false',
-          title: `${thread.title} (${thread.projectName}, ${statusLabel[thread.status]})`,
+          'data-status': thread.status,
+          title: `${thread.title} (${thread.projectName}, ${threadStatusLabel[thread.status]})`,
         })
         .on('click', actions.pickedThread(thread.id))
         .children(
           tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
           providerIcon(h, thread.provider),
           h.span.class('thread-title').children(thread.title),
-          thread.lastActivityAt !== null &&
-            h.span.class('row-age').children(activityAge(thread.lastActivityAt)),
-          tree && thread.status !== 'Done' && thread.status !== 'Idle' && dot(h, thread.status),
-          !tree && avatar(h, thread),
+          ...(tree
+            ? [thread.status === 'Idle' ? rowAge(h, thread) : threadStatus(h, thread.status)]
+            : [rowAge(h, thread), avatar(h, thread)]),
         ),
     )
 
@@ -171,7 +172,7 @@ const activity = <M>(
 
   return h.div.class('activity').children(
     statuses.map((key) => {
-      const label = statusLabel[key]
+      const label = threadStatusLabel[key]
       const threads = groups.get(key) ?? []
 
       if (threads.length === 0) {
@@ -185,7 +186,7 @@ const activity = <M>(
           h.h2
             .class('activity-heading')
             .children(
-              dot(h, key),
+              threadStatus(h, key),
               h.span(label),
               h.span.class('sidebar-count').children(String(threads.length)),
             ),
@@ -218,6 +219,7 @@ const search = <M>(
 
   return h.div.class('sidebar-search').children(
     h.input
+      .class(inputClass({ size: 'sm' }))
       .attrs({
         type: 'search',
         'aria-label': 'Search threads',
@@ -272,7 +274,7 @@ export const sidebar = <M>(
                 view,
                 view === 'Activity' &&
                   waiting > 0 &&
-                  h.span.class('sidebar-count').children(String(waiting)),
+                  h.span.class(glyphBadge).children(String(waiting)),
               ),
           ),
         ),

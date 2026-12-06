@@ -41,6 +41,7 @@ const pages = (preview: boolean) =>
     HttpRouter.add('GET', '/app', fileResponse('index.html')),
     HttpRouter.add('POST', '/session', HttpServerResponse.empty({ status: 204 })),
     HttpRouter.add('GET', '/main.js', fileResponse('dist/main.js')),
+    HttpRouter.add('GET', '/tokens.css', fileResponse('src/tokens.css')),
     HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),
     HttpRouter.add('GET', '/geist.woff2', fileResponse('assets/geist.woff2')),
     HttpRouter.add('GET', '/geist-mono.woff2', fileResponse('assets/geist-mono.woff2')),

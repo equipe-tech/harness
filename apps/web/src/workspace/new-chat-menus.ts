@@ -6,6 +6,7 @@ import type {
 import type { Html } from 'effect/ui/html'
 import { Combobox } from 'effect/ui/kit'
 
+import { badgeClass } from '#components/Badge'
 import { icon } from '#components/Icon'
 
 import { contextLabel } from './components/Composer.ts'
@@ -119,7 +120,12 @@ export const projectMenu = (
                     ...(folder
                       ? [
                           folderMeta(h, folder),
-                          h.kbd.class('menu-enter').children(icon(h, 'enter')),
+                          h.kbd
+                            .class(
+                              badgeClass({ variant: 'outline', size: 'sm', glyph: true }),
+                              'menu-enter',
+                            )
+                            .children(icon(h, 'enter')),
                         ]
                       : [
                           hint && h.span.class('menu-meta').children(hint),
