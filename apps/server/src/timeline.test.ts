@@ -155,6 +155,29 @@ test('shows an exec call whose cell makes no nested tool call', () => {
   ).toEqual([['Script', 'Completed']])
 })
 
+test('keeps a yielded cell running, then shows how the cell ended instead of its wait call', () => {
+  const yielded: ReadonlyArray<ThreadEventData> = [
+    ...input,
+    call('script', 'exec', 'await tools.search({ pattern: "round" })'),
+    started('script'),
+    { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+    finished('script', { _tag: 'Completed', content: `Script running with cell ID ${cellId}` }),
+  ]
+
+  const terminated: ReadonlyArray<ThreadEventData> = [
+    ...yielded,
+    call('collect', 'wait', { cell_id: cellId, terminate: true }),
+    started('collect'),
+    { _tag: 'CellEnded', runId, cellId, status: 'Interrupted' },
+    finished('collect', { _tag: 'Completed', content: 'Script stopped.' }),
+  ]
+
+  expect([steps(yielded), steps(terminated)]).toEqual([
+    [['Script', 'Running']],
+    [['Script', 'Interrupted']],
+  ])
+})
+
 test('marks a command that exits with an error code as failed', () => {
   expect(
     steps([

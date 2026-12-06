@@ -88,6 +88,11 @@ const record = (name: string, startedAt: number) => {
 
       return recorder
     },
+    endCell: () => {
+      add({ _tag: 'CellEnded', runId, cellId, status: 'Completed' })
+
+      return recorder
+    },
     nested: (tool: string, args: Schema.Json, outcome: ToolOutcome = completed) => {
       const toolCallId = ToolCallId.make(`${name}-nested-${events.length}`)
       const line = events.length
@@ -315,6 +320,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .nested('search', { pattern: 'roundInvoiceTotal' })
     .nested('read', { path: 'src/billing/invoices.ts' })
     .nested('exec_command', { cmd: 'bun test ./src/billing' }, exited(0))
+    .endCell()
     .finish()
     .after(1)
     .call('exec', '')

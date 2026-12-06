@@ -1,8 +1,9 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
-import type { CellId, InputId } from '@harness/contracts/ids'
+import { CellId } from '@harness/contracts/ids'
+import type { InputId } from '@harness/contracts/ids'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
-import { Match } from 'effect'
+import { Match, Option, Schema } from 'effect'
 
 import { clipTarget, toolKind, toolStatus } from './tool-step.ts'
 
@@ -22,9 +23,25 @@ type Tagged<Tag extends ThreadEvent['_tag']> = Extract<ThreadEvent, { _tag: Tag 
 
 type CallEvent = Tagged<'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' | 'TaskDelegated'>
 
-type Call = { readonly name: string }
+type Call = { readonly name: string; readonly arguments: Schema.Json }
 
-const unknownCall: Call = { name: 'Tool call' }
+type CellState = Tagged<'CellEnded'>['status'] | 'Running'
+
+const unknownCall: Call = { name: 'Tool call', arguments: null }
+
+const cellStatuses: Record<Tagged<'CellEnded'>['status'], ToolStep['status']> = {
+  Completed: 'Completed',
+  Failed: 'Failed',
+  Interrupted: 'Interrupted',
+  InterruptedByRestart: 'Interrupted',
+}
+
+const decodeWait = Schema.decodeUnknownOption(Schema.Struct({ cell_id: CellId }))
+
+const waitedCell = (args: Schema.Json) =>
+  Option.getOrUndefined(decodeWait(args, { onExcessProperty: 'ignore' }))?.cell_id
+
+const endedBadly = ({ status }: ToolStep) => status === 'Failed' || status === 'Interrupted'
 
 const callKey = ({ runId, toolCallId }: Pick<CallEvent, 'runId' | 'toolCallId'>) =>
   JSON.stringify([runId, toolCallId])
@@ -46,7 +63,9 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   const calls = new Map<string, Call>()
   const tools = new Map<string, ToolDraft>()
   const scripts = new Map<CellId, ToolDraft>()
+  const cells = new Map<ToolDraft, CellState>()
   const hidden = new Set<ToolDraft>()
+  const collectors = new Set<ToolDraft>()
   let work: WorkDraft | undefined
   let boundaryAt: At = null
 
@@ -105,7 +124,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     boundaryAt = null
   }
 
-  const startTool = (event: CallEvent, { name }: Call, startedAt: At) => {
+  const startTool = (event: CallEvent, { name, arguments: args }: Call, startedAt: At) => {
     const tool: ToolDraft = {
       _tag: 'Tool',
       sequence: event.sequence,
@@ -122,7 +141,11 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     tools.set(stepKey(event), tool)
 
     if (name === 'wait') {
-      hidden.add(tool)
+      const cellId = waitedCell(args)
+
+      const waits = cellId !== undefined && scripts.has(cellId) ? collectors : hidden
+
+      waits.add(tool)
     }
 
     return tool
@@ -182,9 +205,23 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
 
         if (script) {
           scripts.set(event.cellId, script)
+
+          cells.set(script, 'Running')
         }
       },
-      CellEnded: () => {},
+      CellEnded: (event) => {
+        const script = scripts.get(event.cellId)
+
+        if (script) {
+          cells.set(script, event.status)
+        }
+
+        if (script && (script.status === 'Running' || script.status === 'Completed')) {
+          script.status = cellStatuses[event.status]
+
+          script.finishedAt = event.recordedAt
+        }
+      },
       ToolCallStarted: (event) => {
         const script = event.nested && scripts.get(event.nested.cellId)
 
@@ -196,6 +233,11 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       },
       ToolCallFinished: (event) => {
         const tool = toolOf(event, null)
+        const cell = cells.get(tool)
+
+        if (event.outcome._tag === 'Completed' && cell !== undefined && cell !== 'Completed') {
+          return
+        }
 
         tool.status = toolStatus(tool.kind, event.outcome)
 
@@ -255,7 +297,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   )
 
   const shown = (step: WorkDraft['steps'][number]) =>
-    step._tag !== 'Tool' || !hidden.has(step) || step.status === 'Failed'
+    step._tag !== 'Tool' || (!collectors.has(step) && (!hidden.has(step) || endedBadly(step)))
 
   const finish = (entry: (typeof entries)[number]): ReadonlyArray<TimelineEntry> => {
     if (entry._tag !== 'Work') {
