@@ -29,17 +29,35 @@ const isImageRejection = (
   (status === 400 && descriptors.some(namesImage)) ||
   (hasImages && (status === 413 || (status === 400 && descriptors.includes('request_too_large'))))
 
+const imageRejected = () =>
+  new ProviderError({
+    reason: 'ImageRejected',
+    message: 'ChatGPT Responses rejected the request images.',
+  })
+
 export const responsesHttpFailure = (
   status: number,
   error: typeof WireError.Type | undefined,
   hasImages: boolean,
 ) =>
   isImageRejection(status, hasImages, [error?.code, error?.type, error?.param, error?.message])
-    ? new ProviderError({
-        reason: 'ImageRejected',
-        message: 'ChatGPT Responses rejected the request images.',
-      })
+    ? imageRejected()
     : responsesFailure(status, error?.code, error?.type)
+
+const reportsImageDecodeError = (error: typeof WireError.Type | undefined) =>
+  error?.type === 'invalid_request_error' &&
+  error.code === null &&
+  error.param === null &&
+  error.message?.startsWith('input_image image_url could not parse image: ')
+
+export const responsesStreamFailure = (
+  code: string | null | undefined,
+  error: typeof WireError.Type | undefined,
+  hasImages: boolean,
+) =>
+  hasImages && code === undefined && reportsImageDecodeError(error)
+    ? imageRejected()
+    : responsesFailure(undefined, code, error?.code, error?.type)
 
 const statusReason = (status: number) => {
   if (status >= 500) {

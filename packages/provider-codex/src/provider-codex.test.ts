@@ -6,6 +6,7 @@ import { ResponseId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Duration, Effect, Fiber, Option, Queue, Redacted, Result, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { imageAttachment, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialStore } from './credential-store.ts'
 import {
@@ -822,6 +823,36 @@ test.each([
   expect(await invoke(() => Effect.succeed(sse(frame(type, fields))))).toMatchObject({
     _tag: 'Failure',
     failure: { _tag: 'ProviderError', reason: 'ProviderUnavailable' },
+  })
+})
+
+const rejectPng = () =>
+  Effect.succeed(
+    sse(
+      frame('error', {
+        error: {
+          message:
+            'input_image image_url could not parse image: Format error decoding Png: ChunkType { type: a-pn, critical: false, private: true, reserved: true, safecopy: true } chunk appeared before IHDR chunk',
+          type: 'invalid_request_error',
+          param: null,
+          code: null,
+        },
+      }),
+    ),
+  )
+
+test('reports the captured Codex PNG decode frame as an image rejection only for image requests', async () => {
+  expect(
+    await invoke(rejectPng, {
+      ...request,
+      messages: [{ _tag: 'UserMessage', text: 'Read the image.', attachments: [imageAttachment] }],
+      readAttachment: () => Effect.succeed(imageUpload.bytes),
+    }),
+  ).toMatchObject({ _tag: 'Failure', failure: { reason: 'ImageRejected' } })
+
+  expect(await invoke(rejectPng)).toMatchObject({
+    _tag: 'Failure',
+    failure: { reason: 'StreamFailed' },
   })
 })
 

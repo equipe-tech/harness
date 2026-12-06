@@ -158,7 +158,7 @@ const makeProvider = Effect.gen(function* () {
       response.status === 401
         ? Stream.fail(new Unauthorized({ response }))
         : response.status === 200
-          ? responsesStream(response, body.model)
+          ? responsesStream(response, body.model, hasImages)
           : Stream.fromEffect(rejectResponse(response, hasImages))
 
     return Stream.concat(quota, output)
