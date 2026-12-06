@@ -5,9 +5,10 @@ import { join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { RunObservation } from '@harness/thread-runtime/run-observation'
+import { RunObserver } from '@harness/thread-runtime/run-observation'
+import type { RunOutput } from '@harness/thread-runtime/run-observation'
 import { harnessRuntimeLayer, workToolServices } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Layer, PubSub, Stream } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 
 import {
   assistantText,
@@ -18,7 +19,6 @@ import {
 import { makeTimeline } from './timeline.ts'
 
 test('prints an unstreamed item even when it repeats the streamed text', () => {
-  const threadId = ThreadId.make('thread')
   const responseId = ResponseId.make('response')
   const runId = RunId.make('run')
   const chunks: Array<string> = []
@@ -32,14 +32,13 @@ test('prints an unstreamed item even when it repeats the streamed text', () => {
     { streamDeltas: true },
   )
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'Status: ' })
+  render({ _tag: 'TextDelta', runId, responseId, text: 'Status: ' })
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'ready.\n' })
+  render({ _tag: 'TextDelta', runId, responseId, text: 'ready.\n' })
 
   for (const sequence of [1, 2]) {
     render({
       _tag: 'EventAppended',
-      threadId,
       event: {
         _tag: 'ItemCompleted',
         sequence,
@@ -69,7 +68,6 @@ test('prints the seconds that remain before a scheduled retry', () => {
   ] as const) {
     render({
       _tag: 'EventAppended',
-      threadId: ThreadId.make('thread'),
       event: {
         _tag: 'ResponseRetryScheduled',
         sequence,
@@ -90,7 +88,6 @@ test('prints the seconds that remain before a scheduled retry', () => {
 })
 
 const retriedResponse = (streamDeltas: boolean) => {
-  const threadId = ThreadId.make('thread')
   const runId = RunId.make('run')
   const failed = ResponseId.make('failed')
   const retried = ResponseId.make('retried')
@@ -105,11 +102,10 @@ const retriedResponse = (streamDeltas: boolean) => {
     { streamDeltas },
   )
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId: failed, text: 'Committed.\n' })
+  render({ _tag: 'TextDelta', runId, responseId: failed, text: 'Committed.\n' })
 
   render({
     _tag: 'EventAppended',
-    threadId,
     event: {
       _tag: 'ItemCompleted',
       sequence: 1,
@@ -120,11 +116,10 @@ const retriedResponse = (streamDeltas: boolean) => {
     },
   })
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId: failed, text: 'A database is' })
+  render({ _tag: 'TextDelta', runId, responseId: failed, text: 'A database is' })
 
   render({
     _tag: 'EventAppended',
-    threadId,
     event: {
       _tag: 'ResponseRetryScheduled',
       sequence: 2,
@@ -137,13 +132,12 @@ const retriedResponse = (streamDeltas: boolean) => {
     },
   })
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId: retried, text: 'A write-ahead log' })
+  render({ _tag: 'TextDelta', runId, responseId: retried, text: 'A write-ahead log' })
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId: retried, text: ' keeps it.\n' })
+  render({ _tag: 'TextDelta', runId, responseId: retried, text: ' keeps it.\n' })
 
   render({
     _tag: 'EventAppended',
-    threadId,
     event: {
       _tag: 'ItemCompleted',
       sequence: 3,
@@ -166,7 +160,6 @@ test('writes only committed text when deltas are not streamed', () => {
 })
 
 test('states no discard when a retry follows the commit of all streamed text', () => {
-  const threadId = ThreadId.make('thread')
   const runId = RunId.make('run')
   const responseId = ResponseId.make('failed')
   const output: Array<readonly ['stdout' | 'stderr', string]> = []
@@ -180,11 +173,10 @@ test('states no discard when a retry follows the commit of all streamed text', (
     { streamDeltas: true },
   )
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'Committed.\n' })
+  render({ _tag: 'TextDelta', runId, responseId, text: 'Committed.\n' })
 
   render({
     _tag: 'EventAppended',
-    threadId,
     event: {
       _tag: 'ItemCompleted',
       sequence: 1,
@@ -197,7 +189,6 @@ test('states no discard when a retry follows the commit of all streamed text', (
 
   render({
     _tag: 'EventAppended',
-    threadId,
     event: {
       _tag: 'ResponseRetryScheduled',
       sequence: 2,
@@ -247,32 +238,36 @@ const scenario = async () => {
 
   const database = join(project, 'threads.sqlite')
 
+  const output: Array<RunOutput> = []
+
   const runtime = harnessRuntimeLayer(database, project, {
     model: 'stub',
     thinking: 'low',
     speed: 'standard',
     systemPrompt: 'Read the marker.',
     toolMode: 'direct',
-  }).pipe(Layer.provide([provider.layer, workToolServices(database)]))
+  }).pipe(
+    Layer.provide([
+      provider.layer,
+      workToolServices(database),
+      Layer.succeed(RunObserver, (entry) => output.push(entry)),
+    ]),
+  )
 
   return Effect.runPromise(
     Effect.gen(function* () {
       const loop = yield* AgentLoop
-      const observation = yield* RunObservation
-      const queued = yield* observation.subscribe
       const id = ThreadId.make('read-marker')
 
       yield* loop.submit(id, 'Read marker.txt', 'Interrupt')
 
       yield* loop.run(id)
 
-      const output = yield* PubSub.takeAll(queued)
-
       const events = output.flatMap((entry) =>
         entry._tag === 'EventAppended' ? [entry.event] : [],
       )
 
-      return { output, events, usage: yield* observation.usage }
+      return { output, events }
     }).pipe(Effect.provide(runtime), Effect.scoped),
   )
 }
@@ -285,7 +280,7 @@ beforeAll(async () => {
 
 afterAll(() => rm(project, { recursive: true, force: true }))
 
-test('runs a work tool in the project and exposes committed events and usage', () => {
+test('runs a work tool in the project and observes each committed event in order', () => {
   expect(observed.events).toContainEqual(
     expect.objectContaining({
       _tag: 'ToolCallFinished',
@@ -296,13 +291,9 @@ test('runs a work tool in the project and exposes committed events and usage', (
 
   expect(observed.events.at(-1)?._tag).toBe('RunEnded')
 
-  expect(observed.usage).toEqual({
-    responses: 2,
-    input: 22,
-    output: 14,
-    cacheRead: 10,
-    cacheWrite: 6,
-  })
+  expect(observed.events.map(({ sequence }) => sequence)).toEqual(
+    observed.events.map((_, index) => index + 1),
+  )
 })
 
 test('prints committed assistant text only when no delta was printed for its response', () => {
@@ -326,7 +317,6 @@ test('prints committed assistant text only when no delta was printed for its res
 })
 
 test('does not attribute text from an ended response to a later cancellation', () => {
-  const threadId = ThreadId.make('thread')
   const runId = RunId.make('run')
   const responseId = ResponseId.make('ended')
   const output: Array<readonly ['stdout' | 'stderr', string]> = []
@@ -340,11 +330,10 @@ test('does not attribute text from an ended response to a later cancellation', (
     { streamDeltas: true },
   )
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'Truncated fragment' })
+  render({ _tag: 'TextDelta', runId, responseId, text: 'Truncated fragment' })
 
   render({
     _tag: 'EventAppended',
-    threadId,
     event: {
       _tag: 'ResponseEnded',
       sequence: 1,
@@ -359,7 +348,6 @@ test('does not attribute text from an ended response to a later cancellation', (
 
   render({
     _tag: 'EventAppended',
-    threadId,
     event: {
       _tag: 'ItemCompleted',
       sequence: 2,
@@ -372,7 +360,6 @@ test('does not attribute text from an ended response to a later cancellation', (
 
   render({
     _tag: 'EventAppended',
-    threadId,
     event: { _tag: 'RunCancelled', sequence: 3, recordedAt: null, runId },
   })
 
@@ -384,7 +371,6 @@ test('does not attribute text from an ended response to a later cancellation', (
 })
 
 test('marks streamed text discarded and ignores late deltas for the cancelled run', () => {
-  const threadId = ThreadId.make('thread')
   const runId = RunId.make('run')
   const responseId = ResponseId.make('response')
   const output: Array<readonly ['stdout' | 'stderr', string]> = []
@@ -398,15 +384,14 @@ test('marks streamed text discarded and ignores late deltas for the cancelled ru
     { streamDeltas: true },
   )
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId, text: 'A database is' })
+  render({ _tag: 'TextDelta', runId, responseId, text: 'A database is' })
 
   render({
     _tag: 'EventAppended',
-    threadId,
     event: { _tag: 'RunCancelled', sequence: 1, recordedAt: null, runId },
   })
 
-  render({ _tag: 'TextDelta', threadId, runId, responseId, text: ' still streaming' })
+  render({ _tag: 'TextDelta', runId, responseId, text: ' still streaming' })
 
   expect(output).toEqual([
     ['stdout', 'A database is'],

@@ -32,8 +32,16 @@ class InvalidModelSelection extends Data.TaggedError('InvalidModelSelection')<{
   readonly choices: ReadonlyArray<string>
 }> {}
 
-export const resolveModelSettings = Effect.fnUntraced(function* (selection: ModelSelection) {
-  const { models } = yield* ModelProvider
+type ModelOptions<Thinking, Speed> = {
+  readonly id: string
+  readonly thinkingLevels: ReadonlyArray<Thinking>
+  readonly speeds: ReadonlyArray<Speed>
+}
+
+export const selectModelSettings = Effect.fnUntraced(function* <
+  Thinking extends string,
+  Speed extends string,
+>(models: ReadonlyArray<ModelOptions<Thinking, Speed>>, selection: ModelSelection) {
   const model = models.find(({ id }) => id === selection.model)
 
   if (!model) {
@@ -66,6 +74,9 @@ export const resolveModelSettings = Effect.fnUntraced(function* (selection: Mode
 
   return { model: model.id, thinking, speed }
 })
+
+export const resolveModelSettings = (selection: ModelSelection) =>
+  Effect.flatMap(ModelProvider, ({ models }) => selectModelSettings(models, selection))
 
 export class ThreadSettingsOpenRun extends Data.TaggedError('ThreadSettingsOpenRun') {}
 

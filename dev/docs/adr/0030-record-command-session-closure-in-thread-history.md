@@ -50,6 +50,8 @@ If the CLI runs a thread whose sessions the server holds, the history reports th
 Pruning is reported at the next run start, not when it happens. After a crash, a process can still run even though Harness reports its session as lost.
 An earlier Harness version cannot decode these events. Upgrade the CLI and the server together.
 
+[ADR-0003](0003-run-agents-through-one-local-server.md) moved CLI runs to the server. Item 3 no longer applies, because the CLI holds no command sessions.
+
 ## References
 
 - [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) and [ADR-0019](0019-run-tools-without-approvals-or-a-sandbox.md).

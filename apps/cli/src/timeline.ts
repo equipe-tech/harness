@@ -1,14 +1,9 @@
-import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
-import type { ThreadStore } from '@harness/agent-loop/thread-store'
-import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
+import type { ResponseId, RunId } from '@harness/contracts/ids'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
-import type { RunOutput } from '@harness/thread-runtime/run-observation'
-import { Effect, Match } from 'effect'
+import type { ThreadOutput } from '@harness/contracts/workspace-rpc'
+import { Match } from 'effect'
 import type { Schema } from 'effect'
-
-import { terminalInline } from './terminal-inline.ts'
 
 const preview = (value: Schema.Json) => {
   const text = (typeof value === 'string' ? value : JSON.stringify(value))
@@ -98,7 +93,7 @@ const eventLine = (now: () => number) =>
     }),
   )
 
-type TimelineWriter = {
+export type TimelineWriter = {
   readonly text: (text: string) => void
   readonly line: (line: string) => void
 }
@@ -111,7 +106,7 @@ export const makeTimeline = (
   writer: TimelineWriter,
   now: () => number,
   { streamDeltas }: TimelineOptions,
-): ((entry: RunOutput) => void) => {
+): ((entry: ThreadOutput) => void) => {
   const describe = eventLine(now)
   let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
   let cancelledRun: RunId | undefined
@@ -120,7 +115,11 @@ export const makeTimeline = (
     | Pick<Extract<ThreadEvent, { _tag: 'QuestionAnswered' }>, 'runId' | 'toolCallId'>
     | undefined
 
-  const renderDelta = ({ responseId, runId, text }: Extract<RunOutput, { _tag: 'TextDelta' }>) => {
+  const renderDelta = ({
+    responseId,
+    runId,
+    text,
+  }: Extract<ThreadOutput, { _tag: 'TextDelta' }>) => {
     if (!streamDeltas || !text || runId === cancelledRun) {
       return
     }
@@ -218,53 +217,5 @@ export const makeTimeline = (
     }
 
     renderEventLine(event)
-  }
-}
-
-export const makeThreadTimeline = (
-  writer: TimelineWriter,
-  now: () => number,
-  {
-    id,
-    store,
-    streamDeltas,
-  }: TimelineOptions & {
-    readonly id: ThreadId
-    readonly store: Pick<ThreadStore['Service'], 'read'>
-  },
-) => {
-  const renderEntry = makeTimeline(writer, now, { streamDeltas })
-  let endSequence: number | undefined
-
-  const render = Effect.fnUntraced(function* (entry: RunOutput) {
-    if (entry.threadId !== id) {
-      return
-    }
-
-    if (entry._tag === 'EventAppended') {
-      const { event } = entry
-
-      if (event._tag === 'AttachmentsWithheld') {
-        const names = yield* store.read(id).pipe(
-          Effect.map((history) => projectAttachmentWithholdings(history).get(event.sequence)),
-          Effect.orElseSucceed(() => undefined),
-        )
-
-        return writer.line(terminalInline(attachmentWithholdingNotice(names ?? [])))
-      }
-
-      if (event._tag === 'RunEnded' || event._tag === 'RunCancelled') {
-        endSequence = event.sequence
-      }
-    }
-
-    renderEntry(entry)
-  })
-
-  return {
-    render,
-    get endSequence() {
-      return endSequence
-    },
   }
 }

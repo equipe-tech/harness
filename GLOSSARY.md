@@ -94,6 +94,14 @@ The highest thread event sequence a client has acknowledged seeing. It does not 
 **Live run owner**:
 A Harness process currently executing a run. A process that retains a paused run is not a live run owner.
 
+**Server**:
+The one Harness process per database that owns every run. The browser and the CLI are its clients.
+_Avoid_: Daemon, backend, host
+
+**Thread output**:
+The committed thread events and text deltas that the server streams to a client after a sequence. A client follows a thread to receive it.
+_Avoid_: Watch, which names the snapshot stream. Follow-up, which names an input delivery
+
 **Turn item**:
 One entry that a run adds to a thread, such as a message, a tool call, a tool result, or an approval request.
 _Avoid_: Event, block, part

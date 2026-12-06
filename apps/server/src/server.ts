@@ -11,14 +11,14 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { ByteSize, Effect, Layer, Redacted } from 'effect'
-import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import type { ProjectFolders } from './project-folders.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { workspaceHandlers } from './workspace-handlers.ts'
 import type { WorkspaceReader } from './workspace.ts'
-import { workspaceHandlers } from './workspace.ts'
 
 const web = new URL('../../web/', import.meta.url)
 
@@ -35,12 +35,28 @@ const fileResponse = (path: string) =>
 
 const denied = (status: 401 | 403) => HttpServerResponse.empty({ status, headers })
 
-const pages = (preview: boolean) =>
+const browserClient = Effect.promise(() =>
+  Bun.build({
+    entrypoints: [Bun.fileURLToPath(new URL('src/main.ts', web))],
+    target: 'browser',
+    minify: true,
+  }),
+).pipe(Effect.map(({ outputs: [script] }) => script))
+
+const pages = (preview: boolean, client: typeof browserClient) =>
   Layer.mergeAll(
     HttpRouter.add('GET', '/', fileResponse(preview ? 'index.html' : 'access.html')),
     HttpRouter.add('GET', '/app', fileResponse('index.html')),
     HttpRouter.add('POST', '/session', HttpServerResponse.empty({ status: 204 })),
-    HttpRouter.add('GET', '/main.js', fileResponse('dist/main.js')),
+    HttpRouter.add(
+      'GET',
+      '/main.js',
+      Effect.map(client, (script) =>
+        script === undefined
+          ? HttpServerResponse.empty({ status: 500 })
+          : HttpServerResponse.fromWeb(new Response(script)),
+      ),
+    ),
     HttpRouter.add('GET', '/tokens.css', fileResponse('src/tokens.css')),
     HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),
     HttpRouter.add('GET', '/geist.woff2', fileResponse('assets/geist.woff2')),
@@ -93,14 +109,19 @@ export const serveWorkspace = (options: {
   readonly folders: Layer.Layer<ProjectFolders>
   readonly execution?: Layer.Layer<ThreadExecution>
   readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
+  readonly socket?: string
 }) =>
   Effect.gen(function* () {
-    const server = yield* BunHttpServer.make({
-      hostname: '127.0.0.1',
-      port: options.port,
+    const limits = {
       maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
       websocket: { maxPayloadLength: 64 * 1024, highWaterMark: 128 * 1024 },
       gracefulShutdownTimeout: '1 second',
+    } as const
+
+    const server = yield* BunHttpServer.make({
+      hostname: '127.0.0.1',
+      port: options.port,
+      ...limits,
     })
 
     if (server.address._tag === 'UnixPathAddress') {
@@ -153,15 +174,21 @@ export const serveWorkspace = (options: {
       }),
     ).pipe(Layer.provide([runtime, authorization, RpcSerialization.layerJson]))
 
-    const routes = Layer.mergeAll(rpc, pages(expected === undefined)).pipe(
+    const client = yield* Effect.cached(browserClient)
+
+    const routes = Layer.mergeAll(rpc, pages(expected === undefined, client)).pipe(
       Layer.provide(requestGuard(url, expected)),
     )
 
-    yield* Layer.build(
-      HttpRouter.serve(routes, { disableListenLog: true, disableLogger: true }).pipe(
-        Layer.provide(Layer.succeed(HttpServer.HttpServer, server)),
-      ),
-    )
+    const app = yield* HttpRouter.toHttpEffect(routes)
+
+    yield* server.serve(app)
+
+    if (options.socket !== undefined) {
+      const local = yield* BunHttpServer.make({ unix: options.socket, ...limits })
+
+      yield* local.serve(app)
+    }
 
     return { url }
   })

@@ -36,13 +36,19 @@ Make sure Bun's global bin directory is on `PATH`. To use the default Codex mode
 bun run packages/provider-codex/scripts/sign-in.ts
 ```
 
-Change to the project directory and run a prompt:
+Start the local server and leave it running:
+
+```bash
+harness server
+```
+
+The server owns every run. Only one server can use a database at a time. In another terminal, change to the project directory and run a prompt:
 
 ```bash
 harness "Read the project instructions and explain how to run the tests."
 ```
 
-For Claude, sign in to Claude Code, keep `claude` on `PATH`, and pass `--model claude-opus-5-5`. Harness uses code mode by default. Pass `--tool-mode direct` to expose work tools directly. Tools run with your local permissions, without approvals or an OS sandbox.
+For Claude, sign in to Claude Code, keep `claude` on `PATH` for the server, and pass `--model claude-opus-5-5`. Harness uses code mode by default. Pass `--tool-mode direct` to expose work tools directly. Tools run with your local permissions, without approvals or an OS sandbox. They use the environment of the terminal that started the server.
 
 Harness writes assistant text to stdout and run status, errors, and the summary to stderr.
 
@@ -52,17 +58,17 @@ The summary counts completed model responses. Use the resume command printed at 
 harness --thread THREAD_ID "Now run the tests."
 ```
 
-Harness uses the original working directory even if you resume from another directory. It keeps the thread's model, thinking level, speed, and tool mode unless you pass a flag to change them. You cannot change those settings while a run is open. Omit the prompt to recover an open run or process pending input.
+Harness uses the original working directory even if you resume from another directory. It keeps the thread's model, thinking level, speed, and tool mode unless you pass a flag to change them. You cannot change those settings while a run is open. Omit the prompt to recover an open run, process pending input, or follow a run that the server already runs.
 
-Press Ctrl-C once to cancel an open run, even during resume startup. If there is no open run yet, the prompt stays queued for the next resume. Press Ctrl-C again to stop the command-session process groups and exit without waiting for cleanup. The CLI may have already printed the summary.
+Press Ctrl-C once to cancel the run. Press Ctrl-C again to exit without waiting for the server. A run that you do not cancel continues on the server after the CLI exits. A prompt can have at most 10,000 characters.
 
 ## Open the local web app
 
 Run `bun run preview` to open the design preview with sample threads. Open `http://127.0.0.1:9411/` in a browser.
 
-Run `bun run dev` instead to open your local threads. Open the URL printed by the server. Copy the token from the printed file path into the unlock form. After a server restart, the browser returns to the unlock form for the new token.
+Run `bun run dev` or `harness server` instead to open your local threads. Both start the same server, which bundles the web app on the first request. Open the URL printed by the server. Copy the token from the printed file path into the unlock form. After a server restart, the browser returns to the unlock form for the new token.
 
-Set `HARNESS_PORT` to change the listening port. Set `HARNESS_DATABASE` to use a different SQLite file. By default, the server uses `~/.harness/threads.sqlite`.
+Set `HARNESS_PORT` to change the listening port, or to `0` to let the system choose one. Set `HARNESS_DATABASE` to use a different SQLite file. By default, the server uses `~/.harness/threads.sqlite`. Set the same `HARNESS_DATABASE` for the CLI so that it finds that server.
 
 Select an existing thread to send a message with its saved settings. Press Enter to send and Shift+Enter for a new line. Leave the server running to keep the run active after closing or refreshing the browser. Select Stop to cancel a running thread or an open run that failed.
 
@@ -72,7 +78,7 @@ Select New chat to start a thread. Choose the project, branch, and machine below
 - Keep New worktree selected to work in a separate checkout under `~/.harness/worktrees/`.
 - Select another branch without New worktree to switch the project checkout. Harness refuses the switch if tracked files have changes.
 
-The CLI cancels runs that it starts. Stop in the browser cannot cancel a run that the CLI owns. The preview never runs an agent.
+The browser and the CLI show the same threads. Either one can cancel a run that the other started. The preview never runs an agent.
 
 ## Everyday commands
 

@@ -28,10 +28,7 @@ export const matchInput = (
   prior.text === text &&
   sameAttachmentIds(prior._tag === 'InputQueued' ? prior.attachments.map(({ id }) => id) : [], ids)
 
-export const validateInputAttachments = Effect.fnUntraced(function* (
-  count: number,
-  imageInput: boolean,
-) {
+const validateInputAttachments = Effect.fnUntraced(function* (count: number, imageInput: boolean) {
   if (count > attachmentCountLimit) {
     return yield* new AttachmentError({ reason: 'TooManyAttachments' })
   }

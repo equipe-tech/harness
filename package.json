@@ -16,7 +16,7 @@
   "type": "module",
   "scripts": {
     "commitlint": "commitlint",
-    "dev": "bun run --cwd apps/web build && bun apps/server/src/main.ts",
+    "dev": "bun apps/server/src/main.ts",
     "preview": "bun run dev --demo",
     "fix": "bun lint --fix && bun fmt",
     "prepare": "git config --unset-all core.hooksPath; hk install",

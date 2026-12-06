@@ -19,6 +19,7 @@ import {
 import { AgentLoop } from './agent-loop.ts'
 import { cancelSavedRun } from './run-cancellation.ts'
 import { projectTaskResult, TaskDelegation, taskInputId } from './task-delegation.ts'
+import { pendingInput } from './thread-projections.ts'
 import { projectPendingTasks, projectThreadStatus } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -367,6 +368,82 @@ test('cancels the run that accepted a task input and no later run of the worker'
         _tag: 'RunCancelled',
         runId: provider.requestAt(2).runId,
       })
+    }),
+  )
+})
+
+test('cancels the run that an answer resumed when the input of the answer is cancelled', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('ask', 'question', { question: 'Which folder?' }),
+        responseEnded('ToolUse'),
+      ),
+    stop,
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const reply = InputId.make('reply')
+
+      yield* loop.submit(thread, 'Count the files.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      yield* loop.submit(thread, 'The source folder.', 'Interrupt', reply)
+
+      yield* loop.cancelInput(thread, reply)
+
+      yield* loop.run(thread)
+
+      expect(provider.requests).toHaveLength(1)
+
+      expect((yield* store.read(thread)).at(-1)).toMatchObject({
+        _tag: 'RunCancelled',
+        runId: provider.requestAt(0).runId,
+      })
+    }),
+  )
+})
+
+test('cancels the waiting run that a queued input would join, so the input never runs', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('delegate', 'task-files', { task: 'Count the files.' }),
+        responseEnded('ToolUse'),
+      ),
+    stop,
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const later = InputId.make('later')
+
+      yield* loop.submit(thread, 'Measure the project.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      yield* loop.submit(thread, 'Count the lines too.', 'Interrupt', later)
+
+      yield* loop.cancelInput(thread, later)
+
+      yield* loop.run(thread)
+
+      const events = yield* store.read(thread)
+      const { runId: waiting } = provider.requestAt(0)
+
+      expect(provider.requests).toHaveLength(1)
+      expect(pendingInput(events)).toEqual([])
+      expect(projectPendingTasks(events, waiting)).toEqual([])
+
+      expect(events.at(-1)).toMatchObject({ _tag: 'RunCancelled', runId: waiting })
     }),
   )
 })

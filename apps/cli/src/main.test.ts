@@ -1,7 +1,16 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -56,6 +65,8 @@ const start = (
   })
 
 type HarnessProcess = ReturnType<typeof start>
+
+const servers = new Set<HarnessProcess>()
 
 const result = async (
   child: HarnessProcess,
@@ -146,6 +157,60 @@ const stop = (child: HarnessProcess) => {
   }
 }
 
+const serve = async (stateDirectory: string, env: Readonly<Record<string, string>> = {}) => {
+  const ready = Promise.withResolvers<void>()
+  const child = start(stateDirectory, home, ['server'], { HARNESS_PORT: '0', ...env })
+
+  servers.add(child)
+
+  const ending = result(child, {
+    stdout: collect(child.stdout, (text) => {
+      if (text.includes('Access token file: ')) {
+        ready.resolve()
+      }
+    }),
+  })
+
+  await Promise.race([
+    ready.promise,
+    ending.then(({ code, err }) => {
+      throw new Error(`The Harness server exited with ${code}.\n${err}`)
+    }),
+  ])
+
+  return {
+    ending,
+    close: async () => {
+      child.kill('SIGTERM')
+
+      await ending
+
+      servers.delete(child)
+    },
+  }
+}
+
+const withServer = async <A>(
+  stateDirectory: string,
+  env: Readonly<Record<string, string>>,
+  run: () => Promise<A>,
+) => {
+  const server = await serve(stateDirectory, env)
+
+  try {
+    return await run()
+  } finally {
+    await server.close()
+  }
+}
+
+const readHistory = (database: string, id: ThreadId) =>
+  Effect.runPromise(
+    Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
+    ),
+  )
+
 const startStreamingThread = async (state: string) => {
   const header = Promise.withResolvers<ThreadId>()
   const delta = Promise.withResolvers<void>()
@@ -156,9 +221,9 @@ const startStreamingThread = async (state: string) => {
     socket: { data: () => undefined, open: () => delta.resolve() },
   })
 
-  const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'], {
-    STUB_DELTA_SIGNAL_PORT: String(signal.port),
-  })
+  const server = await serve(state, { STUB_DELTA_SIGNAL_PORT: String(signal.port) })
+
+  const child = start(state, cwd, ['--model', 'claude-opus-5-5', 'hang'])
 
   const ending = result(child, {
     stderr: collect(child.stderr, (text) => {
@@ -176,9 +241,11 @@ const startStreamingThread = async (state: string) => {
       }),
     ])
 
-    return { child, id, ending }
+    return { child, id, ending, server }
   } catch (error) {
     stop(child)
+
+    await server.close()
 
     throw error
   } finally {
@@ -191,16 +258,8 @@ const observeConcurrency = async ({
   id,
   ending,
 }: Awaited<ReturnType<typeof startStreamingThread>>) => {
-  const contender = start(concurrencyHome, other, ['--thread', id, 'must not be queued'])
-
   const [duplicate, different] = await Promise.all([
-    result(contender, {
-      stderr: collect(contender.stderr, (text) => {
-        if (text.startsWith(`Thread ${id} in `)) {
-          stop(contender)
-        }
-      }),
-    }),
+    result(start(concurrencyHome, other, ['--thread', id, 'must not be queued'])),
     result(start(concurrencyHome, other, ['--model', 'claude-opus-5-5', 'different thread'])),
   ])
 
@@ -208,113 +267,16 @@ const observeConcurrency = async ({
 
   const cancelled = await ending
 
-  const history = await Effect.runPromise(
-    Effect.service(ThreadStore).pipe(
-      Effect.flatMap((store) => store.read(id)),
-      Effect.provide(ThreadStore.sqlite(filename)),
-    ),
-  )
+  const history = await readHistory(filename, id)
 
   return { duplicate, different, cancelled, history }
-}
-
-const observeForcedCancellation = async () => {
-  const connected = Promise.withResolvers<void>()
-  const disconnected = Promise.withResolvers<void>()
-  const running = Promise.withResolvers<void>()
-  let connections = 0
-  let disconnections = 0
-  let membersAtSecondSignal: number | undefined
-
-  const listener = Bun.listen({
-    hostname: '127.0.0.1',
-    port: 0,
-    socket: {
-      data: () => undefined,
-      open: () => {
-        connections += 1
-
-        if (connections === 2) {
-          connected.resolve()
-        }
-      },
-      close: () => {
-        disconnections += 1
-
-        if (disconnections === 2) {
-          disconnected.resolve()
-        }
-      },
-    },
-  })
-
-  const monitor = `await Bun.connect({hostname:"127.0.0.1", port:${listener.port}, socket:{data() {}, close() {process.exit(0)}}})`
-  const worker = `${JSON.stringify(process.execPath)} -e '${monitor}'`
-
-  const child = start(
-    join(home, 'forced-cancellation'),
-    cwd,
-    ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'hold-command'],
-    { STUB_COMMAND: `${worker} & exec ${worker}` },
-  )
-
-  const ending = result(child, {
-    stderr: collect(child.stderr, (text) => {
-      if (text.includes('Process running with session ID')) {
-        running.resolve()
-      }
-
-      if (membersAtSecondSignal === undefined && text.includes('Run cancelled.')) {
-        membersAtSecondSignal = connections - disconnections
-
-        child.kill('SIGINT')
-      }
-    }),
-  })
-
-  try {
-    return await Effect.runPromise(
-      Effect.gen(function* () {
-        yield* Effect.promise(() =>
-          Promise.race([
-            Promise.all([connected.promise, running.promise]),
-            ending.then(({ err }) => {
-              throw new Error(`Harness exited before the command group was running.\n${err}`)
-            }),
-          ]),
-        )
-
-        child.kill('SIGINT')
-
-        const cancelled = yield* Effect.promise(() => ending)
-
-        yield* Effect.promise(() => disconnected.promise)
-
-        return { cancelled, membersAtSecondSignal }
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: '30 seconds',
-          orElse: () =>
-            Effect.fail(
-              new Error(
-                `Detached command group: ${connections} connected, ${disconnections} disconnected.`,
-              ),
-            ),
-        }),
-      ),
-    )
-  } finally {
-    stop(child)
-
-    listener.stop(true)
-  }
 }
 
 const observeCancellationFailure = async () => {
   const state = join(home, 'cancel-write-failure')
   const database = join(state, '.harness', 'threads.sqlite')
 
-  const { child, id, ending } = await startStreamingThread(state)
+  const { child, id, ending, server } = await startStreamingThread(state)
 
   try {
     using sqlite = new Database(database)
@@ -329,16 +291,13 @@ const observeCancellationFailure = async () => {
 
     const cancelled = await ending
 
-    const history = await Effect.runPromise(
-      Effect.service(ThreadStore).pipe(
-        Effect.flatMap((store) => store.read(id)),
-        Effect.provide(ThreadStore.sqlite(database)),
-      ),
-    )
+    const history = await readHistory(database, id)
 
     return { cancelled, history }
   } finally {
     stop(child)
+
+    await server.close()
   }
 }
 
@@ -382,7 +341,11 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(provider)} "$@"
   ])
 })
 
-afterAll(() => rm(home, { recursive: true, force: true }))
+afterAll(async () => {
+  servers.forEach(stop)
+
+  await rm(home, { recursive: true, force: true })
+})
 
 describe('an image attachment', () => {
   const state = join(home, 'images')
@@ -400,57 +363,34 @@ describe('an image attachment', () => {
     await writeFile(file, imageUpload.bytes)
 
     const env = { STUB_LOG: log }
+    const flags = ['--model', 'claude-haiku-4-5-20251001', '--thinking', 'off']
 
-    first = await result(
-      start(
-        state,
-        cwd,
-        [
-          '--model',
-          'claude-haiku-4-5-20251001',
-          '--thinking',
-          'off',
+    await withServer(state, env, async () => {
+      first = await result(
+        start(state, cwd, [...flags, '--attach', file, '--attach', file, 'Read the image.']),
+      )
+
+      resumed = await result(start(state, other, ['--thread', threadFrom(first.err), 'Continue.']))
+
+      refusedName = await result(
+        start(state, cwd, [
+          ...flags,
           '--attach',
-          file,
-          '--attach',
-          file,
+          join(state, 'bad\u009bname.png'),
           'Read the image.',
-        ],
-        env,
-      ),
-    )
-
-    resumed = await result(
-      start(state, other, ['--thread', threadFrom(first.err), 'Continue.'], env),
-    )
+        ]),
+      )
+    })
 
     const version = join(state, 'old-version')
 
     await writeFile(version, '2.1.265')
 
-    fallback = await result(
-      start(state, other, ['--thread', threadFrom(first.err), 'Continue in fallback.'], {
-        ...env,
-        STUB_VERSION_FILE: version,
-      }),
-    )
-
-    refusedName = await result(
-      start(
-        state,
-        cwd,
-        [
-          '--model',
-          'claude-haiku-4-5-20251001',
-          '--thinking',
-          'off',
-          '--attach',
-          join(state, 'bad\u009bname.png'),
-          'Read the image.',
-        ],
-        env,
-      ),
-    )
+    await withServer(state, { ...env, STUB_VERSION_FILE: version }, async () => {
+      fallback = await result(
+        start(state, other, ['--thread', threadFrom(first.err), 'Continue in fallback.']),
+      )
+    })
 
     exchanges = await readFile(log, 'utf8')
 
@@ -458,19 +398,16 @@ describe('an image attachment', () => {
 
     await Promise.all(files.map((path) => writeFile(path, imageUpload.bytes.subarray(0, 8))))
 
-    withheld = await result(
-      start(
-        state,
-        other,
-        [
+    await withServer(state, { STUB_IMAGE_REJECTION: 'truncated' }, async () => {
+      withheld = await result(
+        start(state, other, [
           '--thread',
           threadFrom(first.err),
           ...files.flatMap((path) => ['--attach', path]),
           'Try these images.',
-        ],
-        { STUB_IMAGE_REJECTION: 'truncated' },
-      ),
-    )
+        ]),
+      )
+    })
   })
 
   test('sends repeatable image flags and reimports their bytes in a new Claude process', () => {
@@ -514,13 +451,6 @@ describe('a pending question', () => {
   const log = join(state, 'claude.ndjson')
   const database = join(state, '.harness', 'threads.sqlite')
 
-  const readHistory = (id: ThreadId) =>
-    Effect.runPromise(
-      Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-        Effect.provide(ThreadStore.sqlite(database)),
-      ),
-    )
-
   let asked: Awaited<ReturnType<typeof result>>
   let resumed: Awaited<ReturnType<typeof result>>
   let id: ThreadId
@@ -540,50 +470,48 @@ describe('a pending question', () => {
     return db.query('SELECT read_sequence FROM threads WHERE id = ?').values(id)
   }
 
-  beforeAll(async () => {
-    const env = { STUB_LOG: log }
+  beforeAll(() =>
+    withServer(state, { STUB_LOG: log }, async () => {
+      asked = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'ask-multiline']))
 
-    asked = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'ask-multiline'], env))
+      id = threadFrom(asked.err)
 
-    id = threadFrom(asked.err)
+      waiting = await readHistory(database, id)
 
-    waiting = await readHistory(id)
+      readWhileWaiting = readSequence()
 
-    readWhileWaiting = readSequence()
+      const key = new Bun.CryptoHasher('sha256').update(id).digest('hex')
+      const activity = join(state, '.harness', 'thread-locks', `${key}.lock.active`)
 
-    const key = new Bun.CryptoHasher('sha256').update(id).digest('hex')
-    const activity = join(state, '.harness', 'thread-locks', `${key}.lock.active`)
+      const savedActivity = await readFile(activity)
 
-    const savedActivity = await readFile(activity)
+      await writeFile(activity, 'not a SQLite file'.repeat(16))
 
-    await writeFile(activity, 'not a SQLite file'.repeat(16))
+      try {
+        blocked = await result(start(state, other, ['--thread', id, 'blue']))
 
-    try {
-      blocked = await result(start(state, other, ['--thread', id, 'blue'], env))
+        afterBlocked = await readHistory(database, id)
+      } finally {
+        await writeFile(activity, savedActivity)
+      }
 
-      afterBlocked = await readHistory(id)
-    } finally {
-      await writeFile(activity, savedActivity)
-    }
+      const image = join(state, 'question.png')
 
-    const image = join(state, 'question.png')
+      await writeFile(image, imageUpload.bytes)
 
-    await writeFile(image, imageUpload.bytes)
+      refusedImage = await result(start(state, other, ['--thread', id, '--attach', image, 'green']))
 
-    refusedImage = await result(
-      start(state, other, ['--thread', id, '--attach', image, 'green'], env),
-    )
+      attachmentDirectoryExists = existsSync(`${database}.attachments`)
 
-    attachmentDirectoryExists = existsSync(`${database}.attachments`)
+      resumed = await result(start(state, other, ['--thread', id, 'green']))
 
-    resumed = await result(start(state, other, ['--thread', id, 'green'], env))
+      answered = await readHistory(database, id)
 
-    answered = await readHistory(id)
+      readAfterAnswer = readSequence()
 
-    readAfterAnswer = readSequence()
-
-    exchanges = await readFile(log, 'utf8')
-  })
+      exchanges = await readFile(log, 'utf8')
+    }),
+  )
 
   test('refuses images before uploading any bytes for a pending question', () => {
     expect(refusedImage.code).toBe(1)
@@ -591,10 +519,10 @@ describe('a pending question', () => {
     expect(attachmentDirectoryExists).toBe(false)
   })
 
-  test('leaves the question unanswered when it cannot publish run activity', () => {
+  test('leaves the question unanswered when the server cannot publish run activity', () => {
     expect(blocked).toMatchObject({
       code: 1,
-      err: expect.stringContaining('Could not lock thread'),
+      err: expect.stringContaining('The Harness server could not complete the request.'),
     })
 
     expect(afterBlocked).toEqual(waiting)
@@ -658,32 +586,41 @@ describe('thread resume', () => {
   let idle: Awaited<ReturnType<typeof result>>
   let launches: string
   let models: string
+  let firstInput: ThreadEvent | undefined
 
-  beforeAll(async () => {
-    created = await result(
-      start(resumeHome, cwd, ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'first run']),
-    )
+  beforeAll(() =>
+    withServer(resumeHome, {}, async () => {
+      created = await result(
+        start(resumeHome, cwd, [
+          '--model',
+          'claude-opus-5-5',
+          '--tool-mode',
+          'direct',
+          '    first run\n',
+        ]),
+      )
 
-    id = threadFrom(created.err)
+      id = threadFrom(created.err)
 
-    createdPrompt = await readFile(promptFile, 'utf8')
-  })
+      const database = join(resumeHome, '.harness', 'threads.sqlite')
 
-  beforeAll(async () => {
-    await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
+      firstInput = (await readHistory(database, id)).at(0)
 
-    resumed = await result(start(resumeHome, other, ['--thread', id, 'ordered-read']))
+      createdPrompt = await readFile(promptFile, 'utf8')
 
-    resumedPrompt = await readFile(promptFile, 'utf8')
-  })
+      await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
 
-  beforeAll(async () => {
-    idle = await result(start(resumeHome, other, ['--thread', id]))
+      resumed = await result(start(resumeHome, other, ['--thread', id, 'ordered-read']))
 
-    launches = await readFile(join(resumeHome, 'launches'), 'utf8')
+      resumedPrompt = await readFile(promptFile, 'utf8')
 
-    models = await readFile(join(resumeHome, 'models'), 'utf8')
-  })
+      idle = await result(start(resumeHome, other, ['--thread', id]))
+
+      launches = await readFile(join(resumeHome, 'launches'), 'utf8')
+
+      models = await readFile(join(resumeHome, 'models'), 'utf8')
+    }),
+  )
 
   test('resumes with the original working directory and project instructions', () => {
     expect(created.code).toBe(0)
@@ -718,6 +655,10 @@ describe('thread resume', () => {
     ])
   })
 
+  test('sends the prompt with its leading and trailing whitespace', () => {
+    expect(firstInput).toMatchObject({ _tag: 'InputQueued', text: '    first run\n' })
+  })
+
   test('resumes with the stored model when --model is absent', () => {
     expect(models.trimEnd().split('\n')).toEqual(['claude-opus-5-5', 'claude-opus-5-5'])
   })
@@ -736,7 +677,9 @@ describe.each([
   beforeAll(async () => {
     const { id, catalog } = await seedOpenRun(state, 'gpt-6.2-sol', 'cli-settings-fixture')
 
-    resumed = await result(start(state, other, ['--thread', id, flag, value]))
+    resumed = await withServer(state, {}, () =>
+      result(start(state, other, ['--thread', id, flag, value])),
+    )
 
     saved = await Effect.runPromise(
       ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
@@ -767,8 +710,8 @@ describe('unavailable saved directory', () => {
   beforeAll(async () => {
     const { id, catalog, store } = await seedThread(state, 'claude-opus-5-5', directory)
 
-    resumed = await result(
-      start(state, other, ['--thread', id, '--tool-mode', 'direct', 'new input']),
+    resumed = await withServer(state, {}, () =>
+      result(start(state, other, ['--thread', id, '--tool-mode', 'direct', 'new input'])),
     )
 
     history = await Effect.runPromise(
@@ -792,6 +735,81 @@ describe('unavailable saved directory', () => {
   })
 })
 
+describe('an unreadable attachment on resume', () => {
+  const state = join(home, 'unreadable-attachment')
+  const flags = ['--tool-mode', 'direct', '--attach', join(state, 'missing.png')]
+  let resumed: Awaited<ReturnType<typeof result>>
+  let saved: Option.Option<StoredThread>
+
+  beforeAll(async () => {
+    const { id, catalog } = await seedThread(state, 'claude-opus-5-5')
+
+    resumed = await withServer(state, {}, () =>
+      result(start(state, other, ['--thread', id, ...flags, 'Read the image.'])),
+    )
+
+    saved = await Effect.runPromise(
+      ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
+    )
+  })
+
+  test('refuses the input before it saves the named settings', () => {
+    expect(resumed).toMatchObject({ code: 1, out: '' })
+    expect(saved).toMatchObject({ _tag: 'Some', value: { toolMode: 'code' } })
+  })
+})
+
+describe('an interrupt before the recovered input has a run', () => {
+  const state = join(home, 'early-interrupt')
+  let interrupted: Awaited<ReturnType<typeof result>>
+  let history: ReadonlyArray<ThreadEvent>
+
+  beforeAll(async () => {
+    const { id, store } = await seedThread(state, 'claude-opus-5-5')
+
+    await Effect.runPromise(
+      ThreadStore.use((events) =>
+        events.append(id, {
+          _tag: 'InputQueued',
+          attachments: [],
+          inputId: InputId.make('queued-input'),
+          text: 'hang',
+          delivery: 'Interrupt',
+        }),
+      ).pipe(Effect.provide(store)),
+    )
+
+    await withServer(state, {}, async () => {
+      const child = start(state, other, ['--thread', id])
+
+      interrupted = await result(child, {
+        stderr: collect(child.stderr, (text) => {
+          if (text === `Thread ${id} in ${cwd}\n`) {
+            process.kill(-child.pid, 'SIGINT')
+          }
+        }),
+      })
+    })
+
+    history = await Effect.runPromise(
+      ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
+    )
+  })
+
+  test('cancels the run that accepts the input and exits with 130', () => {
+    expect(interrupted).toMatchObject({
+      code: 130,
+      err: expect.stringContaining('Run cancelled.'),
+    })
+
+    expect(history.map(({ _tag }) => _tag)).toEqual([
+      'InputQueued',
+      'InputAccepted',
+      'RunCancelled',
+    ])
+  })
+})
+
 describe('open run recovery', () => {
   const state = join(home, 'open-recovery')
   let recovered: Awaited<ReturnType<typeof result>>
@@ -800,7 +818,7 @@ describe('open run recovery', () => {
   beforeAll(async () => {
     const { id, store } = await seedOpenRun(state, 'claude-opus-5-5')
 
-    recovered = await result(start(state, other, ['--thread', id]))
+    recovered = await withServer(state, {}, () => result(start(state, other, ['--thread', id])))
 
     history = await Effect.runPromise(
       ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
@@ -854,16 +872,18 @@ describe('active thread', () => {
     })
   })
 
-  afterAll(() => {
+  afterAll(async () => {
     if (streaming) {
       stop(streaming.child)
+
+      await streaming.server.close()
     }
   })
 
-  test('refuses a second process on an active thread but runs a different thread', () => {
+  test('refuses input for a thread that the server is running but runs a different thread', () => {
     expect(concurrency.duplicate).toMatchObject({
       code: 1,
-      err: expect.stringContaining('already open in another harness process'),
+      err: expect.stringContaining('The thread is busy with another run.'),
     })
 
     expect(concurrency.different).toMatchObject({
@@ -880,7 +900,7 @@ describe('active thread', () => {
     expect(lockTables).toEqual([])
   })
 
-  test('records cancellation before exiting with 130 on process group SIGINT', () => {
+  test('cancels the run on the server before exiting with 130 on SIGINT', () => {
     expect(concurrency.cancelled).toMatchObject({
       code: 130,
       out: '',
@@ -892,56 +912,6 @@ describe('active thread', () => {
   })
 })
 
-describe('forced cancellation', () => {
-  let cancellation: Awaited<ReturnType<typeof observeForcedCancellation>>
-
-  beforeAll(async () => {
-    cancellation = await observeForcedCancellation()
-  })
-
-  test('stops both members of a detached command group on the second SIGINT', () => {
-    expect(cancellation.membersAtSecondSignal).toBe(2)
-    expect(cancellation.cancelled.code).toBe(130)
-    expect(cancellation.cancelled.err).not.toContain(' | Responses: ')
-  })
-})
-
-describe('a command session that outlives its run', () => {
-  let exited: Awaited<ReturnType<typeof result>>
-  let history: ReadonlyArray<ThreadEvent>
-
-  beforeAll(async () => {
-    const state = join(home, 'session-closure')
-
-    exited = await result(
-      start(state, cwd, ['--model', 'claude-opus-5-5', '--tool-mode', 'direct', 'yield-command']),
-    )
-
-    history = await Effect.runPromise(
-      Effect.service(ThreadStore).pipe(
-        Effect.flatMap((store) => store.read(threadFrom(exited.err))),
-        Effect.provide(ThreadStore.sqlite(join(state, '.harness', 'threads.sqlite'))),
-      ),
-    )
-  })
-
-  test('is recorded and reported as closed when the CLI exits', () => {
-    const opened = history.flatMap((event) =>
-      event._tag === 'CommandSessionOpened' ? [event.sessionId] : [],
-    )
-
-    expect(opened).toHaveLength(1)
-    expect(exited.code).toBe(0)
-    expect(exited.err).toContain(`Command session ${opened[0]} closed.`)
-
-    expect(history.at(-1)).toMatchObject({
-      _tag: 'CommandSessionClosed',
-      sessionId: opened[0],
-      reason: 'Lost',
-    })
-  })
-})
-
 describe('cancellation write failure', () => {
   let cancellation: Awaited<ReturnType<typeof observeCancellationFailure>>
 
@@ -949,12 +919,75 @@ describe('cancellation write failure', () => {
     cancellation = await observeCancellationFailure()
   })
 
-  test('reports the write failure and exits with 130 without recording cancellation', () => {
+  test('reports the refused cancellation and exits with 130 without recording it', () => {
     expect(cancellation.cancelled).toMatchObject({
       code: 130,
-      err: expect.stringContaining('Could not cancel the run: could not append thread history.'),
+      err: expect.stringContaining('Could not cancel the run'),
     })
 
     expect(cancellation.history.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'InputAccepted'])
+  })
+})
+
+describe('server ownership', () => {
+  const state = join(home, 'ownership')
+  let absent: Awaited<ReturnType<typeof result>>
+  let second: Awaited<ReturnType<typeof result>>
+  let stateFiles: ReadonlyArray<string>
+  let threads: unknown
+  let linked: string
+
+  beforeAll(async () => {
+    const directory = join(state, '.harness')
+    const target = join(state, 'linked')
+
+    absent = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'no server']))
+
+    await mkdir(directory, { recursive: true })
+
+    await writeFile(target, 'kept')
+
+    await symlink(target, join(directory, 'threads.sqlite.server.json.draft'))
+
+    await withServer(state, {}, async () => {
+      second = await result(start(state, home, ['server'], { HARNESS_PORT: '0' }))
+    })
+
+    stateFiles = await readdir(directory)
+
+    linked = await readFile(target, 'utf8')
+
+    using database = new Database(join(directory, 'threads.sqlite'), { readonly: true })
+
+    threads = database.query('SELECT count(*) FROM threads').values()
+  })
+
+  test('tells the user to start the server and creates no thread without one', () => {
+    expect(absent).toMatchObject({
+      code: 1,
+      out: '',
+      err: 'Error: The Harness server is not running. Start it with `harness server`.\n',
+    })
+
+    expect(threads).toEqual([[0]])
+  })
+
+  test('publishes its address without writing through a link at the draft path', () => {
+    expect(linked).toBe('kept')
+    expect(stateFiles).not.toContain('threads.sqlite.server.json.draft')
+  })
+
+  test('refuses a second server for the same database and names the first', () => {
+    expect(second).toMatchObject({
+      code: 1,
+      err: expect.stringMatching(
+        /^Error: A Harness server already runs at http:\/\/127\.0\.0\.1:\d+\/ \(pid \d+\)\.\n$/u,
+      ),
+    })
+  })
+
+  test('removes the server address and the access token when the server stops', () => {
+    expect(stateFiles).not.toContain('threads.sqlite.server.json')
+    expect(stateFiles).not.toContain('threads.sqlite.access-token')
   })
 })

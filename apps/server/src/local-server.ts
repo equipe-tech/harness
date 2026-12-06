@@ -1,0 +1,127 @@
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import {
+  accessTokenFile,
+  harnessDatabase,
+  ServerState,
+  serverOwnerFile,
+  serverStateFile,
+} from '@harness/contracts/server-state'
+import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
+import { currentCodexAccount, liveProviders } from '@harness/thread-runtime/provider-runtime'
+import {
+  canonicalDatabase,
+  runtimeToolDefinitions,
+  threadCatalogLayer,
+} from '@harness/thread-runtime/thread-runtime'
+import { Config, Console, Data, Effect, FileSystem, Layer, Redacted, Schema } from 'effect'
+
+import { localProjectFolders } from './project-folders.ts'
+import { serveWorkspace } from './server.ts'
+import { threadCreationLayer } from './thread-creation.ts'
+import { threadExecutionLayer } from './thread-execution.ts'
+import { localWorkspace } from './workspace.ts'
+
+export class ServerOwnershipError extends Data.TaggedError('ServerOwnershipError')<{
+  readonly database: string
+  readonly reason: 'Owned' | 'Unavailable'
+}> {
+  override get message() {
+    return this.reason === 'Owned'
+      ? `Another Harness server already owns ${this.database}.`
+      : `Could not take ownership of ${this.database}.`
+  }
+}
+
+export const serverPort = Config.schema(
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
+  'HARNESS_PORT',
+).pipe(Config.withDefault(9411))
+
+const encodeState = Schema.encodeEffect(Schema.fromJsonString(ServerState))
+
+const publish = Effect.fnUntraced(function* (
+  database: string,
+  address: { readonly url: URL; readonly socket: string },
+  token: string,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const tokenFile = accessTokenFile(database)
+  const stateFile = serverStateFile(database)
+  const draft = `${stateFile}.draft`
+
+  const create = (file: string, content: string) =>
+    Effect.andThen(
+      fs.remove(file, { force: true }),
+      fs.writeFileString(file, content, { mode: 0o600, flag: 'wx' }),
+    )
+
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach([stateFile, tokenFile, draft], (file) => fs.remove(file, { force: true }), {
+      discard: true,
+    }).pipe(Effect.ignore),
+  )
+
+  yield* create(tokenFile, token)
+
+  yield* create(
+    draft,
+    yield* encodeState({ pid: process.pid, url: address.url.href, socket: address.socket }),
+  )
+
+  yield* fs.rename(draft, stateFile)
+
+  return tokenFile
+})
+
+const serve = Effect.fnUntraced(function* (database: string) {
+  const fs = yield* FileSystem.FileSystem
+  const port = yield* serverPort
+  const socket = join(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-' }), 'server.sock')
+  const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
+  const { models } = yield* ModelProvider.pipe(Effect.provide(liveProviders(homedir())))
+  const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
+  const tools = yield* runtimeToolDefinitions(database)
+
+  const server = yield* serveWorkspace({
+    port,
+    token: Redacted.make(token),
+    workspace: localWorkspace(database, catalog, { models, tools, currentCodexAccount }),
+    folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
+    execution: threadExecutionLayer(database, liveProviders, catalog).pipe(
+      Layer.provide(BunServices.layer),
+    ),
+    creation: threadCreationLayer(liveProviders).pipe(Layer.provide([catalog, BunServices.layer])),
+    socket,
+  })
+
+  const tokenFile = yield* publish(database, { url: server.url, socket }, token)
+
+  yield* Console.log(`Harness: ${server.url}\nAccess token file: ${tokenFile}`)
+
+  return yield* Effect.never
+})
+
+export const runLocalServer = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const database = yield* canonicalDatabase(yield* harnessDatabase)
+
+  yield* fs.makeDirectory(dirname(database), { recursive: true, mode: 0o700 })
+
+  return yield* SqliteFileLock.use((owner) =>
+    owner.exclusive(() => Effect.scoped(serve(database))),
+  ).pipe(
+    Effect.provide(SqliteFileLock.layer(serverOwnerFile(database), 0)),
+    Effect.catchTag('SqliteFileLockError', ({ reason }) =>
+      Effect.fail(
+        new ServerOwnershipError({
+          database,
+          reason: reason === 'Timeout' ? 'Owned' : 'Unavailable',
+        }),
+      ),
+    ),
+  )
+})

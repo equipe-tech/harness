@@ -21,20 +21,33 @@ export const threadSettingsUpdate =
     catalogLayer: ReturnType<typeof threadCatalogLayer>,
     fs: FileSystem.FileSystem,
   ) =>
-  ({ id, ...selection }: UpdateThreadSettings) =>
+  ({ id, ...changes }: UpdateThreadSettings) =>
     Effect.gen(function* () {
       const catalog = yield* ThreadCatalog
-      const saved = yield* catalog.find(id)
 
-      if (Option.isNone(saved)) {
-        return yield* new WorkspaceError({ reason: 'NotFound' })
-      }
+      const requested = Effect.flatMap(
+        catalog.find(id),
+        Option.match({
+          onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
+          onSome: ({ cwd, model, thinking, speed, toolMode }) =>
+            Effect.succeed({
+              cwd,
+              saved: { model, thinking, speed, toolMode },
+              selection: { model, thinking, speed, toolMode, ...changes },
+            }),
+        }),
+      )
 
-      if (sameThreadSettings(saved.value, selection)) {
+      const { cwd, saved, selection } = yield* requested
+
+      if (sameThreadSettings(saved, selection)) {
         return
       }
 
-      const { cwd } = saved.value
+      yield* fs.stat(cwd).pipe(
+        Effect.filterOrFail(({ type }) => type === 'Directory'),
+        Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
+      )
 
       yield* withThreadLock(
         database,
@@ -42,13 +55,14 @@ export const threadSettingsUpdate =
         Effect.gen(function* () {
           yield* catalog.ensureSettingsEditable(id)
 
+          const current = yield* requested
           const provider = yield* Layer.build(providers(cwd)).pipe(Effect.mapError(unavailable))
 
-          const chosen = yield* resolveModelSettings(selection).pipe(
+          const chosen = yield* resolveModelSettings(current.selection).pipe(
             Effect.provideContext(provider),
           )
 
-          yield* catalog.updateSettings(id, chosen)
+          yield* catalog.updateSettings(id, { ...chosen, toolMode: current.selection.toolMode })
         }).pipe(Effect.scoped),
       ).pipe(
         Effect.catchTag('ThreadLockError', ({ reason }) =>
