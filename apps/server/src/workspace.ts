@@ -203,12 +203,11 @@ const makeReader = Effect.fnUntraced(function* (filename: string) {
   const statusOf = (
     { id, readSequence }: typeof ThreadRow.Type,
     history: ReadonlyArray<ThreadEvent>,
-    sequence: number,
   ) =>
     (projectThreadRun(history).runId === undefined
       ? Effect.succeed(false)
       : threadRunIsLive(filename, id)
-    ).pipe(Effect.map((live) => projectThreadStatus(history, sequence, readSequence, live)))
+    ).pipe(Effect.map((live) => projectThreadStatus(history, readSequence, live)))
 
   return {
     GetWorkspace: () =>
@@ -217,7 +216,7 @@ const makeReader = Effect.fnUntraced(function* (filename: string) {
           Effect.forEach(
             rows,
             (row) =>
-              statusOf(row, row.lifecycle.map(toEvent), row.sequence).pipe(
+              statusOf(row, row.lifecycle.map(toEvent)).pipe(
                 Effect.map(({ status }) => toSummary(row, status, row.lastActivityAt)),
               ),
             { concurrency: 8 },
@@ -242,7 +241,7 @@ const makeReader = Effect.fnUntraced(function* (filename: string) {
 
         const last = history.at(-1)
         const sequence = last?.sequence ?? 0
-        const status = yield* statusOf(row, history, sequence).pipe(Effect.mapError(unavailable))
+        const status = yield* statusOf(row, history).pipe(Effect.mapError(unavailable))
         const { branch } = yield* readCheckout(row.cwd)
 
         const detail: ThreadDetail = {

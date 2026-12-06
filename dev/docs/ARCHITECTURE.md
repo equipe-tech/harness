@@ -92,7 +92,7 @@ The server keeps one `FileMutationLocks` and one `CommandSessions` for all brows
 
 If a provider failure leaves a browser run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next browser send in that thread resumes the same run and collects its retained cells. The CLI receives `Busy` during this hold. When the hold ends, the server closes the runtime and releases the lock.
 
-One projection supplies thread status to the sidebar and thread detail. A pending question takes precedence over a live run owner. An open run with no live owner is failed, even if the process exited without recording a pause. A failed end stays failed until the loop accepts later input. For other closed runs, the catalog's read sequence distinguishes unread work from idle threads.
+One projection supplies thread status to the sidebar and thread detail. A pending question takes precedence over a live run owner. An open run with no live owner is failed, even if the process exited without recording a pause. A failed end stays failed until the loop accepts later input. A successful run end above the catalog's read sequence is done. Queued input and cancellation do not count as a successful end.
 
 The CLI and server publish live execution with a separate SQLite activity file for the thread. The server can retain the run lock after failure without publishing activity. A status reader never attempts to acquire the run lock. The browser acknowledges the sequence of the selected thread through `MarkThreadRead`. The CLI acknowledges the terminal event it prints. See [ADR-0025](adr/0025-project-thread-status-from-history-and-ownership.md).
 

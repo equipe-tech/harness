@@ -197,7 +197,7 @@ test('reads saved thread history without pending input or private tool payloads'
         projectName: 'drafts',
         title: 'Untitled thread',
         provider: 'Codex',
-        status: 'Done',
+        status: 'Idle',
         lastActivityAt: null,
       },
     ],

@@ -70,7 +70,6 @@ const question = { runId, toolCallId, question: 'Which color?', options: ['blue'
 type Case = readonly [
   name: string,
   history: ReadonlyArray<ThreadEvent>,
-  sequence: number,
   readSequence: number,
   live: boolean,
   expected: Pick<ThreadDetail, 'status' | 'runStartedAt' | 'runId' | 'failure' | 'pendingQuestion'>,
@@ -80,7 +79,6 @@ const cases: ReadonlyArray<Case> = [
   [
     'a parked question waits without an owner',
     [accepted, waiting],
-    4,
     0,
     false,
     { status: 'Waiting', runId, runStartedAt: 100, pendingQuestion: question },
@@ -89,14 +87,12 @@ const cases: ReadonlyArray<Case> = [
     'a pending question takes precedence over a live owner',
     [accepted, waiting],
     4,
-    4,
     true,
     { status: 'Waiting', runId, runStartedAt: 100, pendingQuestion: question },
   ],
   [
     'an open run with a live owner keeps its first start time',
     [accepted, interrupted],
-    5,
     4,
     true,
     { status: 'Running', runId, runStartedAt: 100 },
@@ -104,7 +100,6 @@ const cases: ReadonlyArray<Case> = [
   [
     'an answered question does not hide resumed execution',
     [accepted, waiting, answered, paused],
-    6,
     5,
     true,
     { status: 'Running', runId, runStartedAt: 100 },
@@ -113,14 +108,12 @@ const cases: ReadonlyArray<Case> = [
     'retaining a paused run is not live execution',
     [accepted, paused],
     6,
-    6,
     false,
     { status: 'Failed', runId, runStartedAt: 100, failure },
   ],
   [
     'a dead process leaves an open run without a pause event',
     [accepted],
-    3,
     3,
     false,
     {
@@ -134,14 +127,12 @@ const cases: ReadonlyArray<Case> = [
     'a failed end stays failed after it is read',
     [accepted, failed],
     7,
-    7,
     false,
     { status: 'Failed', runStartedAt: 100, failure },
   ],
   [
     'queued input does not clear a failed end',
     [accepted, failed, queued],
-    8,
     0,
     true,
     { status: 'Failed', runStartedAt: 100, failure },
@@ -149,7 +140,6 @@ const cases: ReadonlyArray<Case> = [
   [
     'later accepted input replaces a failed end',
     [accepted, failed, queued, next],
-    9,
     7,
     true,
     { status: 'Running', runId: newRun, runStartedAt: 800 },
@@ -157,23 +147,29 @@ const cases: ReadonlyArray<Case> = [
   [
     'a successful end above the read sequence is done',
     [accepted, ended],
-    7,
     6,
     false,
     { status: 'Done', runStartedAt: 100 },
   ],
-  ['a read end is idle', [accepted, ended], 7, 7, false, { status: 'Idle', runStartedAt: 100 }],
+  ['a read end is idle', [accepted, ended], 7, false, { status: 'Idle', runStartedAt: 100 }],
   [
-    'cancellation clears a saved pause',
-    [accepted, paused, cancelled],
+    'a read end stays idle after another input is queued',
+    [accepted, ended, queued],
     7,
+    false,
+    { status: 'Idle', runStartedAt: 100 },
+  ],
+  ['queued input alone is idle', [queued], 0, false, { status: 'Idle', runStartedAt: null }],
+  [
+    'cancellation clears a saved pause without marking the run done',
+    [accepted, paused, cancelled],
     6,
     false,
-    { status: 'Done', runStartedAt: 100 },
+    { status: 'Idle', runStartedAt: 100 },
   ],
-  ['a new empty thread is idle', [], 0, 0, false, { status: 'Idle', runStartedAt: null }],
+  ['a new empty thread is idle', [], 0, false, { status: 'Idle', runStartedAt: null }],
 ]
 
-test.each(cases)('%s', (_name, history, sequence, readSequence, live, expected) => {
-  expect(projectThreadStatus(history, sequence, readSequence, live)).toEqual(expected)
+test.each(cases)('%s', (_name, history, readSequence, live, expected) => {
+  expect(projectThreadStatus(history, readSequence, live)).toEqual(expected)
 })

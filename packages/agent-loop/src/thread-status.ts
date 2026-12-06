@@ -19,6 +19,7 @@ const isRunLifecycleEvent = (event: ThreadEvent): event is RunLifecycleEvent =>
 type ThreadRun = {
   readonly runId?: RunId
   readonly lastRunId?: RunId
+  readonly completedSequence?: number
   readonly failure?: RunFailure
 }
 
@@ -39,7 +40,9 @@ export const projectThreadRun = (events: ReadonlyArray<ThreadEvent>): ThreadRun 
         failure: { reason: last.reason, message: last.message },
       }
     case 'RunEnded':
-      return last.failure === undefined ? { lastRunId } : { lastRunId, failure: last.failure }
+      return last.failure === undefined
+        ? { lastRunId, completedSequence: last.sequence }
+        : { lastRunId, failure: last.failure }
     case 'RunCancelled':
       return { lastRunId }
     default:
@@ -73,11 +76,10 @@ type ThreadStatus = Pick<
 
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,
-  sequence: number,
   readSequence: number,
   live: boolean,
 ): ThreadStatus => {
-  const { runId, lastRunId, failure } = projectThreadRun(events)
+  const { runId, lastRunId, completedSequence, failure } = projectThreadRun(events)
 
   const runStartedAt =
     events.find((event) => event._tag === 'InputAccepted' && event.runId === lastRunId)
@@ -112,7 +114,12 @@ export const projectThreadStatus = (
     }
   }
 
-  return failure === undefined
-    ? { status: sequence > readSequence ? 'Done' : 'Idle', runStartedAt }
-    : { status: 'Failed', runStartedAt, failure }
+  if (failure !== undefined) {
+    return { status: 'Failed', runStartedAt, failure }
+  }
+
+  return {
+    status: completedSequence !== undefined && completedSequence > readSequence ? 'Done' : 'Idle',
+    runStartedAt,
+  }
 }
