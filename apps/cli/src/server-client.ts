@@ -17,8 +17,9 @@ import {
 import type { FollowThread } from '@harness/contracts/workspace-rpc'
 import { canonicalDatabase } from '@harness/thread-runtime/thread-runtime'
 import { Context, Data, Effect, FileSystem, Layer, Option, Schema, Stream } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { RpcClientDefect, RpcClientError } from 'effect/rpc/RpcClientError'
 import { Socket } from 'effect/socket'
 
 import { CommandError } from './terminal-output.ts'
@@ -29,29 +30,80 @@ const decodeState = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerState
 
 export const localDatabase = Effect.flatMap(harnessDatabase, canonicalDatabase)
 
-export const readServerState = (database: string) =>
+export class UntrustedServerFile extends Data.TaggedError('UntrustedServerFile')<{
+  readonly path: string
+}> {}
+
+const readPrivateFile = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem
+  const info = yield* fs.stat(path)
+  const user = process.getuid?.()
+
+  if (
+    (info.mode & 0o022) !== 0 ||
+    (user !== undefined && Option.getOrUndefined(info.uid) !== user)
+  ) {
+    return yield* new UntrustedServerFile({ path })
+  }
+
+  return yield* fs.readFileString(path)
+})
+
+const publishedServer = (database: string) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const state = yield* decodeState(yield* fs.readFileString(serverStateFile(database)))
+    const path = serverStateFile(database)
+    const { pid, url: address } = yield* decodeState(yield* readPrivateFile(path))
+    const url = yield* Effect.try(() => new URL(address))
 
-    yield* Effect.try(() => process.kill(state.pid, 0))
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') {
+      return yield* new UntrustedServerFile({ path })
+    }
 
-    return state
-  }).pipe(Effect.option)
+    yield* Effect.try(() => process.kill(pid, 0))
+
+    return { pid, url }
+  }).pipe(
+    Effect.mapError((error) =>
+      error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
+    ),
+  )
+
+export const readServerState = (database: string) => Effect.option(publishedServer(database))
 
 const connect = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const database = yield* localDatabase
-  const state = yield* Effect.flatMap(readServerState(database), Effect.fromOption)
-  const token = yield* fs.readFileString(accessTokenFile(database))
-  const url = new URL(state.url)
+  const { pid, url } = yield* publishedServer(database)
+  const token = yield* readPrivateFile(accessTokenFile(database))
   const authorization = `Bearer ${token.trim()}`
+
+  const serving = publishedServer(database).pipe(
+    Effect.filterOrFail(
+      (current) => current.pid === pid && current.url.href === url.href,
+      () => new ServerNotRunning(),
+    ),
+    Effect.provideService(FileSystem.FileSystem, fs),
+  )
 
   const http = Layer.effect(
     HttpClient.HttpClient,
-    Effect.map(
-      HttpClient.HttpClient,
-      HttpClient.mapRequest(HttpClientRequest.setHeaders({ origin: url.origin, authorization })),
+    Effect.map(HttpClient.HttpClient, (client) =>
+      client.pipe(
+        HttpClient.transformResponse(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'error' }),
+        ),
+        HttpClient.mapRequestEffect((request) =>
+          serving.pipe(
+            Effect.as(HttpClientRequest.setHeaders(request, { origin: url.origin, authorization })),
+            Effect.mapError(
+              (cause) =>
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request, cause }),
+                }),
+            ),
+          ),
+        ),
+      ),
     ),
   ).pipe(Layer.provide(FetchHttpClient.layer))
 
@@ -86,12 +138,23 @@ const connect = Effect.gen(function* () {
     ...uploads,
     FollowThread: (request: FollowThread) =>
       Stream.unwrap(
-        Effect.map(RpcClient.make(WorkspaceLiveRpc), (rpc) =>
-          rpc.FollowThread(request, { headers: { authorization } }),
+        serving.pipe(
+          Effect.mapError(
+            (cause) =>
+              new RpcClientError({
+                reason: new RpcClientDefect({ message: 'The Harness server stopped.', cause }),
+              }),
+          ),
+          Effect.andThen(RpcClient.make(WorkspaceLiveRpc)),
+          Effect.map((rpc) => rpc.FollowThread(request, { headers: { authorization } })),
         ),
       ).pipe(Stream.provide(live)),
   }
-}).pipe(Effect.mapError(() => new ServerNotRunning()))
+}).pipe(
+  Effect.mapError((error) =>
+    error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
+  ),
+)
 
 export class ServerClient extends Context.Service<ServerClient, Effect.Success<typeof connect>>()(
   '@harness/cli/ServerClient',

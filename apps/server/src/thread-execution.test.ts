@@ -607,9 +607,13 @@ const settingsAcrossRestarts = Effect.gen(function* () {
 
     const unchanged = yield* rpc.GetThread({ id })
 
-    yield* rpc.UpdateThreadSettings({ id, ...replacementSettings })
+    yield* rpc.UpdateThreadSettings({ id, model: 'claude-fixture', thinking: 'high' })
 
-    return { missing, eventTable, invalid, unchanged }
+    const partial = yield* rpc.GetThread({ id })
+
+    yield* rpc.UpdateThreadSettings({ id, speed: 'fast' })
+
+    return { missing, eventTable, invalid, unchanged, partial }
   }).pipe(Effect.scoped)
 
   const restarted = yield* Effect.gen(function* () {
@@ -680,6 +684,11 @@ describe('thread settings across server restarts', () => {
     ])
 
     expect(observed.unchanged).toMatchObject(settings)
+  })
+
+  test('changes only the settings that an update names', () => {
+    expect(observed.partial).toMatchObject({ ...replacementSettings, speed: 'standard' })
+    expect(observed.saved).toMatchObject(replacementSettings)
   })
 
   test('uses the updated settings for the first run after restart', () => {

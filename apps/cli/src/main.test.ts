@@ -1,7 +1,16 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -577,6 +586,7 @@ describe('thread resume', () => {
   let idle: Awaited<ReturnType<typeof result>>
   let launches: string
   let models: string
+  let firstInput: ThreadEvent | undefined
 
   beforeAll(() =>
     withServer(resumeHome, {}, async () => {
@@ -586,11 +596,15 @@ describe('thread resume', () => {
           'claude-opus-5-5',
           '--tool-mode',
           'direct',
-          'first run',
+          '    first run\n',
         ]),
       )
 
       id = threadFrom(created.err)
+
+      const database = join(resumeHome, '.harness', 'threads.sqlite')
+
+      firstInput = (await readHistory(database, id)).at(0)
 
       createdPrompt = await readFile(promptFile, 'utf8')
 
@@ -639,6 +653,10 @@ describe('thread resume', () => {
       'Result (toolu_1) Completed: marker from the project',
       expect.stringContaining(`Resume: harness --thread ${id} | Responses: 2`),
     ])
+  })
+
+  test('sends the prompt with its leading and trailing whitespace', () => {
+    expect(firstInput).toMatchObject({ _tag: 'InputQueued', text: '    first run\n' })
   })
 
   test('resumes with the stored model when --model is absent', () => {
@@ -714,6 +732,81 @@ describe('unavailable saved directory', () => {
 
     expect(history).toEqual([])
     expect(saved).toMatchObject({ _tag: 'Some', value: { toolMode: 'code' } })
+  })
+})
+
+describe('an unreadable attachment on resume', () => {
+  const state = join(home, 'unreadable-attachment')
+  const flags = ['--tool-mode', 'direct', '--attach', join(state, 'missing.png')]
+  let resumed: Awaited<ReturnType<typeof result>>
+  let saved: Option.Option<StoredThread>
+
+  beforeAll(async () => {
+    const { id, catalog } = await seedThread(state, 'claude-opus-5-5')
+
+    resumed = await withServer(state, {}, () =>
+      result(start(state, other, ['--thread', id, ...flags, 'Read the image.'])),
+    )
+
+    saved = await Effect.runPromise(
+      ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
+    )
+  })
+
+  test('refuses the input before it saves the named settings', () => {
+    expect(resumed).toMatchObject({ code: 1, out: '' })
+    expect(saved).toMatchObject({ _tag: 'Some', value: { toolMode: 'code' } })
+  })
+})
+
+describe('an interrupt before the recovered input has a run', () => {
+  const state = join(home, 'early-interrupt')
+  let interrupted: Awaited<ReturnType<typeof result>>
+  let history: ReadonlyArray<ThreadEvent>
+
+  beforeAll(async () => {
+    const { id, store } = await seedThread(state, 'claude-opus-5-5')
+
+    await Effect.runPromise(
+      ThreadStore.use((events) =>
+        events.append(id, {
+          _tag: 'InputQueued',
+          attachments: [],
+          inputId: InputId.make('queued-input'),
+          text: 'hang',
+          delivery: 'Interrupt',
+        }),
+      ).pipe(Effect.provide(store)),
+    )
+
+    await withServer(state, {}, async () => {
+      const child = start(state, other, ['--thread', id])
+
+      interrupted = await result(child, {
+        stderr: collect(child.stderr, (text) => {
+          if (text === `Thread ${id} in ${cwd}\n`) {
+            process.kill(-child.pid, 'SIGINT')
+          }
+        }),
+      })
+    })
+
+    history = await Effect.runPromise(
+      ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
+    )
+  })
+
+  test('cancels the run that accepts the input and exits with 130', () => {
+    expect(interrupted).toMatchObject({
+      code: 130,
+      err: expect.stringContaining('Run cancelled.'),
+    })
+
+    expect(history.map(({ _tag }) => _tag)).toEqual([
+      'InputQueued',
+      'InputAccepted',
+      'RunCancelled',
+    ])
   })
 })
 
@@ -841,15 +934,32 @@ describe('server ownership', () => {
   let absent: Awaited<ReturnType<typeof result>>
   let second: Awaited<ReturnType<typeof result>>
   let stateFiles: ReadonlyArray<string>
+  let threads: unknown
+  let linked: string
 
   beforeAll(async () => {
+    const directory = join(state, '.harness')
+    const target = join(state, 'linked')
+
     absent = await result(start(state, cwd, ['--model', 'claude-opus-5-5', 'no server']))
+
+    await mkdir(directory, { recursive: true })
+
+    await writeFile(target, 'kept')
+
+    await symlink(target, join(directory, 'threads.sqlite.server.json.draft'))
 
     await withServer(state, {}, async () => {
       second = await result(start(state, home, ['server'], { HARNESS_PORT: '0' }))
     })
 
-    stateFiles = await readdir(join(state, '.harness'))
+    stateFiles = await readdir(directory)
+
+    linked = await readFile(target, 'utf8')
+
+    using database = new Database(join(directory, 'threads.sqlite'), { readonly: true })
+
+    threads = database.query('SELECT count(*) FROM threads').values()
   })
 
   test('tells the user to start the server and creates no thread without one', () => {
@@ -858,6 +968,13 @@ describe('server ownership', () => {
       out: '',
       err: 'Error: The Harness server is not running. Start it with `harness server`.\n',
     })
+
+    expect(threads).toEqual([[0]])
+  })
+
+  test('publishes its address without writing through a link at the draft path', () => {
+    expect(linked).toBe('kept')
+    expect(stateFiles).not.toContain('threads.sqlite.server.json.draft')
   })
 
   test('refuses a second server for the same database and names the first', () => {

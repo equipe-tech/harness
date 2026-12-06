@@ -47,21 +47,23 @@ const publish = Effect.fnUntraced(function* (database: string, url: URL, token: 
   const fs = yield* FileSystem.FileSystem
   const tokenFile = accessTokenFile(database)
   const stateFile = serverStateFile(database)
-  const draft = `${stateFile}.${process.pid}`
+  const draft = `${stateFile}.draft`
+
+  const create = (file: string, content: string) =>
+    Effect.andThen(
+      fs.remove(file, { force: true }),
+      fs.writeFileString(file, content, { mode: 0o600, flag: 'wx' }),
+    )
 
   yield* Effect.addFinalizer(() =>
-    Effect.forEach([stateFile, tokenFile], (file) => fs.remove(file, { force: true }), {
+    Effect.forEach([stateFile, tokenFile, draft], (file) => fs.remove(file, { force: true }), {
       discard: true,
     }).pipe(Effect.ignore),
   )
 
-  yield* fs.remove(tokenFile, { force: true })
+  yield* create(tokenFile, token)
 
-  yield* fs.writeFileString(tokenFile, token, { mode: 0o600, flag: 'wx' })
-
-  yield* fs.writeFileString(draft, yield* encodeState({ pid: process.pid, url: url.href }), {
-    mode: 0o600,
-  })
+  yield* create(draft, yield* encodeState({ pid: process.pid, url: url.href }))
 
   yield* fs.rename(draft, stateFile)
 

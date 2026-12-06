@@ -107,18 +107,26 @@ const createThread = Effect.fnUntraced(function* (args: ThreadArguments, text: s
   return { id, cwd: project.path, after: 0, inputId, runId: undefined } satisfies ThreadSession
 })
 
-const saveSettings = Effect.fnUntraced(function* (detail: ThreadDetail, flags: SettingsFlags) {
+const namedSettings = ({ model, thinking, speed, toolMode }: SettingsFlags) => ({
+  ...Option.match(model, { onNone: () => ({}), onSome: (value) => ({ model: value }) }),
+  ...Option.match(thinking, { onNone: () => ({}), onSome: (value) => ({ thinking: value }) }),
+  ...Option.match(speed, { onNone: () => ({}), onSome: (value) => ({ speed: value }) }),
+  ...Option.match(toolMode, { onNone: () => ({}), onSome: (value) => ({ toolMode: value }) }),
+})
+
+const requestSettings = Effect.fnUntraced(function* (detail: ThreadDetail, flags: SettingsFlags) {
   if (!changesSettings(flags)) {
-    return detail.imageInput === true
+    return { imageInput: detail.imageInput === true, save: Effect.void }
   }
 
   const server = yield* ServerClient
   const { models } = yield* server.GetNewChat()
-  const { imageInput, ...settings } = yield* selectSettings(models, detail, flags)
+  const { imageInput } = yield* selectSettings(models, detail, flags)
 
-  yield* server.UpdateThreadSettings({ id: detail.id, ...settings })
-
-  return imageInput
+  return {
+    imageInput,
+    save: server.UpdateThreadSettings({ id: detail.id, ...namedSettings(flags) }),
+  }
 })
 
 const resumeThread = Effect.fnUntraced(function* (
@@ -145,7 +153,11 @@ const resumeThread = Effect.fnUntraced(function* (
       return yield* new WorkspaceError({ reason: 'QuestionAttachmentsUnsupported' })
     }
 
-    const attachmentIds = yield* uploadPaths(args.attach, yield* saveSettings(detail, args))
+    const settings = yield* requestSettings(detail, args)
+    const attachmentIds = yield* uploadPaths(args.attach, settings.imageInput)
+
+    yield* settings.save
+
     const session = { id, cwd: detail.cwd, after: detail.sequence }
 
     if (Option.isNone(text)) {
@@ -161,9 +173,9 @@ const resumeThread = Effect.fnUntraced(function* (
 })
 
 const validPrompt = (args: ThreadArguments) => {
-  const text = Option.map(args.prompt, (prompt) => prompt.trim())
+  const text = args.prompt
 
-  if (Option.isSome(text) && !text.value) {
+  if (Option.isSome(text) && !text.value.trim()) {
     return Effect.fail(new CommandError({ message: 'The prompt must not be empty.' }))
   }
 
@@ -224,6 +236,12 @@ const run = Command.make('harness', parameters, (args) =>
             reason === 'OpenRun'
               ? 'Cannot change --model, --thinking, --speed, or --tool-mode while the thread has an open run.'
               : workspaceErrorMessage({ reason: 'InvalidSettings' }),
+          ),
+        ),
+      UntrustedServerFile: ({ path }) =>
+        Effect.sync(() =>
+          reportError(
+            `Harness does not trust ${JSON.stringify(path)}. Another user owns the file or can change it.`,
           ),
         ),
       ServerNotRunning: () =>

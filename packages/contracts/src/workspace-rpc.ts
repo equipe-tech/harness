@@ -112,9 +112,9 @@ const ToolMode = Schema.Literals(['code', 'direct'])
 
 export const UpdateThreadSettings = Schema.Struct({
   id: ThreadId,
-  model: Schema.String,
-  thinking: Schema.String,
-  speed: Schema.String,
+  model: Schema.optionalKey(Schema.String),
+  thinking: Schema.optionalKey(Schema.String),
+  speed: Schema.optionalKey(Schema.String),
   toolMode: Schema.optionalKey(ToolMode),
 })
 
@@ -125,7 +125,7 @@ export const threadInputLength = 10_000
 export const SubmitThreadInput = Schema.Struct({
   id: ThreadId,
   inputId: InputId.check(Schema.isMaxLength(100)),
-  text: Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(threadInputLength)),
+  text: Schema.String.check(Schema.isPattern(/\S/u), Schema.isMaxLength(threadInputLength)),
   attachmentIds: Schema.optionalKey(
     Schema.Array(AttachmentId).check(Schema.isMaxLength(attachmentCountLimit)),
   ),

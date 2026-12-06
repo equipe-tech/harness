@@ -1,0 +1,102 @@
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { accessTokenFile, serverStateFile } from '@harness/contracts/server-state'
+import { ConfigProvider, Context, Effect, FileSystem, Layer } from 'effect'
+import type { Scope } from 'effect'
+
+import { ServerClient } from './server-client.ts'
+
+const fixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-client-' })
+  const database = join(directory, 'threads.sqlite')
+  const stateFile = serverStateFile(database)
+  const authorizations: Array<string | null> = []
+
+  const listener = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: (request) => {
+          authorizations.push(request.headers.get('authorization'))
+
+          return new Response(null, { status: 500 })
+        },
+      }),
+    ),
+    (server) => Effect.promise(() => server.stop(true)),
+  )
+
+  const publish = (url: string) =>
+    fs.writeFileString(stateFile, JSON.stringify({ pid: process.pid, url }), { mode: 0o600 })
+
+  yield* fs.writeFileString(accessTokenFile(database), 'fixture-token', { mode: 0o600 })
+
+  yield* publish(listener.url.href)
+
+  const client = Layer.build(
+    ServerClient.layer.pipe(
+      Layer.provide(
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HARNESS_DATABASE: database } })),
+      ),
+    ),
+  ).pipe(Effect.map(Context.get(ServerClient)))
+
+  return { fs, stateFile, authorizations, publish, client }
+})
+
+const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
+  Effect.runPromise(
+    program.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
+  )
+
+test('sends the access token to the published server and stops when that server is gone', async () => {
+  const authorizations = await run(
+    Effect.gen(function* () {
+      const { fs, stateFile, authorizations: seen, client } = yield* fixture
+      const server = yield* client
+
+      yield* Effect.exit(server.GetNewChat())
+
+      yield* fs.remove(stateFile)
+
+      yield* Effect.exit(server.GetNewChat())
+
+      return seen
+    }),
+  )
+
+  expect(authorizations).toEqual(['Bearer fixture-token'])
+})
+
+test('refuses a server address file that another user can change', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { fs, stateFile, authorizations, client } = yield* fixture
+
+      yield* fs.chmod(stateFile, 0o666)
+
+      return { refused: yield* Effect.flip(client), authorizations }
+    }),
+  )
+
+  expect(result.refused._tag).toBe('UntrustedServerFile')
+  expect(result.authorizations).toEqual([])
+})
+
+test('refuses a server address outside the loopback interface', async () => {
+  const refused = await run(
+    Effect.gen(function* () {
+      const { publish, client } = yield* fixture
+
+      yield* publish('http://192.0.2.1:9411/')
+
+      return yield* Effect.flip(client)
+    }),
+  )
+
+  expect(refused._tag).toBe('UntrustedServerFile')
+})

@@ -40,12 +40,18 @@ const failureOf = (event: ThreadEvent): RunFailure | undefined => {
 
 const makeProgress = (runId: RunId | undefined) => {
   const usage = { responses: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  const started = Deferred.makeUnsafe<void>()
   let outputs = 0
   let endSequence: number | undefined
   let currentRun = runId
 
+  if (runId !== undefined) {
+    Deferred.doneUnsafe(started, Effect.void)
+  }
+
   return {
     usage,
+    started: Deferred.await(started),
     get outputs() {
       return outputs
     },
@@ -61,6 +67,8 @@ const makeProgress = (runId: RunId | undefined) => {
     record: (event: ThreadEvent) => {
       if ('runId' in event) {
         currentRun = event.runId
+
+        Deferred.doneUnsafe(started, Effect.void)
       }
 
       if (event._tag === 'RunEnded' || event._tag === 'RunCancelled') {
@@ -171,27 +179,30 @@ export const followThread = Effect.fnUntraced(function* (
     })
   }
 
-  const cancel = Effect.suspend(() => {
-    if (inputId !== undefined) {
-      return server.CancelThreadInput({ id, inputId })
-    }
+  const cancel = (following: Fiber.Fiber<void, WorkspaceError | RpcClientError>) =>
+    Effect.gen(function* () {
+      if (inputId !== undefined) {
+        return yield* server.CancelThreadInput({ id, inputId })
+      }
 
-    return progress.runId === undefined
-      ? Effect.void
-      : server.CancelThreadRun({ id, runId: progress.runId })
-  }).pipe(
-    Effect.as(true),
-    Effect.catch(() =>
-      Effect.sync(() => {
-        reportError(
-          'Could not cancel the run: the Harness server did not record the cancellation.',
-          writer.line,
-        )
+      yield* Effect.raceFirst(progress.started, Fiber.await(following))
 
-        return false
-      }),
-    ),
-  )
+      if (progress.runId !== undefined) {
+        yield* server.CancelThreadRun({ id, runId: progress.runId })
+      }
+    }).pipe(
+      Effect.as(true),
+      Effect.catch(() =>
+        Effect.sync(() => {
+          reportError(
+            'Could not cancel the run: the Harness server did not record the cancellation.',
+            writer.line,
+          )
+
+          return false
+        }),
+      ),
+    )
 
   const following = yield* server
     .FollowThread({ id, after, resume: inputId === undefined })
@@ -199,7 +210,7 @@ export const followThread = Effect.fnUntraced(function* (
 
   yield* Effect.raceFirst(Fiber.await(following), Deferred.await(interrupted))
 
-  if ((yield* Deferred.isDone(interrupted)) && !(yield* cancel)) {
+  if ((yield* Deferred.isDone(interrupted)) && !(yield* cancel(following))) {
     yield* Fiber.interrupt(following)
   }
 
