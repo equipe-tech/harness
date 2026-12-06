@@ -253,6 +253,20 @@ test('marks a command that exits with an error code as failed in each result for
   ])
 })
 
+test('names a tool call that restart retired before it started', () => {
+  const [, work] = projectTimeline(
+    history([
+      ...input,
+      call('patch', 'apply_patch', { input: '*** Begin Patch' }),
+      finished('patch', { _tag: 'NotRunAfterRestart' }),
+    ]),
+  )
+
+  expect(work).toMatchObject({
+    steps: [{ name: 'apply_patch', kind: 'Edit', status: 'Interrupted', startedAt: null }],
+  })
+})
+
 test('keeps the work block open while its run can still add steps', () => {
   const [, work] = projectTimeline(
     history([
