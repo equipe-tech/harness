@@ -189,6 +189,66 @@ test('finishes a resumed run after the follower that resumed it disconnects', as
   expect(followed.at(-1)).toBe('RunEnded')
 })
 
+test('a late follower keeps the open item text after a later item commits first', async () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        { _tag: 'TextDelta', itemIndex: 0, text: 'First ' },
+        { _tag: 'TextDelta', itemIndex: 1, text: 'Second.' },
+        { _tag: 'ItemClosed', itemIndex: 1, item: { _tag: 'AssistantText', text: 'Second.' } },
+      ).pipe(
+        Stream.concat(
+          Stream.unwrap(
+            signal(entered).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(
+                Stream.make(
+                  { _tag: 'TextDelta', itemIndex: 0, text: 'draft.' },
+                  {
+                    _tag: 'ItemClosed',
+                    itemIndex: 0,
+                    item: { _tag: 'AssistantText', text: 'First draft.' },
+                  },
+                  responseEnded(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+  ])
+
+  const followed = await run(
+    Effect.gen(function* () {
+      const { id, execution } = yield* fixture(provider)
+
+      yield* Deferred.await(entered)
+
+      const following = yield* execution
+        .follow({ id, after: 0, resume: false })
+        .pipe(Stream.runCollect, Effect.forkChild({ startImmediately: true }))
+
+      yield* Deferred.succeed(release, undefined)
+
+      return tags(yield* Fiber.join(following))
+    }),
+  )
+
+  expect(followed).toEqual([
+    'InputQueued',
+    'InputAccepted',
+    'ItemCompleted',
+    'First ',
+    'draft.',
+    'ItemCompleted',
+    'ResponseEnded',
+    'RunEnded',
+  ])
+})
+
 test('reports a busy thread to a follower whose resume cannot take the thread lock', async () => {
   const provider = scriptedProvider([() => Stream.make(assistantText('Done.'), responseEnded())])
 

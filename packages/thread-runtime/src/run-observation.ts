@@ -10,7 +10,15 @@ export type RunOutput =
       readonly threadId: ThreadId
       readonly runId: RunId
       readonly responseId: ResponseId
+      readonly itemIndex?: number | undefined
       readonly text: string
+    }
+  | {
+      readonly _tag: 'TextClosed'
+      readonly threadId: ThreadId
+      readonly runId: RunId
+      readonly responseId: ResponseId
+      readonly itemIndex?: number | undefined
     }
   | { readonly _tag: 'EventAppended'; readonly threadId: ThreadId; readonly event: ThreadEvent }
 
@@ -51,21 +59,31 @@ export const observeRun = Layer.effectContext(
     }).pipe(
       Context.add(ModelProvider, {
         ...provider,
-        stream: (request) =>
-          provider.stream(request).pipe(
-            Stream.tap((event) =>
-              event._tag === 'TextDelta'
-                ? Effect.sync(() =>
-                    observe({
-                      ...event,
-                      threadId: request.threadId,
-                      runId: request.runId,
-                      responseId: request.responseId,
-                    }),
-                  )
-                : Effect.void,
-            ),
-          ),
+        stream: (request) => {
+          const { threadId, runId, responseId } = request
+
+          return provider.stream(request).pipe(
+            Stream.tap((event) => {
+              if (event._tag === 'TextDelta') {
+                const { itemIndex, text } = event
+
+                return Effect.sync(() =>
+                  observe({ _tag: 'TextDelta', threadId, runId, responseId, itemIndex, text }),
+                )
+              }
+
+              if (event._tag === 'ItemClosed' && event.item._tag === 'AssistantText') {
+                const { itemIndex } = event
+
+                return Effect.sync(() =>
+                  observe({ _tag: 'TextClosed', threadId, runId, responseId, itemIndex }),
+                )
+              }
+
+              return Effect.void
+            }),
+          )
+        },
       }),
     )
   }),

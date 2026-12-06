@@ -153,6 +153,7 @@ const signedHistory: ProviderEvent = {
     _tag: 'AssistantText',
     text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"first answer","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
   },
+  itemIndex: 0,
 }
 
 test('accepts import confirmation one millisecond before the deadline', () => {
@@ -177,6 +178,7 @@ test('replays thinking as text on alias refusal but times out and retires a quie
       _tag: 'AssistantText',
       text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"text","text":"old thought"},{"type":"text","text":"first answer","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
     },
+    itemIndex: 0,
   })
 
   expect(scenarios[3]).toMatchObject({
@@ -192,5 +194,6 @@ test('gives each held history frame its own confirmation deadline', () => {
       _tag: 'AssistantText',
       text: '[{"type":"user","content":[{"type":"text","text":"original"}]},{"type":"assistant","content":[{"type":"thinking","thinking":"old thought","signature":"keep-me"},{"type":"text","text":"first answer"}]},{"type":"user","content":[{"type":"text","text":"follow-up"}]},{"type":"assistant","content":[{"type":"text","text":"second answer","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]',
     },
+    itemIndex: 0,
   })
 })

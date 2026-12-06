@@ -320,7 +320,7 @@ export const streamEpisode = (
   let candidate: ResponseEnd | undefined
   let hasClaim = false
   let pending = previous
-  let unconfirmed: Array<ResponseItem> = []
+  let unconfirmed: Array<Extract<ProviderEvent, { _tag: 'ItemClosed' }>> = []
   let malformedBlock = false
   const items: Array<ResponseItem> = []
 
@@ -329,14 +329,14 @@ export const streamEpisode = (
 
   const handoff = () => (candidate && hasClaim ? finish(candidate, exchange) : Effect.succeed([]))
 
-  const closeItem = (item: ResponseItem) => {
+  const closeItem = ({ item, itemIndex }: Extract<ProviderEvent, { _tag: 'ItemClosed' }>) => {
     const closed = item._tag === 'ToolCall' ? exchange.register(item) : item
 
     if (!closed) {
       return Effect.fail(invalidResponse('Claude repeated a streamed tool call ID.'))
     }
 
-    unconfirmed.push(closed)
+    unconfirmed.push({ _tag: 'ItemClosed', item: closed, itemIndex })
 
     return Effect.void
   }
@@ -350,9 +350,9 @@ export const streamEpisode = (
 
     unconfirmed = []
 
-    items.push(...confirmed)
+    items.push(...confirmed.map(({ item }) => item))
 
-    return Effect.succeed(confirmed.map((item): ProviderEvent => ({ _tag: 'ItemClosed', item })))
+    return Effect.succeed<ReadonlyArray<ProviderEvent>>(confirmed)
   })
 
   const reduce = Effect.fnUntraced(function* (api: ApiEvent) {
@@ -394,7 +394,7 @@ export const streamEpisode = (
     }
 
     if (event._tag === 'ItemClosed') {
-      yield* closeItem(event.item)
+      yield* closeItem(event)
 
       return confirmed
     }

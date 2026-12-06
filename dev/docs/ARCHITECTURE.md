@@ -219,6 +219,8 @@ One workspace watcher per server shares reads across subscribers and stops when 
 
 `WatchThread` starts each subscription with a `Detail` frame, including after a reconnect. The detail includes any assistant text that has streamed but is not yet in the thread history. The HTTP `GetThread` response omits uncommitted text.
 
+The server keeps the uncommitted text of a response as one draft per provider item. Each provider reports the output or content block index with its text deltas and closed items. The run observer reports each closed text item before the item commits. A committed text item therefore removes only its own draft, even when a later item closes first. The follower stream and the `Streaming` frames keep their format and carry the remaining drafts as one text.
+
 Observed appends, ownership changes, and thread commands wake the thread's watchers. A durable wake checks the revision. It reads the detail if the revision changed or the observed event sequence is ahead of the last detail. A two-second tick catches changes without a hint, such as a quota expiry. One wake slot per watcher coalesces hints instead of queuing events.
 
 The watcher retains only the saved events it may need to reconcile uncommitted text. If the provider sends text before the observer sees an event, the watcher uses the first saved event for that response as the start of reconciliation. If there is no such event, it retains none. If the observer outpaces three detail reads, the watcher sends the third saved detail without uncommitted text and tries again on the next wake.

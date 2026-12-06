@@ -155,8 +155,8 @@ test('streams text, signed reasoning, multiple closed tool calls and one termina
   expect(await invoke(() => Effect.succeed(chunked(data)))).toMatchObject({
     _tag: 'Success',
     success: [
-      { _tag: 'TextDelta', text: 'Café' },
-      { _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'Café' } },
+      { _tag: 'TextDelta', text: 'Café', itemIndex: 0 },
+      { _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'Café' }, itemIndex: 0 },
       {
         _tag: 'ItemClosed',
         item: {

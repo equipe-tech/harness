@@ -115,8 +115,15 @@ const closeBlock = (draft: Draft, model: string | undefined): Option.Option<Resp
   }
 }
 
-const textTransition = (state: ResponseState, draft: Draft, text?: string): Transition =>
-  draft._tag === 'AssistantText' && text ? { state, event: { _tag: 'TextDelta', text } } : { state }
+const textTransition = (
+  state: ResponseState,
+  draft: Draft,
+  itemIndex: number,
+  text?: string,
+): Transition =>
+  draft._tag === 'AssistantText' && text
+    ? { state, event: { _tag: 'TextDelta', text, itemIndex } }
+    : { state }
 
 const openBlock = (state: ResponseState, event: ApiEvent, index: number): Transition => {
   const started = startBlock(event.content_block)
@@ -132,6 +139,7 @@ const openBlock = (state: ResponseState, event: ApiEvent, index: number): Transi
   const transition = textTransition(
     { ...state, drafts },
     started,
+    index,
     started._tag === 'AssistantText' ? started.text : undefined,
   )
 
@@ -155,7 +163,7 @@ const blockTransition = (state: ResponseState, event: ApiEvent, index: number): 
   if (event.type === 'content_block_delta' && event.delta) {
     drafts.set(index, applyDelta(draft, event.delta))
 
-    return textTransition(next, draft, event.delta.text)
+    return textTransition(next, draft, index, event.delta.text)
   }
 
   if (event.type === 'content_block_stop') {
@@ -164,7 +172,7 @@ const blockTransition = (state: ResponseState, event: ApiEvent, index: number): 
     const item = closeBlock(draft, state.model)
 
     return Option.isSome(item)
-      ? { state: next, event: { _tag: 'ItemClosed', item: item.value } }
+      ? { state: next, event: { _tag: 'ItemClosed', item: item.value, itemIndex: index } }
       : { state: next, invalid: true }
   }
 

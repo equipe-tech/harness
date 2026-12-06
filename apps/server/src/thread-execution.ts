@@ -121,7 +121,9 @@ export const threadExecutionLayer = <E>(
       const observe: RunObserver['Service'] = (output) => {
         outputs.observe(output)
 
-        changes.publish(output.threadId, output._tag === 'TextDelta' ? 'Text' : 'Durable')
+        if (output._tag !== 'TextClosed') {
+          changes.publish(output.threadId, output._tag === 'TextDelta' ? 'Text' : 'Durable')
+        }
       }
 
       const ownershipChanged = (id: ThreadId) => {
