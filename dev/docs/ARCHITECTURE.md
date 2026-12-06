@@ -41,7 +41,7 @@ ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0
 ```text
 browser (Effect UI) ──loopback RPC──┐
                                     ├── server (Bun) ── agent loop ── providers ─┬─ claude -p (Claude subscription)
-harness CLI ─────────loopback RPC──┘        │              │                    └─ ChatGPT backend (Codex)
+harness CLI ─────────socket RPC────┘        │              │                    └─ ChatGPT backend (Codex)
                                             │              └── code mode ── tools (files, commands)
                                             ├── SQLite (events, quota, thread catalog)
                                             └── Git and worktrees
@@ -50,7 +50,7 @@ harness CLI ─────────loopback RPC──┘        │         
 | Component | Responsibility |
 | --- | --- |
 | `packages/contracts` | Shared thread identifiers, turn items, thread events, RPC schemas, and the paths of the server state files |
-| `apps/server` | Serves the web app and the RPC surface over loopback, reads saved threads, and owns every execution. Holds the ownership lock of its database and publishes the server state files. Streams the events and text deltas of a thread to followers. Reconciles delegated tasks from thread histories: starts a worker thread for each task, continues a coordinator when a result is ready, and cancels workers with their coordinator |
+| `apps/server` | Serves the web app and the RPC surface over loopback for the browser and over a private Unix socket for the CLI, reads saved threads, and owns every execution. Holds the ownership lock of its database and publishes the server state files. Streams the events and text deltas of a thread to followers. Reconciles delegated tasks from thread histories: starts a worker thread for each task, continues a coordinator when a result is ready, and cancels workers with their coordinator |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Parks a run for a user question or for delegated tasks, and collects each worker result from the worker's history. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads and across Harness processes. `CommandSessions` owns thread-scoped processes across runs and records their opening and closure in the thread history. Orchestration tools are a later step |
@@ -72,7 +72,7 @@ The developer sign-in script checks the OS credential store before starting brow
 
 `harness server` and `bun run dev` start the same server. The server takes an exclusive SQLite lock on `threads.sqlite.server-owner`, next to the canonical database path. A second server for the same database fails and names the first. The operating system releases the lock when the process ends, including after a crash.
 
-The server writes a new access token to `threads.sqlite.access-token` and then its process ID and URL to `threads.sqlite.server.json`. Only the user can read both files. The server removes both files when it stops. A client treats a state file whose process no longer runs as no server. The CLI refuses a state file or token file that another user owns or can change, and a URL outside `127.0.0.1`. Before each request, the CLI confirms that the same server still publishes the state file. See [ADR-0003](adr/0003-run-agents-through-one-local-server.md).
+The server writes a new access token to `threads.sqlite.access-token` and then its process ID, URL, and socket path to `threads.sqlite.server.json`. The socket sits in a new directory under the temporary directory, which only the user can enter, and serves the same handlers as the loopback listener. Only the user can read both files. The server removes both files when it stops. A client treats a state file whose process no longer runs as no server. The CLI refuses a state file or token file that another user owns or can change, a URL outside `127.0.0.1`, and a socket directory that another user can enter. The CLI sends every request through the socket, so no other process can receive a request after the server stops. See [ADR-0003](adr/0003-run-agents-through-one-local-server.md).
 
 The server takes a per-thread file lock for each execution. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. Harness leaves the file in place after release so later processes always lock the same file.
 
@@ -80,7 +80,7 @@ The server takes patch locks through lock files in `patch-locks`, next to the ca
 
 ### A terminal run
 
-The CLI runs no agent work. It reads the server state files, sends requests over HTTP, and follows the thread over the WebSocket. Without a server, the CLI fails and names `harness server`.
+The CLI runs no agent work. It reads the server state files, sends requests over HTTP through the socket of the server, and follows the thread over a WebSocket on the same socket. Without a server, the CLI fails and names `harness server`.
 
 The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
 
