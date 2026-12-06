@@ -2,12 +2,9 @@ import { Database } from 'bun:sqlite'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { workspaceRpcPath } from '@harness/contracts/workspace-rpc'
-import { Console, Effect, FileSystem, Redacted } from 'effect'
+import { Console, Effect, FileSystem } from 'effect'
 
-import { previewProjectFolders } from '../src/preview-workspace.ts'
-import { serveWorkspace } from '../src/server.ts'
-import { localWorkspace } from '../src/workspace.ts'
+import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 
 const threadCount = 200
 const eventsPerThread = 2000
@@ -78,52 +75,20 @@ const benchmark = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-workspace-bench-' })
   const filename = join(directory, 'threads.sqlite')
-  const token = crypto.randomUUID()
 
   seed(filename)
 
-  const { url } = yield* serveWorkspace({
-    port: 0,
-    token: Redacted.make(token),
-    workspace: localWorkspace(filename),
-    folders: previewProjectFolders,
-  })
-
+  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
   const samples: Array<number> = []
 
   for (let index = 0; index < 7; index += 1) {
-    const sample = yield* Effect.promise(async () => {
-      const start = performance.now()
+    const start = performance.now()
+    const { threads } = yield* reader.readWorkspace()
+    const sample = performance.now() - start
 
-      const result = await fetch(new URL(workspaceRpcPath, url), {
-        method: 'POST',
-        headers: {
-          Origin: url.origin,
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          _tag: 'Request',
-          id: String(index),
-          tag: 'GetWorkspace',
-          payload: null,
-          headers: [],
-        }),
-      })
-
-      const body = await result.text()
-
-      const duration = performance.now() - start
-      const done = Array.from(body.matchAll(/"status":"Done"/g)).length
-
-      if (!result.ok || !body.includes('"_tag":"Success"') || done !== threadCount) {
-        throw new Error(
-          `Unexpected GetWorkspace response (${result.status}): ${body.slice(0, 250)}`,
-        )
-      }
-
-      return duration
-    })
+    if (threads.length !== threadCount || threads.some(({ status }) => status !== 'Done')) {
+      return yield* Effect.die('Unexpected workspace snapshot')
+    }
 
     if (index >= 2) {
       samples.push(sample)
@@ -134,7 +99,7 @@ const benchmark = Effect.gen(function* () {
     JSON.stringify({
       threads: threadCount,
       eventsPerThread,
-      requests: samples.length,
+      reads: samples.length,
       milliseconds: samples,
     }),
   )

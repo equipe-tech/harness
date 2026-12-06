@@ -181,7 +181,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
       quota: undefined,
     }),
   MarkThreadRead: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-  GetWorkspace: () => Effect.succeed({ threads, preview: true }),
+  readWorkspace: () => Effect.succeed({ threads, preview: true }),
   readThread,
   GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
 })

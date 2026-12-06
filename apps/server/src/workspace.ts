@@ -82,7 +82,7 @@ type ThreadRead = {
 }
 
 type WorkspaceSnapshots<R = never> = {
-  readonly GetWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
+  readonly readWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
   readonly readThread: (id: ThreadId) => Effect.Effect<ThreadRead, WorkspaceError, R>
   readonly revision: (id: ThreadId) => Effect.Effect<ThreadRevision, WorkspaceError, R>
   readonly GetQuotas: () => Effect.Effect<NewChat['quotas'], WorkspaceError, R>
@@ -116,7 +116,7 @@ const emptyRevision: ThreadRevision = {
 }
 
 const emptyWorkspace: WorkspaceSnapshots = {
-  GetWorkspace: () => Effect.succeed({ threads: [], preview: false }),
+  readWorkspace: () => Effect.succeed({ threads: [], preview: false }),
   readThread: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
   GetQuotas: () => Effect.succeed({}),
@@ -338,7 +338,7 @@ const makeReader = Effect.fnUntraced(function* (
 
         return { ...(Claude && { Claude }), ...(Codex && { Codex }) }
       }),
-    GetWorkspace: () =>
+    readWorkspace: () =>
       list(undefined).pipe(
         Effect.flatMap((rows) => Effect.forEach(rows, summarize, { concurrency: 8 })),
         Effect.map((threads) => ({ threads, preview: false })),
@@ -437,7 +437,7 @@ export const localWorkspace = (
   return Layer.succeed(WorkspaceReader, {
     GetQuotas: () => read((reader) => reader.GetQuotas()),
     revision: (id) => read((reader) => reader.revision(id)),
-    GetWorkspace: () => read((reader) => reader.GetWorkspace()),
+    readWorkspace: () => read((reader) => reader.readWorkspace()),
     readThread,
     GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
     MarkThreadRead: ({ id, sequence }) =>

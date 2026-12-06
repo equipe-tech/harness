@@ -199,7 +199,7 @@ A thread that the CLI creates is a coordinator, like a thread from the browser.
 
 ## Rendering
 
-Same-origin HTTP carries workspace reads and commands through `WorkspaceRpc`. WebSocket carries `WatchThread` for the selected thread through `WorkspaceLiveRpc`. The browser refetches the thread list every two seconds so that Activity shows the status of every thread.
+Same-origin HTTP carries workspace reads and commands through `WorkspaceRpc`. WebSocket carries `WatchWorkspace` for the sidebar and `WatchThread` for the selected thread through `WorkspaceLiveRpc`.
 The server projects the thread history and omits tool arguments, outputs, provider accounts, and system prompts from browser responses.
 Both transports require a per-process access token in a private temporary file. The browser stores that token for the tab's session.
 The New chat screen creates a thread with its first input. The server owns every path, so the browser lists server folders when the project search starts with `~/` or `/`.
@@ -208,6 +208,12 @@ A new worktree gets a `harness/<slug>` branch under `~/.harness/worktrees/<proje
 The separate preview mode is read-only and never opens the local database.
 
 The frontend uses a thin browser entry, Effect UI queries, and feature-owned views. This organization takes inspiration from [Maple's local UI](https://github.com/MapleTechLabs/maple/tree/f0419351f83faebc7e6a49fe46455cd1e578a7cf/apps/local-ui). No Maple source code is used.
+
+### Workspace streaming
+
+`WatchWorkspace` sends the current, server-ordered thread list when a browser subscribes, including after a reconnect. Each new snapshot replaces the list. The selected thread's live detail still supplies its status in the sidebar.
+
+One workspace watcher per server shares reads across subscribers and stops when the last subscriber leaves. It keeps only the latest pending snapshot for a slow subscriber. Thread creation and durable hints from any thread wake the watcher. Text hints do not. A five-second tick catches changes without a hint. The watcher spaces reads by at least 250 milliseconds, coalesces wakes in one slot, and sends a snapshot only when the list changes. Preview sends its list once.
 
 ### Thread streaming
 

@@ -1,19 +1,16 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
 import {
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
   WorkspaceUploadRpc,
   workspaceRpcPath,
-  workspaceSocketPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Redacted, Schedule, Stream } from 'effect'
+import type { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
-import { Socket } from 'effect/socket'
-
-import { accessToken } from '../../Access.ts'
 
 const protocol = (url: string) =>
   RpcClient.layerProtocolHttp({ url }).pipe(Layer.provide(RpcSerialization.layerJson))
@@ -38,21 +35,6 @@ export class WorkspaceClient extends Context.Service<WorkspaceClient, Client>()(
   static readonly layer = Layer.effect(WorkspaceClient, connect)
 }
 
-const socketProtocol = RpcClient.layerProtocolSocket().pipe(
-  Layer.provide([
-    RpcSerialization.layerJson,
-    Socket.layerWebSocket(
-      Effect.sync(() => {
-        const url = new URL(workspaceSocketPath, location.origin)
-
-        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-
-        return url.href
-      }),
-    ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
-  ]),
-)
-
 const watchClient = RpcClient.make(WorkspaceLiveRpc)
 
 export const applyThreadFrame = (thread: ThreadDetail | undefined, frame: ThreadFrame) => {
@@ -70,37 +52,72 @@ export const applyThreadFrame = (thread: ThreadDetail | undefined, frame: Thread
   return updated === '' ? detail : { ...detail, streaming: updated }
 }
 
-const watchThread = (id: ThreadId) =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const client = yield* watchClient
-      const token = accessToken()
-
-      const headers =
-        token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(token)}` }
-
-      return client.WatchThread({ id }, { headers })
-    }),
-  ).pipe(
-    Stream.scan((): ThreadDetail | undefined => undefined, applyThreadFrame),
-    Stream.filter((thread) => thread !== undefined),
-    Stream.provide(socketProtocol),
-    Stream.mapError(workspaceFailure),
-    Stream.retry(
-      Schedule.min([Schedule.exponential('400 millis'), Schedule.spaced('5 seconds')]).pipe(
-        Schedule.while(
-          ({ input }: { readonly input: WorkspaceError }) => input.reason === 'Unavailable',
-        ),
-      ),
-    ),
-  )
-
 export const workspaceFailure = (error: { readonly _tag: string }) =>
   error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' })
 
 export class ThreadWatch extends Context.Service<
   ThreadWatch,
   (id: ThreadId) => Stream.Stream<ThreadDetail, WorkspaceError>
->()('web/ThreadWatch') {
-  static readonly layer = Layer.succeed(ThreadWatch, watchThread)
+>()('web/ThreadWatch') {}
+
+export class WorkspaceWatch extends Context.Service<
+  WorkspaceWatch,
+  Stream.Stream<Workspace, WorkspaceError>
+>()('web/WorkspaceWatch') {}
+
+export const workspaceWatches = (
+  socketProtocol: Layer.Layer<RpcClient.Protocol>,
+  access: {
+    readonly token: () => Redacted.Redacted<string> | undefined
+    readonly lock: () => void
+  },
+) => {
+  const watch = <A, E extends { readonly _tag: string }>(
+    request: (
+      client: Effect.Success<typeof watchClient>,
+      headers: Headers.Input | undefined,
+    ) => Stream.Stream<A, E>,
+  ) =>
+    Stream.unwrap(
+      Effect.map(watchClient, (client) => {
+        const token = access.token()
+
+        const headers =
+          token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(token)}` }
+
+        return request(client, headers)
+      }),
+    ).pipe(
+      Stream.provide(socketProtocol),
+      Stream.mapError(workspaceFailure),
+      Stream.retry(
+        Schedule.min([Schedule.exponential('400 millis'), Schedule.spaced('5 seconds')]).pipe(
+          Schedule.while(
+            ({ input }: { readonly input: WorkspaceError }) => input.reason === 'Unavailable',
+          ),
+        ),
+      ),
+      Stream.tapError(({ reason }) =>
+        Effect.sync(() => {
+          if (reason === 'Unauthorized' && access.token() !== undefined) {
+            access.lock()
+          }
+        }),
+      ),
+    )
+
+  return Layer.mergeAll(
+    Layer.succeed(
+      WorkspaceWatch,
+      watch((client, headers) => client.WatchWorkspace(undefined, { headers })),
+    ),
+    Layer.succeed(ThreadWatch, (id) =>
+      watch((client, headers) =>
+        client.WatchThread({ id }, { headers }).pipe(
+          Stream.scan((): ThreadDetail | undefined => undefined, applyThreadFrame),
+          Stream.filter((thread) => thread !== undefined),
+        ),
+      ),
+    ),
+  )
 }

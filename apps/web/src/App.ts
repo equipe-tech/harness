@@ -2,15 +2,15 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema } from 'effect'
+import { Layer, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
 import { GetThread } from './queries/GetThread.ts'
-import { GetWorkspace } from './queries/GetWorkspace.ts'
+import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { SelectedFiles, uploadedImages } from './workspace/attachment-draft.ts'
 import {
   CancelThreadRun,
@@ -20,7 +20,7 @@ import {
 } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
-import { SidebarView, sidebar } from './workspace/components/Sidebar.ts'
+import { SidebarView, sidebar, sidebarTime } from './workspace/components/Sidebar.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
@@ -38,6 +38,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   StartedChat: {},
   CreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
+  UpdatedSidebarTime: { now: Schema.Number },
   ToggledProject: { project: Schema.String },
   ToggledSearch: {},
   ChangedSearch: { text: Schema.String },
@@ -65,21 +66,14 @@ const Stop = Schema.Struct({
 
 const idleStop = { runId: null, sending: false, error: null }
 
-const RememberThread = Command.make(
-  'workspace/RememberThread',
-  { args: { id: ThreadId } },
-  ({ id }) =>
-    Effect.sync(() => {
-      const url = new URL(location.href)
-
-      url.searchParams.set('thread', id)
-
-      history.replaceState(null, '', url)
-    }),
-)
+export class RememberThread extends Command.Service<RememberThread>()('workspace/RememberThread', {
+  args: { id: ThreadId },
+  success: Schema.Void,
+}) {}
 
 const AppModel = Schema.Struct({
   view: SidebarView,
+  sidebarNow: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(ThreadId),
   collapsed: Schema.Array(Schema.String),
   search: Schema.NullOr(Schema.String),
@@ -92,25 +86,29 @@ const AppModel = Schema.Struct({
 const selectedId = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
   selected: ThreadId | null,
+  initial: ThreadId | null,
 ) =>
   AsyncResult.isSuccess(workspace)
-    ? (workspace.value.threads.find(({ id }) => id === selected)?.id ??
+    ? (selected ??
+      workspace.value.threads.find(({ id }) => id === initial)?.id ??
       workspace.value.threads[0]?.id)
     : undefined
 
 const workspaceQueries = {
-  workspace: { query: GetWorkspace, args: () => ({}) },
+  workspace: { query: WatchWorkspace, args: () => ({}) },
   thread: {
     query: GetThread,
     dropPrevious: true as const,
     args: ({
       model,
+      props,
       queries,
     }: {
       readonly model: typeof AppModel.Type
+      readonly props: { readonly selected: ThreadId | null }
       readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
     }) => {
-      const id = selectedId(queries.workspace, model.selected)
+      const id = selectedId(queries.workspace, model.selected, props.selected)
 
       return id !== undefined &&
         AsyncResult.isSuccess(queries.workspace) &&
@@ -147,9 +145,10 @@ export const AppNoDeps = Html.component({
   message: AppMessage,
   queries: workspaceQueries,
 }).make({
-  init: ({ props }) => ({
+  init: () => ({
     view: 'Threads',
-    selected: props.selected,
+    sidebarNow: null,
+    selected: null,
     collapsed: [],
     search: null,
     panelOpen: false,
@@ -168,6 +167,7 @@ export const AppNoDeps = Html.component({
         RememberThread.make({ id }).pipe(Command.asNoop),
       ),
     SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
+    UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
     ToggledProject: ($, { project }) =>
       $.evolve({
         collapsed: (current) =>
@@ -299,7 +299,12 @@ export const AppNoDeps = Html.component({
             : stops,
       }),
   },
-  subscriptions: ({ model }) => [
+  subscriptions: ({ model, queries }) => [
+    AsyncResult.isSuccess(queries.workspace) &&
+      Subscription.make(
+        'sidebar-clock',
+        Stream.map(sidebarTime, (now) => AppMessage.UpdatedSidebarTime({ now })),
+      ),
     HtmlSubscription.shortcuts([
       { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
       { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat() },
@@ -310,7 +315,7 @@ export const AppNoDeps = Html.component({
   ],
   view: (h, model) => {
     const { workspace, thread } = h.queries
-    const currentId = selectedId(workspace, model.selected) ?? null
+    const currentId = selectedId(workspace, model.selected, h.props.selected) ?? null
     const state = { ...model, selected: currentId }
 
     return h.div.class('shell').children(
@@ -434,11 +439,13 @@ const sheet = (
       )
   }
 
+  const detail = openThread(thread, state.selected)
+
   return h.main.class('sheet').children(
     sheetHeader(h, state, {
-      title: summary?.title ?? 'Harness',
+      title: summary?.title ?? detail?.title ?? 'Harness',
       summary,
-      detail: openThread(thread, state.selected),
+      detail,
     }),
     threadView(h, workspace, thread, state),
   )
@@ -483,7 +490,7 @@ const renderDraft = (
 export const App = AppNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
-      GetWorkspace.layer,
+      WatchWorkspace.layer,
       GetThread.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,

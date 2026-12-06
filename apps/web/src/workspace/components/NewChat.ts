@@ -14,7 +14,6 @@ import { Html } from 'effect/ui/html'
 import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
-import { ProjectsTag, WorkspaceTag } from '../../queries/GetWorkspace.ts'
 import { emptyAttachments, uploadedImages, uploadFailureText } from '../attachment-draft.ts'
 import { branchMenu, machineMenu, projectMenu } from '../new-chat-menus.ts'
 import {
@@ -28,6 +27,7 @@ import {
   modelSettings,
   sendBlocked,
 } from '../new-chat-state.ts'
+import { ProjectsTag } from '../projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import {
   attachmentList,
@@ -45,7 +45,7 @@ class CreateThread extends Command.Service<CreateThread>()('workspace/CreateThre
   args: CreateThreadRequest.fields,
   success: ThreadId,
   error: WorkspaceError,
-  invalidates: () => [WorkspaceTag, ProjectsTag],
+  invalidates: () => [ProjectsTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {

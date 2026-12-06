@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
@@ -10,10 +10,10 @@ import { RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { TestHost } from 'effect/ui/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
 
-import { App } from './App.ts'
-import { ThreadWatch } from './workspace/services/WorkspaceClient.ts'
+import { App, RememberThread } from './App.ts'
+import { ThreadWatch, WorkspaceWatch } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
 const answer = 'The work is complete.'
@@ -33,26 +33,42 @@ const snapshot: ThreadDetail = {
   timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: answer }],
 }
 
-const workspaceReads = RpcGroup.make(
+const workspaceRequests = RpcGroup.make(
   ...Array.from(WorkspaceRpc.requests.values()).filter(
     (rpc) =>
-      rpc._tag === 'GetWorkspace' || rpc._tag === 'GetThread' || rpc._tag === 'MarkThreadRead',
+      rpc._tag === 'GetThread' ||
+      rpc._tag === 'MarkThreadRead' ||
+      rpc._tag === 'GetNewChat' ||
+      rpc._tag === 'GetProjectCheckout' ||
+      rpc._tag === 'CreateThread',
   ),
 )
 
 const transcript = HtmlLocator.role('region', { name: 'Conversation timeline' })
 const unavailable = () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
 
+const liveValue = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))
+
 const app = (
   markRead: (request: {
     readonly id: ThreadId
     readonly sequence: number
   }) => Effect.Effect<void, WorkspaceError>,
-  preview = false,
+  {
+    preview = false,
+    workspace = liveValue({ threads: [snapshot], preview }),
+    watchThread = () => liveValue(snapshot),
+    create = unavailable,
+  }: {
+    readonly preview?: boolean
+    readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
+    readonly watchThread?: ThreadWatch['Service']
+    readonly create?: () => Effect.Effect<ThreadId, WorkspaceError>
+  } = {},
 ) => {
   const client = Layer.effect(
     HttpClient.HttpClient,
-    Effect.map(RpcServer.toHttpEffect(workspaceReads), (serve) =>
+    Effect.map(RpcServer.toHttpEffect(workspaceRequests), (serve) =>
       HttpClient.makeWith<
         HttpClientError.HttpClientError,
         never,
@@ -76,21 +92,44 @@ const app = (
     ),
   ).pipe(
     Layer.provide([
-      workspaceReads.toLayer({
-        GetWorkspace: () => Effect.succeed({ threads: [snapshot], preview }),
+      workspaceRequests.toLayer({
         GetThread: () => Effect.succeed(snapshot),
         MarkThreadRead: markRead,
+        GetNewChat: () =>
+          Effect.succeed({
+            ...settings,
+            host: 'fixture',
+            projects: [{ path: snapshot.project, name: snapshot.projectName }],
+            models: [
+              {
+                id: settings.model,
+                name: settings.model,
+                provider: 'Codex',
+                thinkingLevels: ['medium'],
+                speeds: ['standard'],
+              },
+            ],
+            quotas: {},
+          }),
+        GetProjectCheckout: ({ project }) =>
+          Effect.succeed({ project, current: null, branches: [], worktrees: [] }),
+        CreateThread: create,
       }),
       Layer.succeed(WorkspaceAccess, (next) => next),
       RpcSerialization.layerJson,
     ]),
   )
 
-  const stream = Layer.succeed(ThreadWatch, () =>
-    Stream.succeed(snapshot).pipe(Stream.concat(Stream.never)),
+  return App.pipe(
+    Component.provide(
+      Layer.mergeAll(
+        client,
+        Layer.succeed(ThreadWatch, watchThread),
+        Layer.succeed(WorkspaceWatch, workspace),
+        RememberThread.toLayer(() => Effect.void),
+      ),
+    ),
   )
-
-  return App.pipe(Component.provide(Layer.merge(client, stream)))
 }
 
 const host = Layer.effect(
@@ -150,12 +189,87 @@ test('retries a transient read acknowledgement without another snapshot', async 
 
 test('keeps the preview conversation visible after the new chat shortcut', async () => {
   await Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(app(unavailable, true), { selected: id })
+    const play = yield* HtmlPlay.make(app(unavailable, { preview: true }), { selected: id })
 
     yield* play.expect(transcript).toHaveText(answer)
 
     yield* play.press('n', { ctrl: true })
 
     yield* play.expect(transcript).toHaveText(answer)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('updates Activity row ages while the workspace list stays unchanged', async () => {
+  const active = { ...snapshot, lastActivityAt: 100_000 }
+  const age = Locator.className('row-age')
+
+  await Effect.gen(function* () {
+    yield* TestClock.setTime(105_000)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [active], preview: false }),
+        watchThread: () => liveValue(active),
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Activity' }))
+
+    yield* play.expect(age).toHaveText('5s')
+
+    yield* TestClock.adjust('2 seconds')
+
+    yield* play.expect(age).toHaveText('7s')
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('opens the created thread before its pushed sidebar row arrives', async () => {
+  const newId = ThreadId.make('created-thread')
+  const title = 'Read the new note'
+  const reply = 'The new note is ready.'
+
+  const created: ThreadDetail = {
+    ...snapshot,
+    id: newId,
+    title,
+    status: 'Idle',
+    timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: reply }],
+  }
+
+  const row = HtmlLocator.role('button', { name: title })
+
+  await Effect.gen(function* () {
+    const pushed = yield* Deferred.make<Workspace>()
+
+    const workspace = Stream.succeed<Workspace>({ threads: [snapshot], preview: false }).pipe(
+      Stream.concat(Stream.fromEffect(Deferred.await(pushed))),
+      Stream.concat(Stream.never),
+    )
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace,
+        watchThread: (thread) => liveValue(thread === newId ? created : snapshot),
+        create: () => Effect.succeed(newId),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
+
+    yield* play.type(HtmlLocator.role('textbox', { name: 'Message draft' }), title)
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
+
+    yield* play.expect(transcript).toHaveText(reply)
+
+    yield* play.expect(row).toHaveCount(0)
+
+    yield* Deferred.succeed(pushed, { threads: [created, snapshot], preview: false })
+
+    yield* play.expect(Locator.and(row, Locator.attr('aria-current', 'true'))).toHaveText(title)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
