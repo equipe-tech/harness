@@ -106,9 +106,15 @@ export const conversation = <M>(h: Html.H<M>, thread: ThreadDetail, markRead: bo
       h.div
         .class('timeline-content')
         .children(
-          thread.timeline.length > 0
-            ? timelineContent(h, thread.timeline)
-            : h.p.class('workspace-notice').children('No messages in this thread.'),
+          thread.timeline.length === 0 && !thread.streaming
+            ? h.p.class('workspace-notice').children('No messages in this thread.')
+            : timelineContent(h, thread.timeline),
+          thread.streaming &&
+            h.p
+              .key('streaming')
+              .class('message message-assistant')
+              .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
+              .children(thread.streaming),
         ),
     )
 

@@ -52,12 +52,17 @@ import {
 import type { Attempt } from './thread-attempt.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
+import { makeThreadChanges } from './thread-changes.ts'
+import type { ThreadChanges } from './thread-changes.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
+import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
 
 export class ThreadExecution extends Context.Service<
   ThreadExecution,
   ReturnType<typeof threadAttachments> & {
+    readonly changes: ThreadChanges
+    readonly tail: (id: ThreadId) => ThreadTail | undefined
     readonly submit: (request: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
     readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
@@ -68,6 +73,8 @@ export class ThreadExecution extends Context.Service<
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
+    changes: makeThreadChanges(),
+    tail: () => undefined,
     uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     getAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     validateAttachments: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -109,8 +116,19 @@ export const threadExecutionLayer = <E>(
       const owners = new Map<ThreadId, RunOwner>()
       const wakes = new Set<ThreadId>()
       const outputs = makeThreadOutputs()
+      const changes = makeThreadChanges()
 
-      const ownershipChanged = (id: ThreadId) => outputs.ownershipChanged(id, attempts.has(id))
+      const observe: RunObserver['Service'] = (output) => {
+        outputs.observe(output)
+
+        changes.publish(output.threadId, output._tag === 'TextDelta' ? 'Text' : 'Durable')
+      }
+
+      const ownershipChanged = (id: ThreadId) => {
+        outputs.ownershipChanged(id, attempts.has(id))
+
+        changes.publish(id, 'Durable')
+      }
 
       const workingDirectory = (thread: SavedThread) =>
         fs.stat(thread.cwd).pipe(
@@ -133,7 +151,7 @@ export const threadExecutionLayer = <E>(
               Layer.provide([
                 Layer.succeedContext(tools),
                 Layer.succeedContext(provider),
-                Layer.succeed(RunObserver, outputs.observe),
+                Layer.succeed(RunObserver, observe),
                 thread.coordinator === null ? TaskDelegation.layer() : Layer.empty,
               ]),
             ),
@@ -394,7 +412,10 @@ export const threadExecutionLayer = <E>(
         submit,
         resume,
         cancel: cancelRun,
-        cancelInput,
+        cancelInput: (id, inputId) =>
+          cancelInput(id, inputId).pipe(
+            Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
+          ),
         isRunning: (id) => attempts.has(id),
       })
 
@@ -430,6 +451,8 @@ export const threadExecutionLayer = <E>(
 
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
+        changes,
+        tail: outputs.tail,
         submit: (request) => submit(request),
         cancel: tasks.cancel,
         cancelInput: (id, inputId) => Effect.andThen(cancelInput(id, inputId), tasks.wake),

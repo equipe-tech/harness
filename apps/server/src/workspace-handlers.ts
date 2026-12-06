@@ -1,10 +1,12 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 
 import { ProjectFolders } from './project-folders.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
-import { watchThread, WorkspaceReader } from './workspace.ts'
+import { watchThread } from './thread-watch.ts'
+import { WorkspaceReader } from './workspace.ts'
 
 export const workspaceHandlers = (live: boolean) =>
   Layer.mergeAll(
@@ -15,18 +17,25 @@ export const workspaceHandlers = (live: boolean) =>
         const folders = yield* ProjectFolders
         const creation = yield* ThreadCreation
 
+        const changed = (id: ThreadId) =>
+          Effect.sync(() => execution.changes.publish(id, 'Durable'))
+
         return {
           GetWorkspace: reader.GetWorkspace,
           GetThread: reader.GetThread,
           MarkThreadRead: live
-            ? reader.MarkThreadRead
+            ? (request) => reader.MarkThreadRead(request).pipe(Effect.tap(changed(request.id)))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-          UpdateThreadSettings: execution.updateSettings,
+          UpdateThreadSettings: (request) =>
+            execution.updateSettings(request).pipe(Effect.tap(changed(request.id))),
           UploadAttachment: execution.uploadAttachment,
           GetThreadAttachment: ({ id, attachmentId }) => execution.getAttachment(id, attachmentId),
-          SubmitThreadInput: execution.submit,
-          CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
-          CancelThreadInput: ({ id, inputId }) => execution.cancelInput(id, inputId),
+          SubmitThreadInput: (request) =>
+            execution.submit(request).pipe(Effect.tap(changed(request.id))),
+          CancelThreadRun: ({ id, runId }) =>
+            execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
+          CancelThreadInput: ({ id, inputId }) =>
+            execution.cancelInput(id, inputId).pipe(Effect.tap(changed(id))),
           GetNewChat: () =>
             Effect.all({
               data: folders.newChat,
@@ -45,7 +54,7 @@ export const workspaceHandlers = (live: boolean) =>
         const execution = yield* ThreadExecution
 
         return {
-          WatchThread: ({ id }) => watchThread(reader, id),
+          WatchThread: ({ id }) => watchThread(reader, execution, id),
           FollowThread: execution.follow,
         }
       }),

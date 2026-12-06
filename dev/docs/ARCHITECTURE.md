@@ -122,7 +122,7 @@ The thread store records the Effect clock's epoch milliseconds on each event app
 
 `UpdateThreadSettings` holds the per-thread lock when changing settings. It refuses a thread whose working directory is missing. The thread catalog checks the saved settings and run history in the write transaction. A running, waiting, or paused run keeps its settings. An RPC that repeats the saved selection succeeds without taking the lock or writing. The RPC changes only the settings that the request names. It reads the other settings under the lock, so a change from another client stays. The next run loads the saved settings. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
 
-`GetThread` and `WatchThread` report the saved settings exposed by the RPC. `GetNewChat` already reports the model choices and each model's thinking levels and speeds. Those choices are the same for new and existing threads.
+`GetThread` and the `Detail` frames of `WatchThread` report the saved settings exposed by the RPC. `GetNewChat` already reports the model choices and each model's thinking levels and speeds. Those choices are the same for new and existing threads.
 
 ### Input attachments
 
@@ -132,7 +132,7 @@ The server keeps a private attachment store next to the thread database. The sto
 
 The providers validate and normalize quota reports independently of model token usage. They include an account key when they know it. The agent loop passes observations to a quota ledger in the thread database without interpreting the keys. Quota does not enter the event history. The ledger keeps the newest observation per quota window and provider account.
 
-`GetThread` and `WatchThread` report the most-used unexpired window for the thread's provider account, with the time the provider observed it. `GetNewChat` and threads without an account binding use the provider's current account, or its anonymous slot if the provider does not report account identity. The thread detail also uses the compaction estimate to report context utilization after the first completed response. See [ADR-0026](adr/0026-project-meters-from-quota-observations-and-history.md).
+`GetThread` and the `Detail` frames of `WatchThread` report the most-used unexpired window for the thread's provider account, with the time the provider observed it. `GetNewChat` and threads without an account binding use the provider's current account, or its anonymous slot if the provider does not report account identity. The thread detail also uses the compaction estimate to report context utilization after the first completed response. See [ADR-0026](adr/0026-project-meters-from-quota-observations-and-history.md).
 
 ### A user question
 
@@ -199,8 +199,8 @@ A thread that the CLI creates is a coordinator, like a thread from the browser.
 
 ## Rendering
 
-The local browser app uses a shared `WorkspaceRpc` group. Same-origin HTTP carries reads and commands. WebSocket carries the selected thread's snapshots as its saved event sequence, read sequence, model settings, or live run owner change. The browser refetches the thread list every two seconds so that Activity shows the status of every thread.
-Watching a thread sends the saved snapshot first, including after a reconnect. The server omits tool arguments, outputs, provider accounts, and system prompts from browser responses.
+Same-origin HTTP carries workspace reads and commands through `WorkspaceRpc`. WebSocket carries `WatchThread` for the selected thread through `WorkspaceLiveRpc`. The browser refetches the thread list every two seconds so that Activity shows the status of every thread.
+The server projects the thread history and omits tool arguments, outputs, provider accounts, and system prompts from browser responses.
 Both transports require a per-process access token in a private temporary file. The browser stores that token for the tab's session.
 The New chat screen creates a thread with its first input. The server owns every path, so the browser lists server folders when the project search starts with `~/` or `/`.
 An added folder becomes a project in the thread database. A thread can use the current checkout, switch a clean checkout to another branch, or reuse a previous worktree.
@@ -209,13 +209,15 @@ The separate preview mode is read-only and never opens the local database.
 
 The frontend uses a thin browser entry, Effect UI queries, and feature-owned views. This organization takes inspiration from [Maple's local UI](https://github.com/MapleTechLabs/maple/tree/f0419351f83faebc7e6a49fe46455cd1e578a7cf/apps/local-ui). No Maple source code is used.
 
-### Target streaming
+### Thread streaming
 
-The target stream sends incremental events after the snapshot's sequence number. The current stream sends updated snapshots and does not publish transient text deltas.
-After a reconnect, the server resumes from the client's last sequence when it still retains every later event.
-Otherwise, it sends a fresh snapshot and streams the events after that snapshot's sequence number.
-The server coalesces streaming text before it publishes, so a streaming message updates one timeline row at a time.
-The timeline renders turn items with the Effect UI `Virtualizer`. An embedded terminal is a later decision and would use an Effect UI `Mount`.
+`WatchThread` starts each subscription with a `Detail` frame, including after a reconnect. The detail includes any assistant text that has streamed but is not yet in the thread history. The HTTP `GetThread` response omits uncommitted text.
+
+Observed appends, ownership changes, and thread commands wake the thread's watchers. A durable wake checks the revision. It reads the detail if the revision changed or the observed event sequence is ahead of the last detail. A two-second tick catches changes without a hint, such as a quota expiry. One wake slot per watcher coalesces hints instead of queuing events.
+
+The watcher retains only the saved events it may need to reconcile uncommitted text. If the provider sends text before the observer sees an event, the watcher uses the first saved event for that response as the start of reconciliation. If there is no such event, it retains none. If the observer outpaces three detail reads, the watcher sends the third saved detail without uncommitted text and tries again on the next wake.
+
+A text wake updates the uncommitted text without another SQLite read when the saved detail is current. The server sends a `Streaming` frame with a UTF-16 offset and replacement text. The browser replaces the detail or applies the text to its last assistant row. It never projects events. See [ADR-0032](adr/0032-push-thread-views-and-uncommitted-text.md).
 
 ## Workspace
 

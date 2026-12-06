@@ -60,6 +60,7 @@ const TimelineEntry = Schema.TaggedUnion({
 export const ThreadDetail = Schema.Struct({
   ...ThreadSummary.fields,
   timeline: Schema.Array(TimelineEntry),
+  streaming: Schema.optionalKey(Schema.String),
   cwd: Schema.optionalKey(Schema.NonEmptyString),
   model: Schema.String,
   imageInput: Schema.optionalKey(Schema.Boolean),
@@ -79,6 +80,13 @@ export const ThreadDetail = Schema.Struct({
 })
 
 export type ThreadDetail = typeof ThreadDetail.Type
+
+export const ThreadFrame = Schema.TaggedUnion({
+  Detail: { thread: ThreadDetail },
+  Streaming: { from: Schema.Natural, text: Schema.String },
+})
+
+export type ThreadFrame = typeof ThreadFrame.Type
 
 export const Workspace = Schema.Struct({
   threads: Schema.Array(ThreadSummary),
@@ -302,7 +310,7 @@ export const WorkspaceRpc = RpcGroup.make(
 export const WorkspaceLiveRpc = RpcGroup.make(
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },
-    success: ThreadDetail,
+    success: ThreadFrame,
     error: WorkspaceError,
     stream: true,
   }),

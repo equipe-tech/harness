@@ -32,8 +32,10 @@ import {
 } from '../../../packages/provider-codex/src/provider-codex.fixture.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
+import { makeThreadChanges } from './thread-changes.ts'
+import { watchThread } from './thread-watch.ts'
 import { noMeterSources } from './workspace-meters.ts'
-import { localWorkspace, watchThread, WorkspaceReader } from './workspace.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 test('revisions select the latest saved binding and ignore unrelated unreadable history', async () => {
   const revisions = await Effect.gen(function* () {
@@ -263,17 +265,22 @@ test('clears the last emitted quota at reset without a new thread event', async 
 
     const reader = yield* WorkspaceReader.pipe(Effect.provide(workspace))
 
-    const pull = yield* Stream.toPull(watchThread(reader, id))
+    const source = { changes: makeThreadChanges(), tail: () => undefined }
+
+    const pull = yield* Stream.toPull(
+      watchThread(reader, source, id).pipe(Stream.filter((frame) => frame._tag === 'Detail')),
+    )
+
     const first = yield* pull
     const next = yield* Effect.forkChild(pull, { startImmediately: true })
 
-    yield* TestClock.adjust('250 millis')
+    yield* TestClock.adjust('2 seconds')
 
     const second = yield* TestClock.withLive(Fiber.join(next).pipe(Effect.timeout('2 seconds')))
 
-    return [...first, ...second].map(({ sequence, meters }) => ({
-      sequence,
-      usedPercent: meters?.quota?.usedPercent,
+    return [...first, ...second].map(({ thread }) => ({
+      sequence: thread.sequence,
+      usedPercent: thread.meters?.quota?.usedPercent,
     }))
   }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
 

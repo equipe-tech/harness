@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
 import {
   WorkspaceError,
   WorkspaceLiveRpc,
@@ -55,6 +55,21 @@ const socketProtocol = RpcClient.layerProtocolSocket().pipe(
 
 const watchClient = RpcClient.make(WorkspaceLiveRpc)
 
+export const applyThreadFrame = (thread: ThreadDetail | undefined, frame: ThreadFrame) => {
+  if (frame._tag === 'Detail') {
+    return frame.thread
+  }
+
+  if (thread === undefined) {
+    return
+  }
+
+  const { streaming = '', ...detail } = thread
+  const updated = streaming.slice(0, frame.from) + frame.text
+
+  return updated === '' ? detail : { ...detail, streaming: updated }
+}
+
 const watchThread = (id: ThreadId) =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -67,9 +82,17 @@ const watchThread = (id: ThreadId) =>
       return client.WatchThread({ id }, { headers })
     }),
   ).pipe(
+    Stream.scan((): ThreadDetail | undefined => undefined, applyThreadFrame),
+    Stream.filter((thread) => thread !== undefined),
     Stream.provide(socketProtocol),
-    Stream.retry(Schedule.recurs(3).pipe(Schedule.addDelay(() => Effect.succeed('400 millis')))),
     Stream.mapError(workspaceFailure),
+    Stream.retry(
+      Schedule.min([Schedule.exponential('400 millis'), Schedule.spaced('5 seconds')]).pipe(
+        Schedule.while(
+          ({ input }: { readonly input: WorkspaceError }) => input.reason === 'Unavailable',
+        ),
+      ),
+    ),
   )
 
 export const workspaceFailure = (error: { readonly _tag: string }) =>
