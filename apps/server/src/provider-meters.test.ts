@@ -18,7 +18,7 @@ import {
   threadCatalogLayer,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem, Layer, Redacted } from 'effect'
+import { Effect, Fiber, FileSystem, Layer, Redacted, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
@@ -31,7 +31,7 @@ import {
 } from '../../../packages/provider-codex/src/provider-codex.fixture.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
-import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { localWorkspace, watchThread, WorkspaceReader } from './workspace.ts'
 
 test('revisions select the latest saved binding and ignore unrelated unreadable history', async () => {
   const revisions = await Effect.gen(function* () {
@@ -157,6 +157,129 @@ const codexResponse =
   })
 
 const systemPrompt = 'Fixture instruction.'
+
+const quotaFixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const cwd = yield* fs.makeTempDirectoryScoped()
+  const database = join(cwd, 'threads.sqlite')
+  const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
+  const threads = yield* Effect.provide(ThreadCatalog, catalog)
+
+  const thread = {
+    cwd,
+    model: 'gpt-6-luna',
+    thinking: 'off',
+    speed: 'standard',
+    systemPrompt,
+    toolMode: 'code',
+  } as const
+
+  const id = yield* threads.create(thread)
+
+  return { cwd, database, catalog, thread, id }
+})
+
+test('runs and reads threads and New Chat when optional quota storage fails', async () => {
+  const { detail, home } = await Effect.gen(function* () {
+    const { cwd, database, catalog, thread, id } = yield* quotaFixture
+
+    const providers = modelRouterLayer([
+      backendLayer(() => Effect.succeed(new Response(codexResponse))),
+    ])
+
+    const { models } = yield* Effect.provide(ModelProvider, providers)
+
+    using writer = new Database(database)
+
+    writer.run('CREATE VIEW provider_quota AS SELECT 1')
+
+    yield* Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(id, 'Continue', 'Interrupt')
+
+      yield* loop.run(id)
+    }).pipe(
+      Effect.provide(
+        harnessRuntimeLayer(database, cwd, runtimeConfiguration(thread)).pipe(
+          Layer.provide([providers, workToolServices]),
+        ),
+      ),
+    )
+
+    writer.run('DROP VIEW provider_quota')
+
+    writer.run('CREATE TABLE provider_quota (provider TEXT)')
+
+    const tools = yield* runtimeToolDefinitions(database)
+
+    const workspace = localWorkspace(database, catalog, {
+      models,
+      tools,
+      currentCodexAccount: Effect.succeed('acct-fixture'),
+    })
+
+    const server = yield* serveWorkspace({
+      port: 0,
+      token: access,
+      workspace,
+      folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
+    })
+
+    const client = yield* workspaceClient(server.url)
+
+    return yield* Effect.all({ detail: client.GetThread({ id }), home: client.GetNewChat() })
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
+
+  expect(detail.status).toBe('Done')
+  expect(detail.timeline).toContainEqual(expect.objectContaining({ text: 'Ready.' }))
+  expect(detail.meters?.quota).toBeUndefined()
+  expect(home.models).toContainEqual(expect.objectContaining({ id: 'gpt-6-luna' }))
+  expect(home.quotas).toEqual({})
+})
+
+test('clears the last emitted quota at reset without a new thread event', async () => {
+  const snapshots = await Effect.gen(function* () {
+    const { database, catalog, id } = yield* quotaFixture
+
+    const storage = yield* Layer.build(
+      Layer.mergeAll(ThreadStore.sqlite(database), QuotaLedger.sqlite(database)),
+    )
+
+    const { observe } = yield* QuotaLedger.pipe(Effect.provide(storage))
+    const quota = { window: 300, usedPercent: 25, resetsAt: 250, observedAt: 0 }
+
+    yield* observe({ provider: 'Codex', account: 'acct-fixture', ...quota })
+
+    let reads = 0
+
+    const workspace = localWorkspace(database, catalog, {
+      models: [],
+      tools: { code: [], direct: [] },
+      currentCodexAccount: Effect.sync(() => (reads++ === 0 ? undefined : 'acct-fixture')),
+    })
+
+    const reader = yield* WorkspaceReader.pipe(Effect.provide(workspace))
+
+    const pull = yield* Stream.toPull(watchThread(reader, id))
+    const first = yield* pull
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('250 millis')
+
+    const second = yield* TestClock.withLive(Fiber.join(next).pipe(Effect.timeout('2 seconds')))
+
+    return [...first, ...second].map(({ sequence, meters }) => ({
+      sequence,
+      usedPercent: meters?.quota?.usedPercent,
+    }))
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
+
+  expect(snapshots).toEqual([
+    { sequence: 0, usedPercent: 25 },
+    { sequence: 0, usedPercent: undefined },
+  ])
+})
 
 const quotaScenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem

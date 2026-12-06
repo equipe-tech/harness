@@ -57,7 +57,6 @@ const EventRow = Schema.Struct({
 
 const SavedThread = Schema.Struct({
   ...ThreadRow.fields,
-  account: Schema.NullOr(Schema.String),
   systemPrompt: Schema.NullOr(Schema.String),
   toolMode: Schema.NullOr(Schema.Literals(['code', 'direct'])),
 })
@@ -75,10 +74,9 @@ const SavedRevision = Schema.Struct({
   readSequence: Schema.Natural,
   model: Schema.NullOr(Schema.String),
   thinking: Schema.NullOr(Schema.String),
-  account: Schema.NullOr(Schema.String),
 })
 
-type ThreadRevision = Omit<typeof SavedRevision.Type, 'account'> & {
+type ThreadRevision = typeof SavedRevision.Type & {
   readonly live: boolean | null
   readonly quota: Quota | undefined
 }
@@ -171,28 +169,32 @@ const makeReader = Effect.fnUntraced(function* (
     return emptyWorkspace
   }
 
-  const quotaExists = yield* quotaTableExists(sql)
   const readWindow = readQuota(sql)
 
-  const quotaFor = Effect.fnUntraced(function* (
-    provider: ThreadSummary['provider'],
-    boundAccount?: string | null,
-  ) {
-    if (!quotaExists) {
-      return undefined
-    }
+  const boundAccount = (id: ThreadId) =>
+    sql<{
+      readonly account: string | null
+    }>`SELECT ${latestThreadAccount(sql, sql`${id}`)} AS account`.pipe(
+      Effect.map(([row]) => row?.account),
+    )
 
-    if (provider === 'Claude') {
-      return yield* readWindow({ provider })
-    }
+  const quotaFor = Effect.fnUntraced(
+    function* (provider: ThreadSummary['provider'], id?: ThreadId) {
+      if (!(yield* quotaTableExists(sql))) {
+        return undefined
+      }
 
-    const account = boundAccount ?? (yield* sources.currentCodexAccount)
+      if (provider === 'Claude') {
+        return yield* readWindow({ provider })
+      }
 
-    return account ? yield* readWindow({ provider, account }) : undefined
-  })
+      const bound = id && tables.events ? yield* boundAccount(id) : undefined
+      const account = bound ?? (yield* sources.currentCodexAccount)
 
-  const accountBinding =
-    tables.events && quotaExists ? latestThreadAccount(sql, sql`t.id`) : sql`NULL`
+      return account ? yield* readWindow({ provider, account }) : undefined
+    },
+    Effect.orElseSucceed(() => undefined),
+  )
 
   const project = tables.projects ? sql`COALESCE(t.project, t.cwd)` : sql`t.cwd`
   const readSequence = tables.readSequence ? sql`t.read_sequence` : sql`0`
@@ -263,16 +265,16 @@ const makeReader = Effect.fnUntraced(function* (
   const find = SqlSchema.findOneOption({
     Request: ThreadId,
     Result: SavedThread,
-    execute: (id) => sql`SELECT ${threadFields}, ${accountBinding} AS account,
-      t.system_prompt AS systemPrompt, t.tool_mode AS toolMode FROM threads t WHERE t.id = ${id}`,
+    execute: (id) => sql`SELECT ${threadFields}, t.system_prompt AS systemPrompt,
+      t.tool_mode AS toolMode FROM threads t WHERE t.id = ${id}`,
   })
 
   const revision = SqlSchema.findOneOption({
     Request: ThreadId,
     Result: SavedRevision,
     execute: (id) =>
-      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking,
-        ${accountBinding} AS account FROM threads t WHERE t.id = ${id}`,
+      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking
+        FROM threads t WHERE t.id = ${id}`,
   })
 
   const events = SqlSchema.findAll({
@@ -330,7 +332,7 @@ const makeReader = Effect.fnUntraced(function* (
         const Codex = yield* quotaFor('Codex')
 
         return { ...(Claude && { Claude }), ...(Codex && { Codex }) }
-      }).pipe(Effect.mapError(unavailable)),
+      }),
     GetWorkspace: () =>
       list(undefined).pipe(
         Effect.flatMap((rows) => Effect.forEach(rows, summarize, { concurrency: 8 })),
@@ -357,9 +359,7 @@ const makeReader = Effect.fnUntraced(function* (
         const status = yield* statusOf(row, history, liveBefore)
         const { branch } = yield* readCheckout(row.cwd)
 
-        const quota = yield* quotaFor(modelProvider(sources, row.model), row.account).pipe(
-          Effect.mapError(unavailable),
-        )
+        const quota = yield* quotaFor(modelProvider(sources, row.model), id)
 
         const context = contextPercent(row, history, sources)
 
@@ -381,11 +381,11 @@ const makeReader = Effect.fnUntraced(function* (
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.succeed(emptyRevision),
-            onSome: ({ account, ...saved }) =>
+            onSome: (saved) =>
               Effect.all({
                 live: isLive(id),
                 quota: saved.model
-                  ? quotaFor(modelProvider(sources, saved.model), account)
+                  ? quotaFor(modelProvider(sources, saved.model), id)
                   : Effect.succeed(undefined),
               }).pipe(Effect.map((fields) => ({ ...saved, ...fields }))),
           }),
@@ -438,18 +438,28 @@ export const localWorkspace = (
   })
 }
 
-const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
+const sameRevision = (left: ThreadRevision, right: ThreadRevision) =>
+  left.live === right.live &&
+  left.sequence === right.sequence &&
+  left.readSequence === right.readSequence &&
+  left.model === right.model &&
+  left.thinking === right.thinking &&
+  sameQuota(left.quota, right.quota)
+
+export const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
   Stream.fromEffectSchedule(reader.revision(id), Schedule.spaced('250 millis')).pipe(
-    Stream.changesWith(
-      (left, right) =>
-        left.live === right.live &&
-        left.sequence === right.sequence &&
-        left.readSequence === right.readSequence &&
-        left.model === right.model &&
-        left.thinking === right.thinking &&
-        sameQuota(left.quota, right.quota),
+    Stream.mapAccumEffect(
+      (): ThreadRevision | undefined => undefined,
+      Effect.fnUntraced(function* (emitted, revision: ThreadRevision) {
+        if (emitted && sameRevision(emitted, revision)) {
+          return [emitted, []] as const
+        }
+
+        const detail = yield* reader.GetThread({ id })
+
+        return [{ ...revision, quota: detail.meters?.quota }, [detail]] as const
+      }),
     ),
-    Stream.mapEffect(() => reader.GetThread({ id })),
   )
 
 export const workspaceHandlers = (live: boolean) =>
@@ -470,9 +480,10 @@ export const workspaceHandlers = (live: boolean) =>
           SubmitThreadInput: execution.submit,
           CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
           GetNewChat: () =>
-            Effect.all({ data: folders.newChat, quotas: reader.GetQuotas() }).pipe(
-              Effect.map(({ data, quotas }) => ({ ...data, quotas })),
-            ),
+            Effect.all({
+              data: folders.newChat,
+              quotas: reader.GetQuotas().pipe(Effect.orElseSucceed(() => ({}))),
+            }).pipe(Effect.map(({ data, quotas }) => ({ ...data, quotas }))),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: ({ path }) => folders.add(path),
           GetProjectCheckout: ({ project }) => folders.checkout(project),

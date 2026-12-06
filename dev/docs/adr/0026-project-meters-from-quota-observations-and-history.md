@@ -16,7 +16,7 @@ The quota ledger keeps one observation per provider, account, and window in the 
 
 Codex records the account that served the request and identifies windows by their duration in minutes. The thread uses its most recent account binding. Before its first binding, it uses the same projection as `GetNewChat`, which selects the account from the current Codex sign-in. Claude Code does not report an account identity, so its windows use the provider's anonymous slot and their names from the wire. Harness cannot distinguish Claude account switches within this slot.
 
-An observation stays valid until its reported reset time. The reader chooses the unexpired window with the highest used percentage and returns its `observedAt` time in epoch milliseconds. A fresh Claude launch can replace the anonymous observation when it reports the same window. A response without quota leaves the observation and reset unchanged.
+An observation stays valid until its reported reset time. The reader chooses the unexpired window with the highest used percentage and returns its `observedAt` time in epoch milliseconds. A fresh Claude launch can replace the anonymous observation when it reports the same window. Claude timestamps the report when it reads the CLI frame, before a parked process queues it for another response. A response without quota leaves the observation and reset unchanged. `WatchThread` compares each polled quota with the last value it sent, so it removes expired quota even when no thread event changes.
 
 Thread detail uses the same estimate, thread settings, and tool definitions as history compaction. It reports context as a whole percent capped at 100 and omits it until the thread has a completed response. Either meter can be absent independently. The RPCs never include an account identifier in the meter payload.
 
@@ -28,7 +28,7 @@ Thread detail uses the same estimate, thread settings, and tool definitions as h
 
 ## Consequences
 
-The CLI and server share the ledger across processes. The ledger creates its table, and the thread store creates a partial index on account binding events. Both check the schema before taking a write lock and recheck it inside the transaction. The detail and its revision seek the latest binding through the index instead of scanning the thread history. A failed observation write is logged without failing the model response. Claude can show an unknown quota until its provider emits another event.
+The CLI and server share the ledger across processes. The ledger creates its table, and the thread store creates a partial index on account binding events. Both check the schema before taking a write lock and recheck it inside the transaction. The detail and its revision seek the latest binding through the index instead of scanning the thread history. Quota is optional. If the runtime cannot open the quota ledger, it logs the failure and runs without recording quota. If a quota lookup fails, the RPC omits that quota without failing the read. Claude can show an unknown quota until its provider emits another event.
 
 ## References
 

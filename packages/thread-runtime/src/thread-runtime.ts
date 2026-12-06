@@ -6,7 +6,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
 import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
-import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { InputId, ThreadId } from '@harness/contracts/ids'
@@ -487,8 +487,8 @@ export const harnessRuntimeLayer = (
     Layer.provide([
       workTools,
       QuotaLedger.sqlite(filename).pipe(
-        Layer.catch((error) =>
-          Layer.effect(QuotaLedger, new ThreadStoreError({ operation: 'open', cause: error })),
+        Layer.catch(() =>
+          QuotaLedger.discard.pipe(Layer.tap(() => Effect.logWarning('Quota ledger unavailable.'))),
         ),
       ),
       Layer.succeed(ModelSettings, configuration),
