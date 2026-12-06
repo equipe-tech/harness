@@ -72,7 +72,7 @@ The developer sign-in script checks the OS credential store before starting brow
 
 `harness server` and `bun run dev` start the same server. The server takes an exclusive SQLite lock on `threads.sqlite.server-owner`, next to the canonical database path. A second server for the same database fails and names the first. The operating system releases the lock when the process ends, including after a crash.
 
-The server writes a new access token to `threads.sqlite.access-token` and then its process ID and URL to `threads.sqlite.server.json`. Only the user can read both files. The server removes both files when it stops. A client treats a state file whose process no longer runs as no server. See [ADR-0003](adr/0003-run-agents-through-one-local-server.md).
+The server writes a new access token to `threads.sqlite.access-token` and then its process ID and URL to `threads.sqlite.server.json`. Only the user can read both files. The server removes both files when it stops. A client treats a state file whose process no longer runs as no server. The CLI refuses a state file or token file that another user owns or can change, and a URL outside `127.0.0.1`. Before each request, the CLI confirms that the same server still publishes the state file. See [ADR-0003](adr/0003-run-agents-through-one-local-server.md).
 
 The server takes a per-thread file lock for each execution. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. Harness leaves the file in place after release so later processes always lock the same file.
 
@@ -84,12 +84,12 @@ The CLI runs no agent work. It reads the server state files, sends requests over
 
 The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
 
-1. For a new thread, the CLI checks the model flags against `GetNewChat`, adds its working directory as a project, and calls `CreateThread`. For a saved thread, it calls `UpdateThreadSettings` when a flag changes a setting, and then `SubmitThreadInput`.
-2. The CLI uploads each `--attach` file through `UploadAttachment` before it sends the input. It refuses attachments for a pending question before it uploads any bytes.
+1. For a new thread, the CLI checks the model flags against `GetNewChat`, adds its working directory as a project, and calls `CreateThread`. For a saved thread, it calls `UpdateThreadSettings` with only the settings that a flag names, and then `SubmitThreadInput`.
+2. The CLI uploads each `--attach` file through `UploadAttachment` before it saves a setting or sends the input. It refuses attachments for a pending question before it uploads any bytes.
 3. The CLI calls `FollowThread` with the last sequence that it knows. Without a prompt, the call also continues an open run or pending input.
 4. `FollowThread` sends the committed events after that sequence and the text deltas of the running response. A follower that joins during a response first receives the streamed text that no event commits yet. The stream ends when no execution owns the thread and its run waits for no delegated task. A pending question ends the stream.
 5. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas or line breaks of its own. When stdout is a terminal, the CLI streams text deltas, renders the committed text of a response that streamed none, and ends an open text line before each status line. If a retry or cancel discards streamed, uncommitted text, the CLI states the discard on stderr before the retry or cancellation status. When the stream ends, the CLI prints the resume command and usage to stderr.
-6. The first Ctrl-C asks the server to cancel the run through `CancelThreadInput` or `CancelThreadRun`. The second Ctrl-C exits the CLI at once. A run that the server could not cancel continues on the server.
+6. The first Ctrl-C asks the server to cancel the run through `CancelThreadInput` or `CancelThreadRun`. `CancelThreadInput` cancels the run that accepted the input or that the input answered. An input that waits behind an open run joins that run first, so the cancellation ends that run and its delegated tasks. Without a prompt, the CLI waits for the first event of a run before it sends `CancelThreadRun`. The second Ctrl-C exits the CLI at once. A run that the server could not cancel continues on the server.
 
 The server orders the stream. Each execution reports its committed events and text deltas to one observer, in commit order. A follower takes observed output from a queue and reads saved history only when it joins, when the ownership of the thread changes, and when it sees a gap. After each read, it drains the queue before it emits the saved events of a response that still has queued text. A committed text therefore never precedes its own deltas.
 
@@ -120,7 +120,7 @@ The thread store records the Effect clock's epoch milliseconds on each event app
 
 ### A thread settings change
 
-`UpdateThreadSettings` holds the per-thread lock when changing settings. It refuses a thread whose working directory is missing. The thread catalog checks the saved settings and run history in the write transaction. A running, waiting, or paused run keeps its settings. An RPC that repeats the saved selection succeeds without taking the lock or writing. The RPC changes the tool mode only when the request names one, as the CLI does for `--tool-mode`. The next run loads the saved settings. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
+`UpdateThreadSettings` holds the per-thread lock when changing settings. It refuses a thread whose working directory is missing. The thread catalog checks the saved settings and run history in the write transaction. A running, waiting, or paused run keeps its settings. An RPC that repeats the saved selection succeeds without taking the lock or writing. The RPC changes only the settings that the request names. It reads the other settings under the lock, so a change from another client stays. The next run loads the saved settings. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
 
 `GetThread` and `WatchThread` report the saved settings exposed by the RPC. `GetNewChat` already reports the model choices and each model's thinking levels and speeds. Those choices are the same for new and existing threads.
 
