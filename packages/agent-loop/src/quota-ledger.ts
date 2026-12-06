@@ -4,15 +4,9 @@ import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
-export type QuotaAccount =
-  | { readonly provider: 'Codex'; readonly account: string }
-  | { readonly provider: 'Claude' }
+type QuotaAccount = { readonly provider: string; readonly account?: string }
 
-export type QuotaObservation = Omit<Quota, 'window'> &
-  (
-    | (Extract<QuotaAccount, { provider: 'Codex' }> & { readonly window: number })
-    | (Extract<QuotaAccount, { provider: 'Claude' }> & { readonly window: string })
-  )
+export type QuotaObservation = Quota & QuotaAccount
 
 export class QuotaLedger extends Context.Service<
   QuotaLedger,
@@ -59,8 +53,7 @@ const makeLedger = Effect.gen(function* () {
 
   return QuotaLedger.of({
     observe: (observation) => {
-      const { provider, window, usedPercent, resetsAt, observedAt } = observation
-      const account = provider === 'Codex' ? observation.account : ''
+      const { provider, account = '', window, usedPercent, resetsAt, observedAt } = observation
 
       return sql`
         INSERT INTO provider_quota (provider, account, window, used_percent, resets_at, observed_at)
@@ -77,7 +70,7 @@ const makeLedger = Effect.gen(function* () {
 export const readQuota = (sql: SqlClient.SqlClient) => {
   const find = SqlSchema.findOneOption({
     Request: Schema.Struct({
-      provider: Schema.Literals(['Claude', 'Codex']),
+      provider: Schema.NonEmptyString,
       account: Schema.String,
       now: Schema.Number,
     }),
@@ -90,11 +83,9 @@ export const readQuota = (sql: SqlClient.SqlClient) => {
     `,
   })
 
-  return (key: QuotaAccount) =>
+  return ({ provider, account = '' }: QuotaAccount) =>
     Clock.currentTimeMillis.pipe(
-      Effect.flatMap((now) =>
-        find({ ...key, now, account: key.provider === 'Codex' ? key.account : '' }),
-      ),
+      Effect.flatMap((now) => find({ provider, account, now })),
       Effect.map(Option.getOrUndefined),
     )
 }

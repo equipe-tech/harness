@@ -10,8 +10,9 @@ import { TestClock } from 'effect/testing'
 
 import { QuotaLedger, readQuota } from './quota-ledger.ts'
 
-const first = { provider: 'Codex', account: 'first' } as const
-const second = { provider: 'Codex', account: 'second' } as const
+const first = { provider: 'fixture', account: 'first' }
+const second = { provider: 'fixture', account: 'second' }
+const anonymous = { provider: 'fixture' }
 
 const compareWindows = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -30,6 +31,14 @@ const compareWindows = Effect.gen(function* () {
 
   yield* observe({ ...second, window: 300, usedPercent: 99, resetsAt: 300_000, observedAt: 20 })
 
+  yield* observe({
+    ...anonymous,
+    window: 'daily',
+    usedPercent: 85,
+    resetsAt: 300_000,
+    observedAt: 21,
+  })
+
   const results = yield* Effect.gen(function* () {
     const find = readQuota(yield* SqlClient.SqlClient)
 
@@ -37,6 +46,7 @@ const compareWindows = Effect.gen(function* () {
 
     const fresh = yield* find(first)
     const separate = yield* find(second)
+    const unnamed = yield* find(anonymous)
 
     yield* TestClock.setTime(300_000)
 
@@ -50,7 +60,7 @@ const compareWindows = Effect.gen(function* () {
 
     const afterExpiry = yield* find(first)
 
-    return { fresh, separate, afterReset, afterFifteenMinutes, afterExpiry }
+    return { fresh, separate, unnamed, afterReset, afterFifteenMinutes, afterExpiry }
   }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
 
   return results
@@ -66,6 +76,7 @@ test('selects the highest unexpired window for one account and keeps its observa
   expect(results).toEqual({
     fresh: { window: 300, usedPercent: 60, resetsAt: 300_000, observedAt: 20 },
     separate: { window: 300, usedPercent: 99, resetsAt: 300_000, observedAt: 20 },
+    unnamed: { window: 'daily', usedPercent: 85, resetsAt: 300_000, observedAt: 21 },
     afterReset: { window: 10_080, usedPercent: 40, resetsAt: 7_000_000, observedAt: 20 },
     afterFifteenMinutes: { window: 10_080, usedPercent: 40, resetsAt: 7_000_000, observedAt: 20 },
     afterExpiry: undefined,
