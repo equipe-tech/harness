@@ -4,22 +4,23 @@ import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream } from 'effect'
-import { HttpClient, HttpClientResponse } from 'effect/http'
-import { RpcTest } from 'effect/rpc'
+import type { HttpClientError } from 'effect/http'
+import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
 
-import { AppNoDeps, CancelThreadRun, SendThreadInput } from './App.ts'
-import { GetThread } from './queries/GetThread.ts'
-import { GetWorkspace } from './queries/GetWorkspace.ts'
-import { ThreadWatch, WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
+import { App } from './App.ts'
+import { ThreadWatch } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
 const answer = 'The work is complete.'
+const settings = { model: 'gpt-6.2-sol', thinking: 'medium', speed: 'standard' }
 
 const snapshot: ThreadDetail = {
+  ...settings,
   id,
   title: 'Check mounted thread',
   project: '/work/harness',
@@ -30,9 +31,14 @@ const snapshot: ThreadDetail = {
   sequence: 12,
   runStartedAt: null,
   timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: answer }],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
 }
+
+const workspaceReads = RpcGroup.make(
+  ...Array.from(WorkspaceRpc.requests.values()).filter(
+    (rpc) =>
+      rpc._tag === 'GetWorkspace' || rpc._tag === 'GetThread' || rpc._tag === 'MarkThreadRead',
+  ),
+)
 
 const transcript = HtmlLocator.role('region', { name: 'Conversation timeline' })
 const unavailable = () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
@@ -44,38 +50,47 @@ const app = (
   }) => Effect.Effect<void, WorkspaceError>,
   preview = false,
 ) => {
-  const client = Layer.effect(WorkspaceClient, RpcTest.makeClient(WorkspaceRpc)).pipe(
-    Layer.provide(
-      WorkspaceRpc.toLayer({
+  const client = Layer.effect(
+    HttpClient.HttpClient,
+    Effect.map(RpcServer.toHttpEffect(workspaceReads), (serve) =>
+      HttpClient.makeWith<
+        HttpClientError.HttpClientError,
+        never,
+        HttpClientError.HttpClientError,
+        never
+      >(
+        Effect.flatMap((request) =>
+          serve.pipe(
+            Effect.provideService(
+              HttpServerRequest.HttpServerRequest,
+              HttpServerRequest.fromClientRequest(request),
+            ),
+            Effect.map((response) =>
+              HttpClientResponse.fromWeb(request, HttpServerResponse.toWeb(response)),
+            ),
+            Effect.scoped,
+          ),
+        ),
+        Effect.succeed,
+      ),
+    ),
+  ).pipe(
+    Layer.provide([
+      workspaceReads.toLayer({
         GetWorkspace: () => Effect.succeed({ threads: [snapshot], preview }),
         GetThread: () => Effect.succeed(snapshot),
         MarkThreadRead: markRead,
-        SubmitThreadInput: unavailable,
-        CancelThreadRun: unavailable,
-        GetNewChat: unavailable,
-        BrowseFolders: unavailable,
-        AddProject: unavailable,
-        GetProjectCheckout: unavailable,
-        CreateThread: unavailable,
       }),
-    ),
-    Layer.provide(Layer.succeed(WorkspaceAccess, (next) => next)),
+      Layer.succeed(WorkspaceAccess, (next) => next),
+      RpcSerialization.layerJson,
+    ]),
   )
 
   const stream = Layer.succeed(ThreadWatch, () =>
     Stream.succeed(snapshot).pipe(Stream.concat(Stream.never)),
   )
 
-  return AppNoDeps.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        GetWorkspace.layer,
-        GetThread.layer.pipe(Layer.provide(stream)),
-        SendThreadInput.layer,
-        CancelThreadRun.layer,
-      ).pipe(Layer.provideMerge(client)),
-    ),
-  )
+  return App.pipe(Component.provide(Layer.merge(client, stream)))
 }
 
 const host = Layer.effect(
@@ -84,18 +99,7 @@ const host = Layer.effect(
     ...service,
     host: { ...service.host, runsMounts: true },
   })),
-).pipe(
-  Layer.provideMerge(TestHost.layer()),
-  Layer.provideMerge(TestClock.layer()),
-  Layer.provideMerge(
-    Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make((request) =>
-        Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))),
-      ),
-    ),
-  ),
-)
+).pipe(Layer.provideMerge(TestHost.layer()), Layer.provideMerge(TestClock.layer()))
 
 test('shows saved work while acknowledging it is still pending', async () => {
   const received = Deferred.makeUnsafe<{ readonly id: ThreadId; readonly sequence: number }>()

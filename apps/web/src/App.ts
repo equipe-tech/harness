@@ -15,11 +15,7 @@ import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { SidebarView, sidebar } from './workspace/components/Sidebar.ts'
 import { runNotice } from './workspace/run-notice.ts'
-import {
-  ThreadWatch,
-  WorkspaceClient,
-  workspaceFailure,
-} from './workspace/services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
@@ -471,7 +467,7 @@ export const App = AppNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       GetWorkspace.layer,
-      GetThread.layer.pipe(Layer.provide(ThreadWatch.layer)),
+      GetThread.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
     ).pipe(Layer.provideMerge(WorkspaceClient.layer)),
