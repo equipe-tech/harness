@@ -233,10 +233,16 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
     markRead: (id, sequence) =>
-      sql`UPDATE threads SET read_sequence = MAX(read_sequence, ${sequence}) WHERE id = ${id} RETURNING id`.pipe(
-        Effect.map((rows) => rows.length > 0),
-        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'update', cause })),
-      ),
+      Effect.gen(function* () {
+        const eventTable = yield* sql`SELECT 1 FROM pragma_table_info('thread_events') LIMIT 1`
+        const lastEvent = sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = ${id})`
+        const latest = eventTable.length === 0 ? sql`0` : lastEvent
+
+        return (
+          (yield* sql`UPDATE threads SET read_sequence = MAX(read_sequence, MIN(${sequence}, ${latest})) WHERE id = ${id} RETURNING id`)
+            .length > 0
+        )
+      }).pipe(Effect.mapError((cause) => new ThreadCatalogError({ operation: 'update', cause }))),
     find: (id) =>
       find(id).pipe(
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),

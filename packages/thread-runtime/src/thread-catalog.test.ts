@@ -31,7 +31,7 @@ test('reads an up-to-date catalog while another connection holds the write lock'
   expect(projects).toEqual(['/saved-project'])
 })
 
-test('migrates the read sequence and never lowers it when acknowledgements arrive out of order', async () => {
+test('clamps acknowledgments to saved events and never lowers the read sequence', async () => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -73,21 +73,31 @@ test('migrates the read sequence and never lowers it when acknowledgements arriv
         concurrency: 'unbounded',
       })
 
-      const initial = read()
+      yield* ack(99)
 
-      yield* ack(8)
+      const beforeEvents = read()
 
-      yield* Effect.all([ack(4), ack(8), ack(6)], { concurrency: 'unbounded' })
+      db.run(
+        'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, PRIMARY KEY (thread_id, sequence)) WITHOUT ROWID',
+      )
+
+      db.run('INSERT INTO thread_events VALUES (?, 1), (?, 2), (?, 99)', [id, id, 'unrelated'])
+
+      yield* ack(99)
+
+      db.run('INSERT INTO thread_events VALUES (?, 3)', [id])
+
+      yield* Effect.all([ack(1), ack(2), ack(0)], { concurrency: 'unbounded' })
 
       const unknown = yield* ThreadCatalog.use((threads) =>
         threads.markRead(ThreadId.make('missing'), 9),
       ).pipe(Effect.provide(catalog))
 
-      return { initial, final: read(), unknown }
+      return { beforeEvents, final: read(), unknown }
     }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
   )
 
-  expect(result).toEqual({ initial: [[0]], final: [[8]], unknown: false })
+  expect(result).toEqual({ beforeEvents: [[0]], final: [[2]], unknown: false })
 })
 
 test('rolls back the catalog migration and releases the write lock on failure', async () => {
