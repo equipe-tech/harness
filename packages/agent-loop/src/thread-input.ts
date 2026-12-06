@@ -3,7 +3,8 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { Delivery } from '@harness/contracts/thread-event'
 import { Data, Effect } from 'effect'
 
-import { projectPendingQuestion, submittedInput } from './thread-projections.ts'
+import { submittedInput } from './thread-projections.ts'
+import { projectPendingQuestion } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 
 export class InputIdConflict extends Data.TaggedError('InputIdConflict')<{

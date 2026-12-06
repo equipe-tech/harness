@@ -6,11 +6,8 @@ import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ProviderError } from '@harness/agent-loop/model-provider'
-import {
-  activeRun,
-  pendingInput,
-  projectPendingQuestion,
-} from '@harness/agent-loop/thread-projections'
+import { activeRun, pendingInput } from '@harness/agent-loop/thread-projections'
+import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'

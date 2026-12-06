@@ -2,12 +2,8 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
-import {
-  activeRun,
-  projectPendingQuestion,
-  recoverCells,
-  recoveryEvents,
-} from './thread-projections.ts'
+import { activeRun, recoverCells, recoveryEvents } from './thread-projections.ts'
+import { projectPendingQuestion } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
 export const recoverRun = (

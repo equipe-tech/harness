@@ -6,8 +6,6 @@ import { Option } from 'effect'
 import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
 import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 
-export { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
-
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
 export type ResponseItem = Extract<TurnItem, { _tag: 'AssistantText' | 'Reasoning' | 'ToolCall' }>
