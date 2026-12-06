@@ -10,6 +10,7 @@ export const harnessDatabase = Config.String('HARNESS_DATABASE').pipe(
 export const ServerState = Schema.Struct({
   pid: Schema.Int,
   url: Schema.NonEmptyString,
+  socket: Schema.NonEmptyString,
 })
 
 export type ServerState = typeof ServerState.Type

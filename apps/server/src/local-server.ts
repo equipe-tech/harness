@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
@@ -43,7 +43,11 @@ export const serverPort = Config.schema(
 
 const encodeState = Schema.encodeEffect(Schema.fromJsonString(ServerState))
 
-const publish = Effect.fnUntraced(function* (database: string, url: URL, token: string) {
+const publish = Effect.fnUntraced(function* (
+  database: string,
+  address: { readonly url: URL; readonly socket: string },
+  token: string,
+) {
   const fs = yield* FileSystem.FileSystem
   const tokenFile = accessTokenFile(database)
   const stateFile = serverStateFile(database)
@@ -63,7 +67,10 @@ const publish = Effect.fnUntraced(function* (database: string, url: URL, token: 
 
   yield* create(tokenFile, token)
 
-  yield* create(draft, yield* encodeState({ pid: process.pid, url: url.href }))
+  yield* create(
+    draft,
+    yield* encodeState({ pid: process.pid, url: address.url.href, socket: address.socket }),
+  )
 
   yield* fs.rename(draft, stateFile)
 
@@ -71,7 +78,9 @@ const publish = Effect.fnUntraced(function* (database: string, url: URL, token: 
 })
 
 const serve = Effect.fnUntraced(function* (database: string) {
+  const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
+  const socket = join(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-' }), 'server.sock')
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
   const { models } = yield* ModelProvider.pipe(Effect.provide(liveProviders(homedir())))
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
@@ -86,9 +95,10 @@ const serve = Effect.fnUntraced(function* (database: string) {
       Layer.provide(BunServices.layer),
     ),
     creation: threadCreationLayer(liveProviders).pipe(Layer.provide([catalog, BunServices.layer])),
+    socket,
   })
 
-  const tokenFile = yield* publish(database, server.url, token)
+  const tokenFile = yield* publish(database, { url: server.url, socket }, token)
 
   yield* Console.log(`Harness: ${server.url}\nAccess token file: ${tokenFile}`)
 

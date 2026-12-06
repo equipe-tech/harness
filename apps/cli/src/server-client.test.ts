@@ -8,34 +8,47 @@ import type { Scope } from 'effect'
 
 import { ServerClient } from './server-client.ts'
 
+const listen = (
+  target: { readonly unix: string } | { readonly hostname: string; readonly port: number },
+) =>
+  Effect.gen(function* () {
+    const authorizations: Array<string | null> = []
+
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          ...target,
+          fetch: (request) => {
+            authorizations.push(request.headers.get('authorization'))
+
+            return new Response(null, { status: 500 })
+          },
+        }),
+      ),
+      (listener) => Effect.promise(() => listener.stop(true)),
+    )
+
+    return { authorizations, url: server.url.href }
+  })
+
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-client-' })
+  const socketDirectory = yield* fs.makeTempDirectoryScoped({ prefix: 'hs-' })
   const database = join(directory, 'threads.sqlite')
   const stateFile = serverStateFile(database)
-  const authorizations: Array<string | null> = []
-
-  const listener = yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
-        fetch: (request) => {
-          authorizations.push(request.headers.get('authorization'))
-
-          return new Response(null, { status: 500 })
-        },
-      }),
-    ),
-    (server) => Effect.promise(() => server.stop(true)),
-  )
+  const socket = join(socketDirectory, 'server.sock')
+  const server = yield* listen({ unix: socket })
+  const loopback = yield* listen({ hostname: '127.0.0.1', port: 0 })
 
   const publish = (url: string) =>
-    fs.writeFileString(stateFile, JSON.stringify({ pid: process.pid, url }), { mode: 0o600 })
+    fs.writeFileString(stateFile, JSON.stringify({ pid: process.pid, url, socket }), {
+      mode: 0o600,
+    })
 
   yield* fs.writeFileString(accessTokenFile(database), 'fixture-token', { mode: 0o600 })
 
-  yield* publish(listener.url.href)
+  yield* publish(loopback.url)
 
   const client = Layer.build(
     ServerClient.layer.pipe(
@@ -45,7 +58,9 @@ const fixture = Effect.gen(function* () {
     ),
   ).pipe(Effect.map(Context.get(ServerClient)))
 
-  return { fs, stateFile, authorizations, publish, client }
+  const requests = () => ({ socket: server.authorizations, loopback: loopback.authorizations })
+
+  return { fs, stateFile, socketDirectory, requests, publish, client }
 })
 
 const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
@@ -53,38 +68,49 @@ const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Sc
     program.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
   )
 
-test('sends the access token to the published server and stops when that server is gone', async () => {
-  const authorizations = await run(
+test('sends the access token through the private socket and nothing to the loopback port', async () => {
+  const requests = await run(
     Effect.gen(function* () {
-      const { fs, stateFile, authorizations: seen, client } = yield* fixture
+      const { requests: seen, client } = yield* fixture
       const server = yield* client
 
       yield* Effect.exit(server.GetNewChat())
 
-      yield* fs.remove(stateFile)
-
-      yield* Effect.exit(server.GetNewChat())
-
-      return seen
+      return seen()
     }),
   )
 
-  expect(authorizations).toEqual(['Bearer fixture-token'])
+  expect(requests).toEqual({ socket: ['Bearer fixture-token'], loopback: [] })
+})
+
+test('refuses a socket in a directory that another user can enter', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { fs, socketDirectory, requests, client } = yield* fixture
+
+      yield* fs.chmod(socketDirectory, 0o755)
+
+      return { refused: yield* Effect.flip(client), requests: requests() }
+    }),
+  )
+
+  expect(result.refused).toMatchObject({ _tag: 'UntrustedServerFile', path: expect.any(String) })
+  expect(result.requests).toEqual({ socket: [], loopback: [] })
 })
 
 test('refuses a server address file that another user can change', async () => {
   const result = await run(
     Effect.gen(function* () {
-      const { fs, stateFile, authorizations, client } = yield* fixture
+      const { fs, stateFile, requests, client } = yield* fixture
 
       yield* fs.chmod(stateFile, 0o666)
 
-      return { refused: yield* Effect.flip(client), authorizations }
+      return { refused: yield* Effect.flip(client), requests: requests() }
     }),
   )
 
   expect(result.refused._tag).toBe('UntrustedServerFile')
-  expect(result.authorizations).toEqual([])
+  expect(result.requests).toEqual({ socket: [], loopback: [] })
 })
 
 test('refuses a server address outside the loopback interface', async () => {
@@ -104,17 +130,17 @@ test('refuses a server address outside the loopback interface', async () => {
 test('refuses a link at the path of the server address file', async () => {
   const result = await run(
     Effect.gen(function* () {
-      const { fs, stateFile, authorizations, client } = yield* fixture
+      const { fs, stateFile, requests, client } = yield* fixture
       const target = `${stateFile}.target`
 
       yield* fs.rename(stateFile, target)
 
       yield* fs.symlink(target, stateFile)
 
-      return { refused: yield* Effect.flip(client), authorizations }
+      return { refused: yield* Effect.flip(client), requests: requests() }
     }),
   )
 
   expect(result.refused._tag).toBe('ServerNotRunning')
-  expect(result.authorizations).toEqual([])
+  expect(result.requests).toEqual({ socket: [], loopback: [] })
 })

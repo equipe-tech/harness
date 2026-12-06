@@ -11,7 +11,7 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { ByteSize, Effect, Layer, Redacted } from 'effect'
-import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import type { ProjectFolders } from './project-folders.ts'
@@ -109,14 +109,19 @@ export const serveWorkspace = (options: {
   readonly folders: Layer.Layer<ProjectFolders>
   readonly execution?: Layer.Layer<ThreadExecution>
   readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
+  readonly socket?: string
 }) =>
   Effect.gen(function* () {
-    const server = yield* BunHttpServer.make({
-      hostname: '127.0.0.1',
-      port: options.port,
+    const limits = {
       maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
       websocket: { maxPayloadLength: 64 * 1024, highWaterMark: 128 * 1024 },
       gracefulShutdownTimeout: '1 second',
+    } as const
+
+    const server = yield* BunHttpServer.make({
+      hostname: '127.0.0.1',
+      port: options.port,
+      ...limits,
     })
 
     if (server.address._tag === 'UnixPathAddress') {
@@ -175,11 +180,15 @@ export const serveWorkspace = (options: {
       Layer.provide(requestGuard(url, expected)),
     )
 
-    yield* Layer.build(
-      HttpRouter.serve(routes, { disableListenLog: true, disableLogger: true }).pipe(
-        Layer.provide(Layer.succeed(HttpServer.HttpServer, server)),
-      ),
-    )
+    const app = yield* HttpRouter.toHttpEffect(routes)
+
+    yield* server.serve(app)
+
+    if (options.socket !== undefined) {
+      const local = yield* BunHttpServer.make({ unix: options.socket, ...limits })
+
+      yield* local.serve(app)
+    }
 
     return { url }
   })
