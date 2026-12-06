@@ -32,6 +32,8 @@ import {
 import type { Scope } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { markSavedThreadRead } from './thread-read-sequence.ts'
+
 const ThreadSettings = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
@@ -82,6 +84,10 @@ export class ThreadCatalog extends Context.Service<
       project: string,
     ) => Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
     readonly exists: (id: ThreadId) => Effect.Effect<boolean, ThreadCatalogError>
+    readonly markRead: (
+      id: ThreadId,
+      sequence: number,
+    ) => Effect.Effect<boolean, ThreadCatalogError>
     readonly find: (id: ThreadId) => Effect.Effect<Option.Option<StoredThread>, ThreadCatalogError>
     readonly updateSettings: (
       id: ThreadId,
@@ -112,7 +118,7 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   const schemaReady = sql`
     SELECT 1
-    WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input')) = 2
+    WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence')) = 3
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'projects')
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
   `.pipe(Effect.map((rows) => rows.length > 0))
@@ -152,6 +158,10 @@ const makeThreadCatalog = Effect.gen(function* () {
           yield* sql`ALTER TABLE threads ADD COLUMN origin_input TEXT`
         }
 
+        if (!named('read_sequence')) {
+          yield* sql`ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0`
+        }
+
         yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
       }),
     )
@@ -185,6 +195,10 @@ const makeThreadCatalog = Effect.gen(function* () {
         tool_mode = ${toolMode} WHERE id = ${id}
     `,
   })
+
+  const onUpdateError = Effect.mapError(
+    (cause) => new ThreadCatalogError({ operation: 'update', cause }),
+  )
 
   return ThreadCatalog.of({
     create: ({ project, origin, ...thread }) => {
@@ -224,14 +238,12 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.map((rows) => rows.length > 0),
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
+    markRead: (id, sequence) => markSavedThreadRead(sql, id, sequence).pipe(onUpdateError),
     find: (id) =>
       find(id).pipe(
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
-    updateSettings: (id, settings) =>
-      update({ id, ...settings }).pipe(
-        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'update', cause })),
-      ),
+    updateSettings: (id, settings) => update({ id, ...settings }).pipe(onUpdateError),
   })
 })
 
@@ -281,20 +293,21 @@ const canonicalDatabase = (filename: string) =>
     )
   })
 
-export const withThreadLock = <A, E, R>(
-  filename: string,
-  threadId: ThreadId,
-  run: Effect.Effect<A, E, R>,
-) => {
+const threadLockPath = (filename: string, threadId: ThreadId) => {
   const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
 
-  const lock = Layer.unwrap(
-    Effect.map(canonicalDatabase(filename), (database) =>
-      SqliteFileLock.layer(join(dirname(database), 'thread-locks', `${key}.lock`), 0),
-    ),
+  return canonicalDatabase(filename).pipe(
+    Effect.map((database) => join(dirname(database), 'thread-locks', `${key}.lock`)),
   )
+}
 
-  return Effect.gen(function* () {
+const underThreadLock = <A, E, R>(
+  threadId: ThreadId,
+  run: Effect.Effect<A, E, R>,
+  lock: Layer.Layer<SqliteFileLock, never, FileSystem.FileSystem>,
+  timeoutReason: ThreadLockError['reason'],
+) =>
+  Effect.gen(function* () {
     const fileLock = yield* SqliteFileLock
 
     const result = yield* fileLock
@@ -304,14 +317,51 @@ export const withThreadLock = <A, E, R>(
           ({ reason }) =>
             new ThreadLockError({
               threadId,
-              reason: reason === 'Timeout' ? 'Busy' : 'Unavailable',
+              reason: reason === 'Timeout' ? timeoutReason : 'Unavailable',
             }),
         ),
       )
 
     return yield* Effect.fromResult(result)
   }).pipe(Effect.provide(lock))
-}
+
+export const withThreadLock = <A, E, R>(
+  filename: string,
+  threadId: ThreadId,
+  run: Effect.Effect<A, E, R>,
+) =>
+  underThreadLock(
+    threadId,
+    run,
+    Layer.unwrap(
+      threadLockPath(filename, threadId).pipe(Effect.map((path) => SqliteFileLock.layer(path, 0))),
+    ),
+    'Busy',
+  )
+
+const threadActivityPath = (filename: string, threadId: ThreadId) =>
+  threadLockPath(filename, threadId).pipe(Effect.map((path) => `${path}.active`))
+
+export const trackThreadRun = <A, E, R>(
+  filename: string,
+  threadId: ThreadId,
+  run: Effect.Effect<A, E, R>,
+) =>
+  underThreadLock(
+    threadId,
+    run,
+    Layer.unwrap(
+      threadActivityPath(filename, threadId).pipe(
+        Effect.map((path) => SqliteFileLock.activityLayer(path)),
+      ),
+    ),
+    'Unavailable',
+  )
+
+export const threadRunIsLive = (filename: string, threadId: ThreadId) =>
+  threadActivityPath(filename, threadId).pipe(
+    Effect.flatMap((path) => SqliteFileLock.isActive(path)),
+  )
 
 export type RunOutput =
   | {

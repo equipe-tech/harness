@@ -11,9 +11,10 @@ import type { ThreadId } from '@harness/contracts/ids'
 import {
   ThreadCatalog,
   threadCatalogLayer,
+  threadRunIsLive,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Option, Result, Schedule, Stream } from 'effect'
+import { Context, Effect, Fiber, FileSystem, Layer, Option, Result, Schedule, Stream } from 'effect'
 
 import {
   assistantText,
@@ -54,52 +55,60 @@ const settled = (
   id: ThreadId,
   done: (events: Effect.Success<ReturnType<ThreadStore['Service']['read']>>) => boolean,
 ) =>
-  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-    Effect.provide(ThreadStore.sqlite(database)),
-    Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: done }),
+  Effect.all([
+    Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
+    ),
+    threadRunIsLive(database, id),
+  ]).pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced('20 millis'),
+      until: ([events, live]) => !live && done(events),
+    }),
+    Effect.map(([events]) => events),
   )
+
+const executionThread = (providerLayer: typeof provider.layer) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-paused-run-' })
+    const database = join(directory, 'threads.sqlite')
+
+    const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+      catalog.create({
+        cwd: directory,
+        systemPrompt: 'Fixture system prompt.',
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+        toolMode: 'code',
+      }),
+    ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+    const execution = Context.get(
+      yield* Layer.build(
+        threadExecutionLayer(database, () => providerLayer).pipe(Layer.provide(BunServices.layer)),
+      ),
+      ThreadExecution,
+    )
+
+    return { database, directory, id, execution }
+  })
 
 const scenario = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-paused-run-' })
-  const database = join(directory, 'threads.sqlite')
-
-  const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-    catalog.create({
-      cwd: directory,
-      systemPrompt: 'Fixture system prompt.',
-      model: 'stub',
-      thinking: 'low',
-      speed: 'standard',
-      toolMode: 'code',
-    }),
-  ).pipe(Effect.provide(threadCatalogLayer(database)))
-
-  const execution = Context.get(
-    yield* Layer.build(
-      threadExecutionLayer(database, () => provider.layer).pipe(Layer.provide(BunServices.layer)),
-    ),
-    ThreadExecution,
-  )
+  const { database, id, execution } = yield* executionThread(provider.layer)
 
   yield* execution.submit({ id, inputId: InputId.make('start-cell'), text: 'Start the cell.' })
 
-  const failed = yield* settled(
-    database,
-    id,
-    (events) =>
-      events.some((event) => event._tag === 'RunPaused') && execution.status(id) === undefined,
+  const failed = yield* settled(database, id, (events) =>
+    events.some((event) => event._tag === 'RunPaused'),
   )
 
   const terminal = yield* withThreadLock(database, id, Effect.void).pipe(Effect.result)
 
   yield* execution.submit({ id, inputId: InputId.make('collect-cell'), text: 'Collect it.' })
 
-  const finished = yield* settled(
-    database,
-    id,
-    (events) => Option.isNone(activeRun(events)) && execution.status(id) === undefined,
-  )
+  const finished = yield* settled(database, id, (events) => Option.isNone(activeRun(events)))
 
   return { failed, terminal, finished }
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
@@ -123,4 +132,57 @@ test('keeps a failed browser run and its cells until the next send resumes it', 
   })
 
   expect(finished.at(-1)?._tag).toBe('RunEnded')
+})
+
+test('rejects a retained run’s next send when activity cannot open and accepts a later send', async () => {
+  const provider = scriptedProvider([
+    () => Stream.fail(new ProviderError({ reason: 'InvalidRequest', message: 'Fixture failure.' })),
+    () => Stream.make(assistantText('Resumed.'), responseEnded()),
+  ])
+
+  await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const { directory, database, id, execution } = yield* executionThread(provider.layer)
+
+    const activity = join(
+      directory,
+      'thread-locks',
+      `${new Bun.CryptoHasher('sha256').update(id).digest('hex')}.lock.active`,
+    )
+
+    yield* execution.submit({ id, inputId: InputId.make('pause'), text: 'Pause.' })
+
+    yield* settled(database, id, (events) => events.at(-1)?._tag === 'RunPaused')
+
+    yield* fs.remove(activity)
+
+    yield* fs.makeDirectory(activity)
+
+    const failed = yield* execution
+      .submit({ id, inputId: InputId.make('unavailable'), text: 'Resume.' })
+      .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }))
+
+    yield* withThreadLock(database, id, Effect.void).pipe(
+      Effect.result,
+      Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: Result.isSuccess }),
+    )
+
+    yield* fs.remove(activity)
+
+    const receipt = yield* execution
+      .submit({ id, inputId: InputId.make('recovered'), text: 'Resume now.' })
+      .pipe(Effect.result)
+
+    expect(receipt).toMatchObject({ _tag: 'Success', success: 'recovered' })
+
+    expect(yield* Fiber.join(failed)).toMatchObject({
+      _tag: 'Failure',
+      failure: { reason: 'Unavailable' },
+    })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunServices.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })

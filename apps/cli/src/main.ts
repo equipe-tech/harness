@@ -6,11 +6,8 @@ import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ProviderError } from '@harness/agent-loop/model-provider'
-import {
-  activeRun,
-  pendingInput,
-  projectPendingQuestion,
-} from '@harness/agent-loop/thread-projections'
+import { activeRun, pendingInput } from '@harness/agent-loop/thread-projections'
+import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
@@ -22,6 +19,7 @@ import {
   ThreadCatalog,
   threadCatalogLayer,
   newThreadDefaults,
+  trackThreadRun,
   withThreadLock,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
@@ -221,16 +219,26 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
     const loop = yield* AgentLoop
     const store = yield* ThreadStore
     const observation = yield* RunObservation
+    const catalog = yield* ThreadCatalog
     const subscription = yield* observation.subscribe
     const terminal = process.stdout.isTTY === true
     const writer = makeWriter(terminal)
     const started = yield* Clock.monotonicTimeNanos
     const renderEntry = makeTimeline(writer, Date.now, { streamDeltas: terminal })
 
+    let endSequence: number | undefined
+
     const render = (entry: RunOutput) =>
       Effect.sync(() => {
         if (entry.threadId === id) {
           renderEntry(entry)
+
+          if (
+            entry._tag === 'EventAppended' &&
+            (entry.event._tag === 'RunEnded' || entry.event._tag === 'RunCancelled')
+          ) {
+            endSequence = entry.event.sequence
+          }
         }
       })
 
@@ -284,7 +292,7 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
       yield* Fiber.join(running)
     })
 
-    const result = yield* Effect.result(execute)
+    const result = yield* Effect.result(trackThreadRun(database, id, execute))
 
     yield* Fiber.interrupt(outputWriter)
 
@@ -295,6 +303,8 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
 
       if (error._tag === 'ProviderError') {
         showProviderError(error, writer.line)
+      } else if (error._tag === 'ThreadLockError') {
+        reportError(error.message, writer.line)
       } else if (error._tag === 'InputIdConflict') {
         reportError('This input ID was already used for different text.', writer.line)
       } else {
@@ -321,6 +331,10 @@ const runThread = (id: ThreadId, { prompt, signal }: RunInput) =>
     writer.line(
       `Thread ${id} | Resume: ${resume} | Responses: ${responses} | Tokens: input ${input}, output ${output}, cache read ${cacheRead}, cache write ${cacheWrite} | Wall time: ${elapsed.toFixed(2)}s`,
     )
+
+    if (endSequence !== undefined) {
+      yield* catalog.markRead(id, endSequence)
+    }
   })
 
 const database = join(homedir(), '.harness', 'threads.sqlite')

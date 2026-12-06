@@ -1,0 +1,201 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunFileSystem } from '@effect/platform-bun'
+import { ThreadId } from '@harness/contracts/ids'
+import { threadRunIsLive, trackThreadRun } from '@harness/thread-runtime/thread-runtime'
+import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+
+const id = ThreadId.make('resumed')
+const ended = JSON.stringify({ _tag: 'RunEnded', runId: 'run' })
+const started = JSON.stringify({ _tag: 'InputAccepted', runId: 'run', inputId: 'input' })
+
+const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-workspace-status-' })
+    const filename = join(directory, 'threads.sqlite')
+    using db = new Database(filename)
+
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT) WITHOUT ROWID;
+      CREATE TABLE thread_events (
+        thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
+      ) WITHOUT ROWID;
+    `)
+
+    return yield* run(db, filename)
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds'))
+
+const addThread = (db: Database, threadId: ThreadId, events: ReadonlyArray<string>) => {
+  db.run("INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium')", [threadId])
+
+  for (const [index, payload] of events.entries()) {
+    db.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+      threadId,
+      index + 1,
+      payload,
+      100 + index,
+    ])
+  }
+}
+
+const endingDuringProbe = (view: 'list' | 'detail', endAt: 'before' | 'after') =>
+  withHistory((db, filename) =>
+    Effect.gen(function* () {
+      addThread(db, id, [started])
+
+      const stop = yield* Deferred.make<void>()
+      const ready = yield* Deferred.make<void>()
+
+      const run = yield* trackThreadRun(
+        filename,
+        id,
+        Deferred.succeed(ready, undefined).pipe(Effect.andThen(Deferred.await(stop))),
+      ).pipe(Effect.forkChild({ startImmediately: true }))
+
+      yield* Deferred.await(ready)
+
+      const finish = Effect.sync(() =>
+        db.run('INSERT INTO thread_events VALUES (?, 2, ?, 101)', [id, ended]),
+      ).pipe(
+        Effect.andThen(Deferred.succeed(stop, undefined)),
+        Effect.andThen(Fiber.join(run)),
+        Effect.orDie,
+      )
+
+      let first = true
+
+      const probe = (path: string, thread: ThreadId) =>
+        Effect.suspend(() => {
+          const ending = endAt === 'before' || !first
+
+          first = false
+
+          return (ending ? finish : Effect.void).pipe(Effect.andThen(threadRunIsLive(path, thread)))
+        })
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(filename, undefined, probe)),
+      )
+
+      return yield* (
+        view === 'list'
+          ? reader.GetWorkspace().pipe(Effect.map(({ threads }) => threads[0]))
+          : reader.GetThread({ id })
+      ).pipe(Effect.ensuring(Deferred.succeed(stop, undefined)))
+    }),
+  )
+
+test.each(['list', 'detail'] as const)(
+  'reads the completed run in the %s when it ends before the history read',
+  async (view) => {
+    const thread = await Effect.runPromise(endingDuringProbe(view, 'before'))
+
+    expect(thread).toMatchObject({ id, status: 'Done', lastActivityAt: 101 })
+  },
+)
+
+test.each(['list', 'detail'] as const)(
+  'keeps the earlier run live in the %s when it ends after the history read',
+  async (view) => {
+    const thread = await Effect.runPromise(endingDuringProbe(view, 'after'))
+
+    expect(thread).toMatchObject({ id, status: 'Running', lastActivityAt: 100 })
+  },
+)
+
+const unexpectedActivityProbe = () => Effect.die('The pending question has no live owner to probe')
+
+test('the list does not probe activity for a pending question', async () => {
+  const threads = await Effect.runPromise(
+    withHistory((db, filename) =>
+      Effect.gen(function* () {
+        const question = JSON.stringify({
+          _tag: 'QuestionAsked',
+          runId: 'run',
+          toolCallId: 'ask',
+          question: 'Continue?',
+          options: [],
+        })
+
+        addThread(db, id, [started, question])
+
+        const reader = yield* WorkspaceReader.pipe(
+          Effect.provide(localWorkspace(filename, undefined, unexpectedActivityProbe)),
+        )
+
+        return (yield* reader.GetWorkspace()).threads
+      }),
+    ),
+  )
+
+  expect(threads).toMatchObject([{ id, status: 'Waiting' }])
+})
+
+test('the list keeps healthy threads when one activity file or saved run is unreadable', async () => {
+  const { threads, detail } = await Effect.runPromise(
+    withHistory((db, filename) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const active = ThreadId.make('broken-probe')
+        const corrupt = ThreadId.make('broken-run')
+        const malformed = ThreadId.make('invalid-json')
+        const prior = ThreadId.make('only-old-run-is-broken')
+        const key = new Bun.CryptoHasher('sha256').update(active).digest('hex')
+        const locks = join(filename, '..', 'thread-locks')
+        const invalid = JSON.stringify({ _tag: 'RunPaused', runId: 'old-run' })
+
+        addThread(db, active, [
+          JSON.stringify({
+            _tag: 'InputQueued',
+            inputId: 'input',
+            text: 'Read the file.',
+            delivery: 'Interrupt',
+          }),
+          started,
+        ])
+
+        addThread(db, corrupt, [started, invalid])
+
+        addThread(db, malformed, ['invalid JSON'])
+
+        addThread(db, prior, [
+          invalid,
+          JSON.stringify({ _tag: 'RunEnded', runId: 'old-run' }),
+          started,
+          ended,
+        ])
+
+        yield* fs.makeDirectory(locks)
+
+        yield* fs.writeFileString(join(locks, `${key}.lock.active`), 'not a SQLite file'.repeat(16))
+
+        const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+        const { threads } = yield* reader.GetWorkspace()
+
+        return {
+          threads: threads.map(({ id: threadId, status }) => [String(threadId), status]),
+          detail: yield* reader.GetThread({ id: active }),
+        }
+      }),
+    ),
+  )
+
+  expect(threads).toEqual([
+    ['broken-probe', 'Failed'],
+    ['broken-run', 'Failed'],
+    ['invalid-json', 'Failed'],
+    ['only-old-run-is-broken', 'Done'],
+  ])
+
+  expect(detail).toMatchObject({
+    status: 'Failed',
+    failure: { reason: 'RunActivityUnavailable' },
+    timeline: [{ _tag: 'Message', role: 'User', text: 'Read the file.' }],
+  })
+})

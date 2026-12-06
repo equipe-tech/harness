@@ -32,6 +32,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0022](0022-share-sqlite-file-locking.md) | Share SQLite file locking | Accepted |
 | [0023](0023-park-runs-for-user-questions.md) | Park runs for user questions | Accepted |
 | [0024](0024-record-event-times-and-run-pauses.md) | Record event times and run pauses | Accepted |
+| [0025](0025-project-thread-status-from-history-and-ownership.md) | Project thread status from history and ownership | Accepted |
 
 ## When to write an ADR
 

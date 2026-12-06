@@ -1,4 +1,4 @@
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
@@ -13,12 +13,19 @@ const thread = (
   title: string,
   provider: ThreadSummary['provider'],
   status: ThreadSummary['status'],
-  age?: string,
-): ThreadSummary => {
-  const summary = { id: ThreadId.make(id), project, projectName: project, title, provider, status }
+  lastActivityAt: number | null = null,
+): ThreadSummary => ({
+  id: ThreadId.make(id),
+  project,
+  projectName: project,
+  title,
+  provider,
+  status,
+  lastActivityAt,
+})
 
-  return age === undefined ? summary : { ...summary, age }
-}
+const previewTime = Date.now()
+const hour = 60 * 60 * 1000
 
 const dossier = thread(
   'dossier-progress',
@@ -31,11 +38,32 @@ const dossier = thread(
 const threads = [
   dossier,
   thread('plan-selection', 'serra-corretora', 'Plan selection by city', 'Claude', 'Waiting'),
-  thread('emission-copy', 'serra-corretora', 'Audit emission copy', 'Claude', 'Done', '2h'),
+  thread(
+    'emission-copy',
+    'serra-corretora',
+    'Audit emission copy',
+    'Claude',
+    'Done',
+    previewTime - 2 * hour,
+  ),
   thread('court-numbers', 'vetor-jurimetria', 'Map CNJ numbers to courts', 'Claude', 'Waiting'),
   thread('court-index', 'vetor-jurimetria', 'Index court decisions', 'Codex', 'Running'),
-  thread('party-names', 'vetor-jurimetria', 'Normalize party names', 'Claude', 'Done', '1d'),
-  thread('tenant-limit', 'atlas-api', 'Rate limit per tenant', 'Codex', 'Done', '3d'),
+  thread(
+    'party-names',
+    'vetor-jurimetria',
+    'Normalize party names',
+    'Claude',
+    'Done',
+    previewTime - 24 * hour,
+  ),
+  thread(
+    'tenant-limit',
+    'atlas-api',
+    'Rate limit per tenant',
+    'Codex',
+    'Done',
+    previewTime - 72 * hour,
+  ),
 ]
 
 type Entry = ThreadDetail['timeline'][number]
@@ -60,6 +88,8 @@ const tool = (
   detail,
   result,
   succeeded,
+  startedAt: null,
+  finishedAt: null,
 })
 
 const timeline = [
@@ -85,18 +115,36 @@ const timeline = [
 ]
 
 const detail = (summary: ThreadSummary): ThreadDetail => {
-  const threadDetail = {
+  const threadDetail: ThreadDetail = {
     ...summary,
     model: summary.provider === 'Codex' ? 'gpt-5.5' : 'claude-opus-4.8',
     thinking: 'high',
     host: 'nothing',
     timeline: [],
+    sequence: 0,
+    runStartedAt: null,
+  }
+
+  if (summary.status === 'Waiting') {
+    const runId = RunId.make(summary.id)
+
+    const question =
+      summary.id === 'plan-selection'
+        ? 'Which city should I use?'
+        : 'Which court should I start with?'
+
+    return {
+      ...threadDetail,
+      runId,
+      pendingQuestion: { runId, toolCallId: ToolCallId.make('ask'), question, options: [] },
+    }
   }
 
   return summary.id === dossier.id
     ? {
         ...threadDetail,
         timeline,
+        sequence: timeline.at(-1)?.sequence ?? 0,
         branch: 'fix/dossier-progress',
         draft: 'Also cover the case where the draft is newer than the saved progress',
         meters: { context: 38, cache: 82, quota: 61 },
@@ -105,7 +153,9 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
 }
 
 export const previewWorkspace = Layer.succeed(WorkspaceReader, {
-  revision: () => Effect.succeed({ sequence: 0, model: null, thinking: null }),
+  revision: () =>
+    Effect.succeed({ sequence: 0, readSequence: 0, model: null, thinking: null, live: false }),
+  MarkThreadRead: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   GetWorkspace: () => Effect.succeed({ threads, preview: true }),
   GetThread: ({ id }) => {
     const summary = threads.find((entry) => entry.id === id)

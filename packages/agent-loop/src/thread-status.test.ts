@@ -1,0 +1,175 @@
+import { expect, test } from 'bun:test'
+
+import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+
+import { projectThreadStatus } from './thread-status.ts'
+
+const runId = RunId.make('original-run')
+const newRun = RunId.make('next-run')
+const inputId = InputId.make('accepted-input')
+const toolCallId = ToolCallId.make('question')
+
+const event = (
+  sequence: number,
+  recordedAt: number | null,
+  data: ThreadEventData,
+): ThreadEvent => ({
+  ...data,
+  sequence,
+  recordedAt,
+})
+
+const accepted = event(2, 100, { _tag: 'InputAccepted', runId, inputId })
+
+const interrupted = event(3, 200, {
+  _tag: 'InputAccepted',
+  runId,
+  inputId: InputId.make('interrupt'),
+})
+
+const waiting = event(4, 300, {
+  _tag: 'QuestionAsked',
+  runId,
+  toolCallId,
+  question: 'Which color?',
+  options: ['blue', 'green'],
+})
+
+const answered = event(5, 400, {
+  _tag: 'QuestionAnswered',
+  runId,
+  toolCallId,
+  inputId: InputId.make('answer'),
+  text: 'blue',
+})
+
+const failure = { reason: 'BillingRestricted', message: 'Recorded failure.' } as const
+const paused = event(6, 500, { _tag: 'RunPaused', runId, ...failure })
+const ended = event(7, 600, { _tag: 'RunEnded', runId })
+const failed = event(7, 600, { _tag: 'RunEnded', runId, failure })
+
+const queued = event(8, 700, {
+  _tag: 'InputQueued',
+  inputId: InputId.make('next-input'),
+  text: 'Continue.',
+  delivery: 'Interrupt',
+})
+
+const next = event(9, 800, {
+  _tag: 'InputAccepted',
+  runId: newRun,
+  inputId: InputId.make('next-input'),
+})
+
+const cancelled = event(7, 600, { _tag: 'RunCancelled', runId })
+
+const question = { runId, toolCallId, question: 'Which color?', options: ['blue', 'green'] }
+
+type Case = readonly [
+  name: string,
+  history: ReadonlyArray<ThreadEvent>,
+  readSequence: number,
+  live: boolean,
+  expected: Pick<ThreadDetail, 'status' | 'runStartedAt' | 'runId' | 'failure' | 'pendingQuestion'>,
+]
+
+const cases: ReadonlyArray<Case> = [
+  [
+    'a parked question waits without an owner',
+    [accepted, waiting],
+    0,
+    false,
+    { status: 'Waiting', runId, runStartedAt: 100, pendingQuestion: question },
+  ],
+  [
+    'a pending question takes precedence over a live owner',
+    [accepted, waiting],
+    4,
+    true,
+    { status: 'Waiting', runId, runStartedAt: 100, pendingQuestion: question },
+  ],
+  [
+    'an open run with a live owner keeps its first start time',
+    [accepted, interrupted],
+    4,
+    true,
+    { status: 'Running', runId, runStartedAt: 100 },
+  ],
+  [
+    'an answered question does not hide resumed execution',
+    [accepted, waiting, answered, paused],
+    5,
+    true,
+    { status: 'Running', runId, runStartedAt: 100 },
+  ],
+  [
+    'retaining a paused run is not live execution',
+    [accepted, paused],
+    6,
+    false,
+    { status: 'Failed', runId, runStartedAt: 100, failure },
+  ],
+  [
+    'a dead process leaves an open run without a pause event',
+    [accepted],
+    3,
+    false,
+    {
+      status: 'Failed',
+      runId,
+      runStartedAt: 100,
+      failure: { reason: 'RunInterrupted', message: 'The run stopped before it finished.' },
+    },
+  ],
+  [
+    'a failed end stays failed after it is read',
+    [accepted, failed],
+    7,
+    false,
+    { status: 'Failed', runStartedAt: 100, failure },
+  ],
+  [
+    'queued input does not clear a failed end',
+    [accepted, failed, queued],
+    0,
+    true,
+    { status: 'Failed', runStartedAt: 100, failure },
+  ],
+  [
+    'later accepted input replaces a failed end',
+    [accepted, failed, queued, next],
+    7,
+    true,
+    { status: 'Running', runId: newRun, runStartedAt: 800 },
+  ],
+  [
+    'a successful end above the read sequence is done',
+    [accepted, ended],
+    6,
+    false,
+    { status: 'Done', runStartedAt: 100 },
+  ],
+  ['a read end is idle', [accepted, ended], 7, false, { status: 'Idle', runStartedAt: 100 }],
+  [
+    'a read end stays idle after another input is queued',
+    [accepted, ended, queued],
+    7,
+    false,
+    { status: 'Idle', runStartedAt: 100 },
+  ],
+  ['queued input alone is idle', [queued], 0, false, { status: 'Idle', runStartedAt: null }],
+  [
+    'cancellation clears a saved pause without marking the run done',
+    [accepted, paused, cancelled],
+    6,
+    false,
+    { status: 'Idle', runStartedAt: 100 },
+  ],
+  ['a new empty thread is idle', [], 0, false, { status: 'Idle', runStartedAt: null }],
+]
+
+test.each(cases)('%s', (_name, history, readSequence, live, expected) => {
+  expect(projectThreadStatus(history, readSequence, live)).toEqual(expected)
+})

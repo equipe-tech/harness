@@ -5,6 +5,7 @@ import { BrowserHost } from 'effect/ui/html'
 
 import { accessToken, bindAccess, lockAccess } from './Access.ts'
 import { App } from './App.ts'
+import { ThreadWatch } from './workspace/services/WorkspaceClient.ts'
 
 const container = document.getElementById('app')
 const access = document.querySelector<HTMLFormElement>('form#access-form')
@@ -34,7 +35,7 @@ if (container) {
   const selected = Option.getOrNull(Schema.decodeUnknownOption(ThreadId)(query.get('thread')))
 
   BrowserHost.mount(App, { selected }, container).pipe(
-    Layer.provide(http),
+    Layer.provide([http, ThreadWatch.layer]),
     Layer.launch,
     Effect.runFork,
   )

@@ -4,7 +4,7 @@ import { Effect, Schema, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
 import {
-  watchThread,
+  ThreadWatch,
   WorkspaceClient,
   workspaceFailure,
 } from '../workspace/services/WorkspaceClient.ts'
@@ -18,6 +18,7 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
+      const watchThread = yield* ThreadWatch
 
       return ({ id, preview }) =>
         preview

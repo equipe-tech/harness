@@ -48,7 +48,7 @@ const program = Effect.gen(function* () {
   const server = yield* serveWorkspace({
     port,
     token: Redacted.make(token),
-    workspace: localWorkspace(database),
+    workspace: localWorkspace(database, catalog),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
     execution: threadExecutionLayer(database, liveProviders).pipe(Layer.provide(BunServices.layer)),
     creation: threadCreationLayer(liveProviders).pipe(Layer.provide([catalog, BunServices.layer])),

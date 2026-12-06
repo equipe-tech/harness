@@ -278,7 +278,8 @@ button:disabled {
   background: var(--action);
 }
 .status-done,
-.status-open {
+.status-idle,
+.status-failed {
   border: 1px solid var(--text-muted);
 }
 .activity-group + .activity-group {

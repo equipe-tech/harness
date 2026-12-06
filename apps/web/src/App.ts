@@ -131,9 +131,11 @@ const workspaceQueries = {
     }) => {
       const id = selectedId(queries.workspace, model.selected)
 
-      return id === undefined || !AsyncResult.isSuccess(queries.workspace)
-        ? undefined
-        : { id, preview: queries.workspace.value.preview }
+      return id !== undefined &&
+        AsyncResult.isSuccess(queries.workspace) &&
+        !isComposing(queries.workspace, model.composing, id)
+        ? { id, preview: queries.workspace.value.preview }
+        : undefined
     },
   },
 }
@@ -147,11 +149,13 @@ const liveSidebar = (
     return workspace
   }
 
-  const { id, status } = thread.value
+  const { id, status, lastActivityAt } = thread.value
 
   return {
     ...workspace,
-    threads: workspace.threads.map((entry) => (entry.id === id ? { ...entry, status } : entry)),
+    threads: workspace.threads.map((entry) =>
+      entry.id === id ? { ...entry, status, lastActivityAt } : entry,
+    ),
   }
 }
 
@@ -210,7 +214,7 @@ export const AppNoDeps = Html.component({
       const text = draft.text.trim()
 
       const thread = $.queries.thread
-      const running = AsyncResult.isSuccess(thread) && thread.value.execution === 'Running'
+      const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
 
       if (text.length === 0 || draft.sending || running) {
         return $.model
@@ -297,7 +301,9 @@ export const AppNoDeps = Html.component({
         sidebar(
           h,
           liveSidebar(workspace.value, thread, currentId),
-          isComposing(workspace, state) ? { ...state, selected: null } : state,
+          isComposing(workspace, state.composing, state.selected)
+            ? { ...state, selected: null }
+            : state,
           {
             pickedThread: (id) => AppMessage.PickedThread({ id }),
             switchedView: (view) => AppMessage.SwitchedView({ view }),
@@ -324,10 +330,8 @@ type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
 
 type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
 
-const isComposing = (workspace: WorkspaceResult, state: typeof AppModel.Type) =>
-  AsyncResult.isSuccess(workspace) &&
-  !workspace.value.preview &&
-  (state.composing || state.selected === null)
+const isComposing = (workspace: WorkspaceResult, composing: boolean, selected: ThreadId | null) =>
+  AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
 
 const sheetHeader = (h: H, state: typeof AppModel.Type, title: string) =>
   h.header.class('sheet-header').children(
@@ -366,7 +370,7 @@ const threadView = (
 
   if (data) {
     return [
-      conversation(h, data),
+      conversation(h, data, AsyncResult.isSuccess(workspace) && !workspace.value.preview),
       composer(
         h,
         data,
@@ -398,7 +402,7 @@ const sheet = (
     ? workspace.value.threads.find(({ id }) => id === state.selected)
     : undefined
 
-  const composing = isComposing(workspace, state)
+  const composing = isComposing(workspace, state.composing, state.selected)
 
   return h.main
     .class('sheet')
@@ -423,9 +427,9 @@ const renderDraft = (
 
   return {
     text: draft.text,
-    locked: draft.sending || thread.execution === 'Running',
+    locked: draft.sending || thread.status === 'Running',
     sending: draft.sending,
-    running: thread.execution === 'Running',
+    running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
     notice: runNotice(thread, draft.error, stop),
     edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),
@@ -466,6 +470,6 @@ export const App = AppNoDeps.pipe(
       GetThread.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
-    ).pipe(Layer.provide(WorkspaceClient.layer)),
+    ).pipe(Layer.provideMerge(WorkspaceClient.layer)),
   ),
 )

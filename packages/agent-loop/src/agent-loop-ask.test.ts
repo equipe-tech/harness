@@ -18,7 +18,7 @@ import {
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { cancelSavedRun } from './run-cancellation.ts'
-import { projectPendingQuestion } from './thread-projections.ts'
+import { projectPendingQuestion } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const firstResponse = () =>

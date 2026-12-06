@@ -16,7 +16,10 @@ const thread: ThreadDetail = {
   projectName: 'harness',
   title: 'Fix the composer',
   provider: 'Codex',
-  status: 'Open',
+  status: 'Idle',
+  lastActivityAt: null,
+  sequence: 0,
+  runStartedAt: null,
   timeline: [],
   model: 'gpt-6.2-sol',
   thinking: 'medium',
@@ -31,6 +34,7 @@ const workspace: Workspace = {
       title: thread.title,
       provider: thread.provider,
       status: thread.status,
+      lastActivityAt: thread.lastActivityAt,
     },
   ],
   preview: false,
@@ -66,7 +70,7 @@ test('keeps Enter for the input method while it composes', () => {
 })
 
 test('replaces Send with Stop while the thread runs', () => {
-  const view = scene({ ...thread, execution: 'Running', runId })
+  const view = scene({ ...thread, status: 'Running', runId })
 
   view
     .expect(HtmlLocator.role('button', { name: 'Send message' }))
@@ -87,7 +91,7 @@ test('replaces Send with Stop while the thread runs', () => {
 })
 
 test('offers Stop and Send for a failed run that is still open', () => {
-  scene({ ...thread, execution: 'Failed', runId })
+  scene({ ...thread, status: 'Failed', runId })
     .expect(HtmlLocator.role('button', { name: 'Stop run' }))
     .toBeDisabled(false)
     .type(draft, 'Try again.')
@@ -103,7 +107,7 @@ test('shows the latest Stop failure only while its run is open', () => {
     .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Could not confirm the send. Try again to check the same message.')
-    .loaded('thread', { ...thread, execution: 'Running', runId })
+    .loaded('thread', { ...thread, status: 'Running', runId })
     .click(HtmlLocator.role('button', { name: 'Stop run' }))
     .expectExact(CancelThreadRun)
     .fail(CancelThreadRun, new WorkspaceError({ reason: 'Busy' }))

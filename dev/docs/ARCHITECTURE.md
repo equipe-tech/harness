@@ -29,6 +29,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0022](adr/0022-share-sqlite-file-locking.md) | A shared package owns SQLite file locking for credentials and threads | Accepted |
 | [0023](adr/0023-park-runs-for-user-questions.md) | A user question parks its run and releases execution resources | Accepted |
 | [0024](adr/0024-record-event-times-and-run-pauses.md) | Thread history records event times and run pauses | Accepted |
+| [0025](adr/0025-project-thread-status-from-history-and-ownership.md) | The list and detail project the same thread status | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -91,7 +92,11 @@ The server keeps one `FileMutationLocks` and one `CommandSessions` for all brows
 
 If a provider failure leaves a browser run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next browser send in that thread resumes the same run and collects its retained cells. The CLI receives `Busy` during this hold. When the hold ends, the server closes the runtime and releases the lock.
 
-The browser shows a failure notice when the latest run boundary is `RunPaused` or `RunEnded` with a failure. Live execution in this server takes precedence. The notice survives a restart and works for errors from the CLI. Accepting new input clears either notice. Cancelling or ending an open run replaces its pause. Retrying a saved input ID returns its receipt even while another run owns the thread. Reusing a saved input ID with different text fails.
+One projection supplies thread status to the sidebar and thread detail. A pending question takes precedence over a live run owner. An open run with no live owner is failed, even if the process exited without recording a pause. A failed end stays failed until the loop accepts later input. A successful run end above the catalog's read sequence is done. Queued input and cancellation do not count as a successful end.
+
+The CLI and server publish live execution with a separate SQLite activity file for the thread. The server can retain the run lock after failure without publishing activity. A status reader never attempts to acquire the run lock. The browser acknowledges the sequence of the selected thread through `MarkThreadRead`. The CLI acknowledges the terminal event it prints. See [ADR-0025](adr/0025-project-thread-status-from-history-and-ownership.md).
+
+Retrying a saved input ID returns its receipt even while another run owns the thread. Reusing a saved input ID with different text fails.
 
 If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread.
 
@@ -151,7 +156,7 @@ The target flow adds the server, outbox, and compaction:
 
 ## Rendering
 
-The local browser app uses a shared `WorkspaceRpc` group. Same-origin HTTP carries reads and commands. WebSocket carries the selected thread's snapshots as its saved event sequence, model settings, or execution status change. The browser refetches the thread list every two seconds so that Activity shows the status of every thread.
+The local browser app uses a shared `WorkspaceRpc` group. Same-origin HTTP carries reads and commands. WebSocket carries the selected thread's snapshots as its saved event sequence, read sequence, model settings, or live run owner change. The browser refetches the thread list every two seconds so that Activity shows the status of every thread.
 Watching a thread sends the saved snapshot first, including after a reconnect. The server omits tool arguments, outputs, provider accounts, and system prompts from browser responses.
 Both transports require a per-process access token in a private temporary file. The browser stores that token for the tab's session.
 The New chat screen creates a thread with its first input. The server owns every path, so the browser lists server folders when the project search starts with `~/` or `/`.

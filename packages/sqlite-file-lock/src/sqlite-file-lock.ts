@@ -31,9 +31,15 @@ const openDatabase = (filename: string) =>
     catch: lockFailed,
   })
 
-const begin = (database: Database) =>
+const begin = (database: Database, statement: string) =>
   Effect.try({
-    try: () => database.run('BEGIN IMMEDIATE'),
+    try: () => {
+      if (statement === 'BEGIN EXCLUSIVE') {
+        database.run('PRAGMA journal_mode = MEMORY')
+      }
+
+      database.run(statement)
+    },
     catch: (error) => error,
   }).pipe(
     Effect.as(true),
@@ -44,6 +50,7 @@ const begin = (database: Database) =>
 const makeFileLock = Effect.fnUntraced(function* (
   filename: string,
   wait: Duration.Input,
+  statement: 'BEGIN IMMEDIATE' | 'BEGIN EXCLUSIVE',
   prepare?: (database: Database) => void,
 ) {
   const fs = yield* FileSystem.FileSystem
@@ -94,7 +101,7 @@ const makeFileLock = Effect.fnUntraced(function* (
   ) {
     const deadline = (yield* Clock.currentTimeMillis) + timeout
 
-    while (!(yield* begin(target))) {
+    while (!(yield* begin(target, statement))) {
       if ((yield* Clock.currentTimeMillis) >= deadline) {
         return yield* new SqliteFileLockError({ reason: 'Timeout' })
       }
@@ -133,6 +140,36 @@ export class SqliteFileLock extends Context.Service<SqliteFileLock, SqliteFileLo
   '@harness/sqlite-file-lock/SqliteFileLock',
 ) {
   static layer(filename: string, wait: Duration.Input, prepare?: (database: Database) => void) {
-    return Layer.effect(SqliteFileLock, makeFileLock(filename, wait, prepare))
+    return Layer.effect(SqliteFileLock, makeFileLock(filename, wait, 'BEGIN IMMEDIATE', prepare))
+  }
+
+  static activityLayer(filename: string) {
+    return Layer.effect(SqliteFileLock, makeFileLock(filename, '5 seconds', 'BEGIN EXCLUSIVE'))
+  }
+
+  static isActive(filename: string) {
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+
+      if (!(yield* fs.exists(filename).pipe(Effect.mapError(lockFailed)))) {
+        return false
+      }
+
+      return yield* Effect.try({
+        try: () => {
+          using database = new Database(filename, { readonly: true })
+
+          database.run('PRAGMA busy_timeout = 0')
+
+          database.query('SELECT 1 FROM sqlite_schema LIMIT 1').get()
+
+          return false
+        },
+        catch: (error) => error,
+      }).pipe(
+        Effect.catchIf(isBusy, () => Effect.succeed(true)),
+        Effect.mapError(lockFailed),
+      )
+    })
   }
 }

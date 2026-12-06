@@ -189,6 +189,7 @@ test('reads saved thread history without pending input or private tool payloads'
         title: 'Review the dossier',
         provider: 'Codex',
         status: 'Done',
+        lastActivityAt: null,
       },
       {
         id: pendingId,
@@ -196,7 +197,8 @@ test('reads saved thread history without pending input or private tool payloads'
         projectName: 'drafts',
         title: 'Untitled thread',
         provider: 'Codex',
-        status: 'Done',
+        status: 'Idle',
+        lastActivityAt: null,
       },
     ],
   })
@@ -208,7 +210,16 @@ test('reads saved thread history without pending input or private tool payloads'
       role: 'User',
       text: 'Review the dossier\nKeep the saved progress.',
     },
-    { _tag: 'Tool', sequence: 4, name: 'read', detail: '', result: 'Completed', succeeded: true },
+    {
+      _tag: 'Tool',
+      sequence: 4,
+      name: 'read',
+      detail: '',
+      result: 'Completed',
+      succeeded: true,
+      startedAt: null,
+      finishedAt: null,
+    },
     { _tag: 'Message', sequence: 6, role: 'Assistant', text: 'The dossier is ready.' },
     {
       _tag: 'Tool',
@@ -217,6 +228,8 @@ test('reads saved thread history without pending input or private tool payloads'
       detail: '',
       result: 'NotRunAfterRestart',
       succeeded: false,
+      startedAt: null,
+      finishedAt: null,
     },
   ])
 })
@@ -296,5 +309,12 @@ test('lists saved threads before the event table exists', async () => {
   ])
 
   expect(result.thread.timeline).toEqual([])
-  expect(result.revision).toEqual({ sequence: 0, model: 'gpt-6.2-sol', thinking: 'high' })
+
+  expect(result.revision).toEqual({
+    sequence: 0,
+    readSequence: 0,
+    live: false,
+    model: 'gpt-6.2-sol',
+    thinking: 'high',
+  })
 })

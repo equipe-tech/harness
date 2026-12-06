@@ -19,14 +19,9 @@ import { idle, makeControl, makeRun } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput } from './thread-input.ts'
 import type { InputIdConflict } from './thread-input.ts'
-import {
-  activeRun,
-  nextStep,
-  pendingInput,
-  projectPendingQuestion,
-  restartedCells,
-} from './thread-projections.ts'
+import { activeRun, nextStep, pendingInput, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
+import { projectPendingQuestion } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
