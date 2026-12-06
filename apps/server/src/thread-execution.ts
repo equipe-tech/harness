@@ -244,6 +244,18 @@ export const threadExecutionLayer = <E>(
                 Effect.exit,
                 Effect.flatMap((exit) => settle(current, exit, inbox)),
               ),
+            ).pipe(
+              Effect.catchTag('ThreadLockError', () =>
+                Effect.gen(function* () {
+                  if (attempts.get(id) === current) {
+                    attempts.delete(id)
+                  }
+
+                  yield* Deferred.fail(current.accepted, unavailable())
+
+                  return false
+                }),
+              ),
             )
 
             if (!retain) {
