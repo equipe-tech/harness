@@ -1,21 +1,27 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { cancelSavedRun } from '@harness/agent-loop/run-cancellation'
 import { activeRun, submittedInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
+import { ThreadSettingsError, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { SubmitThreadInput, UpdateThreadSettings } from '@harness/contracts/workspace-rpc'
 import {
   harnessRuntimeLayer,
   readStoredThread,
   runtimeConfiguration,
+  ThreadCatalog,
+  threadCatalogLayer,
   trackThreadRun,
   withThreadLock,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
+import {
+  ensureThreadSettingsEditable,
+  resolveModelSettings,
+} from '@harness/thread-runtime/thread-settings'
 import { Cause, Context, Deferred, Effect, Exit, FileSystem, Layer, Option, Queue } from 'effect'
 
 type Attempt = {
@@ -28,11 +34,15 @@ export class ThreadExecution extends Context.Service<
   {
     readonly submit: (request: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+    readonly updateSettings: (
+      request: UpdateThreadSettings,
+    ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 }
 
@@ -86,18 +96,16 @@ const rejection = (cause: Cause.Cause<unknown>) => {
 }
 
 const configuration = (thread: StoredThread) =>
-  Effect.gen(function* () {
-    const { models } = yield* ModelProvider
-    const model = models.find(({ id }) => id === thread.model)
-    const thinking = model?.thinkingLevels.find((level) => level === thread.thinking)
-    const speed = model?.speeds.find((value) => value === thread.speed)
+  resolveModelSettings(thread).pipe(
+    Effect.map((selection) => runtimeConfiguration({ ...thread, ...selection })),
+    Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
+  )
 
-    if (!thinking || !speed) {
-      return yield* new WorkspaceError({ reason: 'InvalidSettings' })
-    }
-
-    return runtimeConfiguration({ ...thread, thinking, speed })
-  })
+const invalidSelectionReasons = {
+  model: 'InvalidModel',
+  thinking: 'InvalidThinking',
+  speed: 'InvalidSpeed',
+} as const
 
 const pausedRunHold = '5 minutes'
 
@@ -124,6 +132,7 @@ const storedThread = (database: string, id: ThreadId) =>
 export const threadExecutionLayer = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
+  catalogLayer = threadCatalogLayer(database),
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -401,9 +410,62 @@ export const threadExecutionLayer = <E>(
           }),
         )
 
-      return ThreadExecution.of({
-        submit,
-        cancel,
-      })
+      const updateSettings = ({ id, ...selection }: UpdateThreadSettings) =>
+        Effect.gen(function* () {
+          const catalog = yield* ThreadCatalog
+
+          if (!(yield* catalog.exists(id))) {
+            return yield* new WorkspaceError({ reason: 'NotFound' })
+          }
+
+          yield* withThreadLock(
+            database,
+            id,
+            Effect.gen(function* () {
+              const saved = yield* catalog.find(id)
+
+              if (Option.isNone(saved)) {
+                return yield* new WorkspaceError({ reason: 'NotFound' })
+              }
+
+              const current = saved.value
+
+              const provider = yield* Layer.build(providers(current.cwd)).pipe(
+                Effect.mapError(unavailable),
+              )
+
+              const chosen = yield* resolveModelSettings(selection).pipe(
+                Effect.provideContext(provider),
+              )
+
+              yield* catalog.updateSettings(id, current, { ...chosen, toolMode: current.toolMode })
+            }).pipe(Effect.scoped),
+          ).pipe(
+            Effect.catchTag('ThreadLockError', ({ reason }) =>
+              reason === 'Busy'
+                ? ensureThreadSettingsEditable(id).pipe(
+                    Effect.andThen(Effect.fail(new WorkspaceError({ reason: 'Busy' }))),
+                  )
+                : Effect.fail(unavailable()),
+            ),
+          )
+        }).pipe(
+          Effect.provide([catalogLayer, ThreadStore.sqlite(database)]),
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.mapError((error) => {
+            switch (error._tag) {
+              case 'WorkspaceError':
+                return error
+              case 'ThreadSettingsOpenRun':
+                return new ThreadSettingsError({ reason: 'OpenRun' })
+              case 'InvalidModelSelection':
+                return new ThreadSettingsError({ reason: invalidSelectionReasons[error.field] })
+              default:
+                return unavailable()
+            }
+          }),
+        )
+
+      return ThreadExecution.of({ submit, cancel, updateSettings })
     }),
   )

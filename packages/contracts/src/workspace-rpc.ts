@@ -51,6 +51,7 @@ export const ThreadDetail = Schema.Struct({
   timeline: Schema.Array(TimelineEntry),
   model: Schema.String,
   thinking: Schema.String,
+  speed: Schema.String,
   host: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
   draft: Schema.optionalKey(Schema.String),
@@ -85,6 +86,22 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'UncommittedChanges',
   ]),
 }) {}
+
+export class ThreadSettingsError extends Schema.TaggedError<ThreadSettingsError>()(
+  'ThreadSettingsError',
+  {
+    reason: Schema.Literals(['OpenRun', 'InvalidModel', 'InvalidThinking', 'InvalidSpeed']),
+  },
+) {}
+
+export const UpdateThreadSettings = Schema.Struct({
+  id: ThreadId,
+  model: Schema.String,
+  thinking: Schema.String,
+  speed: Schema.String,
+})
+
+export type UpdateThreadSettings = typeof UpdateThreadSettings.Type
 
 export const threadInputLength = 10_000
 
@@ -188,6 +205,10 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('MarkThreadRead', {
     payload: { id: ThreadId, sequence: Schema.Natural },
     error: WorkspaceError,
+  }),
+  Rpc.make('UpdateThreadSettings', {
+    payload: UpdateThreadSettings,
+    error: Schema.Union([WorkspaceError, ThreadSettingsError]),
   }),
   Rpc.make('SubmitThreadInput', {
     payload: SubmitThreadInput,

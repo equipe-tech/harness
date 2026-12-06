@@ -33,25 +33,8 @@ import type { Scope } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { markSavedThreadRead } from './thread-read-sequence.ts'
-
-const ThreadSettings = Schema.Struct({
-  model: Schema.NonEmptyString,
-  thinking: Schema.NonEmptyString,
-  speed: Schema.NonEmptyString,
-  toolMode: Schema.Literals(['code', 'direct']),
-})
-
-export type ThreadSettings = typeof ThreadSettings.Type
-
-export type NewThreadSettings = Omit<typeof ModelSettings.Service, 'systemPrompt' | 'toolMode'> &
-  Pick<ThreadSettings, 'toolMode'>
-
-export const newThreadDefaults: NewThreadSettings = {
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-  toolMode: 'code',
-}
+import { ensureThreadSettingsEditable, ThreadSettings } from './thread-settings.ts'
+import type { NewThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
 
 const StoredThread = Schema.Struct({
   cwd: Schema.NonEmptyString,
@@ -91,8 +74,13 @@ export class ThreadCatalog extends Context.Service<
     readonly find: (id: ThreadId) => Effect.Effect<Option.Option<StoredThread>, ThreadCatalogError>
     readonly updateSettings: (
       id: ThreadId,
-      settings: ThreadSettings,
-    ) => Effect.Effect<void, ThreadCatalogError>
+      current: ThreadSettings,
+      settings: NewThreadSettings,
+    ) => Effect.Effect<
+      void,
+      ThreadCatalogError | ThreadSettingsOpenRun | ThreadStoreError,
+      ThreadStore
+    >
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
 
@@ -243,7 +231,15 @@ const makeThreadCatalog = Effect.gen(function* () {
       find(id).pipe(
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
-    updateSettings: (id, settings) => update({ id, ...settings }).pipe(onUpdateError),
+    updateSettings: (id, current, settings) =>
+      current.model === settings.model &&
+      current.thinking === settings.thinking &&
+      current.speed === settings.speed &&
+      current.toolMode === settings.toolMode
+        ? Effect.void
+        : ensureThreadSettingsEditable(id).pipe(
+            Effect.andThen(update({ id, ...settings }).pipe(onUpdateError)),
+          ),
   })
 })
 

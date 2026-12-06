@@ -23,6 +23,7 @@ const thread: ThreadDetail = {
   timeline: [],
   model: 'gpt-6.2-sol',
   thinking: 'medium',
+  speed: 'standard',
 }
 
 const workspace: Workspace = {

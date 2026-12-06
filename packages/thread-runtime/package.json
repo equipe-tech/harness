@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./thread-runtime": "./src/thread-runtime.ts",
+    "./thread-settings": "./src/thread-settings.ts",
     "./provider-runtime": "./src/provider-runtime.ts",
     "./project-prompt": "./src/project-prompt.ts"
   },

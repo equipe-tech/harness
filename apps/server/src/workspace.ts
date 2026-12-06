@@ -57,6 +57,7 @@ const EventRow = Schema.Struct({
 
 const SavedThread = Schema.Struct({
   ...ThreadRow.fields,
+  speed: Schema.NonEmptyString,
   systemPrompt: Schema.NullOr(Schema.String),
   toolMode: Schema.NullOr(Schema.Literals(['code', 'direct'])),
 })
@@ -74,6 +75,7 @@ const SavedRevision = Schema.Struct({
   readSequence: Schema.Natural,
   model: Schema.NullOr(Schema.String),
   thinking: Schema.NullOr(Schema.String),
+  speed: Schema.NullOr(Schema.String),
 })
 
 type ThreadRevision = typeof SavedRevision.Type & {
@@ -109,6 +111,7 @@ const emptyRevision: ThreadRevision = {
   readSequence: 0,
   model: null,
   thinking: null,
+  speed: null,
   live: false,
   quota: undefined,
 }
@@ -265,7 +268,7 @@ const makeReader = Effect.fnUntraced(function* (
   const find = SqlSchema.findOneOption({
     Request: ThreadId,
     Result: SavedThread,
-    execute: (id) => sql`SELECT ${threadFields}, t.system_prompt AS systemPrompt,
+    execute: (id) => sql`SELECT ${threadFields}, t.speed, t.system_prompt AS systemPrompt,
       t.tool_mode AS toolMode FROM threads t WHERE t.id = ${id}`,
   })
 
@@ -273,8 +276,8 @@ const makeReader = Effect.fnUntraced(function* (
     Request: ThreadId,
     Result: SavedRevision,
     execute: (id) =>
-      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking
-        FROM threads t WHERE t.id = ${id}`,
+      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking,
+        t.speed FROM threads t WHERE t.id = ${id}`,
   })
 
   const events = SqlSchema.findAll({
@@ -370,6 +373,7 @@ const makeReader = Effect.fnUntraced(function* (
           host: machineName(),
           model: row.model,
           thinking: row.thinking,
+          speed: row.speed,
           timeline: projectTimeline(history),
           ...metersFor(context, quota),
         }
@@ -444,6 +448,7 @@ const sameRevision = (left: ThreadRevision, right: ThreadRevision) =>
   left.readSequence === right.readSequence &&
   left.model === right.model &&
   left.thinking === right.thinking &&
+  left.speed === right.speed &&
   sameQuota(left.quota, right.quota)
 
 export const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
@@ -477,6 +482,7 @@ export const workspaceHandlers = (live: boolean) =>
           MarkThreadRead: live
             ? reader.MarkThreadRead
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+          UpdateThreadSettings: execution.updateSettings,
           SubmitThreadInput: execution.submit,
           CancelThreadRun: ({ id, runId }) => execution.cancel(id, runId),
           GetNewChat: () =>

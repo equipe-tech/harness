@@ -52,7 +52,9 @@ const program = Effect.gen(function* () {
     token: Redacted.make(token),
     workspace: localWorkspace(database, catalog, { models, tools, currentCodexAccount }),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
-    execution: threadExecutionLayer(database, liveProviders).pipe(Layer.provide(BunServices.layer)),
+    execution: threadExecutionLayer(database, liveProviders, catalog).pipe(
+      Layer.provide(BunServices.layer),
+    ),
     creation: threadCreationLayer(liveProviders).pipe(Layer.provide([catalog, BunServices.layer])),
   })
 

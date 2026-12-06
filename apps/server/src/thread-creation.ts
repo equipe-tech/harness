@@ -1,12 +1,13 @@
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
-import { newThreadDefaults, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { newThreadDefaults, resolveModelSettings } from '@harness/thread-runtime/thread-settings'
 import { Context, Deferred, Effect, FileSystem, Layer, Option } from 'effect'
 
 import {
@@ -37,20 +38,6 @@ export const threadCreationLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   worktrees: (project: string) => string = worktreeRoot,
 ) => {
-  const settings = (request: CreateThread, cwd: string) =>
-    Effect.gen(function* () {
-      const { models } = yield* ModelProvider
-      const model = models.find(({ id }) => id === request.model)
-      const thinking = model?.thinkingLevels.find((level) => level === request.thinking)
-      const speed = model?.speeds.find((value) => value === request.speed)
-
-      if (!model || !thinking || !speed) {
-        return yield* new WorkspaceError({ reason: 'InvalidSettings' })
-      }
-
-      return { model: model.id, thinking, speed }
-    }).pipe(Effect.provide(providers(cwd)), Effect.mapError(rejected('InvalidSettings')))
-
   return Layer.effect(
     ThreadCreation,
     Effect.gen(function* () {
@@ -127,7 +114,11 @@ export const threadCreationLayer = <E>(
             return yield* new WorkspaceError({ reason: 'NotFound' })
           }
 
-          const chosen = yield* settings(request, request.project)
+          const chosen = yield* resolveModelSettings(request).pipe(
+            Effect.provide(providers(request.project)),
+            Effect.mapError(rejected('InvalidSettings')),
+          )
+
           const cwd = yield* checkout(request.project, request.checkout, request.text)
 
           const systemPrompt = yield* projectPrompt(cwd).pipe(
