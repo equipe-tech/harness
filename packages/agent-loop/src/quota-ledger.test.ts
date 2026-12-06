@@ -44,15 +44,19 @@ const compareWindows = Effect.gen(function* () {
 
     yield* TestClock.setTime(900_020)
 
+    const afterFifteenMinutes = yield* find(first)
+
+    yield* TestClock.setTime(7_000_000)
+
     const afterExpiry = yield* find(first)
 
-    return { fresh, separate, afterReset, afterExpiry }
+    return { fresh, separate, afterReset, afterFifteenMinutes, afterExpiry }
   }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
 
   return results
 })
 
-test('selects the highest fresh window for one account without replacing it with an older observation', async () => {
+test('selects the highest unexpired window for one account and keeps its observation time', async () => {
   const results = await compareWindows.pipe(
     Effect.scoped,
     Effect.provide([BunFileSystem.layer, TestClock.layer()]),
@@ -60,9 +64,10 @@ test('selects the highest fresh window for one account without replacing it with
   )
 
   expect(results).toEqual({
-    fresh: { window: 300, usedPercent: 60, resetsAt: 300_000 },
-    separate: { window: 300, usedPercent: 99, resetsAt: 300_000 },
-    afterReset: { window: 10_080, usedPercent: 40, resetsAt: 7_000_000 },
+    fresh: { window: 300, usedPercent: 60, resetsAt: 300_000, observedAt: 20 },
+    separate: { window: 300, usedPercent: 99, resetsAt: 300_000, observedAt: 20 },
+    afterReset: { window: 10_080, usedPercent: 40, resetsAt: 7_000_000, observedAt: 20 },
+    afterFifteenMinutes: { window: 10_080, usedPercent: 40, resetsAt: 7_000_000, observedAt: 20 },
     afterExpiry: undefined,
   })
 })

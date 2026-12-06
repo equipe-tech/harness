@@ -107,7 +107,7 @@ The thread store records the Effect clock's epoch milliseconds on each event app
 
 The providers validate and normalize quota reports independently of model token usage. The agent loop passes observations to a quota ledger in the thread database. Quota does not enter the event history. The ledger keeps the newest observation per quota window and provider account.
 
-`GetThread` and `WatchThread` report the most-used fresh window for the thread's provider account. `GetNewChat` reports the same projection for each available provider. The thread detail also uses the compaction estimate to report context utilization after the first completed response. See [ADR-0026](adr/0026-project-meters-from-quota-observations-and-history.md).
+`GetThread` and `WatchThread` report the most-used unexpired window for the thread's provider account, with the time the provider observed it. `GetNewChat` reports the same projection for each available provider. The thread detail also uses the compaction estimate to report context utilization after the first completed response. See [ADR-0026](adr/0026-project-meters-from-quota-observations-and-history.md).
 
 ### A user question
 

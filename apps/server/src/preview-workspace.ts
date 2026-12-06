@@ -114,7 +114,12 @@ const timeline = [
   ),
 ]
 
-const previewQuota = { usedPercent: 61, window: 10_080, resetsAt: 1_893_456_000_000 }
+const previewQuota = {
+  usedPercent: 61,
+  window: 10_080,
+  resetsAt: 1_893_456_000_000,
+  observedAt: 1_892_851_200_000,
+}
 
 const detail = (summary: ThreadSummary): ThreadDetail => {
   const threadDetail: ThreadDetail = {

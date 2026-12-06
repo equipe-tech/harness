@@ -142,6 +142,9 @@ const quotaScenario = Effect.gen(function* () {
     })
 
   const runs = [yield* run('gpt-6-luna', 'code', 'off'), yield* run('haiku', 'direct', 'low')]
+
+  yield* TestClock.setTime(900_001)
+
   const home = yield* client.GetNewChat()
 
   codexAccount = 'acct-other'
@@ -159,8 +162,8 @@ test('keeps the latest observed quotas across responses without quota data', asy
   )
 
   const expected = {
-    Codex: { usedPercent: 29, window: 10_080, resetsAt: 7_200_000 },
-    Claude: { usedPercent: 31, window: 'seven_day', resetsAt: 7_200_000 },
+    Codex: { usedPercent: 29, window: 10_080, resetsAt: 7_200_000, observedAt: 0 },
+    Claude: { usedPercent: 31, window: 'seven_day', resetsAt: 7_200_000, observedAt: 0 },
   }
 
   expect(empty.quotas).toEqual({})

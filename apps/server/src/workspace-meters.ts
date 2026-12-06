@@ -59,6 +59,10 @@ export const metersFor = (context: number | undefined, quota: Quota | undefined)
       }
 
 export const sameQuota = (left: Quota | undefined, right: Quota | undefined) =>
-  left?.usedPercent === right?.usedPercent &&
-  left?.window === right?.window &&
-  left?.resetsAt === right?.resetsAt
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.usedPercent === right.usedPercent &&
+    left.window === right.window &&
+    left.resetsAt === right.resetsAt &&
+    left.observedAt === right.observedAt)

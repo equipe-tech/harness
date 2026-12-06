@@ -1,6 +1,6 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { Quota } from '@harness/contracts/provider-quota'
-import { Clock, Context, Duration, Effect, Layer, Option, Schema } from 'effect'
+import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
@@ -8,9 +8,8 @@ export type QuotaAccount =
   | { readonly provider: 'Codex'; readonly account: string }
   | { readonly provider: 'Claude' }
 
-export type QuotaObservation = Omit<Quota, 'window'> & {
-  readonly observedAt: number
-} & (
+export type QuotaObservation = Omit<Quota, 'window'> &
+  (
     | (Extract<QuotaAccount, { provider: 'Codex' }> & { readonly window: number })
     | (Extract<QuotaAccount, { provider: 'Claude' }> & { readonly window: string })
   )
@@ -26,8 +25,6 @@ export class QuotaLedger extends Context.Service<
 
   static readonly discard = Layer.succeed(QuotaLedger, { observe: () => Effect.void })
 }
-
-const retentionMs = Duration.toMillis(Duration.minutes(15))
 
 export const quotaTableExists = (sql: SqlClient.SqlClient) =>
   sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'provider_quota'`.pipe(
@@ -86,9 +83,9 @@ export const readQuota = (sql: SqlClient.SqlClient) => {
     }),
     Result: Quota,
     execute: ({ provider, account, now }) => sql`
-      SELECT used_percent AS usedPercent, window, resets_at AS resetsAt FROM provider_quota
-      WHERE provider = ${provider} AND account = ${account}
-        AND resets_at > ${now} AND observed_at > ${now - retentionMs}
+      SELECT used_percent AS usedPercent, window, resets_at AS resetsAt, observed_at AS observedAt
+      FROM provider_quota
+      WHERE provider = ${provider} AND account = ${account} AND resets_at > ${now}
       ORDER BY used_percent DESC, observed_at DESC, window LIMIT 1
     `,
   })
