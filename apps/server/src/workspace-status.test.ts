@@ -170,7 +170,7 @@ test('the list keeps healthy threads when one activity file or saved run is unre
         const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
         const { threads } = yield* reader.GetWorkspace()
 
-        return threads.map(({ id: threadId, status }) => [threadId, status])
+        return threads.map(({ id: threadId, status }) => [String(threadId), status])
       }),
     ),
   )

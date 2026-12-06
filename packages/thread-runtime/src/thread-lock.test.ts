@@ -111,7 +111,11 @@ let result: Awaited<ReturnType<typeof raceStatusReads>>
 let crash: Awaited<ReturnType<typeof observeCrash>>
 
 beforeAll(async () => {
-  ;[result, crash] = await Promise.all([raceStatusReads(), observeCrash()])
+  const [raced, killed] = await Promise.all([raceStatusReads(), observeCrash()])
+
+  result = raced
+
+  crash = killed
 })
 
 test('status reads race runners without taking the thread lock', () => {
