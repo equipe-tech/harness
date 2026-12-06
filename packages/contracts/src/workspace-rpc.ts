@@ -12,7 +12,14 @@ import {
   InputAttachment,
 } from './input-attachment.ts'
 import { MeterPercent, Quota } from './provider-quota.ts'
-import { Question, RecordedAt, RunFailure, ThreadEvent, ThreadSequence } from './thread-event.ts'
+import {
+  Question,
+  RecordedAt,
+  RetriedFailure,
+  RunFailure,
+  ThreadEvent,
+  ThreadSequence,
+} from './thread-event.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
 
@@ -38,6 +45,51 @@ export const ThreadSummary = Schema.Struct({
 
 export type ThreadSummary = typeof ThreadSummary.Type
 
+const ToolKind = Schema.Literals([
+  'Command',
+  'CommandSession',
+  'Read',
+  'Edit',
+  'Search',
+  'Files',
+  'Recall',
+  'Script',
+  'Question',
+  'Task',
+  'Other',
+])
+
+const ToolStatus = Schema.Literals([
+  'Running',
+  'Waiting',
+  'Completed',
+  'Failed',
+  'Cancelled',
+  'Interrupted',
+])
+
+const WorkStep = Schema.TaggedUnion({
+  Thought: { sequence: ThreadSequence, text: Schema.String },
+  Tool: {
+    sequence: ThreadSequence,
+    kind: ToolKind,
+    name: Schema.String,
+    target: Schema.String,
+    status: ToolStatus,
+    startedAt: RecordedAt,
+    finishedAt: RecordedAt,
+  },
+  Retry: {
+    sequence: ThreadSequence,
+    reason: RetriedFailure,
+    attempt: Schema.Int.check(Schema.isGreaterThan(0)),
+    retryAt: Schema.Natural,
+  },
+  Compaction: { sequence: ThreadSequence },
+})
+
+export type WorkStep = typeof WorkStep.Type
+
 const TimelineEntry = Schema.TaggedUnion({
   Message: {
     sequence: ThreadSequence,
@@ -46,16 +98,21 @@ const TimelineEntry = Schema.TaggedUnion({
     attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
   },
   AttachmentsWithheld: { sequence: ThreadSequence, names: Schema.Array(AttachmentName) },
-  Tool: {
+  Work: {
     sequence: ThreadSequence,
-    name: Schema.String,
-    detail: Schema.String,
-    result: Schema.String,
-    succeeded: Schema.Boolean,
+    steps: Schema.Array(WorkStep),
+    open: Schema.Boolean,
     startedAt: RecordedAt,
     finishedAt: RecordedAt,
   },
+  RunStopped: {
+    sequence: ThreadSequence,
+    cause: Schema.Literals(['Cancelled', 'Paused', 'Failed']),
+    reason: Schema.optionalKey(RunFailure.fields.reason),
+  },
 })
+
+export type TimelineEntry = typeof TimelineEntry.Type
 
 export const ThreadDetail = Schema.Struct({
   ...ThreadSummary.fields,

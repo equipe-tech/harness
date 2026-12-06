@@ -200,12 +200,15 @@ A thread that the CLI creates is a coordinator, like a thread from the browser.
 ## Rendering
 
 Same-origin HTTP carries workspace reads and commands through `WorkspaceRpc`. WebSocket carries `WatchWorkspace` for the sidebar and `WatchThread` for the selected thread through `WorkspaceLiveRpc`.
-The server projects the thread history and omits tool arguments, outputs, provider accounts, and system prompts from browser responses.
+The server projects the thread history into a timeline of messages, work blocks, and run stops. A work block groups the reasoning, tool calls, retries, and compactions between two messages, and stays open while its run can still add steps.
+Each tool call carries a kind and a status. Only a question and a delegated task carry their text, as one line of at most 160 characters.
+A code mode cell shows its nested tool calls instead of its `exec` call. The `exec` row stays above them when the call fails or the cell is interrupted, and it takes the status of the cell. A cell without nested calls keeps its `exec` row.
+The server omits tool arguments, outputs, provider accounts, and system prompts from browser responses.
 Both transports require a per-process access token in a private temporary file. The browser stores that token for the tab's session.
 The New chat screen creates a thread with its first input. The server owns every path, so the browser lists server folders when the project search starts with `~/` or `/`.
 An added folder becomes a project in the thread database. A thread can use the current checkout, switch a clean checkout to another branch, or reuse a previous worktree.
 A new worktree gets a `harness/<slug>` branch under `~/.harness/worktrees/<project>/`. The client input ID makes a repeated create return the same thread.
-The separate preview mode is read-only and never opens the local database.
+The separate preview mode is read-only and never opens the local database. Its transcript cases are recorded thread events that pass through the same timeline projection.
 
 The frontend uses a thin browser entry, Effect UI queries, and feature-owned views. This organization takes inspiration from [Maple's local UI](https://github.com/MapleTechLabs/maple/tree/f0419351f83faebc7e6a49fe46455cd1e578a7cf/apps/local-ui). No Maple source code is used.
 

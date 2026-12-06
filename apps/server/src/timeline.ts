@@ -1,163 +1,323 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
-import type { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { CellId } from '@harness/contracts/ids'
+import type { InputId } from '@harness/contracts/ids'
+import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
+import { Match, Option, Schema } from 'effect'
 
-type Entry = ThreadDetail['timeline'][number]
+import { clipTarget, toolKind, toolStatus } from './tool-step.ts'
 
-type Tool = Extract<Entry, { _tag: 'Tool' }>
+type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
-type ToolEvent = Extract<
-  ThreadEvent,
-  { _tag: 'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' | 'TaskDelegated' }
->
+type ToolStep = Extract<WorkStep, { _tag: 'Tool' }>
 
-const toolKey = (event: ToolEvent) =>
+type ToolDraft = { -readonly [Key in keyof ToolStep]: ToolStep[Key] }
+
+type WorkDraft = { -readonly [Key in keyof Omit<Work, 'steps'>]: Work[Key] } & {
+  readonly steps: Array<Exclude<WorkStep, ToolStep> | ToolDraft>
+}
+
+type At = typeof RecordedAt.Type
+
+type Tagged<Tag extends ThreadEvent['_tag']> = Extract<ThreadEvent, { _tag: Tag }>
+
+type CallEvent = Tagged<'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' | 'TaskDelegated'>
+
+type Call = { readonly name: string; readonly arguments: Schema.Json }
+
+type CellState = Tagged<'CellEnded'>['status'] | 'Running'
+
+const unknownCall: Call = { name: 'Tool call', arguments: null }
+
+const cellStatuses: Record<Tagged<'CellEnded'>['status'], ToolStep['status']> = {
+  Completed: 'Completed',
+  Failed: 'Failed',
+  Interrupted: 'Interrupted',
+  InterruptedByRestart: 'Interrupted',
+}
+
+const decodeWait = Schema.decodeUnknownOption(Schema.Struct({ cell_id: CellId }))
+
+const waitedCell = (args: Schema.Json) =>
+  Option.getOrUndefined(decodeWait(args, { onExcessProperty: 'ignore' }))?.cell_id
+
+const endedBadly = ({ status }: ToolStep) => status === 'Failed' || status === 'Interrupted'
+
+const callKey = ({ runId, toolCallId }: Pick<CallEvent, 'runId' | 'toolCallId'>) =>
+  JSON.stringify([runId, toolCallId])
+
+const stepKey = (event: CallEvent) =>
   JSON.stringify([
     event.runId,
     event.toolCallId,
     'nested' in event ? event.nested?.cellId : undefined,
   ])
 
-const messages = (history: ReadonlyArray<ThreadEvent>) => {
-  const pending = new Map<InputId, Extract<ThreadEvent, { _tag: 'InputQueued' }>>()
-  const entries: Array<Entry> = []
+const questionTarget = ({ question, options }: Tagged<'QuestionAsked'>) =>
+  clipTarget(options.length === 0 ? question : `${question} ${options.join(' / ')}`)
 
-  for (const event of history) {
-    if (event._tag === 'InputQueued') {
-      pending.set(event.inputId, event)
-    }
+const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
+  const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
+  const withheld = projectAttachmentWithholdings(history)
+  const queued = new Map<InputId, Tagged<'InputQueued'>>()
+  const calls = new Map<string, Call>()
+  const tools = new Map<string, ToolDraft>()
+  const scripts = new Map<CellId, ToolDraft>()
+  const cells = new Map<ToolDraft, CellState>()
+  const hidden = new Set<ToolDraft>()
+  const collectors = new Set<ToolDraft>()
+  let work: WorkDraft | undefined
+  let boundaryAt: At = null
 
-    if (event._tag === 'InputAccepted') {
-      const input = pending.get(event.inputId)
+  const closeWork = (at: At) => {
+    if (work) {
+      work.open = false
 
-      if (input) {
-        const { text, attachments } = input
+      work.finishedAt = at
 
-        const message = { _tag: 'Message', sequence: event.sequence, role: 'User', text } as const
-
-        entries.push(attachments.length > 0 ? { ...message, attachments } : message)
-
-        pending.delete(event.inputId)
-      }
-    }
-
-    if (event._tag === 'QuestionAnswered') {
-      entries.push({ _tag: 'Message', sequence: event.sequence, role: 'User', text: event.text })
-    }
-
-    if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
-      entries.push({
-        _tag: 'Message',
-        sequence: event.sequence,
-        role: 'Assistant',
-        text: event.item.text,
-      })
+      work = undefined
     }
   }
 
-  return entries
-}
-
-const toolNames = (history: ReadonlyArray<ThreadEvent>) => {
-  const names = new Map<RunId, Map<ToolCallId, string>>()
-
-  for (const event of history) {
-    if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
-      const map = names.get(event.runId) ?? new Map<ToolCallId, string>()
-
-      map.set(event.item.toolCallId, event.item.name)
-
-      names.set(event.runId, map)
-    }
-  }
-
-  return names
-}
-
-const toolName = (names: ReturnType<typeof toolNames>, { runId, toolCallId }: ToolEvent) =>
-  names.get(runId)?.get(toolCallId) ?? 'Tool call'
-
-const parkedCall = (event: Extract<ToolEvent, { _tag: 'QuestionAsked' | 'TaskDelegated' }>) => {
-  if (event._tag === 'TaskDelegated') {
-    return { detail: event.task, result: 'Started' } as const
-  }
-
-  return {
-    detail:
-      event.options.length === 0
-        ? event.question
-        : `${event.question} ${event.options.join(' / ')}`,
-    result: 'Waiting',
-  } as const
-}
-
-const toolCalls = (history: ReadonlyArray<ThreadEvent>) => {
-  const names = toolNames(history)
-  const tools = new Map<string, Tool>()
-
-  for (const event of history) {
-    if (event._tag === 'ToolCallStarted') {
-      const name = event.nested?.name ?? toolName(names, event)
-
-      tools.set(toolKey(event), {
-        _tag: 'Tool',
-        sequence: event.sequence,
-        name,
-        detail: '',
-        result: 'Started',
-        succeeded: false,
-        startedAt: event.recordedAt,
+  const openWork = ({ sequence, recordedAt }: ThreadEvent) => {
+    if (!work) {
+      work = {
+        _tag: 'Work',
+        sequence,
+        steps: [],
+        open: true,
+        startedAt: boundaryAt ?? recordedAt,
         finishedAt: null,
-      })
-    }
-
-    if (event._tag === 'QuestionAsked' || event._tag === 'TaskDelegated') {
-      const key = toolKey(event)
-      const started = tools.get(key)
-
-      tools.set(key, {
-        _tag: 'Tool',
-        sequence: event.sequence,
-        name: toolName(names, event),
-        ...parkedCall(event),
-        succeeded: false,
-        startedAt: started === undefined ? event.recordedAt : started.startedAt,
-        finishedAt: null,
-      })
-    }
-
-    if (event._tag === 'ToolCallFinished') {
-      const key = toolKey(event)
-
-      const tool = tools.get(key) ?? {
-        _tag: 'Tool' as const,
-        sequence: event.sequence,
-        name: toolName(names, event),
-        detail: '',
-        startedAt: null,
       }
 
-      tools.set(key, {
-        ...tool,
-        result: event.outcome._tag,
-        succeeded: event.outcome._tag === 'Completed',
-        finishedAt: event.recordedAt,
-      })
+      entries.push(work)
     }
+
+    return work
   }
 
-  return tools.values()
-}
+  const pushEntry = (entry: Exclude<TimelineEntry, Work>, at: At) => {
+    closeWork(at)
 
-const withholdingNotices = (history: ReadonlyArray<ThreadEvent>) =>
-  Array.from(projectAttachmentWithholdings(history), ([sequence, names]) => ({
-    _tag: 'AttachmentsWithheld' as const,
-    sequence,
-    names,
-  }))
+    entries.push(entry)
 
-export const projectTimeline = (history: ReadonlyArray<ThreadEvent>): ThreadDetail['timeline'] =>
-  [...messages(history), ...toolCalls(history), ...withholdingNotices(history)].sort(
-    (left, right) => left.sequence - right.sequence,
+    boundaryAt = at
+  }
+
+  const pushMessage = (
+    event: ThreadEvent,
+    message: Pick<Extract<TimelineEntry, { _tag: 'Message' }>, 'role' | 'text' | 'attachments'>,
+  ) => pushEntry({ _tag: 'Message', sequence: event.sequence, ...message }, event.recordedAt)
+
+  const stopRun = (event: ThreadEvent) => {
+    closeWork(event.recordedAt)
+
+    boundaryAt = null
+  }
+
+  const pushStop = (
+    event: ThreadEvent,
+    stop: Pick<Extract<TimelineEntry, { _tag: 'RunStopped' }>, 'cause' | 'reason'>,
+  ) => {
+    pushEntry({ _tag: 'RunStopped', sequence: event.sequence, ...stop }, event.recordedAt)
+
+    boundaryAt = null
+  }
+
+  const startTool = (event: CallEvent, { name, arguments: args }: Call, startedAt: At) => {
+    const tool: ToolDraft = {
+      _tag: 'Tool',
+      sequence: event.sequence,
+      name,
+      kind: toolKind(name),
+      target: '',
+      status: 'Running',
+      startedAt,
+      finishedAt: null,
+    }
+
+    openWork(event).steps.push(tool)
+
+    tools.set(stepKey(event), tool)
+
+    if (name === 'wait') {
+      const cellId = waitedCell(args)
+
+      const waits = cellId !== undefined && scripts.has(cellId) ? collectors : hidden
+
+      waits.add(tool)
+    }
+
+    return tool
+  }
+
+  const toolOf = (event: CallEvent, startedAt: At) =>
+    tools.get(stepKey(event)) ??
+    startTool(event, calls.get(callKey(event)) ?? unknownCall, startedAt)
+
+  const apply = Match.type<ThreadEvent>().pipe(
+    Match.tagsExhaustive({
+      InputQueued: (event) => {
+        queued.set(event.inputId, event)
+      },
+      InputAccepted: (event) => {
+        const input = queued.get(event.inputId)
+
+        if (input) {
+          const { text, attachments } = input
+
+          pushMessage(event, {
+            role: 'User',
+            text,
+            ...(attachments.length > 0 && { attachments }),
+          })
+
+          queued.delete(event.inputId)
+        }
+      },
+      ItemCompleted: (event) => {
+        const { item } = event
+
+        if (item._tag === 'AssistantText') {
+          pushMessage(event, { role: 'Assistant', text: item.text })
+        }
+
+        if (item._tag === 'Reasoning' && item.text.trim() !== '') {
+          openWork(event).steps.push({
+            _tag: 'Thought',
+            sequence: event.sequence,
+            text: item.text.trim(),
+          })
+        }
+
+        if (item._tag === 'ToolCall') {
+          calls.set(callKey({ runId: event.runId, toolCallId: item.toolCallId }), item)
+        }
+      },
+      ResponseEnded: () => {},
+      ResponseRetryScheduled: (event) => {
+        const { sequence, reason, attempt, retryAt } = event
+
+        openWork(event).steps.push({ _tag: 'Retry', sequence, reason, attempt, retryAt })
+      },
+      CellStarted: (event) => {
+        const script = tools.get(JSON.stringify([event.runId, event.toolCallId, undefined]))
+
+        if (script) {
+          scripts.set(event.cellId, script)
+
+          cells.set(script, 'Running')
+        }
+      },
+      CellEnded: (event) => {
+        const script = scripts.get(event.cellId)
+
+        if (script) {
+          cells.set(script, event.status)
+        }
+
+        if (script && (script.status === 'Running' || script.status === 'Completed')) {
+          script.status = cellStatuses[event.status]
+
+          script.finishedAt = event.recordedAt
+        }
+      },
+      ToolCallStarted: (event) => {
+        const script = event.nested && scripts.get(event.nested.cellId)
+
+        if (script) {
+          hidden.add(script)
+        }
+
+        startTool(event, event.nested ?? calls.get(callKey(event)) ?? unknownCall, event.recordedAt)
+      },
+      ToolCallFinished: (event) => {
+        const tool = toolOf(event, null)
+        const cell = cells.get(tool)
+
+        if (event.outcome._tag === 'Completed' && cell !== undefined && cell !== 'Completed') {
+          return
+        }
+
+        tool.status = toolStatus(tool.kind, event.outcome)
+
+        tool.finishedAt = event.recordedAt
+      },
+      CommandSessionOpened: () => {},
+      CommandSessionClosed: () => {},
+      QuestionAsked: (event) => {
+        const tool = toolOf(event, event.recordedAt)
+
+        tool.kind = 'Question'
+
+        tool.target = questionTarget(event)
+
+        tool.status = 'Waiting'
+      },
+      QuestionAnswered: (event) => {
+        pushMessage(event, { role: 'User', text: event.text })
+      },
+      TaskDelegated: (event) => {
+        const tool = toolOf(event, event.recordedAt)
+
+        tool.kind = 'Task'
+
+        tool.target = clipTarget(event.task)
+      },
+      TaskFinished: () => {},
+      ProviderAccountBound: () => {},
+      ProviderAccountChanged: () => {},
+      HistoryCompacted: (event) => {
+        openWork(event).steps.push({ _tag: 'Compaction', sequence: event.sequence })
+      },
+      AttachmentsWithheld: (event) => {
+        pushEntry(
+          {
+            _tag: 'AttachmentsWithheld',
+            sequence: event.sequence,
+            names: withheld.get(event.sequence) ?? [],
+          },
+          event.recordedAt,
+        )
+      },
+      RunPaused: (event) => {
+        pushStop(event, { cause: 'Paused', reason: event.reason })
+      },
+      RunCancelled: (event) => {
+        pushStop(event, { cause: 'Cancelled' })
+      },
+      RunEnded: (event) => {
+        if (event.failure) {
+          pushStop(event, { cause: 'Failed', reason: event.failure.reason })
+        } else {
+          stopRun(event)
+        }
+      },
+    }),
   )
+
+  const shown = (step: WorkDraft['steps'][number]) =>
+    step._tag !== 'Tool' || (!collectors.has(step) && (!hidden.has(step) || endedBadly(step)))
+
+  const finish = (entry: (typeof entries)[number]): ReadonlyArray<TimelineEntry> => {
+    if (entry._tag !== 'Work') {
+      return [entry]
+    }
+
+    const steps = entry.steps.filter(shown).map((step) => ({ ...step }))
+
+    return steps.length === 0 ? [] : [{ ...entry, steps }]
+  }
+
+  return { apply, result: () => entries.flatMap(finish) }
+}
+
+export const projectTimeline = (history: ReadonlyArray<ThreadEvent>): ThreadDetail['timeline'] => {
+  const timeline = timelineBuilder(history)
+
+  for (const event of history) {
+    timeline.apply(event)
+  }
+
+  return timeline.result()
+}

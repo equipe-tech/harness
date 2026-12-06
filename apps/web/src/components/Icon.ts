@@ -25,11 +25,25 @@ const paths = {
   chevronDown: 'm7 10 5 5 5-5',
   check: 'm5 12.5 4.5 4.5L19 7.5',
   enter: 'M19 5v6a3 3 0 0 1-3 3H6m3.5-3.5L6 14l3.5 3.5',
+  terminal: 'M4 5h16v14H4V5Zm3.5 4.5 3 2.5-3 2.5m5 0h4',
+  file: 'M7 3h7l4 4v14H7V3Zm7 0v4h4m-8 5h5m-5 4h5',
+  pen: 'M4 20h4L19 9l-4-4L4 16v4Zm9-13 4 4',
+  thought: 'M5 5h14v10h-9l-4 4v-4H5V5Z',
+  question:
+    'M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8m0 3h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z',
+  delegate: 'M4 12h10m-4-4 4 4-4 4m4-11h6v14h-6',
+  script: 'm8 8-4 4 4 4m8-8 4 4-4 4m-6 3 4-14',
+  history: 'M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.6-6.1M3 4v4h4',
+  retry: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+  compact: 'M4 9h16M4 15h16M9 3l3 3 3-3M9 21l3-3 3 3',
+  tool: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-6a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   worktree:
     'M7 7.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm10 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm-5 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM7 7.5v1a3 3 0 0 0 3 3h4a3 3 0 0 0 3-3v-1m-5 4v5',
 }
 
-export const icon = <M>(h: Html.H<M>, name: keyof typeof paths) =>
+export type IconName = keyof typeof paths
+
+export const icon = <M>(h: Html.H<M>, name: IconName) =>
   h.svg
     .class('icon')
     .attrs({

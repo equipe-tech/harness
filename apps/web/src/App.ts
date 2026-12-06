@@ -412,12 +412,7 @@ const threadView = (
     ]
   }
 
-  const failed = AsyncResult.isFailure(thread) || AsyncResult.isFailure(workspace)
-
-  return h.div
-    .class('workspace-notice')
-    .attr('role', failed ? 'alert' : 'status')
-    .children(workspaceNotice(workspace, thread, state.selected))
+  return workspaceNotice(h, workspace, thread, state.selected)
 }
 
 const sheet = (
