@@ -31,6 +31,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0024](adr/0024-record-event-times-and-run-pauses.md) | Thread history records event times and run pauses | Accepted |
 | [0025](adr/0025-project-thread-status-from-history-and-ownership.md) | The list and detail project the same thread status | Accepted |
 | [0026](adr/0026-project-meters-from-quota-observations-and-history.md) | The shell projects quota observations and estimates context from history | Accepted |
+| [0027](adr/0027-share-thread-settings-updates.md) | The CLI and server share the thread settings update rule | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -55,7 +56,7 @@ harness CLI ──────local socket───┘        │              �
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads. `CommandSessions` owns thread-scoped processes across runs. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items, request usage, and quota observations. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
 | `packages/sqlite-file-lock` | Owns SQLite file locking across processes. Defines no application tables |
-| `packages/thread-runtime` | Shares the thread catalog, execution layers, and per-thread lock identity across the CLI and server |
+| `packages/thread-runtime` | Shares the thread catalog, thread settings update rule, execution layers, and per-thread lock identity across the CLI and server |
 | `apps/web` | Renders projects, activity, and the live timeline. Submits input to an existing thread through Effect UI |
 | `apps/cli` | Creates and runs local threads in its own process. Uses the same per-thread file lock as the server |
 
@@ -102,6 +103,12 @@ Retrying a saved input ID returns its receipt even while another run owns the th
 If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread.
 
 The thread store records the Effect clock's epoch milliseconds on each event append. Events saved before this field had no recorded time and read as `null`. The thread store and catalog check their schemas without taking a write lock. If a schema is behind, its owner checks again and migrates it in one SQLite write transaction.
+
+### A thread settings change
+
+The CLI and `UpdateThreadSettings` take the per-thread lock before loading or changing the saved settings. Both use the thread catalog's guarded update. A running, waiting, or paused run keeps its settings. The RPC changes the model, thinking level, and speed without changing the tool mode. The next run loads the saved settings. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
+
+`GetThread` and `WatchThread` report the saved settings exposed by the RPC. `GetNewChat` already reports the model choices and each model's thinking levels and speeds. Those choices are the same for new and existing threads.
 
 ### Provider meters
 
