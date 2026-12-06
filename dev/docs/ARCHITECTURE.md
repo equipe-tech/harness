@@ -30,6 +30,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0023](adr/0023-park-runs-for-user-questions.md) | A user question parks its run and releases execution resources | Accepted |
 | [0024](adr/0024-record-event-times-and-run-pauses.md) | Thread history records event times and run pauses | Accepted |
 | [0025](adr/0025-project-thread-status-from-history-and-ownership.md) | The list and detail project the same thread status | Accepted |
+| [0026](adr/0026-project-meters-from-quota-observations-and-history.md) | The shell projects quota observations and estimates context from history | Accepted |
 
 ADR-0009, ADR-0010, and ADR-0011 supersede ADR-0004, ADR-0005, and ADR-0008.
 
@@ -40,7 +41,7 @@ browser (Effect UI) ──WebSocket──┐
                                  ├── server (Bun) ── agent loop ── providers ─┬─ claude -p (Claude subscription)
 harness CLI ──────local socket───┘        │              │                    └─ ChatGPT backend (Codex)
                                           │              └── code mode ── tools (files, commands, orchestration)
-                                          ├── SQLite (events, read models, outbox, mailboxes)
+                                          ├── SQLite (events, quota, read models, outbox, mailboxes)
                                           └── Git and worktrees
 ```
 
@@ -52,7 +53,7 @@ harness CLI ──────local socket───┘        │              �
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads. `CommandSessions` owns thread-scoped processes across runs. Orchestration tools are a later step |
-| Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items and usage. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
+| Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items, request usage, and quota observations. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
 | `packages/sqlite-file-lock` | Owns SQLite file locking across processes. Defines no application tables |
 | `packages/thread-runtime` | Shares the thread catalog, execution layers, and per-thread lock identity across the CLI and server |
 | `apps/web` | Renders projects, activity, and the live timeline. Submits input to an existing thread through Effect UI |
@@ -101,6 +102,12 @@ Retrying a saved input ID returns its receipt even while another run owns the th
 If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread.
 
 The thread store records the Effect clock's epoch milliseconds on each event append. Events saved before this field had no recorded time and read as `null`. The thread store and catalog check their schemas without taking a write lock. If a schema is behind, its owner checks again and migrates it in one SQLite write transaction.
+
+### Provider meters
+
+The providers validate and normalize quota reports independently of model token usage. The agent loop passes observations to a quota ledger in the thread database. Quota does not enter the event history. The ledger keeps the newest observation per quota window and provider account.
+
+`GetThread` and `WatchThread` report the most-used fresh window for the thread's provider account. `GetNewChat` reports the same projection for each available provider. The thread detail also uses the compaction estimate to report context utilization after the first completed response. See [ADR-0026](adr/0026-project-meters-from-quota-observations-and-history.md).
 
 ### A user question
 

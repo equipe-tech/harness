@@ -44,6 +44,15 @@ _Avoid_: Subcall, inner call
 The account at a provider that serves a run, such as a ChatGPT account. A run keeps the account that served its first model request.
 _Avoid_: User, login, profile
 
+**Quota window**:
+A time period over which a provider account can spend a share of its subscription allowance. The provider reports how much of that allowance is used and when it resets.
+
+**Quota observation**:
+A provider's report of usage in one quota window at a point in time.
+
+**Context utilization**:
+The estimated share of a model's context window that a request built from the current thread history would use.
+
 **Capability**:
 A behavior that a model declares it supports, such as image input, a thinking level, or a speed.
 _Avoid_: Feature flag

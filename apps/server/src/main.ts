@@ -3,7 +3,8 @@ import { join } from 'node:path'
 
 import { BunRuntime, BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
-import { liveProviders, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { currentCodexAccount, liveProviders } from '@harness/thread-runtime/provider-runtime'
+import { runtimeToolDefinitions, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Config, Console, Effect, FileSystem, Layer, Redacted, Schema } from 'effect'
 
 import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
@@ -44,11 +45,12 @@ const program = Effect.gen(function* () {
 
   const { models } = yield* ModelProvider.pipe(Effect.provide(liveProviders(homedir())))
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
+  const tools = yield* runtimeToolDefinitions(database)
 
   const server = yield* serveWorkspace({
     port,
     token: Redacted.make(token),
-    workspace: localWorkspace(database, catalog),
+    workspace: localWorkspace(database, catalog, { models, tools, currentCodexAccount }),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
     execution: threadExecutionLayer(database, liveProviders).pipe(Layer.provide(BunServices.layer)),
     creation: threadCreationLayer(liveProviders).pipe(Layer.provide([catalog, BunServices.layer])),

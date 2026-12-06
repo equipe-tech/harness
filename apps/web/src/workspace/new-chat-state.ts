@@ -125,11 +125,17 @@ export const menuEvents = (
   Settled: () => undefined,
 })
 
-export const modelSettings = (data: NewChatData) => ({
-  provider: data.models.find(({ id }) => id === data.model)?.provider ?? 'Codex',
-  model: data.model,
-  thinking: data.thinking,
-})
+export const modelSettings = (data: NewChatData) => {
+  const provider = data.models.find(({ id }) => id === data.model)?.provider ?? 'Codex'
+  const quota = data.quotas[provider]
+
+  return {
+    provider,
+    model: data.model,
+    thinking: data.thinking,
+    ...(quota && { meters: { quota } }),
+  }
+}
 
 export const sendBlocked = (model: NewChatModel, available: boolean) =>
   !available || model.sending || model.text.trim().length === 0

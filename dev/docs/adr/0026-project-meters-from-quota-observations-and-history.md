@@ -1,0 +1,38 @@
+# ADR-0026: Project meters from quota observations and history
+
+**Date:** 2026-12-05
+
+**Status:** Accepted
+
+**Issue:** [Harness #61](https://github.com/equipe-tech/harness/issues/61)
+
+## Context
+
+The shell needs context and quota meters. Request tokens measure model usage, not how much of a subscription allowance has been spent. Codex sends quota windows in HTTP headers. Claude Code 2.1.337 sends them in `rate_limit_event` and can omit the event when it reuses a process.
+
+## Decision
+
+The quota ledger keeps one observation per provider, account, and window in the thread database. The providers emit normalized `QuotaObserved` events, and the agent loop writes them independently of thread history. A missing or malformed window does not update the ledger. The newest observation wins even if writes arrive out of order.
+
+Codex records the account that served the request and identifies windows by their duration in minutes. The thread uses its most recent account binding. `GetNewChat` uses the account selected by the current Codex sign-in. Claude Code does not report an account identity, so its windows use the provider's anonymous slot and their names from the wire. Harness cannot distinguish Claude account switches within this slot.
+
+An observation expires at its reported reset time or 15 minutes after observation, whichever is earlier. The reader chooses the fresh window with the highest used percentage. This bounds how long an anonymous Claude observation can remain visible after a sign-in change. A response without quota does not extend that lifetime.
+
+Thread detail uses the same estimate, thread settings, and tool definitions as history compaction. It reports context as a whole percent capped at 100 and omits it until the thread has a completed response. Either meter can be absent independently. The RPCs never include an account identifier in the meter payload.
+
+## Alternatives considered
+
+- **Write observations to thread history.** A subscription window can be shared by many threads. Selecting a window would require finding and comparing events across those threads, and compaction does not need the quota values.
+- **Estimate quota from tokens.** Request usage cannot reveal subscription limits, reset times, or usage outside Harness.
+- **Keep observations until reset.** A reset can be a week away. A separate freshness limit keeps the shell from reporting an old measurement for that long.
+
+## Consequences
+
+The CLI and server share the ledger across processes. The ledger checks its schema without a write lock and rechecks inside a write transaction only when the table is missing. A failed observation write is logged without failing the model response. Claude can show an unknown quota until its provider emits another event.
+
+## References
+
+- [ADR-0013](0013-compact-the-history-without-a-model-request.md)
+- [ADR-0015](0015-retire-interrupted-claude-processes-and-accept-late-overage.md)
+- [ADR-0018](0018-bind-each-run-to-its-provider-account.md)
+- [Quota ledger](../../../packages/agent-loop/src/quota-ledger.ts)

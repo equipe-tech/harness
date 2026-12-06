@@ -33,6 +33,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0023](0023-park-runs-for-user-questions.md) | Park runs for user questions | Accepted |
 | [0024](0024-record-event-times-and-run-pauses.md) | Record event times and run pauses | Accepted |
 | [0025](0025-project-thread-status-from-history-and-ownership.md) | Project thread status from history and ownership | Accepted |
+| [0026](0026-project-meters-from-quota-observations-and-history.md) | Project meters from quota observations and history | Accepted |
 
 ## When to write an ADR
 

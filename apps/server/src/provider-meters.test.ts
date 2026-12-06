@@ -1,0 +1,193 @@
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { estimateContext } from '@harness/agent-loop/history-compaction'
+import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import {
+  harnessRuntimeLayer,
+  runtimeConfiguration,
+  runtimeToolDefinitions,
+  ThreadCatalog,
+  threadCatalogLayer,
+  workToolServices,
+} from '@harness/thread-runtime/thread-runtime'
+import { Effect, FileSystem, Layer, Redacted } from 'effect'
+import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { TestClock } from 'effect/testing'
+
+import { stubLayer } from '../../../packages/provider-claude/src/provider-claude.fixture.ts'
+import {
+  backendLayer,
+  frame,
+  message,
+} from '../../../packages/provider-codex/src/provider-codex.fixture.ts'
+import { localProjectFolders } from './project-folders.ts'
+import { serveWorkspace } from './server.ts'
+import { localWorkspace } from './workspace.ts'
+
+const access = Redacted.make('quota-fixture')
+
+const workspaceClient = (url: URL) => {
+  const http = Layer.effect(
+    HttpClient.HttpClient,
+    Effect.map(
+      HttpClient.HttpClient,
+      HttpClient.mapRequest(
+        HttpClientRequest.setHeaders({
+          Origin: url.origin,
+          Authorization: `Bearer ${Redacted.value(access)}`,
+        }),
+      ),
+    ),
+  ).pipe(Layer.provide(FetchHttpClient.layer))
+
+  return RpcClient.make(WorkspaceRpc).pipe(
+    Effect.provide(
+      RpcClient.layerProtocolHttp({ url: new URL(workspaceRpcPath, url).href }).pipe(
+        Layer.provide([http, RpcSerialization.layerJson]),
+      ),
+    ),
+  )
+}
+
+const codexHeaders = {
+  'X-Codex-Primary-Used-Percent': '29.4',
+  'X-Codex-Primary-Window-Minutes': '10080',
+  'X-Codex-Primary-Reset-At': '7200',
+  'X-Codex-Primary-Reset-After-Seconds': '7200',
+  'X-Codex-Secondary-Used-Percent': '99',
+  'X-Codex-Secondary-Window-Minutes': '0',
+  'X-Codex-Secondary-Reset-At': '3600',
+  'X-Codex-Secondary-Reset-After-Seconds': '3600',
+}
+
+const codexResponse =
+  message('Ready.') +
+  frame('response.completed', {
+    response: { status: 'completed', usage: { input_tokens: 20_000, output_tokens: 9 } },
+  })
+
+const systemPrompt = 'Fixture instruction.'
+
+const quotaScenario = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const cwd = yield* fs.makeTempDirectoryScoped()
+  const database = join(cwd, 'threads.sqlite')
+  const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
+  const threads = yield* Effect.provide(ThreadCatalog, catalog)
+  const tools = yield* runtimeToolDefinitions(database)
+  const claude = stubLayer({ cwd, env: { STUB_QUOTA: '1' } })
+  let requests = 0
+
+  const codex = backendLayer(() =>
+    Effect.sync(
+      () =>
+        new Response(codexResponse, {
+          headers: { 'Content-Type': 'text/event-stream', ...(requests++ === 0 && codexHeaders) },
+        }),
+    ),
+  )
+
+  const providers = modelRouterLayer([codex, claude])
+  const { models } = yield* Effect.provide(ModelProvider, providers)
+  let codexAccount = 'acct-fixture'
+  const currentCodexAccount = Effect.sync(() => codexAccount)
+
+  const server = yield* serveWorkspace({
+    port: 0,
+    token: access,
+    workspace: localWorkspace(database, catalog, { models, tools, currentCodexAccount }),
+    folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
+  })
+
+  const client = yield* workspaceClient(server.url)
+  const empty = yield* client.GetNewChat()
+
+  const run = (model: string, toolMode: 'code' | 'direct', thinking: 'off' | 'low') =>
+    Effect.gen(function* () {
+      const thread = { model, toolMode, thinking, systemPrompt, speed: 'standard' as const, cwd }
+      const id = yield* threads.create(thread)
+      const before = yield* client.GetThread({ id })
+
+      const runtime = harnessRuntimeLayer(database, cwd, runtimeConfiguration(thread)).pipe(
+        Layer.provide([providers, workToolServices]),
+      )
+
+      return yield* Effect.gen(function* () {
+        const loop = yield* AgentLoop
+
+        yield* loop.submit(id, 'follow-up', 'Interrupt')
+
+        yield* loop.run(id)
+
+        const first = yield* client.GetThread({ id })
+
+        yield* loop.submit(id, 'follow-up', 'Interrupt')
+
+        yield* loop.run(id)
+
+        const later = yield* client.GetThread({ id })
+
+        const history = yield* Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+          Effect.provide(ThreadStore.sqlite(database)),
+        )
+
+        return { before, first, later, history, model, toolMode }
+      }).pipe(Effect.provide(runtime))
+    })
+
+  const runs = [yield* run('gpt-6-luna', 'code', 'off'), yield* run('haiku', 'direct', 'low')]
+  const home = yield* client.GetNewChat()
+
+  codexAccount = 'acct-other'
+
+  const switched = yield* client.GetNewChat()
+
+  return { empty, runs, home, switched, models, tools }
+})
+
+test('keeps the latest observed quotas across responses without quota data', async () => {
+  const { empty, runs, home, switched, models, tools } = await quotaScenario.pipe(
+    Effect.scoped,
+    Effect.provide([BunServices.layer, TestClock.layer()]),
+    Effect.runPromise,
+  )
+
+  const expected = {
+    Codex: { usedPercent: 29, window: 10_080, resetsAt: 7_200_000 },
+    Claude: { usedPercent: 31, window: 'seven_day', resetsAt: 7_200_000 },
+  }
+
+  expect(empty.quotas).toEqual({})
+  expect(home.quotas).toEqual(expected)
+  expect(switched.quotas).toEqual({ Claude: expected.Claude })
+  expect(runs.map(({ first }) => first.provider)).toEqual(['Codex', 'Claude'])
+  expect(runs.map(({ later }) => later.meters?.context)).toEqual([7, 5])
+
+  for (const { before, first, later, history, model, toolMode } of runs) {
+    const capability = models.find(({ id }) => id === model)
+
+    if (!capability) {
+      throw new Error('Missing fixture model.')
+    }
+
+    const { tokens } = estimateContext({
+      events: history,
+      model: capability,
+      systemPrompt,
+      tools: tools[toolMode],
+    })
+
+    const context = Math.round((tokens * 100) / capability.contextWindow)
+
+    expect(context).toBeGreaterThan(0)
+    expect(before.meters).toBeUndefined()
+    expect(first.meters?.quota).toEqual(expected[first.provider])
+    expect(later.meters).toEqual({ context, quota: expected[later.provider] })
+  }
+})

@@ -114,6 +114,8 @@ const timeline = [
   ),
 ]
 
+const previewQuota = { usedPercent: 61, window: 10_080, resetsAt: 1_893_456_000_000 }
+
 const detail = (summary: ThreadSummary): ThreadDetail => {
   const threadDetail: ThreadDetail = {
     ...summary,
@@ -147,14 +149,22 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
         sequence: timeline.at(-1)?.sequence ?? 0,
         branch: 'fix/dossier-progress',
         draft: 'Also cover the case where the draft is newer than the saved progress',
-        meters: { context: 38, cache: 82, quota: 61 },
+        meters: { context: 38, quota: previewQuota },
       }
     : threadDetail
 }
 
 export const previewWorkspace = Layer.succeed(WorkspaceReader, {
+  GetQuotas: () => Effect.succeed({ Codex: previewQuota }),
   revision: () =>
-    Effect.succeed({ sequence: 0, readSequence: 0, model: null, thinking: null, live: false }),
+    Effect.succeed({
+      sequence: 0,
+      readSequence: 0,
+      model: null,
+      thinking: null,
+      live: false,
+      quota: undefined,
+    }),
   MarkThreadRead: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   GetWorkspace: () => Effect.succeed({ threads, preview: true }),
   GetThread: ({ id }) => {
