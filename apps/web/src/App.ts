@@ -15,7 +15,11 @@ import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { SidebarView, sidebar } from './workspace/components/Sidebar.ts'
 import { runNotice } from './workspace/run-notice.ts'
-import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
+import {
+  ThreadWatch,
+  WorkspaceClient,
+  workspaceFailure,
+} from './workspace/services/WorkspaceClient.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
@@ -131,9 +135,11 @@ const workspaceQueries = {
     }) => {
       const id = selectedId(queries.workspace, model.selected)
 
-      return id === undefined || model.composing || !AsyncResult.isSuccess(queries.workspace)
-        ? undefined
-        : { id, preview: queries.workspace.value.preview }
+      return id !== undefined &&
+        AsyncResult.isSuccess(queries.workspace) &&
+        !isComposing(queries.workspace, model.composing, id)
+        ? { id, preview: queries.workspace.value.preview }
+        : undefined
     },
   },
 }
@@ -299,7 +305,9 @@ export const AppNoDeps = Html.component({
         sidebar(
           h,
           liveSidebar(workspace.value, thread, currentId),
-          isComposing(workspace, state) ? { ...state, selected: null } : state,
+          isComposing(workspace, state.composing, state.selected)
+            ? { ...state, selected: null }
+            : state,
           {
             pickedThread: (id) => AppMessage.PickedThread({ id }),
             switchedView: (view) => AppMessage.SwitchedView({ view }),
@@ -326,10 +334,8 @@ type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
 
 type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
 
-const isComposing = (workspace: WorkspaceResult, state: typeof AppModel.Type) =>
-  AsyncResult.isSuccess(workspace) &&
-  !workspace.value.preview &&
-  (state.composing || state.selected === null)
+const isComposing = (workspace: WorkspaceResult, composing: boolean, selected: ThreadId | null) =>
+  AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
 
 const sheetHeader = (h: H, state: typeof AppModel.Type, title: string) =>
   h.header.class('sheet-header').children(
@@ -368,7 +374,7 @@ const threadView = (
 
   if (data) {
     return [
-      conversation(h, data),
+      conversation(h, data, AsyncResult.isSuccess(workspace) && !workspace.value.preview),
       composer(
         h,
         data,
@@ -400,7 +406,7 @@ const sheet = (
     ? workspace.value.threads.find(({ id }) => id === state.selected)
     : undefined
 
-  const composing = isComposing(workspace, state)
+  const composing = isComposing(workspace, state.composing, state.selected)
 
   return h.main
     .class('sheet')
@@ -465,9 +471,9 @@ export const App = AppNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       GetWorkspace.layer,
-      GetThread.layer,
+      GetThread.layer.pipe(Layer.provide(ThreadWatch.layer)),
       SendThreadInput.layer,
       CancelThreadRun.layer,
-    ).pipe(Layer.provide(WorkspaceClient.layer)),
+    ).pipe(Layer.provideMerge(WorkspaceClient.layer)),
   ),
 )

@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import {
   WorkspaceError,
   WorkspaceLiveRpc,
@@ -43,7 +44,7 @@ const socketProtocol = RpcClient.layerProtocolSocket().pipe(
 
 const watchClient = RpcClient.make(WorkspaceLiveRpc)
 
-export const watchThread = (id: ThreadId) =>
+const watchThread = (id: ThreadId) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const client = yield* watchClient
@@ -62,3 +63,10 @@ export const watchThread = (id: ThreadId) =>
 
 export const workspaceFailure = (error: { readonly _tag: string }) =>
   error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' })
+
+export class ThreadWatch extends Context.Service<
+  ThreadWatch,
+  (id: ThreadId) => Stream.Stream<ThreadDetail, WorkspaceError>
+>()('web/ThreadWatch') {
+  static readonly layer = Layer.succeed(ThreadWatch, watchThread)
+}

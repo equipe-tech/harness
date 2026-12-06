@@ -1,6 +1,30 @@
+import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Effect, Schedule, Schema, Stream } from 'effect'
+import { Component, Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
+
+import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+
+const AcknowledgeThreadRead = Mount.make(
+  'AcknowledgeThreadRead',
+  { args: { id: ThreadId, sequence: Schema.Natural } },
+  (_node, _initial, changes) =>
+    WorkspaceClient.use((client) =>
+      Stream.runForEach(changes, (request) =>
+        client.MarkThreadRead(request).pipe(
+          Effect.mapError(workspaceFailure),
+          Effect.retry({
+            times: 2,
+            schedule: Schedule.spaced('400 millis'),
+            while: ({ reason }) => reason === 'Unavailable',
+          }),
+          Effect.ignore,
+        ),
+      ),
+    ).pipe(Effect.as(Component.noop)),
+)
 
 type Entry = ThreadDetail['timeline'][number]
 
@@ -60,8 +84,8 @@ const timelineContent = <M>(h: Html.H<M>, items: ReadonlyArray<Entry>) => {
   return blocks
 }
 
-export const conversation = <M>(h: Html.H<M>, thread: ThreadDetail) =>
-  h.section
+export const conversation = <M>(h: Html.H<M>, thread: ThreadDetail, markRead: boolean) => {
+  const timeline = h.section
     .key(thread.id)
     .class('timeline')
     .attr('aria-label', 'Conversation timeline')
@@ -74,3 +98,8 @@ export const conversation = <M>(h: Html.H<M>, thread: ThreadDetail) =>
             : h.p.class('workspace-notice').children('No messages in this thread.'),
         ),
     )
+
+  return markRead && thread.sequence > 0
+    ? timeline.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
+    : timeline
+}
