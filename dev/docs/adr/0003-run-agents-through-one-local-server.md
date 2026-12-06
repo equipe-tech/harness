@@ -2,14 +2,14 @@
 
 **Date:** 2026-12-02
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
 Harness runs agents that call models from providers, such as Claude and Codex, and shows their work to users.
 Provider processes, Git, and durable state must have one owner, or two clients can start the same work or read stale state.
 T3 Code and Orca both give one runtime the ownership of execution and let every client call it through one RPC surface.
-The first client is a browser. A desktop app and a terminal client can follow.
+The first clients are a browser and the `harness` CLI. A desktop app can follow.
 
 ## Decision
 
@@ -17,25 +17,48 @@ One Bun server per machine owns execution, and every client controls it through 
 
 1. The server owns the agent loops, provider processes, Git, worktrees, and the database. A client never runs agent work or reads project files itself.
 2. A `contracts` package declares the RPC surface as one `RpcGroup` from `effect/rpc`, with `Schema` for every payload.
-3. The server serves that group over a WebSocket for the browser and over a local socket for the CLI.
+3. The server serves that group on one loopback listener. Requests use HTTP, and streams use a WebSocket. The browser and the CLI use the same listener.
 4. The server also serves the Effect UI web app. The v1 user opens it in a browser on the same machine.
 5. A transport handler decodes the request, calls one service method, and maps the typed failure. Domain logic lives in services, so the browser, the CLI, and future clients reach the same behavior.
 6. A client connection authenticates with a token that the server writes to a file only the user can read.
+7. The server holds an exclusive SQLite lock next to the database while it runs. A second server for the same database refuses to start.
+8. The server publishes its process ID and URL in a state file next to the database. The CLI reads that file and the token file to connect.
+9. The user starts the server with `harness server`. The CLI never starts a server and never runs agent work when no server is running.
+10. A client follows a thread through one stream of committed events and text deltas after a sequence. The stream ends when no execution owns the thread and its run waits for no delegated task.
+
+## Invariants
+
+- At most one server process owns a database.
+- A follower receives each committed event once, in sequence order.
+- A follower receives the text deltas of a response before the event that commits that text.
+- A follower that joins during a response first receives the streamed text that no event commits yet.
 
 ## Alternatives considered
 
 - **Desktop app from the start, with Electron or Electrobun.** It adds packaging, signing, and a second process model before the core works. The browser client reaches the same server.
 - **Terminal client first, with the Effect UI `opentui` host.** It limits diff and timeline rendering, and the guides target the HTML host first.
 - **A separate RPC surface for the CLI.** Orca shows that one surface for every client keeps behavior aligned.
+- **A Unix socket for the CLI.** Orca uses one. It adds a second listener for the same RPC group. A token file that only the user can read gives the same protection on loopback, as in T3 Code.
+- **Execution in the CLI when no server runs.** It keeps two execution paths, and the CLI path has no delegation and no shared command sessions.
+- **A server that the CLI starts in the background.** The server keeps the environment of the shell that started it, and a hidden process holds provider sessions. T3 Code, Orca, and Tardigrade all require an explicit start.
+- **A full thread snapshot on each change for the CLI.** `WatchThread` serves the browser that way. It carries no text deltas, and its cost grows with the history.
 
 ## Consequences
 
 Remote access, mobile clients, and a desktop shell can connect later without moving execution.
 The server is a single point of failure on the machine. A crash stops every agent until restart. [ADR-0012](0012-run-the-agent-loop-item-by-item.md) makes each run recoverable, and [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) makes delegated tasks recoverable.
-The browser client requires the server to stay running. A service manager or a desktop shell is a later decision.
+Every client requires the server to stay running. A service manager or a desktop shell is a later decision.
+A run continues after the CLI exits, and a second client can follow or cancel it.
+Tools run with the working directory of the thread and the environment of the server, not the environment of the shell that runs the CLI.
+The CLI limits a prompt to the input length of the RPC surface.
+The CLI takes no thread lock or patch lock, publishes no run activity, and holds no command sessions.
+[ADR-0030](0030-record-command-session-closure-in-thread-history.md) item 3 no longer applies, because the server holds the command sessions of every run.
 
 ## References
 
 - [ADR-0001](0001-build-on-effect-and-effect-ui.md).
 - T3 Code architecture: [`docs/internals/01_architecture.md` at `0353e27`](https://github.com/pingdotgg/t3code/blob/0353e276be35d8ab1a84d0d009db8c5bb7388cdd/docs/internals/01_architecture.md).
 - Orca runtime RPC: [`src/main/runtime/rpc` at `594fe53`](https://github.com/stablyai/orca/tree/594fe53b6e3afc3cdab79367dbd6e4c0ef7834b1/src/main/runtime/rpc).
+- [Tardigrade at `12818f8`](https://github.com/clavia-labs/tardigrade/tree/12818f854456f8d00d406990b37f30985796261e): a CLI that reads events after a sequence from a host.
+- Server ownership and state files: [`apps/server/src/local-server.ts`](../../../apps/server/src/local-server.ts) and [`packages/contracts/src/server-state.ts`](../../../packages/contracts/src/server-state.ts).
+- Thread output order: [`apps/server/src/thread-outputs.ts`](../../../apps/server/src/thread-outputs.ts).

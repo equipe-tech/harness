@@ -10,7 +10,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | --- | --- | --- |
 | [0001](adr/0001-build-on-effect-and-effect-ui.md) | Effect v4 is the application foundation, and Effect UI renders interfaces | Accepted |
 | [0002](adr/0002-use-bun-and-shared-oxlint-presets.md) | Bun is the runtime and toolchain, and shared Oxlint presets define the lint policy | Accepted |
-| [0003](adr/0003-run-agents-through-one-local-server.md) | One local server owns execution, and clients call one RPC surface | Proposed |
+| [0003](adr/0003-run-agents-through-one-local-server.md) | One local server owns execution, and clients call one RPC surface | Accepted |
 | [0009](adr/0009-own-the-agent-loop-and-call-providers-as-models.md) | Harness owns the agent loop, and providers only stream model responses | Accepted |
 | [0011](adr/0011-keep-one-history-and-cache-provider-sessions.md) | The thread history is the only record, and provider sessions are caches | Accepted |
 | [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Accepted |
@@ -39,26 +39,26 @@ ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0
 ## Target components
 
 ```text
-browser (Effect UI) ──WebSocket──┐
-                                 ├── server (Bun) ── agent loop ── providers ─┬─ claude -p (Claude subscription)
-harness CLI ──────local socket───┘        │              │                    └─ ChatGPT backend (Codex)
-                                          │              └── code mode ── tools (files, commands)
-                                          ├── SQLite (events, quota, thread catalog)
-                                          └── Git and worktrees
+browser (Effect UI) ──loopback RPC──┐
+                                    ├── server (Bun) ── agent loop ── providers ─┬─ claude -p (Claude subscription)
+harness CLI ─────────loopback RPC──┘        │              │                    └─ ChatGPT backend (Codex)
+                                            │              └── code mode ── tools (files, commands)
+                                            ├── SQLite (events, quota, thread catalog)
+                                            └── Git and worktrees
 ```
 
 | Component | Responsibility |
 | --- | --- |
-| `packages/contracts` | Shared thread identifiers, turn items, thread events, and browser RPC schemas |
-| `apps/server` | Serves the web app over loopback, reads saved threads, and owns executions started by the browser. Reconciles delegated tasks from thread histories: starts a worker thread for each task, continues a coordinator when a result is ready, and cancels workers with their coordinator |
+| `packages/contracts` | Shared thread identifiers, turn items, thread events, RPC schemas, and the paths of the server state files |
+| `apps/server` | Serves the web app and the RPC surface over loopback, reads saved threads, and owns every execution. Holds the ownership lock of its database and publishes the server state files. Streams the events and text deltas of a thread to followers. Reconciles delegated tasks from thread histories: starts a worker thread for each task, continues a coordinator when a result is ready, and cancels workers with their coordinator |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Parks a run for a user question or for delegated tasks, and collects each worker result from the worker's history. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads and across Harness processes. `CommandSessions` owns thread-scoped processes across runs and records their opening and closure in the thread history. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items, request usage, and quota observations. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
 | `packages/sqlite-file-lock` | Owns SQLite file locking across processes. Defines no application tables |
-| `packages/thread-runtime` | Shares the thread catalog, thread settings update rule, execution layers, per-thread lock identity, and patch lock directory across the CLI and server. Closes lost command sessions before each run |
+| `packages/thread-runtime` | Shares the thread catalog, thread settings update rule, execution layers, per-thread lock identity, and patch lock directory. Reports each committed event and text delta of a run to one observer. Closes lost command sessions before each run |
 | `apps/web` | Renders projects, activity, and the live timeline. Submits input to an existing thread through Effect UI |
-| `apps/cli` | Creates and runs local threads in its own process. Uses the same per-thread file lock and patch lock files as the server |
+| `apps/cli` | Sends each request to the local server and renders the thread output that it follows. `harness server` starts the server in the foreground |
 
 The remaining package names are decided when each component lands.
 
@@ -68,40 +68,49 @@ The remaining package names are decided when each component lands.
 
 The developer sign-in script checks the OS credential store before starting browser or device authorization. The Codex auth service exchanges the authorization code and saves the credential. When the Codex provider needs access, the auth service refreshes an expiring token and saves the replacement. Each store check, save, refresh, and sign-out runs inside a SQLite file lock that every Harness process shares, so a sign-out or a new sign-in cannot interleave with a refresh in another process. If the write fails, the auth layer keeps the replacement in memory and retries the write on the next access request. A rejected refresh removes the saved credential only if the store still has the rejected refresh token. The agent loop and thread database do not access the sign-in.
 
+### The local server
+
+`harness server` and `bun run dev` start the same server. The server takes an exclusive SQLite lock on `threads.sqlite.server-owner`, next to the canonical database path. A second server for the same database fails and names the first. The operating system releases the lock when the process ends, including after a crash.
+
+The server writes a new access token to `threads.sqlite.access-token` and then its process ID and URL to `threads.sqlite.server.json`. Only the user can read both files. The server removes both files when it stops. A client treats a state file whose process no longer runs as no server. See [ADR-0003](adr/0003-run-agents-through-one-local-server.md).
+
+The server takes a per-thread file lock for each execution. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. Harness leaves the file in place after release so later processes always lock the same file.
+
+The server takes patch locks through lock files in `patch-locks`, next to the canonical database path. A patch waits up to 30 seconds for a patch in another process that shares a path or file identity, then fails. See [ADR-0029](adr/0029-share-patch-locks-across-processes.md).
+
 ### A terminal run
 
-The CLI composes the agent loop, providers, tools, and SQLite in its own process. Moving CLI execution to the local socket remains part of [ADR-0003](adr/0003-run-agents-through-one-local-server.md#decision).
-
-The server and CLI refuse to run the same thread concurrently. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. Harness leaves the file in place after release so later processes always lock the same file.
-
-The CLI and server take patch locks through the same lock files in `patch-locks`, next to the canonical database path. A patch waits up to 30 seconds for a patch in another process that shares a path or file identity, then fails. See [ADR-0029](adr/0029-share-patch-locks-across-processes.md).
+The CLI runs no agent work. It reads the server state files, sends requests over HTTP, and follows the thread over the WebSocket. Without a server, the CLI fails and names `harness server`.
 
 The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
 
-1. The CLI creates a thread or loads its working directory, system prompt, and model settings from `~/.harness/threads.sqlite`.
-2. The CLI acquires a per-thread file lock before it changes settings, submits input, recovers a run, or starts the agent loop. Other processes can run different threads against the same database.
-3. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas or line breaks of its own. When stdout is a terminal, the CLI streams text deltas, renders the committed text of a response that streamed none, and ends an open text line before each status line. If a retry or cancel discards streamed, uncommitted text, the CLI states the discard on stderr before the retry or cancellation status. When the run ends, the CLI prints the resume command and usage to stderr.
-4. When the run finishes, the CLI stops the thread's command sessions and records their closure in the thread history. The timeline names each closed session before the summary.
-5. The first Ctrl-C requests cancellation. On the second Ctrl-C, the CLI sends SIGKILL to its active command-session process groups and exits without waiting for cleanup. The CLI may have already printed the summary.
+1. For a new thread, the CLI checks the model flags against `GetNewChat`, adds its working directory as a project, and calls `CreateThread`. For a saved thread, it calls `UpdateThreadSettings` when a flag changes a setting, and then `SubmitThreadInput`.
+2. The CLI uploads each `--attach` file through `UploadAttachment` before it sends the input. It refuses attachments for a pending question before it uploads any bytes.
+3. The CLI calls `FollowThread` with the last sequence that it knows. Without a prompt, the call also continues an open run or pending input.
+4. `FollowThread` sends the committed events after that sequence and the text deltas of the running response. A follower that joins during a response first receives the streamed text that no event commits yet. The stream ends when no execution owns the thread and its run waits for no delegated task. A pending question ends the stream.
+5. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas or line breaks of its own. When stdout is a terminal, the CLI streams text deltas, renders the committed text of a response that streamed none, and ends an open text line before each status line. If a retry or cancel discards streamed, uncommitted text, the CLI states the discard on stderr before the retry or cancellation status. When the stream ends, the CLI prints the resume command and usage to stderr.
+6. The first Ctrl-C asks the server to cancel the run through `CancelThreadInput` or `CancelThreadRun`. The second Ctrl-C exits the CLI at once. A run that the server could not cancel continues on the server.
+
+The server orders the stream. Each execution reports its committed events and text deltas to one observer, in commit order. A follower takes observed output from a queue and reads saved history only when it joins, when the ownership of the thread changes, and when it sees a gap. After each read, it drains the queue before it emits the saved events of a response that still has queued text. A committed text therefore never precedes its own deltas.
 
 ### A browser run
 
 1. The browser sends input for a saved thread with a stable input ID.
 2. The server rejects an unknown thread or returns a saved receipt before it takes the shared thread lock. It then loads the thread's saved settings.
 3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID, text, and attachment IDs returns the same receipt.
-4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page does not stop or restart it.
+4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page, or exiting the CLI, does not stop or restart it.
 5. Stop names the open run that the browser shows. The server cancels that run only if it is still open, so a delayed Stop never ends a later run.
-6. The server cancels its own run or a run held after a provider failure through the owning loop. Without an owner, the server takes the thread lock and records the cancellation from saved history, without a provider or the working directory. The browser receives `Busy` while another process owns the thread.
+6. The server cancels its own run or a run held after a provider failure through the owning loop. Without an owner, the server takes the thread lock and records the cancellation from saved history, without a provider or the working directory. A client receives `Busy` while another execution owns the thread.
 
-The server keeps one `FileMutationLocks` and one `CommandSessions` for all browser runs. A command session started in one browser run stays available to the next run in the same thread until the server exits.
+The server keeps one `FileMutationLocks` and one `CommandSessions` for all runs. A command session started in one run stays available to the next run in the same thread until the server exits.
 
-The thread history records each command session that outlives its tool call and each collected exit. Before a run starts, the CLI or server closes every open session that its process no longer holds. The next model request carries a run note for each such session, so the model does not use a stale session ID. A second Ctrl-C or a crash records nothing, and the next run start records the closure. See [ADR-0030](adr/0030-record-command-session-closure-in-thread-history.md).
+The thread history records each command session that outlives its tool call and each collected exit. Before a run starts, the server closes every open session that its process no longer holds. The next model request carries a run note for each such session, so the model does not use a stale session ID. A crash records nothing, and the next run start records the closure. See [ADR-0030](adr/0030-record-command-session-closure-in-thread-history.md).
 
-If a provider failure leaves a browser run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next browser send in that thread resumes the same run and collects its retained cells. The CLI receives `Busy` during this hold. When the hold ends, the server closes the runtime and releases the lock.
+If a provider failure leaves a run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next input in that thread resumes the same run and collects its retained cells. When the hold ends, the server closes the runtime and releases the lock.
 
 One projection supplies thread status to the sidebar and thread detail. A pending question takes precedence over a live run owner. An open run with no live owner is failed, even if the process exited without recording a pause. A run with a pending task is the exception and shows as running. A failed end stays failed until the loop accepts later input. A successful run end above the catalog's read sequence is done. Queued input and cancellation do not count as a successful end.
 
-The CLI and server publish live execution with a separate SQLite activity file for the thread. The server can retain the run lock after failure without publishing activity. A status reader never attempts to acquire the run lock. The browser acknowledges the sequence of the selected thread through `MarkThreadRead`. The CLI acknowledges the terminal event it prints. See [ADR-0025](adr/0025-project-thread-status-from-history-and-ownership.md).
+The server publishes live execution with a separate SQLite activity file for the thread. The server can retain the run lock after failure without publishing activity. A status reader never attempts to acquire the run lock. The browser acknowledges the sequence of the selected thread through `MarkThreadRead`. The CLI acknowledges the run end or cancellation that it prints, also through `MarkThreadRead`. See [ADR-0025](adr/0025-project-thread-status-from-history-and-ownership.md).
 
 Retrying a saved input ID returns its receipt even while another run owns the thread. Reusing a saved input ID with different text fails.
 
@@ -111,13 +120,13 @@ The thread store records the Effect clock's epoch milliseconds on each event app
 
 ### A thread settings change
 
-The CLI and `UpdateThreadSettings` hold the per-thread lock when changing settings. The thread catalog checks the saved settings and run history in the write transaction. A running, waiting, or paused run keeps its settings. An RPC that repeats the saved selection succeeds without taking the lock or writing. The RPC can change the model, thinking level, and speed without changing the tool mode. The next run loads the saved settings. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
+`UpdateThreadSettings` holds the per-thread lock when changing settings. It refuses a thread whose working directory is missing. The thread catalog checks the saved settings and run history in the write transaction. A running, waiting, or paused run keeps its settings. An RPC that repeats the saved selection succeeds without taking the lock or writing. The RPC changes the tool mode only when the request names one, as the CLI does for `--tool-mode`. The next run loads the saved settings. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
 
 `GetThread` and `WatchThread` report the saved settings exposed by the RPC. `GetNewChat` already reports the model choices and each model's thinking levels and speeds. Those choices are the same for new and existing threads.
 
 ### Input attachments
 
-The CLI and server share a private attachment store next to the thread database. The store publishes bytes by SHA-256 and registers an attachment ID derived from the name and digest. The thread history carries metadata, not bytes. The server checks that the requested thread references an attachment before returning its bytes. One projection selects inline images for the providers and context estimate. When a provider rejects an image before output, the loop records a withholding mark and repeats the request once. Later requests name the withheld files without reading them. See [ADR-0028](adr/0028-store-input-attachments-by-content.md).
+The server keeps a private attachment store next to the thread database. The store publishes bytes by SHA-256 and registers an attachment ID derived from the name and digest. The thread history carries metadata, not bytes. The server checks that the requested thread references an attachment before returning its bytes. One projection selects inline images for the providers and context estimate. When a provider rejects an image before output, the loop records a withholding mark and repeats the request once. Later requests name the withheld files without reading them. See [ADR-0028](adr/0028-store-input-attachments-by-content.md).
 
 ### Provider meters
 
@@ -127,7 +136,7 @@ The providers validate and normalize quota reports independently of model token 
 
 ### A user question
 
-When the model calls `ask`, the agent loop records the question after the response and its other tools finish. The run stays open, but the loop releases its cells and provider session. The server or CLI releases the thread lock. The timeline shows the question and its options.
+When the model calls `ask`, the agent loop records the question after the response and its other tools finish. The run stays open, but the loop releases its cells and provider session. The server releases the thread lock. The timeline shows the question and its options.
 
 The next input answers the question. The loop records the answer and the tool result together. The next model request continues the same run with that tool result. Compaction only runs when the loop prepares a model request, so it never sees a pending question. For Claude, a new CLI process imports the call and its result from thread history. See [ADR-0023](adr/0023-park-runs-for-user-questions.md).
 
@@ -184,9 +193,9 @@ Stop on a coordinator commits a cancelled result for every pending task. The ser
 
 A coordinator with pending tasks shows as running, although no process owns its run. Each worker appears as a thread in the same project, and the timeline of the coordinator shows each pending task as a started `delegate` call.
 
-The server reconciles delegated tasks when it starts, when an execution ends, and once each second. It finds the open task runs through an index on the task and run end events. It creates missing workers, continues worker runs that have no owner, and continues coordinators whose results are ready or already committed. A result that the CLI committed is collected on the next tick, and a continuation that fails repeats on the next tick. This is the only recovery that starts without a request.
+The server reconciles delegated tasks when it starts, when an execution ends, and once each second. It finds the open task runs through an index on the task and run end events. It creates missing workers, continues worker runs that have no owner, and continues coordinators whose results are ready or already committed. A continuation that fails repeats on the next tick. This is the only recovery that starts without a request.
 
-The CLI does not offer `delegate` and does not start workers.
+A thread that the CLI creates is a coordinator, like a thread from the browser.
 
 ## Rendering
 
