@@ -53,6 +53,16 @@ test('titles an open work block by the work finished so far', () => {
   )
 })
 
+test('counts a task as delegated while it still runs', () => {
+  const task = tool({ kind: 'Task', target: 'Audit the API.', status: 'Running' })
+  const work = { _tag: 'Work', sequence: 1, open: true, startedAt: 1000, finishedAt: null } as const
+
+  expect([workTitle({ ...work, steps: [task] }, true), toolLabel(task, true)]).toEqual([
+    'Delegated 1 task',
+    { verb: 'Delegated', target: 'Audit the API.', status: 'Running', note: 'running' },
+  ])
+})
+
 test('labels a running tool call as interrupted when its thread no longer runs', () => {
   const running = tool({ kind: 'Command', target: 'bun test', status: 'Running' })
 

@@ -73,7 +73,7 @@ export const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => 
     const counts = word === undefined ? done : stopped
     const key = word ?? countedAs(step)
 
-    if (status !== 'Running') {
+    if (status !== 'Running' || countedAs(step) === 'Task') {
       counts.set(key, (counts.get(key) ?? 0) + (word === undefined ? weight(step) : 1))
     }
   }
@@ -117,7 +117,7 @@ const verbs: Record<Tool['kind'], readonly [running: string, done: string, bare:
   Recall: ['Recalling', 'Recalled', ''],
   Script: ['Running', 'Ran', 'a script'],
   Question: ['Asking', 'Asked', 'a question'],
-  Task: ['Delegating', 'Delegated', 'a task'],
+  Task: ['Delegated', 'Delegated', 'a task'],
   Other: ['Calling', 'Called', ''],
 }
 
@@ -140,7 +140,7 @@ export const toolLabel = (step: Tool, active: boolean) => {
     verb: target === '' && bare !== '' ? `${verb} ${bare}` : verb,
     target: kind === 'Other' ? name : target,
     status,
-    note: notes[status],
+    note: kind === 'Task' && status === 'Running' ? 'running' : notes[status],
   }
 }
 
