@@ -22,7 +22,11 @@ import {
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import type { RunOutput, StoredThread } from '@harness/thread-runtime/thread-runtime'
-import { newThreadDefaults, resolveModelSettings } from '@harness/thread-runtime/thread-settings'
+import {
+  newThreadDefaults,
+  resolveModelSettings,
+  sameThreadSettings,
+} from '@harness/thread-runtime/thread-settings'
 import type { NewThreadSettings, ThreadSettings } from '@harness/thread-runtime/thread-settings'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import {
@@ -312,8 +316,15 @@ const runConfiguredThread = (
   id: ThreadId,
   { cwd, systemPrompt, ...options }: Pick<StoredThread, 'cwd' | 'systemPrompt'> & RunOptions,
   input: RunInput,
+  saveSettings = false,
 ) =>
   Effect.gen(function* () {
+    if (saveSettings) {
+      const catalog = yield* ThreadCatalog
+
+      yield* catalog.updateSettings(id, options)
+    }
+
     const sessions = yield* CommandSessions
 
     input.setForceExitCleanup(sessions.killAll)
@@ -385,11 +396,12 @@ const openThread = (args: ThreadArguments, interrupt: RunInterrupt) =>
         yield* Effect.gen(function* () {
           const options = yield* runOptions(args, thread)
 
-          yield* catalog
-            .updateSettings(id, thread, options)
-            .pipe(Effect.provide(ThreadStore.sqlite(database)))
-
-          yield* runConfiguredThread(id, { ...thread, ...options }, input)
+          yield* runConfiguredThread(
+            id,
+            { ...thread, ...options },
+            input,
+            !sameThreadSettings(thread, options),
+          )
         }).pipe(Effect.provide(liveProviders(thread.cwd)))
       }),
     )

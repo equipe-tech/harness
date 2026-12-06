@@ -18,10 +18,7 @@ import {
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
-import {
-  ensureThreadSettingsEditable,
-  resolveModelSettings,
-} from '@harness/thread-runtime/thread-settings'
+import { resolveModelSettings, sameThreadSettings } from '@harness/thread-runtime/thread-settings'
 import { Cause, Context, Deferred, Effect, Exit, FileSystem, Layer, Option, Queue } from 'effect'
 
 type Attempt = {
@@ -413,44 +410,43 @@ export const threadExecutionLayer = <E>(
       const updateSettings = ({ id, ...selection }: UpdateThreadSettings) =>
         Effect.gen(function* () {
           const catalog = yield* ThreadCatalog
+          const saved = yield* catalog.find(id)
 
-          if (!(yield* catalog.exists(id))) {
+          if (Option.isNone(saved)) {
             return yield* new WorkspaceError({ reason: 'NotFound' })
           }
+
+          if (sameThreadSettings(saved.value, selection)) {
+            return
+          }
+
+          const { cwd } = saved.value
 
           yield* withThreadLock(
             database,
             id,
             Effect.gen(function* () {
-              const saved = yield* catalog.find(id)
+              yield* catalog.ensureSettingsEditable(id)
 
-              if (Option.isNone(saved)) {
-                return yield* new WorkspaceError({ reason: 'NotFound' })
-              }
-
-              const current = saved.value
-
-              const provider = yield* Layer.build(providers(current.cwd)).pipe(
-                Effect.mapError(unavailable),
-              )
+              const provider = yield* Layer.build(providers(cwd)).pipe(Effect.mapError(unavailable))
 
               const chosen = yield* resolveModelSettings(selection).pipe(
                 Effect.provideContext(provider),
               )
 
-              yield* catalog.updateSettings(id, current, { ...chosen, toolMode: current.toolMode })
+              yield* catalog.updateSettings(id, chosen)
             }).pipe(Effect.scoped),
           ).pipe(
             Effect.catchTag('ThreadLockError', ({ reason }) =>
               reason === 'Busy'
-                ? ensureThreadSettingsEditable(id).pipe(
-                    Effect.andThen(Effect.fail(new WorkspaceError({ reason: 'Busy' }))),
-                  )
+                ? catalog
+                    .ensureSettingsEditable(id)
+                    .pipe(Effect.andThen(Effect.fail(new WorkspaceError({ reason: 'Busy' }))))
                 : Effect.fail(unavailable()),
             ),
           )
         }).pipe(
-          Effect.provide([catalogLayer, ThreadStore.sqlite(database)]),
+          Effect.provide(catalogLayer),
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.mapError((error) => {
             switch (error._tag) {

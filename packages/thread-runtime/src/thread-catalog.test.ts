@@ -3,8 +3,10 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { ThreadId } from '@harness/contracts/ids'
-import { Effect, FileSystem, Layer } from 'effect'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { ThreadEventData } from '@harness/contracts/thread-event'
+import { Effect, FileSystem, Layer, Schema } from 'effect'
 
 import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
 
@@ -29,6 +31,60 @@ test('reads an up-to-date catalog while another connection holds the write lock'
   )
 
   expect(projects).toEqual(['/saved-project'])
+})
+
+test('guards a settings update using saved values rather than an earlier snapshot', async () => {
+  const result = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const cwd = yield* fs.makeTempDirectoryScoped()
+    const filename = join(cwd, 'threads.sqlite')
+
+    const context = yield* Layer.build(
+      Layer.merge(threadCatalogLayer(filename), ThreadStore.sqlite(filename)),
+    )
+
+    const catalog = yield* ThreadCatalog.pipe(Effect.provide(context))
+    const store = yield* ThreadStore.pipe(Effect.provide(context))
+
+    const desired = {
+      model: 'fixture',
+      thinking: 'low',
+      speed: 'standard',
+      toolMode: 'code',
+    } as const
+
+    const id = yield* catalog.create({ cwd, systemPrompt: '', ...desired })
+
+    using writer = new Database(filename)
+
+    writer.run("UPDATE threads SET speed = 'fast' WHERE id = ?", [id])
+
+    const inputId = InputId.make('queued')
+
+    const queued = Schema.decodeUnknownSync(ThreadEventData)({
+      _tag: 'InputQueued',
+      inputId,
+      text: 'Start',
+      delivery: 'Interrupt',
+    })
+
+    yield* store.appendBatch(id, [
+      queued,
+      { _tag: 'InputAccepted', inputId, runId: RunId.make('open') },
+    ])
+
+    const update = yield* catalog.updateSettings(id, desired).pipe(Effect.result)
+    const saved = yield* catalog.find(id)
+
+    return { update, saved }
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(result.update).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ThreadSettingsOpenRun' },
+  })
+
+  expect(result.saved).toMatchObject({ _tag: 'Some', value: { speed: 'fast' } })
 })
 
 test('clamps acknowledgments to saved events and never lowers the read sequence', async () => {

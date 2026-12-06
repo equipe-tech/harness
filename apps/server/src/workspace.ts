@@ -21,7 +21,7 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Schedule, Schema, Stream } from 'effect'
+import { Context, Effect, Equal, Layer, Option, Schedule, Schema, Stream } from 'effect'
 import type { FileSystem } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
@@ -30,13 +30,7 @@ import { machineName, ProjectFolders } from './project-folders.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { projectTimeline } from './timeline.ts'
-import {
-  contextPercent,
-  metersFor,
-  modelProvider,
-  noMeterSources,
-  sameQuota,
-} from './workspace-meters.ts'
+import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
 const ThreadRow = Schema.Struct({
@@ -442,28 +436,17 @@ export const localWorkspace = (
   })
 }
 
-const sameRevision = (left: ThreadRevision, right: ThreadRevision) =>
-  left.live === right.live &&
-  left.sequence === right.sequence &&
-  left.readSequence === right.readSequence &&
-  left.model === right.model &&
-  left.thinking === right.thinking &&
-  left.speed === right.speed &&
-  sameQuota(left.quota, right.quota)
-
 export const watchThread = (reader: WorkspaceSnapshots, id: ThreadId) =>
   Stream.fromEffectSchedule(reader.revision(id), Schedule.spaced('250 millis')).pipe(
     Stream.mapAccumEffect(
       (): ThreadRevision | undefined => undefined,
-      Effect.fnUntraced(function* (emitted, revision: ThreadRevision) {
-        if (emitted && sameRevision(emitted, revision)) {
-          return [emitted, []] as const
-        }
-
-        const detail = yield* reader.GetThread({ id })
-
-        return [{ ...revision, quota: detail.meters?.quota }, [detail]] as const
-      }),
+      (emitted, revision: ThreadRevision) =>
+        Equal.equals(emitted, revision)
+          ? Effect.succeed([emitted, []] as const)
+          : Effect.map(
+              reader.GetThread({ id }),
+              (detail) => [{ ...revision, quota: detail.meters?.quota }, [detail]] as const,
+            ),
     ),
   )
 

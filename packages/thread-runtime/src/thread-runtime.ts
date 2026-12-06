@@ -33,8 +33,8 @@ import type { Scope } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { markSavedThreadRead } from './thread-read-sequence.ts'
-import { ensureThreadSettingsEditable, ThreadSettings } from './thread-settings.ts'
-import type { NewThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
+import { storedThreadSettings, ThreadSettings } from './thread-settings.ts'
+import type { ThreadSettingsOpenRun, ThreadSettingsUpdate } from './thread-settings.ts'
 
 const StoredThread = Schema.Struct({
   cwd: Schema.NonEmptyString,
@@ -48,6 +48,13 @@ class ThreadCatalogError extends Data.TaggedError('ThreadCatalogError')<{
   readonly operation: 'open' | 'create' | 'find' | 'update'
   readonly cause: unknown
 }> {}
+
+const onUpdateError = (cause: unknown) => new ThreadCatalogError({ operation: 'update', cause })
+
+type SettingsError = Effect.Error<ReturnType<ReturnType<typeof storedThreadSettings>['update']>>
+
+const onSettingsError = (cause: SettingsError) =>
+  cause._tag === 'ThreadSettingsOpenRun' ? cause : onUpdateError(cause)
 
 export class ThreadCatalog extends Context.Service<
   ThreadCatalog,
@@ -72,15 +79,13 @@ export class ThreadCatalog extends Context.Service<
       sequence: number,
     ) => Effect.Effect<boolean, ThreadCatalogError>
     readonly find: (id: ThreadId) => Effect.Effect<Option.Option<StoredThread>, ThreadCatalogError>
+    readonly ensureSettingsEditable: (
+      id: ThreadId,
+    ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
     readonly updateSettings: (
       id: ThreadId,
-      current: ThreadSettings,
-      settings: NewThreadSettings,
-    ) => Effect.Effect<
-      void,
-      ThreadCatalogError | ThreadSettingsOpenRun | ThreadStoreError,
-      ThreadStore
-    >
+      settings: ThreadSettingsUpdate,
+    ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
 
@@ -176,17 +181,7 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   const find = findStoredThread(sql)
 
-  const update = SqlSchema.void({
-    Request: Schema.Struct({ id: ThreadId, ...ThreadSettings.fields }),
-    execute: ({ id, model, thinking, speed, toolMode }) => sql`
-      UPDATE threads SET model = ${model}, thinking = ${thinking}, speed = ${speed},
-        tool_mode = ${toolMode} WHERE id = ${id}
-    `,
-  })
-
-  const onUpdateError = Effect.mapError(
-    (cause) => new ThreadCatalogError({ operation: 'update', cause }),
-  )
+  const settings = storedThreadSettings(sql)
 
   return ThreadCatalog.of({
     create: ({ project, origin, ...thread }) => {
@@ -226,20 +221,15 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.map((rows) => rows.length > 0),
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
-    markRead: (id, sequence) => markSavedThreadRead(sql, id, sequence).pipe(onUpdateError),
+    markRead: (id, sequence) =>
+      markSavedThreadRead(sql, id, sequence).pipe(Effect.mapError(onUpdateError)),
     find: (id) =>
       find(id).pipe(
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
-    updateSettings: (id, current, settings) =>
-      current.model === settings.model &&
-      current.thinking === settings.thinking &&
-      current.speed === settings.speed &&
-      current.toolMode === settings.toolMode
-        ? Effect.void
-        : ensureThreadSettingsEditable(id).pipe(
-            Effect.andThen(update({ id, ...settings }).pipe(onUpdateError)),
-          ),
+    ensureSettingsEditable: (id) =>
+      settings.ensureEditable(id).pipe(Effect.mapError(onSettingsError)),
+    updateSettings: (id, next) => settings.update(id, next).pipe(Effect.mapError(onSettingsError)),
   })
 })
 

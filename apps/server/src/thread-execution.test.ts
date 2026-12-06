@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -5,8 +6,7 @@ import { BunServices, BunSocket } from '@effect/platform-bun'
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import {
   WorkspaceLiveRpc,
   WorkspaceRpc,
@@ -592,6 +592,16 @@ const settingsAcrossRestarts = Effect.gen(function* () {
     const { url } = yield* serve()
     const rpc = yield* httpClient(url)
 
+    const missing = yield* rpc
+      .UpdateThreadSettings({ id: ThreadId.make('missing'), ...settings })
+      .pipe(Effect.result)
+
+    using reader = new Database(database, { readonly: true })
+
+    const eventTable = reader
+      .query("SELECT name FROM sqlite_schema WHERE name = 'thread_events'")
+      .values()
+
     const invalid = yield* Effect.forEach(
       [{ model: 'unknown' }, { thinking: 'high' }, { speed: 'ultrafast' }],
       (change) => rpc.UpdateThreadSettings({ id, ...settings, ...change }).pipe(Effect.result),
@@ -601,7 +611,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
 
     yield* rpc.UpdateThreadSettings({ id, ...replacementSettings })
 
-    return { invalid, unchanged }
+    return { missing, eventTable, invalid, unchanged }
   }).pipe(Effect.scoped)
 
   const restarted = yield* Effect.gen(function* () {
@@ -628,7 +638,17 @@ const settingsAcrossRestarts = Effect.gen(function* () {
   const waitingUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
   const waiting = yield* rpc.GetThread({ id })
 
-  return { ...before, ...restarted, waitingUpdate, waiting }
+  const retryAndReject = Effect.all({
+    unchanged: rpc.UpdateThreadSettings({ id, ...replacementSettings }).pipe(Effect.result),
+    invalid: rpc
+      .UpdateThreadSettings({ id, ...replacementSettings, model: 'unknown' })
+      .pipe(Effect.result),
+  })
+
+  const unlocked = yield* retryAndReject
+  const locked = yield* withThreadLock(database, id, retryAndReject)
+
+  return { ...before, ...restarted, waitingUpdate, waiting, unlocked, locked }
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
 describe('thread settings across server restarts', () => {
@@ -636,6 +656,22 @@ describe('thread settings across server restarts', () => {
 
   beforeAll(async () => {
     observed = await Effect.runPromise(settingsAcrossRestarts)
+  })
+
+  test('returns NotFound without initializing history for a missing thread', () => {
+    expect(failure(observed.missing)).toMatchObject({ _tag: 'WorkspaceError', reason: 'NotFound' })
+    expect(observed.eventTable).toEqual([])
+  })
+
+  test('accepts unchanged settings on an open run with or without a lock holder', () => {
+    expect(observed.unlocked.unchanged).toEqual(Result.succeed(undefined))
+    expect(observed.locked.unchanged).toEqual(Result.succeed(undefined))
+  })
+
+  test('gives an open run precedence over an invalid selection with or without a lock holder', () => {
+    for (const { invalid } of [observed.unlocked, observed.locked]) {
+      expect(failure(invalid)).toMatchObject({ _tag: 'ThreadSettingsError', reason: 'OpenRun' })
+    }
   })
 
   test('rejects unsupported model, thinking, and speed without saving', () => {

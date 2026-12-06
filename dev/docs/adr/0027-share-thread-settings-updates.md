@@ -12,9 +12,11 @@ The thread composer needs to change the model and thinking level of an existing 
 
 ## Decision
 
-The thread catalog owns the settings update rule. The CLI and server take the same per-thread lock, load the current settings, and validate the requested selection against the provider catalog. The update writes only if the settings differ and the saved history has no open run. A waiting question or a recorded pause leaves the run open even after the process releases the lock.
+The thread catalog owns the settings update rule. It reads the saved settings and checks for an open run in the same transaction as a change. A missing event table means the thread has no history. The CLI and server hold the same per-thread lock for changes. The CLI saves a change after the run runtime initializes and before the run starts.
 
-`UpdateThreadSettings` sets the model, thinking level, and speed together. It preserves the saved tool mode. The RPC returns `OpenRun` when saved history shows an open run and `Busy` when the lock is held but the history shows no open run. The RPC names unsupported values with `InvalidModel`, `InvalidThinking`, or `InvalidSpeed`.
+`UpdateThreadSettings` sets the model, thinking level, and speed together. It preserves the saved tool mode. Sending the saved selection succeeds without taking the thread lock or writing, even during an open run.
+
+A different selection returns `OpenRun` if a run is open, whether or not a process holds the lock. A waiting question or a recorded pause leaves the run open even after the process releases the lock. If no run is open but the lock is held, the RPC returns `Busy`. Otherwise it validates the selection against the provider catalog and names unsupported values with `InvalidModel`, `InvalidThinking`, or `InvalidSpeed`.
 
 ## Alternatives considered
 
