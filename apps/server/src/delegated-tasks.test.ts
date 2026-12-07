@@ -1112,3 +1112,77 @@ test('cancels a worker that waits for an answer when its coordinator run ends wi
 
   expect(result.worker.at(-1)).toMatchObject({ _tag: 'RunCancelled', runId: workerRun })
 })
+
+const answeredByClient: ReadonlyArray<ThreadEventData> = [
+  ...asked,
+  {
+    _tag: 'QuestionAnswered',
+    runId: workerRun,
+    toolCallId: question,
+    inputId: InputId.make('direct'),
+    text: 'The README.',
+  },
+  {
+    _tag: 'ToolCallFinished',
+    runId: workerRun,
+    toolCallId: question,
+    outcome: { _tag: 'Completed', content: 'The README.' },
+  },
+  ...summarized,
+]
+
+test('returns the result of a saved worker whose question a client already answered', async () => {
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+  const provider = scriptedProvider([capture(continued)])
+
+  const last = await run(
+    Effect.gen(function* () {
+      const { database } = yield* savedTask(answeredByClient)
+
+      yield* serve(database, provider)
+
+      return yield* Deferred.await(continued)
+    }),
+  )
+
+  expect(taskResult(last)).toEqual({
+    _tag: 'ToolResult',
+    toolCallId,
+    outcome: { _tag: 'Completed', content: 'Worker saved-worker finished:\n\nSaved summary.' },
+  })
+})
+
+test('continues a coordinator whose last worker reply was saved before the history was compacted', async () => {
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+  const provider = scriptedProvider([capture(continued)])
+
+  const last = await run(
+    Effect.gen(function* () {
+      const { database, id } = yield* project
+
+      yield* save(database, id, [
+        ...pausedAfterQuestion.slice(0, -1),
+        {
+          _tag: 'HistoryCompacted',
+          runId,
+          reason: 'Trigger',
+          firstKept: 1,
+          summary: 'The user asked for a summary.',
+          excerpts: [],
+          dropped: 0,
+        },
+      ])
+
+      yield* serve(database, provider)
+
+      return yield* Deferred.await(continued)
+    }),
+  )
+
+  expect(last.runId).toBe(runId)
+
+  expect(taskResult(last)).toMatchObject({
+    toolCallId,
+    outcome: { _tag: 'Completed', content: 'Worker saved-worker asks:\n\nWhich file?' },
+  })
+})

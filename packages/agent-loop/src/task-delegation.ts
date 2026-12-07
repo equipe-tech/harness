@@ -207,8 +207,19 @@ export const projectWorkerReply = (
 
   const later = events.slice(events.indexOf(taken) + 1)
 
+  const settled = new Set(
+    later.flatMap((event) =>
+      event._tag === 'ToolCallFinished' && event.runId === taken.runId && !event.nested
+        ? [event.toolCallId]
+        : [],
+    ),
+  )
+
   const reply = later.find(
-    (event): event is ReplyEvent => isReplyEvent(event) && event.runId === taken.runId,
+    (event): event is ReplyEvent =>
+      isReplyEvent(event) &&
+      event.runId === taken.runId &&
+      !(event._tag === 'QuestionAsked' && settled.has(event.toolCallId)),
   )
 
   if (reply === undefined) {
@@ -232,9 +243,17 @@ export const projectWorkerReply = (
   })
 }
 
+const beforeResponseTags = new Set<ThreadEvent['_tag']>([
+  'InputQueued',
+  'InputAccepted',
+  'ProviderAccountBound',
+  'HistoryCompacted',
+])
+
 export const awaitsTaskContinuation = (events: ReadonlyArray<ThreadEvent>) => {
-  const last = events.at(-1)
-  const reply = events.at(-2)
+  const index = events.findLastIndex(({ _tag }) => !beforeResponseTags.has(_tag))
+  const last = events[index]
+  const reply = events[index - 1]
 
   return (
     last?._tag === 'ToolCallFinished' &&
