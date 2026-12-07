@@ -431,3 +431,59 @@ test('acknowledges coordinator output only after the maximized workers panel res
     ])
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
+
+test('stops watching an open worker when the user picks another thread', async () => {
+  const other: ThreadDetail = { ...snapshot, id: ThreadId.make('other-thread'), title: 'Other' }
+
+  await Effect.gen(function* () {
+    const closed = yield* Deferred.make<void>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [coordinator, worker, other], preview: false }),
+        watchThread: (thread) =>
+          thread === workerId
+            ? liveValue(worker).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)))
+            : liveValue(thread === other.id ? other : coordinator),
+      }),
+      { selected: id },
+    )
+
+    yield* openWorker(play)
+
+    yield* play.click(Locator.inside(sidebar, HtmlLocator.role('button', { name: 'Other' })))
+
+    yield* Deferred.await(closed)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('stops watching an open worker when a new thread takes over the default selection', async () => {
+  const newer: ThreadDetail = { ...snapshot, id: ThreadId.make('newer-thread'), title: 'Newer' }
+
+  await Effect.gen(function* () {
+    const closed = yield* Deferred.make<void>()
+    const pushed = yield* Deferred.make<Workspace>()
+
+    const workspace = Stream.succeed<Workspace>({
+      threads: [coordinator, worker],
+      preview: false,
+    }).pipe(Stream.concat(Stream.fromEffect(Deferred.await(pushed))), Stream.concat(Stream.never))
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace,
+        watchThread: (thread) =>
+          thread === workerId
+            ? liveValue(worker).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)))
+            : liveValue(thread === newer.id ? newer : coordinator),
+      }),
+      { selected: null },
+    )
+
+    yield* openWorker(play)
+
+    yield* Deferred.succeed(pushed, { threads: [newer, coordinator, worker], preview: false })
+
+    yield* Deferred.await(closed)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})

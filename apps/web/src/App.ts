@@ -83,15 +83,25 @@ const workspaceQueries = {
     dropPrevious: true as const,
     args: ({
       model,
+      props,
       queries,
     }: {
       readonly model: AppModel
+      readonly props: { readonly selected: ThreadId | null }
       readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
     }) => {
       const id = shownWorker(model.workerPanel)
+      const workspace = queries.workspace
 
-      return id !== null && AsyncResult.isSuccess(queries.workspace)
-        ? { id, preview: queries.workspace.value.preview }
+      if (id === null || !AsyncResult.isSuccess(workspace)) {
+        return undefined
+      }
+
+      const coordinator = selectedId(workspace, model.selected, props.selected)
+      const worker = workspace.value.threads.find((thread) => thread.id === id)
+
+      return worker?.coordinator !== undefined && worker.coordinator === coordinator
+        ? { id, preview: workspace.value.preview }
         : undefined
     },
   },
