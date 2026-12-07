@@ -35,7 +35,7 @@ const countWords: Record<Status, string> = {
   Waiting: 'waiting',
   Failed: 'failed',
   Done: 'done',
-  Idle: 'stopped',
+  Idle: 'idle',
 }
 
 const activeStatuses: ReadonlyArray<Status> = ['Running', 'Waiting']
