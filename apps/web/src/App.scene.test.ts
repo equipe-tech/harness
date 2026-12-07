@@ -340,7 +340,7 @@ test('shows the line counts of a patch only after the patch completes', () => {
     ],
   })
     .expect(Locator.className('step-changes'))
-    .toHaveText('+2 −1')
+    .toHaveText('+2−1')
 })
 
 test('reports in the timeline why a run paused', () => {
@@ -394,4 +394,40 @@ test('opens the conversation at its start time and follows each new user turn', 
     .toBeAbsent()
     .expect(Locator.inside(latest, Locator.text('Ship it.')))
     .toExist()
+})
+
+test('renders an assistant message as Markdown and keeps unsupported syntax as text', () => {
+  const text = [
+    '## Progress restored',
+    '',
+    'The fix is **in** `progress.ts`, opened as [#214](https://github.com/acme/app/pull/214).',
+    '',
+    '::Card',
+    '',
+    '- [x] Restore the steps',
+    '- [ ] Backfill old quotes',
+    '',
+    '| Quote | After |',
+    '| --- | ---: |',
+    '| Q-2291 | 60% |',
+  ].join('\n')
+
+  const message = Locator.className('message-assistant')
+
+  scene({
+    ...thread,
+    timeline: [{ _tag: 'Message', sequence: 3, role: 'Assistant', text, sentAt: null }],
+  })
+    .expect(Locator.inside(message, Locator.tag('h2')))
+    .toHaveText('Progress restored')
+    .expect(Locator.inside(message, Locator.tag('strong')))
+    .toHaveText('in')
+    .expect(HtmlLocator.role('link', { name: '#214' }))
+    .toHaveAttributes({ href: 'https://github.com/acme/app/pull/214', target: '_blank' })
+    .expect(Locator.inside(message, Locator.text('::Card')))
+    .toExist()
+    .expect(HtmlLocator.role('checkbox'))
+    .toHaveCount(2)
+    .expect(Locator.and(Locator.tag('td'), Locator.className('align-right')))
+    .toHaveText('60%')
 })

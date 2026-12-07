@@ -20,6 +20,35 @@ const patch = [
 const plan =
   'The total rounds each line before it adds tax, so a three-line order can land a cent off. The API and the nightly job build invoices through different helpers. I will read both, move the rounding to the total, and cover the order from the report with a test. The backfill is a separate change, so I will leave the stored invoices alone for now.'
 
+const roundingAnswer = [
+  '### Invoices round once',
+  '',
+  'The total now rounds **once, after tax**. The change is in `src/billing/invoices.ts:42`, opened as [#214](https://github.com/equipe-tech/harness/pull/214) and built on `9c41e07`.',
+  '',
+  '| Order | Before | After |',
+  '| --- | ---: | ---: |',
+  '| A-2291 | $10.01 | $10.00 |',
+  '| A-2304 | $24.99 | $25.00 |',
+  '',
+  '```ts',
+  'export function invoiceTotal(lines: ReadonlyArray<Line>, tax: number) {',
+  '  return round(lines.reduce(sum, 0) + tax)',
+  '}',
+  '```',
+  '',
+  '- The order from the report totals the same on the invoice and in the ledger',
+  '- A single-line order still rounds the same way',
+  '',
+  '> Stored invoices keep the old totals.',
+  '',
+  '- [x] Round the total once',
+  '- [ ] Backfill the stored invoices',
+  '',
+  '---',
+  '',
+  '*Next:* run `bun test ./src/billing --timeout 20000 --bail` before the backfill.',
+].join('\n')
+
 const backfillQuestions: ReadonlyArray<Question> = [
   {
     header: 'Rounding',
@@ -155,7 +184,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .finish()
 
   const worked = settled('worked', now - 20 * minute)
-    .say('The total now rounds once, after tax. The billing tests pass.')
+    .say(roundingAnswer)
     .end()
 
   const narrated = record('narrated', now - 30 * minute)

@@ -3,8 +3,10 @@ import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
+import { threadStatus } from '#components/ThreadStatus'
 
 import { retryText, toolLabel, workTitle } from '../work-summary.ts'
+import { Thought } from './Thought.ts'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
@@ -25,26 +27,35 @@ const toolIcons: Record<Tool['kind'], IconName> = {
   Other: 'tool',
 }
 
-const thoughtFold = 280
-
 const prose = new Set<Tool['kind']>(['Question', 'Task', 'WorkerMessage'])
 
-const thought = <M>(h: Html.H<M>, text: string) =>
-  text.length <= thoughtFold
-    ? h.p.class('thought-text').children(text)
-    : h.details
-        .class('thought')
-        .children(
-          h.summary.children(
-            h.span.class('thought-preview').children(`${text.slice(0, thoughtFold).trimEnd()}…`),
-            h.span.class('thought-more').children('Show all'),
-            h.span.class('thought-less').children('Show less'),
-          ),
-          h.p.class('thought-text').children(text),
-        )
+const glyph = <M>(h: Html.H<M>, kind: Tool['kind'], status: Tool['status']) => {
+  switch (status) {
+    case 'Running':
+    case 'Waiting':
+      return threadStatus(h, status)
+    default:
+      return icon(h, toolIcons[kind])
+  }
+}
 
 const changeCounts = <M>(h: Html.H<M>, { added, removed }: NonNullable<Tool['changes']>) =>
-  h.span.class('step-changes').children(`+${added}`, removed > 0 && ` −${removed}`)
+  h.span
+    .class('step-changes')
+    .children(
+      h.span.class('step-added').children(`+${added}`),
+      removed > 0 && h.span.class('step-removed').children(`−${removed}`),
+    )
+
+const stepLabel = <M>(h: Html.H<M>, verb: string, target = '', proseTarget = false) =>
+  h.span.class('step-label').children(
+    h.span.class('step-verb').children(verb),
+    target !== '' &&
+      h.span
+        .class('step-target', proseTarget && 'step-prose')
+        .attr('title', target)
+        .children(target),
+  )
 
 const toolRow = <M>(h: Html.H<M>, step: Tool, active: boolean, worker: boolean) => {
   const { verb, target, status, note } = toolLabel(step, active, worker)
@@ -54,17 +65,11 @@ const toolRow = <M>(h: Html.H<M>, step: Tool, active: boolean, worker: boolean) 
     .class('step')
     .attr('data-status', status)
     .children(
-      icon(h, toolIcons[step.kind]),
-      h.span.class('step-label').children(
-        h.span.class('step-verb').children(verb),
-        target !== '' &&
-          h.span
-            .class('step-target', prose.has(step.kind) && 'step-prose')
-            .attr('title', target)
-            .children(target),
+      h.span.class('step-glyph').children(glyph(h, step.kind, status)),
+      stepLabel(h, verb, target, prose.has(step.kind)).children(
+        status === 'Completed' && step.changes && changeCounts(h, step.changes),
+        note !== undefined && h.span.class('step-note').children(note),
       ),
-      status === 'Completed' && step.changes && changeCounts(h, step.changes),
-      note !== undefined && h.span.class('step-note').children(note),
     )
 }
 
@@ -72,7 +77,7 @@ const noteRow = <M>(h: Html.H<M>, sequence: number, name: IconName, text: string
   h.li
     .key(String(sequence))
     .class('step')
-    .children(icon(h, name), h.span.class('step-label').children(text))
+    .children(h.span.class('step-glyph').children(icon(h, name)), stepLabel(h, text))
 
 const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean, worker: boolean) => {
   switch (step._tag) {
@@ -83,19 +88,11 @@ const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean, worker: boole
         .key(String(step.sequence))
         .class('step')
         .children(
-          icon(h, 'question'),
-          h.span
-            .class('step-label')
-            .children(
-              h.span.class('step-verb').children('A worker asked'),
-              h.span.class('step-target step-prose').attr('title', step.text).children(step.text),
-            ),
+          h.span.class('step-glyph').children(icon(h, 'question')),
+          stepLabel(h, 'A worker asked', step.text, true),
         )
     case 'Thought':
-      return h.li
-        .key(String(step.sequence))
-        .class('step step-thought')
-        .children(icon(h, 'thought'), thought(h, step.text))
+      return Thought(h, { key: String(step.sequence), props: { text: step.text } })
     case 'Retry':
       return noteRow(h, step.sequence, 'retry', retryText(step))
     case 'Compaction':
@@ -111,10 +108,7 @@ export const workBlock = <M>(h: Html.H<M>, work: Work, active: boolean, worker: 
     .children(
       h.summary
         .class('work-summary')
-        .children(
-          h.span.class('work-title').children(workTitle(work, active)),
-          icon(h, 'chevronDown'),
-        ),
+        .children(h.span.class('work-title').children(workTitle(work, active))),
       h.ol
         .class('work-steps')
         .attr('aria-label', 'Steps')
