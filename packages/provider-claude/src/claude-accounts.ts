@@ -112,7 +112,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
   const permits = yield* Semaphore.make(1)
   let cached: { readonly at: number; readonly accounts: ReadonlyArray<ClaudeAccount> } | undefined
 
-  const read = Effect.gen(function* () {
+  const readAll = Effect.gen(function* () {
     const directories = [undefined, ...(yield* accountDirectories(fs, root))]
 
     const found = yield* Effect.forEach(
@@ -121,9 +121,13 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       { concurrency: 4 },
     )
 
+    return found.flatMap((entry) => Option.toArray(Option.flatten(entry)))
+  })
+
+  const read = Effect.gen(function* () {
     const accounts: Array<ClaudeAccount> = []
 
-    for (const account of found.flatMap((entry) => Option.toArray(Option.flatten(entry)))) {
+    for (const account of yield* readAll) {
       if (!accounts.some(({ id }) => id === account.id)) {
         accounts.push(account)
       }
@@ -149,12 +153,22 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       }),
     )
 
+  const signedInAs = (account: ClaudeAccount) =>
+    readAccount(spawner, command, account.directory).pipe(
+      Effect.option,
+      Effect.map((current) => Option.getOrUndefined(Option.flatten(current))?.id === account.id),
+    )
+
   const find = (id: string) =>
     Effect.gen(function* () {
       const listed = (yield* load(false)).find((account) => account.id === id)
 
-      return listed ?? (yield* load(true)).find((account) => account.id === id)
+      if (listed !== undefined && (yield* signedInAs(listed))) {
+        return listed
+      }
+
+      return (yield* load(true)).find((account) => account.id === id)
     })
 
-  return { list: load(false), find }
+  return { list: load(false), all: readAll, find }
 })

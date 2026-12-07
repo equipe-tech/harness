@@ -856,7 +856,13 @@ test('lists Claude accounts per configuration directory and launches a bound req
             request([user('follow-up')], { account: Option.some('removed-account') }),
           ).pipe(Effect.flip)
 
-          return { accounts, bound, events, missing }
+          yield* Effect.promise(() => Bun.write(join(second, 'stub-email'), 'third@example.com'))
+
+          const replaced = yield* readEvents(
+            request([user('follow-up')], { account: Option.some(bound?.id ?? '') }),
+          ).pipe(Effect.flip)
+
+          return { accounts, bound, events, missing, replaced }
         }).pipe(Effect.provide(TestClock.layer())),
         stubLayer({
           accountsDirectory: root,
@@ -879,6 +885,7 @@ test('lists Claude accounts per configuration directory and launches a bound req
     ).toEqual([observed.output.bound?.id, observed.output.bound?.id, observed.output.bound?.id])
 
     expect(observed.output.missing).toMatchObject({ reason: 'AccountChanged' })
+    expect(observed.output.replaced).toMatchObject({ reason: 'AccountChanged' })
     expect(observed.log.match(/"launch":/g)).toHaveLength(1)
   } finally {
     await rm(root, { recursive: true, force: true })
