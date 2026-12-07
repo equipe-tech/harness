@@ -96,8 +96,14 @@ const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, stat
   const data = openThread(thread, state.selected)
 
   if (data) {
+    const covered = state.workerPanel.open && state.workerPanel.maximized
+
     return [
-      conversation(h, data, AsyncResult.isSuccess(workspace) && !workspace.value.preview),
+      conversation(
+        h,
+        data,
+        AsyncResult.isSuccess(workspace) && !workspace.value.preview && !covered,
+      ),
       composer(
         h,
         data,
