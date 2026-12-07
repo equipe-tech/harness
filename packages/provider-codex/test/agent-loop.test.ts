@@ -17,6 +17,7 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 import {
   backendLayer,
   execute,
+  frame,
   item,
   message,
   request,
@@ -583,4 +584,75 @@ test('starts a run on the preferred account and skips an account at its quota li
 
   expect(preferred).toEqual(['acct-other'])
   expect(skipped).toEqual(['acct-other'])
+})
+
+test('replays a committed tool result to the next account after the usage limit ends a response', async () => {
+  const accounts: Array<string | null> = []
+  const bodies: Array<string> = []
+  let toolRuns = 0
+
+  const codex = backendLayer((input) =>
+    Effect.gen(function* () {
+      const account = input.headers.get('chatgpt-account-id')
+
+      accounts.push(account)
+
+      bodies.push(yield* Effect.promise(() => input.text()))
+
+      return account === 'acct-fixture'
+        ? sse(
+            cell('call_limit', 'await tools.lookup({})') +
+              frame('response.failed', { response: { error: { code: 'usage_limit_reached' } } }),
+          )
+        : sse(message('Done.') + terminal)
+    }),
+  )
+
+  const layer = Layer.effectDiscard(addAccount('acct-other')).pipe(
+    Layer.provideMerge(
+      AgentLoop.layer.pipe(
+        Layer.provide(QuotaLedger.discard),
+        Layer.provideMerge([
+          modelRouterLayer([codex]),
+          ToolRegistry.layer(
+            request.tools.map(({ name, description }) =>
+              defineTool({
+                name,
+                description,
+                inputSchema: Schema.Struct({}),
+                lockMode: 'shared',
+                run: () =>
+                  Effect.sync(() => {
+                    toolRuns += 1
+
+                    return null
+                  }),
+              }),
+            ),
+          ),
+          ToolWorkingDirectory.layer(process.cwd()),
+          ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
+          ThreadStore.sqlite(':memory:'),
+          Layer.succeed(ModelSettings, request),
+        ]),
+        Layer.provideMerge(codex),
+      ),
+    ),
+  )
+
+  const result = await execute(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.submit(request.threadId, 'Run the tool.', 'Interrupt')
+
+      return yield* Effect.result(loop.run(request.threadId))
+    }).pipe(Effect.provide(layer)),
+  )
+
+  expect(result._tag).toBe('Success')
+  expect(accounts).toEqual(['acct-fixture', 'acct-other'])
+  expect(toolRuns).toBe(1)
+  expect(bodies[1]).toContain('"call_id":"call_limit"')
+  expect(bodies[1]).toContain('custom_tool_call_output')
 })
