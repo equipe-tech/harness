@@ -29,6 +29,9 @@ export const toggledRail = (rail: SidebarRail): SidebarRail => ({
   resize: null,
 })
 
+export const shownRail = (rail: SidebarRail): SidebarRail =>
+  rail.collapsed ? { ...rail, collapsed: false, animated: true, resize: null } : rail
+
 export const startedRailResize = (rail: SidebarRail, x: number, pointer: number): SidebarRail => ({
   ...rail,
   animated: false,

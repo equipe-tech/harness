@@ -29,6 +29,7 @@ import {
   nudgedRail,
   openRail,
   railLimits,
+  shownRail,
   startedRailResize,
   toggledRail,
 } from './workspace/sidebar-rail.ts'
@@ -187,7 +188,9 @@ export const AppNoDeps = Html.component({
             : [...current, project],
       }),
     ToggledSearch: ($) =>
-      $.evolve({ search: (value) => (value === null ? '' : null), panelOpen: true }),
+      $.model.search === null
+        ? $.evolve({ search: '', panelOpen: true, rail: shownRail })
+        : $.evolve({ search: null, panelOpen: true }),
     ChangedSearch: ($, { text }) => $.evolve({ search: text }),
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),

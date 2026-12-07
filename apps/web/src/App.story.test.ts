@@ -86,3 +86,16 @@ test('sends a reply only after the thread model change is saved', () => {
 
   expect(submit(story, 'second-input')).toEqual({ id, inputId: InputId.make('second-input'), text })
 })
+
+test('expands a collapsed sidebar when the search shortcut opens search', () => {
+  const story = Story.start(AppNoDeps, { selected: id })
+    .keepPending('workspace')
+    .send(AppMessage.ToggledRail())
+    .send(AppMessage.ToggledSearch())
+
+  const opened = { search: story.model.search, collapsed: story.model.rail.collapsed }
+
+  story.send(AppMessage.ToggledSearch())
+
+  expect([opened, story.model.rail.collapsed]).toEqual([{ search: '', collapsed: false }, false])
+})
