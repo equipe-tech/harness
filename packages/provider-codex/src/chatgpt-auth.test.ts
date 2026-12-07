@@ -31,7 +31,12 @@ import {
   unexpected,
 } from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
-import { ChatGptCredential, CredentialStore, StoreUnavailable } from './credential-store.ts'
+import {
+  ChatGptCredential,
+  CredentialStore,
+  memoryVault,
+  StoreUnavailable,
+} from './credential-store.ts'
 
 const renewalScenario = () =>
   run(
@@ -461,6 +466,36 @@ test('resolves each saved account separately and signs out of one account', asyn
     remaining: [accountId],
     removed: { _tag: 'SignedOut', reason: 'NoCredential' },
   })
+})
+
+test('uses the first account with a saved credential as the default for status and access', async () => {
+  const outcome = await run(
+    Effect.gen(function* () {
+      const vault = yield* memoryVault()
+
+      yield* vault.set(
+        'chatgpt-accounts',
+        Redacted.make(
+          JSON.stringify([
+            { account: accountId, entry: `chatgpt:${accountId}` },
+            { account: otherAccountId, entry: `chatgpt:${otherAccountId}` },
+          ]),
+        ),
+      )
+
+      return yield* Effect.gen(function* () {
+        yield* (yield* CredentialStore).set(otherCredential)
+
+        const auth = yield* ChatGptAuth
+        const status = yield* auth.status
+        const access = yield* auth.credential
+
+        return { status: status._tag === 'SignedIn' && status.accountId, access: access.accountId }
+      }).pipe(Effect.provide(authLayer(unexpected, CredentialStore.layerVault(vault))))
+    }),
+  )
+
+  expect(outcome).toEqual({ status: otherAccountId, access: otherAccountId })
 })
 
 test('saves a rotated credential when the last caller leaves and the request deadline passes', async () => {

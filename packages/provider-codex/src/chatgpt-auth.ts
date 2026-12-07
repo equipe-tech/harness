@@ -209,10 +209,16 @@ const makeAuth = Effect.fn(function* (port: number) {
     return renewed
   }, Effect.uninterruptible)
 
-  const defaultAccount = Effect.flatMap(store.accounts, (accounts) =>
-    accounts[0] === undefined
+  const accounts = Effect.flatMap(store.accounts, (ids) =>
+    Effect.forEach(ids, (accountId) =>
+      Effect.map(store.get(accountId), (saved) => Option.map(saved, signedIn)),
+    ).pipe(Effect.map((saved) => saved.flatMap((entry) => Option.toArray(entry)))),
+  )
+
+  const defaultAccount = Effect.flatMap(accounts, ([first]) =>
+    first === undefined
       ? Effect.fail(new SignedOut({ reason: 'NoCredential' }))
-      : Effect.succeed(accounts[0]),
+      : Effect.succeed(first.accountId),
   )
 
   const readCredential = Effect.fnUntraced(function* (accountId: ChatGptAccountId) {
@@ -254,12 +260,6 @@ const makeAuth = Effect.fn(function* (port: number) {
     lookup: (accountId: ChatGptAccountId | null) =>
       lock.exclusive(() => resolve(accountId ?? undefined)),
   })
-
-  const accounts = Effect.flatMap(store.accounts, (ids) =>
-    Effect.forEach(ids, (accountId) =>
-      Effect.map(store.get(accountId), (saved) => Option.map(saved, signedIn)),
-    ).pipe(Effect.map((saved) => saved.flatMap((entry) => Option.toArray(entry)))),
-  )
 
   const removeAccount = (accountId: ChatGptAccountId) =>
     Effect.andThen(store.delete(accountId), forgetRotation(accountId))
