@@ -62,7 +62,7 @@ const toolRow = <M>(h: Html.H<M>, step: Tool, active: boolean) => {
             .attr('title', target)
             .children(target),
       ),
-      step.changes && changeCounts(h, step.changes),
+      status === 'Completed' && step.changes && changeCounts(h, step.changes),
       note !== undefined && h.span.class('step-note').children(note),
     )
 }
