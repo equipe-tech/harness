@@ -7,7 +7,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
-import { isActiveWorker, panelWidthLimits, shownWorker } from '../worker-panel.ts'
+import { panelWidthLimits, shownWorker } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { conversation } from './Conversation.ts'
@@ -40,8 +40,6 @@ const countWords: Record<Status, string> = {
 
 const activeStatuses: ReadonlyArray<Status> = ['Running', 'Waiting']
 
-const finishedStatuses: ReadonlyArray<Status> = ['Failed', 'Done', 'Idle']
-
 const counts = (workers: ReadonlyArray<ThreadSummary>, statuses: ReadonlyArray<Status>) =>
   statuses.flatMap((status) => {
     const count = workers.filter((worker) => worker.status === status).length
@@ -54,8 +52,7 @@ export const workerBadge = <M>(
   workers: ReadonlyArray<ThreadSummary>,
   actions: WorkerActions<M>,
 ) => {
-  const active = workers.some(isActiveWorker)
-  const shown = counts(workers, active ? activeStatuses : finishedStatuses)
+  const shown = counts(workers, activeStatuses)
 
   return h.div.class('worker-strip').children(
     h.button
@@ -63,9 +60,9 @@ export const workerBadge = <M>(
       .attrs({
         type: 'button',
         'aria-label': `Workers: ${shown.map(({ status, count }) => `${count} ${countWords[status]}`).join(', ')}`,
-        'aria-expanded': active ? 'false' : undefined,
+        'aria-expanded': 'false',
       })
-      .on('click', active ? actions.toggledTray : actions.openedOverview)
+      .on('click', actions.toggledTray)
       .children(
         shown.map(({ status, count }) =>
           h.span
@@ -73,10 +70,21 @@ export const workerBadge = <M>(
             .class('worker-count')
             .children(threadStatus(h, status), `${count} ${countWords[status]}`),
         ),
-        active && icon(h, 'chevronUp'),
+        icon(h, 'chevronUp'),
       ),
   )
 }
+
+export const workersToggle = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) =>
+  h.button
+    .class(`toggle-workers ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
+    .attrs({
+      type: 'button',
+      'aria-label': 'Toggle the workers panel',
+      'aria-expanded': `${panel.open}`,
+    })
+    .on('click', panel.open ? actions.closedPanel : actions.openedOverview)
+    .children(icon(h, 'panelRight'))
 
 const workerAge = <M>(h: Html.H<M>, worker: ThreadSummary, now: number | null) =>
   worker.lastActivityAt !== null &&

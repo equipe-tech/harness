@@ -379,22 +379,18 @@ const workerDock = (
     return undefined
   }
 
-  const workers = workersOf(workspace.value, coordinator)
-
-  return workers.length === 0
-    ? undefined
-    : workerPanel(
-        h,
-        {
-          workers,
-          panel: state.workerPanel,
-          now: state.sidebarNow,
-          workspace,
-          detail: worker,
-          markRead: !workspace.value.preview,
-        },
-        workerActions,
-      )
+  return workerPanel(
+    h,
+    {
+      workers: workersOf(workspace.value, coordinator),
+      panel: state.workerPanel,
+      now: state.sidebarNow,
+      workspace,
+      detail: worker,
+      markRead: !workspace.value.preview,
+    },
+    workerActions,
+  )
 }
 
 export const App = AppNoDeps.pipe(

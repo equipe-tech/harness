@@ -5,8 +5,10 @@ import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 
 const id = ThreadId.make('coordinator')
 
@@ -47,13 +49,15 @@ const detail = (thread: ThreadSummary, workers?: ReadonlyArray<ThreadSummary>): 
 const said = (thread: ThreadDetail, text: string): ThreadDetail => ({
   ...thread,
   sequence: 1,
-  timeline: [{ _tag: 'Message', sequence: 1, role: 'Assistant', text }],
+  timeline: [{ _tag: 'Message', sequence: 1, role: 'Assistant', text, sentAt: null }],
 })
 
 const scene = () =>
   HtmlScene.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
     .loaded('thread', detail(coordinator, [done, running, waiting]))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
 
 const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
 const badge = HtmlLocator.role('button', { name: 'Workers: 1 running, 1 waiting' })
@@ -113,6 +117,7 @@ test('hides the coordinator chat while the workers panel is maximized', () => {
 
   openWorker('Audit src/api')
     .loaded('worker', detail(running))
+    .mounted(HtmlLocator.role('region', { name: 'Worker conversation' }), FollowLatestTurn)
     .click(maximize)
     .expect(chat)
     .toBeAbsent()
@@ -180,7 +185,7 @@ test('ends an active drag when the workers panel is maximized', () => {
   expect(story.model.workerPanel).toMatchObject({ maximized: true, resize: null, width: 520 })
 })
 
-test('replaces the tray with the finished badge when the last active worker finishes', () => {
+test('removes the tray and the badge when the last active worker finishes', () => {
   const finished = [waiting, running, done].map((worker) => ({
     ...worker,
     status: 'Done' as const,
@@ -193,9 +198,36 @@ test('replaces the tray with the finished badge when the last active worker fini
     .loaded('workspace', { threads: [coordinator, ...finished], preview: false })
     .expect(HtmlLocator.role('group', { name: 'Active workers' }))
     .toBeAbsent()
-    .click(HtmlLocator.role('button', { name: 'Workers: 3 done' }))
-    .expect(HtmlLocator.role('region', { name: 'All workers' }))
+    .expect(HtmlLocator.role('button', { name: /^Workers:/u }))
+    .toBeAbsent()
+})
+
+test('opens and closes the workers panel from the title bar', () => {
+  const toggle = HtmlLocator.role('button', { name: 'Toggle the workers panel' })
+  const overview = HtmlLocator.role('region', { name: 'All workers' })
+
+  scene()
+    .click(toggle)
+    .expect(overview)
     .toExist()
+    .expect(toggle)
+    .toHaveAttribute('aria-expanded', 'true')
+    .click(toggle)
+    .expect(overview)
+    .toBeAbsent()
+    .expect(toggle)
+    .toHaveAttribute('aria-expanded', 'false')
+})
+
+test('opens an empty workers panel for a thread without workers', () => {
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .loaded('workspace', { threads: [coordinator], preview: false })
+    .loaded('thread', detail(coordinator))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .click(HtmlLocator.role('button', { name: 'Toggle the workers panel' }))
+    .expect(HtmlLocator.role('region', { name: 'All workers' }))
+    .toHaveText('Workers0')
 })
 
 test('leaves waiting workers out of the Activity count and rows', () => {
@@ -204,6 +236,8 @@ test('leaves waiting workers out of the Activity count and rows', () => {
   const view = HtmlScene.start(AppNoDeps, { selected: id })
     .loaded('workspace', { threads: [asking, coordinator, waiting], preview: false })
     .loaded('thread', detail(coordinator, [waiting]))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
     .click(HtmlLocator.role('button', { name: /^Activity/u }))
 
   view.expect(HtmlLocator.role('button', { name: /^Activity/u })).toHaveText('Activity1')
