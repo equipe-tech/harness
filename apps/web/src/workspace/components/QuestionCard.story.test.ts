@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
 import { AnswerThreadQuestion, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
@@ -148,6 +148,24 @@ test('submits a form whose last question is skipped', () => {
       answers: [{ choices: ['After tax'] }, { choices: [] }, { choices: [] }],
     },
   })
+})
+
+test('sends nothing while the answers exceed the input limit together', () => {
+  const story = start()
+
+  story.send(QuestionCardMessage.PickedTab({ index: 2 }))
+
+  story.send(QuestionCardMessage.EditedText({ text: 'x'.repeat(threadInputLength) }))
+
+  press(story, 'answer')
+
+  expect(story.pending).toEqual([])
+
+  story.send(QuestionCardMessage.EditedText({ text: 'x'.repeat(threadInputLength - 200) }))
+
+  press(story, 'answer')
+
+  story.expectExact(AnswerThreadQuestion)
 })
 
 test('sends nothing while the question is not live', () => {

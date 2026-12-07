@@ -150,10 +150,26 @@ const answer = ({ id, toolCallId, questions }: Props, inputId: InputId, reply: Q
     }),
   )
 
-const replyOf = ({ questions }: Props, { drafts }: Model): QuestionReply | undefined => {
-  const reply: QuestionReply = { _tag: 'Answered', answers: drafts.map(draftAnswer) }
+const answeredReply = ({ drafts }: Model): QuestionReply => ({
+  _tag: 'Answered',
+  answers: drafts.map(draftAnswer),
+})
 
-  return fitsQuestions(questions, reply) ? reply : undefined
+const tooLong = ({ questions }: Props, model: Model) =>
+  replyText(questions, answeredReply(model)).length > threadInputLength
+
+const noticeOf = (props: Props, model: Model) => {
+  if (model.failure !== null) {
+    return failureText(model.failure)
+  }
+
+  return tooLong(props, model) ? 'Shorten your answers to send them.' : undefined
+}
+
+const replyOf = (props: Props, model: Model): QuestionReply | undefined => {
+  const reply = answeredReply(model)
+
+  return fitsQuestions(props.questions, reply) && !tooLong(props, model) ? reply : undefined
 }
 
 export const QuestionCardNoDeps = QuestionCardDef.make({
@@ -245,8 +261,8 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
     }
 
     return h.div.class('question-area').children(
-      model.failure !== null &&
-        h.p.class('composer-notice').attr('role', 'alert').children(failureText(model.failure)),
+      noticeOf(h.props, model) !== undefined &&
+        h.p.class('composer-notice').attr('role', 'alert').children(noticeOf(h.props, model)),
       h.div
         .class('question-card')
         .attr('aria-busy', `${model.sending}`)
