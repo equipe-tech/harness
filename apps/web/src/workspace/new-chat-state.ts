@@ -66,6 +66,7 @@ export const failureCopy = {
   InvalidInput: 'This message or folder could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
+  WorkerThread: 'A worker takes messages only from its coordinator.',
 }
 
 export const isPath = (text: string) => text.startsWith('~') || text.startsWith('/')

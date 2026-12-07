@@ -7,6 +7,8 @@ export const runLifecycleTags = [
   'QuestionAsked',
   'QuestionAnswered',
   'TaskDelegated',
+  'WorkerMessaged',
+  'TaskAsked',
   'TaskFinished',
   'RunPaused',
   'RunCancelled',
@@ -71,30 +73,86 @@ export const projectPendingQuestion = (
   return question?._tag === 'QuestionAsked' ? question : undefined
 }
 
-export type PendingTask = Extract<ThreadEvent, { _tag: 'TaskDelegated' }>
+export type DelegatedTask = Extract<ThreadEvent, { _tag: 'TaskDelegated' }>
 
-export const projectPendingTasks = (
+export type WorkerCall = Extract<ThreadEvent, { _tag: 'TaskDelegated' | 'WorkerMessaged' }>
+
+export type OpenTask = {
+  readonly task: DelegatedTask
+  readonly calls: ReadonlyArray<WorkerCall>
+  readonly pending: WorkerCall | undefined
+}
+
+export type ClosedTask = OpenTask & { readonly closedAt: number }
+
+type TaskEvent = Extract<
+  ThreadEvent,
+  { _tag: 'TaskDelegated' | 'WorkerMessaged' | 'TaskAsked' | 'TaskFinished' }
+>
+
+const isTaskEvent = (event: ThreadEvent): event is TaskEvent =>
+  event._tag === 'TaskDelegated' ||
+  event._tag === 'WorkerMessaged' ||
+  event._tag === 'TaskAsked' ||
+  event._tag === 'TaskFinished'
+
+const advanceTask = (
+  open: ReadonlyMap<ToolCallId, OpenTask>,
+  event: Exclude<TaskEvent, { _tag: 'TaskFinished' }>,
+): OpenTask | undefined => {
+  if (event._tag === 'TaskDelegated') {
+    return { task: event, calls: [event], pending: event }
+  }
+
+  if (event._tag === 'TaskAsked') {
+    const asked = open.get(event.toolCallId)
+
+    return asked && { ...asked, pending: undefined }
+  }
+
+  const messaged = Array.from(open.values()).find(({ task }) => task.worker === event.worker)
+
+  return messaged && { ...messaged, calls: [...messaged.calls, event], pending: event }
+}
+
+export const projectRunTasks = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) => {
+  const open = new Map<ToolCallId, OpenTask>()
+  const closed: Array<ClosedTask> = []
+
+  for (const [index, event] of events.entries()) {
+    if (!isTaskEvent(event) || event.runId !== runId) {
+      continue
+    }
+
+    const task =
+      event._tag === 'TaskFinished' ? open.get(event.toolCallId) : advanceTask(open, event)
+
+    if (task === undefined) {
+      continue
+    }
+
+    if (event._tag === 'TaskFinished') {
+      closed.push({ ...task, closedAt: index })
+
+      open.delete(event.toolCallId)
+    } else {
+      open.set(task.task.toolCallId, task)
+    }
+  }
+
+  return { open: Array.from(open.values()), closed }
+}
+
+export const projectOpenTasks = (
   events: ReadonlyArray<ThreadEvent>,
   runId = projectThreadRun(events).runId,
-): ReadonlyArray<PendingTask> => {
-  const pending = new Map<ToolCallId, PendingTask>()
+): ReadonlyArray<OpenTask> => projectRunTasks(events, runId).open
 
-  if (runId === undefined) {
-    return []
-  }
-
-  for (const event of events) {
-    if (event._tag === 'TaskDelegated' && event.runId === runId) {
-      pending.set(event.toolCallId, event)
-    }
-
-    if (event._tag === 'TaskFinished' && event.runId === runId) {
-      pending.delete(event.toolCallId)
-    }
-  }
-
-  return Array.from(pending.values())
-}
+export const projectPendingCalls = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId = projectThreadRun(events).runId,
+): ReadonlyArray<WorkerCall> =>
+  projectOpenTasks(events, runId).flatMap(({ pending }) => (pending ? [pending] : []))
 
 type ThreadStatus = Pick<
   ThreadDetail,
@@ -110,7 +168,7 @@ const unobservedRunFailure = (live: boolean | null): NonNullable<ThreadStatus['f
     : { reason: 'RunInterrupted', message: 'The run stopped before it finished.' }
 
 const runIsObserved = (events: ReadonlyArray<ThreadEvent>, runId: RunId, live: boolean | null) =>
-  live === true || projectPendingTasks(events, runId).length > 0
+  live === true || projectPendingCalls(events, runId).length > 0
 
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,

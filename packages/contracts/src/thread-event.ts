@@ -98,6 +98,7 @@ export const ThreadEventData = Schema.Union([
     account: Schema.optionalKey(Schema.NonEmptyString),
   }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
+  Schema.TaggedStruct('InputWithdrawn', { inputId: InputId }),
   Schema.TaggedStruct('ItemCompleted', { runId: RunId, responseId: ResponseId, item: TurnItem }),
   Schema.TaggedStruct('ResponseEnded', {
     runId: RunId,
@@ -154,6 +155,18 @@ export const ThreadEventData = Schema.Union([
     worker: ThreadId,
     task: Schema.NonEmptyString,
     account: Schema.optionalKey(Schema.NonEmptyString),
+  }),
+  Schema.TaggedStruct('WorkerMessaged', {
+    runId: RunId,
+    toolCallId: ToolCallId,
+    worker: ThreadId,
+    text: Schema.NonEmptyString,
+    account: Schema.optionalKey(Schema.NonEmptyString),
+  }),
+  Schema.TaggedStruct('TaskAsked', {
+    runId: RunId,
+    toolCallId: ToolCallId,
+    ...Question.fields,
   }),
   Schema.TaggedStruct('TaskFinished', { runId: RunId, toolCallId: ToolCallId }),
   Schema.TaggedStruct('ProviderAccountBound', { runId: RunId, account: Schema.NonEmptyString }),

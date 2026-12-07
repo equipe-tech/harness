@@ -5,7 +5,7 @@ import { Option } from 'effect'
 
 import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
 import { retainedSessions, runNote } from './run-notes.ts'
-import { projectPendingQuestion, projectPendingTasks, projectThreadRun } from './thread-status.ts'
+import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -254,6 +254,15 @@ export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: Inpu
       event.inputId === inputId,
   )
 
+export const isQueuedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
+  events.findLast(
+    (event) =>
+      (event._tag === 'InputQueued' ||
+        event._tag === 'InputAccepted' ||
+        event._tag === 'InputWithdrawn') &&
+      event.inputId === inputId,
+  )?._tag === 'InputQueued'
+
 export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
   const queued = new Map<PendingInput['inputId'], PendingInput>()
   let accountChange = 0
@@ -267,7 +276,7 @@ export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
       queued.set(event.inputId, event)
     }
 
-    if (event._tag === 'InputAccepted') {
+    if (event._tag === 'InputAccepted' || event._tag === 'InputWithdrawn') {
       queued.delete(event.inputId)
     }
   }
@@ -315,7 +324,7 @@ const parkedCalls = (events: ReadonlyArray<ThreadEvent>) => {
   const question = projectPendingQuestion(events)
 
   return new Set(
-    [...(question ? [question] : []), ...projectPendingTasks(events)].map(({ runId, toolCallId }) =>
+    [...(question ? [question] : []), ...projectPendingCalls(events)].map(({ runId, toolCallId }) =>
       callKey(runId, toolCallId),
     ),
   )
@@ -432,6 +441,19 @@ export const runAccount = (
         event._tag === 'ProviderAccountBound' && event.runId === runId,
     )?.account,
   )
+
+export const requiredAccount = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const accepted = new Set(
+    events.flatMap((event) =>
+      event._tag === 'InputAccepted' && event.runId === runId ? [event.inputId] : [],
+    ),
+  )
+
+  return events.find(
+    (event): event is Extract<ThreadEvent, { _tag: 'InputQueued' }> & { account: string } =>
+      event._tag === 'InputQueued' && accepted.has(event.inputId) && event.account !== undefined,
+  )?.account
+}
 
 export type NextStep =
   | { readonly _tag: 'Continue'; readonly input: ReadonlyArray<PendingInput> }

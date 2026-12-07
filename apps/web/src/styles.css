@@ -1194,6 +1194,16 @@ button:disabled {
 .worker-panel .timeline-content {
   padding-block: var(--space-4) var(--space-6);
 }
+.worker-panel .step:has(.step-prose) {
+  flex-wrap: wrap;
+}
+.worker-panel .step:has(.step-prose) .step-label {
+  flex: 1 1 0;
+}
+.worker-panel .step:has(.step-prose) .step-note {
+  flex-basis: 100%;
+  padding-inline-start: calc(var(--control-icon) + var(--space-2));
+}
 @media (hover: hover) and (pointer: fine) {
   .worker-badge:hover {
     background: var(--control-secondary-hover);

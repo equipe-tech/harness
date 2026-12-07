@@ -1,4 +1,9 @@
-import { cancelSavedInput, cancelSavedRun, inputRun } from '@harness/agent-loop/run-cancellation'
+import {
+  cancelSavedInput,
+  cancelSavedRun,
+  inputRun,
+  withdrawSavedInput,
+} from '@harness/agent-loop/run-cancellation'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -12,6 +17,7 @@ import { savedEvents } from './thread-attempt.ts'
 export type RunOwner = {
   readonly cancel: (runId: RunId) => Effect.Effect<void, WorkspaceError>
   readonly cancelInput: (inputId: InputId) => Effect.Effect<void, WorkspaceError>
+  readonly withdrawInput: (inputId: InputId) => Effect.Effect<void, WorkspaceError>
 }
 
 const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
@@ -100,6 +106,13 @@ export const makeThreadCancellation = <A>(options: {
         cancelSavedInput(id, inputId),
         (owner) => owner.cancelInput(inputId),
         (events) => Option.getOrUndefined(inputRun(events, inputId)),
+      ),
+    withdrawInput: (id: ThreadId, inputId: InputId) =>
+      cancelIn(
+        id,
+        withdrawSavedInput(id, inputId),
+        (owner) => owner.withdrawInput(inputId),
+        () => undefined,
       ),
   }
 }

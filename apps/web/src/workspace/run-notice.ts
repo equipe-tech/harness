@@ -15,6 +15,7 @@ const draftError: Record<Reason, string> = {
   InvalidInput: 'This message could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
+  WorkerThread: 'A worker takes messages only from its coordinator.',
 }
 
 const stopError: Record<Reason, string> = {
@@ -27,6 +28,7 @@ const stopError: Record<Reason, string> = {
   InvalidInput: 'Could not stop the run. Try again.',
   ReadOnly: 'This workspace is read-only.',
   UncommittedChanges: 'Could not stop the run. Try again.',
+  WorkerThread: 'Could not stop the run. Try again.',
 }
 
 export const runNotice = (

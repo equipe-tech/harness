@@ -63,6 +63,28 @@ test('counts a task as delegated while it still runs', () => {
   ])
 })
 
+test('tells a worker question and the message that answers it apart from a delegated task', () => {
+  const answer = tool({ kind: 'WorkerMessage', target: 'Use roundHalfUp.', status: 'Running' })
+
+  const work = {
+    _tag: 'Work',
+    sequence: 1,
+    open: true,
+    startedAt: 1000,
+    finishedAt: null,
+    steps: [
+      tool({ kind: 'Task', target: 'Audit src/pdf.' }),
+      { _tag: 'WorkerQuestion', sequence: 2, text: 'Which helper is the default?' },
+      answer,
+    ],
+  } as const
+
+  expect([workTitle(work, true), toolLabel(answer, true)]).toEqual([
+    'Delegated 1 task · got 1 worker question · sent 1 worker message',
+    { verb: 'Told a worker', target: 'Use roundHalfUp.', status: 'Running', note: 'running' },
+  ])
+})
+
 test('labels a running tool call as interrupted when its thread no longer runs', () => {
   const running = tool({ kind: 'Read', target: 'src/invoices.ts', status: 'Running' })
 
@@ -85,4 +107,6 @@ test('shows the question of a waiting tool call as its target', () => {
     status: 'Waiting',
     note: 'waiting for you',
   })
+
+  expect(toolLabel(question, true, true).note).toBe('waiting for the coordinator')
 })

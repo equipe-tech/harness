@@ -21,12 +21,13 @@ const toolIcons: Record<Tool['kind'], IconName> = {
   Script: 'script',
   Question: 'question',
   Task: 'delegate',
+  WorkerMessage: 'delegate',
   Other: 'tool',
 }
 
 const thoughtFold = 280
 
-const prose = new Set<Tool['kind']>(['Question', 'Task'])
+const prose = new Set<Tool['kind']>(['Question', 'Task', 'WorkerMessage'])
 
 const thought = <M>(h: Html.H<M>, text: string) =>
   text.length <= thoughtFold
@@ -45,8 +46,8 @@ const thought = <M>(h: Html.H<M>, text: string) =>
 const changeCounts = <M>(h: Html.H<M>, { added, removed }: NonNullable<Tool['changes']>) =>
   h.span.class('step-changes').children(`+${added}`, removed > 0 && ` −${removed}`)
 
-const toolRow = <M>(h: Html.H<M>, step: Tool, active: boolean) => {
-  const { verb, target, status, note } = toolLabel(step, active)
+const toolRow = <M>(h: Html.H<M>, step: Tool, active: boolean, worker: boolean) => {
+  const { verb, target, status, note } = toolLabel(step, active, worker)
 
   return h.li
     .key(String(step.sequence))
@@ -73,10 +74,23 @@ const noteRow = <M>(h: Html.H<M>, sequence: number, name: IconName, text: string
     .class('step')
     .children(icon(h, name), h.span.class('step-label').children(text))
 
-const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean) => {
+const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean, worker: boolean) => {
   switch (step._tag) {
     case 'Tool':
-      return toolRow(h, step, active)
+      return toolRow(h, step, active, worker)
+    case 'WorkerQuestion':
+      return h.li
+        .key(String(step.sequence))
+        .class('step')
+        .children(
+          icon(h, 'question'),
+          h.span
+            .class('step-label')
+            .children(
+              h.span.class('step-verb').children('A worker asked'),
+              h.span.class('step-target step-prose').attr('title', step.text).children(step.text),
+            ),
+        )
     case 'Thought':
       return h.li
         .key(String(step.sequence))
@@ -89,7 +103,7 @@ const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean) => {
   }
 }
 
-export const workBlock = <M>(h: Html.H<M>, work: Work, active: boolean) =>
+export const workBlock = <M>(h: Html.H<M>, work: Work, active: boolean, worker: boolean) =>
   h.details
     .key(`work-${work.sequence}`)
     .class('work')
@@ -104,5 +118,5 @@ export const workBlock = <M>(h: Html.H<M>, work: Work, active: boolean) =>
       h.ol
         .class('work-steps')
         .attr('aria-label', 'Steps')
-        .children(work.steps.map((step) => stepRow(h, step, active))),
+        .children(work.steps.map((step) => stepRow(h, step, active, worker))),
     )

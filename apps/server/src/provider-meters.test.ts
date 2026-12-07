@@ -411,7 +411,7 @@ test('keeps the latest observed quotas across responses without quota data', asy
   expect(switchedDraft.meters).toBeUndefined()
   expect(switchedBound.meters?.quota).toEqual(expected.Codex)
   expect(runs.map(({ first }) => first.provider)).toEqual(['Codex', 'Claude'])
-  expect(runs.map(({ later }) => later.meters?.context)).toEqual([7, 5])
+  expect(runs.map(({ later }) => later.meters?.context)).toEqual([8, 5])
 
   for (const { before, first, later, history, model } of runs) {
     const capability = models.find(({ id }) => id === model)

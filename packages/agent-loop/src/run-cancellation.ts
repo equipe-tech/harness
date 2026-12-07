@@ -1,11 +1,11 @@
 import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
-import { taskFinishEvents } from './task-delegation.ts'
-import { activeRun, recoverCells, recoveryEvents, submittedInput } from './thread-projections.ts'
-import { projectPendingQuestion, projectPendingTasks } from './thread-status.ts'
+import { closeOpenTasks } from './task-delegation.ts'
+import { activeRun, isQueuedInput, recoverCells, recoveryEvents } from './thread-projections.ts'
+import { projectPendingQuestion } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
 export const recoverRun = (
@@ -25,9 +25,7 @@ export const recordRunCancellation = (
 ) => {
   const question = projectPendingQuestion(events)
 
-  const waits: Array<ThreadEventData> = projectPendingTasks(events, runId).flatMap((task) =>
-    taskFinishEvents(task, { _tag: 'Cancelled' }),
-  )
+  const waits = [...closeOpenTasks(events, runId)]
 
   if (question?.runId === runId) {
     waits.push({
@@ -70,12 +68,22 @@ export const withdrawInput = (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   inputId: InputId,
-  events: ReadonlyArray<ThreadEvent>,
 ) =>
   Effect.gen(function* () {
+    if (isQueuedInput(yield* store.read(threadId), inputId)) {
+      yield* store.append(threadId, { _tag: 'InputWithdrawn', inputId })
+    }
+  })
+
+export const withdrawSavedInput = (threadId: ThreadId, inputId: InputId) =>
+  Effect.flatMap(ThreadStore, (store) => withdrawInput(store, threadId, inputId))
+
+export const claimInput = (store: ThreadStore['Service'], threadId: ThreadId, inputId: InputId) =>
+  Effect.gen(function* () {
+    const events = yield* store.read(threadId)
     const joined = inputRun(events, inputId)
 
-    if (Option.isSome(joined) || submittedInput(events, inputId)?._tag !== 'InputQueued') {
+    if (Option.isSome(joined) || !isQueuedInput(events, inputId)) {
       return joined
     }
 
@@ -93,7 +101,7 @@ export const withdrawInput = (
 export const cancelSavedInput = (threadId: ThreadId, inputId: InputId) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore
-    const joined = yield* withdrawInput(store, threadId, inputId, yield* store.read(threadId))
+    const joined = yield* claimInput(store, threadId, inputId)
 
     if (Option.isSome(joined)) {
       yield* cancelSavedRun(threadId, joined.value)

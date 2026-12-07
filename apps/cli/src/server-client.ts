@@ -171,6 +171,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   QuestionAttachmentsUnsupported: 'Answer the pending question without attachments.',
   ReadOnly: 'The Harness server is read-only.',
   UncommittedChanges: 'The project has uncommitted changes.',
+  WorkerThread: 'A worker thread takes input only from its coordinator.',
 }
 
 export const workspaceErrorMessage = ({ reason }: Pick<WorkspaceError, 'reason'>) => reasons[reason]

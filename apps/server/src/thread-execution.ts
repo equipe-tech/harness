@@ -2,7 +2,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { activeRun } from '@harness/agent-loop/thread-projections'
-import { projectPendingQuestion, projectPendingTasks } from '@harness/agent-loop/thread-status'
+import { projectPendingCalls, projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSettingsError } from '@harness/contracts/workspace-rpc'
@@ -120,6 +120,10 @@ export const threadExecutionLayer = <E>(
 
       const observe: RunObserver['Service'] = (output) => {
         outputs.observe(output)
+
+        if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {
+          tasks.taskFinished(output.threadId, output.event.runId)
+        }
 
         if (output._tag !== 'TextClosed') {
           changes.publish(output.threadId, output._tag === 'TextDelta' ? 'Text' : 'Durable')
@@ -261,6 +265,8 @@ export const threadExecutionLayer = <E>(
             cancel: (runId) => loop.cancel(id, runId).pipe(Effect.mapError(unavailable)),
             cancelInput: (inputId) =>
               loop.cancelInput(id, inputId).pipe(Effect.mapError(unavailable)),
+            withdrawInput: (inputId) =>
+              loop.withdrawInput(id, inputId).pipe(Effect.mapError(unavailable)),
           })
 
           while (true) {
@@ -401,7 +407,16 @@ export const threadExecutionLayer = <E>(
           }),
         )
 
-      const { cancelRun, cancelInput } = makeThreadCancellation({
+      const submitFromClient = (request: SubmitThreadInput) =>
+        storedThread(database, request.id).pipe(
+          Effect.flatMap((found) =>
+            Option.isSome(found) && found.value.coordinator !== null
+              ? Effect.fail(new WorkspaceError({ reason: 'WorkerThread' }))
+              : submit(request),
+          ),
+        )
+
+      const { cancelRun, cancelInput, withdrawInput } = makeThreadCancellation({
         database,
         fs,
         owner: (id) => owners.get(id),
@@ -414,8 +429,8 @@ export const threadExecutionLayer = <E>(
         submit,
         resume,
         cancel: cancelRun,
-        cancelInput: (id, inputId) =>
-          cancelInput(id, inputId).pipe(
+        withdrawInput: (id, inputId) =>
+          withdrawInput(id, inputId).pipe(
             Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
           ),
         isRunning: (id) => attempts.has(id),
@@ -429,7 +444,7 @@ export const threadExecutionLayer = <E>(
           isOwned: (history) =>
             attempts.has(id) ||
             (projectPendingQuestion(history) === undefined &&
-              projectPendingTasks(history).length > 0),
+              projectPendingCalls(history).length > 0),
           start: Effect.gen(function* () {
             const found = yield* storedThread(database, id)
 
@@ -437,7 +452,7 @@ export const threadExecutionLayer = <E>(
               return yield* new WorkspaceError({ reason: 'NotFound' })
             }
 
-            if (resumes && !attempts.has(id)) {
+            if (resumes && found.value.coordinator === null && !attempts.has(id)) {
               yield* workingDirectory(found.value)
 
               yield* Effect.suspend(() =>
@@ -455,7 +470,7 @@ export const threadExecutionLayer = <E>(
         ...threadAttachments(database, fs),
         changes,
         tail: outputs.tail,
-        submit: (request) => submit(request),
+        submit: submitFromClient,
         cancel: tasks.cancel,
         cancelInput: (id, inputId) => Effect.andThen(cancelInput(id, inputId), tasks.wake),
         follow,

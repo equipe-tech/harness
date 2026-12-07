@@ -40,6 +40,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0030](0030-record-command-session-closure-in-thread-history.md) | Record command session closure in thread history | Accepted |
 | [0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) | Delegate tasks to worker threads through thread history | Accepted |
 | [0032](0032-push-thread-views-and-uncommitted-text.md) | Push thread views and uncommitted text | Accepted |
+| [0033](0033-route-worker-questions-and-messages-through-the-coordinator.md) | Route worker questions and messages through the coordinator | Accepted |
 
 ## When to write an ADR
 

@@ -33,3 +33,5 @@ The thread history is the only owner of a pending question. Claude resumes by im
 - [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) makes provider sessions disposable.
 - [ADR-0012](0012-run-the-agent-loop-item-by-item.md) defines the normal tool and input lifecycle.
 - [ADR-0014](0014-work-through-code-mode.md) distinguishes model-facing tools from nested tool calls.
+
+2026-12-07: Under [ADR-0033](0033-route-worker-questions-and-messages-through-the-coordinator.md), the question of a worker returns to its coordinator. The coordinator answers through the same input path with `message_worker`, or asks the user with its own `ask`.

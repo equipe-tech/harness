@@ -255,6 +255,28 @@ test('keeps a tool call running after a message closes its work block', () => {
     .toHaveText('Ran a commandinterrupted')
 })
 
+test('shows the question of a worker in the work block of its coordinator', () => {
+  scene({
+    ...thread,
+    status: 'Running',
+    runId,
+    timeline: [
+      {
+        _tag: 'Work',
+        sequence: 3,
+        open: true,
+        startedAt: 1000,
+        finishedAt: null,
+        steps: [{ _tag: 'WorkerQuestion', sequence: 3, text: 'Which helper is the default?' }],
+      },
+    ],
+  })
+    .expect(step)
+    .toHaveText('A worker askedWhich helper is the default?')
+    .expect(workTitle)
+    .toHaveText('Got 1 worker question')
+})
+
 test('shows the line counts of a patch only after the patch completes', () => {
   const patch = {
     _tag: 'Tool',

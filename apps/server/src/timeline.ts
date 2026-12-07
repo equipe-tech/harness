@@ -21,7 +21,9 @@ type At = typeof RecordedAt.Type
 
 type Tagged<Tag extends ThreadEvent['_tag']> = Extract<ThreadEvent, { _tag: Tag }>
 
-type CallEvent = Tagged<'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' | 'TaskDelegated'>
+type CallEvent = Tagged<
+  'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' | 'TaskDelegated' | 'WorkerMessaged'
+>
 
 type Call = { readonly name: string; readonly arguments: Schema.Json }
 
@@ -53,7 +55,7 @@ const stepKey = (event: CallEvent) =>
     'nested' in event ? event.nested?.cellId : undefined,
   ])
 
-const questionTarget = ({ question, options }: Tagged<'QuestionAsked'>) =>
+const questionTarget = ({ question, options }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
   clipTarget(options.length === 0 ? question : `${question} ${options.join(' / ')}`)
 
 const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
@@ -174,6 +176,9 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
           queued.delete(event.inputId)
         }
       },
+      InputWithdrawn: (event) => {
+        queued.delete(event.inputId)
+      },
       ItemCompleted: (event) => {
         const { item } = event
 
@@ -259,9 +264,21 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       TaskDelegated: (event) => {
         const tool = toolOf(event, event.recordedAt)
 
-        tool.kind = 'Task'
+        if (tool.kind !== 'WorkerMessage') {
+          tool.kind = 'Task'
 
-        tool.target = clipTarget(event.task)
+          tool.target = clipTarget(event.task)
+        }
+      },
+      WorkerMessaged: (event) => {
+        toolOf(event, event.recordedAt)
+      },
+      TaskAsked: (event) => {
+        openWork(event).steps.push({
+          _tag: 'WorkerQuestion',
+          sequence: event.sequence,
+          text: questionTarget(event),
+        })
       },
       TaskFinished: () => {},
       ProviderAccountBound: () => {},

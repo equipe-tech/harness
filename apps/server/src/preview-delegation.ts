@@ -79,6 +79,8 @@ export const previewDelegation = (now: number): ReadonlyArray<PreviewCase> => {
     .after(48)
     .ask(pdfQuestion, [])
 
+  delegated.after(12).reply(`${coordinator}-cli`).after(42).reply(`${coordinator}-pdf`, pdfQuestion)
+
   return [
     {
       id: coordinator,

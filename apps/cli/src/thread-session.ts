@@ -90,14 +90,29 @@ const makeProgress = (runId: RunId | undefined) => {
   }
 }
 
-const writeQuestion = (question: ThreadDetail['pendingQuestion'], line: TimelineWriter['line']) => {
-  if (question) {
-    line(`Question: ${terminalInline(question.question)}`)
+const writeQuestion = (
+  detail: Pick<ThreadDetail, 'pendingQuestion' | 'coordinator'> | undefined,
+  line: TimelineWriter['line'],
+) => {
+  const question = detail?.pendingQuestion
 
-    for (const option of question.options) {
-      line(`  - ${terminalInline(option)}`)
-    }
+  if (!question) {
+    return undefined
   }
+
+  line(`Question: ${terminalInline(question.question)}`)
+
+  for (const option of question.options) {
+    line(`  - ${terminalInline(option)}`)
+  }
+
+  if (detail.coordinator === undefined) {
+    return 'User'
+  }
+
+  line(`The coordinator answers this question: harness --thread ${detail.coordinator}`)
+
+  return 'Coordinator'
 }
 
 const reportLostThread = Effect.fnUntraced(function* (
@@ -216,22 +231,24 @@ export const followThread = Effect.fnUntraced(function* (
 
   const followed = yield* Fiber.await(following)
 
-  const question = Exit.isSuccess(followed)
-    ? yield* server.GetThread({ id }).pipe(
-        Effect.map(({ pendingQuestion }) => pendingQuestion),
-        Effect.orElseSucceed(() => undefined),
-      )
+  const detail = Exit.isSuccess(followed)
+    ? yield* server.GetThread({ id }).pipe(Effect.orElseSucceed(() => undefined))
     : yield* reportLostThread(followed, cwd, writer)
 
-  if (Exit.isSuccess(followed) && inputId === undefined && progress.outputs === 0 && !question) {
+  const asked = writeQuestion(detail, writer.line)
+
+  if (
+    Exit.isSuccess(followed) &&
+    inputId === undefined &&
+    progress.outputs === 0 &&
+    asked === undefined
+  ) {
     writer.line('Nothing to run. Supply a prompt to continue this thread.')
   }
 
-  writeQuestion(question, writer.line)
-
   const elapsed = Number((yield* Clock.monotonicTimeNanos) - started) / 1e9
 
-  writer.line(summary(id, question !== undefined, progress.usage, elapsed))
+  writer.line(summary(id, asked === 'User', progress.usage, elapsed))
 
   if (progress.endSequence !== undefined) {
     yield* server.MarkThreadRead({ id, sequence: progress.endSequence })
