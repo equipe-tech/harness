@@ -12,6 +12,7 @@
     "@harness/contracts": "workspace:*",
     "@harness/sqlite-file-lock": "workspace:*",
     "@harness/thread-runtime": "workspace:*",
+    "@harness/tools": "workspace:*",
     "effect": "catalog:"
   }
 }

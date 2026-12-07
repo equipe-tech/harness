@@ -1,5 +1,6 @@
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
+import { outlinePatch } from '@harness/tools/patch-outline'
 import { Option, Schema } from 'effect'
 
 type ToolStep = Extract<WorkStep, { _tag: 'Tool' }>
@@ -22,26 +23,15 @@ const field = (args: Schema.Json, key: string) => {
   return typeof value === 'string' ? value : ''
 }
 
-const fileHeader = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/u
-
-const patchDescription = (args: Schema.Json): ToolDescription => {
-  const lines = (typeof args === 'string' ? args : field(args, 'input')).split('\n')
-  const paths = lines.flatMap((line) => fileHeader.exec(line)?.[1]?.trim() ?? [])
-
-  if (paths.length === 0) {
-    return { kind: 'Edit', target: '' }
-  }
-
-  return {
-    kind: 'Edit',
-    target: clipTarget(paths.join(', ')),
-    changes: {
-      files: paths.length,
-      added: lines.filter((line) => line.startsWith('+')).length,
-      removed: lines.filter((line) => line.startsWith('-')).length,
-    },
-  }
-}
+const patchDescription = (args: Schema.Json): ToolDescription =>
+  Option.match(outlinePatch(typeof args === 'string' ? args : field(args, 'input')), {
+    onNone: () => ({ kind: 'Edit', target: '' }),
+    onSome: ({ paths, lines }) => ({
+      kind: 'Edit',
+      target: clipTarget(paths.join(', ')),
+      ...(lines && { changes: lines }),
+    }),
+  })
 
 const described =
   (kind: ToolStep['kind'], ...keys: ReadonlyArray<string>) =>

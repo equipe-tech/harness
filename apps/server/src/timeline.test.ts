@@ -302,7 +302,7 @@ test('shows one clipped line as the target of a tool call, and never a command l
     ['', undefined],
     ['src/** /*.ts', undefined],
     [`${'round'.padEnd(159, 'a')}…`, undefined],
-    ['src/invoices.ts, src/rounding.md', { files: 2, added: 2, removed: 1 }],
+    ['src/invoices.ts, src/rounding.md', { added: 2, removed: 1 }],
     ['', undefined],
   ])
 })
