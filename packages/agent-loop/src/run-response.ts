@@ -5,14 +5,16 @@ import { Clock, Deferred, Duration, Effect, Fiber, Option, PubSub, Result, Strea
 import type { Scope, TxReentrantLock } from 'effect'
 
 import { askTool, decodeAsk } from './ask-tool.ts'
-import { ProviderError } from './model-provider.ts'
+import { ProviderError, selectModelSettings } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import {
   decodeTask,
   decodeWorkerMessage,
-  delegateTool,
+  delegateToolName,
   messageWorkerTool,
+  projectWorkerSettings,
+  selectionRefusal,
   workerMessageEvent,
 } from './task-delegation.ts'
 import type { ResponseItem } from './thread-projections.ts'
@@ -110,6 +112,8 @@ export const makeResponseRunner = (
   observeQuota: typeof QuotaLedger.Service.observe,
   taskLimit?: number,
 ) => {
+  const providerOf = (model: string) => provider.models.find(({ id }) => id === model)?.provider
+
   const closeItem = (
     { run, request, stop, executeCall }: Streaming,
     item: ResponseItem,
@@ -147,7 +151,7 @@ export const makeResponseRunner = (
         return Option.none<ToolFiber>()
       }
 
-      if (taskLimit !== undefined && name === delegateTool.name) {
+      if (taskLimit !== undefined && name === delegateToolName) {
         yield* stage.task(item)
 
         return Option.none<ToolFiber>()
@@ -177,6 +181,7 @@ export const makeResponseRunner = (
         const { request, stop, startAt } = phase
         let ended = Option.none<ResponseEnded>()
         const waits: Array<RunWait> = []
+        const workerModels = new Map<ToolCallId, string>()
         let account = Option.getOrUndefined(request.account)
         let staged = false
         let produced = false
@@ -224,29 +229,55 @@ export const makeResponseRunner = (
           return Effect.void
         }
 
-        const task = ({ toolCallId, arguments: args }: StagedCall) => {
-          const decoded = decodeTask(args)
+        const task = ({ toolCallId, arguments: args }: StagedCall) =>
+          Effect.gen(function* () {
+            const decoded = decodeTask(args)
 
-          staged = true
+            staged = true
 
-          if (Option.isNone(decoded)) {
-            return refuse(toolCallId, 'Delegate requires a non-empty task.')
-          }
+            if (Option.isNone(decoded)) {
+              return yield* refuse(
+                toolCallId,
+                'Delegate requires a non-empty task. Thinking and speed take only the listed values.',
+              )
+            }
 
-          if (workerCalls().length === taskLimit) {
-            return refuse(toolCallId, workerCallLimit)
-          }
+            if (workerCalls().length === taskLimit) {
+              return yield* refuse(toolCallId, workerCallLimit)
+            }
 
-          waits.push({
-            _tag: 'TaskDelegated',
-            runId: request.runId,
-            toolCallId,
-            worker: ThreadId.make(crypto.randomUUID()),
-            task: decoded.value,
+            const { task: text, model, thinking, speed } = decoded.value
+
+            const selection = {
+              model: model ?? request.model,
+              thinking: thinking ?? request.thinking,
+              speed: speed ?? request.speed,
+            }
+
+            const selected = yield* Effect.result(
+              selectModelSettings(
+                model === undefined
+                  ? provider.models
+                  : provider.models.filter(({ retired }) => retired !== true),
+                selection,
+              ),
+            )
+
+            if (Result.isFailure(selected)) {
+              return yield* refuse(toolCallId, selectionRefusal(selected.failure, selection.model))
+            }
+
+            workerModels.set(toolCallId, selected.success.model)
+
+            waits.push({
+              _tag: 'TaskDelegated',
+              runId: request.runId,
+              toolCallId,
+              worker: ThreadId.make(crypto.randomUUID()),
+              task: text,
+              settings: selected.success,
+            })
           })
-
-          return Effect.void
-        }
 
         const message = ({ toolCallId, arguments: args }: StagedCall) =>
           Effect.gen(function* () {
@@ -274,7 +305,9 @@ export const makeResponseRunner = (
               return yield* refuse(toolCallId, workerCallLimit)
             }
 
-            const event = workerMessageEvent(yield* store.read(request.threadId), {
+            const events = yield* store.read(request.threadId)
+
+            const event = workerMessageEvent(events, {
               runId: request.runId,
               toolCallId,
               ...decoded.value,
@@ -287,8 +320,17 @@ export const makeResponseRunner = (
               )
             }
 
+            const model = projectWorkerSettings(events, worker)?.model
+
+            if (model !== undefined) {
+              workerModels.set(toolCallId, model)
+            }
+
             waits.push(event.value)
           })
+
+        const sharesAccount = (toolCallId: ToolCallId) =>
+          providerOf(workerModels.get(toolCallId) ?? request.model) === providerOf(request.model)
 
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
@@ -380,7 +422,9 @@ export const makeResponseRunner = (
           toolsRan: staged || tools.length > 0,
           interrupted,
           waits: waits.map((wait): RunWait =>
-            wait._tag !== 'QuestionAsked' && account !== undefined ? { ...wait, account } : wait,
+            wait._tag !== 'QuestionAsked' && account !== undefined && sharesAccount(wait.toolCallId)
+              ? { ...wait, account }
+              : wait,
           ),
         }
       }),

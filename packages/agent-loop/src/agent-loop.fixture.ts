@@ -7,7 +7,7 @@ import type { Scope } from 'effect'
 
 import { AgentLoop } from './agent-loop.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
-import type { ModelRequest, ProviderEvent } from './model-provider.ts'
+import type { ModelCapability, ModelRequest, ProviderEvent } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
@@ -19,21 +19,34 @@ export const thread = ThreadId.make('thread')
 
 type Script = (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
 
-export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
+const stubModel: ModelCapability = {
+  id: 'stub',
+  name: 'Fixture',
+  provider: 'Codex',
+  thinkingLevels: ['low'],
+  speeds: ['standard', 'fast'],
+  imageInput: false,
+  contextWindow: 1024,
+}
+
+const otherProviderModel: ModelCapability = {
+  id: 'stub-claude',
+  name: 'Other fixture',
+  provider: 'Claude',
+  thinkingLevels: ['low', 'high'],
+  speeds: ['standard'],
+  imageInput: false,
+  contextWindow: 1024,
+}
+
+export const scriptedProvider = (
+  scripts: ReadonlyArray<Script>,
+  models: ReadonlyArray<ModelCapability> = [stubModel],
+) => {
   const requests: Array<ModelRequest> = []
 
   const layer = Layer.succeed(ModelProvider, {
-    models: [
-      {
-        id: 'stub',
-        name: 'Fixture',
-        provider: 'Codex',
-        thinkingLevels: ['low'],
-        speeds: ['standard', 'fast'],
-        imageInput: false,
-        contextWindow: 1024,
-      },
-    ],
+    models,
     stream: (request) => {
       const script = scripts[requests.length]
 
@@ -63,6 +76,8 @@ export const scriptedProvider = (scripts: ReadonlyArray<Script>) => {
 
   return { layer, requests, requestAt }
 }
+
+export const withOtherProvider = [stubModel, otherProviderModel]
 
 export const loopLayer = (
   provider: Layer.Layer<ModelProvider>,

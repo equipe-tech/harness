@@ -7,12 +7,10 @@
   "type": "module",
   "dependencies": {
     "@effect/platform-bun": "catalog:",
+    "@harness/agent-loop": "workspace:*",
     "@harness/contracts": "workspace:*",
     "@harness/server": "workspace:*",
     "@harness/thread-runtime": "workspace:*",
     "effect": "catalog:"
-  },
-  "devDependencies": {
-    "@harness/agent-loop": "workspace:*"
   }
 }

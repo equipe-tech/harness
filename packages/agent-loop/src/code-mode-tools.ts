@@ -6,7 +6,8 @@ import { askTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
 import { cellOutputLimit, cellTransportLimit, clipCellText } from './cell-protocol.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
-import { delegateTool, messageWorkerTool } from './task-delegation.ts'
+import type { ModelCapability } from './model-provider.ts'
+import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
 import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
 import { defineTool, toolDefinition, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolDefinition } from './tool-registry.ts'
@@ -266,17 +267,23 @@ const waitSpec = {
   inputSchema: WaitInput,
 }
 
+export const parkingToolNames: ReadonlySet<string> = new Set([
+  askTool.name,
+  delegateToolName,
+  messageWorkerTool.name,
+])
+
 export const modelToolDefinitions = (
   definitions: ReadonlyArray<ToolDefinition>,
-  delegation = false,
+  delegation?: ReadonlyArray<ModelCapability>,
 ): ReadonlyArray<ToolDefinition> => {
-  const parking = [askTool, delegateTool, messageWorkerTool]
-  const work = definitions.filter(({ name }) => parking.every((tool) => tool.name !== name))
+  const work = definitions.filter(({ name }) => !parkingToolNames.has(name))
 
   return [
     toolDefinition(execSpec(work)),
     toolDefinition(waitSpec),
-    ...(delegation ? parking : [askTool]),
+    askTool,
+    ...(delegation ? [delegateTool(delegation), messageWorkerTool] : []),
   ]
 }
 

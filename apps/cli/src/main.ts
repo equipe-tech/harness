@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 import { BunServices } from '@effect/platform-bun'
+import { selectModelSettings } from '@harness/agent-loop/model-provider'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { attachmentCountLimit } from '@harness/contracts/input-attachment'
+import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ModelChoice, ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { selectModelSettings } from '@harness/thread-runtime/thread-settings'
-import type { ThreadSettings } from '@harness/thread-runtime/thread-settings'
 import { Deferred, Effect, Exit, Option, Schema } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 

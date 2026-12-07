@@ -6,12 +6,14 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
+import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { ThreadSettings } from '@harness/contracts/thread-settings'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
 import { CommandSessions } from '@harness/tools/command-sessions'
@@ -22,7 +24,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
-import { storedThreadSettings, ThreadSettings } from './thread-settings.ts'
+import { storedThreadSettings } from './thread-settings.ts'
 import type { ThreadSettingsOpenRun } from './thread-settings.ts'
 
 const StoredThread = Schema.Struct({
@@ -64,6 +66,7 @@ export class ThreadCatalog extends Context.Service<
     readonly prepareWorker: (
       id: ThreadId,
       coordinator: ThreadId,
+      settings?: ThreadSettings,
     ) => Effect.Effect<void, ThreadCatalogError>
     readonly createdBy: (
       origin: InputId,
@@ -235,14 +238,14 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )
     },
-    prepareWorker: (id, coordinator) =>
+    prepareWorker: (id, coordinator, settings) =>
       sql`
         INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, project, coordinator)
-        SELECT ${id}, cwd, system_prompt, model, thinking, speed, project, ${coordinator}
+        SELECT ${id}, cwd, system_prompt, COALESCE(${settings?.model ?? null}, model),
+          COALESCE(${settings?.thinking ?? null}, thinking),
+          COALESCE(${settings?.speed ?? null}, speed), project, ${coordinator}
         FROM threads WHERE id = ${coordinator}
-        ON CONFLICT (id) DO UPDATE
-        SET model = excluded.model, thinking = excluded.thinking, speed = excluded.speed
-        WHERE threads.coordinator = excluded.coordinator
+        ON CONFLICT (id) DO NOTHING
       `.pipe(
         Effect.asVoid,
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
@@ -413,9 +416,9 @@ export const workToolServices = (filename: string) =>
 
 const workTools = workToolsLayer.pipe(Layer.provide(BunServices.layer))
 
-export const runtimeToolDefinitions = (filename: string) =>
+export const runtimeToolDefinitions = (filename: string, models: ReadonlyArray<ModelCapability>) =>
   Effect.map(ToolRegistry, ({ definitions }) => ({
-    coordinator: modelToolDefinitions(definitions, true),
+    coordinator: modelToolDefinitions(definitions, models),
     worker: modelToolDefinitions(definitions),
   })).pipe(
     Effect.provide(workTools),

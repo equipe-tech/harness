@@ -32,6 +32,7 @@ import {
   scriptedProvider,
   signal,
   toolCall,
+  withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
@@ -595,6 +596,45 @@ test('binds the worker run to the provider account of the coordinator run', asyn
   expect(result.worker).toContainEqual(
     expect.objectContaining({ _tag: 'ProviderAccountBound', account: 'acct-coordinator' }),
   )
+})
+
+test('runs the worker with the model settings of its task and no account of another provider', async () => {
+  const requested = Deferred.makeUnsafe<ModelRequest>()
+
+  const provider = scriptedProvider(
+    [
+      () =>
+        Stream.make(
+          { _tag: 'AccountBound' as const, account: 'acct-coordinator' },
+          toolCall('delegate', 'summarize', { task, model: 'stub-claude', thinking: 'high' }),
+          responseEnded('ToolUse'),
+        ),
+      capture(requested),
+    ],
+    withOtherProvider,
+  )
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, id, saved } = yield* project
+      const execution = yield* serve(database, provider)
+
+      yield* execution.submit({ id, inputId: InputId.make('measure'), text: 'Read the docs.' })
+
+      const request = yield* Deferred.await(requested)
+
+      return { request, row: yield* saved(request.threadId) }
+    }),
+  )
+
+  expect(result.request).toMatchObject({
+    model: 'stub-claude',
+    thinking: 'high',
+    speed: 'standard',
+    account: Option.none(),
+  })
+
+  expect(result.row).toMatchObject({ model: 'stub-claude', thinking: 'high', speed: 'standard' })
 })
 
 test('cancels the worker run when the coordinator run is cancelled', async () => {
@@ -1338,7 +1378,7 @@ test.each(closedTaskRuns)(
   },
 )
 
-test('gives a known worker the current model settings of its coordinator with a new task', async () => {
+test('keeps the model settings of a known worker when its coordinator changes them', async () => {
   const requested = Deferred.makeUnsafe<ModelRequest>()
   const provider = scriptedProvider([capture(requested)])
 
@@ -1360,7 +1400,7 @@ test('gives a known worker the current model settings of its coordinator with a 
     }),
   )
 
-  expect(request).toMatchObject({ threadId: worker, speed: 'fast' })
+  expect(request).toMatchObject({ threadId: worker, speed: 'standard' })
 })
 
 test('cancels the worker and its pending message when the coordinator run is cancelled', async () => {

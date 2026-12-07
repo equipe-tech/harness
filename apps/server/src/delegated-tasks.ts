@@ -95,7 +95,7 @@ export const makeDelegatedTasks = <E>(
 
         if (call._tag === 'TaskDelegated') {
           yield* Effect.flatMap(ThreadCatalog, ({ prepareWorker }) =>
-            prepareWorker(worker, coordinator),
+            prepareWorker(worker, coordinator, call.settings),
           ).pipe(Effect.provide(catalog))
         }
 

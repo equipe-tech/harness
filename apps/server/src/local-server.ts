@@ -84,7 +84,7 @@ const serve = Effect.fnUntraced(function* (database: string) {
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
   const { models } = yield* ModelProvider.pipe(Effect.provide(liveProviders(homedir())))
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
-  const tools = yield* runtimeToolDefinitions(database)
+  const tools = yield* runtimeToolDefinitions(database, models)
 
   const server = yield* serveWorkspace({
     port,

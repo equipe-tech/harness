@@ -15,6 +15,7 @@ import {
   testTool,
   thread,
   toolCall,
+  withOtherProvider,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { cancelSavedRun } from './run-cancellation.ts'
@@ -783,12 +784,83 @@ test('delegates a new task to a finished worker and refuses a second message or 
         },
       ])
 
+      const settings = { model: 'stub', thinking: 'low', speed: 'fast' }
+
       expect(taskEvents(yield* store.read(thread))).toMatchObject([
-        { _tag: 'TaskDelegated', toolCallId: 'task-files', worker },
+        { _tag: 'TaskDelegated', toolCallId: 'task-files', worker, settings },
         { _tag: 'TaskFinished', toolCallId: 'task-files' },
-        { _tag: 'TaskDelegated', toolCallId: 'again', worker },
+        { _tag: 'TaskDelegated', toolCallId: 'again', worker, settings },
         { _tag: 'TaskFinished', toolCallId: 'again' },
       ])
+    }),
+  )
+})
+
+test('records the chosen worker settings and refuses a selection that no model accepts', async () => {
+  const provider = scriptedProvider(
+    [
+      () =>
+        Stream.make(
+          { _tag: 'AccountBound' as const, account: 'acct-coordinator' },
+          toolCall('delegate', 'unknown', { task: 'Review.', model: 'missing' }),
+          toolCall('delegate', 'thinking', { task: 'Review.', thinking: 'high' }),
+          toolCall('delegate', 'speed', { task: 'Review.', model: 'stub-claude' }),
+          toolCall('delegate', 'level', { task: 'Review.', thinking: 'extreme' }),
+          toolCall('delegate', 'other', {
+            task: 'Review.',
+            model: 'stub-claude',
+            thinking: 'high',
+            speed: 'standard',
+          }),
+          toolCall('delegate', 'same', { task: 'Count.' }),
+          responseEnded('ToolUse'),
+        ),
+    ],
+    withOtherProvider,
+  )
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Review the project.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      const events = yield* store.read(thread)
+
+      expect(
+        events.flatMap((event) =>
+          event._tag === 'ToolCallFinished' && event.outcome._tag === 'Failed'
+            ? [[event.toolCallId, event.outcome.message]]
+            : [],
+        ),
+      ).toEqual([
+        ['unknown', 'No model has the ID missing. Set model to one of: stub, stub-claude.'],
+        ['thinking', 'Model stub does not accept high thinking. Set thinking to one of: low.'],
+        ['speed', 'Model stub-claude does not accept fast speed. Set speed to one of: standard.'],
+        [
+          'level',
+          'Delegate requires a non-empty task. Thinking and speed take only the listed values.',
+        ],
+      ])
+
+      const [other, same] = taskEvents(events)
+
+      expect(other).toMatchObject({
+        toolCallId: 'other',
+        settings: { model: 'stub-claude', thinking: 'high', speed: 'standard' },
+      })
+
+      expect(other).not.toHaveProperty('account')
+
+      expect(same).toMatchObject({
+        toolCallId: 'same',
+        settings: { model: 'stub', thinking: 'low', speed: 'fast' },
+        account: 'acct-coordinator',
+      })
     }),
   )
 })
