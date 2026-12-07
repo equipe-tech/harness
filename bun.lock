@@ -46,7 +46,7 @@
       "dependencies": {
         "@harness/contracts": "workspace:*",
         "effect": "catalog:",
-        "shiki": "^4.6.0",
+        "shiki": "4.6.0",
       },
     },
     "packages/agent-loop": {
