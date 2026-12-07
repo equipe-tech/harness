@@ -1151,3 +1151,37 @@ const replyCases: ReadonlyArray<ReplyCase> = [
 test.each(replyCases)('reads the worker reply of %s', (_name, events, inputId, expected) => {
   expect(projectWorkerReply(events, { worker, inputId })).toEqual(expected)
 })
+
+test('relays every question of a worker form with its options and choice rule', () => {
+  const form: ThreadEventData = {
+    _tag: 'QuestionAsked',
+    runId,
+    toolCallId: ToolCallId.make('question'),
+    questions: [
+      { question: 'Which folder?', field: 'ShortText', options: [] },
+      {
+        question: 'Which checks?',
+        field: 'MultipleChoice',
+        options: [{ label: 'lint', description: 'The Oxlint run.' }, { label: 'test' }],
+      },
+      { question: 'Commit now?', field: 'YesNo', options: [{ label: 'Yes' }, { label: 'No' }] },
+    ],
+  }
+
+  expect(projectWorkerReply(history(form), { worker, inputId: task })).toMatchObject(
+    Option.some({
+      _tag: 'Asked',
+      outcome: {
+        _tag: 'Completed',
+        content: [
+          'Worker worker asks:',
+          'Which folder?',
+          'Which checks?',
+          'Options (choose any that apply):\n- lint: The Oxlint run.\n- test',
+          'Commit now?',
+          'Answer yes or no.',
+        ].join('\n\n'),
+      },
+    }),
+  )
+})
