@@ -26,7 +26,7 @@ import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { turnPreviews } from './workspace/turns.ts'
-import { isActiveWorker, workersOf } from './workspace/worker-panel.ts'
+import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
 
 export const workerActions: WorkerActions<typeof AppMessage.Type> = {
@@ -189,7 +189,7 @@ const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, stat
   const data = openThread(thread, state.selected)
 
   if (data) {
-    const covered = state.workerPanel.open && state.workerPanel.maximized
+    const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
 
     const live = AsyncResult.isSuccess(workspace) && !workspace.value.preview
     const slots = workerSlots(h, workspace, data, state)

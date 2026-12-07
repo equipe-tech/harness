@@ -51,6 +51,7 @@ import {
   nudgedWidth,
   openedOverview,
   openedWorker,
+  overlaidPanelQuery,
   shownWorker,
   startedResize,
   workersOf,
@@ -162,6 +163,7 @@ export const AppNoDeps = Html.component({
     stops: {},
     settingsSaves: {},
     workerPanel: closedWorkerPanel,
+    overlaidPanel: false,
     rail: openRail,
   }),
   update: {
@@ -336,6 +338,7 @@ export const AppNoDeps = Html.component({
       $.evolve({ rail: (rail) => movedRailResize(rail, x, pointer) }),
     CancelledRailResize: ($) => $.evolve({ rail: cancelledRailResize }),
     NudgedRailWidth: ($, { steps }) => $.evolve({ rail: (rail) => nudgedRail(rail, steps) }),
+    ChangedPanelOverlay: ($, { overlaid }) => $.evolve({ overlaidPanel: overlaid }),
     ReleasedPointer: ($, { pointer }) =>
       $.evolve({
         workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? endedResize(panel) : panel),
@@ -360,6 +363,9 @@ export const AppNoDeps = Html.component({
         ? [{ key: 'Escape', whileTyping: true, message: AppMessage.PressedEscape() }]
         : []),
     ]),
+    HtmlSubscription.onMediaQuery(overlaidPanelQuery, (overlaid) =>
+      AppMessage.ChangedPanelOverlay({ overlaid }),
+    ),
     HtmlSubscription.onDocument('pointerup', ({ pointerId }) =>
       AppMessage.ReleasedPointer({ pointer: pointerId }),
     ),

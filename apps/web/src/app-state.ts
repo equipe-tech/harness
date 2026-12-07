@@ -49,6 +49,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   MovedRailResize: { x: Schema.Number, pointer: Schema.Number },
   CancelledRailResize: {},
   NudgedRailWidth: { steps: Schema.Number },
+  ChangedPanelOverlay: { overlaid: Schema.Boolean },
   ReleasedPointer: { pointer: Schema.Number },
   CancelledPointer: { pointer: Schema.Number },
 })
@@ -73,6 +74,7 @@ export const AppModel = Schema.Struct({
   stops: Schema.Record(Schema.String, Stop),
   settingsSaves: Schema.Record(Schema.String, SettingsSave),
   workerPanel: WorkerPanel,
+  overlaidPanel: Schema.Boolean,
   rail: SidebarRail,
 })
 

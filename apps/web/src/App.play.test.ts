@@ -9,7 +9,7 @@ import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse }
 import { RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
-import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
+import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { App, RememberThread } from './App.ts'
@@ -430,6 +430,69 @@ test('acknowledges coordinator output only after the maximized workers panel res
       { sequence: 13, visible: true },
     ])
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('acknowledges coordinator output only after the narrow workers overlay closes', async () => {
+  const merged = 'Merged the audit.'
+  const acknowledged: Array<{ readonly sequence: number; readonly visible: boolean }> = []
+  let visible = true
+
+  await Effect.gen(function* () {
+    const finished = yield* Deferred.make<ThreadDetail>()
+
+    yield* TestMediaQueries.set('(max-width: 1020px)', true)
+
+    const play = yield* HtmlPlay.make(
+      app(
+        ({ sequence }) =>
+          Effect.sync(() => {
+            acknowledged.push({ sequence, visible })
+          }),
+        {
+          workspace: liveValue({ threads: [coordinator, worker], preview: false }),
+          watchThread: (thread) =>
+            thread === workerId
+              ? liveValue(worker)
+              : Stream.succeed(coordinator).pipe(
+                  Stream.concat(Stream.fromEffect(Deferred.await(finished))),
+                  Stream.concat(Stream.never),
+                ),
+        },
+      ),
+      { selected: id },
+    )
+
+    yield* openWorker(play)
+
+    visible = false
+
+    yield* Deferred.succeed(finished, {
+      ...coordinator,
+      status: 'Done',
+      sequence: 13,
+      timeline: [
+        ...snapshot.timeline,
+        { _tag: 'Message', sequence: 13, role: 'Assistant', text: merged, sentAt: null },
+      ],
+    })
+
+    yield* play.expect(Locator.inside(sidebar, Locator.attr('data-status', 'Done'))).toExist()
+
+    visible = true
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Close the workers panel' }))
+
+    yield* play.expect(transcript).toHaveText(`${answer}${merged}`)
+
+    expect(acknowledged.filter((entry) => entry.sequence === 13)).toEqual([
+      { sequence: 13, visible: true },
+    ])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(host, TestMediaQueries.layer)),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 test('stops watching an open worker when the user picks another thread', async () => {

@@ -6,6 +6,8 @@ import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const panelWidthLimits = { min: 320, max: 640, step: 16 }
 
+export const overlaidPanelQuery = '(max-width: 1020px)'
+
 export const WorkerPanel = Schema.Struct({
   tray: Schema.Boolean,
   open: Schema.Boolean,
@@ -46,6 +48,9 @@ export const openedOverview = (panel: WorkerPanel): WorkerPanel => ({
   open: true,
   overview: true,
 })
+
+export const coversCoordinator = ({ open, maximized }: WorkerPanel, overlaid: boolean) =>
+  open && (maximized || overlaid)
 
 export const shownWorker = ({ open, overview, worker }: WorkerPanel) =>
   open && !overview ? worker : null
