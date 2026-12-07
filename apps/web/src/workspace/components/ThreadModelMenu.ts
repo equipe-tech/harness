@@ -2,7 +2,6 @@ import { ThreadId } from '@harness/contracts/ids'
 import {
   ThreadSettingsError,
   ThreadSummary,
-  UpdateThreadSettings,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
@@ -11,6 +10,8 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { GetNewChat } from '../../queries/GetNewChat.ts'
+import { GetThread } from '../../queries/GetThread.ts'
+import { WatchWorkspace } from '../../queries/WatchWorkspace.ts'
 import { modelLabel, modelMenu } from '../model-menu.ts'
 import { chosenModel, ModelSettings, modelSummary, sameModelSettings } from '../model-settings.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
@@ -25,17 +26,40 @@ type SettingsFailure = typeof SettingsFailure.Type
 export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>()(
   'workspace/ChangeThreadSettings',
   {
-    args: UpdateThreadSettings.fields,
+    args: {
+      id: ThreadId,
+      provider: ThreadSummary.fields.provider,
+      imageInput: Schema.Boolean,
+      ...ModelSettings.fields,
+    },
     error: Schema.Union([WorkspaceError, ThreadSettingsError]),
+    mode: 'queue',
+    group: ['id'],
+    optimistic: ({ id, provider, imageInput, model, thinking, speed }) => [
+      GetThread.patch({ id, preview: false }, (thread) => ({
+        ...thread,
+        provider,
+        imageInput,
+        model,
+        thinking,
+        speed,
+      })),
+      WatchWorkspace.patch({}, (workspace) => ({
+        ...workspace,
+        threads: workspace.threads.map((thread) =>
+          thread.id === id ? { ...thread, provider } : thread,
+        ),
+      })),
+    ],
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return (request) =>
+      return ({ id, model, thinking, speed }) =>
         client
-          .UpdateThreadSettings(request)
+          .UpdateThreadSettings({ id, model, thinking, speed })
           .pipe(
             Effect.mapError((error) =>
               error instanceof ThreadSettingsError ? error : workspaceFailure(error),
@@ -65,8 +89,7 @@ export const ThreadModelMenuMessage = UiSchema.TaggedEnum({
   RequestedCloseMenu: {},
   EditedMenuSearch: { text: Schema.String },
   PickedModelSettings: { settings: ModelSettings },
-  SavedModelSettings: { settings: ModelSettings },
-  FailedModelSettings: { settings: ModelSettings, reason: SettingsFailure },
+  FailedModelSettings: { reason: SettingsFailure },
 })
 
 const queries = { choices: { query: GetNewChat, args: () => ({}) } }
@@ -82,7 +105,6 @@ const ThreadModelMenuDef = Html.component({
   model: Schema.Struct({
     open: Schema.Boolean,
     search: Schema.String,
-    pending: Schema.NullOr(ModelSettings),
     failure: Schema.NullOr(SettingsFailure),
   }),
   message: ThreadModelMenuMessage,
@@ -96,38 +118,37 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
     return $.model
   }
 
-  const { model, thinking, speed } = chosenModel(choices.value.models, $.props, settings)
-  const next = { model, thinking, speed }
+  const { choice, model, thinking, speed } = chosenModel(choices.value.models, $.props, settings)
 
-  if (sameModelSettings(next, $.model.pending ?? $.props)) {
+  if (choice === undefined || sameModelSettings({ model, thinking, speed }, $.props)) {
     return $.model
   }
 
-  return $.evolve({ pending: next, failure: null }).run(
-    ChangeThreadSettings.make({ id: $.props.id, ...next }).pipe(
+  return $.evolve({ failure: null }).run(
+    ChangeThreadSettings.make({
+      id: $.props.id,
+      provider: choice.provider,
+      imageInput: choice.imageInput === true,
+      model,
+      thinking,
+      speed,
+    }).pipe(
       Command.match({
-        onSuccess: () => ThreadModelMenuMessage.SavedModelSettings({ settings: next }),
-        onFailure: ({ reason }) =>
-          ThreadModelMenuMessage.FailedModelSettings({ settings: next, reason }),
+        onSuccess: () => Component.noop,
+        onFailure: ({ reason }) => ThreadModelMenuMessage.FailedModelSettings({ reason }),
       }),
     ),
   )
 })
 
-const isPending = (pending: ModelSettings | null, settings: ModelSettings) =>
-  pending !== null && sameModelSettings(pending, settings)
-
 export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
-  init: () => ({ open: false, search: '', pending: null, failure: null }),
+  init: () => ({ open: false, search: '', failure: null }),
   update: {
     RequestedOpenMenu: ($) => $.evolve({ open: true, search: '' }),
     RequestedCloseMenu: ($) => $.evolve({ open: false, search: '' }),
     EditedMenuSearch: ($, { text }) => $.evolve({ search: text }),
     PickedModelSettings: picked,
-    SavedModelSettings: ($, { settings }) =>
-      isPending($.model.pending, settings) ? $.evolve({ pending: null }) : $.model,
-    FailedModelSettings: ($, { settings, reason }) =>
-      isPending($.model.pending, settings) ? $.evolve({ pending: null, failure: reason }) : $.model,
+    FailedModelSettings: ($, { reason }) => $.evolve({ failure: reason }),
   },
   view: (h, model) => {
     const { choices } = h.queries
@@ -136,7 +157,7 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
       return modelLabel(h, h.props)
     }
 
-    const chosen = chosenModel(choices.value.models, h.props, model.pending)
+    const chosen = chosenModel(choices.value.models, h.props, null)
 
     return modelMenu(h, {
       key: 'model',

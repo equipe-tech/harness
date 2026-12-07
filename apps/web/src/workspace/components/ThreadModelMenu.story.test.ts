@@ -2,9 +2,12 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSettingsError } from '@harness/contracts/workspace-rpc'
-import type { NewChat } from '@harness/contracts/workspace-rpc'
+import type { NewChat, ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import { Query } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 
+import { GetThread } from '../../queries/GetThread.ts'
+import { WatchWorkspace } from '../../queries/WatchWorkspace.ts'
 import {
   ChangeThreadSettings,
   ThreadModelMenuMessage,
@@ -34,6 +37,15 @@ const choices: NewChat = {
       speeds: ['standard', 'fast'],
       contextWindow: 272_000,
     },
+    {
+      id: 'opus',
+      name: 'Opus',
+      provider: 'Claude',
+      thinkingLevels: ['low', 'high'],
+      speeds: ['standard'],
+      imageInput: true,
+      contextWindow: 1_000_000,
+    },
   ],
   model: 'sol',
   thinking: 'low',
@@ -49,6 +61,58 @@ const props = {
   editable: true,
 }
 
+const summary = {
+  id,
+  project: '/fixture',
+  projectName: 'fixture',
+  title: 'Fixture',
+  provider: 'Codex' as const,
+  status: 'Idle' as const,
+  lastActivityAt: null,
+}
+
+const thread: ThreadDetail = {
+  ...summary,
+  timeline: [],
+  sequence: 0,
+  runStartedAt: null,
+  model: 'sol',
+  imageInput: false,
+  thinking: 'high',
+  speed: 'ultrafast',
+}
+
+const workspace: Workspace = { preview: false, threads: [summary] }
+
+test('shows a picked model on the thread and its sidebar row while the change is saved', () => {
+  const story = Story.start(ThreadModelMenuNoDeps, props).loaded('choices', choices)
+
+  story.send(
+    ThreadModelMenuMessage.PickedModelSettings({
+      settings: { model: 'opus', thinking: 'high', speed: 'ultrafast' },
+    }),
+  )
+
+  expect(story.pending.map(({ command: { mode, groupKey } }) => ({ mode, groupKey }))).toEqual([
+    { mode: 'queue', groupKey: JSON.stringify({ id }) },
+  ])
+
+  const optimistic = story.pending.flatMap(({ command }) => command.optimistic)
+
+  expect(Query.applyPatches(optimistic, GetThread, { id, preview: false }, thread)).toEqual({
+    ...thread,
+    provider: 'Claude',
+    imageInput: true,
+    model: 'opus',
+    thinking: 'high',
+    speed: 'standard',
+  })
+
+  expect(Query.applyPatches(optimistic, WatchWorkspace, {}, workspace).threads).toEqual([
+    { ...summary, provider: 'Claude' },
+  ])
+})
+
 test('saves the thread settings that the picked model supports', () => {
   const story = Story.start(ThreadModelMenuNoDeps, props).loaded('choices', choices)
 
@@ -60,16 +124,20 @@ test('saves the thread settings that the picked model supports', () => {
 
   story.expectExact(ChangeThreadSettings)
 
-  expect(story.pending.at(-1)?.command.args).toEqual({
-    id,
-    model: 'astra',
-    thinking: 'high',
-    speed: 'fast',
-  })
+  expect(story.pending.map(({ command }) => command.args)).toEqual([
+    {
+      id,
+      provider: 'Codex',
+      imageInput: false,
+      model: 'astra',
+      thinking: 'high',
+      speed: 'fast',
+    },
+  ])
 
   story.fail(ChangeThreadSettings, new ThreadSettingsError({ reason: 'OpenRun' }))
 
-  expect(story.model).toMatchObject({ pending: null, failure: 'OpenRun' })
+  expect(story.model).toMatchObject({ failure: 'OpenRun' })
 })
 
 test('sends no change while the thread has an open run', () => {

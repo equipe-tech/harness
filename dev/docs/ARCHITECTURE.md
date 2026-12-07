@@ -118,7 +118,7 @@ The thread store records the Effect clock's epoch milliseconds on each event app
 
 ### A thread settings change
 
-`UpdateThreadSettings` holds the per-thread lock when changing settings. It refuses a thread whose working directory is missing. The thread catalog checks the saved settings and run history in the write transaction. A running, waiting, or paused run keeps its settings. An RPC that repeats the saved selection succeeds without taking the lock or writing. The RPC changes only the settings that the request names. It reads the other settings under the lock, so a change from another client stays. The next run loads the saved settings. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
+`UpdateThreadSettings` holds the per-thread lock when changing settings. It refuses a thread whose working directory is missing. The thread catalog checks the saved settings and run history in the write transaction. A running, waiting, or paused run keeps its settings. An RPC that repeats the saved selection succeeds without taking the lock or writing. The RPC changes only the settings that the request names. It reads the other settings under the lock, so a change from another client stays. The next run loads the saved settings. The web thread menu sends one change at a time per thread. It patches the thread and its sidebar row at once and keeps the patch until the thread stream sends the saved thread. A failed change drops its patch. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
 
 `GetThread` and the `Detail` frames of `WatchThread` report the saved settings exposed by the RPC. `GetNewChat` already reports the model choices and each model's thinking levels and speeds. Those choices are the same for new and existing threads.
 
