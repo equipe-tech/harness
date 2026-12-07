@@ -113,7 +113,7 @@ test('shows a picked model on the thread and its sidebar row while the change is
   ])
 })
 
-test('saves the thread settings that the picked model supports', () => {
+test('saves only the thread settings that the pick changes', () => {
   const story = Story.start(ThreadModelMenuNoDeps, props).loaded('choices', choices)
 
   story.send(
@@ -132,6 +132,7 @@ test('saves the thread settings that the picked model supports', () => {
       model: 'astra',
       thinking: 'high',
       speed: 'fast',
+      changed: ['model', 'speed'],
     },
   ])
 

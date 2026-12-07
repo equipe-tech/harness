@@ -13,7 +13,7 @@ import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetThread } from '../../queries/GetThread.ts'
 import { WatchWorkspace } from '../../queries/WatchWorkspace.ts'
 import { modelLabel, modelMenu } from '../model-menu.ts'
-import { chosenModel, ModelSettings, modelSummary, sameModelSettings } from '../model-settings.ts'
+import { chosenModel, ModelSettings, modelSummary } from '../model-settings.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 
 const SettingsFailure = Schema.Union([
@@ -23,6 +23,8 @@ const SettingsFailure = Schema.Union([
 
 type SettingsFailure = typeof SettingsFailure.Type
 
+const SettingsField = Schema.Literals(['model', 'thinking', 'speed'])
+
 export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>()(
   'workspace/ChangeThreadSettings',
   {
@@ -31,6 +33,7 @@ export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>(
       provider: ThreadSummary.fields.provider,
       imageInput: Schema.Boolean,
       ...ModelSettings.fields,
+      changed: Schema.Array(SettingsField),
     },
     error: Schema.Union([WorkspaceError, ThreadSettingsError]),
     mode: 'queue',
@@ -57,9 +60,14 @@ export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return ({ id, model, thinking, speed }) =>
+      return ({ id, changed, ...settings }) =>
         client
-          .UpdateThreadSettings({ id, model, thinking, speed })
+          .UpdateThreadSettings({
+            id,
+            ...(changed.includes('model') && { model: settings.model }),
+            ...(changed.includes('thinking') && { thinking: settings.thinking }),
+            ...(changed.includes('speed') && { speed: settings.speed }),
+          })
           .pipe(
             Effect.mapError((error) =>
               error instanceof ThreadSettingsError ? error : workspaceFailure(error),
@@ -118,9 +126,10 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
     return $.model
   }
 
-  const { choice, model, thinking, speed } = chosenModel(choices.value.models, $.props, settings)
+  const { choice, ...next } = chosenModel(choices.value.models, $.props, settings)
+  const changed = SettingsField.literals.filter((field) => next[field] !== $.props[field])
 
-  if (choice === undefined || sameModelSettings({ model, thinking, speed }, $.props)) {
+  if (choice === undefined || changed.length === 0) {
     return $.model
   }
 
@@ -129,9 +138,8 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
       id: $.props.id,
       provider: choice.provider,
       imageInput: choice.imageInput === true,
-      model,
-      thinking,
-      speed,
+      ...next,
+      changed,
     }).pipe(
       Command.match({
         onSuccess: () => Component.noop,

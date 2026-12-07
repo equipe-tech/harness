@@ -59,6 +59,3 @@ export const modelSummary = (
   thinking: chosen.thinking,
   speed: chosen.speed,
 })
-
-export const sameModelSettings = (left: ModelSettings, right: ModelSettings) =>
-  left.model === right.model && left.thinking === right.thinking && left.speed === right.speed
