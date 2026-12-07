@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 
 import { BunRuntime, BunServices } from '@effect/platform-bun'
+import { matchAccount } from '@harness/agent-loop/model-provider'
 import { Console, Effect, FileSystem, Option } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
@@ -54,7 +55,6 @@ const add = (accounts: Accounts) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    const existing = yield* accounts.list
 
     yield* fs.makeDirectory(defaultAccountsDirectory, { recursive: true, mode: 0o700 })
 
@@ -69,8 +69,10 @@ const add = (accounts: Accounts) =>
 
     const added = yield* readAccount(spawner, command, directory)
 
+    const others = (yield* accounts.all).filter((account) => account.directory !== directory)
+
     const duplicate = Option.flatMap(added, ({ id }) =>
-      Option.fromUndefinedOr(existing.find((account) => account.id === id)),
+      Option.fromUndefinedOr(others.find((account) => account.id === id)),
     )
 
     if (Option.isNone(added) || Option.isSome(duplicate)) {
@@ -84,27 +86,47 @@ const add = (accounts: Accounts) =>
     return yield* Console.log(`Connected Claude account ${describe(added.value)}.`)
   })
 
+const failWith = (message: string) =>
+  Effect.sync(() => {
+    process.exitCode = 1
+  }).pipe(Effect.andThen(Console.error(message)))
+
 const remove = (accounts: Accounts, target: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
+    const match = matchAccount(yield* accounts.list, target)
 
-    const found = (yield* accounts.list).find(
-      ({ id, label }) => id === target || label.toLowerCase() === target.toLowerCase(),
-    )
-
-    if (found === undefined) {
-      return yield* Console.error(`No connected Claude account matches ${target}.`)
+    if (match._tag === 'Missing') {
+      return yield* failWith(`No connected Claude account matches ${target}.`)
     }
 
-    if (found.directory === undefined) {
-      return yield* Console.error(
+    if (match._tag === 'Ambiguous') {
+      return yield* failWith(
+        `${target} matches several Claude accounts. Pass one of these keys: ${match.accounts.map(({ id }) => id).join(', ')}.`,
+      )
+    }
+
+    const found = match.account
+
+    const directories = (yield* accounts.all).flatMap(({ id, directory }) =>
+      id === found.id && directory !== undefined ? [directory] : [],
+    )
+
+    if (directories.length === 0) {
+      return yield* failWith(
         'The default Claude account follows the claude CLI sign-in. Run `claude auth logout` to remove it.',
       )
     }
 
-    yield* runClaude(['auth', 'logout'], found.directory)
+    for (const directory of directories) {
+      if ((yield* runClaude(['auth', 'logout'], directory)) !== 0) {
+        return yield* failWith(
+          `Could not sign out of Claude account ${describe(found)} in ${directory}. The directory stays in place. Run the command again.`,
+        )
+      }
 
-    yield* fs.remove(found.directory, { recursive: true })
+      yield* fs.remove(directory, { recursive: true })
+    }
 
     return yield* Console.log(`Removed Claude account ${describe(found)}.`)
   })
