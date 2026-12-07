@@ -2,7 +2,7 @@
 
 `claudeLayer()` provides `ModelProvider` through the Claude Code CLI. Compose it with `BunServices.layer` from `@effect/platform-bun`. It requires Claude Code 2.1.265 or later and a CLI sign-in. Harness does not access the sign-in credentials. The layer removes subscription overrides when it launches the CLI.
 
-The application provides `ModelSettings` to `AgentLoop`. The static model catalog was checked against Claude Code 2.1.332 and uses the [`pi-claude-cli` thinking configuration](https://github.com/dmmulroy/pi-claude-cli/blob/b4102609d865b688cb2885e0c7dd73a3206f9b67/src/thinking-config.ts). The CLI resolves aliases, and the account and CLI version determine model availability. The minimum supported CLI, 2.1.265, may lack some aliases in the catalog. The Claude provider declares only `standard` speed.
+The application provides `ModelSettings` to `AgentLoop`. The static model catalog was checked against Claude Code 2.1.332 and uses the [`pi-claude-cli` thinking configuration](https://github.com/dmmulroy/pi-claude-cli/blob/b4102609d865b688cb2885e0c7dd73a3206f9b67/src/thinking-config.ts). The CLI resolves aliases, and the account and CLI version determine model availability. The minimum supported CLI, 2.1.265, may lack some models in the catalog. The Claude provider declares only `standard` speed.
 
 Pass `cwd` to `claudeLayer` to set the CLI working directory. It defaults to the current directory. Usage credits are not allowed by default. Pass `{ allowUsageCredits: true }` only when the user has opted in. The CLI reports an overage after the call, so the guard cannot prevent the first charge. If the report arrives after the provider sends a tool reply, the CLI can start one more charged call before the run stops.
 

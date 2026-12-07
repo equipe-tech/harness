@@ -367,7 +367,7 @@ describe('an image attachment', () => {
     await writeFile(file, imageUpload.bytes)
 
     const env = { STUB_LOG: log }
-    const flags = ['--model', 'claude-haiku-4-5-20251001', '--thinking', 'off']
+    const flags = ['--model', 'claude-haiku-5-5', '--thinking', 'low']
 
     await withServer(state, env, async () => {
       first = await result(

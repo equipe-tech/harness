@@ -26,7 +26,7 @@ const [database, stage] = Schema.decodeUnknownSync(
   Schema.Tuple([Schema.String, Schema.Literals(['first', 'resume', 'missing', 'compact'])]),
 )(Bun.argv.slice(2))
 
-const model = 'gpt-5.6-luna'
+const model = 'gpt-6-luna'
 const outgoing: Array<Schema.Json> = []
 
 const backend = backendLayer((input) =>

@@ -60,7 +60,7 @@ test('revisions select the latest saved binding and ignore unrelated unreadable 
     } as const
 
     const codex = yield* threads.create({ ...settings, model: 'gpt-6-luna' })
-    const claude = yield* threads.create({ ...settings, model: 'claude-haiku-4-5-20251001' })
+    const claude = yield* threads.create({ ...settings, model: 'claude-haiku-5-5' })
 
     yield* store.append(codex, {
       _tag: 'ProviderAccountBound',
@@ -356,7 +356,7 @@ const quotaScenario = Effect.gen(function* () {
     })
 
   const codexRun = yield* run('gpt-6-luna', 'off')
-  const claudeRun = yield* run('haiku', 'low')
+  const claudeRun = yield* run('claude-haiku-5-5', 'low')
 
   yield* TestClock.setTime(900_001)
 

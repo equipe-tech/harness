@@ -337,7 +337,7 @@ test.each([
           return { first, events: yield* store.read(thread) }
         }).pipe(
           Effect.provide(
-            loopLayer(database, provider, 'claude-haiku-4-5-20251001').pipe(
+            loopLayer(database, provider, 'claude-haiku-5-5').pipe(
               Layer.provideMerge(
                 AttachmentStore.sqlite(database).pipe(Layer.provide(BunServices.layer)),
               ),

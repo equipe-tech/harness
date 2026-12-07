@@ -29,8 +29,8 @@ import {
 const cell = (id: string, input: string) =>
   item({ type: 'custom_tool_call', name: 'exec', call_id: id, input, status: 'completed' })
 
-test('rejects minimal thinking for GPT-5.6 Luna without sending a request', async () => {
-  const input = { ...request, model: 'gpt-5.6-luna', thinking: 'minimal' } as const
+test('rejects minimal thinking for GPT-6 Luna without sending a request', async () => {
+  const input = { ...request, model: 'gpt-6-luna', thinking: 'minimal' } as const
   const layer = modelRouterLayer([backendLayer(() => Effect.die('Unexpected Codex request.'))])
 
   const result = await execute(

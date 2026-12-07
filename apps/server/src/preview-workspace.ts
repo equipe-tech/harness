@@ -83,7 +83,7 @@ const previewQuota = {
 const detail = (summary: ThreadSummary): ThreadDetail => {
   const threadDetail: ThreadDetail = {
     ...summary,
-    model: summary.provider === 'Codex' ? 'gpt-5.5' : 'claude-opus-4.8',
+    model: summary.provider === 'Codex' ? 'gpt-6.2-sol' : 'claude-opus-5-5',
     thinking: 'high',
     speed: 'standard',
     host: 'nothing',
@@ -196,22 +196,13 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
     projects: previewProjects,
     models: [
       {
-        id: 'claude-opus-4.8',
-        name: 'Claude Opus 4.8',
+        id: 'claude-opus-5-5',
+        name: 'Claude Opus 5.5',
         provider: 'Claude' as const,
-        thinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
+        thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
         speeds: ['standard'],
         imageInput: true,
         contextWindow: 1_000_000,
-      },
-      {
-        id: 'gpt-5.5',
-        name: 'GPT-5.5',
-        provider: 'Codex' as const,
-        thinkingLevels: ['low', 'medium', 'high'],
-        speeds: ['standard', 'fast'],
-        imageInput: true,
-        contextWindow: 272_000,
       },
       {
         id: 'gpt-6.2-sol',
@@ -223,7 +214,7 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
         contextWindow: 500_000,
       },
     ],
-    model: 'gpt-5.5',
+    model: 'gpt-6.2-sol',
     thinking: 'high',
     speed: 'standard',
   }),
