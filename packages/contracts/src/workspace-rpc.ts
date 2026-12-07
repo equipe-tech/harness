@@ -175,14 +175,11 @@ export class ThreadSettingsError extends Schema.TaggedError<ThreadSettingsError>
   },
 ) {}
 
-const ToolMode = Schema.Literals(['code', 'direct'])
-
 export const UpdateThreadSettings = Schema.Struct({
   id: ThreadId,
   model: Schema.optionalKey(Schema.String),
   thinking: Schema.optionalKey(Schema.String),
   speed: Schema.optionalKey(Schema.String),
-  toolMode: Schema.optionalKey(ToolMode),
 })
 
 export type UpdateThreadSettings = typeof UpdateThreadSettings.Type
@@ -273,7 +270,6 @@ export const CreateThread = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   speed: Schema.NonEmptyString,
-  toolMode: Schema.optionalKey(ToolMode),
 })
 
 export type CreateThread = typeof CreateThread.Type

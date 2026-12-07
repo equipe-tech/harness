@@ -23,11 +23,8 @@ const project = await mkdtemp(join(tmpdir(), 'harness-command-sessions-'))
 
 const startCommand = () =>
   Stream.make(
-    toolCall('exec_command', 'start-command', {
-      shell: '/bin/sh',
-      login: false,
-      cmd: 'read text',
-      yield_time_ms: 250,
+    toolCall('exec', 'start-command', {
+      code: 'text((await tools.exec_command({ shell: "/bin/sh", login: false, cmd: "read text", yield_time_ms: 250 })).session_id)',
     }),
     responseEnded('ToolUse'),
   )
@@ -62,7 +59,6 @@ const inProcess = (database: string, provider: Layer.Layer<ModelProvider>) =>
     thinking: 'low',
     speed: 'standard',
     systemPrompt: 'Run commands.',
-    toolMode: 'direct',
   }).pipe(Layer.provide([provider, workToolServices(database), RunObserver.silent]))
 
 const runInput = (id: ThreadId, text: string) =>
@@ -118,10 +114,8 @@ const collectBeforeRestart = () => {
     reply('Started the command.'),
     () =>
       Stream.make(
-        toolCall('write_stdin', 'finish-command', {
-          session_id: sessionId,
-          chars: 'done\n',
-          yield_time_ms: 5000,
+        toolCall('exec', 'finish-command', {
+          code: `text((await tools.write_stdin({ session_id: ${sessionId}, chars: "done\\n", yield_time_ms: 5000 })).exit_code)`,
         }),
         responseEnded('ToolUse'),
       ),

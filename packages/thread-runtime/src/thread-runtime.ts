@@ -22,7 +22,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 import { observeRun } from './run-observation.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { storedThreadSettings, ThreadSettings } from './thread-settings.ts'
-import type { ThreadSettingsOpenRun, ThreadSettingsUpdate } from './thread-settings.ts'
+import type { ThreadSettingsOpenRun } from './thread-settings.ts'
 
 const StoredThread = Schema.Struct({
   cwd: Schema.NonEmptyString,
@@ -82,7 +82,7 @@ export class ThreadCatalog extends Context.Service<
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
     readonly updateSettings: (
       id: ThreadId,
-      settings: ThreadSettingsUpdate,
+      settings: ThreadSettings,
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
@@ -92,7 +92,7 @@ const findStoredThread = (sql: SqlClient.SqlClient) =>
     Request: ThreadId,
     Result: SavedThread,
     execute: (id) => sql`
-    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, tool_mode AS toolMode, coordinator
+    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, coordinator
     FROM threads WHERE id = ${id}
   `,
   })
@@ -110,6 +110,7 @@ const makeThreadCatalog = Effect.gen(function* () {
   const schemaReady = sql`
     SELECT 1
     WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator')) = 4
+      AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'projects')
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
   `.pipe(Effect.map((rows) => rows.length > 0))
@@ -128,8 +129,7 @@ const makeThreadCatalog = Effect.gen(function* () {
             system_prompt TEXT NOT NULL,
             model TEXT NOT NULL,
             thinking TEXT NOT NULL,
-            speed TEXT NOT NULL,
-            tool_mode TEXT NOT NULL
+            speed TEXT NOT NULL
           ) WITHOUT ROWID
         `
 
@@ -157,6 +157,10 @@ const makeThreadCatalog = Effect.gen(function* () {
           yield* sql`ALTER TABLE threads ADD COLUMN coordinator TEXT`
         }
 
+        if (named('tool_mode')) {
+          yield* sql`ALTER TABLE threads DROP COLUMN tool_mode`
+        }
+
         yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
       }),
     )
@@ -169,9 +173,9 @@ const makeThreadCatalog = Effect.gen(function* () {
       project: Schema.NullOr(Schema.String),
       origin: Schema.NullOr(InputId),
     }),
-    execute: ({ id, cwd, systemPrompt, model, thinking, speed, toolMode, project, origin }) => sql`
-      INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode, project, origin_input)
-      VALUES (${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${toolMode}, ${project}, ${origin})
+    execute: ({ id, cwd, systemPrompt, model, thinking, speed, project, origin }) => sql`
+      INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, project, origin_input)
+      VALUES (${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${project}, ${origin})
     `,
   })
 
@@ -196,8 +200,8 @@ const makeThreadCatalog = Effect.gen(function* () {
     },
     createWorker: (id, coordinator) =>
       sql`
-        INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode, project, coordinator)
-        SELECT ${id}, cwd, system_prompt, model, thinking, speed, tool_mode, project, ${coordinator}
+        INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, project, coordinator)
+        SELECT ${id}, cwd, system_prompt, model, thinking, speed, project, ${coordinator}
         FROM threads WHERE id = ${coordinator}
         ON CONFLICT (id) DO NOTHING
       `.pipe(
@@ -380,14 +384,12 @@ export const runtimeToolDefinitions = (filename: string) =>
   )
 
 export const runtimeConfiguration = (
-  thread: Pick<StoredThread, 'systemPrompt' | 'toolMode'> &
-    Omit<typeof ModelSettings.Service, 'toolMode'>,
+  thread: typeof ModelSettings.Service,
 ): typeof ModelSettings.Service => ({
   model: thread.model,
   thinking: thread.thinking,
   speed: thread.speed,
   systemPrompt: thread.systemPrompt,
-  toolMode: thread.toolMode === 'code' ? 'code-mode' : 'direct',
 })
 
 const closeLostSessionsBeforeRun = Layer.effect(

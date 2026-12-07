@@ -32,7 +32,7 @@ const withLoop = <A, E>(
   Effect.runPromise(
     program.pipe(
       Effect.scoped,
-      Effect.provide(loopLayer(provider.layer, tools, database, undefined, undefined, 'code-mode')),
+      Effect.provide(loopLayer(provider.layer, tools, database)),
       Effect.timeout('30 seconds'),
     ),
   )
@@ -642,7 +642,7 @@ const recoverCrashedCell = async () => {
   try {
     const fixture = new URL('./agent-loop-crash.fixture.ts', import.meta.url)
 
-    const child = Bun.spawn([process.execPath, fixture.pathname, database, marker, 'code-mode'], {
+    const child = Bun.spawn([process.execPath, fixture.pathname, database, marker], {
       stderr: 'inherit',
     })
 

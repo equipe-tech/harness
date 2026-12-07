@@ -32,12 +32,15 @@ const close = (stopReason: 'ToolUse' | 'Stop'): ProviderEvent => ({
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 })
 
-const replay = (history: Array<ModelRequest>) => {
-  const path = 'fixture.txt'
-  const readCall = call('read', 'call_read', { path, offset: 2, limit: 1, lineNumbers: true })
+const patchText = '*** Begin Patch\n*** Update File: fixture.txt\n@@\n-old\n+new\n*** End Patch'
 
-  const patchCall = call('apply_patch', 'call_patch', {
-    input: `*** Begin Patch\n*** Update File: ${path}\n@@\n-old\n+new\n*** End Patch`,
+const replay = (history: Array<ModelRequest>) => {
+  const readCall = call('exec', 'call_read', {
+    code: 'text(await tools.read({ path: "fixture.txt", offset: 2, limit: 1, lineNumbers: true }))',
+  })
+
+  const patchCall = call('exec', 'call_patch', {
+    code: `text(await tools.apply_patch(${JSON.stringify(patchText)}))`,
   })
 
   const afterRead = ({ messages }: ModelRequest) => {
@@ -45,7 +48,8 @@ const replay = (history: Array<ModelRequest>) => {
 
     return readResult?._tag === 'ToolResult' &&
       readResult.outcome._tag === 'Completed' &&
-      readResult.outcome.content === '2: old\n\n[More lines exist. Use offset=3 to continue.]'
+      readResult.outcome.content ===
+        'Script completed.\n2: old\n\n[More lines exist. Use offset=3 to continue.]'
       ? Stream.make(patchCall, close('ToolUse'))
       : Stream.fail(
           new ProviderError({
@@ -101,7 +105,6 @@ test('reads and patches a thread file and replays both committed tool results', 
         thinking: 'off',
         speed: 'standard',
         systemPrompt: 'Edit the requested file.',
-        toolMode: 'direct',
       }),
       ToolWorkingDirectory.layer(directory),
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
@@ -118,7 +121,7 @@ test('reads and patches a thread file and replays both committed tool results', 
   try {
     await writeFile(file, 'title\nold\nfooter\n')
 
-    const committed = await Effect.runPromise(
+    const { committed, nested } = await Effect.runPromise(
       Effect.gen(function* () {
         const loop = yield* AgentLoop
         const store = yield* ThreadStore
@@ -128,35 +131,69 @@ test('reads and patches a thread file and replays both committed tool results', 
 
         yield* loop.run(thread)
 
-        return modelHistory(yield* store.read(thread))
+        const events = yield* store.read(thread)
+
+        const names = new Map(
+          events.flatMap((event) =>
+            event._tag === 'ToolCallStarted' && event.nested
+              ? [[event.toolCallId, event.nested.name] as const]
+              : [],
+          ),
+        )
+
+        return {
+          committed: modelHistory(events),
+          nested: events.flatMap((event) =>
+            event._tag === 'ToolCallFinished' && event.nested
+              ? [{ name: names.get(event.toolCallId), outcome: event.outcome }]
+              : [],
+          ),
+        }
       }).pipe(Effect.provide(layer)),
     )
 
     expect(await readFile(file, 'utf8')).toBe('title\nnew\nfooter\n')
 
-    expect(committed.slice(1)).toMatchObject([
+    expect(nested).toEqual([
       {
-        _tag: 'ModelResponse',
-        items: [{ _tag: 'ToolCall', name: 'read', toolCallId: 'call_read' }],
-      },
-      {
-        _tag: 'ToolResult',
-        toolCallId: 'call_read',
+        name: 'read',
         outcome: {
           _tag: 'Completed',
           content: '2: old\n\n[More lines exist. Use offset=3 to continue.]',
         },
       },
       {
+        name: 'apply_patch',
+        outcome: {
+          _tag: 'Completed',
+          content: 'Success. Updated the following files:\nM fixture.txt\n',
+        },
+      },
+    ])
+
+    expect(committed.slice(1)).toMatchObject([
+      {
         _tag: 'ModelResponse',
-        items: [{ _tag: 'ToolCall', name: 'apply_patch', toolCallId: 'call_patch' }],
+        items: [{ _tag: 'ToolCall', name: 'exec', toolCallId: 'call_read' }],
+      },
+      {
+        _tag: 'ToolResult',
+        toolCallId: 'call_read',
+        outcome: {
+          _tag: 'Completed',
+          content: 'Script completed.\n2: old\n\n[More lines exist. Use offset=3 to continue.]',
+        },
+      },
+      {
+        _tag: 'ModelResponse',
+        items: [{ _tag: 'ToolCall', name: 'exec', toolCallId: 'call_patch' }],
       },
       {
         _tag: 'ToolResult',
         toolCallId: 'call_patch',
         outcome: {
           _tag: 'Completed',
-          content: 'Success. Updated the following files:\nM fixture.txt\n',
+          content: 'Script completed.\nSuccess. Updated the following files:\nM fixture.txt\n',
         },
       },
       { _tag: 'ModelResponse', items: [{ _tag: 'AssistantText', text: 'Updated.' }] },
@@ -170,12 +207,20 @@ test('reads and patches a thread file and replays both committed tool results', 
 
 const searchReplay = (requests: Array<ModelRequest>) => {
   const steps = [
-    [call('files', 'find', { query: 'rouetr.ts' })],
+    [call('exec', 'find', { code: 'text(await tools.files({ query: "rouetr.ts" }))' })],
     [
-      call('search', 'match', { pattern: '^export const route', path: 'router.ts' }),
-      call('search', 'bad-regex', { pattern: '(' }),
+      call('exec', 'match', {
+        code: [
+          'text(await tools.search({ pattern: "^export const route", path: "router.ts" }));',
+          'text(await tools.search({ pattern: "(" }).catch((error) => error.message));',
+        ].join('\n'),
+      }),
     ],
-    [call('read', 'inspect', { path: 'router.ts', offset: 2, lineNumbers: true })],
+    [
+      call('exec', 'inspect', {
+        code: 'text(await tools.read({ path: "router.ts", offset: 2, lineNumbers: true }))',
+      }),
+    ],
   ]
 
   return Layer.succeed(ModelProvider, {
@@ -202,7 +247,6 @@ test('replays file discovery, content matches, regex errors, and line reads to t
         thinking: 'off',
         speed: 'standard',
         systemPrompt: 'Locate the route definition.',
-        toolMode: 'direct',
       }),
       ToolWorkingDirectory.layer(directory),
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
@@ -224,40 +268,57 @@ test('replays file discovery, content matches, regex errors, and line reads to t
       'const home = "/"\nexport const route = () => home\n',
     )
 
-    await Effect.runPromise(
+    const events = await Effect.runPromise(
       Effect.gen(function* () {
         const loop = yield* AgentLoop
+        const store = yield* ThreadStore
         const thread = ThreadId.make('search-pipeline-thread')
 
         yield* loop.submit(thread, 'Find and read the route definition.', 'Interrupt')
 
         yield* loop.run(thread)
+
+        return yield* store.read(thread)
       }).pipe(Effect.provide(layer)),
     )
+
+    expect(
+      events.flatMap((event) =>
+        event._tag === 'ToolCallFinished' && event.nested ? [event.outcome] : [],
+      ),
+    ).toEqual([
+      { _tag: 'Completed', content: 'router.ts' },
+      { _tag: 'Completed', content: 'router.ts:2: export const route = () => home' },
+      {
+        _tag: 'Failed',
+        message: 'ripgrep: rg: regex parse error:\n    (?:()\n    ^\nerror: unclosed group',
+      },
+      { _tag: 'Completed', content: '2: export const route = () => home\n' },
+    ])
 
     expect(requests.at(1)?.messages.at(-1)).toMatchObject({
       _tag: 'ToolResult',
       toolCallId: 'find',
-      outcome: { _tag: 'Completed', content: 'router.ts' },
+      outcome: { _tag: 'Completed', content: 'Script completed.\nrouter.ts' },
     })
 
-    expect(requests.at(2)?.messages.slice(-2)).toMatchObject([
-      {
-        _tag: 'ToolResult',
-        toolCallId: 'match',
-        outcome: { _tag: 'Completed', content: 'router.ts:2: export const route = () => home' },
+    expect(requests.at(2)?.messages.at(-1)).toMatchObject({
+      _tag: 'ToolResult',
+      toolCallId: 'match',
+      outcome: {
+        _tag: 'Completed',
+        content:
+          'Script completed.\nrouter.ts:2: export const route = () => home\nripgrep: rg: regex parse error:\n    (?:()\n    ^\nerror: unclosed group',
       },
-      {
-        _tag: 'ToolResult',
-        toolCallId: 'bad-regex',
-        outcome: { _tag: 'Failed', message: expect.stringContaining('unclosed group') },
-      },
-    ])
+    })
 
     expect(requests.at(3)?.messages.at(-1)).toMatchObject({
       _tag: 'ToolResult',
       toolCallId: 'inspect',
-      outcome: { _tag: 'Completed', content: '2: export const route = () => home\n' },
+      outcome: {
+        _tag: 'Completed',
+        content: 'Script completed.\n2: export const route = () => home\n',
+      },
     })
   } finally {
     await rm(directory, { recursive: true, force: true })

@@ -220,6 +220,52 @@ test('waits for nested cleanup when terminating, even with zero yield time', asy
   })
 })
 
+test('lets in-flight nested calls settle before a cancel closes their cell', async () => {
+  const observed = await withCells(
+    Effect.gen(function* () {
+      const cells = yield* CodeModeCells
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const interrupted = yield* Deferred.make<void>()
+      const settled: Array<string> = []
+
+      yield* cells.start({
+        ...start('await tools.hold({})'),
+        tools: ['hold'],
+        invoke: () =>
+          signal(entered).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(Effect.sync(() => settled.push('returned'))),
+            Effect.onInterrupt(() =>
+              Effect.sync(() => settled.push('interrupted')).pipe(
+                Effect.andThen(signal(interrupted)),
+              ),
+            ),
+            Effect.as({ _tag: 'Completed', content: 'session' } as const),
+          ),
+      })
+
+      yield* Deferred.await(entered)
+
+      const closing = yield* Effect.forkChild(cells.closeRun(owner, 'Cancelled'), {
+        startImmediately: true,
+      })
+
+      yield* Effect.yieldNow.pipe(
+        Effect.repeat({ times: 100, while: () => !Deferred.isDoneUnsafe(interrupted) }),
+      )
+
+      yield* signal(release)
+
+      yield* Fiber.join(closing)
+
+      return settled
+    }),
+  )
+
+  expect(observed).toEqual(['returned'])
+})
+
 test('does not report completion if the terminal event cannot be committed', async () => {
   const store = Layer.effect(
     ThreadStore,

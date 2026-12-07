@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { ThreadEventData } from '@harness/contracts/thread-event'
+import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
 
 import {
   assistantText,
@@ -50,13 +51,16 @@ test('commits cancellation before tool results and keeps the run closed', async 
     const waiting = Deferred.makeUnsafe<void>()
 
     const before = scriptedProvider([
-      () => Stream.make(toolCall('wait')).pipe(Stream.concat(hold(waiting))),
+      () =>
+        Stream.make(toolCall('exec', 'cell', { code: 'await tools.hold({})' })).pipe(
+          Stream.concat(hold(waiting)),
+        ),
     ])
 
     const events = yield* loopScenario(
       before.layer,
       [
-        testTool('wait', {
+        testTool('hold', {
           lockMode: 'shared',
           run: () => signal(started).pipe(Effect.andThen(Effect.never)),
         }),
@@ -96,7 +100,9 @@ test('commits cancellation before tool results and keeps the run closed', async 
       database,
     )
 
-    return { events, reopened, runId: before.requestAt(0).runId, requests: after.requests }
+    const cellId = events.find((event) => event._tag === 'CellStarted')?.cellId
+
+    return { events, reopened, cellId, runId: before.requestAt(0).runId, requests: after.requests }
   })
 
   expect(
@@ -108,7 +114,13 @@ test('commits cancellation before tool results and keeps the run closed', async 
     {
       _tag: 'ToolCallFinished',
       runId: observed.runId,
-      toolCallId: 'wait',
+      toolCallId: 'cell',
+      outcome: { _tag: 'Completed', content: `Script running with cell ID ${observed.cellId}` },
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId: observed.runId,
+      nested: { cellId: observed.cellId, line: 1 },
       outcome: { _tag: 'Cancelled' },
     },
   ])
@@ -124,13 +136,17 @@ test('acknowledges durable cancellation when the run fails while settling', asyn
     const release = Deferred.makeUnsafe<void>()
 
     const provider = scriptedProvider([
-      () => Stream.make(toolCall('wait'), responseEnded('ToolUse')),
+      () =>
+        Stream.make(
+          toolCall('exec', 'cell', { code: 'await tools.hold({})' }),
+          responseEnded('ToolUse'),
+        ),
     ])
 
     const { run, cancel, events } = yield* loopScenario(
       provider.layer,
       [
-        testTool('wait', {
+        testTool('hold', {
           lockMode: 'shared',
           run: () =>
             signal(started).pipe(
@@ -375,7 +391,9 @@ test('keeps queued follow-up input out of a resumed run', async () => {
 
 test('rejects a repeated tool call ID after reopening SQLite', async () => {
   const observed = await withDatabase(function* (database, marker) {
-    const call = toolCall('write-marker', 'write-once')
+    const call = toolCall('exec', 'write-once', {
+      code: 'text(await tools["write-marker"]({}))',
+    })
 
     const tools = [
       testTool('write-marker', {
@@ -451,8 +469,13 @@ test('rejects a repeated tool call ID after reopening SQLite', async () => {
   expect(observed.events.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
     {
       runId: observed.initialRun,
-      toolCallId: 'write-once',
+      nested: { line: 1 },
       outcome: { _tag: 'Completed', content: 'wrote marker' },
+    },
+    {
+      runId: observed.initialRun,
+      toolCallId: 'write-once',
+      outcome: { _tag: 'Completed', content: 'Script completed.\nwrote marker' },
     },
   ])
 
@@ -558,56 +581,60 @@ describe('after a process crash', () => {
     observed = await recoverAfterCrash()
   })
 
-  test('retires started and unstarted calls after SIGKILL without running them again', () => {
+  test('retires the started nested call after SIGKILL without running it again', () => {
+    const cellId = observed.beforeRestart.find((event) => event._tag === 'CellStarted')?.cellId
+
     expect(observed.crashed).toEqual({ marker: 'x', signal: 'SIGKILL' })
 
     expect(
-      observed.beforeRestart
-        .filter((event) => event._tag === 'ToolCallStarted')
-        .map((event) => String(event.toolCallId)),
-    ).toEqual(['started'])
+      observed.beforeRestart.flatMap((event) =>
+        event._tag === 'ToolCallStarted' && event.nested
+          ? [[String(event.nested.cellId), event.nested.line, event.nested.name]]
+          : [],
+      ),
+    ).toEqual([
+      [String(cellId), 2, 'checkpoint'],
+      [String(cellId), 3, 'write-marker'],
+    ])
 
-    expect(observed.beforeRestart.filter((event) => event._tag === 'ToolCallFinished')).toEqual([])
+    expect(
+      observed.beforeRestart.filter((event) => event._tag === 'ToolCallFinished'),
+    ).toMatchObject([
+      {
+        toolCallId: 'cell',
+        outcome: { _tag: 'Completed', content: `Script running with cell ID ${cellId}` },
+      },
+      {
+        nested: { cellId, line: 2 },
+        outcome: { _tag: 'Completed', content: 'recorded before crash' },
+      },
+    ])
 
-    expect(observed.recovered.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
-      { toolCallId: ToolCallId.make('started'), outcome: { _tag: 'InterruptedByRestart' } },
-      { toolCallId: ToolCallId.make('waiting'), outcome: { _tag: 'NotRunAfterRestart' } },
+    expect(observed.recovered.slice(observed.beforeRestart.length)).toMatchObject([
+      {
+        _tag: 'ToolCallFinished',
+        nested: { cellId, line: 3 },
+        outcome: { _tag: 'InterruptedByRestart' },
+      },
+      { _tag: 'CellEnded', cellId, status: 'InterruptedByRestart' },
+      { _tag: 'ResponseEnded' },
+      { _tag: 'RunEnded' },
     ])
 
     expect(observed.markerAfterRecovery).toBe('x')
     expect(observed.requests).toHaveLength(1)
 
-    expect(
-      observed.requests[0]?.messages.filter((message) => message._tag === 'ToolResult'),
-    ).toEqual([
+    expect(observed.requests[0]?.messages.slice(-2)).toEqual([
       {
         _tag: 'ToolResult',
-        toolCallId: ToolCallId.make('started'),
-        outcome: { _tag: 'InterruptedByRestart' },
+        toolCallId: ToolCallId.make('cell'),
+        outcome: { _tag: 'Completed', content: `Script running with cell ID ${cellId}` },
       },
       {
-        _tag: 'ToolResult',
-        toolCallId: ToolCallId.make('waiting'),
-        outcome: { _tag: 'NotRunAfterRestart' },
+        _tag: 'RunNote',
+        text: `Restart interrupted cell ${cellId}. Its tools may have partly run. The cell was not replayed.`,
       },
     ])
-  })
-
-  test('recovers a call waiting for the exclusive lock as not run', () => {
-    expect(
-      observed.beforeRestart.find(
-        (event) =>
-          event._tag === 'ItemCompleted' &&
-          event.item._tag === 'ToolCall' &&
-          event.item.toolCallId === 'waiting',
-      ),
-    ).toMatchObject({ item: { _tag: 'ToolCall', toolCallId: 'waiting' } })
-
-    expect(
-      observed.recovered.filter(
-        (event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'waiting',
-      ),
-    ).toMatchObject([{ outcome: { _tag: 'NotRunAfterRestart' } }])
   })
 
   test('appends no recovery events on a third loop instance', () => {
@@ -615,4 +642,108 @@ describe('after a process crash', () => {
     expect(observed.third.events).toEqual(observed.recovered)
     expect(observed.thirdRequests).toEqual([])
   })
+})
+
+test('resumes a run saved with direct tool calls through code mode only', async () => {
+  const observed = await withDatabase(function* (database) {
+    const legacy = {
+      runId: 'legacy-run',
+      responseId: 'legacy-response',
+    }
+
+    const call = (toolCallId: string) => ({
+      _tag: 'ItemCompleted',
+      ...legacy,
+      item: { _tag: 'ToolCall', toolCallId, name: 'read', arguments: {} },
+    })
+
+    yield* Effect.flatMap(ThreadStore, (store) =>
+      store.appendBatch(
+        thread,
+        [
+          {
+            _tag: 'InputQueued',
+            inputId: 'legacy-input',
+            text: 'read twice',
+            delivery: 'Interrupt',
+            attachments: [],
+          },
+          { _tag: 'InputAccepted', inputId: 'legacy-input', runId: legacy.runId },
+          call('saved'),
+          { _tag: 'ToolCallStarted', runId: legacy.runId, toolCallId: 'saved' },
+          {
+            _tag: 'ToolCallFinished',
+            runId: legacy.runId,
+            toolCallId: 'saved',
+            outcome: { _tag: 'Completed', content: 'saved result' },
+          },
+          call('queued'),
+        ].map((event) => Schema.decodeUnknownSync(ThreadEventData)(event)),
+      ),
+    ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+    let reads = 0
+
+    const provider = scriptedProvider([
+      () =>
+        Stream.make(
+          toolCall('read', 'direct'),
+          toolCall('exec', 'cell', { code: 'text(await tools.read({}))' }),
+          responseEnded('ToolUse'),
+        ),
+      stop,
+    ])
+
+    yield* loopScenario(
+      provider.layer,
+      [
+        testTool('read', {
+          lockMode: 'shared',
+          run: () =>
+            Effect.sync(() => {
+              reads++
+
+              return 'fresh result'
+            }),
+        }),
+      ],
+      Effect.flatMap(AgentLoop, (loop) => loop.run(thread)),
+      database,
+    )
+
+    const results = (index: number) =>
+      provider
+        .requestAt(index)
+        .messages.flatMap((message) => (message._tag === 'ToolResult' ? [message] : []))
+
+    return { first: results(0), second: results(1), reads }
+  })
+
+  expect(observed.first).toEqual([
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('saved'),
+      outcome: { _tag: 'Completed', content: 'saved result' },
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('queued'),
+      outcome: { _tag: 'NotRunAfterRestart' },
+    },
+  ])
+
+  expect(observed.second.slice(2)).toEqual([
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('direct'),
+      outcome: { _tag: 'Failed', message: 'Unknown tool: read' },
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('cell'),
+      outcome: { _tag: 'Completed', content: 'Script completed.\nfresh result' },
+    },
+  ])
+
+  expect(observed.reads).toBe(1)
 })

@@ -32,6 +32,10 @@ const provider = fileURLToPath(
   new URL('../../../packages/provider-claude/src/claude-stub.fixture.ts', import.meta.url),
 )
 
+const cellWorker = fileURLToPath(
+  new URL('../../../packages/agent-loop/src/cell-worker.ts', import.meta.url),
+)
+
 const home = await realpath(await mkdtemp(join(tmpdir(), 'harness-cli-')))
 
 const binary = join(home, 'harness.js')
@@ -102,7 +106,6 @@ const seedThread = async (stateDirectory: string, model: string, directory = cwd
         model,
         thinking: 'medium',
         speed: 'standard',
-        toolMode: 'code',
       })
     }).pipe(Effect.provide(catalog)),
   )
@@ -308,6 +311,7 @@ beforeAll(async () => {
     mkdir(other),
     mkdir(bin),
     Bun.build({ entrypoints: [entrypoint], outdir: home, target: 'bun', naming: 'harness.js' }),
+    writeFile(join(home, 'cell-worker.ts'), `import ${JSON.stringify(cellWorker)}\n`),
   ])
 
   const git = Bun.spawnSync(['git', 'init', '-q', project])
@@ -587,17 +591,12 @@ describe('thread resume', () => {
   let launches: string
   let models: string
   let firstInput: ThreadEvent | undefined
+  let resumedHistory: ReadonlyArray<ThreadEvent>
 
   beforeAll(() =>
     withServer(resumeHome, {}, async () => {
       created = await result(
-        start(resumeHome, cwd, [
-          '--model',
-          'claude-opus-5-5',
-          '--tool-mode',
-          'direct',
-          '    first run\n',
-        ]),
+        start(resumeHome, cwd, ['--model', 'claude-opus-5-5', '    first run\n']),
       )
 
       id = threadFrom(created.err)
@@ -610,9 +609,11 @@ describe('thread resume', () => {
 
       await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
 
-      resumed = await result(start(resumeHome, other, ['--thread', id, 'ordered-read']))
+      resumed = await result(start(resumeHome, other, ['--thread', id, 'exec-read']))
 
       resumedPrompt = await readFile(promptFile, 'utf8')
+
+      resumedHistory = await readHistory(database, id)
 
       idle = await result(start(resumeHome, other, ['--thread', id]))
 
@@ -642,15 +643,27 @@ describe('thread resume', () => {
   })
 
   test('prints only assistant text to stdout and the run timeline to stderr', () => {
+    const [cell] = resumedHistory.flatMap((event) =>
+      event._tag === 'CellStarted' ? [event.cellId.slice(0, 8)] : [],
+    )
+
+    const [read] = resumedHistory.flatMap((event) =>
+      event._tag === 'ToolCallStarted' && event.nested ? [event.toolCallId.slice(0, 12)] : [],
+    )
+
     expect(resumed.out).toBe(
-      `Reading marker: ${'.'.repeat(300)}[{"id":"mcp-11","value":"marker from the project","failed":false}]`,
+      `Reading marker: ${'.'.repeat(300)}[{"id":"mcp-11","value":"Script completed.\\nmarker from the project","failed":false}]`,
     )
 
     expect(resumed.err.trimEnd().split('\n')).toEqual([
       `Thread ${id} in ${cwd}`,
       'Input accepted.',
-      'Call read (toolu_1): {"path":"marker.txt"}',
-      'Result (toolu_1) Completed: marker from the project',
+      String.raw`Call exec (toolu_1): {"code":"text(await tools.read({ path: \"marker.txt\" }))"}`,
+      `Cell ${cell} started.`,
+      `  Cell ${cell}, line 1: Call read (${read}): {"path":"marker.txt"}`,
+      `  Cell ${cell}, line 1: Result (${read}) Completed: marker from the project`,
+      `Cell ${cell} Completed.`,
+      'Result (toolu_1) Completed: Script completed. marker from the project',
       expect.stringContaining(`Resume: harness --thread ${id} | Responses: 2`),
     ])
   })
@@ -665,7 +678,6 @@ describe('thread resume', () => {
 })
 
 describe.each([
-  ['--tool-mode', 'direct'],
   ['--model', 'claude-opus-5-5'],
   ['--thinking', 'high'],
   ['--speed', 'fast'],
@@ -690,12 +702,12 @@ describe.each([
     expect(resumed).toMatchObject({
       code: 1,
       out: '',
-      err: expect.stringContaining('--model, --thinking, --speed, or --tool-mode'),
+      err: expect.stringContaining('--model, --thinking, or --speed'),
     })
 
     expect(saved).toMatchObject({
       _tag: 'Some',
-      value: { model: 'gpt-6.2-sol', thinking: 'medium', speed: 'standard', toolMode: 'code' },
+      value: { model: 'gpt-6.2-sol', thinking: 'medium', speed: 'standard' },
     })
   })
 })
@@ -711,7 +723,7 @@ describe('unavailable saved directory', () => {
     const { id, catalog, store } = await seedThread(state, 'claude-opus-5-5', directory)
 
     resumed = await withServer(state, {}, () =>
-      result(start(state, other, ['--thread', id, '--tool-mode', 'direct', 'new input'])),
+      result(start(state, other, ['--thread', id, '--thinking', 'high', 'new input'])),
     )
 
     history = await Effect.runPromise(
@@ -731,13 +743,13 @@ describe('unavailable saved directory', () => {
     })
 
     expect(history).toEqual([])
-    expect(saved).toMatchObject({ _tag: 'Some', value: { toolMode: 'code' } })
+    expect(saved).toMatchObject({ _tag: 'Some', value: { thinking: 'medium' } })
   })
 })
 
 describe('an unreadable attachment on resume', () => {
   const state = join(home, 'unreadable-attachment')
-  const flags = ['--tool-mode', 'direct', '--attach', join(state, 'missing.png')]
+  const flags = ['--thinking', 'high', '--attach', join(state, 'missing.png')]
   let resumed: Awaited<ReturnType<typeof result>>
   let saved: Option.Option<StoredThread>
 
@@ -755,7 +767,7 @@ describe('an unreadable attachment on resume', () => {
 
   test('refuses the input before it saves the named settings', () => {
     expect(resumed).toMatchObject({ code: 1, out: '' })
-    expect(saved).toMatchObject({ _tag: 'Some', value: { toolMode: 'code' } })
+    expect(saved).toMatchObject({ _tag: 'Some', value: { thinking: 'medium' } })
   })
 })
 

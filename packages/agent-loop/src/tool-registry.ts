@@ -53,7 +53,6 @@ type ToolExecution = {
   readonly run: (
     context: ToolContext,
     stop?: ToolStop,
-    direct?: boolean,
   ) => Effect.Effect<ToolOutput, ToolFailure | ToolStopped>
 }
 
@@ -111,7 +110,6 @@ export const defineTool = <A, O extends ToolOutput>({
   scriptInputKey,
   allowExtraArguments = false,
   run,
-  renderDirect,
   fileOperations,
 }: DefinitionInput<A> & {
   readonly lockMode: ToolLockMode | ((args: A) => ToolLockMode)
@@ -122,7 +120,6 @@ export const defineTool = <A, O extends ToolOutput>({
     context: ToolContext,
     stop?: ToolStop,
   ) => Effect.Effect<O, ToolFailure | ToolStopped>
-  readonly renderDirect?: (output: O) => string
   readonly fileOperations?: (args: A) => ReadonlyArray<FileOperation>
 }): Tool => {
   const options = { onExcessProperty: allowExtraArguments ? 'ignore' : 'error' } as const
@@ -152,10 +149,7 @@ export const defineTool = <A, O extends ToolOutput>({
         ),
         Effect.map((args): ToolExecution => ({
           lockMode: typeof lockMode === 'function' ? lockMode(args) : lockMode,
-          run: (context, stop, direct) =>
-            run(args, context, stop).pipe(
-              Effect.map((output) => (direct && renderDirect ? renderDirect(output) : output)),
-            ),
+          run: (context, stop) => run(args, context, stop),
         })),
       ),
   }

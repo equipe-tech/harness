@@ -17,7 +17,7 @@ import type { ProviderEvent } from './model-provider.ts'
 import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 
-const longAnswer = `long answer ${'x'.repeat(2400)}`
+const longAnswer = `long answer ${'x'.repeat(4000)}`
 
 const summary = [
   '# Compacted history',
@@ -33,19 +33,21 @@ const summary = [
   'Recorded excerpts not shown: 1.',
 ].join('\n')
 
-const nearTheWindow: ProviderEvent = {
+const measuredEnd = (input: number): ProviderEvent => ({
   _tag: 'ResponseEnded',
   stopReason: 'Stop',
   unfinished: false,
-  usage: { input: 900, output: 10, cacheRead: 0, cacheWrite: 0 },
-}
+  usage: { input, output: 10, cacheRead: 0, cacheWrite: 0 },
+})
+
+const nearTheWindow = measuredEnd(900)
 
 const partialText: ProviderEvent = { _tag: 'TextDelta', text: 'partial' }
 
 const overflow = () =>
   Stream.fail(new ProviderError({ reason: 'ContextOverflow', message: 'Fixture overflow.' }))
 
-const answerLong = () => Stream.make(assistantText(longAnswer), responseEnded())
+const answerLong = () => Stream.make(assistantText(longAnswer), measuredEnd(400))
 
 const converse = (provider: ReturnType<typeof scriptedProvider>, inputs: ReadonlyArray<string>) =>
   runWithLoop(

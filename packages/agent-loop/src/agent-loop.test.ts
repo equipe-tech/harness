@@ -20,8 +20,20 @@ import { AgentLoop } from './agent-loop.ts'
 import { modelToolDefinitions } from './code-mode-tools.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
+import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { Tool } from './tool-registry.ts'
+
+const handle = (messages: ReadonlyArray<ModelMessage>) => {
+  const result = messages.findLast((message) => message._tag === 'ToolResult')
+  const content = result?.outcome._tag === 'Completed' ? result.outcome.content : undefined
+
+  if (typeof content !== 'string' || !content.startsWith('Script running with cell ID ')) {
+    throw new Error(`Expected a yielded cell, got ${JSON.stringify(result)}.`)
+  }
+
+  return content.split('\n')[0]?.slice('Script running with cell ID '.length) ?? ''
+}
 
 test('estimates and sends one built-in ask even when the work registry declares that name', async () => {
   const provider = scriptedProvider([stop])
@@ -45,18 +57,19 @@ test('estimates and sends one built-in ask even when the work registry declares 
   const request = provider.requestAt(0)
   const estimation = modelToolDefinitions(tools.map(({ definition }) => definition))
 
-  expect(request.tools.map(({ name }) => name)).toEqual(['read', 'ask'])
-  expect(estimation.direct).toEqual(request.tools)
-  expect(estimation.code.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
-  expect(estimation.code[0]?.description).not.toContain('tools.ask(')
+  expect(request.tools.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
+  expect(estimation).toEqual(request.tools)
+  expect(estimation[0]?.description).not.toContain('tools.ask(')
 })
 
 test('interrupts a response without discarding closed items or stopping started tools', async () => {
   const started = Deferred.makeUnsafe<void>()
+  const continued = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()
   const waiting = Deferred.makeUnsafe<void>()
   const stopped = Deferred.makeUnsafe<void>()
   const openDraft: ProviderEvent = { _tag: 'TextDelta', text: 'unfinished draft' }
+  const code = 'text(await tools.read({}))'
 
   const reasoning: ProviderEvent = {
     _tag: 'ItemClosed',
@@ -65,10 +78,19 @@ test('interrupts a response without discarding closed items or stopping started 
 
   const provider = scriptedProvider([
     () =>
-      Stream.make(reasoning, assistantText('saved text'), toolCall('read'), openDraft).pipe(
-        Stream.concat(hold(waiting)),
-        Stream.ensuring(signal(stopped)),
-      ),
+      Stream.make(
+        reasoning,
+        assistantText('saved text'),
+        toolCall('exec', 'cell', { code }),
+        openDraft,
+      ).pipe(Stream.concat(hold(waiting)), Stream.ensuring(signal(stopped))),
+    ({ messages }) =>
+      Stream.fromEffect(
+        signal(continued).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.as(toolCall('wait', 'collect', { cell_id: handle(messages) })),
+        ),
+      ).pipe(Stream.concat(Stream.make(responseEnded('ToolUse')))),
     stop,
   ])
 
@@ -105,6 +127,8 @@ test('interrupts a response without discarding closed items or stopping started 
 
       yield* Deferred.await(stopped)
 
+      yield* Deferred.await(continued)
+
       const beforeRelease = yield* store.read(thread)
 
       yield* signal(release)
@@ -122,19 +146,25 @@ test('interrupts a response without discarding closed items or stopping started 
 
   const initial = provider.requestAt(0)
   const next = provider.requestAt(1)
+  const cellId = handle(next.messages)
 
   expect(initial).toMatchObject({
     model: 'stub',
     thinking: 'low',
     speed: 'fast',
     systemPrompt: 'Fixture prompt',
-    tools: [
-      { name: 'read', description: 'Run read', inputSchema: { type: 'object' } },
-      { name: 'ask' },
-    ],
+    tools: [{ name: 'exec' }, { name: 'wait' }, { name: 'ask' }],
   })
 
-  expect(Object.keys(initial.tools[0] ?? {}).sort()).toEqual(['description', 'inputSchema', 'name'])
+  expect(initial.tools[0]?.description).toContain(
+    'tools.read(args: Record<string, unknown>): Promise<unknown>\nRun read',
+  )
+
+  expect(initial.tools.map((tool) => Object.keys(tool).sort())).toEqual([
+    ['description', 'format', 'inputSchema', 'name'],
+    ['description', 'inputSchema', 'name'],
+    ['description', 'inputSchema', 'name'],
+  ])
 
   expect(published).toEqual([
     {
@@ -152,25 +182,34 @@ test('interrupts a response without discarding closed items or stopping started 
     text: 'read that instead',
   })
 
-  expect(JSON.stringify(events)).not.toContain('unfinished draft')
-  expect(beforeRelease.filter((event) => event._tag === 'InputAccepted')).toHaveLength(1)
-
   expect(
-    events.find((event) => event._tag === 'InputAccepted' && event.inputId === queued),
+    beforeRelease.find((event) => event._tag === 'InputAccepted' && event.inputId === queued),
   ).toMatchObject({ runId: initial.runId })
 
   expect(
-    events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item),
+    beforeRelease.filter((event) => event._tag === 'ToolCallStarted' && event.nested),
+  ).toMatchObject([{ nested: { cellId, line: 1, name: 'read', arguments: {} } }])
+
+  expect(
+    beforeRelease.filter((event) => event._tag === 'ToolCallFinished' && event.nested),
+  ).toEqual([])
+
+  expect(JSON.stringify(events)).not.toContain('unfinished draft')
+
+  expect(
+    events
+      .filter((event) => event._tag === 'ItemCompleted')
+      .filter(({ responseId }) => responseId === initial.responseId)
+      .map(({ item }) => item),
   ).toEqual([
     { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
     { _tag: 'AssistantText', text: 'saved text' },
-    { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: {} },
+    { _tag: 'ToolCall', toolCallId: ToolCallId.make('cell'), name: 'exec', arguments: { code } },
   ])
 
-  expect(events.find((event) => event._tag === 'ToolCallFinished')).toMatchObject({
-    toolCallId: ToolCallId.make('read'),
-    outcome: { _tag: 'Completed', content: 'contents' },
-  })
+  expect(events.filter((event) => event._tag === 'ToolCallFinished' && event.nested)).toMatchObject(
+    [{ nested: { cellId, line: 1 }, outcome: { _tag: 'Completed', content: 'contents' } }],
+  )
 
   expect(next.messages).toEqual([
     { _tag: 'UserMessage', attachments: [], text: 'read this' },
@@ -180,16 +219,27 @@ test('interrupts a response without discarding closed items or stopping started 
       items: [
         { _tag: 'Reasoning', text: 'thought', signature: { model: 'stub', value: 'signature' } },
         { _tag: 'AssistantText', text: 'saved text' },
-        { _tag: 'ToolCall', toolCallId: ToolCallId.make('read'), name: 'read', arguments: {} },
+        {
+          _tag: 'ToolCall',
+          toolCallId: ToolCallId.make('cell'),
+          name: 'exec',
+          arguments: { code },
+        },
       ],
     },
     {
       _tag: 'ToolResult',
-      toolCallId: ToolCallId.make('read'),
-      outcome: { _tag: 'Completed', content: 'contents' },
+      toolCallId: ToolCallId.make('cell'),
+      outcome: { _tag: 'Completed', content: `Script running with cell ID ${cellId}` },
     },
     { _tag: 'UserMessage', attachments: [], text: 'read that instead' },
   ])
+
+  expect(provider.requestAt(2).messages.at(-1)).toEqual({
+    _tag: 'ToolResult',
+    toolCallId: ToolCallId.make('collect'),
+    outcome: { _tag: 'Completed', content: 'Script completed.\ncontents' },
+  })
 })
 
 test('commits the usage of each ended response with its model and prompt size', async () => {
@@ -231,7 +281,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       responseId: request.responseId,
       model: 'stub',
       usage,
-      promptCharacters: 411,
+      promptCharacters: 2309,
     },
   ])
 })
@@ -430,13 +480,15 @@ test('records cancellation once and tells the next model request', async () => {
   const interrupted = Deferred.makeUnsafe<void>()
   const waiting = Deferred.makeUnsafe<void>()
 
+  const code = 'await tools.block({})'
+
   const provider = scriptedProvider([
-    () => Stream.make(toolCall('wait')).pipe(Stream.concat(hold(waiting))),
+    () => Stream.make(toolCall('exec', 'cell', { code })).pipe(Stream.concat(hold(waiting))),
     stop,
   ])
 
   const tools: Array<Tool> = [
-    testTool('wait', {
+    testTool('block', {
       lockMode: 'exclusive',
       run: () =>
         signal(started).pipe(
@@ -478,19 +530,49 @@ test('records cancellation once and tells the next model request', async () => {
 
   expect(toolInterrupted).toBe(true)
 
-  expect(events.slice(-2)).toMatchObject([
-    { _tag: 'RunCancelled', runId: provider.requestAt(0).runId },
-    { _tag: 'ToolCallFinished', toolCallId: 'wait', outcome: { _tag: 'Cancelled' } },
+  const runId = provider.requestAt(0).runId
+  const cellId = handle(provider.requestAt(1).messages.slice(0, 3))
+
+  expect(events.filter((event) => event._tag === 'RunCancelled')).toHaveLength(1)
+
+  expect(events.slice(-4)).toMatchObject([
+    { _tag: 'RunCancelled', runId },
+    {
+      _tag: 'ToolCallFinished',
+      toolCallId: 'cell',
+      outcome: { _tag: 'Completed', content: `Script running with cell ID ${cellId}` },
+    },
+    {
+      _tag: 'ToolCallFinished',
+      nested: { cellId, line: 1 },
+      outcome: { _tag: 'Cancelled' },
+    },
+    { _tag: 'CellEnded', runId, cellId, status: 'Interrupted' },
   ])
 
   expect(
     events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item._tag),
   ).toEqual(['ToolCall'])
 
-  expect(provider.requestAt(1).messages).toMatchObject([
+  expect(provider.requestAt(1).messages).toEqual([
     { _tag: 'UserMessage', attachments: [], text: 'wait for this' },
-    { _tag: 'ModelResponse' },
-    { _tag: 'ToolResult', toolCallId: 'wait', outcome: { _tag: 'Cancelled' } },
+    {
+      _tag: 'ModelResponse',
+      responseId: provider.requestAt(0).responseId,
+      items: [
+        {
+          _tag: 'ToolCall',
+          toolCallId: ToolCallId.make('cell'),
+          name: 'exec',
+          arguments: { code },
+        },
+      ],
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('cell'),
+      outcome: { _tag: 'Completed', content: `Script running with cell ID ${cellId}` },
+    },
     {
       _tag: 'RunNote',
       text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
@@ -542,11 +624,13 @@ test('cancels a run left open by a provider failure', async () => {
   expect(provider.requests).toHaveLength(1)
 })
 
+const readCell = { code: 'await tools.read({})' }
+
 test('discards an open item at the output limit and runs closed tool calls', async () => {
   const provider = scriptedProvider([
     () =>
       Stream.make(
-        toolCall('read'),
+        toolCall('exec', 'cell', readCell),
         { _tag: 'TextDelta', text: 'truncated' } satisfies ProviderEvent,
         responseEnded('Length'),
       ),
@@ -572,19 +656,30 @@ test('discards an open item at the output limit and runs closed tool calls', asy
     events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item._tag),
   ).toEqual(['ToolCall'])
 
+  expect(JSON.stringify(events)).not.toContain('truncated')
+
+  expect(events.filter((event) => event._tag === 'ToolCallFinished' && event.nested)).toMatchObject(
+    [{ nested: { line: 1 }, outcome: { _tag: 'Completed', content: 'kept' } }],
+  )
+
   expect(provider.requestAt(1).messages).toEqual([
     { _tag: 'UserMessage', attachments: [], text: 'read this' },
     {
       _tag: 'ModelResponse',
       responseId: provider.requestAt(0).responseId,
       items: [
-        { _tag: 'ToolCall', name: 'read', toolCallId: ToolCallId.make('read'), arguments: {} },
+        {
+          _tag: 'ToolCall',
+          name: 'exec',
+          toolCallId: ToolCallId.make('cell'),
+          arguments: readCell,
+        },
       ],
     },
     {
       _tag: 'ToolResult',
-      toolCallId: ToolCallId.make('read'),
-      outcome: { _tag: 'Completed', content: 'kept' },
+      toolCallId: ToolCallId.make('cell'),
+      outcome: { _tag: 'Completed', content: 'Script completed.\nkept' },
     },
   ])
 })
@@ -592,7 +687,7 @@ test('discards an open item at the output limit and runs closed tool calls', asy
 test('resumes a failed provider response from committed items', async () => {
   const provider = scriptedProvider([
     () =>
-      Stream.make(assistantText('saved'), toolCall('read'), {
+      Stream.make(assistantText('saved'), toolCall('exec', 'cell', readCell), {
         _tag: 'TextDelta',
         text: 'incomplete',
       } satisfies ProviderEvent).pipe(
@@ -625,10 +720,10 @@ test('resumes a failed provider response from committed items', async () => {
   expect(failure._tag).toBe('ProviderError')
 
   expect(
-    events
-      .filter((event) => event._tag === 'ToolCallStarted')
-      .map((event) => String(event.toolCallId)),
-  ).toEqual(['read'])
+    events.flatMap((event) =>
+      event._tag === 'ToolCallStarted' ? [event.nested?.name ?? String(event.toolCallId)] : [],
+    ),
+  ).toEqual(['cell', 'read'])
 
   expect(provider.requestAt(1).messages).toEqual([
     { _tag: 'UserMessage', attachments: [], text: 'read this' },
@@ -637,13 +732,18 @@ test('resumes a failed provider response from committed items', async () => {
       responseId: provider.requestAt(0).responseId,
       items: [
         { _tag: 'AssistantText', text: 'saved' },
-        { _tag: 'ToolCall', name: 'read', toolCallId: ToolCallId.make('read'), arguments: {} },
+        {
+          _tag: 'ToolCall',
+          name: 'exec',
+          toolCallId: ToolCallId.make('cell'),
+          arguments: readCell,
+        },
       ],
     },
     {
       _tag: 'ToolResult',
-      toolCallId: ToolCallId.make('read'),
-      outcome: { _tag: 'Completed', content: 'kept' },
+      toolCallId: ToolCallId.make('cell'),
+      outcome: { _tag: 'Completed', content: 'Script completed.\nkept' },
     },
   ])
 })

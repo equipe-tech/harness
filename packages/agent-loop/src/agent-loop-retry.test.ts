@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Duration, Effect, Fiber, Stream } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
   assistantText,
+  loopLayer,
   responseEnded,
   runWithLoop,
   scriptedProvider,
@@ -43,59 +44,85 @@ const afterOneSecond = (
 
 const readTool = testTool('read', { lockMode: 'shared', run: () => Effect.succeed('kept') })
 
+const readCell = { code: 'await tools.read({})' }
+
 test('retries a failed response after its wait and continues from the closed items', async () => {
   const ready = Deferred.makeUnsafe<void>()
+  const scheduled = Deferred.makeUnsafe<void>()
   const openDraft: ProviderEvent = { _tag: 'TextDelta', text: 'incomplete' }
 
   const provider = scriptedProvider([
     () =>
       afterOneSecond(
         ready,
-        Stream.make(assistantText('saved'), toolCall('read'), openDraft).pipe(
+        Stream.make(assistantText('saved'), toolCall('exec', 'cell', readCell), openDraft).pipe(
           Stream.concat(streamFailed),
         ),
       ),
     stop,
   ])
 
-  const { beforeWaitEnds, events } = await runWithLoop(
-    provider.layer,
-    [readTool],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
+  const signalledStore = Layer.effect(
+    ThreadStore,
+    ThreadStore.use((store) =>
+      Effect.succeed(
+        ThreadStore.of({
+          ...store,
+          append: (id, event) =>
+            store
+              .append(id, event)
+              .pipe(
+                Effect.tap(() =>
+                  event._tag === 'ResponseRetryScheduled' ? signal(scheduled) : Effect.void,
+                ),
+              ),
+        }),
+      ),
+    ),
+  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
 
-      yield* loop.submit(thread, 'read this', 'Interrupt')
+  const { beforeWaitEnds, events } = await Effect.gen(function* () {
+    const loop = yield* AgentLoop
+    const store = yield* ThreadStore
 
-      const running = yield* loop.run(thread).pipe(Effect.forkChild)
+    yield* loop.submit(thread, 'read this', 'Interrupt')
 
-      yield* Deferred.await(ready)
+    const running = yield* loop.run(thread).pipe(Effect.forkChild)
 
-      yield* TestClock.adjust('1 second')
+    yield* Deferred.await(ready)
 
-      yield* TestClock.adjust('999 millis')
+    yield* TestClock.adjust('1 second')
 
-      const beforeWaitEnds = provider.requests.length
+    yield* Deferred.await(scheduled)
 
-      yield* TestClock.adjust('1001 millis')
+    yield* TestClock.adjust('999 millis')
 
-      yield* Fiber.join(running)
+    const beforeWaitEnds = provider.requests.length
 
-      return { beforeWaitEnds, events: yield* store.read(thread) }
-    }).pipe(Effect.provide(TestClock.layer())),
+    yield* TestClock.adjust('1001 millis')
+
+    yield* Fiber.join(running)
+
+    return { beforeWaitEnds, events: yield* store.read(thread) }
+  }).pipe(
+    Effect.provide(TestClock.layer()),
+    Effect.scoped,
+    Effect.provide(loopLayer(provider.layer, [readTool], signalledStore)),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
   )
 
   const failed = provider.requestAt(0)
   const retry = provider.requestAt(1)
-  const scheduled = events.filter((event) => event._tag === 'ResponseRetryScheduled')
+  const scheduledEvents = events.filter((event) => event._tag === 'ResponseRetryScheduled')
 
   expect(beforeWaitEnds).toBe(1)
 
-  expect(scheduled).toMatchObject([
+  expect(scheduledEvents).toMatchObject([
     { runId: failed.runId, responseId: failed.responseId, reason: 'StreamFailed', attempt: 1 },
   ])
 
-  expect(scheduled.map(({ retryAt }) => retryAt >= 2000 && retryAt <= 3000)).toEqual([true])
+  expect(scheduledEvents.map(({ retryAt }) => retryAt >= 2000 && retryAt <= 3000)).toEqual([true])
   expect(retry.runId).toBe(failed.runId)
 
   expect(retry.messages).toEqual([
@@ -105,17 +132,27 @@ test('retries a failed response after its wait and continues from the closed ite
       responseId: failed.responseId,
       items: [
         { _tag: 'AssistantText', text: 'saved' },
-        { _tag: 'ToolCall', name: 'read', toolCallId: ToolCallId.make('read'), arguments: {} },
+        {
+          _tag: 'ToolCall',
+          name: 'exec',
+          toolCallId: ToolCallId.make('cell'),
+          arguments: readCell,
+        },
       ],
     },
     {
       _tag: 'ToolResult',
-      toolCallId: ToolCallId.make('read'),
-      outcome: { _tag: 'Completed', content: 'kept' },
+      toolCallId: ToolCallId.make('cell'),
+      outcome: { _tag: 'Completed', content: 'Script completed.\nkept' },
     },
   ])
 
-  expect(events.filter((event) => event._tag === 'ToolCallStarted')).toHaveLength(1)
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallStarted' ? [event.nested?.name ?? String(event.toolCallId)] : [],
+    ),
+  ).toEqual(['cell', 'read'])
+
   expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: failed.runId })
 })
 
@@ -169,8 +206,9 @@ test('retries a stream that ends without a response end from the closed item', a
 
 test('rejects a tool call ID that a retry repeats and runs the tool once', async () => {
   const provider = scriptedProvider([
-    () => Stream.make(toolCall('read')).pipe(Stream.concat(rateLimitedWithoutWait)),
-    () => Stream.make(toolCall('read'), responseEnded('ToolUse')),
+    () =>
+      Stream.make(toolCall('exec', 'cell', readCell)).pipe(Stream.concat(rateLimitedWithoutWait)),
+    () => Stream.make(toolCall('exec', 'cell', readCell), responseEnded('ToolUse')),
   ])
 
   const { failure, events } = await runWithLoop(
@@ -188,7 +226,18 @@ test('rejects a tool call ID that a retry repeats and runs the tool once', async
 
   expect(failure).toMatchObject({ _tag: 'ProviderError', reason: 'DuplicateToolCall' })
   expect(provider.requests).toHaveLength(2)
-  expect(events.filter((event) => event._tag === 'ToolCallStarted')).toHaveLength(1)
+
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallStarted' ? [event.nested?.name ?? String(event.toolCallId)] : [],
+    ),
+  ).toEqual(['cell', 'read'])
+
+  expect(
+    events.filter((event) => event._tag === 'ItemCompleted').map((event) => event.item),
+  ).toEqual([
+    { _tag: 'ToolCall', name: 'exec', toolCallId: ToolCallId.make('cell'), arguments: readCell },
+  ])
 })
 
 test('fails the run after three retries and leaves it open', async () => {
@@ -378,15 +427,22 @@ test('ends the wait for interrupt input and keeps the count of retries', async (
 
 test('retries without a wait when interrupt input arrived before the failure settled', async () => {
   const ready = Deferred.makeUnsafe<void>()
+  const entered = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()
 
   const slowTool = testTool('slow', {
     lockMode: 'shared',
-    run: () => Deferred.await(release).pipe(Effect.as('done')),
+    run: () => signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as('done')),
   })
 
   const provider = scriptedProvider([
-    () => afterOneSecond(ready, Stream.make(toolCall('slow')).pipe(Stream.concat(streamFailed))),
+    () =>
+      afterOneSecond(
+        ready,
+        Stream.make(toolCall('exec', 'cell', { code: 'await tools.slow({})' })).pipe(
+          Stream.concat(streamFailed),
+        ),
+      ),
     stop,
   ])
 
@@ -404,6 +460,8 @@ test('retries without a wait when interrupt input arrived before the failure set
       yield* Deferred.await(ready)
 
       yield* TestClock.adjust('1 second')
+
+      yield* Deferred.await(entered)
 
       yield* loop.submit(thread, 'a correction', 'Interrupt')
 

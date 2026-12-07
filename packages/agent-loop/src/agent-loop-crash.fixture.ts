@@ -22,21 +22,7 @@ const crash = Stream.fromEffect(Effect.sync(() => process.kill(process.pid, 'SIG
   Stream.drain,
 )
 
-const mode = Bun.argv[4] === 'code-mode' ? 'code-mode' : 'direct'
-
-const direct = [
-  () =>
-    Stream.make(toolCall('write-marker', 'started')).pipe(
-      Stream.concat(
-        Stream.fromEffect(
-          Deferred.await(started).pipe(Effect.as(toolCall('write-marker', 'waiting'))),
-        ),
-      ),
-      Stream.concat(crash),
-    ),
-]
-
-const codeMode = [
+const provider = scriptedProvider([
   () =>
     Stream.make(
       toolCall('exec', 'cell', {
@@ -45,9 +31,7 @@ const codeMode = [
       responseEnded('ToolUse'),
     ),
   () => Stream.fromEffect(Deferred.await(started)).pipe(Stream.drain, Stream.concat(crash)),
-]
-
-const provider = scriptedProvider(mode === 'code-mode' ? codeMode : direct)
+])
 
 const tools = [
   testTool('checkpoint', {
@@ -68,5 +52,5 @@ await Effect.runPromise(
     yield* loop.submit(thread, 'write a marker', 'Interrupt')
 
     yield* loop.run(thread)
-  }).pipe(Effect.provide(loopLayer(provider.layer, tools, database, undefined, undefined, mode))),
+  }).pipe(Effect.provide(loopLayer(provider.layer, tools, database))),
 )

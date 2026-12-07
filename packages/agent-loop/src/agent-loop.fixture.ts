@@ -70,7 +70,6 @@ export const loopLayer = (
   store: string | Layer.Layer<ThreadStore, ThreadStoreError> = ':memory:',
   directories = ToolWorkingDirectory.layer(process.cwd()),
   spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-  toolMode: 'direct' | 'code-mode' = 'direct',
 ) => {
   const settings = {
     model: 'stub',
@@ -88,7 +87,7 @@ export const loopLayer = (
         directories,
         spill,
         typeof store === 'string' ? ThreadStore.sqlite(store) : store,
-        Layer.succeed(ModelSettings, toolMode === 'direct' ? { ...settings, toolMode } : settings),
+        Layer.succeed(ModelSettings, settings),
       ),
     ),
   )

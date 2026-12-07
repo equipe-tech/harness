@@ -51,7 +51,6 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
         model: 'stub',
         thinking: 'low',
         speed: 'standard',
-        toolMode: 'code',
       }),
     ).pipe(Effect.provide(threadCatalogLayer(database)))
 

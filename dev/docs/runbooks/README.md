@@ -16,6 +16,7 @@ The harness has no live system yet. Add each runbook to this table.
 
 | Area | Runbook | Task |
 | --- | --- | --- |
+| Thread catalog | [Downgrade below code mode only](downgrade-before-code-mode-only.md) | Restore `tool_mode` so that an older build can open the thread database |
 
 ## Write a runbook
 

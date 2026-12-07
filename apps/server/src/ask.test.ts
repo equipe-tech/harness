@@ -75,7 +75,6 @@ const seed = (events: ReadonlyArray<ThreadEventData>) =>
         model: 'stub',
         thinking: 'low',
         speed: 'standard',
-        toolMode: 'code',
       }),
     ).pipe(Effect.provide(threadCatalogLayer(database)))
 

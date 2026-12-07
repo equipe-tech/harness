@@ -38,10 +38,10 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
     },
   ]
 
-  const row = { model: 'stub', systemPrompt: '', toolMode: 'direct' as const }
+  const row = { model: 'stub', systemPrompt: '' }
 
   expect([
     contextPercent({ ...row, coordinator: null }, history, sources),
     contextPercent({ ...row, coordinator: ThreadId.make('coordinator') }, history, sources),
-  ]).toEqual([22, 10])
+  ]).toEqual([68, 56])
 })

@@ -28,7 +28,6 @@ type ModelConfiguration = {
   readonly thinking: ThinkingLevel
   readonly speed: Speed
   readonly systemPrompt: string
-  readonly toolMode?: 'code-mode' | 'direct'
 }
 
 export class ModelSettings extends Context.Service<ModelSettings, ModelConfiguration>()(

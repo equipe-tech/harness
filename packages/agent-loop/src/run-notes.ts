@@ -1,0 +1,70 @@
+import type { RunId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+
+import type { ModelMessage } from './thread-projections.ts'
+
+export type RetainedSessions = ReadonlyMap<RunId, ReadonlyArray<number>>
+
+export const retainedSessions = (events: ReadonlyArray<ThreadEvent>): RetainedSessions => {
+  const sessions = new Map<RunId, Array<number>>()
+
+  for (const event of events) {
+    if (event._tag === 'CommandSessionOpened') {
+      sessions.set(event.runId, [...(sessions.get(event.runId) ?? []), event.sessionId])
+    } else if (event._tag === 'CommandSessionClosed') {
+      sessions.set(
+        event.runId,
+        (sessions.get(event.runId) ?? []).filter((id) => id !== event.sessionId),
+      )
+    }
+  }
+
+  return sessions
+}
+
+const cancellationNote = (sessions: ReadonlyArray<number>) =>
+  sessions.length === 0
+    ? 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.'
+    : `The user cancelled the run. Tools may have partly run. The run left command sessions ${sessions.join(', ')} running. Use write_stdin to poll or stop them.`
+
+export const runNote = (
+  event: ThreadEvent,
+  sessions: RetainedSessions,
+):
+  | {
+      readonly runId: RunId
+      readonly message: Extract<ModelMessage, { _tag: 'RunNote' }>
+    }
+  | undefined => {
+  if (event._tag === 'RunCancelled') {
+    return {
+      runId: event.runId,
+      message: {
+        _tag: 'RunNote',
+        text: cancellationNote(sessions.get(event.runId) ?? []),
+      },
+    }
+  }
+
+  if (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart') {
+    return {
+      runId: event.runId,
+      message: {
+        _tag: 'RunNote',
+        text: `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed.`,
+      },
+    }
+  }
+
+  if (event._tag === 'CommandSessionClosed' && event.reason === 'Lost') {
+    return {
+      runId: event.runId,
+      message: {
+        _tag: 'RunNote',
+        text: `Harness no longer holds command session ${event.sessionId}. Its session ID no longer works. Start the command again if you still need it.`,
+      },
+    }
+  }
+
+  return undefined
+}

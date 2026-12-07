@@ -135,7 +135,6 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
       model,
       cwd: directory,
       systemPrompt: 'Fixture',
-      toolMode: 'direct',
     })
 
   const id = yield* create()

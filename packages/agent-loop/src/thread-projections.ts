@@ -4,6 +4,7 @@ import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
 import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
+import { retainedSessions, runNote } from './run-notes.ts'
 import { projectPendingQuestion, projectPendingTasks, projectThreadRun } from './thread-status.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
@@ -104,51 +105,11 @@ const responseEntry = (
   }
 }
 
-export const runNote = (
-  event: ThreadEvent,
-):
-  | {
-      readonly runId: RunId
-      readonly message: Extract<ModelMessage, { _tag: 'RunNote' }>
-    }
-  | undefined => {
-  if (event._tag === 'RunCancelled') {
-    return {
-      runId: event.runId,
-      message: {
-        _tag: 'RunNote',
-        text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
-      },
-    }
-  }
-
-  if (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart') {
-    return {
-      runId: event.runId,
-      message: {
-        _tag: 'RunNote',
-        text: `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed.`,
-      },
-    }
-  }
-
-  if (event._tag === 'CommandSessionClosed' && event.reason === 'Lost') {
-    return {
-      runId: event.runId,
-      message: {
-        _tag: 'RunNote',
-        text: `Harness no longer holds command session ${event.sessionId}. Its session ID no longer works. Start the command again if you still need it.`,
-      },
-    }
-  }
-
-  return undefined
-}
-
 const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<HistoryEntry> => {
   const inputs = new Map<PendingInput['inputId'], PendingInput>()
   const responses = new Map<ResponseId, ResponseDraft>()
   const history: Array<Extract<HistoryEntry, { _tag: 'Message' }> | ResponseDraft> = []
+  const sessions = retainedSessions(events)
 
   for (const event of events) {
     const { sequence } = event
@@ -172,7 +133,7 @@ const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<Histo
       }
     }
 
-    const note = runNote(event)
+    const note = runNote(event, sessions)
 
     if (note) {
       history.push({ _tag: 'Message', sequence, runId: note.runId, message: note.message })

@@ -34,10 +34,6 @@ const parameters = {
   model: Flag.String('model').pipe(Flag.optional, Flag.withDescription('Model ID.')),
   thinking: Flag.String('thinking').pipe(Flag.optional, Flag.withDescription('Thinking level.')),
   speed: Flag.String('speed').pipe(Flag.optional, Flag.withDescription('Model speed.')),
-  toolMode: Flag.Literals('tool-mode', ['code', 'direct']).pipe(
-    Flag.optional,
-    Flag.withDescription('Tool mode.'),
-  ),
 }
 
 const selectSettings = (
@@ -52,16 +48,12 @@ const selectSettings = (
   }).pipe(
     Effect.map((selection) => ({
       ...selection,
-      ...Option.match(flags.toolMode, {
-        onNone: () => ({}),
-        onSome: (toolMode) => ({ toolMode }),
-      }),
       imageInput: models.some(({ id, imageInput }) => id === selection.model && imageInput),
     })),
   )
 
-const changesSettings = ({ model, thinking, speed, toolMode }: SettingsFlags) =>
-  [model, thinking, speed, toolMode].some(Option.isSome)
+const changesSettings = ({ model, thinking, speed }: SettingsFlags) =>
+  [model, thinking, speed].some(Option.isSome)
 
 const interruptSignal = Effect.acquireRelease(
   Effect.sync(() => {
@@ -107,11 +99,10 @@ const createThread = Effect.fnUntraced(function* (args: ThreadArguments, text: s
   return { id, cwd: project.path, after: 0, inputId, runId: undefined } satisfies ThreadSession
 })
 
-const namedSettings = ({ model, thinking, speed, toolMode }: SettingsFlags) => ({
+const namedSettings = ({ model, thinking, speed }: SettingsFlags) => ({
   ...Option.match(model, { onNone: () => ({}), onSome: (value) => ({ model: value }) }),
   ...Option.match(thinking, { onNone: () => ({}), onSome: (value) => ({ thinking: value }) }),
   ...Option.match(speed, { onNone: () => ({}), onSome: (value) => ({ speed: value }) }),
-  ...Option.match(toolMode, { onNone: () => ({}), onSome: (value) => ({ toolMode: value }) }),
 })
 
 const requestSettings = Effect.fnUntraced(function* (detail: ThreadDetail, flags: SettingsFlags) {
@@ -234,7 +225,7 @@ const run = Command.make('harness', parameters, (args) =>
         Effect.sync(() =>
           reportError(
             reason === 'OpenRun'
-              ? 'Cannot change --model, --thinking, --speed, or --tool-mode while the thread has an open run.'
+              ? 'Cannot change --model, --thinking, or --speed while the thread has an open run.'
               : workspaceErrorMessage({ reason: 'InvalidSettings' }),
           ),
         ),
