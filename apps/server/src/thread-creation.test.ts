@@ -80,6 +80,10 @@ const scenario = Effect.gen(function* () {
     const listed = yield* reader.readWorkspace()
     const detail = yield* reader.GetThread({ id })
 
+    const unknownAccount = yield* creation
+      .create({ ...request, inputId: InputId.make('account-input'), account: 'missing-account' })
+      .pipe(Effect.flip)
+
     yield* fs.writeFileString(join(project, 'note.txt'), 'Unsaved change.\n')
 
     const dirty = yield* creation
@@ -101,6 +105,7 @@ const scenario = Effect.gen(function* () {
       worktreeCheckout,
       checkout,
       dirty,
+      unknownAccount,
       projectCheckout,
       listed,
       detail,
@@ -125,6 +130,11 @@ test('creates a thread in a new worktree and keeps the project checkout', async 
       added: false,
     },
   ])
+
+  expect(observed.unknownAccount).toMatchObject({
+    _tag: 'WorkspaceError',
+    reason: 'InvalidAccount',
+  })
 
   expect(observed.added.path).toBe(observed.project)
   expect(observed.repeated).toBe(observed.id)

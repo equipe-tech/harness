@@ -178,6 +178,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'Unauthorized',
     'Busy',
     'InvalidSettings',
+    'InvalidAccount',
     'InvalidInput',
     ...AttachmentRejection.literals,
     'ReadOnly',

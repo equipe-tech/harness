@@ -126,7 +126,10 @@ export const threadCreationLayer = <E>(
               models.some((model) => model.id === selection.model && model.imageInput),
             )
 
-            const account = yield* resolveThreadAccount(selection.model, request.account ?? null)
+            const account = yield* resolveThreadAccount(
+              selection.model,
+              request.account ?? null,
+            ).pipe(Effect.mapError(rejected('InvalidAccount')))
 
             return { ...selection, ...(account !== null && { account }) }
           }).pipe(
