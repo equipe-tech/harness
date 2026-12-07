@@ -35,6 +35,7 @@ A worker question returns to the coordinator as the result of its pending worker
    - A worker with a pending question takes the text as the answer, as in ADR-0023.
    - A worker without an open run starts a new run with the text and keeps its history.
    - A worker takes work only from the open task of its coordinator. Before the server submits the text, it cancels an open worker run that took no input of that task, and it withdraws each queued input that belongs to no call of that task. A new task therefore never continues the run of a closed task, and its run binds to the provider account of its own call.
+   - A withdrawal commits `InputWithdrawn` with the input ID. No run accepts a withdrawn input, so its text reaches no model request, no compaction, and no timeline. A repeat of the submit queues nothing. A withdrawal leaves an open run of the worker untouched.
    - Before the server submits a new task to an existing worker, it copies the model, thinking level, and speed of the coordinator to the worker thread. A worker therefore runs each task on the provider that the user chose for the coordinator.
    - A delivery is complete when the worker run has an owner, waits for an answer, or replied. Until then, the server repeats the delivery on each tick. It also repeats a delivery when the owner that it saw exits.
    - The loop commits the acceptance of an input and the account binding of its run in one transaction. A run that accepted an input without a binding takes the account of that input when it continues.
@@ -63,6 +64,7 @@ A worker question returns to the coordinator as the result of its pending worker
 - **A card above the coordinator composer.** The server would show a worker question in the coordinator view and submit the answer to the worker thread. The coordinator would never read the question or the answer, so its later work could contradict them. Each question would also need the user, even when the task already states the answer.
 - **Background children, as in Tardigrade `agents.run` with `background: true`.** The coordinator would continue while its workers run and collect each result through a handle. That needs a second result path beside the tool result, and limits on depth and spend that do not exist.
 - **Every question counts as a reply, including an answered one.** A history saved before this decision can hold a question that a user answered on the worker thread. The coordinator would receive that question again and ask the user a second time. A question of a cancelled run would also reach the coordinator in place of the cancellation.
+- **A withdrawn worker input recorded as accepted by a cancelled run, as in ADR-0031 item 10.** The next request of the worker would carry the text of a task that its coordinator closed. A withdrawal behind a live run would also cancel that run.
 - **A tool error for a message to a worker of another provider.** The coordinator would start a new worker, and the conversation of the first worker would be lost for the task. A coordinator thread already replays its history to the provider that the user selects, and a worker thread follows the same rule.
 - **A composer for workers beside the coordinator route.** A user could then answer a worker while its coordinator also answers it. The server could not tell a worker run that a user continued from a run that lost its task, so it could not stop the second kind after a restart.
 - **A message that interrupts a running worker, as Orca `send --interrupt`.** The coordinator run waits for every worker call, so it sends no message while a worker works on a task. The state exists only when a client also writes to the worker.
@@ -71,9 +73,9 @@ A worker question returns to the coordinator as the result of its pending worker
 
 ## Consequences
 
-The decision adds two events, `WorkerMessaged` and `TaskAsked`, and no table. The reconciliation reads the new index `thread_events_worker_progress`. The thread store creates it when it opens, and the reconciliation opens the store when it finds only the prior index `thread_events_task_progress`.
+The decision adds three events, `WorkerMessaged`, `TaskAsked`, and `InputWithdrawn`, and no table. The reconciliation reads the new index `thread_events_worker_progress`. The thread store creates it when it opens, and the reconciliation opens the store when it finds only the prior index `thread_events_task_progress`.
 
-The thread store keeps the prior index, because the previous build finds open tasks only through it. The previous build can therefore run on the same database until a thread holds `WorkerMessaged` or `TaskAsked`. It cannot read a thread that holds one of these events, so a rollback after that point needs a database copy from before the upgrade. A later release can drop the prior index.
+The thread store keeps the prior index, because the previous build finds open tasks only through it. The previous build can therefore run on the same database until a thread holds `WorkerMessaged`, `TaskAsked`, or `InputWithdrawn`. It cannot read a thread that holds one of these events, so a rollback after that point needs a database copy from before the upgrade. A later release can drop the prior index.
 
 Every result of a worker call starts with the worker thread ID, including the result of a `delegate` call that finished. The coordinator learns a worker thread ID only from these results.
 
@@ -85,9 +87,11 @@ Orca delivers a message to a working worker when its turn ends, or interrupts it
 
 `TaskAsked` carries the question and its options, because the timeline omits tool results. The timeline of the coordinator shows the question as a step of its own. It shows a `message_worker` call as a worker message with its text, apart from a delegated task. The web app marks a pending question in a worker thread as waiting for the coordinator.
 
-The stop of a worker stays in server memory while the server runs, as in ADR-0031. After a restart, item 14 derives the stops from thread histories. An input that was withdrawn alone can leave an older input queued behind a cancelled run. Item 14 does not find that input, and item 7 withdraws it before the next delivery to that worker.
+The stop of a worker stays in server memory while the server runs, as in ADR-0031. After a restart, item 14 derives the stops from thread histories. A stop between two withdrawals leaves a queued input behind an `InputWithdrawn` event. Item 14 does not find that input, and item 7 withdraws it before the next delivery to that worker.
 
-A history saved before this decision can hold a worker run that a user continued on the worker thread. If that run took the input of an open task, it keeps running, and its stop is the reply. Otherwise the server cancels it at the next start.
+A client that cancels its own queued input keeps the rule of ADR-0031 item 10. The input is recorded as accepted by a cancelled run, and it stays in the conversation of the user.
+
+A history saved before this decision can hold a worker run that a user continued on the worker thread. If that run took the input of an open task, it keeps running, and its stop is the reply. Otherwise the server cancels it at the next start. The server also withdraws a client input that is still queued on a worker thread.
 
 The CLI can still follow a worker thread and cancel its run. A prompt for a worker thread fails with `WorkerThread`.
 

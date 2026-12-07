@@ -179,3 +179,7 @@ _Avoid_: Escalation, approval request
 **Worker message**:
 A text that a coordinator sends to one of its workers. It answers a worker question, or it delegates a new task to a worker that finished.
 _Avoid_: Mail, steer, follow-up, which names an input delivery
+
+**Withdrawn input**:
+A queued input of a worker thread that the server removed before a run accepted it, because no open task holds it. No model request carries its text.
+_Avoid_: Cancelled input, which is an input whose run a client cancelled
