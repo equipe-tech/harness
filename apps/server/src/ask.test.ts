@@ -208,6 +208,38 @@ test('retries a saved answer after the original execution exited before resuming
   })
 })
 
+test('keeps a skipped question in its place in the timeline answer', () => {
+  const reply: QuestionReply = {
+    _tag: 'Answered',
+    answers: [{ choices: ['green'] }, { choices: [] }, { choices: [], text: 'Bolt' }],
+  }
+
+  const events: ReadonlyArray<ThreadEventData> = [
+    ...asking(form),
+    {
+      _tag: 'QuestionAnswered',
+      runId,
+      toolCallId,
+      inputId: answerId,
+      text: replyText(form, reply),
+      reply,
+    },
+  ]
+
+  const history = events.map((event, index): ThreadEvent => ({
+    ...event,
+    sequence: index + 1,
+    recordedAt: null,
+  }))
+
+  expect(projectTimeline(history).at(-1)).toEqual({
+    _tag: 'Answer',
+    sequence: history.length,
+    questions: ['Which color?', 'Which sizes?', 'What should it be called?'],
+    reply,
+  })
+})
+
 const answerForm = (reply: QuestionReply, answeredCall = toolCallId) =>
   Effect.gen(function* () {
     const { id, database } = yield* seed(asking(form))
