@@ -1,61 +1,48 @@
-import { InputId, ThreadId } from '@harness/contracts/ids'
-import type { AttachmentId } from '@harness/contracts/input-attachment'
+import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
-import { icon } from '#components/Icon'
-
-import { AppMessage, idleStop, Stop } from './app-state.ts'
+import { isComposing, openThread, sheet, workerActions } from './app-sheet.ts'
+import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import { AppMessage, AppModel, idleStop } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { uploadedImages } from './workspace/attachment-draft.ts'
 import {
   CancelThreadRun,
-  composer,
   SendThreadInput,
   UploadAttachments,
 } from './workspace/components/Composer.ts'
-import { conversation } from './workspace/components/Conversation.ts'
-import { NewChat } from './workspace/components/NewChat.ts'
-import { SidebarView, sidebar, sidebarTime } from './workspace/components/Sidebar.ts'
-import {
-  idleSettingsSave,
-  SettingsSave,
-  settingsFailureText,
-} from './workspace/components/ThreadModelMenu.ts'
-import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
-import { runNotice } from './workspace/run-notice.ts'
+import { isWorker, sidebar, sidebarTime } from './workspace/components/Sidebar.ts'
+import { workerPanel } from './workspace/components/Workers.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
   blankDraft,
   draftBlocked,
   editedText,
   removedImage,
-  ThreadDraft,
   updateDraft,
 } from './workspace/thread-draft.ts'
-import { workspaceNotice } from './workspace/workspace-notice.ts'
+import {
+  cancelledResize,
+  closedPanel,
+  closedWorkerPanel,
+  movedResize,
+  nudgedWidth,
+  openedOverview,
+  openedWorker,
+  shownWorker,
+  startedResize,
+  workersOf,
+} from './workspace/worker-panel.ts'
 
 export class RememberThread extends Command.Service<RememberThread>()('workspace/RememberThread', {
   args: { id: ThreadId },
   success: Schema.Void,
 }) {}
-
-const AppModel = Schema.Struct({
-  view: SidebarView,
-  sidebarNow: Schema.NullOr(Schema.Number),
-  selected: Schema.NullOr(ThreadId),
-  collapsed: Schema.Array(Schema.String),
-  search: Schema.NullOr(Schema.String),
-  panelOpen: Schema.Boolean,
-  composing: Schema.Boolean,
-  drafts: Schema.Record(Schema.String, ThreadDraft),
-  stops: Schema.Record(Schema.String, Stop),
-  settingsSaves: Schema.Record(Schema.String, SettingsSave),
-})
 
 const selectedId = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
@@ -65,7 +52,7 @@ const selectedId = (
   AsyncResult.isSuccess(workspace)
     ? (selected ??
       workspace.value.threads.find(({ id }) => id === initial)?.id ??
-      workspace.value.threads[0]?.id)
+      workspace.value.threads.find((thread) => !isWorker(thread))?.id)
     : undefined
 
 const workspaceQueries = {
@@ -78,7 +65,7 @@ const workspaceQueries = {
       props,
       queries,
     }: {
-      readonly model: typeof AppModel.Type
+      readonly model: AppModel
       readonly props: { readonly selected: ThreadId | null }
       readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
     }) => {
@@ -87,6 +74,23 @@ const workspaceQueries = {
       return id !== undefined &&
         AsyncResult.isSuccess(queries.workspace) &&
         !isComposing(queries.workspace, model.composing, id)
+        ? { id, preview: queries.workspace.value.preview }
+        : undefined
+    },
+  },
+  worker: {
+    query: GetThread,
+    dropPrevious: true as const,
+    args: ({
+      model,
+      queries,
+    }: {
+      readonly model: AppModel
+      readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
+    }) => {
+      const id = shownWorker(model.workerPanel)
+
+      return id !== null && AsyncResult.isSuccess(queries.workspace)
         ? { id, preview: queries.workspace.value.preview }
         : undefined
     },
@@ -130,15 +134,20 @@ export const AppNoDeps = Html.component({
     drafts: {},
     stops: {},
     settingsSaves: {},
+    workerPanel: closedWorkerPanel,
   }),
   update: {
     PickedThread: ($, { id }) =>
-      $.evolve({ selected: id, panelOpen: false, composing: false }).run(
-        RememberThread.make({ id }).pipe(Command.asNoop),
-      ),
-    StartedChat: ($) => $.evolve({ composing: true, panelOpen: false, search: null }),
+      $.evolve({
+        selected: id,
+        panelOpen: false,
+        composing: false,
+        workerPanel: closedPanel,
+      }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
+    StartedChat: ($) =>
+      $.evolve({ composing: true, panelOpen: false, search: null, workerPanel: closedPanel }),
     CreatedThread: ($, { id }) =>
-      $.evolve({ selected: id, composing: false }).run(
+      $.evolve({ selected: id, composing: false, workerPanel: closedPanel }).run(
         RememberThread.make({ id }).pipe(Command.asNoop),
       ),
     SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
@@ -273,6 +282,20 @@ export const AppNoDeps = Html.component({
       }),
     ChangedSettingsSave: ($, { id, saving, failure }) =>
       $.evolve({ settingsSaves: (saves) => ({ ...saves, [id]: { saving, failure } }) }),
+    ToggledWorkerTray: ($) =>
+      $.evolve({ workerPanel: (panel) => ({ ...panel, tray: !panel.tray }) }),
+    OpenedWorker: ($, { id }) => $.evolve({ workerPanel: (panel) => openedWorker(panel, id) }),
+    OpenedWorkerOverview: ($) => $.evolve({ workerPanel: openedOverview }),
+    ToggledWorkerPanelSize: ($) =>
+      $.evolve({ workerPanel: (panel) => ({ ...panel, maximized: !panel.maximized }) }),
+    ClosedWorkerPanel: ($) =>
+      $.evolve({ workerPanel: (panel) => ({ ...closedPanel(panel), tray: panel.tray }) }),
+    StartedPanelResize: ($, { x }) => $.evolve({ workerPanel: (panel) => startedResize(panel, x) }),
+    MovedPanelResize: ($, { x }) => $.evolve({ workerPanel: (panel) => movedResize(panel, x) }),
+    EndedPanelResize: ($) => $.evolve({ workerPanel: (panel) => ({ ...panel, resize: null }) }),
+    CancelledPanelResize: ($) => $.evolve({ workerPanel: cancelledResize }),
+    NudgedPanelWidth: ($, { steps }) =>
+      $.evolve({ workerPanel: (panel) => nudgedWidth(panel, steps) }),
   },
   subscriptions: ({ model, queries }) => [
     AsyncResult.isSuccess(queries.workspace) &&
@@ -292,8 +315,10 @@ export const AppNoDeps = Html.component({
     const { workspace, thread } = h.queries
     const currentId = selectedId(workspace, model.selected, h.props.selected) ?? null
     const state = { ...model, selected: currentId }
+    const dock = workerDock(h, workspace, thread, h.queries.worker, state)
+    const maximized = dock !== undefined && model.workerPanel.maximized
 
-    return h.div.class('shell').children(
+    return h.div.class(...shellClass(dock !== undefined, model.workerPanel)).children(
       AsyncResult.isSuccess(workspace) &&
         sidebar(
           h,
@@ -316,150 +341,48 @@ export const AppNoDeps = Html.component({
           .class('sidebar-scrim')
           .attrs({ type: 'button', tabindex: '-1', 'aria-label': 'Dismiss sidebar' })
           .on('click', AppMessage.ClosedSidebar()),
-      sheet(h, workspace, thread, state),
+      sheet(h, workspace, thread, state).attr('hidden', maximized ? '' : undefined),
+      dock,
     )
   },
 })
 
-type H = Html.H<typeof AppMessage.Type>
+const shellClass = (docked: boolean, panel: AppModel['workerPanel']) => [
+  'shell',
+  docked && 'shell-workers',
+  docked && panel.maximized && 'shell-workers-maximized',
+  panel.resize !== null && 'shell-resizing',
+]
 
-type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
-
-type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
-
-const isComposing = (workspace: WorkspaceResult, composing: boolean, selected: ThreadId | null) =>
-  AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
-
-const sheetHeader = (
-  h: H,
-  state: typeof AppModel.Type,
-  bar: Parameters<typeof threadTitleBar>[1],
-) =>
-  h.header.class('sheet-header').children(
-    h.button
-      .class('toggle-sidebar')
-      .attrs({
-        type: 'button',
-        'aria-label': 'Toggle workspace sidebar',
-        'aria-controls': 'workspace-sidebar',
-        'aria-expanded': `${state.panelOpen}`,
-      })
-      .on('click', AppMessage.ToggledSidebar())
-      .children(icon(h, 'panel')),
-    ...threadTitleBar(h, bar),
-  )
-
-const newChat = (h: H, project: string | null) =>
-  NewChat(h, {
-    props: { project, live: true },
-    onEmit: { Created: ({ id }) => AppMessage.CreatedThread({ id }) },
-    fallback: () =>
-      h.div
-        .class('workspace-notice')
-        .attr('role', 'alert')
-        .children('Could not open a new chat. Refresh to try again.'),
-  })
-
-const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
-  AsyncResult.isSuccess(thread) && thread.value.id === selected ? thread.value : undefined
-
-const threadView = (
+const workerDock = (
   h: H,
   workspace: WorkspaceResult,
   thread: ThreadResult,
-  state: typeof AppModel.Type,
+  worker: ThreadResult,
+  state: AppModel,
 ) => {
-  const data = openThread(thread, state.selected)
+  const coordinator = openThread(thread, state.selected)
 
-  if (data) {
-    return [
-      conversation(h, data, AsyncResult.isSuccess(workspace) && !workspace.value.preview),
-      composer(
-        h,
-        data,
-        renderDraft(
-          workspace,
-          data,
-          state.drafts[data.id] ?? blankDraft,
-          state.stops[data.id] ?? idleStop,
-          state.settingsSaves[data.id] ?? idleSettingsSave,
-        ),
-      ),
-    ]
-  }
-
-  return workspaceNotice(h, workspace, thread, state.selected)
-}
-
-const sheet = (
-  h: H,
-  workspace: WorkspaceResult,
-  thread: ThreadResult,
-  state: typeof AppModel.Type,
-) => {
-  const summary = AsyncResult.isSuccess(workspace)
-    ? workspace.value.threads.find(({ id }) => id === state.selected)
-    : undefined
-
-  if (isComposing(workspace, state.composing, state.selected)) {
-    return h.main
-      .class('sheet sheet-home')
-      .children(
-        sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-        newChat(h, summary?.project ?? null),
-      )
-  }
-
-  const detail = openThread(thread, state.selected)
-
-  return h.main.class('sheet').children(
-    sheetHeader(h, state, {
-      title: summary?.title ?? detail?.title ?? 'Harness',
-      summary,
-      detail,
-    }),
-    threadView(h, workspace, thread, state),
-  )
-}
-
-const renderDraft = (
-  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  thread: ThreadDetail,
-  draft: ThreadDraft,
-  stop: typeof Stop.Type,
-  save: typeof SettingsSave.Type,
-) => {
-  if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
+  if (!state.workerPanel.open || coordinator === undefined || !AsyncResult.isSuccess(workspace)) {
     return undefined
   }
 
-  const locked = draft.sending || draft.uploading || save.saving || thread.status === 'Running'
-  const { id, runId } = thread
+  const workers = workersOf(workspace.value, coordinator)
 
-  return {
-    text: draft.text,
-    locked,
-    sending: draft.sending,
-    running: thread.status === 'Running',
-    stopping: stop.sending && stop.runId === thread.runId,
-    notice:
-      save.failure === null ? runNotice(thread, draft, stop) : settingsFailureText(save.failure),
-    edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),
-    submit: () =>
-      AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
-    stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
-    changedSettingsSave: (change: typeof SettingsSave.Type) =>
-      AppMessage.ChangedSettingsSave({ id, ...change }),
-    attachments: {
-      attachments: draft.attachments,
-      uploading: draft.uploading,
-      locked,
-      canAttach: thread.imageInput === true && thread.status !== 'Waiting',
-      pick: (files: ReadonlyArray<File>) => AppMessage.PickedAttachments({ id: thread.id, files }),
-      remove: (attachmentId: AttachmentId) =>
-        AppMessage.RemovedAttachment({ id: thread.id, attachmentId }),
-    },
-  }
+  return workers.length === 0
+    ? undefined
+    : workerPanel(
+        h,
+        {
+          workers,
+          panel: state.workerPanel,
+          now: state.sidebarNow,
+          workspace,
+          detail: worker,
+          markRead: !workspace.value.preview,
+        },
+        workerActions,
+      )
 }
 
 export const App = AppNoDeps.pipe(

@@ -189,7 +189,9 @@ The target flow adds the server and compaction:
 
 Stop on a coordinator commits a cancelled result for every pending task. The server then cancels the worker run that accepted each task. A task input that no run accepted is recorded as accepted by a cancelled run, so it never starts. Input for a coordinator with pending tasks waits until the tasks finish.
 
-A coordinator with pending tasks shows as running, although no process owns its run. Each worker appears as a thread in the same project, and the timeline of the coordinator shows each pending task as a started `delegate` call.
+A coordinator with pending tasks shows as running, although no process owns its run. The timeline of the coordinator shows each pending task as a started `delegate` call.
+
+The workspace list marks each worker thread with its coordinator, and the coordinator's detail lists its workers in delegation order. The web sidebar leaves worker threads out. A badge above the coordinator's composer counts its running and waiting workers and opens a tray of them. A worker opens in a resizable panel beside the coordinator, with an Overview of every worker. The panel can be maximized over the coordinator's conversation. The panel has no composer, so the web app cannot answer a worker's question.
 
 The server reconciles delegated tasks when it starts, when an execution ends, and once each second. It finds the open task runs through an index on the task and run end events. It creates missing workers, continues worker runs that have no owner, and continues coordinators whose results are ready or already committed. A continuation that fails repeats on the next tick. This is the only recovery that starts without a request.
 

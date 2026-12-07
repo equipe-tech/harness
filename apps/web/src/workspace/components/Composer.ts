@@ -240,6 +240,11 @@ type Frame<M, R = never> = {
   readonly submit: (() => M) | undefined
   readonly raised: View.Children<M, R>
   readonly context: View.Children<M, R> | undefined
+} & ComposerSlots<M, R>
+
+export type ComposerSlots<M, R = never> = {
+  readonly above?: View.Content<M, R>
+  readonly tray?: View.Content<M, R>
 }
 
 export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
@@ -247,12 +252,14 @@ export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
     .class('composer-area')
     .attr('aria-label', frame.label)
     .children(
+      frame.above,
       frame.notice && h.p.class('composer-notice').attr('role', 'alert').children(frame.notice),
       h.form
         .class('composer')
         .attr('data-mode', frame.live ? 'live' : 'preview')
         .on('submit', () => frame.submit?.())
         .children(
+          frame.tray,
           h.div.class('composer-raised').children(...frame.raised),
           frame.context && h.div.class('composer-context').children(...frame.context),
         ),
@@ -275,8 +282,9 @@ type Controls<M> = {
   readonly attachments: AttachmentControls<M>
 }
 
-const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail) =>
+const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlots<M>) =>
   composerFrame(h, {
+    ...slots,
     label: 'Reply',
     live: false,
     notice: undefined,
@@ -297,8 +305,14 @@ const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail) =>
     context: undefined,
   })
 
-const liveComposer = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<M>) =>
+const liveComposer = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  controls: Controls<M>,
+  slots: ComposerSlots<M>,
+) =>
   composerFrame(h, {
+    ...slots,
     label: 'Reply',
     live: true,
     notice: controls.notice,
@@ -350,4 +364,8 @@ export const composer = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
   controls: Controls<M> | undefined,
-) => (controls === undefined ? savedComposer(h, thread) : liveComposer(h, thread, controls))
+  slots: ComposerSlots<M> = {},
+) =>
+  controls === undefined
+    ? savedComposer(h, thread, slots)
+    : liveComposer(h, thread, controls, slots)
