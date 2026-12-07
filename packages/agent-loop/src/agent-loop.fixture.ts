@@ -77,7 +77,9 @@ export const scriptedProvider = (
   return { layer, requests, requestAt }
 }
 
-export const withOtherProvider = [stubModel, otherProviderModel]
+const sameProviderModel: ModelCapability = { ...stubModel, id: 'stub-mini', speeds: ['standard'] }
+
+export const withOtherProvider = [stubModel, otherProviderModel, sameProviderModel]
 
 export const loopLayer = (
   provider: Layer.Layer<ModelProvider>,

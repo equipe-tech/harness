@@ -109,7 +109,7 @@ export const selectionRefusal = (
     ? `No model has the ID ${value}. Set model to one of: ${choices.join(', ')}.`
     : `Model ${model} does not accept ${value} ${field}. Set ${field} to one of: ${choices.join(', ')}.`
 
-export const projectWorkerSettings = (events: ReadonlyArray<ThreadEvent>, worker: ThreadId) =>
+const projectWorkerSettings = (events: ReadonlyArray<ThreadEvent>, worker: ThreadId) =>
   events.find(
     (event): event is DelegatedTask & { readonly settings: ThreadSettings } =>
       event._tag === 'TaskDelegated' && event.worker === worker && event.settings !== undefined,

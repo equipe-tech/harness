@@ -13,7 +13,6 @@ import {
   decodeWorkerMessage,
   delegateToolName,
   messageWorkerTool,
-  projectWorkerSettings,
   selectionRefusal,
   workerMessageEvent,
 } from './task-delegation.ts'
@@ -112,8 +111,6 @@ export const makeResponseRunner = (
   observeQuota: typeof QuotaLedger.Service.observe,
   taskLimit?: number,
 ) => {
-  const providerOf = (model: string) => provider.models.find(({ id }) => id === model)?.provider
-
   const closeItem = (
     { run, request, stop, executeCall }: Streaming,
     item: ResponseItem,
@@ -181,7 +178,6 @@ export const makeResponseRunner = (
         const { request, stop, startAt } = phase
         let ended = Option.none<ResponseEnded>()
         const waits: Array<RunWait> = []
-        const workerModels = new Map<ToolCallId, string>()
         let account = Option.getOrUndefined(request.account)
         let staged = false
         let produced = false
@@ -267,8 +263,6 @@ export const makeResponseRunner = (
               return yield* refuse(toolCallId, selectionRefusal(selected.failure, selection.model))
             }
 
-            workerModels.set(toolCallId, selected.success.model)
-
             waits.push({
               _tag: 'TaskDelegated',
               runId: request.runId,
@@ -305,9 +299,7 @@ export const makeResponseRunner = (
               return yield* refuse(toolCallId, workerCallLimit)
             }
 
-            const events = yield* store.read(request.threadId)
-
-            const event = workerMessageEvent(events, {
+            const event = workerMessageEvent(yield* store.read(request.threadId), {
               runId: request.runId,
               toolCallId,
               ...decoded.value,
@@ -320,17 +312,8 @@ export const makeResponseRunner = (
               )
             }
 
-            const model = projectWorkerSettings(events, worker)?.model
-
-            if (model !== undefined) {
-              workerModels.set(toolCallId, model)
-            }
-
             waits.push(event.value)
           })
-
-        const sharesAccount = (toolCallId: ToolCallId) =>
-          providerOf(workerModels.get(toolCallId) ?? request.model) === providerOf(request.model)
 
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
@@ -422,9 +405,7 @@ export const makeResponseRunner = (
           toolsRan: staged || tools.length > 0,
           interrupted,
           waits: waits.map((wait): RunWait =>
-            wait._tag !== 'QuestionAsked' && account !== undefined && sharesAccount(wait.toolCallId)
-              ? { ...wait, account }
-              : wait,
+            wait._tag !== 'QuestionAsked' && account !== undefined ? { ...wait, account } : wait,
           ),
         }
       }),

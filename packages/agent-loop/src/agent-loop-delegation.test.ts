@@ -801,7 +801,6 @@ test('records the chosen worker settings and refuses a selection that no model a
     [
       () =>
         Stream.make(
-          { _tag: 'AccountBound' as const, account: 'acct-coordinator' },
           toolCall('delegate', 'unknown', { task: 'Review.', model: 'missing' }),
           toolCall('delegate', 'thinking', { task: 'Review.', thinking: 'high' }),
           toolCall('delegate', 'speed', { task: 'Review.', model: 'stub-claude' }),
@@ -838,7 +837,10 @@ test('records the chosen worker settings and refuses a selection that no model a
             : [],
         ),
       ).toEqual([
-        ['unknown', 'No model has the ID missing. Set model to one of: stub, stub-claude.'],
+        [
+          'unknown',
+          'No model has the ID missing. Set model to one of: stub, stub-claude, stub-mini.',
+        ],
         ['thinking', 'Model stub does not accept high thinking. Set thinking to one of: low.'],
         ['speed', 'Model stub-claude does not accept fast speed. Set speed to one of: standard.'],
         [
@@ -854,12 +856,9 @@ test('records the chosen worker settings and refuses a selection that no model a
         settings: { model: 'stub-claude', thinking: 'high', speed: 'standard' },
       })
 
-      expect(other).not.toHaveProperty('account')
-
       expect(same).toMatchObject({
         toolCallId: 'same',
         settings: { model: 'stub', thinking: 'low', speed: 'fast' },
-        account: 'acct-coordinator',
       })
     }),
   )
