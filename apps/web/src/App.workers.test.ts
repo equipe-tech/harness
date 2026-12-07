@@ -44,6 +44,12 @@ const detail = (thread: ThreadSummary, workers?: ReadonlyArray<ThreadSummary>): 
   ...(workers && { workers: workers.map((worker) => worker.id) }),
 })
 
+const said = (thread: ThreadDetail, text: string): ThreadDetail => ({
+  ...thread,
+  sequence: 1,
+  timeline: [{ _tag: 'Message', sequence: 1, role: 'Assistant', text }],
+})
+
 const scene = () =>
   HtmlScene.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
@@ -85,10 +91,20 @@ test('opens a worker from the tray in a panel without a composer', () => {
 })
 
 test('shows a running worker beside its running coordinator', () => {
+  const chat = HtmlLocator.role('region', { name: 'Conversation timeline' })
+  const workerChat = HtmlLocator.role('region', { name: 'Worker conversation' })
+
   openWorker('Audit src/api')
-    .loaded('worker', detail(running))
-    .expect(HtmlLocator.role('region', { name: 'Worker conversation' }))
+    .loaded('thread', said(detail(coordinator, [done, running, waiting]), 'Split the audit.'))
+    .loaded('worker', said(detail(running), 'Reading src/api.'))
+    .expect(Locator.inside(chat, Locator.text('Split the audit.')))
     .toExist()
+    .expect(Locator.inside(chat, Locator.text('Reading src/api.')))
+    .toBeAbsent()
+    .expect(Locator.inside(workerChat, Locator.text('Reading src/api.')))
+    .toExist()
+    .expect(Locator.inside(workerChat, Locator.text('Split the audit.')))
+    .toBeAbsent()
 })
 
 test('hides the coordinator chat while the workers panel is maximized', () => {
@@ -162,4 +178,39 @@ test('ends an active drag when the workers panel is maximized', () => {
     .send(AppMessage.ToggledWorkerPanelSize())
 
   expect(story.model.workerPanel).toMatchObject({ maximized: true, resize: null, width: 520 })
+})
+
+test('replaces the tray with the finished badge when the last active worker finishes', () => {
+  const finished = [waiting, running, done].map((worker) => ({
+    ...worker,
+    status: 'Done' as const,
+  }))
+
+  scene()
+    .click(badge)
+    .expect(HtmlLocator.role('group', { name: 'Active workers' }))
+    .toExist()
+    .loaded('workspace', { threads: [coordinator, ...finished], preview: false })
+    .expect(HtmlLocator.role('group', { name: 'Active workers' }))
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Workers: 3 done' }))
+    .expect(HtmlLocator.role('region', { name: 'All workers' }))
+    .toExist()
+})
+
+test('leaves waiting workers out of the Activity count and rows', () => {
+  const asking = summary('plan', 'Plan the release', 'Waiting')
+
+  const view = HtmlScene.start(AppNoDeps, { selected: id })
+    .loaded('workspace', { threads: [asking, coordinator, waiting], preview: false })
+    .loaded('thread', detail(coordinator, [waiting]))
+    .click(HtmlLocator.role('button', { name: /^Activity/u }))
+
+  view.expect(HtmlLocator.role('button', { name: /^Activity/u })).toHaveText('Activity1')
+
+  expect(
+    view.all(Locator.inside(sidebar, HtmlLocator.role('button', { name: /Audit src/u }))),
+  ).toEqual([])
+
+  view.expect(Locator.inside(sidebar, Locator.text('Plan the release'))).toExist()
 })
