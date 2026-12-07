@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
@@ -371,4 +371,22 @@ test('closes the work block and records the reason when the run pauses', () => {
     },
     { _tag: 'RunStopped', sequence: 4, cause: 'Paused', reason: 'UsageLimitReached' },
   ])
+})
+
+test('shows a new task that message_worker gives a known worker as a worker message', () => {
+  const worker = ThreadId.make('timeline-worker')
+
+  const events: ReadonlyArray<ThreadEventData> = [
+    ...input,
+    call('shorten', 'message_worker', { worker, text: 'Shorten it.' }),
+    {
+      _tag: 'TaskDelegated',
+      runId,
+      toolCallId: ToolCallId.make('shorten'),
+      worker,
+      task: 'Shorten it.',
+    },
+  ]
+
+  expect(steps(events)).toEqual([['WorkerMessage', 'Running']])
 })

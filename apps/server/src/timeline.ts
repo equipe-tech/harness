@@ -261,9 +261,11 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       TaskDelegated: (event) => {
         const tool = toolOf(event, event.recordedAt)
 
-        tool.kind = 'Task'
+        if (tool.kind !== 'WorkerMessage') {
+          tool.kind = 'Task'
 
-        tool.target = clipTarget(event.task)
+          tool.target = clipTarget(event.task)
+        }
       },
       WorkerMessaged: (event) => {
         toolOf(event, event.recordedAt)

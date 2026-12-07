@@ -1,4 +1,4 @@
-import type { ResponseId, RunId } from '@harness/contracts/ids'
+import type { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
 import type { ThreadOutput } from '@harness/contracts/workspace-rpc'
@@ -47,6 +47,9 @@ const outcomePreview = Match.type<ToolOutcome>().pipe(
   }),
 )
 
+const workerMessageLine = (worker: ThreadId, text: string) =>
+  `Message sent to worker ${worker.slice(0, 8)}: ${preview(text)}`
+
 const itemLine = Match.type<TurnItem>().pipe(
   Match.tagsExhaustive({
     ToolCall: ({ toolCallId, name, arguments: args }) => call(toolCallId, name, args),
@@ -82,8 +85,7 @@ const eventLine = (now: () => number) =>
       QuestionAnswered: () => 'Answer accepted.',
       TaskDelegated: ({ worker, task }) =>
         `Task delegated to worker ${worker.slice(0, 8)}: ${preview(task)}`,
-      WorkerMessaged: ({ worker, text }) =>
-        `Message sent to worker ${worker.slice(0, 8)}: ${preview(text)}`,
+      WorkerMessaged: ({ worker, text }) => workerMessageLine(worker, text),
       TaskAsked: () => undefined,
       TaskFinished: () => undefined,
       ProviderAccountBound: () => undefined,
@@ -113,6 +115,7 @@ export const makeTimeline = (
   const describe = eventLine(now)
   let streamed: { readonly responseId: ResponseId; readonly text: string } | undefined
   let cancelledRun: RunId | undefined
+  const messageCalls = new Set<ToolCallId>()
 
   let answer:
     | Pick<Extract<ThreadEvent, { _tag: 'QuestionAnswered' }>, 'runId' | 'toolCallId'>
@@ -160,6 +163,20 @@ export const makeTimeline = (
     streamed = undefined
   }
 
+  const describeCall = (event: ThreadEvent) => {
+    if (
+      event._tag === 'ItemCompleted' &&
+      event.item._tag === 'ToolCall' &&
+      event.item.name === 'message_worker'
+    ) {
+      messageCalls.add(event.item.toolCallId)
+    }
+
+    return event._tag === 'TaskDelegated' && messageCalls.has(event.toolCallId)
+      ? workerMessageLine(event.worker, event.task)
+      : describe(event)
+  }
+
   const renderEventLine = (event: ThreadEvent) => {
     if (event._tag === 'QuestionAnswered') {
       const { runId, toolCallId } = event
@@ -178,7 +195,7 @@ export const makeTimeline = (
       return
     }
 
-    const line = describe(event)
+    const line = describeCall(event)
 
     if (line) {
       writer.line(line)
