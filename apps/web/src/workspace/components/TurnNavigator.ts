@@ -2,6 +2,8 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { scrollToTurn } from './Conversation.ts'
+
 const Jump = Schema.Struct({ turn: Schema.Number, count: Schema.Number })
 
 export const TurnNavigatorProps = Schema.Struct({
@@ -34,20 +36,8 @@ const activeTurn = (timeline: HTMLElement) => {
   return turn === undefined ? undefined : Number(turn.dataset['turn'])
 }
 
-const scrollToTurn = (timeline: HTMLElement, sequence: number) => {
-  const turn = timeline.querySelector<HTMLElement>(`[data-turn="${sequence}"]`)
-
-  if (turn !== null) {
-    const offset = turn.getBoundingClientRect().top - timeline.getBoundingClientRect().top
-    const margin = Number.parseFloat(getComputedStyle(turn).scrollMarginBlockStart) || 0
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
-
-    timeline.scrollTo({
-      top: timeline.scrollTop + offset - margin,
-      behavior: still ? 'instant' : 'smooth',
-    })
-  }
-}
+const jumpBehavior = (): ScrollBehavior =>
+  matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
 
 export const TrackTurns = Mount.makeStream(
   'TrackTurns',
@@ -82,7 +72,7 @@ export const TrackTurns = Mount.makeStream(
             if (jump !== null && jump.count !== jumped) {
               jumped = jump.count
 
-              scrollToTurn(timeline, jump.turn)
+              scrollToTurn(timeline, jump.turn, jumpBehavior())
             }
 
             report()

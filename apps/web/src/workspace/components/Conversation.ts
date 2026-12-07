@@ -33,13 +33,33 @@ const AcknowledgeThreadRead = Mount.make(
     ).pipe(Effect.as(Component.noop)),
 )
 
+export const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: ScrollBehavior) => {
+  const turn =
+    'querySelector' in timeline
+      ? timeline.querySelector<HTMLElement>(`[data-turn="${sequence}"]`)
+      : null
+
+  if (turn === null) {
+    return false
+  }
+
+  const offset = turn.getBoundingClientRect().top - timeline.getBoundingClientRect().top
+  const margin = Number.parseFloat(getComputedStyle(turn).scrollMarginBlockStart) || 0
+
+  timeline.scrollTo({ top: timeline.scrollTop + offset - margin, behavior })
+
+  return true
+}
+
 export const FollowLatestTurn = Mount.make(
   'FollowLatestTurn',
   { args: { turn: Schema.Natural } },
   (timeline: HTMLElement, _initial, changes) =>
-    Stream.runForEach(changes, () =>
+    Stream.runForEach(changes, ({ turn }) =>
       Effect.sync(() => {
-        timeline.scrollTop = timeline.scrollHeight
+        if (!scrollToTurn(timeline, turn, 'instant')) {
+          timeline.scrollTop = timeline.scrollHeight
+        }
       }),
     ).pipe(Effect.as(Component.noop)),
 )
