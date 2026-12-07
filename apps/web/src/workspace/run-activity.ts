@@ -18,21 +18,15 @@ const toolActivities: Record<Exclude<Tool['kind'], 'Task'>, string> = {
 const taskActivity = (tasks: number) =>
   tasks === 1 ? 'Waiting for a task' : `Waiting for ${tasks} tasks`
 
-export const runActivity = ({ timeline, streaming }: ThreadDetail) => {
+export const runActivity = ({ runningTools = [], streaming, timeline }: ThreadDetail) => {
   if (streaming) {
     return 'Writing'
   }
 
-  const steps = timeline.flatMap((entry) => (entry._tag === 'Work' ? entry.steps : []))
-
-  const running = steps.flatMap((step) =>
-    step._tag === 'Tool' && step.status === 'Running' ? [step.kind] : [],
-  )
-
-  const latest = running.at(-1)
+  const latest = runningTools.at(-1)
 
   if (latest === 'Task') {
-    return taskActivity(running.filter((kind) => kind === 'Task').length)
+    return taskActivity(runningTools.filter((kind) => kind === 'Task').length)
   }
 
   if (latest !== undefined) {

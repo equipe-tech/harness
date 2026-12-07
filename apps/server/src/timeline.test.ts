@@ -5,7 +5,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
 
-import { projectTimeline } from './timeline.ts'
+import { projectTimeline, projectWork } from './timeline.ts'
 
 const runId = RunId.make('timeline-run')
 const responseId = ResponseId.make('timeline-response')
@@ -193,6 +193,27 @@ test('finishes a nested tool call above the message that interrupted its cell', 
         : entry._tag,
     ),
   ).toEqual(['Message', [['Search', 'Completed']], 'Message'])
+})
+
+test('reports a cell as running between its nested tool calls, without a row for its exec call', () => {
+  const { timeline, runningTools } = projectWork(
+    history([
+      ...input,
+      call('script', 'exec', 'await tools.search({ pattern: "round" })'),
+      started('script'),
+      { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+      ...nested('search-round', 'search', { pattern: 'round' }),
+    ]),
+  )
+
+  expect([
+    timeline.flatMap((entry) =>
+      entry._tag === 'Work'
+        ? entry.steps.map((step) => (step._tag === 'Tool' ? step.kind : step._tag))
+        : [],
+    ),
+    runningTools,
+  ]).toEqual([['Search'], ['Script']])
 })
 
 test('keeps a yielded cell running, then shows how the cell ended instead of its wait call', () => {

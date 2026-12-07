@@ -1,11 +1,9 @@
 import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, WorkStep } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { runActivity } from './run-activity.ts'
-
-type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 
 const thread: ThreadDetail = {
   id: ThreadId.make('thread-activity'),
@@ -24,48 +22,28 @@ const thread: ThreadDetail = {
   speed: 'standard',
 }
 
-const tool = (kind: Tool['kind'], status: Tool['status']): Tool => ({
-  _tag: 'Tool',
-  sequence: 1,
-  kind,
-  name: 'tool',
-  target: '',
-  status,
-  startedAt: null,
-  finishedAt: null,
-})
-
-const working = (steps: ReadonlyArray<WorkStep>, open = true): ThreadDetail => ({
+const retrying: ThreadDetail = {
   ...thread,
-  timeline: [{ _tag: 'Work', sequence: 1, open, startedAt: 1000, finishedAt: null, steps }],
-})
-
-const retry: WorkStep = {
-  _tag: 'Retry',
-  sequence: 2,
-  reason: 'RateLimited',
-  attempt: 1,
-  retryAt: 9000,
+  timeline: [
+    {
+      _tag: 'Work',
+      sequence: 1,
+      open: true,
+      startedAt: 1000,
+      finishedAt: null,
+      steps: [{ _tag: 'Retry', sequence: 2, reason: 'RateLimited', attempt: 1, retryAt: 9000 }],
+    },
+  ],
 }
 
-test('names what a running thread does from its latest unfinished step', () => {
+test('names what a running thread does from its text, running tool calls, and last retry', () => {
   expect(
     [
       thread,
-      working([tool('Read', 'Completed')]),
-      working([tool('Command', 'Running'), tool('Read', 'Completed')]),
-      working([tool('Command', 'Running')], false),
-      working([tool('Task', 'Running'), tool('Task', 'Completed'), tool('Task', 'Running')]),
-      working([tool('Read', 'Completed'), retry]),
-      { ...working([tool('Command', 'Running')]), streaming: 'The total' },
+      retrying,
+      { ...retrying, runningTools: ['Script', 'Read'] as const },
+      { ...thread, runningTools: ['Task', 'Command', 'Task'] as const },
+      { ...thread, runningTools: ['Command'] as const, streaming: 'The total' },
     ].map(runActivity),
-  ).toEqual([
-    'Thinking',
-    'Thinking',
-    'Running a command',
-    'Running a command',
-    'Waiting for 2 tasks',
-    'Retrying',
-    'Writing',
-  ])
+  ).toEqual(['Thinking', 'Retrying', 'Reading a file', 'Waiting for 2 tasks', 'Writing'])
 })

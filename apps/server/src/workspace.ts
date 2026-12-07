@@ -27,7 +27,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
-import { projectTimeline } from './timeline.ts'
+import { projectWork } from './timeline.ts'
 import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
@@ -378,7 +378,7 @@ const makeReader = Effect.fnUntraced(function* (
           imageInput: sources.models.some(({ id, imageInput }) => id === row.model && imageInput),
           thinking: row.thinking,
           speed: row.speed,
-          timeline: projectTimeline(history),
+          ...projectWork(history),
           ...metersFor(context, quota),
         }
 

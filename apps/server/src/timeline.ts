@@ -308,15 +308,32 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     return steps.length === 0 ? [] : [{ ...entry, steps }]
   }
 
-  return { apply, result: () => entries.flatMap(finish) }
+  const runningTools = () =>
+    entries.flatMap((entry) =>
+      entry._tag === 'Work'
+        ? entry.steps.flatMap((step) =>
+            step._tag === 'Tool' && step.status === 'Running' ? [step.kind] : [],
+          )
+        : [],
+    )
+
+  return {
+    apply,
+    result: () => ({ timeline: entries.flatMap(finish), runningTools: runningTools() }),
+  }
 }
 
-export const projectTimeline = (history: ReadonlyArray<ThreadEvent>): ThreadDetail['timeline'] => {
-  const timeline = timelineBuilder(history)
+export const projectWork = (
+  history: ReadonlyArray<ThreadEvent>,
+): Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> => {
+  const work = timelineBuilder(history)
 
   for (const event of history) {
-    timeline.apply(event)
+    work.apply(event)
   }
 
-  return timeline.result()
+  return work.result()
 }
+
+export const projectTimeline = (history: ReadonlyArray<ThreadEvent>) =>
+  projectWork(history).timeline

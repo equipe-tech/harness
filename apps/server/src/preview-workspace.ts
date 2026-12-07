@@ -5,7 +5,7 @@ import { Effect, Layer } from 'effect'
 
 import { previewCases, previewDossier } from './preview-cases.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
-import { projectTimeline } from './timeline.ts'
+import { projectWork } from './timeline.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 const thread = (
@@ -97,7 +97,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
   if (found) {
     return {
       ...threadDetail,
-      timeline: projectTimeline(found.events),
+      ...projectWork(found.events),
       sequence: found.events.length,
       ...found.detail,
     }
@@ -121,7 +121,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
   return summary.id === dossier.id
     ? {
         ...threadDetail,
-        timeline: projectTimeline(dossierEvents),
+        ...projectWork(dossierEvents),
         sequence: dossierEvents.length,
         runStartedAt: previewTime - 2 * 60 * 1000,
         branch: 'fix/dossier-progress',
