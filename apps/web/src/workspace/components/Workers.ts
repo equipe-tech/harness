@@ -1,8 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -152,20 +150,6 @@ export const workerTray = <M>(
     )
 }
 
-export const PanelWidth = Mount.make(
-  'PanelWidth',
-  {
-    args: { width: Schema.Number },
-    paint: (node: HTMLElement, { width }) => {
-      node.style.setProperty('--worker-panel', `${width}px`)
-    },
-  },
-  (node: HTMLElement, _initial, changes) =>
-    Stream.runForEach(changes, ({ width }) =>
-      Effect.sync(() => node.style.setProperty('--worker-panel', `${width}px`)),
-    ).pipe(Effect.as(Component.noop)),
-)
-
 const resizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) => {
   const handle = h.div
     .class('panel-resizer')
@@ -257,7 +241,7 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
 
   return h.div
     .class('worker-dock')
-    .onMount(PanelWidth({ width: panel.width }))
+    .style({ '--worker-panel': `${panel.width}px` })
     .children(
       !panel.maximized && resizer(h, panel, actions),
       h.aside

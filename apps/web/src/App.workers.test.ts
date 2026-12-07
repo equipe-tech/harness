@@ -7,7 +7,6 @@ import { Locator, Story } from 'effect/ui/testing'
 
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
-import { PanelWidth } from './workspace/components/Workers.ts'
 
 const id = ThreadId.make('coordinator')
 
@@ -59,7 +58,8 @@ const openWorker = (title: string) =>
   scene()
     .click(badge)
     .click(HtmlLocator.role('button', { name: title }))
-    .expectMount(PanelWidth({ width: 420 }))
+    .expect(separator)
+    .toHaveAttribute('aria-valuenow', '420')
 
 test('keeps worker threads out of the sidebar thread lists', () => {
   const view = scene()
