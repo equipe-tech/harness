@@ -84,7 +84,7 @@ const serve = Effect.fnUntraced(function* (database: string) {
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
   const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
   const { models } = provider
-  const accounts = provider.accounts ?? Effect.succeed([])
+  const accounts = provider.accounts?.() ?? Effect.succeed([])
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
   const tools = yield* runtimeToolDefinitions(database, models)
 

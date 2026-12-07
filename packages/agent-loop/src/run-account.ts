@@ -21,7 +21,7 @@ export const makeAccountChoice = (
 
     const name = model.value.provider
 
-    const listed = yield* provider.accounts.pipe(
+    const listed = yield* provider.accounts(model.value.id).pipe(
       Effect.map((accounts) => accounts.filter((account) => account.provider === name)),
       Effect.orElseSucceed(() => []),
     )

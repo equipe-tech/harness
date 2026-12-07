@@ -332,9 +332,10 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   return ModelProvider.of({
     models: claudeModels,
-    accounts: Effect.map(accounts.list, (list) =>
-      list.map(({ provider, id, label }) => ({ provider, id, label })),
-    ),
+    accounts: () =>
+      Effect.map(accounts.list, (list) =>
+        list.map(({ provider, id, label }) => ({ provider, id, label })),
+      ),
     stream: (request) => Stream.unwrap(serve(request)),
     releaseSession: ({ threadId }) =>
       Effect.gen(function* () {

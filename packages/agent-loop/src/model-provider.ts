@@ -88,7 +88,9 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
 interface ModelProviderService {
   readonly models: ReadonlyArray<ModelCapability>
   readonly stream: (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
-  readonly accounts?: Effect.Effect<ReadonlyArray<ProviderAccount>, ProviderError>
+  readonly accounts?: (
+    model?: string,
+  ) => Effect.Effect<ReadonlyArray<ProviderAccount>, ProviderError>
   readonly releaseSession?: (
     request: Pick<ModelRequest, 'threadId' | 'model'>,
   ) => Effect.Effect<void, ProviderError>
@@ -178,17 +180,19 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
     }
   }
 
-  const accounts = Effect.forEach(providers, (provider) =>
-    (provider.accounts ?? Effect.succeed([])).pipe(
+  const listAccounts = (provider: ModelProviderService | undefined) =>
+    (provider?.accounts?.() ?? Effect.succeed([])).pipe(
       Effect.catch((error) =>
         Effect.as(Effect.logWarning(`Could not list provider accounts: ${error.message}`), []),
       ),
-    ),
-  ).pipe(Effect.map((lists) => lists.flat()))
+    )
+
+  const combined = Effect.forEach(providers, listAccounts).pipe(Effect.map((lists) => lists.flat()))
 
   return ModelProvider.of({
     models: Array.from(routes.values(), ({ model }) => model),
-    accounts,
+    accounts: (model) =>
+      model === undefined ? combined : listAccounts(routes.get(model)?.provider),
     releaseSession: (request) =>
       routes.get(request.model)?.provider.releaseSession?.(request) ?? Effect.void,
     stream: (request) => {

@@ -845,7 +845,7 @@ test('lists Claude accounts per configuration directory and launches a bound req
       run(
         Effect.gen(function* () {
           const provider = yield* ModelProvider
-          const accounts = yield* provider.accounts ?? Effect.succeed([])
+          const accounts = yield* provider.accounts?.() ?? Effect.succeed([])
           const bound = accounts.find(({ label }) => label === 'second@example.com')
 
           const events = yield* readEvents(

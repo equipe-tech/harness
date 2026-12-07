@@ -4,7 +4,9 @@ import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Option, Stream } from 'effect'
 
 import { ModelProvider, modelRouterLayer } from './model-provider.ts'
-import type { ModelRequest, ProviderEvent } from './model-provider.ts'
+import type { ModelRequest, ProviderAccount, ProviderEvent } from './model-provider.ts'
+
+type ModelProviderAccounts = Effect.Effect<ReadonlyArray<ProviderAccount>>
 
 const request: ModelRequest = {
   threadId: ThreadId.make('routing'),
@@ -110,4 +112,44 @@ test('rejects an unsupported speed before reaching a provider', async () => {
   })
 
   expect(calls).toEqual([])
+})
+
+const accountProvider = (id: string, accounts: ModelProviderAccounts) =>
+  Layer.succeed(ModelProvider, {
+    models: [
+      {
+        id,
+        name: id,
+        thinkingLevels: ['low'],
+        speeds: ['standard'],
+        provider: 'Codex',
+        imageInput: false,
+        contextWindow: 1024,
+      },
+    ],
+    stream: () => Stream.empty,
+    accounts: () => accounts,
+  })
+
+test('lists the accounts of the provider that serves a model without waiting for the others', async () => {
+  const listed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const router = yield* ModelProvider
+
+      return yield* router.accounts?.('fast-model') ?? Effect.succeed([])
+    }).pipe(
+      Effect.provide(
+        modelRouterLayer([
+          accountProvider('slow-model', Effect.never),
+          accountProvider(
+            'fast-model',
+            Effect.succeed([{ provider: 'Codex', id: 'fast-account', label: 'fast@example.com' }]),
+          ),
+        ]),
+      ),
+      Effect.timeout('1 second'),
+    ),
+  )
+
+  expect(listed).toEqual([{ provider: 'Codex', id: 'fast-account', label: 'fast@example.com' }])
 })

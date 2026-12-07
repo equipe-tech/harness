@@ -1104,7 +1104,7 @@ test('sends a bound request with the credential of its own ChatGPT account', asy
       const provider = yield* ModelProvider
 
       return {
-        listed: yield* provider.accounts ?? Effect.succeed([]),
+        listed: yield* provider.accounts?.() ?? Effect.succeed([]),
         events: yield* collect(provider, { ...request, account: Option.some('acct-other') }).pipe(
           Effect.result,
         ),

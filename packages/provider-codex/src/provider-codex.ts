@@ -168,22 +168,23 @@ const makeProvider = Effect.gen(function* () {
 
   return ModelProvider.of({
     models: codexModels,
-    accounts: auth.accounts.pipe(
-      Effect.map((accounts) =>
-        accounts.map(({ accountId, email }) => ({
-          provider: 'Codex' as const,
-          id: accountId,
-          label: email ?? accountId,
-        })),
+    accounts: () =>
+      auth.accounts.pipe(
+        Effect.map((accounts) =>
+          accounts.map(({ accountId, email }) => ({
+            provider: 'Codex' as const,
+            id: accountId,
+            label: email ?? accountId,
+          })),
+        ),
+        Effect.mapError(
+          (error) =>
+            new ProviderError({
+              reason: 'ProviderUnavailable',
+              message: `Could not read the ChatGPT accounts (${error.reason}).`,
+            }),
+        ),
       ),
-      Effect.mapError(
-        (error) =>
-          new ProviderError({
-            reason: 'ProviderUnavailable',
-            message: `Could not read the ChatGPT accounts (${error.reason}).`,
-          }),
-      ),
-    ),
     stream: (request) =>
       Stream.unwrap(
         Effect.gen(function* () {
