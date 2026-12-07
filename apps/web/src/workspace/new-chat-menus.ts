@@ -10,21 +10,24 @@ import { badgeClass } from '#components/Badge'
 import { icon } from '#components/Icon'
 
 import { contextLabel } from './components/Composer.ts'
+import { modelMenu } from './model-menu.ts'
+import type { ChosenModel } from './model-settings.ts'
 import {
   NewChatMessage,
   baseBranch,
   isPath,
   menuEvents,
   menuState,
+  modelSettings,
   orderedBranches,
   projectHint,
   projectsOf,
 } from './new-chat-state.ts'
 import type { NewChatModel } from './new-chat-state.ts'
 
-export type H = Html.H<typeof NewChatMessage.Type>
+type H = Html.H<typeof NewChatMessage.Type>
 
-export const placement = { side: 'top', align: 'start', sideOffset: 8 } as const
+const placement = { side: 'top', align: 'start', sideOffset: 8 } as const
 
 const folderMeta = (h: H, folder: ProjectFolder) => {
   if (folder.added) {
@@ -312,5 +315,29 @@ export const machineMenu = (h: H, data: NewChatData, model: NewChatModel) => {
           ),
         ),
       ),
+  })
+}
+
+export const modelChoiceMenu = (
+  h: H,
+  data: NewChatData,
+  model: NewChatModel,
+  chosen: ChosenModel,
+) => {
+  const state = menuState(model, 'Model')
+
+  return modelMenu(h, {
+    key: 'model',
+    models: data.models,
+    chosen,
+    summary: modelSettings(data, chosen).summary,
+    open: state.open,
+    search: state.search,
+    disabled: false,
+    notice: undefined,
+    picked: (settings) => NewChatMessage.PickedModelSettings({ settings }),
+    requestedOpen: () => NewChatMessage.RequestedOpenMenu({ menu: 'Model' }),
+    requestedClose: () => NewChatMessage.RequestedCloseMenu({ menu: 'Model' }),
+    editedSearch: (text) => NewChatMessage.EditedMenuSearch({ menu: 'Model', text }),
   })
 }

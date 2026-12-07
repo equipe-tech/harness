@@ -15,18 +15,17 @@ import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { emptyAttachments, uploadedImages, uploadFailureText } from '../attachment-draft.ts'
-import { modelMenu } from '../model-menu.ts'
-import { branchMenu, machineMenu, projectMenu } from '../new-chat-menus.ts'
+import { branchMenu, machineMenu, modelChoiceMenu, projectMenu } from '../new-chat-menus.ts'
 import {
   NewChatMessage,
   NewChatModel,
   checkoutChoice,
-  chosenModel,
   chosenProject,
   closedMenu,
   failureCopy,
   isPath,
   modelSettings,
+  newChatModel,
   sendBlocked,
 } from '../new-chat-state.ts'
 import { ProjectsTag } from '../projects-tag.ts'
@@ -189,7 +188,7 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   }
 
   const inputId = $.model.inputId ?? newInputId
-  const { model, thinking, speed } = chosenModel(data.value, $.model)
+  const { model, thinking, speed } = newChatModel(data.value, $.model)
 
   return $.evolve({ inputId, sending: true, error: null, uploadError: null }).run(
     CreateThread.make({
@@ -222,7 +221,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const project = chosenProject(data, model, h.props.project)
   const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
   const ready = project !== undefined && checkoutChoice(loaded, model) !== undefined
-  const chosen = chosenModel(data, model)
+  const chosen = newChatModel(data, model)
   const settings = modelSettings(data, chosen)
 
   const attachments = {
@@ -250,7 +249,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           submit,
         }),
         attachmentList(h, attachments),
-        composerToolbar(h, modelMenu(h, data, model, chosen), attachments, [
+        composerToolbar(h, modelChoiceMenu(h, data, model, chosen), attachments, [
           settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),
         ]),
       ],

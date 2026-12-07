@@ -1,13 +1,33 @@
-import type { ModelChoice, NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
+import type { ModelChoice } from '@harness/contracts/workspace-rpc'
+import type { Html } from 'effect/ui/html'
 import { Combobox, Switch } from 'effect/ui/kit'
 
 import { icon, providerIcon } from '#components/Icon'
 
-import { modelSummary } from './components/Composer.ts'
-import { placement } from './new-chat-menus.ts'
-import type { H } from './new-chat-menus.ts'
-import { NewChatMessage, menuEvents, menuState, modelSettings } from './new-chat-state.ts'
-import type { ChosenModel, ModelSettings, NewChatModel } from './new-chat-state.ts'
+import type { ChosenModel, ModelSettings, ModelSummary } from './model-settings.ts'
+
+const speedNames = new Map([
+  ['fast', 'Fast mode'],
+  ['ultrafast', 'Ultrafast'],
+])
+
+type ChipModel = Omit<ModelSummary, 'name'> & { readonly name?: string | undefined }
+
+export const modelChip = <M>(h: Html.H<M>, model: ChipModel) => [
+  providerIcon(h, model.provider),
+  h.span.class('truncate').children(model.name ?? model.model),
+  h.span.class('muted').children(`\u00b7 ${model.thinking}`),
+  model.speed !== 'standard' &&
+    h.span
+      .class('model-speed')
+      .children(
+        icon(h, 'bolt'),
+        h.span.class('visually-hidden').children(speedNames.get(model.speed) ?? model.speed),
+      ),
+]
+
+export const modelLabel = <M>(h: Html.H<M>, model: ChipModel) =>
+  h.div.class('model-label').children(...modelChip(h, model))
 
 const thinkingNames = new Map([
   ['off', 'Off'],
@@ -30,15 +50,22 @@ const speedOptions = [
 
 const contextSize = new Intl.NumberFormat('en-US', { notation: 'compact' })
 
-const pickedSettings = (chosen: ChosenModel, change: Partial<ModelSettings>) =>
-  NewChatMessage.PickedModelSettings({
-    settings: { model: chosen.model, thinking: chosen.thinking, speed: chosen.speed, ...change },
-  })
+type Picked<M> = (change: Partial<ModelSettings>) => M
 
-const modelFact = (h: H, label: string, value: string) =>
+const changed =
+  <M>(chosen: ChosenModel, picked: (settings: ModelSettings) => M): Picked<M> =>
+  (change) =>
+    picked({ model: chosen.model, thinking: chosen.thinking, speed: chosen.speed, ...change })
+
+const modelFact = <M>(h: Html.H<M>, label: string, value: string) =>
   h.div.class('model-fact').children(h.dt(label), h.dd(value))
 
-const thinkingControl = (h: H, chosen: ChosenModel, levels: ReadonlyArray<string>) => {
+const thinkingControl = <M>(
+  h: Html.H<M>,
+  chosen: ChosenModel,
+  levels: ReadonlyArray<string>,
+  pick: Picked<M>,
+) => {
   const index = Math.max(0, levels.indexOf(chosen.thinking))
   const name = thinkingName(chosen.thinking)
 
@@ -62,17 +89,21 @@ const thinkingControl = (h: H, chosen: ChosenModel, levels: ReadonlyArray<string
         .on('input', ({ value }) => {
           const level = levels[Number(value)]
 
-          return level === undefined ? undefined : pickedSettings(chosen, { thinking: level })
+          return level === undefined ? undefined : pick({ thinking: level })
         }),
     ),
   )
 }
 
-const speedSwitch = (h: H, chosen: ChosenModel, option: (typeof speedOptions)[number]) =>
+const speedSwitch = <M>(
+  h: Html.H<M>,
+  chosen: ChosenModel,
+  option: (typeof speedOptions)[number],
+  pick: Picked<M>,
+) =>
   Switch(h, {
     props: { checked: speedRank.indexOf(chosen.speed) >= speedRank.indexOf(option.speed) },
-    onToggle: ({ checked }) =>
-      pickedSettings(chosen, { speed: checked ? option.speed : option.off }),
+    onToggle: ({ checked }) => pick({ speed: checked ? option.speed : option.off }),
     view: (parts) =>
       h.label
         .class('model-speed-option')
@@ -89,7 +120,13 @@ const speedSwitch = (h: H, chosen: ChosenModel, option: (typeof speedOptions)[nu
         ),
   })
 
-const modelDetails = (h: H, chosen: ChosenModel, choice: ModelChoice) =>
+const modelDetails = <M>(
+  h: Html.H<M>,
+  chosen: ChosenModel,
+  choice: ModelChoice,
+  pick: Picked<M>,
+  notice: string | undefined,
+) =>
   h.div
     .class('menu model-details')
     .children(
@@ -104,53 +141,74 @@ const modelDetails = (h: H, chosen: ChosenModel, choice: ModelChoice) =>
         ),
       h.div.class('menu-divider'),
       choice.thinkingLevels.length > 1
-        ? thinkingControl(h, chosen, choice.thinkingLevels)
+        ? thinkingControl(h, chosen, choice.thinkingLevels, pick)
         : h.dl
             .class('model-facts')
             .children(modelFact(h, 'Thinking', thinkingName(chosen.thinking))),
       ...speedOptions.flatMap((option) =>
-        choice.speeds.includes(option.speed) ? [speedSwitch(h, chosen, option)] : [],
+        choice.speeds.includes(option.speed) ? [speedSwitch(h, chosen, option, pick)] : [],
       ),
+      notice && h.p.class('model-notice').attr('role', 'alert').children(notice),
     )
 
-export const modelMenu = (h: H, data: NewChatData, model: NewChatModel, chosen: ChosenModel) => {
-  const state = menuState(model, 'Model')
+export type ModelMenu<M> = {
+  readonly key: string
+  readonly models: ReadonlyArray<ModelChoice>
+  readonly chosen: ChosenModel
+  readonly summary: ModelSummary
+  readonly open: boolean
+  readonly search: string
+  readonly disabled: boolean
+  readonly notice: string | undefined
+  readonly picked: (settings: ModelSettings) => M
+  readonly requestedOpen: () => M
+  readonly requestedClose: () => M
+  readonly editedSearch: (text: string) => M
+}
 
-  const items = data.models.map(({ id, name, provider }) => ({
+export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
+  const { models, chosen } = menu
+  const pick = changed(chosen, menu.picked)
+
+  const items = models.map(({ id, name, provider }) => ({
     value: `model:${id}`,
     label: name,
     group: provider,
   }))
 
-  const providerOf = (value: string) =>
-    data.models.find(({ id }) => `model:${id}` === value)?.provider
+  const providerOf = (value: string) => models.find(({ id }) => `model:${id}` === value)?.provider
 
   return Combobox(h, {
-    key: 'model',
+    key: menu.key,
     props: {
-      ...placement,
-      open: state.open,
-      inputValue: state.search,
+      side: 'top',
+      align: 'start',
+      sideOffset: 8,
+      open: menu.open,
+      inputValue: menu.search,
       value: chosen.choice === undefined ? null : `model:${chosen.model}`,
       items,
       inputInPopup: true,
       autoHighlight: true,
+      disabled: menu.disabled,
       placeholder: 'Search models',
     },
     onEmit: {
-      ...menuEvents('Model', (value) =>
-        value?.startsWith('model:')
-          ? pickedSettings(chosen, { model: value.slice('model:'.length) })
-          : NewChatMessage.RequestedCloseMenu({ menu: 'Model' }),
-      ),
-      RequestedClose: ({ reason }) =>
-        reason === 'item-press' ? undefined : NewChatMessage.RequestedCloseMenu({ menu: 'Model' }),
+      RequestedOpen: () => menu.requestedOpen(),
+      RequestedClose: ({ reason }) => (reason === 'item-press' ? undefined : menu.requestedClose()),
+      Picked: ({ value }) =>
+        typeof value === 'string' && value.startsWith('model:')
+          ? pick({ model: value.slice('model:'.length) })
+          : undefined,
+      RequestedInputValue: ({ inputValue }) => menu.editedSearch(inputValue),
+      Highlighted: () => undefined,
+      Settled: () => undefined,
     },
     view: (combobox) =>
       h.div.class('selector-menu').children(
         combobox
           .trigger(h.button.class('selector model-selector').attr('type', 'button'))
-          .children(...modelSummary(h, modelSettings(data, chosen))),
+          .children(...modelChip(h, menu.summary)),
         combobox.positioner(h.div.class('menu-positioner')).children(
           combobox.popup(h.div.class('model-menu')).children(
             h.div.class('menu menu-model').children(
@@ -193,7 +251,7 @@ export const modelMenu = (h: H, data: NewChatData, model: NewChatModel, chosen: 
                 ),
               ),
             ),
-            chosen.choice && modelDetails(h, chosen, chosen.choice),
+            chosen.choice && modelDetails(h, chosen, chosen.choice, pick, menu.notice),
           ),
         ),
       ),
