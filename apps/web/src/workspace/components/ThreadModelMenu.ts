@@ -148,7 +148,8 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
     choices.value.accounts,
   )
 
-  const saved = { ...$.props, account: $.props.account ?? null }
+  const shown = chosenModel(choices.value.models, $.props, null, choices.value.accounts)
+  const saved = { ...$.props, account: shown.account }
   const changed = SettingsField.literals.filter((field) => next[field] !== saved[field])
 
   if (choice === undefined || changed.length === 0) {

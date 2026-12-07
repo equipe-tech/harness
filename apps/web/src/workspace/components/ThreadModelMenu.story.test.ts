@@ -93,8 +93,12 @@ const saved = ThreadModelMenuEvents.ChangedSave({ saving: false, failure: null }
 
 const saving = ThreadModelMenuEvents.ChangedSave({ saving: true, failure: null })
 
-const pick = (settings: { model: string; thinking: string; speed: string; account?: string }) =>
-  ThreadModelMenuMessage.PickedModelSettings({ settings })
+const pick = (settings: {
+  model: string
+  thinking: string
+  speed: string
+  account?: string | null
+}) => ThreadModelMenuMessage.PickedModelSettings({ settings })
 
 const start = (initial: typeof props & { readonly account?: string }) =>
   Story.start(ThreadModelMenuNoDeps, initial).emitted(saved).loaded('choices', choices)
@@ -205,6 +209,18 @@ test('saves a picked account and clears it when the model moves to another provi
       account: null,
       changed: ['model', 'speed', 'account'],
     },
+  ])
+})
+
+test('keeps a saved account that discovery omits when the pick changes another setting', () => {
+  const story = start({ ...props, account: 'removed' })
+
+  story.send(pick({ model: 'sol', thinking: 'low', speed: 'ultrafast', account: null }))
+
+  story.emitted(saving)
+
+  expect(story.pending.map(({ command }) => command.args)).toEqual([
+    expect.objectContaining({ thinking: 'low', changed: ['thinking'] }),
   ])
 })
 
