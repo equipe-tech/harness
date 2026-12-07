@@ -101,3 +101,43 @@ test('concurrent quota openers converge and a current schema opens under a write
     yield* Layer.build(QuotaLedger.sqlite(filename))
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
 })
+
+test('reports an account at its limit for one provider only until that window resets', async () => {
+  const observed = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const ledger = yield* Layer.build(QuotaLedger.sqlite(join(directory, 'threads.sqlite')))
+    const { observe, limited } = yield* Effect.provide(QuotaLedger, ledger)
+    const shared = { account: 'shared', window: 300, usedPercent: 100, observedAt: 10 }
+
+    yield* observe({ ...shared, provider: 'Codex', resetsAt: 1000 })
+
+    yield* observe({ ...shared, provider: 'Claude', resetsAt: 2000 })
+
+    yield* observe({
+      ...shared,
+      provider: 'Codex',
+      account: 'spare',
+      usedPercent: 99,
+      resetsAt: 9000,
+    })
+
+    const at = (time: number) =>
+      TestClock.setTime(time).pipe(
+        Effect.andThen(Effect.all([limited('Codex'), limited('Claude')])),
+        Effect.map(([codex, claude]) => ({ codex: [...codex], claude: [...claude] })),
+      )
+
+    return [yield* at(999), yield* at(1000), yield* at(2000)]
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+    Effect.runPromise,
+  )
+
+  expect(observed).toEqual([
+    { codex: ['shared'], claude: ['shared'] },
+    { codex: [], claude: ['shared'] },
+    { codex: [], claude: [] },
+  ])
+})
