@@ -1,4 +1,5 @@
-import { CellId } from '@harness/contracts/ids'
+import { CellId, ToolCallId } from '@harness/contracts/ids'
+import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option, Schema } from 'effect'
 
 import { askTool } from './ask-tool.ts'
@@ -6,6 +7,7 @@ import { waitToolName } from './cell-collection.ts'
 import { cellOutputLimit, cellTransportLimit, clipCellText } from './cell-protocol.ts'
 import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cells.ts'
 import { delegateTool } from './task-delegation.ts'
+import type { ToolInvocation, ToolOutcomeProjection } from './tool-pipeline.ts'
 import { defineTool, toolDefinition, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolDefinition } from './tool-registry.ts'
 
@@ -280,56 +282,78 @@ export const codeModeTools = (
   owner: CellOwner,
   restarted: ReadonlySet<CellId>,
   definitions: ReadonlyArray<ToolDefinition>,
-  invoke: Parameters<typeof CodeModeCells.Service.start>[0]['invoke'],
-): ReadonlyArray<Tool> => [
-  defineTool({
-    ...execSpec(definitions),
-    lockMode: 'none',
-    yieldOnStop: true,
-    run: ({ code }, { toolCallId }, stop) =>
-      Effect.gen(function* () {
-        const { source, yieldTimeMs, maxTokens } = yield* parseSource(code)
+  dispatch: (
+    call: ToolInvocation,
+    project: ToolOutcomeProjection,
+  ) => Effect.Effect<ToolOutcome, unknown>,
+): ReadonlyArray<Tool> => {
+  const invoke: Parameters<typeof CodeModeCells.Service.start>[0]['invoke'] = (
+    cellId,
+    call,
+    project,
+  ) =>
+    dispatch(
+      {
+        toolCallId: ToolCallId.make(crypto.randomUUID()),
+        name: call.name,
+        arguments: call.arguments,
+        nested: { cellId, line: call.line },
+      },
+      project,
+    ).pipe(
+      Effect.mapError(() => new ToolFailure({ message: 'Could not record the nested tool call.' })),
+    )
 
-        const start = () =>
-          cells.start({
-            ...owner,
-            toolCallId,
-            source,
-            tools: definitions.map(({ name }) => name),
-            invoke,
+  return [
+    defineTool({
+      ...execSpec(definitions),
+      lockMode: 'none',
+      yieldOnStop: true,
+      run: ({ code }, { toolCallId }, stop) =>
+        Effect.gen(function* () {
+          const { source, yieldTimeMs, maxTokens } = yield* parseSource(code)
+
+          const start = () =>
+            cells.start({
+              ...owner,
+              toolCallId,
+              source,
+              tools: definitions.map(({ name }) => name),
+              invoke,
+            })
+
+          const cellId = yield* stop ? stop.commit(start) : start()
+          const yieldRequested = stop?.requested.pipe(Effect.asVoid) ?? Effect.never
+          const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, yieldRequested })
+
+          return yield* present(observation, maxTokens)
+        }),
+    }),
+    defineTool({
+      ...waitSpec,
+      lockMode: 'none',
+      yieldOnStop: true,
+      allowExtraArguments: true,
+      run: ({ cell_id, yield_time_ms, max_tokens, terminate }, _context, stop) =>
+        Effect.gen(function* () {
+          if (stop) {
+            yield* stop.commit(() => Effect.void)
+          }
+
+          if (restarted.has(cell_id)) {
+            return yield* new ToolFailure({
+              message: `Restart interrupted cell ${cell_id}. Work may have partly run; the cell was not replayed.`,
+            })
+          }
+
+          const observation = yield* cells.observe(owner, cell_id, {
+            yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
+            yieldTimeMs: observationTime(yield_time_ms),
+            terminate: terminate === true,
           })
 
-        const cellId = yield* stop ? stop.commit(start) : start()
-        const yieldRequested = stop?.requested.pipe(Effect.asVoid) ?? Effect.never
-        const observation = yield* cells.observe(owner, cellId, { yieldTimeMs, yieldRequested })
-
-        return yield* present(observation, maxTokens)
-      }),
-  }),
-  defineTool({
-    ...waitSpec,
-    lockMode: 'none',
-    yieldOnStop: true,
-    allowExtraArguments: true,
-    run: ({ cell_id, yield_time_ms, max_tokens, terminate }, _context, stop) =>
-      Effect.gen(function* () {
-        if (stop) {
-          yield* stop.commit(() => Effect.void)
-        }
-
-        if (restarted.has(cell_id)) {
-          return yield* new ToolFailure({
-            message: `Restart interrupted cell ${cell_id}. Work may have partly run; the cell was not replayed.`,
-          })
-        }
-
-        const observation = yield* cells.observe(owner, cell_id, {
-          yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
-          yieldTimeMs: observationTime(yield_time_ms),
-          terminate: terminate === true,
-        })
-
-        return yield* present(observation, max_tokens)
-      }),
-  }),
-]
+          return yield* present(observation, max_tokens)
+        }),
+    }),
+  ]
+}

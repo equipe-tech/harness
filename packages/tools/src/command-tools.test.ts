@@ -565,6 +565,92 @@ test('does not launch a command whose working directory resolves after an interr
     expect(await Bun.file(join(cwd, 'launched')).exists()).toBe(false)
   }))
 
+test('does not launch a nested command whose working directory resolves after an interrupt', () =>
+  withDirectory(async (cwd) => {
+    const resolving = Deferred.makeUnsafe<void>()
+    const release = Deferred.makeUnsafe<void>()
+    const requests: Array<ModelRequest> = []
+    let resolutions = 0
+
+    const stream = (request: ModelRequest) => {
+      requests.push(request)
+
+      const launched = toolResult(request, 'exec')
+
+      if (launched === undefined) {
+        return Stream.make(
+          call('exec', 'exec', {
+            code: [
+              'await tools.exec_command({ shell: "/bin/sh", login: false, cmd: ": > launched" })',
+              '  .catch((error) => text(String(error)));',
+            ].join('\n'),
+          }),
+          end('ToolUse'),
+        )
+      }
+
+      const cell = /^Script running with cell ID (\S+)$/.exec(launched)?.[1]
+
+      if (cell !== undefined && toolResult(request, 'collect') === undefined) {
+        return Stream.make(
+          call('wait', 'collect', { cell_id: cell, yield_time_ms: 30_000 }),
+          end('ToolUse'),
+        )
+      }
+
+      return Stream.make(end('Stop'))
+    }
+
+    const layer = loopLayer(
+      cwd,
+      stream,
+      Layer.succeed(ToolWorkingDirectory, {
+        forThread: () =>
+          resolutions++ === 0
+            ? Effect.succeed(cwd)
+            : Deferred.succeed(resolving, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as(cwd),
+              ),
+      }),
+    )
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
+
+        yield* loop.submit(threadId, 'Start a command.', 'Interrupt')
+
+        const running = yield* Effect.forkScoped(loop.run(threadId))
+
+        yield* Deferred.await(resolving)
+
+        yield* loop.submit(threadId, 'Do not start it.', 'Interrupt')
+
+        yield* Deferred.succeed(release, undefined)
+
+        yield* Fiber.join(running)
+
+        return yield* store.read(threadId)
+      }).pipe(Effect.scoped, Effect.provide(layer), hangGuard),
+    )
+
+    expect(
+      events.flatMap((event) =>
+        event._tag === 'ToolCallFinished' && event.nested ? [event.outcome] : [],
+      ),
+    ).toEqual([{ _tag: 'Cancelled' }])
+
+    expect(requests.map((request) => toolResult(request, 'collect'))).toEqual([
+      undefined,
+      undefined,
+      'Script completed.\nError: The nested tool call was interrupted.',
+    ])
+
+    expect(await Bun.file(join(cwd, 'launched')).exists()).toBe(false)
+  }))
+
 const openedSessions = (events: ReadonlyArray<ThreadEvent>) =>
   events.flatMap((event) => (event._tag === 'CommandSessionOpened' ? [event.sessionId] : []))
 
@@ -602,8 +688,18 @@ const collectAfter = (
         )
       }
 
+      const yielded = /^Script running with cell ID (\S+)$/.exec(launched)?.[1]
+      const collected = toolResult(request, 'collect')
+
+      if (yielded !== undefined && collected === undefined && remembered === undefined) {
+        return Stream.make(
+          call('wait', 'collect', { cell_id: yielded, yield_time_ms: 30_000 }),
+          end('ToolUse'),
+        )
+      }
+
       if (toolResult(request, 'write') === undefined) {
-        const session = /^Script completed\.\n(\d+)$/.exec(launched)?.[1] ?? remembered
+        const session = /^Script completed\.\n(\d+)$/.exec(collected ?? launched)?.[1] ?? remembered
 
         return Stream.make(
           call('exec', 'write', {
@@ -676,6 +772,43 @@ test('agent-loop collects an exec session after deadline yield', async () => {
     toolCallId: 'launch',
     outcome: { _tag: 'Completed', content: `Script completed.\n${opened}` },
   })
+})
+
+test('agent-loop collects an exec session through wait after interrupt', async () => {
+  const { events, requests, opened } = await collectAfter(30_000, (loop, _store, cwd) =>
+    marker(cwd, 'ready').pipe(
+      Effect.andThen(loop.submit(threadId, 'Collect the command.', 'Interrupt')),
+      Effect.asVoid,
+    ),
+  )
+
+  expect(new Set(requests.map(({ runId }) => runId)).size).toBe(1)
+
+  expect(requests[1]?.messages.find((message) => message._tag === 'ToolResult')).toMatchObject({
+    toolCallId: 'launch',
+    outcome: {
+      _tag: 'Completed',
+      content: expect.stringMatching(/^Script running with cell ID [\w-]+$/),
+    },
+  })
+
+  expect(requests[2]?.messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    toolCallId: 'collect',
+    outcome: { _tag: 'Completed', content: `Script completed.\n${opened}` },
+  })
+
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallFinished' && event.nested ? [event.outcome] : [],
+    ),
+  ).toMatchObject([
+    {
+      _tag: 'Completed',
+      content: { session_id: opened, original_token_count: 0, truncated_tokens: 0, output: '' },
+    },
+    { _tag: 'Completed', content: { exit_code: 11, output: 'collected:payload' } },
+  ])
 })
 
 test('agent-loop collects an exec session in a new run after cancel', async () => {
