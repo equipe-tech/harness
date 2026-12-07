@@ -1,0 +1,219 @@
+import { ThreadId } from '@harness/contracts/ids'
+import {
+  ThreadSettingsError,
+  ThreadSummary,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
+import { Effect, Layer, Schema } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Command, Component, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+
+import { GetNewChat } from '../../queries/GetNewChat.ts'
+import { GetThread } from '../../queries/GetThread.ts'
+import { WatchWorkspace } from '../../queries/WatchWorkspace.ts'
+import { modelLabel, modelMenu } from '../model-menu.ts'
+import { chosenModel, ModelSettings, modelSummary } from '../model-settings.ts'
+import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+
+export const SettingsFailure = Schema.Union([
+  WorkspaceError.fields.reason,
+  ThreadSettingsError.fields.reason,
+])
+
+export type SettingsFailure = typeof SettingsFailure.Type
+
+const SettingsField = Schema.Literals(['model', 'thinking', 'speed'])
+
+export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>()(
+  'workspace/ChangeThreadSettings',
+  {
+    args: {
+      id: ThreadId,
+      provider: ThreadSummary.fields.provider,
+      imageInput: Schema.Boolean,
+      ...ModelSettings.fields,
+      changed: Schema.Array(SettingsField),
+    },
+    error: Schema.Union([WorkspaceError, ThreadSettingsError]),
+    mode: 'queue',
+    group: ['id'],
+    optimistic: ({ id, provider, imageInput, model, thinking, speed }) => [
+      GetThread.patch({ id, preview: false }, (thread) => ({
+        ...thread,
+        provider,
+        imageInput,
+        model,
+        thinking,
+        speed,
+      })),
+      WatchWorkspace.patch({}, (workspace) => ({
+        ...workspace,
+        threads: workspace.threads.map((thread) =>
+          thread.id === id ? { ...thread, provider } : thread,
+        ),
+      })),
+    ],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return ({ id, changed, ...settings }) =>
+        client
+          .UpdateThreadSettings({
+            id,
+            ...(changed.includes('model') && { model: settings.model }),
+            ...(changed.includes('thinking') && { thinking: settings.thinking }),
+            ...(changed.includes('speed') && { speed: settings.speed }),
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              error instanceof ThreadSettingsError ? error : workspaceFailure(error),
+            ),
+          )
+    }),
+  )
+}
+
+const failureCopy = new Map<SettingsFailure, string>([
+  ['OpenRun', 'Change the model after the run ends.'],
+  ['InvalidModel', 'This model is not available.'],
+  ['InvalidThinking', 'This thinking level is not available for the model.'],
+  ['InvalidSpeed', 'This speed is not available for the model.'],
+  ['InvalidSettings', 'This thread folder is no longer available.'],
+  ['NotFound', 'This thread is no longer available.'],
+  ['Busy', 'This thread is busy. Try again.'],
+  ['Unauthorized', 'Unlock Harness again to change the model.'],
+  ['ReadOnly', 'This workspace is read-only.'],
+])
+
+export const settingsFailureText = (reason: SettingsFailure) =>
+  failureCopy.get(reason) ?? 'Could not change the model. Try again.'
+
+export const ThreadModelMenuMessage = UiSchema.TaggedEnum({
+  RequestedOpenMenu: {},
+  RequestedCloseMenu: {},
+  EditedMenuSearch: { text: Schema.String },
+  PickedModelSettings: { settings: ModelSettings },
+  SettledModelSettings: { revision: Schema.Number, failure: Schema.NullOr(SettingsFailure) },
+})
+
+export const SettingsSave = Schema.Struct({
+  saving: Schema.Boolean,
+  failure: Schema.NullOr(SettingsFailure),
+})
+
+export const idleSettingsSave: typeof SettingsSave.Type = { saving: false, failure: null }
+
+export const ThreadModelMenuEvents = UiSchema.TaggedEnum({ ChangedSave: SettingsSave.fields })
+
+const queries = { choices: { query: GetNewChat, args: () => ({}) } }
+
+const ThreadModelMenuDef = Html.component({
+  name: 'ThreadModelMenu',
+  props: Schema.Struct({
+    id: ThreadId,
+    provider: ThreadSummary.fields.provider,
+    ...ModelSettings.fields,
+    editable: Schema.Boolean,
+  }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    search: Schema.String,
+    saving: Schema.Number,
+    revision: Schema.Number,
+    failure: Schema.NullOr(SettingsFailure),
+  }),
+  message: ThreadModelMenuMessage,
+  events: ThreadModelMenuEvents,
+  queries,
+})
+
+const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }) => {
+  const { choices } = $.queries
+
+  if (!$.props.editable || !AsyncResult.isSuccess(choices)) {
+    return $.model
+  }
+
+  const { choice, ...next } = chosenModel(choices.value.models, $.props, settings)
+  const changed = SettingsField.literals.filter((field) => next[field] !== $.props[field])
+
+  if (choice === undefined || changed.length === 0) {
+    return $.model
+  }
+
+  const revision = $.model.revision + 1
+
+  return $.evolve({ saving: (saving) => saving + 1, revision, failure: null })
+    .emit(ThreadModelMenuEvents.ChangedSave({ saving: true, failure: null }))
+    .run(
+      ChangeThreadSettings.make({
+        id: $.props.id,
+        provider: choice.provider,
+        imageInput: choice.imageInput === true,
+        ...next,
+        changed,
+      }).pipe(
+        Command.match({
+          onSuccess: () => ThreadModelMenuMessage.SettledModelSettings({ revision, failure: null }),
+          onFailure: ({ reason }) =>
+            ThreadModelMenuMessage.SettledModelSettings({ revision, failure: reason }),
+        }),
+      ),
+    )
+})
+
+export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
+  init: ($) =>
+    $.set({ open: false, search: '', saving: 0, revision: 0, failure: null }).emit(
+      ThreadModelMenuEvents.ChangedSave({ saving: false, failure: null }),
+    ),
+  update: {
+    RequestedOpenMenu: ($) => $.evolve({ open: true, search: '' }),
+    RequestedCloseMenu: ($) => $.evolve({ open: false, search: '' }),
+    EditedMenuSearch: ($, { text }) => $.evolve({ search: text }),
+    PickedModelSettings: picked,
+    SettledModelSettings: ($, { revision, failure }) => {
+      const saving = $.model.saving - 1
+      const latest = revision === $.model.revision ? failure : $.model.failure
+
+      return $.evolve({ saving, failure: latest }).emit(
+        ThreadModelMenuEvents.ChangedSave({ saving: saving > 0, failure: latest }),
+      )
+    },
+  },
+  view: (h, model) => {
+    const { choices } = h.queries
+
+    if (!AsyncResult.isSuccess(choices)) {
+      return modelLabel(h, h.props)
+    }
+
+    const chosen = chosenModel(choices.value.models, h.props, null)
+
+    return modelMenu(h, {
+      key: 'model',
+      models: choices.value.models,
+      chosen,
+      summary: modelSummary(chosen, h.props.provider),
+      open: model.open && h.props.editable,
+      search: model.search,
+      disabled: !h.props.editable,
+      picked: (settings) => ThreadModelMenuMessage.PickedModelSettings({ settings }),
+      requestedOpen: () => ThreadModelMenuMessage.RequestedOpenMenu(),
+      requestedClose: () => ThreadModelMenuMessage.RequestedCloseMenu(),
+      editedSearch: (text) => ThreadModelMenuMessage.EditedMenuSearch({ text }),
+    })
+  },
+})
+
+export const ThreadModelMenu = ThreadModelMenuNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(GetNewChat.layer, ChangeThreadSettings.layer).pipe(
+      Layer.provide(WorkspaceClient.layer),
+    ),
+  ),
+)

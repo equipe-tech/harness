@@ -5,7 +5,8 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { AppMessage, AppNoDeps } from './App.ts'
+import { AppMessage } from './app-state.ts'
+import { AppNoDeps } from './App.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 
 const id = ThreadId.make('thread-retry')
@@ -68,4 +69,20 @@ test('keeps the receipt ID when an upload adds no new attachment', () => {
 
   expect(sent).toEqual({ id, inputId: first, text, attachmentIds: [imageAttachment.id] })
   expect(retried).toEqual(sent)
+})
+
+test('sends a reply only after the thread model change is saved', () => {
+  const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
+
+  story.send(AppMessage.EditedDraft({ id, text }))
+
+  story.send(AppMessage.ChangedSettingsSave({ id, saving: true, failure: null }))
+
+  story.send(AppMessage.SubmittedDraft({ id, newInputId: first }))
+
+  expect(story.pending).toEqual([])
+
+  story.send(AppMessage.ChangedSettingsSave({ id, saving: false, failure: null }))
+
+  expect(submit(story, 'second-input')).toEqual({ id, inputId: InputId.make('second-input'), text })
 })

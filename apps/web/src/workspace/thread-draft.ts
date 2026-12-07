@@ -44,3 +44,6 @@ export const removedImage = (draft: ThreadDraft, id: InputAttachment['id']): Thr
   uploadError: null,
   attachments: draft.attachments.filter((attachment) => attachment.id !== id),
 })
+
+export const draftBlocked = (draft: ThreadDraft, busy: boolean) =>
+  busy || draft.sending || draft.uploading || draft.text.trim().length === 0

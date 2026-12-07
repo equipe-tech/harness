@@ -68,6 +68,14 @@ export const selectModelSettings = Effect.fnUntraced(function* <
 })
 
 export const resolveModelSettings = (selection: ThreadSettings) =>
+  Effect.flatMap(ModelProvider, ({ models }) =>
+    selectModelSettings(
+      models.filter(({ retired }) => retired !== true),
+      selection,
+    ),
+  )
+
+export const resolveStoredModelSettings = (selection: ThreadSettings) =>
   Effect.flatMap(ModelProvider, ({ models }) => selectModelSettings(models, selection))
 
 export class ThreadSettingsOpenRun extends Data.TaggedError('ThreadSettingsOpenRun') {}

@@ -21,7 +21,13 @@ export type ModelCapability = ModelImageInput & {
   readonly thinkingLevels: ReadonlyArray<ThinkingLevel>
   readonly speeds: readonly ['standard', ...Array<Exclude<Speed, 'standard'>>]
   readonly contextWindow: number
+  readonly retired?: true
 }
+
+export const retiredModel = (capability: ModelCapability): ModelCapability => ({
+  ...capability,
+  retired: true,
+})
 
 type ModelConfiguration = {
   readonly model: string

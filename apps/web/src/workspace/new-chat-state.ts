@@ -10,8 +10,10 @@ import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
 import { attachmentDraftFields, attachmentFailureCopy, SelectedFiles } from './attachment-draft.ts'
+import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
+import type { ChosenModel } from './model-settings.ts'
 
-export const Menu = Schema.Literals(['Project', 'Branch', 'Machine'])
+export const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
 
 export type Menu = typeof Menu.Type
 
@@ -33,6 +35,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   AddedProject: { project: ProjectChoice },
   FailedAddProject: { reason: Reason },
   PickedCheckout: { value: Schema.NullOr(Schema.String) },
+  PickedModelSettings: { settings: ModelSettings },
 })
 
 export const NewChatModel = Schema.Struct({
@@ -48,6 +51,7 @@ export const NewChatModel = Schema.Struct({
   base: Schema.NullOr(Schema.String),
   newWorktree: Schema.Boolean,
   worktree: Schema.NullOr(Schema.String),
+  settings: Schema.NullOr(ModelSettings),
 })
 
 export type NewChatModel = typeof NewChatModel.Type
@@ -134,14 +138,16 @@ export const menuEvents = (
   Settled: () => undefined,
 })
 
-export const modelSettings = (data: NewChatData) => {
-  const provider = data.models.find(({ id }) => id === data.model)?.provider ?? 'Codex'
-  const quota = data.quotas[provider]
+export const newChatModel = (data: NewChatData, model: NewChatModel) =>
+  chosenModel(data.models, data, model.settings)
+
+export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
+  const summary = modelSummary(chosen, 'Codex')
+  const quota = data.quotas[summary.provider]
 
   return {
-    provider,
-    model: data.model,
-    thinking: data.thinking,
+    summary,
+    imageInput: chosen.choice?.imageInput === true,
     ...(quota && { meters: { quota } }),
   }
 }

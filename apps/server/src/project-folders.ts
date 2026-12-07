@@ -44,6 +44,7 @@ export const modelChoice = (model: ModelCapability): ModelChoice => ({
   thinkingLevels: model.thinkingLevels,
   speeds: model.speeds,
   imageInput: model.imageInput,
+  contextWindow: model.contextWindow,
 })
 
 export const expandPath = (input: string) => {
@@ -120,7 +121,7 @@ export const localProjectFolders = (models: ReadonlyArray<ModelCapability>) =>
         newChat: Effect.map(projects, (paths) => ({
           host: machineName(),
           projects: paths.map(projectChoice),
-          models: models.map(modelChoice),
+          models: models.flatMap((model) => (model.retired ? [] : [modelChoice(model)])),
           model: newThreadDefaults.model,
           thinking: newThreadDefaults.thinking,
           speed: newThreadDefaults.speed,

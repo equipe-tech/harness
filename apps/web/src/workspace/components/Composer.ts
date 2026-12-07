@@ -20,10 +20,13 @@ import { HtmlFiles } from 'effect/ui/html'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
-import { icon, providerIcon } from '#components/Icon'
+import { icon } from '#components/Icon'
 
 import { SelectedFiles } from '../attachment-draft.ts'
+import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { ThreadModelMenu } from './ThreadModelMenu.ts'
+import type { SettingsFailure } from './ThreadModelMenu.ts'
 
 export class SendThreadInput extends Command.Service<SendThreadInput>()(
   'workspace/SendThreadInput',
@@ -129,8 +132,6 @@ export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
       { preventDefault: true },
     )
 
-type Model = Pick<ThreadDetail, 'provider' | 'model' | 'thinking'>
-
 type AttachmentControls<M> = {
   readonly attachments: ReadonlyArray<InputAttachment>
   readonly uploading: boolean
@@ -181,23 +182,17 @@ export const attachmentList = <M>(h: Html.H<M>, controls: AttachmentControls<M>)
       ),
     )
 
-export const composerToolbar = <M>(
+export const composerToolbar = <M, R = never>(
   h: Html.H<M>,
-  model: Model,
+  model: View.Content<M, R>,
   attachments: AttachmentControls<M> | undefined,
-  actions: View.Children<M, never>,
+  actions: View.Children<M, R>,
 ) =>
   h.div
     .class('composer-toolbar')
     .children(
       attachmentPicker(h, attachments),
-      h.div
-        .class('model-label')
-        .children(
-          providerIcon(h, model.provider),
-          h.span.class('truncate').children(model.model),
-          h.span.class('muted').children(`· ${model.thinking}`),
-        ),
+      model,
       h.div.class('composer-actions').children(...actions),
     )
 
@@ -238,16 +233,16 @@ export const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
     .on('click', () => stop.stop?.())
     .children(icon(h, 'stop'))
 
-type Frame<M> = {
+type Frame<M, R = never> = {
   readonly label: string
   readonly live: boolean
   readonly notice: string | undefined
   readonly submit: (() => M) | undefined
-  readonly raised: View.Children<M, never>
-  readonly context: View.Children<M, never> | undefined
+  readonly raised: View.Children<M, R>
+  readonly context: View.Children<M, R> | undefined
 }
 
-export const composerFrame = <M>(h: Html.H<M>, frame: Frame<M>) =>
+export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
   h.section
     .class('composer-area')
     .attr('aria-label', frame.label)
@@ -273,6 +268,10 @@ type Controls<M> = {
   readonly edit: (text: string) => M
   readonly submit: () => M
   readonly stop: (() => M) | undefined
+  readonly changedSettingsSave: (save: {
+    readonly saving: boolean
+    readonly failure: SettingsFailure | null
+  }) => M
   readonly attachments: AttachmentControls<M>
 }
 
@@ -291,7 +290,9 @@ const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail) =>
         edit: undefined,
         submit: undefined,
       }),
-      composerToolbar(h, thread, undefined, [sendButton(h, { sending: false, disabled: true })]),
+      composerToolbar(h, modelLabel(h, thread), undefined, [
+        sendButton(h, { sending: false, disabled: true }),
+      ]),
     ],
     context: undefined,
   })
@@ -312,19 +313,35 @@ const liveComposer = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<
         submit: controls.submit,
       }),
       attachmentList(h, controls.attachments),
-      composerToolbar(h, thread, controls.attachments, [
-        (controls.running || controls.stop !== undefined) &&
-          stopButton(h, {
-            stopping: controls.stopping,
-            primary: controls.running,
-            stop: controls.stop,
-          }),
-        !controls.running &&
-          sendButton(h, {
-            sending: controls.sending,
-            disabled: controls.locked || controls.text.trim().length === 0,
-          }),
-      ]),
+      composerToolbar(
+        h,
+        ThreadModelMenu(h, {
+          key: thread.id,
+          props: {
+            id: thread.id,
+            provider: thread.provider,
+            model: thread.model,
+            thinking: thread.thinking,
+            speed: thread.speed,
+            editable: thread.runId === undefined && thread.status !== 'Running',
+          },
+          onEmit: { ChangedSave: controls.changedSettingsSave },
+        }),
+        controls.attachments,
+        [
+          (controls.running || controls.stop !== undefined) &&
+            stopButton(h, {
+              stopping: controls.stopping,
+              primary: controls.running,
+              stop: controls.stop,
+            }),
+          !controls.running &&
+            sendButton(h, {
+              sending: controls.sending,
+              disabled: controls.locked || controls.text.trim().length === 0,
+            }),
+        ],
+      ),
     ],
     context: undefined,
   })

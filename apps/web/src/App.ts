@@ -1,17 +1,17 @@
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import type { AttachmentId } from '@harness/contracts/input-attachment'
+import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Subscription, UiSchema } from 'effect/ui'
+import { Command, Component, Subscription } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
+import { AppMessage, idleStop, Stop } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
-import { SelectedFiles, uploadedImages } from './workspace/attachment-draft.ts'
+import { uploadedImages } from './workspace/attachment-draft.ts'
 import {
   CancelThreadRun,
   composer,
@@ -21,50 +21,23 @@ import {
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { SidebarView, sidebar, sidebarTime } from './workspace/components/Sidebar.ts'
+import {
+  idleSettingsSave,
+  SettingsSave,
+  settingsFailureText,
+} from './workspace/components/ThreadModelMenu.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
   blankDraft,
+  draftBlocked,
   editedText,
   removedImage,
   ThreadDraft,
   updateDraft,
 } from './workspace/thread-draft.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
-
-export const AppMessage = UiSchema.TaggedEnum({
-  PickedThread: { id: ThreadId },
-  StartedChat: {},
-  CreatedThread: { id: ThreadId },
-  SwitchedView: { view: SidebarView },
-  UpdatedSidebarTime: { now: Schema.Number },
-  ToggledProject: { project: Schema.String },
-  ToggledSearch: {},
-  ChangedSearch: { text: Schema.String },
-  ToggledSidebar: {},
-  ClosedSidebar: {},
-  PressedEscape: {},
-  EditedDraft: { id: ThreadId, text: Schema.String },
-  PickedAttachments: { id: ThreadId, files: SelectedFiles },
-  UploadedAttachments: { id: ThreadId, attachments: Schema.Array(InputAttachment) },
-  FailedAttachments: { id: ThreadId, reason: WorkspaceError.fields.reason },
-  RemovedAttachment: { id: ThreadId, attachmentId: AttachmentId },
-  SubmittedDraft: { id: ThreadId, newInputId: InputId },
-  AcceptedDraft: { id: ThreadId, inputId: InputId },
-  RejectedDraft: { id: ThreadId, inputId: InputId, reason: WorkspaceError.fields.reason },
-  RequestedStop: { id: ThreadId, runId: RunId },
-  StoppedRun: { id: ThreadId, runId: RunId },
-  FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
-})
-
-const Stop = Schema.Struct({
-  runId: Schema.NullOr(RunId),
-  sending: Schema.Boolean,
-  error: Schema.NullOr(WorkspaceError.fields.reason),
-})
-
-const idleStop = { runId: null, sending: false, error: null }
 
 export class RememberThread extends Command.Service<RememberThread>()('workspace/RememberThread', {
   args: { id: ThreadId },
@@ -81,6 +54,7 @@ const AppModel = Schema.Struct({
   composing: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
   stops: Schema.Record(Schema.String, Stop),
+  settingsSaves: Schema.Record(Schema.String, SettingsSave),
 })
 
 const selectedId = (
@@ -155,6 +129,7 @@ export const AppNoDeps = Html.component({
     composing: false,
     drafts: {},
     stops: {},
+    settingsSaves: {},
   }),
   update: {
     PickedThread: ($, { id }) =>
@@ -217,12 +192,10 @@ export const AppNoDeps = Html.component({
       }),
     SubmittedDraft: ($, { id, newInputId }) => {
       const draft = $.model.drafts[id] ?? blankDraft
-      const text = draft.text.trim()
-
       const thread = $.queries.thread
       const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
 
-      if (text.length === 0 || draft.sending || draft.uploading || running) {
+      if (draftBlocked(draft, running || $.model.settingsSaves[id]?.saving === true)) {
         return $.model
       }
 
@@ -242,7 +215,7 @@ export const AppNoDeps = Html.component({
         SendThreadInput.make({
           id,
           inputId,
-          text,
+          text: draft.text.trim(),
           ...(draft.attachments.length > 0 && {
             attachmentIds: draft.attachments.map((attachment) => attachment.id),
           }),
@@ -298,6 +271,8 @@ export const AppNoDeps = Html.component({
             ? { ...stops, [id]: { runId, sending: false, error: reason } }
             : stops,
       }),
+    ChangedSettingsSave: ($, { id, saving, failure }) =>
+      $.evolve({ settingsSaves: (saves) => ({ ...saves, [id]: { saving, failure } }) }),
   },
   subscriptions: ({ model, queries }) => [
     AsyncResult.isSuccess(queries.workspace) &&
@@ -407,6 +382,7 @@ const threadView = (
           data,
           state.drafts[data.id] ?? blankDraft,
           state.stops[data.id] ?? idleStop,
+          state.settingsSaves[data.id] ?? idleSettingsSave,
         ),
       ),
     ]
@@ -451,12 +427,13 @@ const renderDraft = (
   thread: ThreadDetail,
   draft: ThreadDraft,
   stop: typeof Stop.Type,
+  save: typeof SettingsSave.Type,
 ) => {
   if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
     return undefined
   }
 
-  const locked = draft.sending || draft.uploading || thread.status === 'Running'
+  const locked = draft.sending || draft.uploading || save.saving || thread.status === 'Running'
   const { id, runId } = thread
 
   return {
@@ -465,11 +442,14 @@ const renderDraft = (
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
-    notice: runNotice(thread, draft, stop),
+    notice:
+      save.failure === null ? runNotice(thread, draft, stop) : settingsFailureText(save.failure),
     edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),
     submit: () =>
       AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
+    changedSettingsSave: (change: typeof SettingsSave.Type) =>
+      AppMessage.ChangedSettingsSave({ id, ...change }),
     attachments: {
       attachments: draft.attachments,
       uploading: draft.uploading,
