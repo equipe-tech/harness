@@ -11,7 +11,7 @@ import {
   serverStateFile,
 } from '@harness/contracts/server-state'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
-import { currentCodexAccount, liveProviders } from '@harness/thread-runtime/provider-runtime'
+import { liveProviders } from '@harness/thread-runtime/provider-runtime'
 import {
   canonicalDatabase,
   runtimeToolDefinitions,
@@ -84,15 +84,19 @@ const serve = Effect.fnUntraced(function* (database: string) {
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
   const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
   const { models } = provider
-  const accounts = provider.accounts?.() ?? Effect.succeed([])
+
+  const accounts = (provider.accounts?.() ?? Effect.succeed([])).pipe(
+    Effect.orElseSucceed(() => []),
+  )
+
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
   const tools = yield* runtimeToolDefinitions(database, models)
 
   const server = yield* serveWorkspace({
     port,
     token: Redacted.make(token),
-    workspace: localWorkspace(database, catalog, { models, tools, currentCodexAccount }),
-    folders: localProjectFolders(models, accounts.pipe(Effect.orElseSucceed(() => []))).pipe(
+    workspace: localWorkspace(database, catalog, { models, tools, accounts }),
+    folders: localProjectFolders(models, accounts).pipe(
       Layer.provide([catalog, BunServices.layer]),
     ),
     execution: threadExecutionLayer(database, liveProviders, catalog).pipe(

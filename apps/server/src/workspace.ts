@@ -187,23 +187,43 @@ const makeReader = Effect.fnUntraced(function* (
       Effect.map(([row]) => row?.account),
     )
 
+  const defaultAccount = Effect.fnUntraced(function* (
+    provider: ThreadSummary['provider'],
+    listed: ReadonlyArray<string>,
+  ) {
+    for (const account of listed) {
+      const observed = yield* readWindow({ provider, account })
+
+      if (observed === undefined || observed.usedPercent < 100) {
+        return account
+      }
+    }
+
+    return listed[0]
+  })
+
   const quotaFor = Effect.fnUntraced(
-    function* (provider: ThreadSummary['provider'], id?: ThreadId) {
+    function* (provider: ThreadSummary['provider'], id?: ThreadId, preferred?: string | null) {
       if (!(yield* quotaTableExists(sql))) {
         return undefined
       }
 
-      const bound = id && tables.events ? yield* boundAccount(id) : undefined
+      const listed = (yield* sources.accounts)
+        .filter((account) => account.provider === provider)
+        .map(({ id: account }) => account)
 
-      if (provider === 'Claude') {
-        const observed = bound ? yield* readWindow({ provider, account: bound }) : undefined
-
-        return observed ?? (yield* readWindow({ provider }))
+      if (listed.length === 0) {
+        return provider === 'Claude' ? yield* readWindow({ provider }) : undefined
       }
 
-      const account = bound ?? (yield* sources.currentCodexAccount)
+      const bound = id && tables.events ? yield* boundAccount(id) : undefined
 
-      return account ? yield* readWindow({ provider, account }) : undefined
+      const account =
+        [bound, preferred].find(
+          (candidate) => typeof candidate === 'string' && listed.includes(candidate),
+        ) ?? (yield* defaultAccount(provider, listed))
+
+      return account === undefined ? undefined : yield* readWindow({ provider, account })
     },
     Effect.orElseSucceed(() => undefined),
   )
@@ -373,7 +393,7 @@ const makeReader = Effect.fnUntraced(function* (
         const status = yield* statusOf(row, history, liveBefore)
         const { branch } = yield* readCheckout(row.cwd)
 
-        const quota = yield* quotaFor(modelProvider(sources, row.model), id)
+        const quota = yield* quotaFor(modelProvider(sources, row.model), id, row.account)
 
         const context = contextPercent(row, history, sources)
 
@@ -404,7 +424,7 @@ const makeReader = Effect.fnUntraced(function* (
               Effect.all({
                 live: isLive(id),
                 quota: saved.model
-                  ? quotaFor(modelProvider(sources, saved.model), id)
+                  ? quotaFor(modelProvider(sources, saved.model), id, saved.account)
                   : Effect.succeed(undefined),
               }).pipe(Effect.map((fields) => ({ ...saved, ...fields }))),
           }),

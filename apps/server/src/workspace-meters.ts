@@ -1,5 +1,5 @@
 import { estimateContext } from '@harness/agent-loop/history-compaction'
-import type { ModelCapability } from '@harness/agent-loop/model-provider'
+import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { Quota } from '@harness/contracts/provider-quota'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -8,13 +8,13 @@ import { Effect } from 'effect'
 export type MeterSources = {
   readonly models: ReadonlyArray<ModelCapability>
   readonly tools: Readonly<Record<'coordinator' | 'worker', ReadonlyArray<ToolDefinition>>>
-  readonly currentCodexAccount: Effect.Effect<string | undefined>
+  readonly accounts: Effect.Effect<ReadonlyArray<ProviderAccount>>
 }
 
 export const noMeterSources: MeterSources = {
   models: [],
   tools: { coordinator: [], worker: [] },
-  currentCodexAccount: Effect.succeed(undefined),
+  accounts: Effect.succeed([]),
 }
 
 export const modelProvider = ({ models }: MeterSources, model: string) =>

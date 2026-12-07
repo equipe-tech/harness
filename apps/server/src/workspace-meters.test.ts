@@ -24,7 +24,7 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
   const sources: MeterSources = {
     models,
     tools: { coordinator: modelToolDefinitions([], models), worker: modelToolDefinitions([]) },
-    currentCodexAccount: Effect.succeed(undefined),
+    accounts: Effect.succeed([]),
   }
 
   const history: ReadonlyArray<ThreadEvent> = [

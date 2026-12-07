@@ -107,7 +107,13 @@ test('revisions select the latest saved binding and ignore unrelated unreadable 
       observedAt: 0,
     })
 
-    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename, catalog)))
+    const accounts = Effect.succeed(
+      ['first', 'latest'].map((id) => ({ provider: 'Codex' as const, id, label: id })),
+    )
+
+    const reader = yield* WorkspaceReader.pipe(
+      Effect.provide(localWorkspace(filename, catalog, { ...noMeterSources, accounts })),
+    )
 
     return yield* Effect.all([reader.revision(codex), reader.revision(claude)])
   }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
@@ -218,7 +224,7 @@ test('runs and reads threads and New Chat when optional quota storage fails', as
     const workspace = localWorkspace(database, catalog, {
       models,
       tools,
-      currentCodexAccount: Effect.succeed('acct-fixture'),
+      accounts: Effect.succeed([{ provider: 'Codex', id: 'acct-fixture', label: 'acct-fixture' }]),
     })
 
     const server = yield* serveWorkspace({
@@ -258,7 +264,9 @@ test('clears the last emitted quota at reset without a new thread event', async 
     const workspace = localWorkspace(database, catalog, {
       models: [],
       tools: noMeterSources.tools,
-      currentCodexAccount: Effect.sync(() => (reads++ === 0 ? undefined : 'acct-fixture')),
+      accounts: Effect.sync(() =>
+        reads++ === 0 ? [] : [{ provider: 'Codex', id: 'acct-fixture', label: 'acct-fixture' }],
+      ),
     })
 
     const reader = yield* WorkspaceReader.pipe(Effect.provide(workspace))
@@ -294,7 +302,13 @@ const quotaScenario = Effect.gen(function* () {
   const database = join(cwd, 'threads.sqlite')
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
   const threads = yield* Effect.provide(ThreadCatalog, catalog)
-  const claude = stubLayer({ cwd, env: { STUB_QUOTA: '1' } })
+
+  const claude = stubLayer({
+    cwd,
+    accountsDirectory: join(cwd, 'claude-accounts'),
+    env: { STUB_QUOTA: '1', STUB_DEFAULT_EMAIL: 'claude@example.com' },
+  })
+
   let requests = 0
 
   const codex = backendLayer(() =>
@@ -307,15 +321,20 @@ const quotaScenario = Effect.gen(function* () {
   )
 
   const providers = modelRouterLayer([codex, claude])
-  const { models } = yield* Effect.provide(ModelProvider, providers)
+  const provider = yield* Effect.provide(ModelProvider, providers)
+  const { models } = provider
   const tools = yield* runtimeToolDefinitions(database, models)
-  let codexAccount = 'acct-fixture'
-  const currentCodexAccount = Effect.sync(() => codexAccount)
+  let codexAccounts = ['acct-fixture']
+
+  const accounts = Effect.map(provider.accounts?.() ?? Effect.succeed([]), (listed) => [
+    ...listed.filter((account) => account.provider === 'Claude'),
+    ...codexAccounts.map((id) => ({ provider: 'Codex' as const, id, label: id })),
+  ]).pipe(Effect.orElseSucceed(() => []))
 
   const server = yield* serveWorkspace({
     port: 0,
     token: access,
-    workspace: localWorkspace(database, catalog, { models, tools, currentCodexAccount }),
+    workspace: localWorkspace(database, catalog, { models, tools, accounts }),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
   })
 
@@ -372,7 +391,13 @@ const quotaScenario = Effect.gen(function* () {
 
   const draft = yield* client.GetThread({ id: draftId })
 
-  codexAccount = 'acct-other'
+  using writer = new Database(database)
+
+  writer.run("UPDATE threads SET model = 'gpt-6-luna' WHERE id = ?", [claudeRun.later.id])
+
+  const movedToCodex = yield* client.GetThread({ id: claudeRun.later.id })
+
+  codexAccounts = ['acct-other', 'acct-fixture']
 
   const switched = yield* client.GetNewChat()
   const switchedDraft = yield* client.GetThread({ id: draftId })
@@ -384,6 +409,7 @@ const quotaScenario = Effect.gen(function* () {
     home,
     switched,
     draft,
+    movedToCodex,
     switchedDraft,
     switchedBound,
     models,
@@ -392,12 +418,16 @@ const quotaScenario = Effect.gen(function* () {
 })
 
 test('keeps the latest observed quotas across responses without quota data', async () => {
-  const { empty, runs, home, switched, draft, switchedDraft, switchedBound, models, tools } =
-    await quotaScenario.pipe(
-      Effect.scoped,
-      Effect.provide([BunServices.layer, TestClock.layer()]),
-      Effect.runPromise,
-    )
+  const observed = await quotaScenario.pipe(
+    Effect.scoped,
+    Effect.provide([BunServices.layer, TestClock.layer()]),
+    Effect.runPromise,
+  )
+
+  const { empty, runs, home, switched, draft, movedToCodex, switchedDraft, switchedBound } =
+    observed
+
+  const { models, tools } = observed
 
   const expected = {
     Codex: { usedPercent: 29, window: 10_080, resetsAt: 7_200_000, observedAt: 0 },
@@ -408,6 +438,7 @@ test('keeps the latest observed quotas across responses without quota data', asy
   expect(home.quotas).toEqual(expected)
   expect(switched.quotas).toEqual({ Claude: expected.Claude })
   expect(draft.meters).toEqual({ quota: expected.Codex })
+  expect(movedToCodex.meters?.quota).toEqual(expected.Codex)
   expect(switchedDraft.meters).toBeUndefined()
   expect(switchedBound.meters?.quota).toEqual(expected.Codex)
   expect(runs.map(({ first }) => first.provider)).toEqual(['Codex', 'Claude'])
