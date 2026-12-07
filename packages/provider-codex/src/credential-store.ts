@@ -62,26 +62,45 @@ const readCredential = (value: Redacted.Redacted<string>) =>
     onSome: Effect.succeed,
   })
 
+const reconcileLegacy = (
+  list: ReadonlyArray<AccountEntry>,
+  legacyAccount: ChatGptAccountId | undefined,
+): ReadonlyArray<AccountEntry> => {
+  const others = list.filter(({ entry }) => entry !== legacyEntry)
+
+  if (legacyAccount === undefined || others.some(({ account }) => account === legacyAccount)) {
+    return others
+  }
+
+  const legacy = { account: legacyAccount, entry: legacyEntry }
+
+  return list.some(({ entry }) => entry === legacyEntry)
+    ? list.map((item) => (item.entry === legacyEntry ? legacy : item))
+    : [...others, legacy]
+}
+
 const credentialStore = (vault: SecretVault): CredentialStoreService => {
   const entries = Effect.gen(function* () {
     const list = yield* vault.get(listEntry)
-
-    if (list !== null) {
-      return yield* Option.match(decodeList(Redacted.value(list)), {
-        onNone: () => Effect.fail(invalid()),
-        onSome: Effect.succeed,
-      })
-    }
-
     const legacy = yield* vault.get(legacyEntry)
 
-    if (legacy === null) {
-      return []
+    if (list === null) {
+      return legacy === null
+        ? []
+        : [{ account: (yield* readCredential(legacy)).accountId, entry: legacyEntry }]
     }
 
-    const credential = yield* readCredential(legacy)
+    const indexed = yield* Option.match(decodeList(Redacted.value(list)), {
+      onNone: () => Effect.fail(invalid()),
+      onSome: Effect.succeed,
+    })
 
-    return [{ account: credential.accountId, entry: legacyEntry }]
+    const legacyAccount =
+      legacy === null
+        ? undefined
+        : Option.getOrUndefined(decodeCredential(Redacted.value(legacy)))?.accountId
+
+    return reconcileLegacy(indexed, legacyAccount)
   })
 
   const writeList = (next: ReadonlyArray<AccountEntry>) =>
@@ -132,7 +151,9 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
         yield* vault.set(entry, Redacted.make(value))
 
         if (!found) {
-          yield* writeList([...list, { account: credential.accountId, entry }])
+          yield* writeList([...list, { account: credential.accountId, entry }]).pipe(
+            Effect.tapError(() => Effect.ignore(vault.delete(entry))),
+          )
         }
       }),
     delete: (accountId) =>
@@ -151,7 +172,7 @@ const credentialStore = (vault: SecretVault): CredentialStoreService => {
         }
       }),
     clear: Effect.gen(function* () {
-      for (const { entry } of yield* replaceable) {
+      for (const { entry } of yield* entries) {
         yield* vault.delete(entry)
       }
 

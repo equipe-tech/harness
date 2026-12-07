@@ -7,6 +7,7 @@ import {
   ChatGptCredential,
   CredentialStore,
   memoryVault,
+  StoreUnavailable,
 } from './credential-store.ts'
 
 const credential = (account: string, access: string) =>
@@ -108,4 +109,109 @@ test('rejects a foreign credential in the saved entry', async () => {
   )
 
   expect(foreign).toMatchObject({ _tag: 'StoreUnavailable', reason: 'InvalidCredential' })
+})
+
+const raw = (account: string) =>
+  Redacted.make(
+    `{"_tag":"ChatGptCredential","accessToken":"${account}-access","refreshToken":"${account}-refresh","accountId":"${account}","expiresAt":1800000000000}`,
+  )
+
+test('rejects a foreign credential in an indexed account entry', async () => {
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const vault = yield* memoryVault()
+
+      yield* vault.set(
+        'chatgpt-accounts',
+        Redacted.make('[{"account":"store-account","entry":"chatgpt:store-account"}]'),
+      )
+
+      yield* vault.set(
+        'chatgpt:store-account',
+        Redacted.make('{"_tag":"OtherCredential","accountId":"store-account"}'),
+      )
+
+      const store = yield* Effect.provide(CredentialStore, CredentialStore.layerVault(vault))
+
+      return yield* Effect.flip(store.get(first.accountId))
+    }),
+  )
+
+  expect(observed).toMatchObject({ _tag: 'StoreUnavailable', reason: 'InvalidCredential' })
+})
+
+test('removes a new credential when its account list cannot be written', async () => {
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const vault = yield* memoryVault()
+
+      const failingList = {
+        ...vault,
+        set: (name: string, value: Redacted.Redacted<string>) =>
+          name === 'chatgpt-accounts'
+            ? Effect.fail(new StoreUnavailable({ reason: 'Write' }))
+            : vault.set(name, value),
+      }
+
+      const store = yield* Effect.provide(CredentialStore, CredentialStore.layerVault(failingList))
+
+      return {
+        failure: yield* Effect.flip(store.set(first)),
+        entry: yield* vault.get('chatgpt:store-account'),
+      }
+    }),
+  )
+
+  expect(observed).toEqual({ failure: new StoreUnavailable({ reason: 'Write' }), entry: null })
+})
+
+test('follows the account that an earlier version saved in the legacy entry', async () => {
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const vault = yield* memoryVault(raw('store-account'))
+      const store = yield* Effect.provide(CredentialStore, CredentialStore.layerVault(vault))
+
+      yield* store.set(second)
+
+      yield* vault.set('chatgpt', raw('replacement-account'))
+
+      const listed = yield* store.accounts
+
+      yield* store.delete(first.accountId)
+
+      return {
+        listed,
+        legacy: yield* vault.get('chatgpt'),
+        replaced: yield* store.get(first.accountId),
+        afterDelete: yield* store.accounts,
+      }
+    }),
+  )
+
+  expect(observed.listed).toEqual([ChatGptAccountId.make('replacement-account'), second.accountId])
+  expect(observed.legacy).not.toBeNull()
+  expect(observed.replaced).toEqual(Option.none())
+  expect(observed.afterDelete).toEqual([ChatGptAccountId.make('replacement-account'), second.accountId])
+})
+
+test('refuses to sign out of every account when the account list is unreadable', async () => {
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const vault = yield* memoryVault()
+
+      yield* vault.set('chatgpt:store-account', raw('store-account'))
+
+      yield* vault.set('chatgpt-accounts', Redacted.make('not json'))
+
+      const store = yield* Effect.provide(CredentialStore, CredentialStore.layerVault(vault))
+
+      return {
+        failure: yield* Effect.flip(store.clear),
+        entry: yield* vault.get('chatgpt:store-account'),
+      }
+    }),
+  )
+
+  expect(observed.failure).toMatchObject({ _tag: 'StoreUnavailable', reason: 'InvalidCredential' })
+  expect(observed.entry).not.toBeNull()
 })
