@@ -431,3 +431,35 @@ test('renders an assistant message as Markdown and keeps unsupported syntax as t
     .expect(Locator.and(Locator.tag('td'), Locator.className('align-right')))
     .toHaveText('60%')
 })
+
+test('renders each streamed draft once as Markdown and leaves one reply after it is saved', () => {
+  const replies = Locator.className('message-assistant')
+  const running: ThreadDetail = { ...thread, status: 'Running', runStartedAt: 0 }
+
+  scene({ ...running, streaming: 'Rounds **once' })
+    .expect(replies)
+    .toHaveText('Rounds **once')
+    .loaded('thread', { ...running, streaming: 'Rounds **once**, after' })
+    .expect(replies)
+    .toHaveText('Rounds once, after')
+    .expect(Locator.inside(replies, Locator.tag('strong')))
+    .toHaveText('once')
+    .loaded('thread', {
+      ...thread,
+      timeline: [
+        {
+          _tag: 'Message',
+          sequence: 3,
+          role: 'Assistant',
+          text: 'Rounds **once**, after tax.',
+          sentAt: null,
+        },
+      ],
+    })
+    .expect(replies)
+    .toHaveCount(1)
+    .expect(replies)
+    .toHaveText('Rounds once, after tax.')
+    .expect(Locator.and(replies, Locator.attr('aria-busy', 'true')))
+    .toBeAbsent()
+})

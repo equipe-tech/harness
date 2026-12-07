@@ -148,7 +148,6 @@ const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
     .key('streaming')
     .class('message message-assistant')
     .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
-    .children(thread.streaming)
 
 const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
   thread.status === 'Running' &&
