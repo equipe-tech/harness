@@ -25,6 +25,7 @@ import type { WorkerActions } from './workspace/components/Workers.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { isAtTimelineEnd } from './workspace/timeline-scroll.ts'
 import { turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
@@ -47,10 +48,7 @@ const insetTimeline = (area: HTMLElement) => {
   const sheet = area.parentElement
   const timeline = sheet?.querySelector<HTMLElement>(':scope > .timeline')
 
-  const atEnd =
-    timeline !== null &&
-    timeline !== undefined &&
-    timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 1
+  const atEnd = timeline !== null && timeline !== undefined && isAtTimelineEnd(timeline)
 
   sheet?.style.setProperty('--composer-block', `${area.offsetHeight}px`)
 

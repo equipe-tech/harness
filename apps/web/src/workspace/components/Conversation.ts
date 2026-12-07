@@ -9,6 +9,7 @@ import type { Html } from 'effect/ui/html'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
 import { answerCard } from './AnswerCard.ts'
 import { workBlock } from './WorkBlock.ts'
@@ -43,10 +44,14 @@ export const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: 
     return false
   }
 
-  const offset = turn.getBoundingClientRect().top - timeline.getBoundingClientRect().top
-  const margin = Number.parseFloat(getComputedStyle(turn).scrollMarginBlockStart) || 0
+  const top = turnScrollTop({
+    scrollTop: timeline.scrollTop,
+    timelineTop: timeline.getBoundingClientRect().top,
+    turnTop: turn.getBoundingClientRect().top,
+    scrollMargin: getComputedStyle(turn).scrollMarginBlockStart,
+  })
 
-  timeline.scrollTo({ top: timeline.scrollTop + offset - margin, behavior })
+  timeline.scrollTo({ top, behavior })
 
   return true
 }
