@@ -245,7 +245,7 @@ export const sheet = (h: H, workspace: WorkspaceResult, thread: ThreadResult, st
         h,
         state,
         { title: summary?.title ?? detail?.title ?? 'Harness', summary, detail },
-        true,
+        detail !== undefined && AsyncResult.isSuccess(workspace),
       ),
       threadView(h, workspace, thread, state),
     )

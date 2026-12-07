@@ -232,6 +232,21 @@ test('removes the tray and the badge when the last active worker finishes', () =
     .toBeAbsent()
 })
 
+test('offers the workers panel only once the thread detail loads', () => {
+  const opener = HtmlLocator.role('button', { name: 'Open the workers panel' })
+
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
+    .loaded('workspace', workspace)
+    .expect(opener)
+    .toBeAbsent()
+    .loaded('thread', detail(coordinator, [done, running, waiting]))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expect(opener)
+    .toExist()
+})
+
 test('hides the title bar workers button while the workers panel is open', () => {
   const opener = HtmlLocator.role('button', { name: 'Open the workers panel' })
   const overview = HtmlLocator.role('region', { name: 'All workers' })
