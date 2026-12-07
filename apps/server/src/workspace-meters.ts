@@ -17,9 +17,11 @@ export const noMeterSources: MeterSources = {
   currentCodexAccount: Effect.succeed(undefined),
 }
 
+const retiredClaudeAliases = new Set(['default', 'opus', 'fable', 'sonnet', 'haiku'])
+
 export const modelProvider = ({ models }: MeterSources, model: string) =>
   models.find(({ id }) => id === model)?.provider ??
-  (model.startsWith('claude-') ? 'Claude' : 'Codex')
+  (model.startsWith('claude-') || retiredClaudeAliases.has(model) ? 'Claude' : 'Codex')
 
 export const contextPercent = (
   row: {

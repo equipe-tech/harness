@@ -5,7 +5,7 @@ import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 
-import { contextPercent } from './workspace-meters.ts'
+import { contextPercent, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
 test('counts the delegate tool in the context estimate of a coordinator only', () => {
@@ -44,4 +44,14 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
     contextPercent({ ...row, coordinator: null }, history, sources),
     contextPercent({ ...row, coordinator: ThreadId.make('coordinator') }, history, sources),
   ]).toEqual([68, 56])
+})
+
+test.each([
+  ['opus', 'Claude'],
+  ['haiku', 'Claude'],
+  ['default', 'Claude'],
+  ['claude-opus-4-8', 'Claude'],
+  ['gpt-5.5', 'Codex'],
+] as const)('attributes the retired model %s to %s', (model, provider) => {
+  expect(modelProvider(noMeterSources, model)).toBe(provider)
 })
