@@ -57,6 +57,7 @@ const ToolKind = Schema.Literals([
   'Script',
   'Question',
   'Task',
+  'WorkerMessage',
   'Other',
 ])
 
@@ -88,6 +89,7 @@ const WorkStep = Schema.TaggedUnion({
     retryAt: Schema.Natural,
   },
   Compaction: { sequence: ThreadSequence },
+  WorkerQuestion: { sequence: ThreadSequence, text: Schema.String },
 })
 
 export type WorkStep = typeof WorkStep.Type

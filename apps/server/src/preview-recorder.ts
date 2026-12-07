@@ -18,6 +18,7 @@ export const record = (name: string, startedAt: number) => {
   const cellId = CellId.make(`${name}-cell`)
   const events: Array<ThreadEvent> = []
   const open: Array<ToolCallId> = []
+  const tasks = new Map<string, ToolCallId>()
   let at = startedAt
 
   const add = (event: ThreadEventData) => {
@@ -123,7 +124,24 @@ export const record = (name: string, startedAt: number) => {
     delegate: (task: string, worker: string) => {
       const toolCallId = nextCall()
 
+      tasks.set(worker, toolCallId)
+
       add({ _tag: 'TaskDelegated', runId, toolCallId, worker: ThreadId.make(worker), task })
+
+      return recorder
+    },
+    reply: (worker: string, question?: string) => {
+      const toolCallId = tasks.get(worker)
+
+      if (toolCallId !== undefined) {
+        add(
+          question === undefined
+            ? { _tag: 'TaskFinished', runId, toolCallId }
+            : { _tag: 'TaskAsked', runId, toolCallId, question, options: [] },
+        )
+
+        add({ _tag: 'ToolCallFinished', runId, toolCallId, outcome: completed })
+      }
 
       return recorder
     },

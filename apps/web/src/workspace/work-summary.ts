@@ -35,6 +35,8 @@ const phrases: Record<Counted, (count: number) => string> = {
   Recall: counted('recalled once', (count) => `recalled ${count} times`),
   Question: counted('asked 1 question', (count) => `asked ${count} questions`),
   Task: counted('delegated 1 task', (count) => `delegated ${count} tasks`),
+  WorkerQuestion: counted('got 1 worker question', (count) => `got ${count} worker questions`),
+  WorkerMessage: counted('sent 1 worker message', (count) => `sent ${count} worker messages`),
   Other: counted('made 1 other tool call', (count) => `made ${count} other tool calls`),
   Retry: counted('retried once', (count) => `retried ${count} times`),
   Compaction: counted('compacted the history', (count) => `compacted the history ${count} times`),
@@ -47,6 +49,8 @@ const countedAs = (step: WorkStep): Counted => {
 
   return step.kind === 'CommandSession' ? 'Other' : step.kind
 }
+
+const workerCalls = new Set<Counted | Tool['kind']>(['Task', 'WorkerMessage'])
 
 const toolStatus = ({ status }: Tool, active: boolean) =>
   status === 'Running' && !active ? 'Interrupted' : status
@@ -70,7 +74,7 @@ export const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => 
     const counts = word === undefined ? done : stopped
     const key = word ?? countedAs(step)
 
-    if (status !== 'Running' || countedAs(step) === 'Task') {
+    if (status !== 'Running' || workerCalls.has(countedAs(step))) {
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
   }
@@ -115,6 +119,7 @@ const verbs: Record<Tool['kind'], readonly [running: string, done: string, bare:
   Script: ['Running', 'Ran', 'a script'],
   Question: ['Asking', 'Asked', 'a question'],
   Task: ['Delegated', 'Delegated', 'a task'],
+  WorkerMessage: ['Told a worker', 'Told a worker', ''],
   Other: ['Calling', 'Called', ''],
 }
 
@@ -127,7 +132,15 @@ const notes: Record<Tool['status'], string | undefined> = {
   Interrupted: 'interrupted',
 }
 
-export const toolLabel = (step: Tool, active: boolean) => {
+const note = ({ kind }: Tool, status: Tool['status'], worker: boolean) => {
+  if (status === 'Running' && workerCalls.has(kind)) {
+    return 'running'
+  }
+
+  return status === 'Waiting' && worker ? 'waiting for the coordinator' : notes[status]
+}
+
+export const toolLabel = (step: Tool, active: boolean, worker = false) => {
   const { kind, name, target } = step
   const [running, done, bare] = verbs[kind]
   const status = toolStatus(step, active)
@@ -137,7 +150,7 @@ export const toolLabel = (step: Tool, active: boolean) => {
     verb: target === '' && bare !== '' ? `${verb} ${bare}` : verb,
     target: kind === 'Other' ? name : target,
     status,
-    note: kind === 'Task' && status === 'Running' ? 'running' : notes[status],
+    note: note(step, status, worker),
   }
 }
 

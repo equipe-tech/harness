@@ -75,7 +75,7 @@ A worker that waits for an answer holds no execution resources, so a coordinator
 
 Orca delivers a message to a working worker when its turn ends, or interrupts it on request. Here a coordinator cannot reach a worker that runs. It cancels its own run to stop its workers.
 
-`TaskAsked` carries the question and its options, because the timeline omits tool results. The timeline shows a pending `message_worker` call as a started task with its text. No client shows the relayed question yet.
+`TaskAsked` carries the question and its options, because the timeline omits tool results. The timeline of the coordinator shows the question as a step of its own. It shows a `message_worker` call as a worker message with its text, apart from a delegated task. The web app marks a pending question in a worker thread as waiting for the coordinator.
 
 The stop of a worker stays in server memory while the server runs, as in ADR-0031. After a restart, item 14 derives the stops from thread histories. It covers open runs only. An input of a closed task that no run accepted before the restart stays queued.
 

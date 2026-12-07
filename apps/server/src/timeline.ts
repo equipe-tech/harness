@@ -55,7 +55,7 @@ const stepKey = (event: CallEvent) =>
     'nested' in event ? event.nested?.cellId : undefined,
   ])
 
-const questionTarget = ({ question, options }: Tagged<'QuestionAsked'>) =>
+const questionTarget = ({ question, options }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
   clipTarget(options.length === 0 ? question : `${question} ${options.join(' / ')}`)
 
 const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
@@ -268,7 +268,13 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       WorkerMessaged: (event) => {
         toolOf(event, event.recordedAt)
       },
-      TaskAsked: () => {},
+      TaskAsked: (event) => {
+        openWork(event).steps.push({
+          _tag: 'WorkerQuestion',
+          sequence: event.sequence,
+          text: questionTarget(event),
+        })
+      },
       TaskFinished: () => {},
       ProviderAccountBound: () => {},
       ProviderAccountChanged: () => {},

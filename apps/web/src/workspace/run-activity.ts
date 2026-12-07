@@ -2,7 +2,9 @@ import type { ThreadDetail, WorkStep } from '@harness/contracts/workspace-rpc'
 
 type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 
-const toolActivities: Record<Exclude<Tool['kind'], 'Task'>, string> = {
+type WorkerCall = 'Task' | 'WorkerMessage'
+
+const toolActivities: Record<Exclude<Tool['kind'], WorkerCall>, string> = {
   Command: 'Running a command',
   CommandSession: 'Checking a command',
   Read: 'Reading a file',
@@ -25,8 +27,10 @@ export const runActivity = ({ runningTools = [], streaming }: ThreadDetail) => {
 
   const latest = runningTools.at(-1)
 
-  if (latest === 'Task') {
-    return taskActivity(runningTools.filter((kind) => kind === 'Task').length)
+  if (latest === 'Task' || latest === 'WorkerMessage') {
+    return taskActivity(
+      runningTools.filter((kind) => kind === 'Task' || kind === 'WorkerMessage').length,
+    )
   }
 
   return latest === undefined ? 'Thinking' : toolActivities[latest]

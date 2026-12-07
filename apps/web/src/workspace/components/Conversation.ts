@@ -36,7 +36,7 @@ const isActive = ({ status }: ThreadDetail) => status === 'Running' || status ==
 const entryView = <M>(h: Html.H<M>, thread: ThreadDetail, entry: TimelineEntry) => {
   switch (entry._tag) {
     case 'Work':
-      return workBlock(h, entry, isActive(thread))
+      return workBlock(h, entry, isActive(thread), thread.coordinator !== undefined)
     case 'AttachmentsWithheld':
       return h.p
         .key(String(entry.sequence))

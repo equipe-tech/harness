@@ -894,7 +894,7 @@ const messaged: ReadonlyArray<ThreadEventData> = [
   { _tag: 'WorkerMessaged', runId, toolCallId: answer, worker, text: 'The README.' },
 ]
 
-test('shows a pending worker message as a started call with its text', () => {
+test('shows a worker question and the pending message that answers it', () => {
   const history = messaged.map((event, index): ThreadEvent => ({
     ...event,
     sequence: index + 1,
@@ -906,9 +906,10 @@ test('shows a pending worker message as a started call with its text', () => {
     open: true,
     steps: [
       { _tag: 'Tool', kind: 'Task', name: 'delegate', target: task, status: 'Completed' },
+      { _tag: 'WorkerQuestion', text: 'Which file?' },
       {
         _tag: 'Tool',
-        kind: 'Task',
+        kind: 'WorkerMessage',
         name: 'message_worker',
         target: 'The README.',
         status: 'Running',
