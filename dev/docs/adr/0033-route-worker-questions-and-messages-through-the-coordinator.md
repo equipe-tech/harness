@@ -33,13 +33,15 @@ A worker question returns to the coordinator as the result of its pending worker
    - A call for a thread that this coordinator never delegated to gets a tool error. A second call for the same worker in one response also gets a tool error. The limit of ADR-0031 item 2 counts worker calls.
 7. The server submits the text to the worker thread through the existing input path.
    - A worker with a pending question takes the text as the answer, as in ADR-0023.
-   - A running worker takes the text as an interrupt.
    - A worker without an open run starts a new run with the text and keeps its history.
+   - The coordinator run continues only after every worker call returned. A worker therefore runs at that moment only while its stop is still pending. The delivery then fails with `Busy`, and a delivery that fails repeats on the next tick.
 8. `TaskAsked` and `TaskFinished` name the task by the tool call ID of its `TaskDelegated` event. The tool result in the same transaction belongs to the pending worker call of that task. A task is open from `TaskDelegated` to `TaskFinished`, and a worker thread has at most one open task.
 9. The coordinator escalates with its own `ask` when the answer does not follow from the task or the instructions of the user. The tool descriptions state this rule. The user answers on the coordinator thread.
 10. A coordinator run that stops closes its open tasks. Cancel commits `TaskFinished` for every open task, a `Cancelled` result for every pending worker call, and `RunCancelled` in one transaction. A run end commits `TaskFinished` for every open task and `RunEnded` in one transaction. The server then stops the worker of each task that closed without a worker reply. It cancels the run that took each input of the task, as in ADR-0031 item 10.
 11. Input for a coordinator with a pending worker call waits until the worker replies. A pending question of the coordinator still takes the next input as its answer.
 12. The server reconciles worker calls as ADR-0031 item 9 reconciles tasks. The partial index also covers `WorkerMessaged`, `TaskAsked`, and `QuestionAsked`. A tick therefore finds a worker question without a read of full histories.
+13. Only a worker call starts or continues a worker run. The server rejects client input for a worker thread with `WorkerThread`. A client that follows a worker thread does not continue its run. A client can still cancel a worker run.
+14. When the server starts, it cancels each worker run that is open, is not paused, and belongs to no open task of its coordinator. It reads the worker history before the coordinator history, so a task that opens between the two reads keeps its run.
 
 ## Invariants
 
@@ -48,13 +50,16 @@ A worker question returns to the coordinator as the result of its pending worker
 - A worker thread has at most one open task.
 - Only the loop that runs a thread appends a worker reply to that thread's history.
 - No task state exists outside thread histories and the thread catalog.
+- Only a worker call starts or continues a worker run.
 
 ## Alternatives considered
 
 - **A composer in the worker panel.** The user would answer each worker on its own thread. The user must then follow every worker and repeat context that the coordinator already holds.
 - **A card above the coordinator composer.** The server would show a worker question in the coordinator view and submit the answer to the worker thread. The coordinator would never read the question or the answer, so its later work could contradict them. Each question would also need the user, even when the task already states the answer.
 - **Background children, as in Tardigrade `agents.run` with `background: true`.** The coordinator would continue while its workers run and collect each result through a handle. That needs a second result path beside the tool result, and limits on depth and spend that do not exist.
-- **Only an unanswered question counts as a reply.** The reply would change when another input answers the question. The server could then continue a coordinator that has nothing to collect, on every tick.
+- **Only an unanswered question counts as a reply.** The reply would change when the worker takes its answer. A reply that never changes needs no rule for that moment, and it reads the same after a crash.
+- **A composer for workers beside the coordinator route.** A user could then answer a worker while its coordinator also answers it. The server could not tell a worker run that a user continued from a run that lost its task, so it could not stop the second kind after a restart.
+- **A message that interrupts a running worker, as Orca `send --interrupt`.** The coordinator run waits for every worker call, so it sends no message while a worker works on a task. The state exists only when a client also writes to the worker.
 - **`WorkerMessaged` for a message to a finished worker.** A worker that asks after such a message would wait for an answer without an open task. A cancel could not find it. With `TaskDelegated`, every worker that waits for its coordinator has an open task.
 - **An unanswered task stays open after the coordinator run ends.** Task state would span runs, and a worker would wait for an answer that no run owes. A later message still reaches that worker thread as a new task.
 
@@ -66,17 +71,17 @@ Every result of a worker call starts with the worker thread ID, including the re
 
 The coordinator still does not work while a worker call is pending. Input for it waits, and a user who wants to redirect it cancels the run first.
 
-A question that another input already answered still reaches the coordinator, because the first reply wins. The worker then takes the coordinator's answer as its next input.
-
 A worker that waits for an answer holds no execution resources, so a coordinator can hold any number of open tasks. The response limit bounds the workers that one response starts or continues.
 
-A running worker takes a message as an interrupt. Orca delivers a message to a working worker when its turn ends, unless the sender asks for an interrupt. Client input for a running thread still fails with `Busy`.
+Orca delivers a message to a working worker when its turn ends, or interrupts it on request. Here a coordinator cannot reach a worker that runs. It cancels its own run to stop its workers.
 
 `TaskAsked` carries the question and its options, because the timeline omits tool results. The timeline shows a pending `message_worker` call as a started task with its text. No client shows the relayed question yet.
 
-The stop of a worker after a run end stays in server memory, like the stop after a cancel in ADR-0031. A server restart drops it, and the worker then waits on its question. A later message to that worker answers the question.
+The stop of a worker stays in server memory while the server runs, as in ADR-0031. After a restart, item 14 derives the stops from thread histories. It covers open runs only. An input of a closed task that no run accepted before the restart stays queued.
 
-The server does not reject client input for a worker thread. A client that shows a worker must not offer a composer for it.
+A history saved before this decision can hold a worker run that a user continued on the worker thread. If that run is still open, the server cancels it at the next start.
+
+The CLI can still follow a worker thread and cancel its run. A prompt for a worker thread fails with `WorkerThread`.
 
 Worker-to-worker messages, delegation from a worker, and a coordinator that works while its workers run need later decisions.
 
@@ -86,5 +91,6 @@ Worker-to-worker messages, delegation from a worker, and a coordinator that work
 - Worker replies, task closure, and the tools: [`packages/agent-loop/src/task-delegation.ts`](../../../packages/agent-loop/src/task-delegation.ts).
 - Open tasks and pending worker calls: [`packages/agent-loop/src/thread-status.ts`](../../../packages/agent-loop/src/thread-status.ts).
 - Delivery and reconciliation: [`apps/server/src/delegated-tasks.ts`](../../../apps/server/src/delegated-tasks.ts).
+- Open worker runs: `readOpenWorkers` in [`packages/thread-runtime/src/thread-runtime.ts`](../../../packages/thread-runtime/src/thread-runtime.ts).
 - Orca `ask`, `reply --id`, and `send --to dispatch:<id>`: [`skill-guides/orchestration.md` at `594fe53`](https://github.com/stablyai/orca/blob/594fe53b6e3afc3cdab79367dbd6e4c0ef7834b1/skill-guides/orchestration.md).
 - Tardigrade child agents and escalation: [`packages/deprecated/agent/src/packages/agents.ts`](https://github.com/clavia-labs/tardigrade/blob/12818f854456f8d00d406990b37f30985796261e/packages/deprecated/agent/src/packages/agents.ts) and [`packages/deprecated/agent/src/component/escalate`](https://github.com/clavia-labs/tardigrade/tree/12818f854456f8d00d406990b37f30985796261e/packages/deprecated/agent/src/component/escalate) at `12818f8`.

@@ -7,6 +7,7 @@ import {
 import type { WorkerInput } from '@harness/agent-loop/task-delegation'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import {
+  projectOpenTasks,
   projectPendingCalls,
   projectPendingQuestion,
   projectThreadRun,
@@ -16,7 +17,7 @@ import { readOpenTaskRuns, readTaskProgress, ThreadStore } from '@harness/agent-
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { readOpenWorkers, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Queue, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
@@ -34,6 +35,7 @@ type TaskExecution = {
 type Watch = {
   readonly revision: string
   readonly workers: ReadonlyArray<ThreadId>
+  readonly delivered: boolean
   readonly resumable: boolean
   readonly resumed: boolean
 }
@@ -74,16 +76,17 @@ export const makeDelegatedTasks = <E>(
 
         if (submittedInput(events, inputId) === undefined) {
           yield* execution.submit({ id: worker, inputId, text, attachmentIds: [] }, call.account)
-
-          return
-        }
-
-        if (isUnowned(events, input) && !execution.isRunning(worker)) {
+        } else if (isUnowned(events, input) && !execution.isRunning(worker)) {
           yield* execution.resume(worker)
         }
+
+        return true
       }).pipe(
         Effect.catch((error) =>
-          Effect.logWarning('Could not deliver a worker call.', { worker: call.worker, error }),
+          Effect.as(
+            Effect.logWarning('Could not deliver a worker call.', { worker: call.worker, error }),
+            false,
+          ),
         ),
       )
 
@@ -106,9 +109,8 @@ export const makeDelegatedTasks = <E>(
         const workers = calls.map(({ worker }) => worker)
         const revision = yield* revisionOf(sequence, workers)
 
-        yield* Effect.forEach(calls, (call) => deliver(id, call), {
+        const deliveries = yield* Effect.forEach(calls, (call) => deliver(id, call), {
           concurrency: 'unbounded',
-          discard: true,
         })
 
         const replies = yield* Effect.forEach(calls, (call) =>
@@ -119,7 +121,13 @@ export const makeDelegatedTasks = <E>(
           projectPendingQuestion(events) === undefined &&
           (calls.length === 0 ? awaitsTaskContinuation(events) : replies.some(Option.isSome))
 
-        return { revision, workers, resumable, resumed: false } satisfies Watch
+        return {
+          revision,
+          workers,
+          delivered: deliveries.every(Boolean),
+          resumable,
+          resumed: false,
+        } satisfies Watch
       })
 
     const stopCancelledTasks = (id: ThreadId, runId?: RunId) =>
@@ -180,7 +188,9 @@ export const makeDelegatedTasks = <E>(
         const prior = watched.get(id)
 
         const current =
-          prior !== undefined && prior.revision === (yield* revisionOf(sequence, prior.workers))
+          prior !== undefined &&
+          prior.delivered &&
+          prior.revision === (yield* revisionOf(sequence, prior.workers))
             ? prior
             : yield* inspect(id, sequence)
 
@@ -253,10 +263,42 @@ export const makeDelegatedTasks = <E>(
       Effect.forever,
     )
 
-    const watch = reconcile.pipe(
-      Effect.andThen(Queue.take(wakes)),
-      Effect.forever,
-      Effect.raceFirst(tick),
+    const stopWorkerWithoutTask = (worker: ThreadId, coordinator: ThreadId) =>
+      Effect.gen(function* () {
+        const { runId, failure } = projectThreadRun(yield* read(worker))
+
+        if (runId === undefined || failure !== undefined) {
+          return
+        }
+
+        const tasks = projectOpenTasks(yield* read(coordinator))
+
+        if (tasks.every(({ task }) => task.worker !== worker)) {
+          yield* execution.cancel(worker, runId)
+        }
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning('Could not stop a worker without an open task.', { worker, error }),
+        ),
+      )
+
+    const stopWorkersWithoutTask = turn.withPermit(
+      readOpenWorkers(database).pipe(
+        Effect.flatMap(
+          Effect.forEach(({ worker, coordinator }) => stopWorkerWithoutTask(worker, coordinator), {
+            discard: true,
+          }),
+        ),
+        Effect.catch((error) =>
+          Effect.logWarning('Could not stop the workers without an open task.', { error }),
+        ),
+      ),
+    )
+
+    const watch = stopWorkersWithoutTask.pipe(
+      Effect.andThen(
+        reconcile.pipe(Effect.andThen(Queue.take(wakes)), Effect.forever, Effect.raceFirst(tick)),
+      ),
     )
 
     const cancel = (id: ThreadId, runId: RunId) =>

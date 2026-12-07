@@ -46,7 +46,7 @@ const MessageArguments = Schema.Struct({
 export const messageWorkerTool = toolDefinition({
   name: 'message_worker',
   description:
-    'Send text to one of your workers and wait for its reply. A worker that asked a question takes the text as the answer. A running worker takes it as its next input. A worker that finished takes it as a new task and keeps its conversation. The result has the form of a delegate result. If the answer to a worker question does not follow from the task or from the instructions of the user, call ask first.',
+    'Send text to one of your workers and wait for its reply. A worker that asked a question takes the text as the answer. A worker that finished takes it as a new task and keeps its conversation. The result has the form of a delegate result. If the answer to a worker question does not follow from the task or from the instructions of the user, call ask first.',
   inputSchema: MessageArguments,
 })
 

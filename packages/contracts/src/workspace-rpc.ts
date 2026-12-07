@@ -167,6 +167,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     ...AttachmentRejection.literals,
     'ReadOnly',
     'UncommittedChanges',
+    'WorkerThread',
   ]),
 }) {}
 

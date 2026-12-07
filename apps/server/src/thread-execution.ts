@@ -99,16 +99,6 @@ const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 const storedThread = (database: string, id: ThreadId) =>
   readStoredThread(database, id).pipe(Effect.mapError(unavailable))
 
-const commitInput = (loop: AgentLoop['Service'], request: SubmitThreadInput, account?: string) =>
-  loop
-    .submit(request.id, request.text, 'Interrupt', request.inputId, request.attachmentIds, account)
-    .pipe(
-      Effect.catchTags({
-        InputIdConflict: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
-        AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
-      }),
-    )
-
 export const threadExecutionLayer = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
@@ -199,7 +189,21 @@ export const threadExecutionLayer = <E>(
             return
           }
 
-          const id = yield* commitInput(loop, request, account)
+          const id = yield* loop
+            .submit(
+              request.id,
+              request.text,
+              'Interrupt',
+              request.inputId,
+              request.attachmentIds,
+              account,
+            )
+            .pipe(
+              Effect.catchTags({
+                InputIdConflict: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
+                AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
+              }),
+            )
 
           yield* Deferred.succeed(accepted, id)
 
@@ -258,10 +262,6 @@ export const threadExecutionLayer = <E>(
           let current = first
 
           owners.set(id, {
-            interrupt: (request, account) =>
-              commitInput(loop, request, account).pipe(
-                Effect.catchTag('ThreadStoreError', () => Effect.fail(unavailable())),
-              ),
             cancel: (runId) => loop.cancel(id, runId).pipe(Effect.mapError(unavailable)),
             cancelInput: (inputId) =>
               loop.cancelInput(id, inputId).pipe(Effect.mapError(unavailable)),
@@ -405,14 +405,14 @@ export const threadExecutionLayer = <E>(
           }),
         )
 
-      const deliver = (request: SubmitThreadInput, account?: string) =>
-        Effect.suspend(() => {
-          const owner = owners.get(request.id)
-
-          return owner !== undefined && attempts.has(request.id)
-            ? owner.interrupt(request, account).pipe(Effect.tap(() => resume(request.id)))
-            : submit(request, account)
-        })
+      const submitFromClient = (request: SubmitThreadInput) =>
+        storedThread(database, request.id).pipe(
+          Effect.flatMap((found) =>
+            Option.isSome(found) && found.value.coordinator !== null
+              ? Effect.fail(new WorkspaceError({ reason: 'WorkerThread' }))
+              : submit(request),
+          ),
+        )
 
       const { cancelRun, cancelInput } = makeThreadCancellation({
         database,
@@ -424,7 +424,7 @@ export const threadExecutionLayer = <E>(
       })
 
       const tasks = yield* makeDelegatedTasks(database, catalogLayer, {
-        submit: deliver,
+        submit,
         resume,
         cancel: cancelRun,
         cancelInput: (id, inputId) =>
@@ -450,7 +450,7 @@ export const threadExecutionLayer = <E>(
               return yield* new WorkspaceError({ reason: 'NotFound' })
             }
 
-            if (resumes && !attempts.has(id)) {
+            if (resumes && found.value.coordinator === null && !attempts.has(id)) {
               yield* workingDirectory(found.value)
 
               yield* Effect.suspend(() =>
@@ -468,7 +468,7 @@ export const threadExecutionLayer = <E>(
         ...threadAttachments(database, fs),
         changes,
         tail: outputs.tail,
-        submit: (request) => submit(request),
+        submit: submitFromClient,
         cancel: tasks.cancel,
         cancelInput: (id, inputId) => Effect.andThen(cancelInput(id, inputId), tasks.wake),
         follow,

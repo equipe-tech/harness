@@ -3,11 +3,12 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { projectPendingCalls } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, FileSystem, Layer, Option, Queue, Stream } from 'effect'
 import type { Scope } from 'effect'
@@ -594,16 +595,6 @@ const askFile = () =>
 const message = (id: string, to: ThreadId, text: string) =>
   Stream.make(toolCall('message_worker', id, { worker: to, text }), responseEnded('ToolUse'))
 
-const gated = (
-  started: Deferred.Deferred<void>,
-  released: Deferred.Deferred<void>,
-  events: Stream.Stream<ProviderEvent>,
-) =>
-  Stream.fromEffect(signal(started).pipe(Effect.andThen(Deferred.await(released)))).pipe(
-    Stream.drain,
-    Stream.concat(events),
-  )
-
 const taskTags = (events: ReadonlyArray<ThreadEvent>) =>
   events.flatMap(({ _tag }) =>
     _tag === 'TaskDelegated' ||
@@ -684,65 +675,6 @@ test('gives a worker question to the coordinator and answers it with the coordin
   ])
 })
 
-test('delivers a coordinator message to a running worker as its next input', async () => {
-  const relayed = Deferred.makeUnsafe<void>()
-  const released = Deferred.makeUnsafe<void>()
-  const entered = Deferred.makeUnsafe<void>()
-  const continued = Deferred.makeUnsafe<ModelRequest>()
-
-  const provider: ReturnType<typeof scriptedProvider> = scriptedProvider([
-    delegate,
-    askFile,
-    () =>
-      gated(relayed, released, message('note', provider.requestAt(1).threadId, 'Use the README.')),
-    () => hold(entered),
-    () => Stream.make(assistantText('Summarized the README.'), responseEnded()),
-    capture(continued),
-  ])
-
-  const last = await run(
-    Effect.gen(function* () {
-      const { database, id } = yield* project
-      const execution = yield* serve(database, provider)
-
-      yield* execution.submit({ id, inputId: InputId.make('measure'), text: 'Read the docs.' })
-
-      yield* Deferred.await(relayed)
-
-      yield* execution.submit({
-        id: provider.requestAt(1).threadId,
-        inputId: InputId.make('direct'),
-        text: 'Pick any file.',
-      })
-
-      yield* Deferred.await(entered)
-
-      yield* signal(released)
-
-      return yield* Deferred.await(continued)
-    }),
-  )
-
-  const asking = provider.requestAt(1)
-  const interrupted = provider.requestAt(4)
-
-  expect(interrupted).toMatchObject({ threadId: asking.threadId, runId: asking.runId })
-
-  expect(interrupted.messages.at(-1)).toMatchObject({
-    _tag: 'UserMessage',
-    text: 'Use the README.',
-  })
-
-  expect(taskResult(last)).toEqual({
-    _tag: 'ToolResult',
-    toolCallId: ToolCallId.make('note'),
-    outcome: {
-      _tag: 'Completed',
-      content: `Worker ${asking.threadId} finished:\n\nSummarized the README.`,
-    },
-  })
-})
-
 test('gives a finished worker a new task through a coordinator message', async () => {
   const continued = Deferred.makeUnsafe<ModelRequest>()
 
@@ -817,6 +749,115 @@ test('gives the question of a saved worker to its coordinator when the server st
     toolCallId,
     outcome: { _tag: 'Completed', content: 'Worker saved-worker asks:\n\nWhich file?' },
   })
+})
+
+test('rejects client input for a worker thread and saves nothing', async () => {
+  const provider = scriptedProvider([])
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, events } = yield* savedTask([...accepted, ...summarized], [])
+      const execution = yield* serve(database, provider)
+
+      const rejection = yield* execution
+        .submit({ id: worker, inputId: InputId.make('direct'), text: 'Do more.' })
+        .pipe(Effect.flip)
+
+      return { rejection, worker: yield* events(worker) }
+    }),
+  )
+
+  expect(result.rejection).toMatchObject({ _tag: 'WorkspaceError', reason: 'WorkerThread' })
+  expect(result.worker).toHaveLength(accepted.length + summarized.length)
+})
+
+const pausedWorker: ReadonlyArray<ThreadEventData> = [
+  ...accepted,
+  {
+    _tag: 'RunPaused',
+    runId: workerRun,
+    reason: 'ProviderFailed',
+    message: 'The provider failed.',
+  },
+]
+
+test('does not continue a paused worker run for a client that follows the worker', async () => {
+  const provider = scriptedProvider([
+    () => Stream.make(assistantText('Recovered summary.'), responseEnded()),
+  ])
+
+  const followed = await run(
+    Effect.gen(function* () {
+      const { database } = yield* savedTask(pausedWorker, [])
+      const execution = yield* serve(database, provider)
+
+      return yield* Stream.runCollect(execution.follow({ id: worker, after: 0, resume: true }))
+    }),
+  )
+
+  expect(followed.at(-1)).toMatchObject({ event: { _tag: 'RunPaused', runId: workerRun } })
+  expect(provider.requests).toEqual([])
+})
+
+const cancelledCoordinator: ReadonlyArray<ThreadEventData> = [
+  ...parked,
+  { _tag: 'TaskFinished', runId, toolCallId },
+  { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'Cancelled' } },
+  { _tag: 'RunCancelled', runId },
+]
+
+const unstoppedWorkers: ReadonlyArray<readonly [ThreadId, ReadonlyArray<ThreadEventData>]> = [
+  [ThreadId.make('paused-worker'), pausedWorker],
+  [ThreadId.make('running-worker'), accepted],
+  [ThreadId.make('waiting-worker'), asked],
+]
+
+test('stops at server start each worker run that no open task of its coordinator holds', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, cwd, id } = yield* savedTask(asked)
+      const catalog = threadCatalogLayer(database)
+
+      const stopped = yield* Effect.flatMap(ThreadCatalog, ({ create }) =>
+        create({ cwd, systemPrompt: '', model: 'stub', thinking: 'low', speed: 'standard' }),
+      ).pipe(Effect.provide(catalog))
+
+      yield* save(database, stopped, cancelledCoordinator)
+
+      yield* Effect.forEach(unstoppedWorkers, ([thread, history]) =>
+        Effect.flatMap(ThreadCatalog, ({ createWorker }) => createWorker(thread, stopped)).pipe(
+          Effect.provide(catalog),
+          Effect.andThen(save(database, thread, history)),
+        ),
+      )
+
+      const resumed = yield* Queue.unbounded<ThreadId>()
+      const cancelled = yield* Queue.unbounded<readonly [ThreadId, RunId]>()
+
+      const tasks = yield* makeDelegatedTasks(database, catalog, {
+        submit: () => Effect.succeed(taskInput),
+        resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
+        cancel: (thread, run) => Effect.asVoid(Queue.offer(cancelled, [thread, run])),
+        cancelInput: () => Effect.void,
+        isRunning: () => false,
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      return {
+        id,
+        resumed: yield* Queue.take(resumed),
+        cancelled: yield* Queue.takeAll(cancelled),
+      }
+    }),
+  )
+
+  expect(result.resumed).toBe(result.id)
+
+  expect(result.cancelled).toEqual([
+    [ThreadId.make('running-worker'), workerRun],
+    [ThreadId.make('waiting-worker'), workerRun],
+  ])
 })
 
 const answer = ToolCallId.make('answer')
@@ -944,6 +985,45 @@ test.each(savedMessages)(
     })
   },
 )
+
+test('delivers a saved coordinator message on the next tick when its worker was busy', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { database } = yield* savedTask(asked, messaged)
+      const submitted = yield* Queue.unbounded<InputId>()
+      let busy = false
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        submit: ({ inputId }) =>
+          Queue.offer(submitted, inputId).pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                busy = !busy
+
+                return busy
+                  ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+                  : Effect.succeed(inputId)
+              }),
+            ),
+          ),
+        resume: () => Effect.void,
+        cancel: () => Effect.void,
+        cancelInput: () => Effect.void,
+        isRunning: () => false,
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      const first = yield* Queue.take(submitted)
+
+      yield* TestClock.adjust('1 second')
+
+      return [first, yield* Queue.take(submitted)]
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(result).toEqual([InputId.make('message:answer'), InputId.make('message:answer')])
+})
 
 test('cancels a worker that waits for an answer when its running coordinator is cancelled', async () => {
   const entered = Deferred.makeUnsafe<void>()

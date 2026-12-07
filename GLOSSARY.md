@@ -177,5 +177,5 @@ A pending question of a worker. It reaches the coordinator as a worker reply, an
 _Avoid_: Escalation, approval request
 
 **Worker message**:
-A text that a coordinator sends to one of its workers. It answers a worker question, interrupts a running worker, or delegates a new task to a worker that finished.
+A text that a coordinator sends to one of its workers. It answers a worker question, or it delegates a new task to a worker that finished.
 _Avoid_: Mail, steer, follow-up, which names an input delivery

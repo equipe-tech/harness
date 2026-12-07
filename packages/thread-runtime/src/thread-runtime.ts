@@ -7,6 +7,7 @@ import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
@@ -102,6 +103,39 @@ export const readStoredThread = (filename: string, id: ThreadId) =>
     const sql = yield* SqlClient.SqlClient
 
     return yield* findStoredThread(sql)(id)
+  }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
+
+const OpenWorker = Schema.Struct({ worker: ThreadId, coordinator: ThreadId })
+
+export const readOpenWorkers = (filename: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+
+    const ready = yield* sql`
+      SELECT 1
+      WHERE EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'coordinator')
+        AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'thread_events')
+    `
+
+    if (ready.length === 0) {
+      return []
+    }
+
+    const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
+
+    return yield* SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: OpenWorker,
+      execute: () => sql`
+        SELECT t.id AS worker, t.coordinator FROM threads t
+        WHERE t.coordinator IS NOT NULL AND (
+          SELECT ${tag} FROM thread_events
+          WHERE thread_id = t.id AND ${tag} IN ${sql.in(runLifecycleTags)}
+          ORDER BY sequence DESC LIMIT 1
+        ) NOT IN ('RunEnded', 'RunCancelled', 'RunPaused')
+        ORDER BY t.id
+      `,
+    })()
   }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
 
 const makeThreadCatalog = Effect.gen(function* () {
