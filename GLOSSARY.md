@@ -169,7 +169,7 @@ A `delegate` or `message_worker` tool call of a coordinator. It is pending until
 _Avoid_: Dispatch, invocation
 
 **Worker reply**:
-The first question or stop of the worker run that took the input of a worker call. It becomes the result of that call.
+The first pending question or stop of the worker run that took the input of a worker call. It becomes the result of that call.
 _Avoid_: Response, which names a model response. Report
 
 **Worker question**:
