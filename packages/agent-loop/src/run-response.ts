@@ -231,18 +231,15 @@ export const makeResponseRunner = (
 
             staged = true
 
-            if (Option.isNone(decoded)) {
-              return yield* refuse(
-                toolCallId,
-                'Delegate requires a non-empty task. Thinking and speed take only the listed values.',
-              )
+            if (Result.isFailure(decoded)) {
+              return yield* refuse(toolCallId, decoded.failure)
             }
 
             if (workerCalls().length === taskLimit) {
               return yield* refuse(toolCallId, workerCallLimit)
             }
 
-            const { task: text, model, thinking, speed } = decoded.value
+            const { task: text, model, thinking, speed } = decoded.success
 
             const selection = {
               model: model ?? request.model,

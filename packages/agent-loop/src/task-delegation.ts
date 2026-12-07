@@ -3,7 +3,7 @@ import type { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Context, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
@@ -79,7 +79,7 @@ export const messageWorkerTool = toolDefinition({
   inputSchema: MessageArguments,
 })
 
-const decodeDelegate = Schema.decodeUnknownOption(DelegateArguments, {
+const decodeDelegate = Schema.decodeUnknownResult(DelegateArguments, {
   onExcessProperty: 'error',
 })
 
@@ -88,9 +88,19 @@ const decodeMessage = Schema.decodeUnknownOption(MessageArguments, {
 })
 
 export const decodeTask = (input: Schema.Json) =>
-  decodeDelegate(input).pipe(
-    Option.map((decoded) => ({ ...decoded, task: decoded.task.trim() })),
-    Option.filter(({ task }) => task !== ''),
+  Result.flatMap(
+    Result.mapError(
+      decodeDelegate(input),
+      (error) =>
+        `Invalid arguments for ${delegateToolName}: ${SchemaIssue.makeFormatterDefault()(error.issue)}`,
+    ),
+    (decoded) => {
+      const task = decoded.task.trim()
+
+      return task === ''
+        ? Result.fail('Delegate requires a non-empty task.')
+        : Result.succeed({ ...decoded, task })
+    },
   )
 
 export const selectionRefusal = (

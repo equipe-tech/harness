@@ -805,6 +805,7 @@ test('records the chosen worker settings and refuses a selection that no model a
           toolCall('delegate', 'thinking', { task: 'Review.', thinking: 'high' }),
           toolCall('delegate', 'speed', { task: 'Review.', model: 'stub-claude' }),
           toolCall('delegate', 'level', { task: 'Review.', thinking: 'extreme' }),
+          toolCall('delegate', 'type', { task: 'Review.', model: 7 }),
           toolCall('delegate', 'other', {
             task: 'Review.',
             model: 'stub-claude',
@@ -845,8 +846,9 @@ test('records the chosen worker settings and refuses a selection that no model a
         ['speed', 'Model stub-claude does not accept fast speed. Set speed to one of: standard.'],
         [
           'level',
-          'Delegate requires a non-empty task. Thinking and speed take only the listed values.',
+          'Invalid arguments for delegate: Expected "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"\n  at ["thinking"]',
         ],
+        ['type', 'Invalid arguments for delegate: Expected string\n  at ["model"]'],
       ])
 
       const [other, same] = taskEvents(events)
