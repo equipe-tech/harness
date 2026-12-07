@@ -316,3 +316,39 @@ test('drops the saved tool mode and creates threads in a catalog saved before co
 
   expect(Option.getOrThrow(result.created)).toMatchObject({ thinking: 'medium', coordinator: null })
 })
+
+test('gives a known worker the model, thinking level, and speed that its coordinator has now', async () => {
+  const worker = ThreadId.make('known-worker')
+
+  const result = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const cwd = yield* fs.makeTempDirectoryScoped()
+
+    const catalog = yield* ThreadCatalog.pipe(
+      Effect.provide(yield* Layer.build(threadCatalogLayer(join(cwd, 'threads.sqlite')))),
+    )
+
+    const id = yield* catalog.create({
+      cwd,
+      systemPrompt: '',
+      model: 'first',
+      thinking: 'low',
+      speed: 'standard',
+    })
+
+    yield* catalog.prepareWorker(worker, id)
+
+    yield* catalog.updateSettings(id, { model: 'second', thinking: 'high', speed: 'fast' })
+
+    yield* catalog.prepareWorker(worker, id)
+
+    return { id, saved: yield* catalog.find(worker) }
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(Option.getOrThrow(result.saved)).toMatchObject({
+    coordinator: result.id,
+    model: 'second',
+    thinking: 'high',
+    speed: 'fast',
+  })
+})

@@ -618,6 +618,53 @@ test('gives a worker question to the coordinator and finishes the task with the 
   )
 })
 
+test('counts an answer for a worker toward the worker call limit of a response', async () => {
+  const provider: ReturnType<typeof scriptedProvider> = scriptedProvider([
+    delegateFiles,
+    askFolder,
+    () =>
+      Stream.make(
+        toolCall('message_worker', 'reply', {
+          worker: provider.requestAt(1).threadId,
+          text: 'The source folder.',
+        }),
+        toolCall('delegate', 'task-tests', { task: 'Count the tests.' }),
+        toolCall('delegate', 'task-lines', { task: 'Count the lines.' }),
+        responseEnded('ToolUse'),
+      ),
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const worker = yield* startWorker
+
+      yield* loop.run(thread)
+
+      const events = yield* store.read(thread)
+
+      expect(projectPendingCalls(events)).toMatchObject([
+        { _tag: 'WorkerMessaged', toolCallId: 'reply', worker },
+        { _tag: 'TaskDelegated', toolCallId: 'task-tests' },
+      ])
+
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          _tag: 'ToolCallFinished',
+          toolCallId: 'task-lines',
+          outcome: {
+            _tag: 'Failed',
+            message:
+              'One response can make at most 2 worker calls. Make the rest after these return.',
+          },
+        }),
+      )
+    }),
+  )
+})
+
 test('delegates a new task to a finished worker and refuses a second message or an unknown worker', async () => {
   const provider: ReturnType<typeof scriptedProvider> = scriptedProvider([
     delegateFiles,
