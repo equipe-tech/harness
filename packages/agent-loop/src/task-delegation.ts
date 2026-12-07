@@ -4,6 +4,7 @@ import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contract
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 
+import { isQueuedInput } from './thread-projections.ts'
 import { projectOpenTasks, projectRunTasks, projectThreadRun } from './thread-status.ts'
 import type { DelegatedTask, OpenTask, WorkerCall } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
@@ -124,20 +125,17 @@ export const projectStaleWork = (
 ) => {
   const run = projectThreadRun(events).runId
   const taken = events.filter(isInputTaken)
-
-  if (taken.some(({ runId, inputId }) => runId === run && live.includes(inputId))) {
-    return { inputs: [] }
-  }
+  const holdsTask = taken.some(({ runId, inputId }) => runId === run && live.includes(inputId))
 
   const inputs = events.flatMap((event) =>
     event._tag === 'InputQueued' &&
     !live.includes(event.inputId) &&
-    taken.every(({ inputId }) => inputId !== event.inputId)
+    isQueuedInput(events, event.inputId)
       ? [event.inputId]
       : [],
   )
 
-  return { run, inputs }
+  return { run: holdsTask ? undefined : run, inputs }
 }
 
 type RunStop = Extract<ThreadEvent, { _tag: 'RunEnded' | 'RunCancelled' | 'RunPaused' }>

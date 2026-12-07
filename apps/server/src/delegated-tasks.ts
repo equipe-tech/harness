@@ -29,7 +29,7 @@ type TaskExecution = {
   ) => Effect.Effect<InputId, WorkspaceError>
   readonly resume: (id: ThreadId) => Effect.Effect<void>
   readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
-  readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
+  readonly withdrawInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
   readonly isRunning: (id: ThreadId) => boolean
 }
 
@@ -65,7 +65,7 @@ const stopStaleWork = (
       yield* execution.cancel(worker, run)
     }
 
-    yield* Effect.forEach(inputs, (inputId) => execution.cancelInput(worker, inputId), {
+    yield* Effect.forEach(inputs, (inputId) => execution.withdrawInput(worker, inputId), {
       discard: true,
     })
 

@@ -265,6 +265,8 @@ export const threadExecutionLayer = <E>(
             cancel: (runId) => loop.cancel(id, runId).pipe(Effect.mapError(unavailable)),
             cancelInput: (inputId) =>
               loop.cancelInput(id, inputId).pipe(Effect.mapError(unavailable)),
+            withdrawInput: (inputId) =>
+              loop.withdrawInput(id, inputId).pipe(Effect.mapError(unavailable)),
           })
 
           while (true) {
@@ -414,7 +416,7 @@ export const threadExecutionLayer = <E>(
           ),
         )
 
-      const { cancelRun, cancelInput } = makeThreadCancellation({
+      const { cancelRun, cancelInput, withdrawInput } = makeThreadCancellation({
         database,
         fs,
         owner: (id) => owners.get(id),
@@ -427,8 +429,8 @@ export const threadExecutionLayer = <E>(
         submit,
         resume,
         cancel: cancelRun,
-        cancelInput: (id, inputId) =>
-          cancelInput(id, inputId).pipe(
+        withdrawInput: (id, inputId) =>
+          withdrawInput(id, inputId).pipe(
             Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
           ),
         isRunning: (id) => attempts.has(id),

@@ -98,6 +98,7 @@ export const ThreadEventData = Schema.Union([
     account: Schema.optionalKey(Schema.NonEmptyString),
   }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
+  Schema.TaggedStruct('InputWithdrawn', { inputId: InputId }),
   Schema.TaggedStruct('ItemCompleted', { runId: RunId, responseId: ResponseId, item: TurnItem }),
   Schema.TaggedStruct('ResponseEnded', {
     runId: RunId,

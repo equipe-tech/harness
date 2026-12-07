@@ -176,6 +176,9 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
           queued.delete(event.inputId)
         }
       },
+      InputWithdrawn: (event) => {
+        queued.delete(event.inputId)
+      },
       ItemCompleted: (event) => {
         const { item } = event
 

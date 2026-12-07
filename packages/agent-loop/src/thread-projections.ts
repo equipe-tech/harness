@@ -254,6 +254,15 @@ export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: Inpu
       event.inputId === inputId,
   )
 
+export const isQueuedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
+  events.findLast(
+    (event) =>
+      (event._tag === 'InputQueued' ||
+        event._tag === 'InputAccepted' ||
+        event._tag === 'InputWithdrawn') &&
+      event.inputId === inputId,
+  )?._tag === 'InputQueued'
+
 export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
   const queued = new Map<PendingInput['inputId'], PendingInput>()
   let accountChange = 0
@@ -267,7 +276,7 @@ export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<
       queued.set(event.inputId, event)
     }
 
-    if (event._tag === 'InputAccepted') {
+    if (event._tag === 'InputAccepted' || event._tag === 'InputWithdrawn') {
       queued.delete(event.inputId)
     }
   }

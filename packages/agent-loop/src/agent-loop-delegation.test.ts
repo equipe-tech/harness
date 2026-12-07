@@ -350,6 +350,45 @@ test('never starts a run for a task input that was cancelled before a run accept
   )
 })
 
+test('keeps a withdrawn input out of every later run, whatever a client repeats for it', async () => {
+  const provider = scriptedProvider([stop])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const withdrawn = taskInputId(ToolCallId.make('closed'))
+      const open = taskInputId(ToolCallId.make('open'))
+
+      yield* loop.submit(thread, 'Count the files.', 'Interrupt', withdrawn)
+
+      yield* loop.withdrawInput(thread, withdrawn)
+
+      yield* loop.withdrawInput(thread, withdrawn)
+
+      yield* loop.cancelInput(thread, withdrawn)
+
+      yield* loop.submit(thread, 'Count the files.', 'Interrupt', withdrawn)
+
+      yield* loop.submit(thread, 'Count the tests.', 'Interrupt', open)
+
+      yield* loop.run(thread)
+
+      expect(provider.requestAt(0).messages).toEqual([
+        { _tag: 'UserMessage', text: 'Count the tests.', attachments: [] },
+      ])
+
+      expect((yield* store.read(thread)).slice(0, 4)).toMatchObject([
+        { _tag: 'InputQueued', inputId: withdrawn },
+        { _tag: 'InputWithdrawn', inputId: withdrawn },
+        { _tag: 'InputQueued', inputId: open },
+        { _tag: 'InputAccepted', inputId: open },
+      ])
+    }),
+  )
+})
+
 test('cancels the run that accepted a task input and no later run of the worker', async () => {
   const provider = scriptedProvider([
     answer('Seven files.'),

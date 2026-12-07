@@ -65,6 +65,7 @@ const eventLine = (now: () => number) =>
     Match.tagsExhaustive({
       InputQueued: () => undefined,
       InputAccepted: () => 'Input accepted.',
+      InputWithdrawn: () => 'Input withdrawn.',
       ItemCompleted: ({ item }) => itemLine(item),
       ResponseEnded: () => undefined,
       ResponseRetryScheduled: ({ reason, attempt, retryAt }) =>

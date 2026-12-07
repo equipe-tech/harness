@@ -490,7 +490,7 @@ test('continues the coordinator on the next tick after another process stops its
         submit: () => Effect.succeed(taskInput),
         resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
         cancel: () => Effect.void,
-        cancelInput: () => Effect.void,
+        withdrawInput: () => Effect.void,
         isRunning: () => false,
       })
 
@@ -519,7 +519,7 @@ test('tries a coordinator continuation again on the next tick when the first att
         submit: () => Effect.succeed(taskInput),
         resume: (thread) => Effect.asVoid(Queue.offer(attempts, thread)),
         cancel: () => Effect.void,
-        cancelInput: () => Effect.void,
+        withdrawInput: () => Effect.void,
         isRunning: () => false,
       })
 
@@ -546,7 +546,7 @@ test('tries a worker continuation again on the next tick when the first attempt 
         submit: () => Effect.succeed(taskInput),
         resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
         cancel: () => Effect.void,
-        cancelInput: () => Effect.void,
+        withdrawInput: () => Effect.void,
         isRunning: () => false,
       })
 
@@ -912,7 +912,7 @@ test('stops at server start each worker run and queued input that no open task o
         submit: () => Effect.succeed(taskInput),
         resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
         cancel: (thread, run) => Effect.asVoid(Queue.offer(cancelled, [thread, run])),
-        cancelInput: (thread, input) => Effect.asVoid(Queue.offer(withdrawn, [thread, input])),
+        withdrawInput: (thread, input) => Effect.asVoid(Queue.offer(withdrawn, [thread, input])),
         isRunning: () => false,
       })
 
@@ -1085,7 +1085,7 @@ test('delivers a saved coordinator message on the next tick when its worker was 
           ),
         resume: () => Effect.void,
         cancel: () => Effect.void,
-        cancelInput: () => Effect.void,
+        withdrawInput: () => Effect.void,
         isRunning: () => false,
       })
 
@@ -1443,7 +1443,7 @@ test('continues a worker call again when the owner of its worker run exits witho
         submit: () => Effect.succeed(taskInput),
         resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
         cancel: () => Effect.void,
-        cancelInput: () => Effect.void,
+        withdrawInput: () => Effect.void,
         isRunning: (thread) => {
           if (thread !== worker) {
             return false
@@ -1489,7 +1489,7 @@ test('commits a coordinator cancel only after a delivery in progress finished', 
           ),
         resume: () => Effect.void,
         cancel: () => Effect.asVoid(Queue.offer(steps, 'cancelled')),
-        cancelInput: () => Effect.void,
+        withdrawInput: () => Effect.void,
         isRunning: () => false,
       })
 
@@ -1575,4 +1575,63 @@ test('continues a coordinator whose saved answer followed its last saved worker 
     { toolCallId, outcome: { _tag: 'Completed', content: 'Saved reply.' } },
     { toolCallId: userQuestion, outcome: { _tag: 'Completed', content: 'The docs.' } },
   ])
+})
+
+test('withdraws the queued input of a closed task before the worker takes a new task', async () => {
+  const requested = Deferred.makeUnsafe<ModelRequest>()
+  const provider = scriptedProvider([capture(requested)])
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, events } = yield* savedTask(accepted.slice(0, 1), reassigned)
+
+      yield* serve(database, provider)
+
+      const request = yield* Deferred.await(requested)
+
+      return { request, worker: yield* events(worker) }
+    }),
+  )
+
+  expect(result.request.messages).toMatchObject([{ _tag: 'UserMessage', text: 'Shorten it.' }])
+  expect(result.request.messages).toHaveLength(1)
+
+  expect(result.worker.slice(0, 2)).toMatchObject([
+    { _tag: 'InputQueued', inputId: taskInput },
+    { _tag: 'InputWithdrawn', inputId: taskInput },
+  ])
+})
+
+test('withdraws a queued client input from a worker whose task is still open', async () => {
+  const requested = Deferred.makeUnsafe<ModelRequest>()
+  const provider = scriptedProvider([capture(requested)])
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, events } = yield* savedTask([
+        ...accepted,
+        {
+          _tag: 'InputQueued',
+          attachments: [],
+          inputId: InputId.make('direct'),
+          text: 'Do more.',
+          delivery: 'Interrupt',
+        },
+      ])
+
+      yield* serve(database, provider)
+
+      const request = yield* Deferred.await(requested)
+
+      return { request, worker: yield* events(worker) }
+    }),
+  )
+
+  expect(result.request).toMatchObject({ threadId: worker, runId: workerRun })
+  expect(result.request.messages).toMatchObject([{ _tag: 'UserMessage', text: task }])
+  expect(result.request.messages).toHaveLength(1)
+
+  expect(result.worker).toContainEqual(
+    expect.objectContaining({ _tag: 'InputWithdrawn', inputId: 'direct' }),
+  )
 })

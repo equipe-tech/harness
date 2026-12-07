@@ -16,7 +16,7 @@ import { QuotaLedger } from './quota-ledger.ts'
 import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { retriesAfter } from './response-retry.ts'
-import { recordRunCancellation, recoverRun, withdrawInput } from './run-cancellation.ts'
+import { claimInput, recordRunCancellation, recoverRun, withdrawInput } from './run-cancellation.ts'
 import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
@@ -56,6 +56,10 @@ export class AgentLoop extends Context.Service<
     ) => Effect.Effect<InputId, ThreadStoreError | InputIdConflict | AttachmentError>
     readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
     readonly cancelInput: (
+      threadId: ThreadId,
+      inputId: InputId,
+    ) => Effect.Effect<void, ThreadStoreError>
+    readonly withdrawInput: (
       threadId: ThreadId,
       inputId: InputId,
     ) => Effect.Effect<void, ThreadStoreError>
@@ -469,11 +473,7 @@ export class AgentLoop extends Context.Service<
           ),
         cancel,
         cancelInput: (threadId, inputId) =>
-          guarded(threadId, () =>
-            Effect.flatMap(store.read(threadId), (events) =>
-              withdrawInput(store, threadId, inputId, events),
-            ),
-          ).pipe(
+          guarded(threadId, () => claimInput(store, threadId, inputId)).pipe(
             Effect.flatMap(
               Option.match({
                 onNone: () => Effect.void,
@@ -481,6 +481,8 @@ export class AgentLoop extends Context.Service<
               }),
             ),
           ),
+        withdrawInput: (threadId, inputId) =>
+          guarded(threadId, () => withdrawInput(store, threadId, inputId)),
         run: (threadId) =>
           Effect.scoped(
             Effect.flatMap(RcMap.get(threads, threadId), (control) =>
