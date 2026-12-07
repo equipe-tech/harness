@@ -16,6 +16,7 @@ import { projectRequestAttachments, withheldThrough } from './request-attachment
 import {
   contextMessages,
   modelContext,
+  requiredAccount,
   runAccount,
   withAcceptedInput,
 } from './thread-projections.ts'
@@ -60,24 +61,16 @@ export const makeModelRequest = (
       return yield* overflow
     }
 
-    const accepted = yield* Effect.forEach(input, ({ inputId }) =>
-      store.append(threadId, { _tag: 'InputAccepted', inputId, runId }),
-    )
+    const required = requiredAccount(planned, runId)
 
-    const required = input.find(({ account }) => account !== undefined)?.account
+    const accepted = yield* store.appendBatch(threadId, [
+      ...input.map(({ inputId }) => ({ _tag: 'InputAccepted', inputId, runId }) as const),
+      ...(required !== undefined && Option.isNone(runAccount(history, runId))
+        ? [{ _tag: 'ProviderAccountBound', runId, account: required } as const]
+        : []),
+    ])
 
-    const binding =
-      required !== undefined && Option.isNone(runAccount(history, runId))
-        ? [
-            yield* store.append(threadId, {
-              _tag: 'ProviderAccountBound',
-              runId,
-              account: required,
-            }),
-          ]
-        : []
-
-    const events = [...history, ...accepted, ...binding]
+    const events = [...history, ...accepted]
 
     const context = Option.isSome(compaction)
       ? modelContext([...events, yield* store.append(threadId, compaction.value)])

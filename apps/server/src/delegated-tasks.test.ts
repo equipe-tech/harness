@@ -1370,3 +1370,31 @@ test('cancels the worker and its pending message when the coordinator run is can
     runId: provider.requestAt(1).runId,
   })
 })
+
+test('binds a continued worker run to the account of its task when the server stopped before the binding', async () => {
+  const requested = Deferred.makeUnsafe<ModelRequest>()
+  const provider = scriptedProvider([capture(requested)])
+
+  const request = await run(
+    Effect.gen(function* () {
+      const { database } = yield* savedTask([
+        {
+          _tag: 'InputQueued',
+          attachments: [],
+          inputId: taskInput,
+          text: task,
+          delivery: 'Interrupt',
+          account: 'acct-task',
+        },
+        { _tag: 'InputAccepted', runId: workerRun, inputId: taskInput },
+      ])
+
+      yield* serve(database, provider)
+
+      return yield* Deferred.await(requested)
+    }),
+  )
+
+  expect(request).toMatchObject({ threadId: worker, runId: workerRun })
+  expect(request.account).toEqual(Option.some('acct-task'))
+})

@@ -433,6 +433,19 @@ export const runAccount = (
     )?.account,
   )
 
+export const requiredAccount = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const accepted = new Set(
+    events.flatMap((event) =>
+      event._tag === 'InputAccepted' && event.runId === runId ? [event.inputId] : [],
+    ),
+  )
+
+  return events.find(
+    (event): event is Extract<ThreadEvent, { _tag: 'InputQueued' }> & { account: string } =>
+      event._tag === 'InputQueued' && accepted.has(event.inputId) && event.account !== undefined,
+  )?.account
+}
+
 export type NextStep =
   | { readonly _tag: 'Continue'; readonly input: ReadonlyArray<PendingInput> }
   | { readonly _tag: 'FollowUp'; readonly input: PendingInput }
