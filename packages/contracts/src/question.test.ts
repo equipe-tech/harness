@@ -31,6 +31,23 @@ test('reads a saved single question as a form with one question', () => {
   })
 })
 
+test('reads a saved worker question without options as one short text question', () => {
+  const saved = JSON.stringify({
+    _tag: 'TaskAsked',
+    runId: 'run',
+    toolCallId: 'task',
+    question: 'Which folder?',
+    options: [],
+  })
+
+  expect(Schema.decodeUnknownSync(payload)(saved)).toEqual<unknown>({
+    _tag: 'TaskAsked',
+    runId: 'run',
+    toolCallId: 'task',
+    questions: [{ question: 'Which folder?', field: 'ShortText', options: [] }],
+  })
+})
+
 test('saves a question form in its own shape', () => {
   const event = {
     _tag: 'TaskAsked',
