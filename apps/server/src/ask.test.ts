@@ -281,6 +281,43 @@ test('tells the model that the user dismissed the question form', async () => {
   })
 })
 
+test('rejects a typed answer whose text names a different choice', async () => {
+  const { error, before, after } = await Effect.gen(function* () {
+    const { id, database } = yield* seed(asking(form))
+
+    return yield* Effect.gen(function* () {
+      const store = yield* ThreadStore
+      const before = yield* store.read(id)
+
+      const error = yield* Effect.flatMap(ThreadExecution, (execution) =>
+        execution.submit({
+          id,
+          inputId: answerId,
+          text: replyText(form, {
+            _tag: 'Answered',
+            answers: [{ choices: ['green'] }, { choices: [] }, { choices: [] }],
+          }),
+          answer: {
+            toolCallId,
+            reply: {
+              _tag: 'Answered',
+              answers: [{ choices: ['blue'] }, { choices: [] }, { choices: [] }],
+            },
+          },
+        }),
+      ).pipe(
+        Effect.provide(threadExecutionLayer(database, () => scriptedProvider([]).layer)),
+        Effect.flip,
+      )
+
+      return { error, before, after: yield* store.read(id) }
+    }).pipe(Effect.provide(ThreadStore.sqlite(database)))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
+  expect(after).toEqual(before)
+})
+
 test('rejects an answer that does not fit the pending question form', async () => {
   const error = await answerForm({
     _tag: 'Answered',
