@@ -4,7 +4,7 @@
 
 **Status:** Accepted
 
-**Amends:** item 5 of [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md), and items 6 and 7 of [ADR-0033](0033-route-worker-questions-and-messages-through-the-coordinator.md) on the thread settings and the provider account of a worker.
+**Amends:** items 4 and 5 of [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md), and item 7 of [ADR-0033](0033-route-worker-questions-and-messages-through-the-coordinator.md) on the thread settings and the provider account of a worker.
 
 ## Context
 
@@ -22,13 +22,13 @@ The coordinator chooses the thread settings of a worker in the `delegate` call. 
 2. Each omitted argument takes the value of the coordinator run. The loop validates the result against the model catalog. A named model must not be retired, and the inherited model of the coordinator can be retired. An unknown model, or a thinking level or speed that the model does not accept, gets a tool error that names the valid values. The loop never replaces a value silently.
 3. `TaskDelegated` records the validated thread settings in `settings`. A `message_worker` call that delegates a new task to a finished worker records the settings of the first `TaskDelegated` event of that worker.
 4. The server creates a worker thread with the settings of its `TaskDelegated` event. An event without settings, from an older history, gives the worker the settings of its coordinator. The server never changes the settings of an existing worker thread.
-5. A worker call carries the provider account of the coordinator run only when the worker model has the provider of the coordinator model. A worker on another provider binds its run as a new run does.
+5. A worker call still records the provider account of the coordinator run. The server passes that account to the worker input only when the saved model of the worker has the provider of the saved model of the coordinator. The saved models are the ones that the worker run and the coordinator run use, also for a worker from a history without settings. A worker on another provider binds its run as a new run does.
 
 ## Invariants
 
 - A worker thread keeps the thread settings that its first task set.
 - A `TaskDelegated` event with settings names a model that the catalog offered when the loop recorded the event, with a thinking level and a speed that the model accepts.
-- A worker call carries no provider account of another provider.
+- A worker run never binds to the provider account of a coordinator on another provider.
 
 ## Alternatives considered
 
@@ -50,5 +50,6 @@ No limit restricts the models that a coordinator chooses. A spend limit per work
 ## References
 
 - [`packages/agent-loop/src/task-delegation.ts`](../../../packages/agent-loop/src/task-delegation.ts) defines `delegate` and the settings of a delegated task.
-- [`packages/agent-loop/src/run-response.ts`](../../../packages/agent-loop/src/run-response.ts) validates the settings and attaches the provider account.
+- [`packages/agent-loop/src/run-response.ts`](../../../packages/agent-loop/src/run-response.ts) validates the settings.
+- [`apps/server/src/thread-execution.ts`](../../../apps/server/src/thread-execution.ts) passes the provider account to a worker input.
 - [`packages/thread-runtime/src/thread-runtime.ts`](../../../packages/thread-runtime/src/thread-runtime.ts) creates the worker thread with its settings.

@@ -109,4 +109,4 @@ Worker-to-worker messages, delegation from a worker, and a coordinator that work
 
 ## Notes
 
-- 2026-12-07: [ADR-0034](0034-choose-worker-thread-settings-per-task.md) amends items 6 and 7. The server no longer copies the settings of the coordinator to an existing worker, and a worker keeps the settings of its first task. A worker call carries the provider account of the coordinator only when the worker model has the same provider.
+- 2026-12-07: [ADR-0034](0034-choose-worker-thread-settings-per-task.md) amends item 7. The server no longer copies the settings of the coordinator to an existing worker, and a worker keeps the settings of its first task. The worker input carries the provider account of a worker call only when the saved worker model has the provider of the saved coordinator model.
