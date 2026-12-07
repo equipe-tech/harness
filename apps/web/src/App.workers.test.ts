@@ -71,6 +71,8 @@ const openWorker = (title: string) =>
     .click(badge)
     .click(HtmlLocator.role('button', { name: title }))
     .expectMount(PanelWidth({ width: 420 }))
+    .expect(separator)
+    .toHaveAttribute('aria-valuenow', '420')
 
 test('keeps worker threads out of the sidebar thread lists', () => {
   const view = scene()
