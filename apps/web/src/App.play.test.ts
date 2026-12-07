@@ -107,6 +107,7 @@ const app = (
                 provider: 'Codex',
                 thinkingLevels: ['medium'],
                 speeds: ['standard'],
+                contextWindow: 272_000,
               },
             ],
             quotas: {},

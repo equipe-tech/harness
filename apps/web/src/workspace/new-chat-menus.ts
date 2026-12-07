@@ -22,9 +22,9 @@ import {
 } from './new-chat-state.ts'
 import type { NewChatModel } from './new-chat-state.ts'
 
-type H = Html.H<typeof NewChatMessage.Type>
+export type H = Html.H<typeof NewChatMessage.Type>
 
-const placement = { side: 'top', align: 'start', sideOffset: 8 } as const
+export const placement = { side: 'top', align: 'start', sideOffset: 8 } as const
 
 const folderMeta = (h: H, folder: ProjectFolder) => {
   if (folder.added) {

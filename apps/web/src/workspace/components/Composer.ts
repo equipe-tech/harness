@@ -129,7 +129,30 @@ export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
       { preventDefault: true },
     )
 
-type Model = Pick<ThreadDetail, 'provider' | 'model' | 'thinking'>
+type Model = Pick<ThreadDetail, 'provider' | 'model' | 'thinking' | 'speed'> & {
+  readonly name?: string
+}
+
+const speedNames = new Map([
+  ['fast', 'Fast mode'],
+  ['ultrafast', 'Ultrafast'],
+])
+
+export const modelSummary = <M>(h: Html.H<M>, model: Model) => [
+  providerIcon(h, model.provider),
+  h.span.class('truncate').children(model.name ?? model.model),
+  h.span.class('muted').children(`· ${model.thinking}`),
+  model.speed !== 'standard' &&
+    h.span
+      .class('model-speed')
+      .children(
+        icon(h, 'bolt'),
+        h.span.class('visually-hidden').children(speedNames.get(model.speed) ?? model.speed),
+      ),
+]
+
+export const modelLabel = <M>(h: Html.H<M>, model: Model) =>
+  h.div.class('model-label').children(...modelSummary(h, model))
 
 type AttachmentControls<M> = {
   readonly attachments: ReadonlyArray<InputAttachment>
@@ -183,7 +206,7 @@ export const attachmentList = <M>(h: Html.H<M>, controls: AttachmentControls<M>)
 
 export const composerToolbar = <M>(
   h: Html.H<M>,
-  model: Model,
+  model: View.Content<M, never>,
   attachments: AttachmentControls<M> | undefined,
   actions: View.Children<M, never>,
 ) =>
@@ -191,13 +214,7 @@ export const composerToolbar = <M>(
     .class('composer-toolbar')
     .children(
       attachmentPicker(h, attachments),
-      h.div
-        .class('model-label')
-        .children(
-          providerIcon(h, model.provider),
-          h.span.class('truncate').children(model.model),
-          h.span.class('muted').children(`· ${model.thinking}`),
-        ),
+      model,
       h.div.class('composer-actions').children(...actions),
     )
 
@@ -291,7 +308,9 @@ const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail) =>
         edit: undefined,
         submit: undefined,
       }),
-      composerToolbar(h, thread, undefined, [sendButton(h, { sending: false, disabled: true })]),
+      composerToolbar(h, modelLabel(h, thread), undefined, [
+        sendButton(h, { sending: false, disabled: true }),
+      ]),
     ],
     context: undefined,
   })
@@ -312,7 +331,7 @@ const liveComposer = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<
         submit: controls.submit,
       }),
       attachmentList(h, controls.attachments),
-      composerToolbar(h, thread, controls.attachments, [
+      composerToolbar(h, modelLabel(h, thread), controls.attachments, [
         (controls.running || controls.stop !== undefined) &&
           stopButton(h, {
             stopping: controls.stopping,

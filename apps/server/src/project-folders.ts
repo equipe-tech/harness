@@ -44,6 +44,7 @@ export const modelChoice = (model: ModelCapability): ModelChoice => ({
   thinkingLevels: model.thinkingLevels,
   speeds: model.speeds,
   imageInput: model.imageInput,
+  contextWindow: model.contextWindow,
 })
 
 export const expandPath = (input: string) => {

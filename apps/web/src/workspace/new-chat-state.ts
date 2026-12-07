@@ -3,6 +3,7 @@ import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachme
 import { ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   Checkout,
+  ModelChoice,
   NewChat as NewChatData,
   ProjectCheckout,
 } from '@harness/contracts/workspace-rpc'
@@ -11,11 +12,19 @@ import { UiSchema } from 'effect/ui'
 
 import { attachmentDraftFields, attachmentFailureCopy, SelectedFiles } from './attachment-draft.ts'
 
-export const Menu = Schema.Literals(['Project', 'Branch', 'Machine'])
+export const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
 
 export type Menu = typeof Menu.Type
 
 export const Reason = WorkspaceError.fields.reason
+
+export const ModelSettings = Schema.Struct({
+  model: Schema.String,
+  thinking: Schema.String,
+  speed: Schema.String,
+})
+
+export type ModelSettings = typeof ModelSettings.Type
 
 export const NewChatMessage = UiSchema.TaggedEnum({
   EditedDraft: { text: Schema.String },
@@ -33,6 +42,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   AddedProject: { project: ProjectChoice },
   FailedAddProject: { reason: Reason },
   PickedCheckout: { value: Schema.NullOr(Schema.String) },
+  PickedModelSettings: { settings: ModelSettings },
 })
 
 export const NewChatModel = Schema.Struct({
@@ -48,6 +58,7 @@ export const NewChatModel = Schema.Struct({
   base: Schema.NullOr(Schema.String),
   newWorktree: Schema.Boolean,
   worktree: Schema.NullOr(Schema.String),
+  settings: Schema.NullOr(ModelSettings),
 })
 
 export type NewChatModel = typeof NewChatModel.Type
@@ -134,14 +145,52 @@ export const menuEvents = (
   Settled: () => undefined,
 })
 
-export const modelSettings = (data: NewChatData) => {
-  const provider = data.models.find(({ id }) => id === data.model)?.provider ?? 'Codex'
+const supported = (choices: ReadonlyArray<string>, candidates: ReadonlyArray<string>) =>
+  candidates.find((candidate) => choices.includes(candidate)) ?? choices[0]
+
+export type ChosenModel = ModelSettings & { readonly choice: ModelChoice | undefined }
+
+export const chosenModel = (
+  data: NewChatData,
+  { settings }: Pick<NewChatModel, 'settings'>,
+): ChosenModel => {
+  const wanted = settings ?? data
+
+  const choice =
+    data.models.find(({ id }) => id === wanted.model) ??
+    data.models.find(({ id }) => id === data.model)
+
+  if (choice === undefined) {
+    return { choice, model: data.model, thinking: data.thinking, speed: data.speed }
+  }
+
+  const thinking = supported(choice.thinkingLevels, [wanted.thinking, data.thinking])
+
+  const speed = supported(choice.speeds, [
+    wanted.speed,
+    ...(wanted.speed === 'ultrafast' ? ['fast'] : []),
+    data.speed,
+  ])
+
+  return {
+    choice,
+    model: choice.id,
+    thinking: thinking ?? data.thinking,
+    speed: speed ?? data.speed,
+  }
+}
+
+export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
+  const provider = chosen.choice?.provider ?? 'Codex'
   const quota = data.quotas[provider]
 
   return {
     provider,
-    model: data.model,
-    thinking: data.thinking,
+    model: chosen.model,
+    name: chosen.choice?.name ?? chosen.model,
+    thinking: chosen.thinking,
+    speed: chosen.speed,
+    imageInput: chosen.choice?.imageInput === true,
     ...(quota && { meters: { quota } }),
   }
 }

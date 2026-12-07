@@ -15,11 +15,13 @@ import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { emptyAttachments, uploadedImages, uploadFailureText } from '../attachment-draft.ts'
+import { modelMenu } from '../model-menu.ts'
 import { branchMenu, machineMenu, projectMenu } from '../new-chat-menus.ts'
 import {
   NewChatMessage,
   NewChatModel,
   checkoutChoice,
+  chosenModel,
   chosenProject,
   closedMenu,
   failureCopy,
@@ -187,6 +189,7 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   }
 
   const inputId = $.model.inputId ?? newInputId
+  const { model, thinking, speed } = chosenModel(data.value, $.model)
 
   return $.evolve({ inputId, sending: true, error: null, uploadError: null }).run(
     CreateThread.make({
@@ -197,9 +200,9 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
       }),
       project,
       checkout,
-      model: data.value.model,
-      thinking: data.value.thinking,
-      speed: data.value.speed,
+      model,
+      thinking,
+      speed,
     }).pipe(
       Command.match({
         onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
@@ -219,14 +222,14 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const project = chosenProject(data, model, h.props.project)
   const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
   const ready = project !== undefined && checkoutChoice(loaded, model) !== undefined
-  const settings = modelSettings(data)
+  const chosen = chosenModel(data, model)
+  const settings = modelSettings(data, chosen)
 
   const attachments = {
     attachments: model.attachments,
     uploading: model.uploading,
     locked: model.sending || model.uploading,
-    canAttach:
-      h.props.live && data.models.some(({ id, imageInput }) => id === data.model && imageInput),
+    canAttach: h.props.live && settings.imageInput,
     pick: (files: ReadonlyArray<File>) => NewChatMessage.PickedAttachments({ files }),
     remove: (attachmentId: AttachmentId) => NewChatMessage.RemovedAttachment({ attachmentId }),
   }
@@ -247,7 +250,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           submit,
         }),
         attachmentList(h, attachments),
-        composerToolbar(h, settings, attachments, [
+        composerToolbar(h, modelMenu(h, data, model, chosen), attachments, [
           settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),
         ]),
       ],
@@ -284,6 +287,7 @@ const NewChatNoDeps = NewChatDef.make({
     base: null,
     newWorktree: true,
     worktree: null,
+    settings: null,
   }),
   update: {
     EditedDraft: ($, { text }) => $.evolve({ text, inputId: null, error: null }),
@@ -334,6 +338,7 @@ const NewChatNoDeps = NewChatDef.make({
       }),
     FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
     PickedCheckout: pickedCheckout,
+    PickedModelSettings: ($, { settings }) => $.evolve({ settings, inputId: null, error: null }),
   },
   view: (h, model) => {
     const { newChat } = h.queries
