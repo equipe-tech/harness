@@ -4,8 +4,8 @@ import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contract
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Context, Effect, Layer, Option, Schema } from 'effect'
 
-import { projectOpenTasks, projectRunTasks } from './thread-status.ts'
-import type { DelegatedTask, WorkerCall } from './thread-status.ts'
+import { projectOpenTasks, projectRunTasks, projectThreadRun } from './thread-status.ts'
+import type { DelegatedTask, OpenTask, WorkerCall } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { toolDefinition } from './tool-registry.ts'
@@ -112,6 +112,34 @@ export const workerMessageEvent = (
 
 type InputTaken = Extract<ThreadEvent, { _tag: 'InputAccepted' | 'QuestionAnswered' }>
 
+const isInputTaken = (event: ThreadEvent): event is InputTaken =>
+  event._tag === 'InputAccepted' || event._tag === 'QuestionAnswered'
+
+export const taskInputs = ({ calls }: OpenTask): ReadonlyArray<InputId> =>
+  calls.map((call) => workerInput(call).inputId)
+
+export const projectStaleWork = (
+  events: ReadonlyArray<ThreadEvent>,
+  live: ReadonlyArray<InputId>,
+) => {
+  const run = projectThreadRun(events).runId
+  const taken = events.filter(isInputTaken)
+
+  if (taken.some(({ runId, inputId }) => runId === run && live.includes(inputId))) {
+    return { inputs: [] }
+  }
+
+  const inputs = events.flatMap((event) =>
+    event._tag === 'InputQueued' &&
+    !live.includes(event.inputId) &&
+    taken.every(({ inputId }) => inputId !== event.inputId)
+      ? [event.inputId]
+      : [],
+  )
+
+  return { run, inputs }
+}
+
 type RunStop = Extract<ThreadEvent, { _tag: 'RunEnded' | 'RunCancelled' | 'RunPaused' }>
 
 type ReplyEvent = RunStop | Extract<ThreadEvent, { _tag: 'QuestionAsked' }>
@@ -196,9 +224,7 @@ export const projectWorkerReply = (
   { worker, inputId }: Pick<WorkerInput, 'worker' | 'inputId'>,
 ): Option.Option<WorkerReply> => {
   const taken = events.find(
-    (event): event is InputTaken =>
-      (event._tag === 'InputAccepted' || event._tag === 'QuestionAnswered') &&
-      event.inputId === inputId,
+    (event): event is InputTaken => isInputTaken(event) && event.inputId === inputId,
   )
 
   if (taken === undefined) {

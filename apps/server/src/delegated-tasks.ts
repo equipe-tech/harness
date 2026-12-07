@@ -1,18 +1,19 @@
 import {
   awaitsTaskContinuation,
+  projectStaleWork,
   projectStoppedTasks,
   projectWorkerReply,
+  taskInputs,
   workerInput,
 } from '@harness/agent-loop/task-delegation'
 import type { WorkerInput } from '@harness/agent-loop/task-delegation'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import {
   projectOpenTasks,
-  projectPendingCalls,
   projectPendingQuestion,
   projectThreadRun,
 } from '@harness/agent-loop/thread-status'
-import type { WorkerCall } from '@harness/agent-loop/thread-status'
+import type { OpenTask, WorkerCall } from '@harness/agent-loop/thread-status'
 import { readOpenTaskRuns, readTaskProgress, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -42,8 +43,33 @@ type Watch = {
 
 const watchInterval = '1 second'
 
+const isFailedRun = (events: ReadonlyArray<ThreadEvent>) =>
+  projectThreadRun(events).failure !== undefined
+
 const isUnowned = (events: ReadonlyArray<ThreadEvent>, input: WorkerInput) =>
   Option.isNone(projectWorkerReply(events, input)) && projectPendingQuestion(events) === undefined
+
+const stopStaleWork = (
+  execution: TaskExecution,
+  worker: ThreadId,
+  events: ReadonlyArray<ThreadEvent>,
+  live: ReadonlyArray<InputId>,
+  stopsFailedRun: boolean,
+) =>
+  Effect.gen(function* () {
+    const { run, inputs } = projectStaleWork(events, live)
+    const stops = run !== undefined && (stopsFailedRun || !isFailedRun(events))
+
+    if (stops) {
+      yield* execution.cancel(worker, run)
+    }
+
+    yield* Effect.forEach(inputs, (inputId) => execution.cancelInput(worker, inputId), {
+      discard: true,
+    })
+
+    return stops || inputs.length > 0
+  })
 
 export const makeDelegatedTasks = <E>(
   database: string,
@@ -55,29 +81,39 @@ export const makeDelegatedTasks = <E>(
     const turn = yield* Semaphore.make(1)
     const wakes = yield* Queue.sliding<void>(1)
     const watched = new Map<ThreadId, Watch>()
-    const stopping = new Map<string, WorkerInput>()
+    const stopping = new Map<ThreadId, ThreadId>()
     const closed = new Map<string, { readonly id: ThreadId; readonly runId: RunId }>()
 
     const read = (id: ThreadId) =>
       Effect.flatMap(ThreadStore, ({ read: events }) => events(id)).pipe(Effect.provide(store))
 
-    const deliver = (coordinator: ThreadId, call: WorkerCall) =>
+    const deliver = (coordinator: ThreadId, task: OpenTask, call: WorkerCall) =>
       Effect.gen(function* () {
         const input = workerInput(call)
         const { worker, inputId, text } = input
 
         if (call._tag === 'TaskDelegated') {
-          yield* Effect.flatMap(ThreadCatalog, ({ createWorker }) =>
-            createWorker(worker, coordinator),
+          yield* Effect.flatMap(ThreadCatalog, ({ prepareWorker }) =>
+            prepareWorker(worker, coordinator),
           ).pipe(Effect.provide(catalog))
         }
 
-        const events = yield* read(worker)
+        const saved = yield* read(worker)
+
+        const events = (yield* stopStaleWork(execution, worker, saved, taskInputs(task), true))
+          ? yield* read(worker)
+          : saved
 
         if (submittedInput(events, inputId) === undefined) {
           yield* execution.submit({ id: worker, inputId, text, attachmentIds: [] }, call.account)
-        } else if (isUnowned(events, input) && !execution.isRunning(worker)) {
+
+          return false
+        }
+
+        if (isUnowned(events, input) && !execution.isRunning(worker)) {
           yield* execution.resume(worker)
+
+          return false
         }
 
         return true
@@ -105,13 +141,20 @@ export const makeDelegatedTasks = <E>(
     const inspect = (id: ThreadId, sequence: number) =>
       Effect.gen(function* () {
         const events = yield* read(id)
-        const calls = projectPendingCalls(events)
+
+        const pending = projectOpenTasks(events).flatMap((task) =>
+          task.pending ? [{ task, call: task.pending }] : [],
+        )
+
+        const calls = pending.map(({ call }) => call)
         const workers = calls.map(({ worker }) => worker)
         const revision = yield* revisionOf(sequence, workers)
 
-        const deliveries = yield* Effect.forEach(calls, (call) => deliver(id, call), {
-          concurrency: 'unbounded',
-        })
+        const deliveries = yield* Effect.forEach(
+          pending,
+          ({ task, call }) => deliver(id, task, call),
+          { concurrency: 'unbounded' },
+        )
 
         const replies = yield* Effect.forEach(calls, (call) =>
           Effect.map(read(call.worker), (saved) => projectWorkerReply(saved, workerInput(call))),
@@ -139,34 +182,48 @@ export const makeDelegatedTasks = <E>(
           return
         }
 
-        for (const input of projectStoppedTasks(events, run)) {
-          stopping.set(JSON.stringify([input.worker, input.inputId]), input)
+        for (const { worker } of projectStoppedTasks(events, run)) {
+          stopping.set(worker, id)
         }
       })
 
-    const stopInput = (key: string, { worker, inputId }: WorkerInput) =>
-      execution.cancelInput(worker, inputId).pipe(
+    const stopWorkWithoutTask = (
+      worker: ThreadId,
+      coordinator: ThreadId,
+      stopsFailedRun: boolean,
+    ) =>
+      Effect.gen(function* () {
+        const events = yield* read(worker)
+
+        const live = projectOpenTasks(yield* read(coordinator)).flatMap((task) =>
+          task.task.worker === worker ? taskInputs(task) : [],
+        )
+
+        yield* stopStaleWork(execution, worker, events, live, stopsFailedRun)
+      })
+
+    const stopWorker = (worker: ThreadId, coordinator: ThreadId) =>
+      stopWorkWithoutTask(worker, coordinator, true).pipe(
+        Effect.andThen(Effect.sync(() => stopping.delete(worker))),
         Effect.catchIf(
-          ({ reason }) => reason === 'NotFound',
-          () => Effect.void,
-        ),
-        Effect.andThen(Effect.sync(() => stopping.delete(key))),
-        Effect.catchIf(
-          ({ reason }) => reason === 'Busy',
+          (error) => error._tag === 'WorkspaceError' && error.reason === 'Busy',
           () => Effect.void,
         ),
         Effect.catch((error) =>
           Effect.logWarning('Could not cancel a worker run.', { worker, error }).pipe(
-            Effect.andThen(Effect.sync(() => stopping.delete(key))),
+            Effect.andThen(Effect.sync(() => stopping.delete(worker))),
           ),
         ),
       )
 
     const stopWorkers = Effect.suspend(() =>
       Effect.forEach(
-        Map.groupBy(stopping, ([, { worker }]) => worker).values(),
-        Effect.forEach(([key, input]) => stopInput(key, input), { discard: true }),
-        { concurrency: 'unbounded', discard: true },
+        Array.from(stopping),
+        ([worker, coordinator]) => stopWorker(worker, coordinator),
+        {
+          concurrency: 'unbounded',
+          discard: true,
+        },
       ),
     )
 
@@ -232,6 +289,8 @@ export const makeDelegatedTasks = <E>(
 
         yield* stopClosedTasks
 
+        yield* stopWorkers
+
         yield* Effect.forEach(
           open,
           ({ threadId, sequence }) => watchCoordinator(threadId, sequence),
@@ -239,8 +298,6 @@ export const makeDelegatedTasks = <E>(
             discard: true,
           },
         )
-
-        yield* stopWorkers
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning('Could not continue delegated tasks.', { error }),
@@ -263,39 +320,29 @@ export const makeDelegatedTasks = <E>(
       Effect.forever,
     )
 
-    const stopWorkerWithoutTask = (worker: ThreadId, coordinator: ThreadId) =>
-      Effect.gen(function* () {
-        const { runId, failure } = projectThreadRun(yield* read(worker))
-
-        if (runId === undefined || failure !== undefined) {
-          return
-        }
-
-        const tasks = projectOpenTasks(yield* read(coordinator))
-
-        if (tasks.every(({ task }) => task.worker !== worker)) {
-          yield* execution.cancel(worker, runId)
-        }
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning('Could not stop a worker without an open task.', { worker, error }),
-        ),
-      )
-
-    const stopWorkersWithoutTask = turn.withPermit(
+    const stopAllWorkWithoutTask = turn.withPermit(
       readOpenWorkers(database).pipe(
         Effect.flatMap(
-          Effect.forEach(({ worker, coordinator }) => stopWorkerWithoutTask(worker, coordinator), {
-            discard: true,
-          }),
+          Effect.forEach(
+            ({ worker, coordinator }) =>
+              stopWorkWithoutTask(worker, coordinator, false).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning('Could not stop worker work without an open task.', {
+                    worker,
+                    error,
+                  }),
+                ),
+              ),
+            { discard: true },
+          ),
         ),
         Effect.catch((error) =>
-          Effect.logWarning('Could not stop the workers without an open task.', { error }),
+          Effect.logWarning('Could not stop worker work without an open task.', { error }),
         ),
       ),
     )
 
-    const watch = stopWorkersWithoutTask.pipe(
+    const watch = stopAllWorkWithoutTask.pipe(
       Effect.andThen(
         reconcile.pipe(Effect.andThen(Queue.take(wakes)), Effect.forever, Effect.raceFirst(tick)),
       ),

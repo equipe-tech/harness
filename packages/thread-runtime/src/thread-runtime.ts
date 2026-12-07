@@ -61,7 +61,7 @@ export class ThreadCatalog extends Context.Service<
         readonly origin?: InputId | undefined
       },
     ) => Effect.Effect<ThreadId, ThreadCatalogError>
-    readonly createWorker: (
+    readonly prepareWorker: (
       id: ThreadId,
       coordinator: ThreadId,
     ) => Effect.Effect<void, ThreadCatalogError>
@@ -128,11 +128,14 @@ export const readOpenWorkers = (filename: string) =>
       Result: OpenWorker,
       execute: () => sql`
         SELECT t.id AS worker, t.coordinator FROM threads t
-        WHERE t.coordinator IS NOT NULL AND (
+        WHERE t.coordinator IS NOT NULL AND ((
           SELECT ${tag} FROM thread_events
           WHERE thread_id = t.id AND ${tag} IN ${sql.in(runLifecycleTags)}
           ORDER BY sequence DESC LIMIT 1
-        ) NOT IN ('RunEnded', 'RunCancelled', 'RunPaused')
+        ) NOT IN ('RunEnded', 'RunCancelled', 'RunPaused') OR (
+          SELECT ${tag} FROM thread_events
+          WHERE thread_id = t.id ORDER BY sequence DESC LIMIT 1
+        ) = 'InputQueued')
         ORDER BY t.id
       `,
     })()
@@ -232,12 +235,14 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )
     },
-    createWorker: (id, coordinator) =>
+    prepareWorker: (id, coordinator) =>
       sql`
         INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, project, coordinator)
         SELECT ${id}, cwd, system_prompt, model, thinking, speed, project, ${coordinator}
         FROM threads WHERE id = ${coordinator}
-        ON CONFLICT (id) DO NOTHING
+        ON CONFLICT (id) DO UPDATE
+        SET model = excluded.model, thinking = excluded.thinking, speed = excluded.speed
+        WHERE threads.coordinator = excluded.coordinator
       `.pipe(
         Effect.asVoid,
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
