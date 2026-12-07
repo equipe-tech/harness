@@ -201,25 +201,22 @@ export const makeResponseRunner = (
 
           staged = true
 
-          if (Option.isNone(decoded)) {
-            return refuse(
-              toolCallId,
-              'Ask requires a non-empty question and optional text options.',
-            )
+          if (Result.isFailure(decoded)) {
+            return refuse(toolCallId, decoded.failure)
           }
 
           if (waits.some(({ _tag }) => _tag === 'QuestionAsked')) {
-            return refuse(toolCallId, 'Only one question can be pending at a time.')
+            return refuse(
+              toolCallId,
+              'Only one ask can be pending at a time. Put every question in one ask.',
+            )
           }
-
-          const { question: text, options = [] } = decoded.value
 
           waits.push({
             _tag: 'QuestionAsked',
             runId: request.runId,
             toolCallId,
-            question: text,
-            options,
+            questions: decoded.success,
           })
 
           return Effect.void

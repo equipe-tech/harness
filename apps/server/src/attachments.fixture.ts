@@ -146,8 +146,7 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     _tag: 'QuestionAsked',
     runId: waitingRun,
     toolCallId: ToolCallId.make('ask'),
-    question: 'Which color?',
-    options: [],
+    questions: [{ question: 'Which color?', field: 'ShortText', options: [] }],
   })
 
   yield* threads.addProject(directory)

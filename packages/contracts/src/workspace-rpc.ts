@@ -12,8 +12,8 @@ import {
   InputAttachment,
 } from './input-attachment.ts'
 import { MeterPercent, Quota } from './provider-quota.ts'
+import { QuestionReply, Questions } from './question.ts'
 import {
-  Question,
   RecordedAt,
   RetriedFailure,
   RunFailure,
@@ -31,7 +31,13 @@ const ThreadFailure = Schema.Struct({
   ]),
 })
 
-const PendingQuestion = Schema.Struct({ runId: RunId, toolCallId: ToolCallId, ...Question.fields })
+const PendingQuestion = Schema.Struct({
+  runId: RunId,
+  toolCallId: ToolCallId,
+  questions: Questions,
+})
+
+export type PendingQuestion = typeof PendingQuestion.Type
 
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
@@ -100,6 +106,11 @@ const TimelineEntry = Schema.TaggedUnion({
     role: Schema.Literals(['User', 'Assistant']),
     text: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
+  },
+  Answer: {
+    sequence: ThreadSequence,
+    questions: Schema.Array(Schema.String),
+    reply: Schema.Union([QuestionReply, Schema.TaggedStruct('Text', { text: Schema.String })]),
   },
   AttachmentsWithheld: { sequence: ThreadSequence, names: Schema.Array(AttachmentName) },
   Work: {
@@ -198,6 +209,7 @@ export const SubmitThreadInput = Schema.Struct({
   attachmentIds: Schema.optionalKey(
     Schema.Array(AttachmentId).check(Schema.isMaxLength(attachmentCountLimit)),
   ),
+  answer: Schema.optionalKey(Schema.Struct({ toolCallId: ToolCallId, reply: QuestionReply })),
 })
 
 export type SubmitThreadInput = typeof SubmitThreadInput.Type

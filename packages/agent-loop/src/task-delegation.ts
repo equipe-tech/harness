@@ -1,5 +1,6 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId, ToolCallId } from '@harness/contracts/ids'
+import type { Question } from '@harness/contracts/question'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
@@ -214,8 +215,7 @@ type ReplyEvent = RunStop | Extract<ThreadEvent, { _tag: 'QuestionAsked' }>
 export type WorkerReply =
   | {
       readonly _tag: 'Asked'
-      readonly question: string
-      readonly options: ReadonlyArray<string>
+      readonly questions: ReadonlyArray<Question>
       readonly outcome: ToolOutcome
     }
   | { readonly _tag: 'Stopped'; readonly outcome: ToolOutcome }
@@ -249,14 +249,28 @@ const lastAssistantText = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => 
     .join('\n\n')
 }
 
-const questionText = (worker: ThreadId, question: string, options: ReadonlyArray<string>) =>
-  [
-    `Worker ${worker} asks:`,
+const questionBlock = ({ question, field, options }: Question) => {
+  if (field === 'YesNo') {
+    return `${question}\n\nAnswer yes or no.`
+  }
+
+  if (options.length === 0) {
+    return question
+  }
+
+  return [
     question,
-    ...(options.length === 0
-      ? []
-      : [['Options:', ...options.map((option) => `- ${option}`)].join('\n')]),
+    [
+      field === 'MultipleChoice' ? 'Options (choose any that apply):' : 'Options:',
+      ...options.map(({ label, description }) =>
+        description === undefined ? `- ${label}` : `- ${label}: ${description}`,
+      ),
+    ].join('\n'),
   ].join('\n\n')
+}
+
+const questionText = (worker: ThreadId, questions: ReadonlyArray<Question>) =>
+  [`Worker ${worker} asks:`, ...questions.map(questionBlock)].join('\n\n')
 
 const stopOutcome = (
   worker: ThreadId,
@@ -320,13 +334,12 @@ export const projectWorkerReply = (
   }
 
   if (reply._tag === 'QuestionAsked') {
-    const { question, options } = reply
+    const { questions } = reply
 
     return Option.some({
       _tag: 'Asked',
-      question,
-      options,
-      outcome: { _tag: 'Completed', content: questionText(worker, question, options) },
+      questions,
+      outcome: { _tag: 'Completed', content: questionText(worker, questions) },
     })
   }
 
@@ -419,7 +432,7 @@ const replyEvents = (
   outcome: ToolOutcome,
 ): ReadonlyArray<ThreadEventData> => [
   reply._tag === 'Asked'
-    ? { _tag: 'TaskAsked', runId, toolCallId, question: reply.question, options: reply.options }
+    ? { _tag: 'TaskAsked', runId, toolCallId, questions: reply.questions }
     : { _tag: 'TaskFinished', runId, toolCallId },
   { _tag: 'ToolCallFinished', runId, toolCallId: call.toolCallId, outcome },
 ]

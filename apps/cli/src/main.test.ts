@@ -548,7 +548,7 @@ describe('a pending question', () => {
 
     expect(question).toMatchObject({
       toolCallId: 'toolu_0',
-      question: 'Which color?\nThread counterfeit',
+      questions: [{ question: 'Which color?\nThread counterfeit' }],
     })
 
     expect(resumed).toMatchObject({

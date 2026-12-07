@@ -12,6 +12,7 @@ import type { AppModel, Stop } from './app-state.ts'
 import { composer } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
+import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { idleSettingsSave, settingsFailureText } from './workspace/components/ThreadModelMenu.ts'
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
@@ -92,30 +93,68 @@ const workerSlots = (h: H, workspace: WorkspaceResult, thread: ThreadDetail, sta
     : { above: workerBadge(h, workers, workerActions) }
 }
 
+const questionArea = (
+  h: H,
+  thread: ThreadDetail,
+  question: NonNullable<ThreadDetail['pendingQuestion']>,
+  live: boolean,
+  stop: typeof Stop.Type,
+  slots: ReturnType<typeof workerSlots>,
+) => {
+  const { id, runId } = thread
+  const notice = runNotice(thread, blankDraft, stop)
+
+  return h.section
+    .class('composer-area')
+    .attr('aria-label', question.questions.length === 1 ? 'Question' : 'Questions')
+    .children(
+      slots.above ?? slots.tray,
+      notice !== undefined && h.p.class('composer-notice').attr('role', 'alert').children(notice),
+      QuestionCard(h, {
+        key: `${thread.id}-${question.toolCallId}`,
+        props: {
+          id,
+          toolCallId: question.toolCallId,
+          questions: question.questions,
+          live,
+          stoppable: live && runId !== undefined,
+          stopping: stop.sending && stop.runId === runId,
+        },
+        onEmit: {
+          RequestedStop: () =>
+            runId === undefined ? undefined : AppMessage.RequestedStop({ id, runId }),
+        },
+      }),
+    )
+}
+
 const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
   const data = openThread(thread, state.selected)
 
   if (data) {
     const covered = state.workerPanel.open && state.workerPanel.maximized
 
+    const live = AsyncResult.isSuccess(workspace) && !workspace.value.preview
+    const slots = workerSlots(h, workspace, data, state)
+    const question = data.coordinator === undefined ? data.pendingQuestion : undefined
+    const stop = state.stops[data.id] ?? idleStop
+
     return [
-      conversation(
-        h,
-        data,
-        AsyncResult.isSuccess(workspace) && !workspace.value.preview && !covered,
-      ),
-      composer(
-        h,
-        data,
-        renderDraft(
-          workspace,
-          data,
-          state.drafts[data.id] ?? blankDraft,
-          state.stops[data.id] ?? idleStop,
-          state.settingsSaves[data.id] ?? idleSettingsSave,
-        ),
-        workerSlots(h, workspace, data, state),
-      ),
+      conversation(h, data, live && !covered),
+      question === undefined
+        ? composer(
+            h,
+            data,
+            renderDraft(
+              workspace,
+              data,
+              state.drafts[data.id] ?? blankDraft,
+              stop,
+              state.settingsSaves[data.id] ?? idleSettingsSave,
+            ),
+            slots,
+          )
+        : questionArea(h, data, question, live, stop, slots),
     ]
   }
 

@@ -23,8 +23,10 @@ import { ThreadStore } from './thread-store.ts'
 
 const firstResponse = () =>
   Stream.make(
-    toolCall('ask', 'ask-color', { question: 'Which color?', options: ['blue', 'green'] }),
-    toolCall('ask', 'ask-size', { question: 'Which size?' }),
+    toolCall('ask', 'ask-color', {
+      questions: [{ question: 'Which color?', options: [{ label: 'blue' }, { label: 'green' }] }],
+    }),
+    toolCall('ask', 'ask-size', { questions: [{ question: 'Which size?' }] }),
     toolCall('exec', 'sample', { code: 'await tools.sample({})' }),
     responseEnded('ToolUse'),
   )
@@ -52,8 +54,13 @@ test('parks one question, finishes sibling tools, and submits the answer once to
           expect.objectContaining({
             _tag: 'QuestionAsked',
             toolCallId: 'ask-color',
-            question: 'Which color?',
-            options: ['blue', 'green'],
+            questions: [
+              {
+                question: 'Which color?',
+                field: 'SingleChoice',
+                options: [{ label: 'blue' }, { label: 'green' }],
+              },
+            ],
           }),
           expect.objectContaining({
             _tag: 'ToolCallFinished',
@@ -106,7 +113,10 @@ test('parks one question, finishes sibling tools, and submits the answer once to
 })
 
 const askOnce = () =>
-  Stream.make(toolCall('ask', 'ask-place', { question: 'Where?' }), responseEnded('ToolUse'))
+  Stream.make(
+    toolCall('ask', 'ask-place', { questions: [{ question: 'Where?' }] }),
+    responseEnded('ToolUse'),
+  )
 
 test('recovers without finishing a pending question and gives it a cancelled result on Stop', async () => {
   const provider = scriptedProvider([askOnce])
@@ -125,7 +135,10 @@ test('recovers without finishing a pending question and gives it a cancelled res
       const waiting = yield* store.read(thread)
       const question = projectPendingQuestion(waiting)
 
-      expect(question).toMatchObject({ toolCallId: 'ask-place', question: 'Where?', options: [] })
+      expect(question).toMatchObject({
+        toolCallId: 'ask-place',
+        questions: [{ question: 'Where?', field: 'ShortText', options: [] }],
+      })
 
       yield* loop.run(thread)
 
@@ -199,7 +212,7 @@ test('exposes ask beside exec but does not expose it inside the cell', async () 
     () =>
       Stream.make(
         toolCall('exec', 'check-cell', { code: 'text(typeof tools.ask)' }),
-        toolCall('ask', 'ask-model', { question: 'Ready?' }),
+        toolCall('ask', 'ask-model', { questions: [{ question: 'Ready?' }] }),
         responseEnded('ToolUse'),
       ),
   ])
@@ -224,7 +237,7 @@ test('exposes ask beside exec but does not expose it inside the cell', async () 
 
   expect(projectPendingQuestion(saved)).toMatchObject({
     toolCallId: 'ask-model',
-    question: 'Ready?',
+    questions: [{ question: 'Ready?' }],
   })
 
   expect(saved).toContainEqual(

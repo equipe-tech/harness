@@ -1,7 +1,8 @@
-import { Schema, Tuple } from 'effect'
+import { Schema, SchemaTransformation, Tuple } from 'effect'
 
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { InputAttachments } from './input-attachment.ts'
+import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
 
@@ -32,13 +33,6 @@ export type ModelUsage = typeof ModelUsage.Type
 export const ThreadSequence = Schema.Int.check(Schema.isGreaterThan(0))
 
 export const RecordedAt = Schema.NullOr(Schema.Natural)
-
-const questionText = Schema.NonEmptyString.check(Schema.isTrimmed())
-
-export const Question = Schema.Struct({
-  question: questionText,
-  options: Schema.Array(questionText),
-})
 
 export const SummaryExcerpt = Schema.Struct({
   category: Schema.Literals(['Request', 'File', 'Failure', 'Result', 'AssistantText', 'RunNote']),
@@ -142,13 +136,14 @@ export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('QuestionAsked', {
     runId: RunId,
     toolCallId: ToolCallId,
-    ...Question.fields,
+    questions: Questions,
   }),
   Schema.TaggedStruct('QuestionAnswered', {
     runId: RunId,
     toolCallId: ToolCallId,
     inputId: InputId,
     text: Schema.String,
+    reply: Schema.optionalKey(QuestionReply),
   }),
   Schema.TaggedStruct('TaskDelegated', {
     runId: RunId,
@@ -165,11 +160,7 @@ export const ThreadEventData = Schema.Union([
     text: Schema.NonEmptyString,
     account: Schema.optionalKey(Schema.NonEmptyString),
   }),
-  Schema.TaggedStruct('TaskAsked', {
-    runId: RunId,
-    toolCallId: ToolCallId,
-    ...Question.fields,
-  }),
+  Schema.TaggedStruct('TaskAsked', { runId: RunId, toolCallId: ToolCallId, questions: Questions }),
   Schema.TaggedStruct('TaskFinished', { runId: RunId, toolCallId: ToolCallId }),
   Schema.TaggedStruct('ProviderAccountBound', { runId: RunId, account: Schema.NonEmptyString }),
   Schema.TaggedStruct('ProviderAccountChanged', { runId: RunId }),
@@ -188,6 +179,51 @@ export const ThreadEventData = Schema.Union([
 ]).pipe(Schema.toTaggedUnion('_tag'))
 
 export type ThreadEventData = typeof ThreadEventData.Type
+
+const legacyQuestionFields = {
+  runId: RunId,
+  toolCallId: ToolCallId,
+  question: Schema.NonEmptyString.check(Schema.isTrimmed()),
+  options: Schema.Array(Schema.NonEmptyString.check(Schema.isTrimmed())),
+}
+
+const LegacyQuestionEvent = Schema.Union([
+  Schema.TaggedStruct('QuestionAsked', legacyQuestionFields),
+  Schema.TaggedStruct('TaskAsked', legacyQuestionFields),
+])
+
+const QuestionEvent = Schema.Union([
+  Schema.toType(ThreadEventData.cases.QuestionAsked),
+  Schema.toType(ThreadEventData.cases.TaskAsked),
+])
+
+export const StoredThreadEventData = Schema.Union([
+  ThreadEventData,
+  LegacyQuestionEvent.pipe(
+    Schema.decodeTo(
+      QuestionEvent,
+      SchemaTransformation.transform<typeof QuestionEvent.Type, typeof LegacyQuestionEvent.Type>({
+        decode: ({ _tag, runId, toolCallId, question, options }) => ({
+          _tag,
+          runId,
+          toolCallId,
+          questions: [legacyQuestion(question, options)],
+        }),
+        encode: (event) => {
+          const [first] = event.questions
+
+          return {
+            _tag: event._tag,
+            runId: event.runId,
+            toolCallId: event.toolCallId,
+            question: first?.question ?? '',
+            options: first?.options.map(({ label }) => label) ?? [],
+          }
+        },
+      }),
+    ),
+  ),
+])
 
 export const ThreadEvent = ThreadEventData.mapMembers(
   Tuple.map(Schema.fieldsAssign({ sequence: ThreadSequence, recordedAt: RecordedAt })),

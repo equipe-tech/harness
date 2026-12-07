@@ -281,7 +281,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       responseId: request.responseId,
       model: 'stub',
       usage,
-      promptCharacters: 2309,
+      promptCharacters: 3035,
     },
   ])
 })

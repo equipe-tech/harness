@@ -100,10 +100,20 @@ const writeQuestion = (
     return undefined
   }
 
-  line(`Question: ${terminalInline(question.question)}`)
+  for (const { question: text, field, options } of question.questions) {
+    line(`Question: ${terminalInline(text)}`)
 
-  for (const option of question.options) {
-    line(`  - ${terminalInline(option)}`)
+    if (field === 'MultipleChoice') {
+      line('  Choose any that apply.')
+    }
+
+    for (const { label, description } of options) {
+      line(`  - ${terminalInline(description === undefined ? label : `${label}: ${description}`)}`)
+    }
+  }
+
+  if (question.questions.length > 1) {
+    line('Answer every question in one reply.')
   }
 
   if (detail.coordinator === undefined) {

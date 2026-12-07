@@ -1,19 +1,105 @@
-import { Question } from '@harness/contracts/thread-event'
-import { Schema } from 'effect'
+import { headerLength, optionLimit, questionLimit, yesNoOptions } from '@harness/contracts/question'
+import type { Question, QuestionField } from '@harness/contracts/question'
+import { Result, Schema, SchemaIssue } from 'effect'
 
-import type { ToolDefinition } from './tool-registry.ts'
+import { toolDefinition } from './tool-registry.ts'
 
-const AskArguments = Schema.Struct({
-  question: Question.fields.question,
-  options: Schema.optionalKey(Question.fields.options),
+const AskType = Schema.Literals([
+  'single_choice',
+  'multiple_choice',
+  'yes_no',
+  'short_text',
+  'long_text',
+])
+
+type AskType = typeof AskType.Type
+
+const askTypes: Record<AskType, QuestionField> = {
+  single_choice: 'SingleChoice',
+  multiple_choice: 'MultipleChoice',
+  yes_no: 'YesNo',
+  short_text: 'ShortText',
+  long_text: 'LongText',
+}
+
+const text = Schema.Trim.check(Schema.isNonEmpty())
+
+const AskOption = Schema.Struct({
+  label: text,
+  description: Schema.optionalKey(text),
 })
 
-export const askTool = {
-  name: 'ask',
-  description: 'Ask the user one question and wait for their answer. You may suggest options.',
-  inputSchema: Schema.decodeUnknownSync(Schema.Json)(
-    Schema.toJsonSchemaDocument(AskArguments).schema,
+const AskQuestion = Schema.Struct({
+  header: Schema.optionalKey(text.check(Schema.isMaxLength(headerLength))),
+  question: text,
+  type: Schema.optionalKey(
+    AskType.annotate({
+      description:
+        'Only single_choice and multiple_choice take options. Defaults to single_choice with options, else short_text.',
+    }),
   ),
-} satisfies ToolDefinition
+  options: Schema.optionalKey(
+    Schema.Array(AskOption)
+      .check(Schema.isMaxLength(optionLimit))
+      .annotate({
+        description: `From 2 to ${optionLimit} distinct options. The user can also type an answer.`,
+      }),
+  ),
+})
 
-export const decodeAsk = Schema.decodeUnknownOption(AskArguments, { onExcessProperty: 'error' })
+const AskArguments = Schema.Struct({
+  questions: Schema.Array(AskQuestion)
+    .check(Schema.isMinLength(1), Schema.isMaxLength(questionLimit))
+    .annotate({ description: `From 1 to ${questionLimit} questions.` }),
+})
+
+export const askTool = toolDefinition({
+  name: 'ask',
+  description: `Ask the user up to ${questionLimit} questions in one form and wait for the answers. Ask everything that you need at once. A header is a tab label of at most ${headerLength} characters. An option description is one short sentence. The user can skip a question or dismiss the form.`,
+  inputSchema: AskArguments,
+})
+
+const decodeArguments = Schema.decodeUnknownResult(AskArguments, { onExcessProperty: 'error' })
+
+const choiceTypes = new Set<AskType>(['single_choice', 'multiple_choice'])
+
+const toQuestion = ({
+  header,
+  question,
+  type,
+  options = [],
+}: typeof AskQuestion.Type): Result.Result<Question, string> => {
+  const askType = type ?? (options.length > 0 ? 'single_choice' : 'short_text')
+  const field = askTypes[askType]
+  const labeled = header === undefined ? {} : { header }
+
+  if (!choiceTypes.has(askType)) {
+    return options.length > 0
+      ? Result.fail(`A ${askType} question takes no options.`)
+      : Result.succeed({
+          ...labeled,
+          question,
+          field,
+          options: askType === 'yes_no' ? yesNoOptions : [],
+        })
+  }
+
+  if (options.length < 2) {
+    return Result.fail(`A ${askType} question needs from 2 to ${optionLimit} options.`)
+  }
+
+  if (new Set(options.map(({ label }) => label)).size !== options.length) {
+    return Result.fail('The options of a question need distinct labels.')
+  }
+
+  return Result.succeed({ ...labeled, question, field, options })
+}
+
+export const decodeAsk = (input: Schema.Json) =>
+  Result.flatMap(
+    Result.mapError(
+      decodeArguments(input),
+      (error) => `Invalid arguments for ask: ${SchemaIssue.makeFormatterDefault()(error.issue)}`,
+    ),
+    ({ questions }) => Result.all(questions.map(toQuestion)),
+  )

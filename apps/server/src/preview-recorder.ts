@@ -1,8 +1,10 @@
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { legacyQuestion, replyText } from '@harness/contracts/question'
+import type { Question, QuestionReply } from '@harness/contracts/question'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { PendingQuestion, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Schema } from 'effect'
 
 const completed: ToolOutcome = { _tag: 'Completed', content: '' }
@@ -20,6 +22,7 @@ export const record = (name: string, startedAt: number) => {
   const open: Array<ToolCallId> = []
   const tasks = new Map<string, ToolCallId>()
   let at = startedAt
+  let asked: PendingQuestion | undefined
 
   const add = (event: ThreadEventData) => {
     events.push({ ...event, sequence: ThreadSequence.make(events.length + 1), recordedAt: at })
@@ -114,13 +117,35 @@ export const record = (name: string, startedAt: number) => {
 
       return recorder
     },
-    ask: (question: string, options: ReadonlyArray<string>) => {
+    ask: (questions: ReadonlyArray<Question>) => {
       const toolCallId = nextCall()
 
-      add({ _tag: 'QuestionAsked', runId, toolCallId, question, options })
+      asked = { runId, toolCallId, questions }
+
+      add({ _tag: 'QuestionAsked', runId, toolCallId, questions })
 
       return recorder
     },
+    answer: (reply: QuestionReply) => {
+      const toolCallId = lastCall()
+      const text = replyText(asked?.questions ?? [], reply)
+      const inputId = InputId.make(`${name}-answer-${events.length}`)
+
+      add({ _tag: 'QuestionAnswered', runId, toolCallId, inputId, text, reply })
+
+      add({
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId,
+        outcome: { _tag: 'Completed', content: text },
+      })
+
+      asked = undefined
+
+      return recorder
+    },
+    waiting: (): Partial<ThreadDetail> =>
+      asked === undefined ? { runId } : { runId, pendingQuestion: asked },
     delegate: (task: string, worker: string) => {
       const toolCallId = nextCall()
 
@@ -137,7 +162,7 @@ export const record = (name: string, startedAt: number) => {
         add(
           question === undefined
             ? { _tag: 'TaskFinished', runId, toolCallId }
-            : { _tag: 'TaskAsked', runId, toolCallId, question, options: [] },
+            : { _tag: 'TaskAsked', runId, toolCallId, questions: [legacyQuestion(question, [])] },
         )
 
         add({ _tag: 'ToolCallFinished', runId, toolCallId, outcome: completed })

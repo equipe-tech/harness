@@ -24,7 +24,7 @@ import { collectWorkerReplies, recordRunEnd, TaskDelegation } from './task-deleg
 import { idle, makeControl, makeRun } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput } from './thread-input.ts'
-import type { InputIdConflict } from './thread-input.ts'
+import type { AnswerRejected, InputIdConflict, QuestionAnswerInput } from './thread-input.ts'
 import { activeRun, nextStep, pendingInput, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { projectPendingCalls, projectPendingQuestion } from './thread-status.ts'
@@ -46,7 +46,11 @@ export class AgentLoop extends Context.Service<
       inputId?: InputId,
       attachmentIds?: ReadonlyArray<AttachmentId>,
       account?: string,
-    ) => Effect.Effect<InputId, ThreadStoreError | InputIdConflict | AttachmentError>
+      answer?: QuestionAnswerInput,
+    ) => Effect.Effect<
+      InputId,
+      ThreadStoreError | InputIdConflict | AnswerRejected | AttachmentError
+    >
     readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
     readonly cancelInput: (
       threadId: ThreadId,
@@ -441,7 +445,7 @@ export class AgentLoop extends Context.Service<
         )
 
       return AgentLoop.of({
-        submit: (threadId, text, delivery, requestedId, attachmentIds = [], account) =>
+        submit: (threadId, text, delivery, requestedId, attachmentIds = [], account, answer) =>
           guarded(threadId, (control) =>
             Effect.gen(function* () {
               const { inputId, interrupt } = yield* commitThreadInput(
@@ -454,6 +458,7 @@ export class AgentLoop extends Context.Service<
                 imageInput,
                 attachments,
                 account,
+                answer,
               )
 
               if (interrupt && 'stop' in control.phase) {

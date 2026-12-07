@@ -1,4 +1,4 @@
-import { ToolCallId } from '@harness/contracts/ids'
+import type { Question } from '@harness/contracts/question'
 import type { RunFailure, ThreadEvent } from '@harness/contracts/thread-event'
 
 import { exited, record } from './preview-recorder.ts'
@@ -19,6 +19,48 @@ const patch = [
 
 const plan =
   'The total rounds each line before it adds tax, so a three-line order can land a cent off. The API and the nightly job build invoices through different helpers. I will read both, move the rounding to the total, and cover the order from the report with a test. The backfill is a separate change, so I will leave the stored invoices alone for now.'
+
+const backfillQuestions: ReadonlyArray<Question> = [
+  {
+    header: 'Rounding',
+    question: 'Where should the invoice total round?',
+    field: 'SingleChoice',
+    options: [
+      { label: 'After tax', description: 'Round the total once, after tax is added.' },
+      { label: 'Per line', description: 'Keep rounding each line before the total.' },
+    ],
+  },
+  {
+    header: 'Coverage',
+    question: 'Which orders should the test cover?',
+    field: 'MultipleChoice',
+    options: [
+      { label: 'Three lines', description: 'The order from the report.' },
+      { label: 'Single line', description: 'An order with one line and tax.' },
+      { label: 'Zero tax', description: 'An order from a tax-exempt customer.' },
+    ],
+  },
+  {
+    header: 'Test name',
+    question: 'What should the regression test be called?',
+    field: 'ShortText',
+    options: [],
+  },
+  {
+    header: 'Notes',
+    question: 'Anything else I should keep in mind for this fix?',
+    field: 'LongText',
+    options: [],
+  },
+]
+
+const paidQuestion: ReadonlyArray<Question> = [
+  {
+    question: 'Should the backfill rewrite invoices that are already paid?',
+    field: 'YesNo',
+    options: [{ label: 'Yes' }, { label: 'No' }],
+  },
+]
 
 const usageLimit: RunFailure = {
   reason: 'UsageLimitReached',
@@ -186,10 +228,35 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
 
   const question = investigate('question', now - 6 * minute)
     .after(2)
-    .ask('Should the backfill rewrite invoices that are already paid?', [
-      'Rewrite them',
-      'Skip them',
-    ])
+    .say('The total rounds each line before it adds tax. Before I patch it, I need four decisions.')
+    .ask(backfillQuestions)
+
+  const yesNo = settled('yes-no', now - 8 * minute)
+    .say('The total now rounds once, after tax.')
+    .ask(paidQuestion)
+
+  const answered = investigate('answered', now - 12 * minute)
+    .after(2)
+    .say('The total rounds each line before it adds tax. Before I patch it, I need four decisions.')
+    .ask(backfillQuestions)
+    .after(40)
+    .answer({
+      _tag: 'Answered',
+      answers: [
+        { choices: ['After tax'] },
+        { choices: ['Three lines', 'Zero tax'] },
+        { choices: [], text: 'rounds a three-line order once' },
+        { choices: [], text: 'Keep the stored invoices as they are.' },
+      ],
+    })
+    .call('apply_patch', { input: patch })
+    .after(2)
+    .finish()
+    .call('exec_command', { cmd: 'bun test ./src/billing' })
+    .after(9)
+    .finish(exited(0))
+    .say('The total now rounds once, after tax, and the test covers both orders.')
+    .end()
 
   const silent = investigate('no-reply', now - 70 * minute)
     .after(2)
@@ -256,16 +323,16 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
       title: 'Waiting for an answer',
       status: 'Waiting',
       events: question.events,
-      detail: {
-        runId: question.runId,
-        pendingQuestion: {
-          runId: question.runId,
-          toolCallId: ToolCallId.make('ask'),
-          question: 'Should the backfill rewrite invoices that are already paid?',
-          options: ['Rewrite them', 'Skip them'],
-        },
-      },
+      detail: question.waiting(),
     },
+    {
+      id: 'case-yes-no',
+      title: 'Waiting for a yes or no',
+      status: 'Waiting',
+      events: yesNo.events,
+      detail: yesNo.waiting(),
+    },
+    { id: 'case-answered', title: 'Answered questions', status: 'Done', events: answered.events },
     { id: 'case-no-reply', title: 'Ended without a reply', status: 'Done', events: silent.events },
     {
       id: 'case-interrupted',

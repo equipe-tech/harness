@@ -33,8 +33,13 @@ const waiting = event(4, 300, {
   _tag: 'QuestionAsked',
   runId,
   toolCallId,
-  question: 'Which color?',
-  options: ['blue', 'green'],
+  questions: [
+    {
+      question: 'Which color?',
+      field: 'SingleChoice' as const,
+      options: [{ label: 'blue' }, { label: 'green' }],
+    },
+  ],
 })
 
 const answered = event(5, 400, {
@@ -66,7 +71,17 @@ const next = event(9, 800, {
 
 const cancelled = event(7, 600, { _tag: 'RunCancelled', runId })
 
-const question = { runId, toolCallId, question: 'Which color?', options: ['blue', 'green'] }
+const question = {
+  runId,
+  toolCallId,
+  questions: [
+    {
+      question: 'Which color?',
+      field: 'SingleChoice' as const,
+      options: [{ label: 'blue' }, { label: 'green' }],
+    },
+  ],
+}
 
 type Case = readonly [
   name: string,

@@ -1,4 +1,4 @@
-import { ToolCallId } from '@harness/contracts/ids'
+import { legacyQuestion } from '@harness/contracts/question'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { record } from './preview-recorder.ts'
@@ -77,7 +77,7 @@ export const previewDelegation = (now: number): ReadonlyArray<PreviewCase> => {
     .after(1)
     .finish()
     .after(48)
-    .ask(pdfQuestion, [])
+    .ask([legacyQuestion(pdfQuestion, [])])
 
   delegated.after(12).reply(`${coordinator}-cli`).after(42).reply(`${coordinator}-pdf`, pdfQuestion)
 
@@ -93,14 +93,6 @@ export const previewDelegation = (now: number): ReadonlyArray<PreviewCase> => {
     running('api', 'src/api/invoices.ts', 36),
     running('jobs', 'src/jobs/nightly.ts', 37),
     running('tax', 'src/tax/rates.ts', 40),
-    workerCase('pdf', 'Waiting', waiting, {
-      runId: waiting.runId,
-      pendingQuestion: {
-        runId: waiting.runId,
-        toolCallId: ToolCallId.make('ask'),
-        question: pdfQuestion,
-        options: [],
-      },
-    }),
+    workerCase('pdf', 'Waiting', waiting, waiting.waiting()),
   ]
 }

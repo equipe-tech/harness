@@ -45,5 +45,5 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
   expect([
     contextPercent({ ...row, coordinator: null }, history, sources),
     contextPercent({ ...row, coordinator: ThreadId.make('coordinator') }, history, sources),
-  ]).toEqual([52, 28])
+  ]).toEqual([61, 37])
 })

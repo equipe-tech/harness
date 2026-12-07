@@ -2,7 +2,7 @@ import { ModelProvider, selectModelSettings } from '@harness/agent-loop/model-pr
 import type { ModelSettings } from '@harness/agent-loop/model-provider'
 import { projectThreadRun, runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { ThreadSettings } from '@harness/contracts/thread-settings'
 import { Data, Effect, Option, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
@@ -44,7 +44,7 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
     Request: ThreadId,
     Result: Schema.Struct({
       sequence: ThreadSequence,
-      data: Schema.fromJsonString(ThreadEventData),
+      data: Schema.fromJsonString(StoredThreadEventData),
     }),
     execute: (id) => sql`
       SELECT sequence, payload AS data FROM thread_events WHERE thread_id = ${id}

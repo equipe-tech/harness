@@ -35,3 +35,5 @@ The thread history is the only owner of a pending question. Claude resumes by im
 - [ADR-0014](0014-work-through-code-mode.md) distinguishes model-facing tools from nested tool calls.
 
 2026-12-07: Under [ADR-0033](0033-route-worker-questions-and-messages-through-the-coordinator.md), the question of a worker returns to its coordinator. The coordinator answers through the same input path with `message_worker`, or asks the user with its own `ask`.
+
+2026-12-07: [ADR-0035](0035-ask-the-user-a-form-of-typed-questions.md) replaces the single question and options of item 2 with a form of up to four typed questions. One input still answers the whole form.

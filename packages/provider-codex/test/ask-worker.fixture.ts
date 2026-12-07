@@ -38,7 +38,7 @@ const provider = backendLayer((input) =>
             type: 'function_call',
             name: 'ask',
             call_id: 'call_city',
-            arguments: '{"question":"Which city?"}',
+            arguments: '{"questions":[{"question":"Which city?"}]}',
             status: 'completed',
           })
         : message('Booked the city.')) + terminal,
