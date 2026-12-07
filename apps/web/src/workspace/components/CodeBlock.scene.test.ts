@@ -30,6 +30,19 @@ test('confirms a copy until its notice elapses, and an earlier notice keeps the 
     .toHaveText('Copy')
 })
 
+test('keeps the notice of the latest copy when an earlier copy settles after it', () => {
+  HtmlScene.start(CodeBlockNoDeps, { language: 'ts', code: 'const steps = saved.steps\n' })
+    .click(copyButton)
+    .keepPending(CopyCode)
+    .click(copyButton)
+    .resolve(CopyCode, CodeBlockMessage.SettledCopy({ copy: 2, copied: true }))
+    .expect(copyButton)
+    .toHaveText('Copied')
+    .resolve(CopyCode, CodeBlockMessage.SettledCopy({ copy: 1, copied: false }))
+    .expect(copyButton)
+    .toHaveText('Copied')
+})
+
 test('colors a known language and keeps an unknown one as plain text', () => {
   HtmlScene.start(CodeBlockNoDeps, { language: 'js', code: 'const steps = 1' })
     .expect(Locator.className('syntax-keyword'))
