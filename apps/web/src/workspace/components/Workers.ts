@@ -77,15 +77,11 @@ export const workerBadge = <M>(
   )
 }
 
-export const workersToggle = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) =>
+export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>
   h.button
     .class(`toggle-workers ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
-    .attrs({
-      type: 'button',
-      'aria-label': 'Toggle the workers panel',
-      'aria-expanded': `${panel.open}`,
-    })
-    .on('click', panel.open ? actions.closedPanel : actions.openedOverview)
+    .attrs({ type: 'button', 'aria-label': 'Open the workers panel' })
+    .on('click', actions.openedOverview)
     .children(icon(h, 'panelRight'))
 
 const workerAge = <M>(h: Html.H<M>, worker: ThreadSummary, now: number | null) =>

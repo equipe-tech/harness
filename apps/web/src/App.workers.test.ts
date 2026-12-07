@@ -232,22 +232,22 @@ test('removes the tray and the badge when the last active worker finishes', () =
     .toBeAbsent()
 })
 
-test('opens and closes the workers panel from the title bar', () => {
-  const toggle = HtmlLocator.role('button', { name: 'Toggle the workers panel' })
+test('hides the title bar workers button while the workers panel is open', () => {
+  const opener = HtmlLocator.role('button', { name: 'Open the workers panel' })
   const overview = HtmlLocator.role('region', { name: 'All workers' })
 
   scene()
-    .click(toggle)
+    .click(opener)
     .expect(overview)
     .toExist()
-    .expect(toggle)
-    .toHaveAttribute('aria-expanded', 'true')
+    .expect(opener)
+    .toBeAbsent()
     .mounted(PanelWidth)
-    .click(toggle)
+    .click(HtmlLocator.role('button', { name: 'Close the workers panel' }))
     .expect(overview)
     .toBeAbsent()
-    .expect(toggle)
-    .toHaveAttribute('aria-expanded', 'false')
+    .expect(opener)
+    .toExist()
 })
 
 test('opens an empty workers panel for a thread without workers', () => {
@@ -257,7 +257,7 @@ test('opens an empty workers panel for a thread without workers', () => {
     .loaded('thread', detail(coordinator))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
-    .click(HtmlLocator.role('button', { name: 'Toggle the workers panel' }))
+    .click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
     .expect(HtmlLocator.role('region', { name: 'All workers' }))
     .toHaveText('Workers0')
 })

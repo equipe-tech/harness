@@ -624,9 +624,6 @@ textarea:focus-visible {
   flex: none;
   margin-inline-start: calc(var(--space-2) * -1);
 }
-.toggle-workers[aria-expanded='true'] {
-  color: var(--ink-text);
-}
 .metrics + .toggle-workers {
   margin-inline-start: var(--space-2);
 }

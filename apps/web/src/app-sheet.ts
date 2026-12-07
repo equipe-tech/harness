@@ -20,7 +20,7 @@ import { idleSettingsSave, settingsFailureText } from './workspace/components/Th
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
-import { workerBadge, workersToggle, workerTray } from './workspace/components/Workers.ts'
+import { workerBadge, workersOpener, workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
@@ -115,7 +115,7 @@ const sheetHeader = (
       .on('click', AppMessage.ToggledRail())
       .children(icon(h, 'panel')),
     ...threadTitleBar(h, bar),
-    workers && workersToggle(h, state.workerPanel, workerActions),
+    workers && !state.workerPanel.open && workersOpener(h, workerActions),
   )
 
 const newChat = (h: H, project: string | null) =>
