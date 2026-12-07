@@ -102,7 +102,7 @@ The server orders the stream. Each execution reports its committed events and te
 
 The server keeps one `FileMutationLocks` and one `CommandSessions` for all runs. A command session started in one run stays available to the next run in the same thread until the server exits.
 
-The thread history records each command session that outlives its tool call and each collected exit. Before a run starts, the server closes every open session that its process no longer holds. The next model request carries a run note for each such session, so the model does not use a stale session ID. A crash records nothing, and the next run start records the closure. See [ADR-0030](adr/0030-record-command-session-closure-in-thread-history.md).
+The thread history records each command session that outlives its tool call and each collected exit. Before a run starts, the server closes every open session that its process no longer holds. The next model request carries a run note for each such session, so the model does not use a stale session ID. The cancellation note names the sessions that a cancelled run opened and left running, because the model never received the result of the cell that opened them. A crash records nothing, and the next run start records the closure. See [ADR-0030](adr/0030-record-command-session-closure-in-thread-history.md).
 
 If a provider failure leaves a run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next input in that thread resumes the same run and collects its retained cells. When the hold ends, the server closes the runtime and releases the lock.
 

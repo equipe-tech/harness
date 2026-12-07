@@ -4,7 +4,8 @@ import type { Schema } from 'effect'
 
 import { callKey, waitedCell } from './cell-collection.ts'
 import { clipExcerpt, inputText, jsonText, outcomeOutput, outcomeStatus } from './event-text.ts'
-import { runNote } from './thread-projections.ts'
+import { retainedSessions, runNote } from './run-notes.ts'
+import type { RetainedSessions } from './run-notes.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 export const recallToolName = 'recall'
@@ -97,6 +98,7 @@ type Sources = {
   readonly calls: ReadonlyMap<string, ToolCall>
   readonly ownResults: ReadonlySet<string>
   readonly accepted: ReadonlySet<string>
+  readonly sessions: RetainedSessions
 }
 
 const resultEvent = (
@@ -132,7 +134,7 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<Re
     case 'RunCancelled':
     case 'CellEnded':
     case 'CommandSessionClosed': {
-      const note = runNote(event)
+      const note = runNote(event, sources.sessions)
 
       return note ? [{ sequence, label: 'run note', text: note.message.text }] : []
     }
@@ -155,7 +157,7 @@ const recallSources = (events: ReadonlyArray<ThreadEvent>): Sources => {
     }
   }
 
-  return { calls, ownResults: recallResults(events), accepted }
+  return { calls, ownResults: recallResults(events), accepted, sessions: retainedSessions(events) }
 }
 
 const withText = (event: ThreadEvent, sources: Sources) =>

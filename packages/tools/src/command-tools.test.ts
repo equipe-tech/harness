@@ -660,12 +660,10 @@ const collectAfter = (
     loop: typeof AgentLoop.Service,
     store: typeof ThreadStore.Service,
     cwd: string,
-    remember: (sessionId: number) => void,
   ) => Effect.Effect<void, unknown>,
 ) =>
   withDirectory(async (cwd) => {
     const requests: Array<ModelRequest> = []
-    let remembered: number | undefined
 
     const stream = (request: ModelRequest) => {
       requests.push(request)
@@ -691,7 +689,13 @@ const collectAfter = (
       const yielded = /^Script running with cell ID (\S+)$/.exec(launched)?.[1]
       const collected = toolResult(request, 'collect')
 
-      if (yielded !== undefined && collected === undefined && remembered === undefined) {
+      const retained = request.messages.flatMap((message) =>
+        message._tag === 'RunNote'
+          ? [/command sessions (\d+) running/.exec(message.text)?.[1]]
+          : [],
+      )[0]
+
+      if (yielded !== undefined && collected === undefined && retained === undefined) {
         return Stream.make(
           call('wait', 'collect', { cell_id: yielded, yield_time_ms: 30_000 }),
           end('ToolUse'),
@@ -699,7 +703,7 @@ const collectAfter = (
       }
 
       if (toolResult(request, 'write') === undefined) {
-        const session = /^Script completed\.\n(\d+)$/.exec(collected ?? launched)?.[1] ?? remembered
+        const session = /^Script completed\.\n(\d+)$/.exec(collected ?? launched)?.[1] ?? retained
 
         return Stream.make(
           call('exec', 'write', {
@@ -721,12 +725,9 @@ const collectAfter = (
 
       yield* loop.submit(threadId, 'Start a command.', 'Interrupt')
 
-      const stopping = yield* Effect.forkScoped(
-        stopRun(loop, store, cwd, (sessionId) => {
-          remembered = sessionId
-        }),
-        { startImmediately: true },
-      )
+      const stopping = yield* Effect.forkScoped(stopRun(loop, store, cwd), {
+        startImmediately: true,
+      })
 
       yield* loop.run(threadId)
 
@@ -812,13 +813,9 @@ test('agent-loop collects an exec session through wait after interrupt', async (
 })
 
 test('agent-loop collects an exec session in a new run after cancel', async () => {
-  const { events, requests, opened } = await collectAfter(30_000, (loop, store, cwd, remember) =>
+  const { events, requests, opened } = await collectAfter(30_000, (loop, _store, cwd) =>
     marker(cwd, 'ready').pipe(
       Effect.andThen(loop.cancel(threadId)),
-      Effect.andThen(store.read(threadId)),
-      Effect.tap((events) =>
-        Effect.forEach(openedSessions(events), (id) => Effect.sync(() => remember(id))),
-      ),
       Effect.andThen(loop.submit(threadId, 'Collect the command.', 'FollowUp')),
       Effect.andThen(loop.run(threadId)),
       Effect.asVoid,
@@ -855,6 +852,13 @@ test('agent-loop collects an exec session in a new run after cancel', async () =
   ).toMatchObject([{ status: 'Interrupted' }])
 
   expect(requests[1]?.runId).not.toBe(cancelledRun)
+
+  expect(requests[1]?.messages.filter((message) => message._tag === 'RunNote')).toEqual([
+    {
+      _tag: 'RunNote',
+      text: `The user cancelled the run. Tools may have partly run. The run left command sessions ${opened} running. Use write_stdin to poll or stop them.`,
+    },
+  ])
 })
 
 const commandPipeline = (...additionalTools: Array<Tool>) =>

@@ -4,7 +4,7 @@ import type { Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { clipExcerpt, inputText, outcomeStatus } from './event-text.ts'
-import { runNote } from './thread-projections.ts'
+import { retainedSessions, runNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { recallResults } from './thread-recall.ts'
 import type { FileOperation } from './tool-registry.ts'
@@ -172,6 +172,7 @@ const indexEvents = (events: ReadonlyArray<ThreadEvent>) => {
 type Sources = ReturnType<typeof indexEvents> & {
   readonly fileOperations: FileOperations
   readonly ownResults: ReadonlySet<string>
+  readonly sessions: ReturnType<typeof retainedSessions>
 }
 
 const resultExcerpt = (
@@ -230,7 +231,7 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
     case 'RunCancelled':
     case 'CellEnded':
     case 'CommandSessionClosed': {
-      const note = runNote(event)
+      const note = runNote(event, sources.sessions)
 
       return note ? [{ category: 'RunNote', source, text: note.message.text }] : []
     }
@@ -245,7 +246,12 @@ const eventExcerpts = (
   until: number,
   fileOperations: FileOperations,
 ): ReadonlyArray<SummaryExcerpt> => {
-  const sources = { ...indexEvents(events), fileOperations, ownResults: recallResults(events) }
+  const sources = {
+    ...indexEvents(events),
+    fileOperations,
+    ownResults: recallResults(events),
+    sessions: retainedSessions(events),
+  }
 
   return events
     .filter((event) => {
