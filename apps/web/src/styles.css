@@ -21,6 +21,7 @@
   --rail: 264px;
   --conversation: 771px;
   --worker-panel: 420px;
+  --sheet-min: 400px;
   --title-bar: 56px;
   background: var(--surface-frame);
   color: var(--ink-text);
@@ -1078,7 +1079,10 @@ button:disabled {
   grid-column: 3;
   position: relative;
   display: flex;
-  width: min(var(--worker-panel), 50vw);
+  width: min(
+    var(--worker-panel),
+    100vw - var(--rail) - var(--sheet-min) - 2 * var(--space-2) - 2 * var(--space-3)
+  );
   min-width: 0;
 }
 .panel-resizer {
@@ -1585,6 +1589,22 @@ button:disabled {
   :root {
     --rail: 240px;
   }
+  .shell-workers {
+    grid-template-columns: var(--rail) minmax(0, 1fr);
+  }
+  .shell-workers > .sidebar,
+  .shell-workers > .sheet {
+    visibility: hidden;
+  }
+  .worker-dock {
+    position: fixed;
+    z-index: 2;
+    inset: var(--space-2);
+    width: auto;
+  }
+  .panel-resizer {
+    display: none;
+  }
 }
 
 @media (max-width: 760px) {
@@ -1625,15 +1645,6 @@ button:disabled {
     height: var(--control-height-sm);
     border-radius: var(--rounded-control-sm);
     color: var(--ink-text-muted);
-  }
-  .worker-dock {
-    position: fixed;
-    z-index: 2;
-    inset: var(--space-2);
-    width: auto;
-  }
-  .panel-resizer {
-    display: none;
   }
   .close-sidebar {
     position: absolute;
