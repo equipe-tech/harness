@@ -153,3 +153,13 @@ test('clamps a dragged panel width and restores it when the drag is cancelled', 
 
   expect([dragged, widest, width()]).toEqual([520, 640, 420])
 })
+
+test('ends an active drag when the workers panel is maximized', () => {
+  const story = Story.start(AppNoDeps, { selected: id })
+    .keepPending('workspace')
+    .send(AppMessage.StartedPanelResize({ x: 1000 }))
+    .send(AppMessage.MovedPanelResize({ x: 900 }))
+    .send(AppMessage.ToggledWorkerPanelSize())
+
+  expect(story.model.workerPanel).toMatchObject({ maximized: true, resize: null, width: 520 })
+})

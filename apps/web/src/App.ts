@@ -297,7 +297,9 @@ export const AppNoDeps = Html.component({
     OpenedWorker: ($, { id }) => $.evolve({ workerPanel: (panel) => openedWorker(panel, id) }),
     OpenedWorkerOverview: ($) => $.evolve({ workerPanel: openedOverview }),
     ToggledWorkerPanelSize: ($) =>
-      $.evolve({ workerPanel: (panel) => ({ ...panel, maximized: !panel.maximized }) }),
+      $.evolve({
+        workerPanel: (panel) => ({ ...panel, resize: null, maximized: !panel.maximized }),
+      }),
     ClosedWorkerPanel: ($) =>
       $.evolve({ workerPanel: (panel) => ({ ...closedPanel(panel), tray: panel.tray }) }),
     StartedPanelResize: ($, { x }) => $.evolve({ workerPanel: (panel) => startedResize(panel, x) }),
