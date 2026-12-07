@@ -247,11 +247,11 @@ test('starts the worker of a saved pending task when the server starts', async (
   })
 })
 
-test('starts the worker of a pending task that was saved under the retired task index', async () => {
+test('starts the worker of a task saved under the prior task index and keeps that index', async () => {
   const requested = Deferred.makeUnsafe<ModelRequest>()
   const provider = scriptedProvider([capture(requested)])
 
-  const request = await run(
+  const result = await run(
     Effect.gen(function* () {
       const { database, id } = yield* project
 
@@ -269,11 +269,24 @@ test('starts the worker of a pending task that was saved under the retired task 
 
       yield* serve(database, provider)
 
-      return yield* Deferred.await(requested)
+      const request = yield* Deferred.await(requested)
+
+      const indexes = db
+        .query<{ name: string }, []>(
+          `SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'thread_events_%_progress' ORDER BY name`,
+        )
+        .all()
+
+      return { request, indexes }
     }),
   )
 
-  expect(request.threadId).toBe(worker)
+  expect(result.request.threadId).toBe(worker)
+
+  expect(result.indexes).toEqual([
+    { name: 'thread_events_task_progress' },
+    { name: 'thread_events_worker_progress' },
+  ])
 })
 
 const taskInput = InputId.make('task:summarize')

@@ -54,9 +54,9 @@ const workerProgress = (sql: SqlClient.SqlClient) => sql`
 
 const workerProgressIndex = 'thread_events_worker_progress'
 
-const retiredTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
+const priorTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
 
-const taskIndexes = [workerProgressIndex, ...retiredTaskIndexes]
+const taskIndexes = [workerProgressIndex, ...priorTaskIndexes]
 
 const storeIndexes = ['thread_events_account_binding', workerProgressIndex]
 
@@ -170,8 +170,6 @@ const sqliteStore = (filename: string) =>
             `
 
             yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`
-
-            yield* sql`DROP INDEX IF EXISTS thread_events_task_progress`
 
             yield* sql`
               CREATE INDEX IF NOT EXISTS thread_events_worker_progress
