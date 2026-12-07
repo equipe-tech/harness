@@ -1,5 +1,6 @@
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import {
+  fitsQuestions,
   hasChoices,
   isAnswered,
   QuestionReply,
@@ -149,10 +150,11 @@ const answer = ({ id, toolCallId, questions }: Props, inputId: InputId, reply: Q
     }),
   )
 
-const replyOf = ({ questions }: Props, { active, drafts }: Model): QuestionReply | undefined =>
-  active === questions.length - 1 && answeredAt(drafts, active)
-    ? { _tag: 'Answered', answers: drafts.map(draftAnswer) }
-    : undefined
+const replyOf = ({ questions }: Props, { drafts }: Model): QuestionReply | undefined => {
+  const reply: QuestionReply = { _tag: 'Answered', answers: drafts.map(draftAnswer) }
+
+  return fitsQuestions(questions, reply) ? reply : undefined
+}
 
 export const QuestionCardNoDeps = QuestionCardDef.make({
   init: ($) =>
@@ -255,7 +257,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
           hasChoices(question)
             ? optionList(h, question, draft, model.sending)
             : answerField(h, question, draft, model.sending),
-          questionActions(h, model, questions.length, h.props.live),
+          questionActions(h, h.props, model),
         ),
     )
   },
@@ -301,8 +303,9 @@ const questionPrompt = (h: H, question: Question) =>
         h.p.class('question-hint').children('Choose any that apply'),
     )
 
-const questionActions = (h: H, model: Model, count: number, live: boolean) => {
-  const last = model.active === count - 1
+const questionActions = (h: H, props: Props, model: Model) => {
+  const { live } = props
+  const last = model.active === props.questions.length - 1
   const answered = answeredAt(model.drafts, model.active)
 
   return h.div.class('question-actions').children(
@@ -315,7 +318,7 @@ const questionActions = (h: H, model: Model, count: number, live: boolean) => {
     h.button
       .class(buttonClass({}))
       .attrs({ type: 'button', 'aria-busy': `${last && model.sending}` })
-      .disabled(last && (!live || model.sending || !answered))
+      .disabled(last && (!live || model.sending || replyOf(props, model) === undefined))
       .on('click', () => QuestionCardMessage.PressedPrimary({ newInputId: freshInputId() }))
       .children(primaryLabel(last, answered)),
   )

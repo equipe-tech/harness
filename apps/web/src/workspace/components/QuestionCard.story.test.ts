@@ -133,6 +133,23 @@ test('keeps one input ID for a retried answer and a new one after a dismissal', 
   ])
 })
 
+test('submits a form whose last question is skipped', () => {
+  const story = start()
+
+  story.send(QuestionCardMessage.PickedOption({ label: 'After tax' }))
+
+  story.send(QuestionCardMessage.PickedTab({ index: 2 }))
+
+  press(story, 'answer')
+
+  expect(sent(story)).toMatchObject({
+    reply: {
+      _tag: 'Answered',
+      answers: [{ choices: ['After tax'] }, { choices: [] }, { choices: [] }],
+    },
+  })
+})
+
 test('sends nothing while the question is not live', () => {
   const story = start(false)
 
