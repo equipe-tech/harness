@@ -18,6 +18,7 @@ import {
   withOtherProvider,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
+import { retiredModel } from './model-provider.ts'
 import { cancelSavedRun } from './run-cancellation.ts'
 import {
   messageInputId,
@@ -862,6 +863,53 @@ test('records the chosen worker settings and refuses a selection that no model a
         toolCallId: 'same',
         settings: { model: 'stub', thinking: 'low', speed: 'fast' },
       })
+    }),
+  )
+})
+
+test('lets a worker inherit the retired model of its coordinator but not name it', async () => {
+  const provider = scriptedProvider(
+    [
+      () =>
+        Stream.make(
+          toolCall('delegate', 'named', { task: 'Review.', model: 'stub' }),
+          toolCall('delegate', 'inherited', { task: 'Count.' }),
+          responseEnded('ToolUse'),
+        ),
+    ],
+    withOtherProvider.map((model) => (model.id === 'stub' ? retiredModel(model) : model)),
+  )
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Review the project.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      const events = yield* store.read(thread)
+
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          _tag: 'ToolCallFinished',
+          toolCallId: 'named',
+          outcome: {
+            _tag: 'Failed',
+            message: 'No model has the ID stub. Set model to one of: stub-claude, stub-mini.',
+          },
+        }),
+      )
+
+      expect(taskEvents(events)).toMatchObject([
+        {
+          _tag: 'TaskDelegated',
+          toolCallId: 'inherited',
+          settings: { model: 'stub', thinking: 'low', speed: 'fast' },
+        },
+      ])
     }),
   )
 })
