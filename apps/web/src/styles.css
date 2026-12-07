@@ -988,9 +988,13 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
+  max-height: min(640px, 70dvh);
   padding: var(--space-1-5);
   border-radius: var(--rounded-2xl);
   background: var(--surface-tray);
+}
+.question-card > * {
+  flex: none;
 }
 .question-card[aria-busy='true'] {
   cursor: progress;
@@ -1069,9 +1073,13 @@ button:disabled {
 }
 .question-options {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: var(--space-0-5);
+  min-height: 0;
   padding: var(--space-1);
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .question-option {
   display: flex;
