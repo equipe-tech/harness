@@ -59,6 +59,8 @@ Self-extending capabilities, such as the Eta `esmrunandkeep` tool, need a separa
 
 2026-12-06: [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) supersedes ADR-0007 and ADR-0010. `delegate` is a model-facing tool under item 1, and a cell cannot call it. Items 2 and 12 no longer cover orchestration, because a cell cannot wait for a worker across a restart.
 
+2026-12-07: Every model works through code mode only. Item 14 no longer allows a model profile to expose work tools directly, and no evaluation reopens that option. The temporary `--tool-mode direct` switch and the saved tool mode of a thread are removed. The direct mode in [ADR-0023](0023-park-runs-for-user-questions.md) item 1, [ADR-0027](0027-share-thread-settings-updates.md), and [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) item 1 no longer exists. A thread created in direct mode keeps its history and continues in code mode.
+
 ## References
 
 - [ADR-0012](0012-run-the-agent-loop-item-by-item.md).

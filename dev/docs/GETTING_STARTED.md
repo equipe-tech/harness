@@ -48,7 +48,7 @@ The server owns every run. Only one server can use a database at a time. In anot
 harness "Read the project instructions and explain how to run the tests."
 ```
 
-For Claude, sign in to Claude Code, keep `claude` on `PATH` for the server, and pass `--model claude-opus-5-5`. Harness uses code mode by default. Pass `--tool-mode direct` to expose work tools directly. Tools run with your local permissions, without approvals or an OS sandbox. They use the environment of the terminal that started the server.
+For Claude, sign in to Claude Code, keep `claude` on `PATH` for the server, and pass `--model claude-opus-5-5`. Models work through code mode. Tools run with your local permissions, without approvals or an OS sandbox. They use the environment of the terminal that started the server.
 
 Harness writes assistant text to stdout and run status, errors, and the summary to stderr.
 
@@ -58,7 +58,7 @@ The summary counts completed model responses. Use the resume command printed at 
 harness --thread THREAD_ID "Now run the tests."
 ```
 
-Harness uses the original working directory even if you resume from another directory. It keeps the thread's model, thinking level, speed, and tool mode unless you pass a flag to change them. You cannot change those settings while a run is open. Omit the prompt to recover an open run, process pending input, or follow a run that the server already runs.
+Harness uses the original working directory even if you resume from another directory. It keeps the thread's model, thinking level, and speed unless you pass a flag to change them. You cannot change those settings while a run is open. Omit the prompt to recover an open run, process pending input, or follow a run that the server already runs.
 
 Press Ctrl-C once to cancel the run. Press Ctrl-C again to exit without waiting for the server. A run that you do not cancel continues on the server after the CLI exits. A prompt can have at most 10,000 characters.
 

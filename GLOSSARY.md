@@ -71,7 +71,7 @@ The durable conversation and work history of one agent in a project. It is the o
 _Avoid_: Chat, session, conversation
 
 **Thread settings**:
-The model, thinking level, speed, and tool mode saved for a thread. They stay fixed until the run ends or is cancelled.
+The model, thinking level, and speed saved for a thread. They stay fixed until the run ends or is cancelled.
 
 **Run**:
 One pass of the agent loop in a thread, from an input to the model's final response.

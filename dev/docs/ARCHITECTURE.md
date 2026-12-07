@@ -15,7 +15,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0011](adr/0011-keep-one-history-and-cache-provider-sessions.md) | The thread history is the only record, and provider sessions are caches | Accepted |
 | [0012](adr/0012-run-the-agent-loop-item-by-item.md) | Tool calls start as their items close, input interrupts the response, and each closed item commits | Accepted |
 | [0013](adr/0013-compact-the-history-without-a-model-request.md) | The agent loop compacts before a model request with a compiled summary, and a recall tool reads older events | Accepted |
-| [0014](adr/0014-work-through-code-mode.md) | Models work through code mode by default. A model profile can expose work tools directly for evaluation | Accepted |
+| [0014](adr/0014-work-through-code-mode.md) | Models work through code mode only, and work tools are callable only inside a cell | Accepted |
 | [0015](adr/0015-retire-interrupted-claude-processes-and-accept-late-overage.md) | An interrupt retires the Claude process, and a late overage can allow one more charged call | Accepted |
 | [0016](adr/0016-store-chatgpt-credentials-in-the-os-credential-store.md) | The Codex provider owns ChatGPT sign-in and stores its credential in the OS credential store | Accepted |
 | [0017](adr/0017-serialize-chatgpt-credential-changes-across-processes.md) | Harness processes serialize ChatGPT credential changes through one lock file | Accepted |
@@ -81,8 +81,6 @@ The server takes patch locks through lock files in `patch-locks`, next to the ca
 ### A terminal run
 
 The CLI runs no agent work. It reads the server state files, sends requests over HTTP through the socket of the server, and follows the thread over a WebSocket on the same socket. Without a server, the CLI fails and names `harness server`.
-
-The `--tool-mode direct` flag is a temporary evaluation switch. It deviates from [ADR-0014 item 14](adr/0014-work-through-code-mode.md#decision), which requires an evaluation before a model profile exposes work tools directly.
 
 1. For a new thread, the CLI checks the model flags against `GetNewChat`, adds its working directory as a project, and calls `CreateThread`. For a saved thread, it calls `UpdateThreadSettings` with only the settings that a flag names, and then `SubmitThreadInput`.
 2. The CLI uploads each `--attach` file through `UploadAttachment` before it saves a setting or sends the input. It refuses attachments for a pending question before it uploads any bytes.
