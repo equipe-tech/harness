@@ -2,10 +2,10 @@ import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
-import { fitsQuestions, replyText } from '@harness/contracts/question'
+import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
 import type { Delivery } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Data, Effect } from 'effect'
+import { Data, Effect, Schema } from 'effect'
 
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
@@ -29,13 +29,35 @@ export const sameAttachmentIds = (
   right: ReadonlyArray<AttachmentId> = [],
 ) => left.length === right.length && left.every((id, index) => id === right[index])
 
+const sameReply = Schema.toEquivalence(QuestionReply)
+
+export const sameAnswer = (
+  left: QuestionAnswerInput | undefined,
+  right: QuestionAnswerInput | undefined,
+) =>
+  left === undefined || right === undefined
+    ? left === right
+    : left.toolCallId === right.toolCallId && sameReply(left.reply, right.reply)
+
+const savedAnswer = (
+  prior: NonNullable<ReturnType<typeof submittedInput>>,
+): QuestionAnswerInput | undefined =>
+  prior._tag === 'QuestionAnswered' && prior.reply !== undefined
+    ? { toolCallId: prior.toolCallId, reply: prior.reply }
+    : undefined
+
 export const matchInput = (
   prior: NonNullable<ReturnType<typeof submittedInput>>,
   text: string,
   ids: ReadonlyArray<AttachmentId>,
+  answer?: QuestionAnswerInput,
 ) =>
   prior.text === text &&
-  sameAttachmentIds(prior._tag === 'InputQueued' ? prior.attachments.map(({ id }) => id) : [], ids)
+  sameAttachmentIds(
+    prior._tag === 'InputQueued' ? prior.attachments.map(({ id }) => id) : [],
+    ids,
+  ) &&
+  sameAnswer(savedAnswer(prior), answer)
 
 const validateInputAttachments = Effect.fnUntraced(function* (count: number, imageInput: boolean) {
   if (count > attachmentCountLimit) {
@@ -136,7 +158,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   const prior = submittedInput(events, inputId)
 
   if (prior) {
-    if (!matchInput(prior, text, attachmentIds)) {
+    if (!matchInput(prior, text, attachmentIds, answer)) {
       return yield* new InputIdConflict({ inputId })
     }
 

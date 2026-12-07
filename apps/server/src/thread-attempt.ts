@@ -1,4 +1,4 @@
-import { matchInput, sameAttachmentIds } from '@harness/agent-loop/thread-input'
+import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
@@ -65,7 +65,8 @@ export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
   }
 
   return current.request.text === request.text &&
-    sameAttachmentIds(current.request.attachmentIds, request.attachmentIds)
+    sameAttachmentIds(current.request.attachmentIds, request.attachmentIds) &&
+    sameAnswer(current.request.answer, request.answer)
     ? Deferred.await(current.accepted)
     : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
 }
@@ -90,7 +91,7 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
       return Option.none<{ readonly inputId: InputId; readonly resumesAnswer: boolean }>()
     }
 
-    if (!matchInput(prior, request.text, request.attachmentIds ?? [])) {
+    if (!matchInput(prior, request.text, request.attachmentIds ?? [], request.answer)) {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 

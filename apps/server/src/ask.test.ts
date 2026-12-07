@@ -130,6 +130,46 @@ test('rejects different text for a saved answer input ID while the thread lock i
   expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
 })
 
+test('rejects a retry of a typed answer that names a different question call', async () => {
+  const reply: QuestionReply = {
+    _tag: 'Answered',
+    answers: [{ choices: ['blue'] }, { choices: [] }, { choices: [] }],
+  }
+
+  const text = replyText(form, reply)
+
+  const error = await Effect.gen(function* () {
+    const { id, database } = yield* seed([
+      ...asking(form),
+      { _tag: 'QuestionAnswered', runId, toolCallId, inputId: answerId, text, reply },
+      {
+        _tag: 'ToolCallFinished',
+        runId,
+        toolCallId,
+        outcome: { _tag: 'Completed', content: text },
+      },
+    ])
+
+    return yield* withThreadLock(
+      database,
+      id,
+      Effect.flatMap(ThreadExecution, (execution) =>
+        execution.submit({
+          id,
+          inputId: answerId,
+          text,
+          answer: { toolCallId: ToolCallId.make('ask-older'), reply },
+        }),
+      ).pipe(
+        Effect.provide(threadExecutionLayer(database, () => scriptedProvider([]).layer)),
+        Effect.flip,
+      ),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
+})
+
 test('retries a saved answer after the original execution exited before resuming', async () => {
   const result = await Effect.gen(function* () {
     const { id, database } = yield* seed(answered)
