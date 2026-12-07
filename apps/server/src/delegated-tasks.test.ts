@@ -10,7 +10,18 @@ import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contr
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, FileSystem, Layer, Option, Queue, Stream } from 'effect'
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Layer,
+  Option,
+  Queue,
+  Stream,
+} from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -811,6 +822,27 @@ test('rejects client input for a worker thread and saves nothing', async () => {
   expect(result.worker).toHaveLength(accepted.length + summarized.length)
 })
 
+test('rejects a client settings change for a worker thread and keeps its settings', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, saved } = yield* savedTask([...accepted, ...summarized], [])
+      const execution = yield* serve(database, scriptedProvider([]))
+
+      const unchanged = yield* execution.updateSettings({ id: worker }).pipe(Effect.exit)
+
+      const rejection = yield* execution
+        .updateSettings({ id: worker, speed: 'fast' })
+        .pipe(Effect.flip)
+
+      return { unchanged, rejection, row: yield* saved(worker) }
+    }),
+  )
+
+  expect(Exit.isSuccess(result.unchanged)).toBe(true)
+  expect(result.rejection).toMatchObject({ _tag: 'WorkspaceError', reason: 'WorkerThread' })
+  expect(result.row.speed).toBe('standard')
+})
+
 const pausedWorker: ReadonlyArray<ThreadEventData> = [
   ...accepted,
   {
@@ -1397,4 +1429,150 @@ test('binds a continued worker run to the account of its task when the server st
 
   expect(request).toMatchObject({ threadId: worker, runId: workerRun })
   expect(request.account).toEqual(Option.some('acct-task'))
+})
+
+test('continues a worker call again when the owner of its worker run exits without an event', async () => {
+  const attempts = await run(
+    Effect.gen(function* () {
+      const { database } = yield* savedTask(accepted)
+      const resumed = yield* Queue.unbounded<ThreadId>()
+      const observed = yield* Queue.unbounded<void>()
+      let owned = true
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        submit: () => Effect.succeed(taskInput),
+        resume: (thread) => Effect.asVoid(Queue.offer(resumed, thread)),
+        cancel: () => Effect.void,
+        cancelInput: () => Effect.void,
+        isRunning: (thread) => {
+          if (thread !== worker) {
+            return false
+          }
+
+          Queue.offerUnsafe(observed, undefined)
+
+          return owned
+        },
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* Queue.take(observed)
+
+      const before = yield* Queue.clear(resumed)
+
+      owned = false
+
+      yield* TestClock.adjust('1 second')
+
+      return [before, yield* Queue.take(resumed)]
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(attempts).toEqual([[], worker])
+})
+
+test('commits a coordinator cancel only after a delivery in progress finished', async () => {
+  const order = await run(
+    Effect.gen(function* () {
+      const { database, id } = yield* savedTask([])
+      const steps = yield* Queue.unbounded<string>()
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        submit: () =>
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(Queue.offer(steps, 'submitted')),
+            Effect.as(taskInput),
+          ),
+        resume: () => Effect.void,
+        cancel: () => Effect.asVoid(Queue.offer(steps, 'cancelled')),
+        cancelInput: () => Effect.void,
+        isRunning: () => false,
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* Deferred.await(entered)
+
+      const cancelling = yield* Effect.forkScoped(tasks.cancel(id, runId), {
+        startImmediately: true,
+      })
+
+      yield* Queue.offer(steps, 'cancel requested')
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* Fiber.join(cancelling)
+
+      return yield* Queue.clear(steps)
+    }),
+  )
+
+  expect(order).toEqual(['cancel requested', 'submitted', 'cancelled'])
+})
+
+const userQuestion = ToolCallId.make('scope')
+
+const answeredAfterReply: ReadonlyArray<ThreadEventData> = [
+  ...parked.slice(0, 3),
+  {
+    _tag: 'ItemCompleted',
+    runId,
+    responseId,
+    item: {
+      _tag: 'ToolCall',
+      name: 'ask',
+      toolCallId: userQuestion,
+      arguments: { question: 'Which scope?' },
+    },
+  },
+  ...parked.slice(3),
+  { _tag: 'QuestionAsked', runId, toolCallId: userQuestion, question: 'Which scope?', options: [] },
+  { _tag: 'TaskFinished', runId, toolCallId },
+  {
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId,
+    outcome: { _tag: 'Completed', content: 'Saved reply.' },
+  },
+  {
+    _tag: 'QuestionAnswered',
+    runId,
+    toolCallId: userQuestion,
+    inputId: InputId.make('scope-answer'),
+    text: 'The docs.',
+  },
+  {
+    _tag: 'ToolCallFinished',
+    runId,
+    toolCallId: userQuestion,
+    outcome: { _tag: 'Completed', content: 'The docs.' },
+  },
+]
+
+test('continues a coordinator whose saved answer followed its last saved worker reply', async () => {
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+  const provider = scriptedProvider([capture(continued)])
+
+  const last = await run(
+    Effect.gen(function* () {
+      const { database, id } = yield* project
+
+      yield* save(database, id, answeredAfterReply)
+
+      yield* serve(database, provider)
+
+      return yield* Deferred.await(continued)
+    }),
+  )
+
+  expect(last.runId).toBe(runId)
+
+  expect(last.messages.slice(-2)).toMatchObject([
+    { toolCallId, outcome: { _tag: 'Completed', content: 'Saved reply.' } },
+    { toolCallId: userQuestion, outcome: { _tag: 'Completed', content: 'The docs.' } },
+  ])
 })

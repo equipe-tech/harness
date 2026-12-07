@@ -272,12 +272,22 @@ export const projectWorkerReply = (
 const beforeResponseTags = new Set<ThreadEvent['_tag']>([
   'InputQueued',
   'InputAccepted',
+  'QuestionAnswered',
   'ProviderAccountBound',
   'HistoryCompacted',
 ])
 
 export const awaitsTaskContinuation = (events: ReadonlyArray<ThreadEvent>) => {
-  const index = events.findLastIndex(({ _tag }) => !beforeResponseTags.has(_tag))
+  const answered = new Set(
+    events.flatMap((event) => (event._tag === 'QuestionAnswered' ? [event.toolCallId] : [])),
+  )
+
+  const index = events.findLastIndex(
+    (event) =>
+      !beforeResponseTags.has(event._tag) &&
+      !(event._tag === 'ToolCallFinished' && answered.has(event.toolCallId)),
+  )
+
   const last = events[index]
   const reply = events[index - 1]
 

@@ -29,19 +29,24 @@ export const threadSettingsUpdate =
         catalog.find(id),
         Option.match({
           onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-          onSome: ({ cwd, model, thinking, speed }) =>
+          onSome: ({ cwd, model, thinking, speed, coordinator }) =>
             Effect.succeed({
               cwd,
+              coordinator,
               saved: { model, thinking, speed },
               selection: { model, thinking, speed, ...changes },
             }),
         }),
       )
 
-      const { cwd, saved, selection } = yield* requested
+      const { cwd, coordinator, saved, selection } = yield* requested
 
       if (sameThreadSettings(saved, selection)) {
         return
+      }
+
+      if (coordinator !== null) {
+        return yield* new WorkspaceError({ reason: 'WorkerThread' })
       }
 
       yield* fs.stat(cwd).pipe(

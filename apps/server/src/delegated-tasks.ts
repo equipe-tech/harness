@@ -37,6 +37,7 @@ type Watch = {
   readonly revision: string
   readonly workers: ReadonlyArray<ThreadId>
   readonly delivered: boolean
+  readonly running: ReadonlyArray<ThreadId>
   readonly resumable: boolean
   readonly resumed: boolean
 }
@@ -107,21 +108,25 @@ export const makeDelegatedTasks = <E>(
         if (submittedInput(events, inputId) === undefined) {
           yield* execution.submit({ id: worker, inputId, text, attachmentIds: [] }, call.account)
 
-          return false
+          return 'Pending'
         }
 
-        if (isUnowned(events, input) && !execution.isRunning(worker)) {
-          yield* execution.resume(worker)
-
-          return false
+        if (!isUnowned(events, input)) {
+          return 'Saved'
         }
 
-        return true
+        if (execution.isRunning(worker)) {
+          return 'Running'
+        }
+
+        yield* execution.resume(worker)
+
+        return 'Pending'
       }).pipe(
         Effect.catch((error) =>
           Effect.as(
             Effect.logWarning('Could not deliver a worker call.', { worker: call.worker, error }),
-            false,
+            'Pending' as const,
           ),
         ),
       )
@@ -167,7 +172,8 @@ export const makeDelegatedTasks = <E>(
         return {
           revision,
           workers,
-          delivered: deliveries.every(Boolean),
+          delivered: deliveries.every((delivery) => delivery !== 'Pending'),
+          running: workers.filter((_, index) => deliveries[index] === 'Running'),
           resumable,
           resumed: false,
         } satisfies Watch
@@ -247,6 +253,7 @@ export const makeDelegatedTasks = <E>(
         const current =
           prior !== undefined &&
           prior.delivered &&
+          prior.running.every(execution.isRunning) &&
           prior.revision === (yield* revisionOf(sequence, prior.workers))
             ? prior
             : yield* inspect(id, sequence)
@@ -349,20 +356,20 @@ export const makeDelegatedTasks = <E>(
     )
 
     const cancel = (id: ThreadId, runId: RunId) =>
-      Effect.gen(function* () {
-        yield* execution.cancel(id, runId)
-
-        yield* turn.withPermit(
-          stopCancelledTasks(id, runId).pipe(
-            Effect.andThen(stopWorkers),
-            Effect.catch((error) =>
-              Effect.logWarning('Could not cancel delegated tasks.', { id, error }),
+      turn
+        .withPermit(
+          execution.cancel(id, runId).pipe(
+            Effect.andThen(
+              stopCancelledTasks(id, runId).pipe(
+                Effect.andThen(stopWorkers),
+                Effect.catch((error) =>
+                  Effect.logWarning('Could not cancel delegated tasks.', { id, error }),
+                ),
+              ),
             ),
           ),
         )
-
-        yield* wake
-      })
+        .pipe(Effect.andThen(wake))
 
     const taskFinished = (id: ThreadId, runId: RunId) => {
       closed.set(JSON.stringify([id, runId]), { id, runId })
