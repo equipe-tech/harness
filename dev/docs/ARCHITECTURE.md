@@ -201,7 +201,7 @@ A thread that the CLI creates is a coordinator, like a thread from the browser.
 
 Same-origin HTTP carries workspace reads and commands through `WorkspaceRpc`. WebSocket carries `WatchWorkspace` for the sidebar and `WatchThread` for the selected thread through `WorkspaceLiveRpc`.
 The server projects the thread history into a timeline of messages, work blocks, and run stops. A work block groups the reasoning, tool calls, retries, and compactions between two messages, and stays open while its run can still add steps.
-Each tool call carries a kind, a status, and a target. The target is one line of at most 160 characters from the arguments: the command, the path, the pattern, the question, the task, or the paths of a patch. A patch also carries its file and line counts. A script carries no target.
+Each tool call carries a kind, a status, and a target. The target is one line of at most 160 characters from the arguments: the path, the pattern, the question, the task, or the paths of a patch. A patch also carries its file and line counts. A command and a script carry no target, because their text can hold a credential.
 A code mode cell shows its nested tool calls instead of its `exec` call. The `exec` row stays above them when the call fails or the cell is interrupted, and it takes the status of the cell. A cell without nested calls keeps its `exec` row.
 The server omits every other tool argument, all tool outputs, provider accounts, and system prompts from browser responses.
 While a thread runs, the browser names the run activity on the working line. It reads the activity from the streamed text, the latest tool call that still runs, or a pending retry.

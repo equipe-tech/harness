@@ -51,7 +51,7 @@ const described =
   })
 
 const descriptions = new Map<string, (args: Schema.Json) => ToolDescription>([
-  ['exec_command', described('Command', 'cmd')],
+  ['exec_command', described('Command')],
   ['write_stdin', described('CommandSession')],
   ['read', described('Read', 'path')],
   ['search', described('Search', 'pattern')],

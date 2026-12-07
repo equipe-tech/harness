@@ -267,7 +267,7 @@ test('names a tool call that restart retired before it started', () => {
   })
 })
 
-test('shows one clipped line from the arguments of each tool call as its target', () => {
+test('shows one clipped line as the target of a tool call, and never a command line or a script', () => {
   const patch = [
     '*** Begin Patch',
     '*** Update File: src/invoices.ts',
@@ -282,14 +282,11 @@ test('shows one clipped line from the arguments of each tool call as its target'
   const [, work] = projectTimeline(
     history([
       ...input,
-      call('run-tests', 'exec_command', {
-        cmd: 'bun test\n  ./invoices.test.ts',
-        workdir: '/work',
-      }),
-      started('run-tests'),
-      call('run-long', 'exec_command', { cmd: 'echo '.padEnd(200, 'a') }),
-      started('run-long'),
-      call('find', 'search', { pattern: 'roundInvoiceTotal', path: 'src' }),
+      call('fetch', 'exec_command', { cmd: 'curl -H "Authorization: Bearer token" api.test' }),
+      started('fetch'),
+      call('list', 'files', { glob: 'src/**\n  /*.ts' }),
+      started('list'),
+      call('find', 'search', { pattern: 'round'.padEnd(200, 'a'), path: 'src' }),
       started('find'),
       call('patch', 'apply_patch', { input: patch }),
       started('patch'),
@@ -302,9 +299,9 @@ test('shows one clipped line from the arguments of each tool call as its target'
     work?._tag === 'Work' &&
       work.steps.map((step) => (step._tag === 'Tool' ? [step.target, step.changes] : [])),
   ).toEqual([
-    ['bun test ./invoices.test.ts', undefined],
-    [`${'echo '.padEnd(159, 'a')}…`, undefined],
-    ['roundInvoiceTotal', undefined],
+    ['', undefined],
+    ['src/** /*.ts', undefined],
+    [`${'round'.padEnd(159, 'a')}…`, undefined],
     ['src/invoices.ts, src/rounding.md', { files: 2, added: 2, removed: 1 }],
     ['', undefined],
   ])

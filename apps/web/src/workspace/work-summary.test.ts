@@ -64,11 +64,11 @@ test('counts a task as delegated while it still runs', () => {
 })
 
 test('labels a running tool call as interrupted when its thread no longer runs', () => {
-  const running = tool({ kind: 'Command', target: 'bun test', status: 'Running' })
+  const running = tool({ kind: 'Read', target: 'src/invoices.ts', status: 'Running' })
 
   expect([toolLabel(running, true), toolLabel(running, false)]).toEqual([
-    { verb: 'Running', target: 'bun test', status: 'Running', note: undefined },
-    { verb: 'Ran', target: 'bun test', status: 'Interrupted', note: 'interrupted' },
+    { verb: 'Reading', target: 'src/invoices.ts', status: 'Running', note: undefined },
+    { verb: 'Read', target: 'src/invoices.ts', status: 'Interrupted', note: 'interrupted' },
   ])
 })
 
