@@ -5,7 +5,12 @@ import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
-import { AnswerThreadQuestion, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
+import {
+  AnswerThreadQuestion,
+  QuestionCardEvents,
+  QuestionCardMessage,
+  QuestionCardNoDeps,
+} from './QuestionCard.ts'
 
 const id = ThreadId.make('thread-question')
 const toolCallId = ToolCallId.make('ask-form')
@@ -26,7 +31,15 @@ const questions: ReadonlyArray<Question> = [
   { header: 'Name', question: 'What is the test called?', field: 'ShortText', options: [] },
 ]
 
-const start = (live = true) => Story.start(QuestionCardNoDeps, { id, toolCallId, questions, live })
+const start = (live = true) =>
+  Story.start(QuestionCardNoDeps, {
+    id,
+    toolCallId,
+    questions,
+    live,
+    stoppable: live,
+    stopping: false,
+  })
 
 type QuestionStory = ReturnType<typeof start>
 
@@ -178,6 +191,16 @@ test('sends nothing while the question is not live', () => {
   press(story, 'answer')
 
   story.send(QuestionCardMessage.PressedDismiss({ newInputId: InputId.make('dismiss') }))
+
+  expect(story.pending).toEqual([])
+})
+
+test('asks the thread to stop the run without answering the question', () => {
+  const story = start()
+
+  story.send(QuestionCardMessage.PressedStop())
+
+  story.emitted(QuestionCardEvents.RequestedStop())
 
   expect(story.pending).toEqual([])
 })

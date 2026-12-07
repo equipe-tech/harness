@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { RunId, ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -12,6 +12,7 @@ import {
   SendThreadInput,
   UploadAttachments,
 } from './workspace/components/Composer.ts'
+import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
 
 const id = ThreadId.make('thread-scene')
 const runId = RunId.make('run-scene')
@@ -135,6 +136,27 @@ test('replaces Send with Stop while the thread runs', () => {
   expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 
   view.expect(HtmlLocator.role('button', { name: 'Stopping run' })).toBeDisabled()
+})
+
+test('stops the run when the pending question form asks for it', () => {
+  const view = scene({
+    ...thread,
+    status: 'Waiting',
+    runId,
+    pendingQuestion: {
+      runId,
+      toolCallId: ToolCallId.make('ask-scene'),
+      questions: [{ question: 'Which branch?', field: 'ShortText', options: [] }],
+    },
+  })
+
+  view
+    .expect(draft)
+    .toHaveCount(0)
+    .childEmit(QuestionCard, `${id}-ask-scene`, QuestionCardEvents.RequestedStop())
+    .expectExact(CancelThreadRun)
+
+  expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 })
 
 test('offers Stop and Send for a failed run that is still open', () => {

@@ -18,6 +18,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { stopButton } from './Composer.ts'
 
 export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>()(
   'workspace/AnswerThreadQuestion',
@@ -76,7 +77,10 @@ export const QuestionCardMessage = UiSchema.TaggedEnum({
   PressedPrimary: { newInputId: InputId },
   PressedDismiss: { newInputId: InputId },
   SettledAnswer: { inputId: InputId, failure: Schema.NullOr(WorkspaceError.fields.reason) },
+  PressedStop: {},
 })
+
+export const QuestionCardEvents = UiSchema.TaggedEnum({ RequestedStop: {} })
 
 const QuestionCardDef = Html.component({
   name: 'QuestionCard',
@@ -85,6 +89,8 @@ const QuestionCardDef = Html.component({
     toolCallId: ToolCallId,
     questions: Questions,
     live: Schema.Boolean,
+    stoppable: Schema.Boolean,
+    stopping: Schema.Boolean,
   }),
   model: Schema.Struct({
     active: Schema.Number,
@@ -95,6 +101,7 @@ const QuestionCardDef = Html.component({
     failure: Schema.NullOr(WorkspaceError.fields.reason),
   }),
   message: QuestionCardMessage,
+  events: QuestionCardEvents,
 })
 
 const draftAnswer = ({ choices, text }: QuestionDraft): QuestionAnswer => {
@@ -246,6 +253,8 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         answer($.props, inputId, { _tag: 'Dismissed' }),
       )
     },
+    PressedStop: ($) =>
+      $.props.stoppable && !$.props.stopping ? $.emit(QuestionCardEvents.RequestedStop()) : $.model,
     SettledAnswer: ($, { inputId, failure }) =>
       inputId !== $.model.inputId || failure === null
         ? $.model
@@ -325,6 +334,12 @@ const questionActions = (h: H, props: Props, model: Model) => {
   const answered = answeredAt(model.drafts, model.active)
 
   return h.div.class('question-actions').children(
+    props.stoppable &&
+      stopButton(h, {
+        stopping: props.stopping,
+        primary: false,
+        stop: () => QuestionCardMessage.PressedStop(),
+      }),
     h.button
       .class(buttonClass({ variant: 'ghost' }))
       .attr('type', 'button')

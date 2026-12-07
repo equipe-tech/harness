@@ -98,23 +98,35 @@ const questionArea = (
   thread: ThreadDetail,
   question: NonNullable<ThreadDetail['pendingQuestion']>,
   live: boolean,
+  stop: typeof Stop.Type,
   slots: ReturnType<typeof workerSlots>,
-) =>
-  h.section
+) => {
+  const { id, runId } = thread
+  const notice = runNotice(thread, blankDraft, stop)
+
+  return h.section
     .class('composer-area')
     .attr('aria-label', question.questions.length === 1 ? 'Question' : 'Questions')
     .children(
       slots.above ?? slots.tray,
+      notice !== undefined && h.p.class('composer-notice').attr('role', 'alert').children(notice),
       QuestionCard(h, {
         key: `${thread.id}-${question.toolCallId}`,
         props: {
-          id: thread.id,
+          id,
           toolCallId: question.toolCallId,
           questions: question.questions,
           live,
+          stoppable: live && runId !== undefined,
+          stopping: stop.sending && stop.runId === runId,
+        },
+        onEmit: {
+          RequestedStop: () =>
+            runId === undefined ? undefined : AppMessage.RequestedStop({ id, runId }),
         },
       }),
     )
+}
 
 const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
   const data = openThread(thread, state.selected)
@@ -125,6 +137,7 @@ const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, stat
     const live = AsyncResult.isSuccess(workspace) && !workspace.value.preview
     const slots = workerSlots(h, workspace, data, state)
     const question = data.coordinator === undefined ? data.pendingQuestion : undefined
+    const stop = state.stops[data.id] ?? idleStop
 
     return [
       conversation(h, data, live && !covered),
@@ -136,12 +149,12 @@ const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, stat
               workspace,
               data,
               state.drafts[data.id] ?? blankDraft,
-              state.stops[data.id] ?? idleStop,
+              stop,
               state.settingsSaves[data.id] ?? idleSettingsSave,
             ),
             slots,
           )
-        : questionArea(h, data, question, live, slots),
+        : questionArea(h, data, question, live, stop, slots),
     ]
   }
 
