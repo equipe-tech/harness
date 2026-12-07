@@ -23,7 +23,7 @@ import {
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread, StoredThread } from '@harness/thread-runtime/thread-runtime'
-import { resolveModelSettings } from '@harness/thread-runtime/thread-settings'
+import { resolveStoredModelSettings } from '@harness/thread-runtime/thread-settings'
 import {
   Cause,
   Context,
@@ -87,7 +87,7 @@ export class ThreadExecution extends Context.Service<
 }
 
 const configuration = (thread: StoredThread) =>
-  resolveModelSettings(thread).pipe(
+  resolveStoredModelSettings(thread).pipe(
     Effect.map((selection) => runtimeConfiguration({ ...thread, ...selection })),
     Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
   )
