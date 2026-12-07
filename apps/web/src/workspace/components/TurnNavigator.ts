@@ -63,7 +63,20 @@ export const TrackTurns = Mount.makeStream(
 
         timeline.addEventListener('scroll', report, { passive: true, signal: listening.signal })
 
-        yield* Effect.addFinalizer(() => Effect.sync(() => listening.abort()))
+        const content = timeline.querySelector(':scope > .timeline-content')
+        const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(report)
+
+        if (content !== null) {
+          resizes?.observe(content)
+        }
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            listening.abort()
+
+            resizes?.disconnect()
+          }),
+        )
 
         let jumped = 0
 
