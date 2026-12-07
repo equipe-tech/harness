@@ -63,11 +63,16 @@ const entryView = <M>(h: Html.H<M>, thread: ThreadDetail, entry: TimelineEntry) 
 const isEmpty = ({ timeline, streaming, status }: ThreadDetail) =>
   timeline.length === 0 && !streaming && status !== 'Running'
 
-export const conversation = <M>(h: Html.H<M>, thread: ThreadDetail, markRead: boolean) => {
+export const conversation = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  markRead: boolean,
+  label = 'Conversation timeline',
+) => {
   const timeline = h.section
     .key(thread.id)
     .class('timeline')
-    .attr('aria-label', 'Conversation timeline')
+    .attr('aria-label', label)
     .children(
       h.div.class('timeline-content').children(
         isEmpty(thread)
@@ -81,7 +86,7 @@ export const conversation = <M>(h: Html.H<M>, thread: ThreadDetail, markRead: bo
             .children(thread.streaming),
         thread.status === 'Running' &&
           WorkingLine(h, {
-            key: 'working',
+            key: `working-${thread.id}`,
             props: {
               activity: runActivity(thread),
               retryAt: retryWait(thread),

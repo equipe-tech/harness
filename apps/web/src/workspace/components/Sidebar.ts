@@ -46,7 +46,9 @@ const statuses: ReadonlyArray<ThreadSummary['status']> = [
   'Idle',
 ]
 
-const activityAge = (timestamp: number, now: number) => {
+export const isWorker = (thread: ThreadSummary) => thread.coordinator !== undefined
+
+export const activityAge = (timestamp: number, now: number) => {
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
 
   if (seconds < 60) {
@@ -246,10 +248,11 @@ const search = <M>(
 
 export const sidebar = <M>(
   h: Html.H<M>,
-  workspace: Workspace,
+  { threads, preview }: Workspace,
   state: SidebarState,
   actions: Actions<M>,
 ) => {
+  const workspace = { threads: threads.filter((thread) => !isWorker(thread)), preview }
   const waiting = workspace.threads.filter((thread) => thread.status === 'Waiting').length
   const filters: ReadonlyArray<SidebarView> = ['Threads', 'Activity']
 

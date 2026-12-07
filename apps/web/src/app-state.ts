@@ -7,6 +7,8 @@ import { UiSchema } from 'effect/ui'
 import { SelectedFiles } from './workspace/attachment-draft.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
+import { ThreadDraft } from './workspace/thread-draft.ts'
+import { WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
@@ -32,6 +34,16 @@ export const AppMessage = UiSchema.TaggedEnum({
   StoppedRun: { id: ThreadId, runId: RunId },
   FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
   ChangedSettingsSave: { id: ThreadId, ...SettingsSave.fields },
+  ToggledWorkerTray: {},
+  OpenedWorker: { id: ThreadId },
+  OpenedWorkerOverview: {},
+  ClosedWorkerPanel: {},
+  ToggledWorkerPanelSize: {},
+  StartedPanelResize: { x: Schema.Number },
+  MovedPanelResize: { x: Schema.Number },
+  EndedPanelResize: {},
+  CancelledPanelResize: {},
+  NudgedPanelWidth: { steps: Schema.Number },
 })
 
 export const Stop = Schema.Struct({
@@ -41,3 +53,19 @@ export const Stop = Schema.Struct({
 })
 
 export const idleStop = { runId: null, sending: false, error: null }
+
+export const AppModel = Schema.Struct({
+  view: SidebarView,
+  sidebarNow: Schema.NullOr(Schema.Number),
+  selected: Schema.NullOr(ThreadId),
+  collapsed: Schema.Array(Schema.String),
+  search: Schema.NullOr(Schema.String),
+  panelOpen: Schema.Boolean,
+  composing: Schema.Boolean,
+  drafts: Schema.Record(Schema.String, ThreadDraft),
+  stops: Schema.Record(Schema.String, Stop),
+  settingsSaves: Schema.Record(Schema.String, SettingsSave),
+  workerPanel: WorkerPanel,
+})
+
+export type AppModel = typeof AppModel.Type

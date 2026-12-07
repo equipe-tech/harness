@@ -4,8 +4,9 @@ import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contra
 import { Effect, Layer } from 'effect'
 
 import { previewCases, previewDossier } from './preview-cases.ts'
+import { previewDelegation } from './preview-delegation.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
-import { projectWork } from './timeline.ts'
+import { projectWork, projectWorkers } from './timeline.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 const thread = (
@@ -36,7 +37,7 @@ const dossier = thread(
   'Running',
 )
 
-const cases = previewCases(previewTime)
+const cases = [...previewCases(previewTime), ...previewDelegation(previewTime)]
 const dossierEvents = previewDossier(previewTime)
 
 const threads = [
@@ -68,9 +69,10 @@ const threads = [
     'Idle',
     previewTime - 72 * hour,
   ),
-  ...cases.map(({ id, title, status, events }) =>
-    thread(id, 'transcript-cases', title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
-  ),
+  ...cases.map(({ id, title, status, events, coordinator }) => ({
+    ...thread(id, 'transcript-cases', title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
+    ...(coordinator !== undefined && { coordinator: ThreadId.make(coordinator) }),
+  })),
 ]
 
 const previewQuota = {
@@ -98,6 +100,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
     return {
       ...threadDetail,
       ...projectWork(found.events),
+      ...projectWorkers(found.events),
       sequence: found.events.length,
       ...found.detail,
     }

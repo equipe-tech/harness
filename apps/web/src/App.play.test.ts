@@ -339,3 +339,151 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
     yield* play.expect(Locator.and(row, Locator.attr('aria-current', 'true'))).toHaveText(title)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
+
+const workerId = ThreadId.make('mounted-worker')
+const workerNote = 'Reading src/api.'
+const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
+const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
+
+const worker: ThreadDetail = {
+  ...snapshot,
+  id: workerId,
+  title: 'Audit src/api',
+  status: 'Running',
+  coordinator: id,
+  timeline: [{ _tag: 'Message', sequence: 3, role: 'Assistant', text: workerNote }],
+}
+
+const coordinator: ThreadDetail = { ...snapshot, status: 'Running', workers: [workerId] }
+
+const openWorker = <Model, Msg, Events, Props>(
+  play: HtmlPlay.HtmlPlay<Model, Msg, Events, Props>,
+) =>
+  Effect.gen(function* () {
+    yield* play.click(HtmlLocator.role('button', { name: 'Workers: 1 running' }))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Audit src/api' }))
+
+    yield* play
+      .expect(
+        Locator.inside(
+          HtmlLocator.role('region', { name: 'Worker conversation' }),
+          Locator.text(workerNote),
+        ),
+      )
+      .toHaveCount(1)
+  })
+
+test('acknowledges coordinator output only after the maximized workers panel restores it', async () => {
+  const merged = 'Merged the audit.'
+  const acknowledged: Array<{ readonly sequence: number; readonly visible: boolean }> = []
+  let visible = true
+
+  await Effect.gen(function* () {
+    const finished = yield* Deferred.make<ThreadDetail>()
+
+    const play = yield* HtmlPlay.make(
+      app(
+        ({ sequence }) =>
+          Effect.sync(() => {
+            acknowledged.push({ sequence, visible })
+          }),
+        {
+          workspace: liveValue({ threads: [coordinator, worker], preview: false }),
+          watchThread: (thread) =>
+            thread === workerId
+              ? liveValue(worker)
+              : Stream.succeed(coordinator).pipe(
+                  Stream.concat(Stream.fromEffect(Deferred.await(finished))),
+                  Stream.concat(Stream.never),
+                ),
+        },
+      ),
+      { selected: id },
+    )
+
+    yield* openWorker(play)
+
+    yield* play.click(maximize)
+
+    visible = false
+
+    yield* Deferred.succeed(finished, {
+      ...coordinator,
+      status: 'Done',
+      sequence: 13,
+      timeline: [
+        ...snapshot.timeline,
+        { _tag: 'Message', sequence: 13, role: 'Assistant', text: merged },
+      ],
+    })
+
+    yield* play.expect(Locator.inside(sidebar, Locator.attr('data-status', 'Done'))).toExist()
+
+    visible = true
+
+    yield* play.click(maximize)
+
+    yield* play.expect(transcript).toHaveText(`${answer}${merged}`)
+
+    expect(acknowledged.filter((entry) => entry.sequence === 13)).toEqual([
+      { sequence: 13, visible: true },
+    ])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('stops watching an open worker when the user picks another thread', async () => {
+  const other: ThreadDetail = { ...snapshot, id: ThreadId.make('other-thread'), title: 'Other' }
+
+  await Effect.gen(function* () {
+    const closed = yield* Deferred.make<void>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [coordinator, worker, other], preview: false }),
+        watchThread: (thread) =>
+          thread === workerId
+            ? liveValue(worker).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)))
+            : liveValue(thread === other.id ? other : coordinator),
+      }),
+      { selected: id },
+    )
+
+    yield* openWorker(play)
+
+    yield* play.click(Locator.inside(sidebar, HtmlLocator.role('button', { name: 'Other' })))
+
+    yield* Deferred.await(closed)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('stops watching an open worker when a new thread takes over the default selection', async () => {
+  const newer: ThreadDetail = { ...snapshot, id: ThreadId.make('newer-thread'), title: 'Newer' }
+
+  await Effect.gen(function* () {
+    const closed = yield* Deferred.make<void>()
+    const pushed = yield* Deferred.make<Workspace>()
+
+    const workspace = Stream.succeed<Workspace>({
+      threads: [coordinator, worker],
+      preview: false,
+    }).pipe(Stream.concat(Stream.fromEffect(Deferred.await(pushed))), Stream.concat(Stream.never))
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace,
+        watchThread: (thread) =>
+          thread === workerId
+            ? liveValue(worker).pipe(Stream.ensuring(Deferred.succeed(closed, undefined)))
+            : liveValue(thread === newer.id ? newer : coordinator),
+      }),
+      { selected: null },
+    )
+
+    yield* openWorker(play)
+
+    yield* Deferred.succeed(pushed, { threads: [newer, coordinator, worker], preview: false })
+
+    yield* Deferred.await(closed)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})

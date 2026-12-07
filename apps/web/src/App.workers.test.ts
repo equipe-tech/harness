@@ -1,0 +1,216 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator, Story } from 'effect/ui/testing'
+
+import { AppMessage } from './app-state.ts'
+import { AppNoDeps } from './App.ts'
+
+const id = ThreadId.make('coordinator')
+
+const summary = (
+  thread: string,
+  title: string,
+  status: ThreadSummary['status'],
+  coordinator?: ThreadId,
+): ThreadSummary => ({
+  id: ThreadId.make(thread),
+  project: '/work/harness',
+  projectName: 'harness',
+  title,
+  provider: 'Codex',
+  status,
+  lastActivityAt: null,
+  ...(coordinator && { coordinator }),
+})
+
+const coordinator = summary('coordinator', 'Audit money rounding', 'Running')
+const waiting = summary('worker-pdf', 'Audit src/pdf', 'Waiting', id)
+const running = summary('worker-api', 'Audit src/api', 'Running', id)
+const done = summary('worker-cli', 'Audit src/cli', 'Done', id)
+
+const workspace: Workspace = { threads: [coordinator, waiting, running, done], preview: false }
+
+const detail = (thread: ThreadSummary, workers?: ReadonlyArray<ThreadSummary>): ThreadDetail => ({
+  ...thread,
+  sequence: 0,
+  runStartedAt: null,
+  timeline: [],
+  model: 'gpt-6.2-sol',
+  thinking: 'medium',
+  speed: 'standard',
+  ...(workers && { workers: workers.map((worker) => worker.id) }),
+})
+
+const said = (thread: ThreadDetail, text: string): ThreadDetail => ({
+  ...thread,
+  sequence: 1,
+  timeline: [{ _tag: 'Message', sequence: 1, role: 'Assistant', text }],
+})
+
+const scene = () =>
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', detail(coordinator, [done, running, waiting]))
+
+const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
+const badge = HtmlLocator.role('button', { name: 'Workers: 1 running, 1 waiting' })
+const panel = HtmlLocator.role('complementary', { name: 'Workers' })
+const separator = HtmlLocator.role('separator', { name: 'Resize the workers panel' })
+
+const openWorker = (title: string) =>
+  scene()
+    .click(badge)
+    .click(HtmlLocator.role('button', { name: title }))
+    .expect(separator)
+    .toHaveAttribute('aria-valuenow', '420')
+
+test('keeps worker threads out of the sidebar thread lists', () => {
+  const view = scene()
+
+  expect(
+    view.all(Locator.inside(sidebar, HtmlLocator.role('button', { name: /Audit src/u }))),
+  ).toEqual([])
+
+  view.expect(Locator.inside(sidebar, Locator.text('Audit money rounding'))).toExist()
+})
+
+test('opens a worker from the tray in a panel without a composer', () => {
+  const view = openWorker('Audit src/pdf').loaded('worker', detail(waiting))
+
+  view
+    .expect(HtmlLocator.role('region', { name: 'Worker conversation' }))
+    .toExist()
+    .expect(Locator.inside(panel, HtmlLocator.role('button', { name: 'Audit src/pdf' })))
+    .toHaveAttribute('aria-pressed', 'true')
+
+  expect(view.all(HtmlLocator.role('textbox', { name: 'Message draft' }))).toHaveLength(1)
+  expect(view.all(Locator.inside(panel, HtmlLocator.role('textbox')))).toEqual([])
+})
+
+test('shows a running worker beside its running coordinator', () => {
+  const chat = HtmlLocator.role('region', { name: 'Conversation timeline' })
+  const workerChat = HtmlLocator.role('region', { name: 'Worker conversation' })
+
+  openWorker('Audit src/api')
+    .loaded('thread', said(detail(coordinator, [done, running, waiting]), 'Split the audit.'))
+    .loaded('worker', said(detail(running), 'Reading src/api.'))
+    .expect(Locator.inside(chat, Locator.text('Split the audit.')))
+    .toExist()
+    .expect(Locator.inside(chat, Locator.text('Reading src/api.')))
+    .toBeAbsent()
+    .expect(Locator.inside(workerChat, Locator.text('Reading src/api.')))
+    .toExist()
+    .expect(Locator.inside(workerChat, Locator.text('Split the audit.')))
+    .toBeAbsent()
+})
+
+test('hides the coordinator chat while the workers panel is maximized', () => {
+  const chat = HtmlLocator.role('region', { name: 'Conversation timeline' })
+  const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
+
+  openWorker('Audit src/api')
+    .loaded('worker', detail(running))
+    .click(maximize)
+    .expect(chat)
+    .toBeAbsent()
+    .expect(HtmlLocator.role('region', { name: 'Worker conversation' }))
+    .toExist()
+    .click(maximize)
+    .expect(chat)
+    .toExist()
+})
+
+test('lists every worker in delegation order on the Overview tab', () => {
+  const view = openWorker('Audit src/api')
+    .keepPending('worker')
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
+
+  const rows = view.all(
+    Locator.inside(HtmlLocator.role('region', { name: 'All workers' }), HtmlLocator.role('button')),
+  )
+
+  expect(rows.map((row) => row.attrs?.['title'])).toEqual([
+    'Audit src/cli',
+    'Audit src/api',
+    'Audit src/pdf',
+  ])
+})
+
+test('resizes the workers panel with the arrow keys', () => {
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .keydown(separator, 'ArrowLeft')
+    .keydown(separator, 'ArrowLeft')
+    .expect(separator)
+    .toHaveAttribute('aria-valuenow', '452')
+    .keydown(separator, 'ArrowRight')
+    .expect(separator)
+    .toHaveAttribute('aria-valuenow', '436')
+})
+
+test('clamps a dragged panel width and restores it when the drag is cancelled', () => {
+  const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
+  const width = () => story.model.workerPanel.width
+
+  story
+    .send(AppMessage.StartedPanelResize({ x: 1000 }))
+    .send(AppMessage.MovedPanelResize({ x: 900 }))
+
+  const dragged = width()
+
+  story.send(AppMessage.MovedPanelResize({ x: 200 }))
+
+  const widest = width()
+
+  story.send(AppMessage.CancelledPanelResize())
+
+  expect([dragged, widest, width()]).toEqual([520, 640, 420])
+})
+
+test('ends an active drag when the workers panel is maximized', () => {
+  const story = Story.start(AppNoDeps, { selected: id })
+    .keepPending('workspace')
+    .send(AppMessage.StartedPanelResize({ x: 1000 }))
+    .send(AppMessage.MovedPanelResize({ x: 900 }))
+    .send(AppMessage.ToggledWorkerPanelSize())
+
+  expect(story.model.workerPanel).toMatchObject({ maximized: true, resize: null, width: 520 })
+})
+
+test('replaces the tray with the finished badge when the last active worker finishes', () => {
+  const finished = [waiting, running, done].map((worker) => ({
+    ...worker,
+    status: 'Done' as const,
+  }))
+
+  scene()
+    .click(badge)
+    .expect(HtmlLocator.role('group', { name: 'Active workers' }))
+    .toExist()
+    .loaded('workspace', { threads: [coordinator, ...finished], preview: false })
+    .expect(HtmlLocator.role('group', { name: 'Active workers' }))
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Workers: 3 done' }))
+    .expect(HtmlLocator.role('region', { name: 'All workers' }))
+    .toExist()
+})
+
+test('leaves waiting workers out of the Activity count and rows', () => {
+  const asking = summary('plan', 'Plan the release', 'Waiting')
+
+  const view = HtmlScene.start(AppNoDeps, { selected: id })
+    .loaded('workspace', { threads: [asking, coordinator, waiting], preview: false })
+    .loaded('thread', detail(coordinator, [waiting]))
+    .click(HtmlLocator.role('button', { name: /^Activity/u }))
+
+  view.expect(HtmlLocator.role('button', { name: /^Activity/u })).toHaveText('Activity1')
+
+  expect(
+    view.all(Locator.inside(sidebar, HtmlLocator.role('button', { name: /Audit src/u }))),
+  ).toEqual([])
+
+  view.expect(Locator.inside(sidebar, Locator.text('Plan the release'))).toExist()
+})
