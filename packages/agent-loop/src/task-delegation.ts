@@ -270,6 +270,7 @@ export const projectWorkerReply = (
 const beforeResponseTags = new Set<ThreadEvent['_tag']>([
   'InputQueued',
   'InputAccepted',
+  'InputWithdrawn',
   'QuestionAnswered',
   'ProviderAccountBound',
   'HistoryCompacted',
