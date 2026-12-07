@@ -5,7 +5,7 @@ import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Match, Option, Schema } from 'effect'
 
-import { clipTarget, toolKind, toolStatus } from './tool-step.ts'
+import { clipTarget, describeToolCall, toolStatus } from './tool-step.ts'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
@@ -129,8 +129,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       _tag: 'Tool',
       sequence: event.sequence,
       name,
-      kind: toolKind(name),
-      target: '',
+      ...describeToolCall(name, args),
       status: 'Running',
       startedAt,
       finishedAt: null,
@@ -309,15 +308,32 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
     return steps.length === 0 ? [] : [{ ...entry, steps }]
   }
 
-  return { apply, result: () => entries.flatMap(finish) }
+  const runningTools = () =>
+    entries.flatMap((entry) =>
+      entry._tag === 'Work'
+        ? entry.steps.flatMap((step) =>
+            step._tag === 'Tool' && step.status === 'Running' ? [step.kind] : [],
+          )
+        : [],
+    )
+
+  return {
+    apply,
+    result: () => ({ timeline: entries.flatMap(finish), runningTools: runningTools() }),
+  }
 }
 
-export const projectTimeline = (history: ReadonlyArray<ThreadEvent>): ThreadDetail['timeline'] => {
-  const timeline = timelineBuilder(history)
+export const projectWork = (
+  history: ReadonlyArray<ThreadEvent>,
+): Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> => {
+  const work = timelineBuilder(history)
 
   for (const event of history) {
-    timeline.apply(event)
+    work.apply(event)
   }
 
-  return timeline.result()
+  return work.result()
 }
+
+export const projectTimeline = (history: ReadonlyArray<ThreadEvent>) =>
+  projectWork(history).timeline

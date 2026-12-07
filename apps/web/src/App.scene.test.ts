@@ -213,7 +213,7 @@ test('keeps the work block of a running thread open and folds it when the run en
     .expect(workBlock)
     .toHaveAttribute('open', '')
     .expect(workTitle)
-    .toHaveText('Ran 1 command')
+    .toHaveText('Working')
     .loaded('thread', {
       ...thread,
       status: 'Done',
@@ -253,6 +253,37 @@ test('keeps a tool call running after a message closes its work block', () => {
     .loaded('thread', { ...thread, timeline })
     .expect(step)
     .toHaveText('Ran a commandinterrupted')
+})
+
+test('shows the line counts of a patch only after the patch completes', () => {
+  const patch = {
+    _tag: 'Tool',
+    kind: 'Edit',
+    name: 'apply_patch',
+    target: 'src/invoices.ts',
+    changes: { added: 2, removed: 1 },
+    startedAt: 1000,
+    finishedAt: 2000,
+  } as const
+
+  scene({
+    ...thread,
+    timeline: [
+      {
+        _tag: 'Work',
+        sequence: 3,
+        open: false,
+        startedAt: 1000,
+        finishedAt: 3000,
+        steps: [
+          { ...patch, sequence: 3, status: 'Completed' },
+          { ...patch, sequence: 4, status: 'Interrupted' },
+        ],
+      },
+    ],
+  })
+    .expect(Locator.className('step-changes'))
+    .toHaveText('+2 −1')
 })
 
 test('reports in the timeline why a run paused', () => {

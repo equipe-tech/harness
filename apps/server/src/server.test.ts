@@ -92,7 +92,7 @@ const seedDatabase = (filename: string) => {
         cellId: 'cell-1',
         line: 1,
         name: 'read',
-        arguments: { path: 'private.txt' },
+        arguments: { path: 'dossier.txt', limit: 4000 },
       },
     },
     {
@@ -176,7 +176,7 @@ test('serves the browser client without a separate build step', async () => {
   expect(text).toContain('/live')
 })
 
-test('reads saved thread history without pending input or private tool payloads', async () => {
+test('reads saved thread history without pending input or tool outputs', async () => {
   const result = await Effect.gen(function* () {
     const http = Layer.effect(
       HttpClient.HttpClient,
@@ -249,7 +249,7 @@ test('reads saved thread history without pending input or private tool payloads'
           sequence: 4,
           kind: 'Read',
           name: 'read',
-          target: '',
+          target: 'dossier.txt',
           status: 'Completed',
           startedAt: null,
           finishedAt: null,

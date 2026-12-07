@@ -5,7 +5,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
 
-import { projectTimeline } from './timeline.ts'
+import { projectTimeline, projectWork } from './timeline.ts'
 
 const runId = RunId.make('timeline-run')
 const responseId = ResponseId.make('timeline-response')
@@ -51,7 +51,7 @@ const finished = (id: string, outcome: ToolOutcome): ThreadEventData => ({
 
 const completed: ToolOutcome = { _tag: 'Completed', content: 'done' }
 
-test('groups the reasoning and tool calls between two messages into one closed work block without tool arguments', () => {
+test('groups the reasoning and tool calls between two messages into one closed work block', () => {
   const timeline = projectTimeline(
     history([
       ...input,
@@ -65,7 +65,7 @@ test('groups the reasoning and tool calls between two messages into one closed w
           signature: { model: 'claude-opus-5-5', value: 'provider-signature' },
         },
       },
-      call('read-invoices', 'read', { path: 'src/invoices.ts' }),
+      call('read-invoices', 'read', { path: 'src/invoices.ts', limit: 40 }),
       started('read-invoices'),
       finished('read-invoices', completed),
       {
@@ -93,7 +93,7 @@ test('groups the reasoning and tool calls between two messages into one closed w
           sequence: 5,
           kind: 'Read',
           name: 'read',
-          target: '',
+          target: 'src/invoices.ts',
           status: 'Completed',
           startedAt: 500,
           finishedAt: 600,
@@ -195,6 +195,27 @@ test('finishes a nested tool call above the message that interrupted its cell', 
   ).toEqual(['Message', [['Search', 'Completed']], 'Message'])
 })
 
+test('reports a cell as running between its nested tool calls, without a row for its exec call', () => {
+  const { timeline, runningTools } = projectWork(
+    history([
+      ...input,
+      call('script', 'exec', 'await tools.search({ pattern: "round" })'),
+      started('script'),
+      { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+      ...nested('search-round', 'search', { pattern: 'round' }),
+    ]),
+  )
+
+  expect([
+    timeline.flatMap((entry) =>
+      entry._tag === 'Work'
+        ? entry.steps.map((step) => (step._tag === 'Tool' ? step.kind : step._tag))
+        : [],
+    ),
+    runningTools,
+  ]).toEqual([['Search'], ['Script']])
+})
+
 test('keeps a yielded cell running, then shows how the cell ended instead of its wait call', () => {
   const yielded: ReadonlyArray<ThreadEventData> = [
     ...input,
@@ -265,6 +286,46 @@ test('names a tool call that restart retired before it started', () => {
   expect(work).toMatchObject({
     steps: [{ name: 'apply_patch', kind: 'Edit', status: 'Interrupted', startedAt: null }],
   })
+})
+
+test('shows one clipped line as the target of a tool call, and never a command line or a script', () => {
+  const patch = [
+    '*** Begin Patch',
+    '*** Update File: src/invoices.ts',
+    '@@',
+    '-  return round(line) + tax',
+    '+  return round(line + tax)',
+    '*** Add File: src/rounding.md',
+    '+Round once, after tax.',
+    '*** End Patch',
+  ].join('\n')
+
+  const [, work] = projectTimeline(
+    history([
+      ...input,
+      call('fetch', 'exec_command', { cmd: 'curl -H "Authorization: Bearer token" api.test' }),
+      started('fetch'),
+      call('list', 'files', { glob: 'src/**\n  /*.ts' }),
+      started('list'),
+      call('find', 'search', { pattern: 'round'.padEnd(200, 'a'), path: 'src' }),
+      started('find'),
+      call('patch', 'apply_patch', { input: patch }),
+      started('patch'),
+      call('script', 'exec', 'await tools.read({ path: "secrets.env" })'),
+      started('script'),
+    ]),
+  )
+
+  expect(
+    work?._tag === 'Work' &&
+      work.steps.map((step) => (step._tag === 'Tool' ? [step.target, step.changes] : [])),
+  ).toEqual([
+    ['', undefined],
+    ['src/** /*.ts', undefined],
+    [`${'round'.padEnd(159, 'a')}…`, undefined],
+    ['src/invoices.ts, src/rounding.md', { added: 2, removed: 1 }],
+    ['', undefined],
+  ])
 })
 
 test('keeps the work block open while its run can still add steps', () => {

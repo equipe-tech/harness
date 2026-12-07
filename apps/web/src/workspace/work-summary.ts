@@ -65,11 +65,14 @@ export const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => 
   const stopped = new Map<string, number>()
 
   for (const step of steps) {
-    const word = step._tag === 'Tool' ? stopWords[toolStatus(step, active)] : undefined
+    const status = step._tag === 'Tool' ? toolStatus(step, active) : undefined
+    const word = status && stopWords[status]
     const counts = word === undefined ? done : stopped
     const key = word ?? countedAs(step)
 
-    counts.set(key, (counts.get(key) ?? 0) + 1)
+    if (status !== 'Running' || countedAs(step) === 'Task') {
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
   }
 
   return [
@@ -89,13 +92,16 @@ export const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => 
 export const workTitle = ({ open, startedAt, finishedAt, steps }: Work, active: boolean) => {
   const summary = workSummary(steps, active)
 
-  if (open) {
-    return summary.charAt(0).toUpperCase() + summary.slice(1)
+  if (open && active) {
+    return summary === '' ? 'Working' : summary.charAt(0).toUpperCase() + summary.slice(1)
   }
 
-  return startedAt === null || finishedAt === null
-    ? `Worked · ${summary}`
-    : `Worked for ${elapsedText(finishedAt - startedAt)} · ${summary}`
+  const worked =
+    startedAt === null || finishedAt === null
+      ? 'Worked'
+      : `Worked for ${elapsedText(finishedAt - startedAt)}`
+
+  return summary === '' ? worked : `${worked} · ${summary}`
 }
 
 const verbs: Record<Tool['kind'], readonly [running: string, done: string, bare: string]> = {
@@ -108,7 +114,7 @@ const verbs: Record<Tool['kind'], readonly [running: string, done: string, bare:
   Recall: ['Recalling', 'Recalled', ''],
   Script: ['Running', 'Ran', 'a script'],
   Question: ['Asking', 'Asked', 'a question'],
-  Task: ['Delegating', 'Delegated', 'a task'],
+  Task: ['Delegated', 'Delegated', 'a task'],
   Other: ['Calling', 'Called', ''],
 }
 
@@ -131,7 +137,7 @@ export const toolLabel = (step: Tool, active: boolean) => {
     verb: target === '' && bare !== '' ? `${verb} ${bare}` : verb,
     target: kind === 'Other' ? name : target,
     status,
-    note: notes[status],
+    note: kind === 'Task' && status === 'Running' ? 'running' : notes[status],
   }
 }
 

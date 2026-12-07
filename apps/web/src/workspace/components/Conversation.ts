@@ -6,6 +6,7 @@ import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { workBlock } from './WorkBlock.ts'
@@ -68,21 +69,26 @@ export const conversation = <M>(h: Html.H<M>, thread: ThreadDetail, markRead: bo
     .class('timeline')
     .attr('aria-label', 'Conversation timeline')
     .children(
-      h.div
-        .class('timeline-content')
-        .children(
-          isEmpty(thread)
-            ? h.p.class('workspace-notice').children('No messages in this thread.')
-            : thread.timeline.map((entry) => entryView(h, thread, entry)),
-          thread.streaming &&
-            h.p
-              .key('streaming')
-              .class('message message-assistant')
-              .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
-              .children(thread.streaming),
-          thread.status === 'Running' &&
-            WorkingLine(h, { key: 'working', props: { startedAt: thread.runStartedAt } }),
-        ),
+      h.div.class('timeline-content').children(
+        isEmpty(thread)
+          ? h.p.class('workspace-notice').children('No messages in this thread.')
+          : thread.timeline.map((entry) => entryView(h, thread, entry)),
+        thread.streaming &&
+          h.p
+            .key('streaming')
+            .class('message message-assistant')
+            .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
+            .children(thread.streaming),
+        thread.status === 'Running' &&
+          WorkingLine(h, {
+            key: 'working',
+            props: {
+              activity: runActivity(thread),
+              retryAt: retryWait(thread),
+              startedAt: thread.runStartedAt,
+            },
+          }),
+      ),
     )
 
   return markRead && thread.sequence > 0

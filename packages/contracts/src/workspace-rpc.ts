@@ -76,6 +76,7 @@ const WorkStep = Schema.TaggedUnion({
     name: Schema.String,
     target: Schema.String,
     status: ToolStatus,
+    changes: Schema.optionalKey(Schema.Struct({ added: Schema.Natural, removed: Schema.Natural })),
     startedAt: RecordedAt,
     finishedAt: RecordedAt,
   },
@@ -117,6 +118,7 @@ export type TimelineEntry = typeof TimelineEntry.Type
 export const ThreadDetail = Schema.Struct({
   ...ThreadSummary.fields,
   timeline: Schema.Array(TimelineEntry),
+  runningTools: Schema.optionalKey(Schema.Array(ToolKind)),
   streaming: Schema.optionalKey(Schema.String),
   cwd: Schema.optionalKey(Schema.NonEmptyString),
   model: Schema.String,

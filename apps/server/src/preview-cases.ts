@@ -129,14 +129,14 @@ const record = (name: string, startedAt: number) => {
 
       return recorder
     },
-    retry: (attempt: number) => {
+    retry: (attempt: number, wait = 8000) => {
       add({
         _tag: 'ResponseRetryScheduled',
         runId,
         responseId,
         reason: 'RateLimited',
         attempt,
-        retryAt: at + 8000,
+        retryAt: at + wait,
       })
 
       return recorder
@@ -334,7 +334,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .after(4)
     .retry(1)
     .after(9)
-    .retry(2)
+    .retry(2, 30 * minute)
 
   const compacted = investigate('compacted', now - 50 * minute)
     .after(1)

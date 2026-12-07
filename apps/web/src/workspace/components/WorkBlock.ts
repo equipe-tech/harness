@@ -42,6 +42,9 @@ const thought = <M>(h: Html.H<M>, text: string) =>
           h.p.class('thought-text').children(text),
         )
 
+const changeCounts = <M>(h: Html.H<M>, { added, removed }: NonNullable<Tool['changes']>) =>
+  h.span.class('step-changes').children(`+${added}`, removed > 0 && ` −${removed}`)
+
 const toolRow = <M>(h: Html.H<M>, step: Tool, active: boolean) => {
   const { verb, target, status, note } = toolLabel(step, active)
 
@@ -59,6 +62,7 @@ const toolRow = <M>(h: Html.H<M>, step: Tool, active: boolean) => {
             .attr('title', target)
             .children(target),
       ),
+      status === 'Completed' && step.changes && changeCounts(h, step.changes),
       note !== undefined && h.span.class('step-note').children(note),
     )
 }

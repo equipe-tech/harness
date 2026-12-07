@@ -729,6 +729,7 @@ button:disabled {
   min-width: 0;
 }
 .step-verb,
+.step-changes,
 .step-note {
   flex: none;
 }
@@ -746,8 +747,10 @@ button:disabled {
   font-family: inherit;
   white-space: normal;
 }
+.step-changes,
 .step-note {
   color: var(--ink-text-faint);
+  font-variant-numeric: tabular-nums;
 }
 .step[data-status='Failed'] .icon,
 .step[data-status='Failed'] .step-verb,

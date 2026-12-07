@@ -1,5 +1,6 @@
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
+import { outlinePatch } from '@harness/tools/patch-outline'
 import { Option, Schema } from 'effect'
 
 type ToolStep = Extract<WorkStep, { _tag: 'Tool' }>
@@ -12,21 +13,49 @@ export const clipTarget = (text: string) => {
   return line.length > targetLimit ? `${line.slice(0, targetLimit - 1)}…` : line
 }
 
-const kinds = new Map<string, ToolStep['kind']>([
-  ['exec_command', 'Command'],
-  ['write_stdin', 'CommandSession'],
-  ['read', 'Read'],
-  ['search', 'Search'],
-  ['files', 'Files'],
-  ['recall', 'Recall'],
-  ['apply_patch', 'Edit'],
-  ['exec', 'Script'],
-  ['wait', 'Script'],
-  ['ask', 'Question'],
-  ['delegate', 'Task'],
+export type ToolDescription = Pick<ToolStep, 'kind' | 'target'> & Pick<Partial<ToolStep>, 'changes'>
+
+const decodeFields = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+
+const field = (args: Schema.Json, key: string) => {
+  const value = Option.getOrUndefined(decodeFields(args))?.[key]
+
+  return typeof value === 'string' ? value : ''
+}
+
+const patchDescription = (args: Schema.Json): ToolDescription =>
+  Option.match(outlinePatch(typeof args === 'string' ? args : field(args, 'input')), {
+    onNone: () => ({ kind: 'Edit', target: '' }),
+    onSome: ({ paths, lines }) => ({
+      kind: 'Edit',
+      target: clipTarget(paths.join(', ')),
+      ...(lines && { changes: lines }),
+    }),
+  })
+
+const described =
+  (kind: ToolStep['kind'], ...keys: ReadonlyArray<string>) =>
+  (args: Schema.Json): ToolDescription => ({
+    kind,
+    target: clipTarget(keys.map((key) => field(args, key)).find((value) => value !== '') ?? ''),
+  })
+
+const descriptions = new Map<string, (args: Schema.Json) => ToolDescription>([
+  ['exec_command', described('Command')],
+  ['write_stdin', described('CommandSession')],
+  ['read', described('Read', 'path')],
+  ['search', described('Search', 'pattern')],
+  ['files', described('Files', 'query', 'glob')],
+  ['recall', described('Recall', 'query')],
+  ['apply_patch', patchDescription],
+  ['exec', described('Script')],
+  ['wait', described('Script')],
+  ['ask', described('Question', 'question')],
+  ['delegate', described('Task', 'task')],
 ])
 
-export const toolKind = (name: string): ToolStep['kind'] => kinds.get(name) ?? 'Other'
+export const describeToolCall = (name: string, args: Schema.Json): ToolDescription =>
+  descriptions.get(name)?.(args) ?? { kind: 'Other', target: '' }
 
 const decodeExit = Schema.decodeUnknownOption(Schema.Struct({ exit_code: Schema.Number }))
 
