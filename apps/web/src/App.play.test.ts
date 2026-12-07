@@ -30,7 +30,7 @@ const snapshot: ThreadDetail = {
   lastActivityAt: null,
   sequence: 12,
   runStartedAt: null,
-  timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: answer }],
+  timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: answer, sentAt: null }],
 }
 
 const workspaceRequests = RpcGroup.make(
@@ -300,7 +300,7 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
     id: newId,
     title,
     status: 'Idle',
-    timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: reply }],
+    timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: reply, sentAt: null }],
   }
 
   const row = HtmlLocator.role('button', { name: title })
@@ -351,7 +351,7 @@ const worker: ThreadDetail = {
   title: 'Audit src/api',
   status: 'Running',
   coordinator: id,
-  timeline: [{ _tag: 'Message', sequence: 3, role: 'Assistant', text: workerNote }],
+  timeline: [{ _tag: 'Message', sequence: 3, role: 'Assistant', text: workerNote, sentAt: null }],
 }
 
 const coordinator: ThreadDetail = { ...snapshot, status: 'Running', workers: [workerId] }
@@ -414,7 +414,7 @@ test('acknowledges coordinator output only after the maximized workers panel res
       sequence: 13,
       timeline: [
         ...snapshot.timeline,
-        { _tag: 'Message', sequence: 13, role: 'Assistant', text: merged },
+        { _tag: 'Message', sequence: 13, role: 'Assistant', text: merged, sentAt: null },
       ],
     })
 

@@ -236,6 +236,7 @@ test('reads saved thread history without pending input or tool outputs', async (
       sequence: 2,
       role: 'User',
       text: 'Review the dossier\nKeep the saved progress.',
+      sentAt: null,
     },
     {
       _tag: 'Work',
@@ -256,7 +257,13 @@ test('reads saved thread history without pending input or tool outputs', async (
         },
       ],
     },
-    { _tag: 'Message', sequence: 6, role: 'Assistant', text: 'The dossier is ready.' },
+    {
+      _tag: 'Message',
+      sequence: 6,
+      role: 'Assistant',
+      text: 'The dossier is ready.',
+      sentAt: null,
+    },
     {
       _tag: 'Work',
       sequence: 7,

@@ -118,7 +118,11 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   const pushMessage = (
     event: ThreadEvent,
     message: Pick<Extract<TimelineEntry, { _tag: 'Message' }>, 'role' | 'text' | 'attachments'>,
-  ) => pushEntry({ _tag: 'Message', sequence: event.sequence, ...message }, event.recordedAt)
+  ) =>
+    pushEntry(
+      { _tag: 'Message', sequence: event.sequence, ...message, sentAt: event.recordedAt },
+      event.recordedAt,
+    )
 
   const stopRun = (event: ThreadEvent) => {
     closeWork(event.recordedAt)

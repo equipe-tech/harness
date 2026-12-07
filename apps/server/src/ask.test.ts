@@ -401,7 +401,7 @@ test('shows the question and the typed answer of the user in the timeline', () =
   }))
 
   expect(projectTimeline(history)).toEqual([
-    { _tag: 'Message', sequence: 2, role: 'User', text: 'Ask me for a color.' },
+    { _tag: 'Message', sequence: 2, role: 'User', text: 'Ask me for a color.', sentAt: 200 },
     {
       _tag: 'Work',
       sequence: 4,

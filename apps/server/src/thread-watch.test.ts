@@ -169,7 +169,9 @@ test('does not repeat a message saved before the observer sees the commit', asyn
       _tag: 'Detail',
       thread: expect.objectContaining({
         sequence: 2,
-        timeline: [{ _tag: 'Message', sequence: 2, role: 'Assistant', text: 'Hello ' }],
+        timeline: [
+          { _tag: 'Message', sequence: 2, role: 'Assistant', text: 'Hello ', sentAt: null },
+        ],
       }),
     },
     { _tag: 'Streaming', from: 0, text: 'wor' },
@@ -231,7 +233,9 @@ test('keeps the open item text when a later item of the response commits first',
       _tag: 'Detail',
       thread: expect.objectContaining({
         sequence: 2,
-        timeline: [{ _tag: 'Message', sequence: 2, role: 'Assistant', text: 'Second.' }],
+        timeline: [
+          { _tag: 'Message', sequence: 2, role: 'Assistant', text: 'Second.', sentAt: null },
+        ],
         streaming: 'First ',
       }),
     },
