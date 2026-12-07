@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
-import { runActivity } from './run-activity.ts'
+import { retryWait, runActivity } from './run-activity.ts'
 
 const thread: ThreadDetail = {
   id: ThreadId.make('thread-activity'),
@@ -36,14 +36,24 @@ const retrying: ThreadDetail = {
   ],
 }
 
-test('names what a running thread does from its text, running tool calls, and last retry', () => {
+test('names what a running thread does from its text and its running tool calls', () => {
+  expect(
+    [
+      thread,
+      { ...thread, runningTools: ['Script', 'Read'] as const },
+      { ...thread, runningTools: ['Task', 'Command', 'Task'] as const },
+      { ...thread, runningTools: ['Command'] as const, streaming: 'The total' },
+    ].map(runActivity),
+  ).toEqual(['Thinking', 'Reading a file', 'Waiting for 2 tasks', 'Writing'])
+})
+
+test('waits for a retry only while the retry is the last thing that the run did', () => {
   expect(
     [
       thread,
       retrying,
-      { ...retrying, runningTools: ['Script', 'Read'] as const },
-      { ...thread, runningTools: ['Task', 'Command', 'Task'] as const },
-      { ...thread, runningTools: ['Command'] as const, streaming: 'The total' },
-    ].map(runActivity),
-  ).toEqual(['Thinking', 'Retrying', 'Reading a file', 'Waiting for 2 tasks', 'Writing'])
+      { ...retrying, runningTools: ['Read'] as const },
+      { ...retrying, streaming: 'The total' },
+    ].map(retryWait),
+  ).toEqual([null, 9000, null, null])
 })

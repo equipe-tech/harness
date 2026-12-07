@@ -18,7 +18,7 @@ const toolActivities: Record<Exclude<Tool['kind'], 'Task'>, string> = {
 const taskActivity = (tasks: number) =>
   tasks === 1 ? 'Waiting for a task' : `Waiting for ${tasks} tasks`
 
-export const runActivity = ({ runningTools = [], streaming, timeline }: ThreadDetail) => {
+export const runActivity = ({ runningTools = [], streaming }: ThreadDetail) => {
   if (streaming) {
     return 'Writing'
   }
@@ -29,13 +29,12 @@ export const runActivity = ({ runningTools = [], streaming, timeline }: ThreadDe
     return taskActivity(runningTools.filter((kind) => kind === 'Task').length)
   }
 
-  if (latest !== undefined) {
-    return toolActivities[latest]
-  }
+  return latest === undefined ? 'Thinking' : toolActivities[latest]
+}
 
+export const retryWait = ({ runningTools = [], streaming, timeline }: ThreadDetail) => {
   const last = timeline.at(-1)
+  const step = last?._tag === 'Work' && last.open ? last.steps.at(-1) : undefined
 
-  return last?._tag === 'Work' && last.open && last.steps.at(-1)?._tag === 'Retry'
-    ? 'Retrying'
-    : 'Thinking'
+  return step?._tag === 'Retry' && !streaming && runningTools.length === 0 ? step.retryAt : null
 }

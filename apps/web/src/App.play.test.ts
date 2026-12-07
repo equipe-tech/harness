@@ -249,6 +249,46 @@ test('names the run activity and counts its time without a new thread snapshot',
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('ends the retry wait on the working line when the retry time passes', async () => {
+  const retrying: ThreadDetail = {
+    ...snapshot,
+    status: 'Running',
+    runStartedAt: 100_000,
+    timeline: [
+      {
+        _tag: 'Work',
+        sequence: 12,
+        open: true,
+        startedAt: 100_000,
+        finishedAt: null,
+        steps: [
+          { _tag: 'Retry', sequence: 12, reason: 'RateLimited', attempt: 1, retryAt: 107_000 },
+        ],
+      },
+    ],
+  }
+
+  const activity = Locator.className('working-text')
+
+  await Effect.gen(function* () {
+    yield* TestClock.setTime(105_000)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [retrying], preview: false }),
+        watchThread: () => liveValue(retrying),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(activity).toHaveText('Waiting to retry')
+
+    yield* TestClock.adjust('2 seconds')
+
+    yield* play.expect(activity).toHaveText('Thinking')
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('opens the created thread before its pushed sidebar row arrives', async () => {
   const newId = ThreadId.make('created-thread')
   const title = 'Read the new note'

@@ -17,6 +17,7 @@ export const WorkingLine = Html.component({
   name: 'WorkingLine',
   props: Schema.Struct({
     activity: Schema.String,
+    retryAt: Schema.NullOr(Schema.Number),
     startedAt: ThreadDetail.fields.runStartedAt,
   }),
   model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
@@ -31,14 +32,16 @@ export const WorkingLine = Html.component({
     ),
   ],
   view: (h, model) => {
-    const elapsed = workingElapsed(h.props.startedAt, model.now)
+    const { activity, retryAt, startedAt } = h.props
+    const elapsed = workingElapsed(startedAt, model.now)
+    const waiting = retryAt !== null && (model.now === null || model.now < retryAt)
 
     return h.p
       .class('working-line')
       .attr('role', 'status')
       .children(
         threadStatus(h, 'Running'),
-        h.span.class('working-text').children(h.props.activity),
+        h.span.class('working-text').children(waiting ? 'Waiting to retry' : activity),
         elapsed !== undefined &&
           h.span.class('working-elapsed').attr('aria-hidden', 'true').children(elapsed),
       )

@@ -6,7 +6,7 @@ import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { runActivity } from '../run-activity.ts'
+import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { workBlock } from './WorkBlock.ts'
@@ -82,7 +82,11 @@ export const conversation = <M>(h: Html.H<M>, thread: ThreadDetail, markRead: bo
         thread.status === 'Running' &&
           WorkingLine(h, {
             key: 'working',
-            props: { activity: runActivity(thread), startedAt: thread.runStartedAt },
+            props: {
+              activity: runActivity(thread),
+              retryAt: retryWait(thread),
+              startedAt: thread.runStartedAt,
+            },
           }),
       ),
     )
