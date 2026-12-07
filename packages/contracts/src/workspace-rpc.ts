@@ -41,6 +41,7 @@ export const ThreadSummary = Schema.Struct({
   provider: Schema.Literals(['Claude', 'Codex']),
   status: ThreadStatus,
   lastActivityAt: RecordedAt,
+  coordinator: Schema.optionalKey(ThreadId),
 })
 
 export type ThreadSummary = typeof ThreadSummary.Type
@@ -118,6 +119,7 @@ export type TimelineEntry = typeof TimelineEntry.Type
 export const ThreadDetail = Schema.Struct({
   ...ThreadSummary.fields,
   timeline: Schema.Array(TimelineEntry),
+  workers: Schema.optionalKey(Schema.Array(ThreadId)),
   runningTools: Schema.optionalKey(Schema.Array(ToolKind)),
   streaming: Schema.optionalKey(Schema.String),
   cwd: Schema.optionalKey(Schema.NonEmptyString),

@@ -1,178 +1,8 @@
-import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { ThreadSequence } from '@harness/contracts/thread-event'
-import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import type { ToolOutcome } from '@harness/contracts/turn-item'
-import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
-import type { Schema } from 'effect'
+import { ToolCallId } from '@harness/contracts/ids'
+import type { RunFailure, ThreadEvent } from '@harness/contracts/thread-event'
 
-const completed: ToolOutcome = { _tag: 'Completed', content: '' }
-
-const exited = (code: number): ToolOutcome => ({
-  _tag: 'Completed',
-  content: { exit_code: code, output: '' },
-})
-
-const workerThread = ThreadId.make('court-index')
-
-const record = (name: string, startedAt: number) => {
-  const runId = RunId.make(`${name}-run`)
-  const responseId = ResponseId.make(`${name}-response`)
-  const cellId = CellId.make(`${name}-cell`)
-  const events: Array<ThreadEvent> = []
-  const open: Array<ToolCallId> = []
-  let at = startedAt
-
-  const add = (event: ThreadEventData) => {
-    events.push({ ...event, sequence: ThreadSequence.make(events.length + 1), recordedAt: at })
-  }
-
-  const nextCall = () => {
-    const toolCallId = ToolCallId.make(`${name}-call-${events.length}`)
-
-    open.push(toolCallId)
-
-    return toolCallId
-  }
-
-  const lastCall = () => open.pop() ?? ToolCallId.make(`${name}-call`)
-
-  const startCall = (tool: string, args: Schema.Json) => {
-    const toolCallId = nextCall()
-
-    add({
-      _tag: 'ItemCompleted',
-      runId,
-      responseId,
-      item: { _tag: 'ToolCall', toolCallId, name: tool, arguments: args },
-    })
-
-    add({ _tag: 'ToolCallStarted', runId, toolCallId })
-
-    return toolCallId
-  }
-
-  const recorder = {
-    runId,
-    events,
-    after: (seconds: number) => {
-      at += seconds * 1000
-
-      return recorder
-    },
-    input: (text: string) => {
-      const inputId = InputId.make(`${name}-input-${events.length}`)
-
-      add({ _tag: 'InputQueued', inputId, text, delivery: 'Interrupt', attachments: [] })
-
-      add({ _tag: 'InputAccepted', inputId, runId })
-
-      return recorder
-    },
-    thought: (text: string) => {
-      add({ _tag: 'ItemCompleted', runId, responseId, item: { _tag: 'Reasoning', text } })
-
-      return recorder
-    },
-    say: (text: string) => {
-      add({ _tag: 'ItemCompleted', runId, responseId, item: { _tag: 'AssistantText', text } })
-
-      return recorder
-    },
-    call: (tool: string, args: Schema.Json) => {
-      startCall(tool, args)
-
-      return recorder
-    },
-    cell: () => {
-      add({ _tag: 'CellStarted', runId, cellId, toolCallId: startCall('exec', '') })
-
-      return recorder
-    },
-    endCell: () => {
-      add({ _tag: 'CellEnded', runId, cellId, status: 'Completed' })
-
-      return recorder
-    },
-    nested: (tool: string, args: Schema.Json, outcome: ToolOutcome = completed) => {
-      const toolCallId = ToolCallId.make(`${name}-nested-${events.length}`)
-      const line = events.length
-
-      add({
-        _tag: 'ToolCallStarted',
-        runId,
-        toolCallId,
-        nested: { cellId, line, name: tool, arguments: args },
-      })
-
-      at += 1000
-
-      add({ _tag: 'ToolCallFinished', runId, toolCallId, outcome, nested: { cellId, line } })
-
-      return recorder
-    },
-    finish: (outcome: ToolOutcome = completed) => {
-      add({ _tag: 'ToolCallFinished', runId, toolCallId: lastCall(), outcome })
-
-      return recorder
-    },
-    ask: (question: string, options: ReadonlyArray<string>) => {
-      const toolCallId = nextCall()
-
-      add({ _tag: 'QuestionAsked', runId, toolCallId, question, options })
-
-      return recorder
-    },
-    delegate: (task: string) => {
-      const toolCallId = nextCall()
-
-      add({ _tag: 'TaskDelegated', runId, toolCallId, worker: workerThread, task })
-
-      return recorder
-    },
-    retry: (attempt: number, wait = 8000) => {
-      add({
-        _tag: 'ResponseRetryScheduled',
-        runId,
-        responseId,
-        reason: 'RateLimited',
-        attempt,
-        retryAt: at + wait,
-      })
-
-      return recorder
-    },
-    compact: () => {
-      add({
-        _tag: 'HistoryCompacted',
-        runId,
-        reason: 'Trigger',
-        firstKept: ThreadSequence.make(1),
-        summary: '',
-        excerpts: [],
-        dropped: 0,
-      })
-
-      return recorder
-    },
-    pause: (failure: RunFailure) => {
-      add({ _tag: 'RunPaused', runId, ...failure })
-
-      return recorder
-    },
-    cancel: () => {
-      add({ _tag: 'RunCancelled', runId })
-
-      return recorder
-    },
-    end: (failure?: RunFailure) => {
-      add(failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId })
-
-      return recorder
-    },
-  }
-
-  return recorder
-}
+import { exited, record } from './preview-recorder.ts'
+import type { PreviewCase } from './preview-recorder.ts'
 
 const request = 'Invoices drift by a cent on multi-line orders. Round once, after tax.'
 
@@ -198,12 +28,6 @@ const usageLimit: RunFailure = {
 const signedOut: RunFailure = {
   reason: 'SignedOut',
   message: 'The provider account is signed out.',
-}
-
-export type PreviewCase = Pick<ThreadSummary, 'title' | 'status'> & {
-  readonly id: string
-  readonly events: ReadonlyArray<ThreadEvent>
-  readonly detail?: Partial<ThreadDetail>
 }
 
 const investigate = (name: string, startedAt: number) =>
@@ -367,14 +191,6 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
       'Skip them',
     ])
 
-  const delegated = record('delegated', now - 95_000)
-    .input('Audit the rounding in the API and in the nightly job.')
-    .after(3)
-    .delegate('Audit the rounding in src/api and report each call site.')
-    .delegate('Audit the rounding in src/jobs and report each call site.')
-    .after(40)
-    .finish()
-
   const silent = investigate('no-reply', now - 70 * minute)
     .after(2)
     .end()
@@ -449,13 +265,6 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
           options: ['Rewrite them', 'Skip them'],
         },
       },
-    },
-    {
-      id: 'case-delegated',
-      title: 'Delegated tasks',
-      status: 'Running',
-      events: delegated.events,
-      detail: { runId: delegated.runId, runStartedAt: now - 95_000 },
     },
     { id: 'case-no-reply', title: 'Ended without a reply', status: 'Done', events: silent.events },
     {

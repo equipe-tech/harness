@@ -1,0 +1,180 @@
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadSequence } from '@harness/contracts/thread-event'
+import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ToolOutcome } from '@harness/contracts/turn-item'
+import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { Schema } from 'effect'
+
+const completed: ToolOutcome = { _tag: 'Completed', content: '' }
+
+export const exited = (code: number): ToolOutcome => ({
+  _tag: 'Completed',
+  content: { exit_code: code, output: '' },
+})
+
+export const record = (name: string, startedAt: number) => {
+  const runId = RunId.make(`${name}-run`)
+  const responseId = ResponseId.make(`${name}-response`)
+  const cellId = CellId.make(`${name}-cell`)
+  const events: Array<ThreadEvent> = []
+  const open: Array<ToolCallId> = []
+  let at = startedAt
+
+  const add = (event: ThreadEventData) => {
+    events.push({ ...event, sequence: ThreadSequence.make(events.length + 1), recordedAt: at })
+  }
+
+  const nextCall = () => {
+    const toolCallId = ToolCallId.make(`${name}-call-${events.length}`)
+
+    open.push(toolCallId)
+
+    return toolCallId
+  }
+
+  const lastCall = () => open.pop() ?? ToolCallId.make(`${name}-call`)
+
+  const startCall = (tool: string, args: Schema.Json) => {
+    const toolCallId = nextCall()
+
+    add({
+      _tag: 'ItemCompleted',
+      runId,
+      responseId,
+      item: { _tag: 'ToolCall', toolCallId, name: tool, arguments: args },
+    })
+
+    add({ _tag: 'ToolCallStarted', runId, toolCallId })
+
+    return toolCallId
+  }
+
+  const recorder = {
+    runId,
+    events,
+    after: (seconds: number) => {
+      at += seconds * 1000
+
+      return recorder
+    },
+    input: (text: string) => {
+      const inputId = InputId.make(`${name}-input-${events.length}`)
+
+      add({ _tag: 'InputQueued', inputId, text, delivery: 'Interrupt', attachments: [] })
+
+      add({ _tag: 'InputAccepted', inputId, runId })
+
+      return recorder
+    },
+    thought: (text: string) => {
+      add({ _tag: 'ItemCompleted', runId, responseId, item: { _tag: 'Reasoning', text } })
+
+      return recorder
+    },
+    say: (text: string) => {
+      add({ _tag: 'ItemCompleted', runId, responseId, item: { _tag: 'AssistantText', text } })
+
+      return recorder
+    },
+    call: (tool: string, args: Schema.Json) => {
+      startCall(tool, args)
+
+      return recorder
+    },
+    cell: () => {
+      add({ _tag: 'CellStarted', runId, cellId, toolCallId: startCall('exec', '') })
+
+      return recorder
+    },
+    endCell: () => {
+      add({ _tag: 'CellEnded', runId, cellId, status: 'Completed' })
+
+      return recorder
+    },
+    nested: (tool: string, args: Schema.Json, outcome: ToolOutcome = completed) => {
+      const toolCallId = ToolCallId.make(`${name}-nested-${events.length}`)
+      const line = events.length
+
+      add({
+        _tag: 'ToolCallStarted',
+        runId,
+        toolCallId,
+        nested: { cellId, line, name: tool, arguments: args },
+      })
+
+      at += 1000
+
+      add({ _tag: 'ToolCallFinished', runId, toolCallId, outcome, nested: { cellId, line } })
+
+      return recorder
+    },
+    finish: (outcome: ToolOutcome = completed) => {
+      add({ _tag: 'ToolCallFinished', runId, toolCallId: lastCall(), outcome })
+
+      return recorder
+    },
+    ask: (question: string, options: ReadonlyArray<string>) => {
+      const toolCallId = nextCall()
+
+      add({ _tag: 'QuestionAsked', runId, toolCallId, question, options })
+
+      return recorder
+    },
+    delegate: (task: string, worker: string) => {
+      const toolCallId = nextCall()
+
+      add({ _tag: 'TaskDelegated', runId, toolCallId, worker: ThreadId.make(worker), task })
+
+      return recorder
+    },
+    retry: (attempt: number, wait = 8000) => {
+      add({
+        _tag: 'ResponseRetryScheduled',
+        runId,
+        responseId,
+        reason: 'RateLimited',
+        attempt,
+        retryAt: at + wait,
+      })
+
+      return recorder
+    },
+    compact: () => {
+      add({
+        _tag: 'HistoryCompacted',
+        runId,
+        reason: 'Trigger',
+        firstKept: ThreadSequence.make(1),
+        summary: '',
+        excerpts: [],
+        dropped: 0,
+      })
+
+      return recorder
+    },
+    pause: (failure: RunFailure) => {
+      add({ _tag: 'RunPaused', runId, ...failure })
+
+      return recorder
+    },
+    cancel: () => {
+      add({ _tag: 'RunCancelled', runId })
+
+      return recorder
+    },
+    end: (failure?: RunFailure) => {
+      add(failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId })
+
+      return recorder
+    },
+  }
+
+  return recorder
+}
+
+export type PreviewCase = Pick<ThreadSummary, 'title' | 'status'> & {
+  readonly id: string
+  readonly events: ReadonlyArray<ThreadEvent>
+  readonly detail?: Partial<ThreadDetail>
+  readonly coordinator?: string
+}

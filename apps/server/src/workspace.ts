@@ -27,7 +27,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
-import { projectWork } from './timeline.ts'
+import { projectWork, projectWorkers } from './timeline.ts'
 import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
@@ -39,6 +39,7 @@ const ThreadRow = Schema.Struct({
   thinking: Schema.NonEmptyString,
   title: Schema.NullOr(Schema.String),
   readSequence: Schema.Natural,
+  coordinator: Schema.NullOr(ThreadId),
 })
 
 const EventRow = Schema.Struct({
@@ -51,7 +52,6 @@ const SavedThread = Schema.Struct({
   ...ThreadRow.fields,
   speed: Schema.NonEmptyString,
   systemPrompt: Schema.NullOr(Schema.String),
-  coordinator: Schema.NullOr(ThreadId),
 })
 
 const ActivityRow = Schema.Struct({
@@ -134,6 +134,7 @@ const toSummary = (
   title: row.title?.trim().split('\n', 1)[0]?.slice(0, 120) || 'Untitled thread',
   status,
   lastActivityAt,
+  ...(row.coordinator !== null && { coordinator: row.coordinator }),
 })
 
 const toEvent = ({ sequence, recordedAt, data }: typeof EventRow.Type): ThreadEvent => ({
@@ -225,7 +226,7 @@ const makeReader = Effect.fnUntraced(function* (
 
   const threadFields = sql`
     t.id, t.cwd, ${project} AS project, t.model, t.thinking, ${title} AS title,
-    ${readSequence} AS readSequence
+    ${readSequence} AS readSequence, ${coordinator} AS coordinator
   `
 
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
@@ -269,8 +270,8 @@ const makeReader = Effect.fnUntraced(function* (
   const find = SqlSchema.findOneOption({
     Request: ThreadId,
     Result: SavedThread,
-    execute: (id) => sql`SELECT ${threadFields}, t.speed, t.system_prompt AS systemPrompt,
-      ${coordinator} AS coordinator FROM threads t WHERE t.id = ${id}`,
+    execute: (id) => sql`SELECT ${threadFields}, t.speed, t.system_prompt AS systemPrompt
+      FROM threads t WHERE t.id = ${id}`,
   })
 
   const revision = SqlSchema.findOneOption({
@@ -378,6 +379,7 @@ const makeReader = Effect.fnUntraced(function* (
           thinking: row.thinking,
           speed: row.speed,
           ...projectWork(history),
+          ...projectWorkers(history),
           ...metersFor(context, quota),
         }
 
