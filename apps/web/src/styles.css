@@ -721,6 +721,12 @@ textarea:focus-visible {
   flex-direction: column;
   max-height: 60%;
   margin-inline-start: var(--space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.sheet > .turn-navigator::-webkit-scrollbar {
+  display: none;
 }
 .turn-dash {
   position: relative;
@@ -744,9 +750,6 @@ textarea:focus-visible {
   background: var(--ink-text);
 }
 .turn-preview {
-  position: absolute;
-  top: 50%;
-  left: calc(100% + var(--space-2));
   display: none;
   flex-direction: column;
   gap: var(--space-1);
@@ -758,11 +761,6 @@ textarea:focus-visible {
     0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
     0 1px 2px var(--elevation-2-contact),
     0 12px 32px -8px var(--elevation-2-drop);
-  translate: 0 -50%;
-}
-.turn-dash:hover .turn-preview,
-.turn-dash:focus-visible .turn-preview {
-  display: flex;
 }
 .turn-prompt {
   overflow: hidden;
@@ -780,14 +778,6 @@ textarea:focus-visible {
   -webkit-line-clamp: 3;
 }
 @supports (anchor-name: --turn-dash) {
-  .sheet > .turn-navigator {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: none;
-  }
-  .sheet > .turn-navigator::-webkit-scrollbar {
-    display: none;
-  }
   .turn-dash:hover,
   .turn-dash:focus-visible {
     anchor-name: --turn-dash;
@@ -798,6 +788,11 @@ textarea:focus-visible {
     top: anchor(center);
     left: anchor(right);
     margin-inline-start: var(--space-2);
+    translate: 0 -50%;
+  }
+  .turn-dash:hover .turn-preview,
+  .turn-dash:focus-visible .turn-preview {
+    display: flex;
   }
 }
 @container sheet (max-width: 860px) {
