@@ -79,7 +79,7 @@ test('groups the reasoning and tool calls between two messages into one closed w
   )
 
   expect(timeline).toEqual([
-    { _tag: 'Message', sequence: 2, role: 'User', text: 'Fix the rounding.' },
+    { _tag: 'Message', sequence: 2, role: 'User', text: 'Fix the rounding.', sentAt: 200 },
     {
       _tag: 'Work',
       sequence: 3,
@@ -100,7 +100,7 @@ test('groups the reasoning and tool calls between two messages into one closed w
         },
       ],
     },
-    { _tag: 'Message', sequence: 7, role: 'Assistant', text: 'It rounds once now.' },
+    { _tag: 'Message', sequence: 7, role: 'Assistant', text: 'It rounds once now.', sentAt: 700 },
   ])
 })
 

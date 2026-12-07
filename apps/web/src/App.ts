@@ -5,6 +5,9 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
+import { resizer } from '#components/Resizer'
+import { styleLength } from '#components/StyleLength'
+
 import { isComposing, openThread, sheet, workerActions } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, AppModel, idleStop } from './app-state.ts'
@@ -20,20 +23,35 @@ import { isWorker, sidebar, sidebarTime } from './workspace/components/Sidebar.t
 import { workerPanel } from './workspace/components/Workers.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
+  cancelledRailResize,
+  endedRailResize,
+  movedRailResize,
+  nudgedRail,
+  openRail,
+  railLimits,
+  shownRail,
+  startedRailResize,
+  toggledRail,
+} from './workspace/sidebar-rail.ts'
+import type { SidebarRail } from './workspace/sidebar-rail.ts'
+import {
   blankDraft,
   draftBlocked,
   editedText,
   removedImage,
   updateDraft,
 } from './workspace/thread-draft.ts'
+import { ownsDrag } from './workspace/width-drag.ts'
 import {
   cancelledResize,
   closedPanel,
   closedWorkerPanel,
+  endedResize,
   movedResize,
   nudgedWidth,
   openedOverview,
   openedWorker,
+  overlaidPanelQuery,
   shownWorker,
   startedResize,
   workersOf,
@@ -145,6 +163,8 @@ export const AppNoDeps = Html.component({
     stops: {},
     settingsSaves: {},
     workerPanel: closedWorkerPanel,
+    overlaidPanel: false,
+    rail: openRail,
   }),
   update: {
     PickedThread: ($, { id }) =>
@@ -170,7 +190,9 @@ export const AppNoDeps = Html.component({
             : [...current, project],
       }),
     ToggledSearch: ($) =>
-      $.evolve({ search: (value) => (value === null ? '' : null), panelOpen: true }),
+      $.model.search === null
+        ? $.evolve({ search: '', panelOpen: true, rail: shownRail })
+        : $.evolve({ search: null, panelOpen: true }),
     ChangedSearch: ($, { text }) => $.evolve({ search: text }),
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
@@ -302,12 +324,31 @@ export const AppNoDeps = Html.component({
       }),
     ClosedWorkerPanel: ($) =>
       $.evolve({ workerPanel: (panel) => ({ ...closedPanel(panel), tray: panel.tray }) }),
-    StartedPanelResize: ($, { x }) => $.evolve({ workerPanel: (panel) => startedResize(panel, x) }),
-    MovedPanelResize: ($, { x }) => $.evolve({ workerPanel: (panel) => movedResize(panel, x) }),
-    EndedPanelResize: ($) => $.evolve({ workerPanel: (panel) => ({ ...panel, resize: null }) }),
+    StartedPanelResize: ($, { x, pointer }) =>
+      $.evolve({ workerPanel: (panel) => startedResize(panel, x, pointer) }),
+    MovedPanelResize: ($, { x, pointer }) =>
+      $.evolve({ workerPanel: (panel) => movedResize(panel, x, pointer) }),
     CancelledPanelResize: ($) => $.evolve({ workerPanel: cancelledResize }),
     NudgedPanelWidth: ($, { steps }) =>
       $.evolve({ workerPanel: (panel) => nudgedWidth(panel, steps) }),
+    ToggledRail: ($) => $.evolve({ rail: toggledRail }),
+    StartedRailResize: ($, { x, pointer }) =>
+      $.evolve({ rail: (rail) => startedRailResize(rail, x, pointer) }),
+    MovedRailResize: ($, { x, pointer }) =>
+      $.evolve({ rail: (rail) => movedRailResize(rail, x, pointer) }),
+    CancelledRailResize: ($) => $.evolve({ rail: cancelledRailResize }),
+    NudgedRailWidth: ($, { steps }) => $.evolve({ rail: (rail) => nudgedRail(rail, steps) }),
+    ChangedPanelOverlay: ($, { overlaid }) => $.evolve({ overlaidPanel: overlaid }),
+    ReleasedPointer: ($, { pointer }) =>
+      $.evolve({
+        workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? endedResize(panel) : panel),
+        rail: (rail) => (ownsDrag(rail.resize, pointer) ? endedRailResize(rail) : rail),
+      }),
+    CancelledPointer: ($, { pointer }) =>
+      $.evolve({
+        workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? cancelledResize(panel) : panel),
+        rail: (rail) => (ownsDrag(rail.resize, pointer) ? cancelledRailResize(rail) : rail),
+      }),
   },
   subscriptions: ({ model, queries }) => [
     AsyncResult.isSuccess(queries.workspace) &&
@@ -322,6 +363,15 @@ export const AppNoDeps = Html.component({
         ? [{ key: 'Escape', whileTyping: true, message: AppMessage.PressedEscape() }]
         : []),
     ]),
+    HtmlSubscription.onMediaQuery(overlaidPanelQuery, (overlaid) =>
+      AppMessage.ChangedPanelOverlay({ overlaid }),
+    ),
+    HtmlSubscription.onDocument('pointerup', ({ pointerId }) =>
+      AppMessage.ReleasedPointer({ pointer: pointerId }),
+    ),
+    HtmlSubscription.onDocument('pointercancel', ({ pointerId }) =>
+      AppMessage.CancelledPointer({ pointer: pointerId }),
+    ),
   ],
   view: (h, model) => {
     const { workspace, thread } = h.queries
@@ -330,41 +380,68 @@ export const AppNoDeps = Html.component({
     const dock = workerDock(h, workspace, thread, h.queries.worker, state)
     const maximized = dock !== undefined && model.workerPanel.maximized
 
-    return h.div.class(...shellClass(dock !== undefined, model.workerPanel)).children(
-      AsyncResult.isSuccess(workspace) &&
-        sidebar(
-          h,
-          liveSidebar(workspace.value, thread, currentId),
-          isComposing(workspace, state.composing, state.selected)
-            ? { ...state, selected: null }
-            : state,
-          {
-            pickedThread: (id) => AppMessage.PickedThread({ id }),
-            switchedView: (view) => AppMessage.SwitchedView({ view }),
-            toggledProject: (project) => AppMessage.ToggledProject({ project }),
-            changedSearch: (text) => AppMessage.ChangedSearch({ text }),
-            toggledSearch: AppMessage.ToggledSearch(),
-            closedSidebar: AppMessage.ClosedSidebar(),
-            startedChat: !workspace.value.preview && AppMessage.StartedChat(),
-          },
-        ),
-      model.panelOpen &&
-        h.button
-          .class('sidebar-scrim')
-          .attrs({ type: 'button', tabindex: '-1', 'aria-label': 'Dismiss sidebar' })
-          .on('click', AppMessage.ClosedSidebar()),
-      sheet(h, workspace, thread, state).attr('hidden', maximized ? '' : undefined),
-      dock,
-    )
+    return h.div
+      .class(...shellClass(dock !== undefined, model))
+      .onMount(RailWidth({ width: model.rail.width }))
+      .children(
+        AsyncResult.isSuccess(workspace) &&
+          sidebar(
+            h,
+            liveSidebar(workspace.value, thread, currentId),
+            isComposing(workspace, state.composing, state.selected)
+              ? { ...state, selected: null }
+              : state,
+            {
+              pickedThread: (id) => AppMessage.PickedThread({ id }),
+              switchedView: (view) => AppMessage.SwitchedView({ view }),
+              toggledProject: (project) => AppMessage.ToggledProject({ project }),
+              changedSearch: (text) => AppMessage.ChangedSearch({ text }),
+              toggledSearch: AppMessage.ToggledSearch(),
+              closedSidebar: AppMessage.ClosedSidebar(),
+              startedChat: !workspace.value.preview && AppMessage.StartedChat(),
+            },
+          ),
+        model.panelOpen &&
+          h.button
+            .class('sidebar-scrim')
+            .attrs({ type: 'button', tabindex: '-1', 'aria-label': 'Dismiss sidebar' })
+            .on('click', AppMessage.ClosedSidebar()),
+        AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
+        sheet(h, workspace, thread, state).attr('hidden', maximized ? '' : undefined),
+        dock,
+      )
   },
 })
 
-const shellClass = (docked: boolean, panel: AppModel['workerPanel']) => [
+const shellClass = (docked: boolean, { workerPanel, rail }: AppModel) => [
   'shell',
+  rail.collapsed && 'shell-rail-collapsed',
+  rail.animated && 'shell-rail-animated',
   docked && 'shell-workers',
-  docked && panel.maximized && 'shell-workers-maximized',
-  panel.resize !== null && 'shell-resizing',
+  docked && workerPanel.maximized && 'shell-workers-maximized',
+  (workerPanel.resize !== null || rail.resize !== null) && 'shell-resizing',
 ]
+
+export const RailWidth = styleLength('RailWidth', '--sidebar-width')
+
+const railResizer = (h: H, rail: SidebarRail) =>
+  resizer(
+    h,
+    {
+      label: 'Resize the workspace sidebar',
+      placement: 'rail-resizer',
+      width: rail.width,
+      ...railLimits,
+      resizing: rail.resize !== null,
+      grows: 'ArrowRight',
+    },
+    {
+      started: (x, pointer) => AppMessage.StartedRailResize({ x, pointer }),
+      moved: (x, pointer) => AppMessage.MovedRailResize({ x, pointer }),
+      cancelled: AppMessage.CancelledRailResize(),
+      nudged: (steps) => AppMessage.NudgedRailWidth({ steps }),
+    },
+  )
 
 const workerDock = (
   h: H,
@@ -379,22 +456,18 @@ const workerDock = (
     return undefined
   }
 
-  const workers = workersOf(workspace.value, coordinator)
-
-  return workers.length === 0
-    ? undefined
-    : workerPanel(
-        h,
-        {
-          workers,
-          panel: state.workerPanel,
-          now: state.sidebarNow,
-          workspace,
-          detail: worker,
-          markRead: !workspace.value.preview,
-        },
-        workerActions,
-      )
+  return workerPanel(
+    h,
+    {
+      workers: workersOf(workspace.value, coordinator),
+      panel: state.workerPanel,
+      now: state.sidebarNow,
+      workspace,
+      detail: worker,
+      markRead: !workspace.value.preview,
+    },
+    workerActions,
+  )
 }
 
 export const App = AppNoDeps.pipe(

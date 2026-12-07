@@ -6,12 +6,14 @@ import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
-import { AppNoDeps } from './App.ts'
+import { InsetTimeline } from './app-sheet.ts'
+import { AppNoDeps, RailWidth } from './App.ts'
 import {
   CancelThreadRun,
   SendThreadInput,
   UploadAttachments,
 } from './workspace/components/Composer.ts'
+import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
 
 const id = ThreadId.make('thread-scene')
@@ -52,8 +54,11 @@ const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 
 const scene = (detail: ThreadDetail) =>
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', workspace)
     .loaded('thread', detail)
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
 
 const titleStatus = Locator.and(HtmlLocator.role('status'), Locator.className('title-status'))
 
@@ -81,6 +86,7 @@ test('lights the dither cells that the System defines for each thread status', (
 
 test('replaces the summary status in the title bar when the thread detail arrives', () => {
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', workspace)
     .expect(titleStatus)
     .toHaveText('Idle')
@@ -198,6 +204,7 @@ test('tells the user to select the images again when their upload fails', () => 
 
 test('shows a placeholder until the detail of the selected thread arrives', () => {
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', workspace)
     .expect(HtmlLocator.role('status', { name: 'Loading thread' }))
     .toExist()
@@ -266,7 +273,13 @@ test('keeps a tool call running after a message closes its work block', () => {
       finishedAt: 2000,
       steps: [{ ...command, status: 'Running', finishedAt: null }],
     },
-    { _tag: 'Message', sequence: 4, role: 'Assistant', text: 'The tests are running.' },
+    {
+      _tag: 'Message',
+      sequence: 4,
+      role: 'Assistant',
+      text: 'The tests are running.',
+      sentAt: null,
+    },
   ]
 
   scene({ ...thread, status: 'Running', runId, timeline })
@@ -338,5 +351,47 @@ test('reports in the timeline why a run paused', () => {
     timeline: [{ _tag: 'RunStopped', sequence: 4, cause: 'Paused', reason: 'UsageLimitReached' }],
   })
     .expect(Locator.text('Run paused. The provider usage limit was reached.'))
+    .toExist()
+})
+
+test('opens the conversation at its start time and follows each new user turn', () => {
+  const sentAt = Date.UTC(2026, 4, 1, 14, 55)
+
+  const timeline: ThreadDetail['timeline'] = [
+    { _tag: 'Message', sequence: 2, role: 'User', text: 'Fix the rounding.', sentAt },
+    { _tag: 'Message', sequence: 3, role: 'Assistant', text: 'It rounds once.', sentAt: null },
+    { _tag: 'Message', sequence: 4, role: 'User', text: 'Run the tests.', sentAt: null },
+    { _tag: 'Message', sequence: 5, role: 'Assistant', text: 'They pass.', sentAt: null },
+  ]
+
+  const latest = Locator.className('turn-latest')
+  const start = Locator.tag('time')
+
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
+    .loaded('workspace', workspace)
+    .loaded('thread', { ...thread, timeline })
+    .expectMount(FollowLatestTurn({ turn: 4 }))
+    .expect(start)
+    .toHaveCount(1)
+    .expect(start)
+    .toHaveAttribute('datetime', '2026-05-01T14:55:00.000Z')
+    .expect(Locator.inside(latest, Locator.text('Run the tests.')))
+    .toExist()
+    .expect(Locator.inside(latest, Locator.text('They pass.')))
+    .toExist()
+    .expect(Locator.inside(latest, Locator.text('Fix the rounding.')))
+    .toBeAbsent()
+    .loaded('thread', {
+      ...thread,
+      timeline: [
+        ...timeline,
+        { _tag: 'Message', sequence: 6, role: 'User', text: 'Ship it.', sentAt: null },
+      ],
+    })
+    .expectMount(FollowLatestTurn({ turn: 6 }))
+    .expect(Locator.inside(latest, Locator.text('They pass.')))
+    .toBeAbsent()
+    .expect(Locator.inside(latest, Locator.text('Ship it.')))
     .toExist()
 })

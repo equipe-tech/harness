@@ -5,9 +5,12 @@ import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import { resizer } from '#components/Resizer'
+import type { ResizerActions } from '#components/Resizer'
+import { styleLength } from '#components/StyleLength'
 import { threadStatus } from '#components/ThreadStatus'
 
-import { isActiveWorker, panelWidthLimits, shownWorker } from '../worker-panel.ts'
+import { panelWidthLimits, shownWorker } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { conversation } from './Conversation.ts'
@@ -23,9 +26,8 @@ export type WorkerActions<M> = {
   readonly openedOverview: M
   readonly closedPanel: M
   readonly toggledMaximized: M
-  readonly startedResize: (x: number) => M
-  readonly movedResize: (x: number) => M
-  readonly endedResize: M
+  readonly startedResize: (x: number, pointer: number) => M
+  readonly movedResize: (x: number, pointer: number) => M
   readonly cancelledResize: M
   readonly nudgedWidth: (steps: number) => M
 }
@@ -40,8 +42,6 @@ const countWords: Record<Status, string> = {
 
 const activeStatuses: ReadonlyArray<Status> = ['Running', 'Waiting']
 
-const finishedStatuses: ReadonlyArray<Status> = ['Failed', 'Done', 'Idle']
-
 const counts = (workers: ReadonlyArray<ThreadSummary>, statuses: ReadonlyArray<Status>) =>
   statuses.flatMap((status) => {
     const count = workers.filter((worker) => worker.status === status).length
@@ -54,8 +54,7 @@ export const workerBadge = <M>(
   workers: ReadonlyArray<ThreadSummary>,
   actions: WorkerActions<M>,
 ) => {
-  const active = workers.some(isActiveWorker)
-  const shown = counts(workers, active ? activeStatuses : finishedStatuses)
+  const shown = counts(workers, activeStatuses)
 
   return h.div.class('worker-strip').children(
     h.button
@@ -63,9 +62,9 @@ export const workerBadge = <M>(
       .attrs({
         type: 'button',
         'aria-label': `Workers: ${shown.map(({ status, count }) => `${count} ${countWords[status]}`).join(', ')}`,
-        'aria-expanded': active ? 'false' : undefined,
+        'aria-expanded': 'false',
       })
-      .on('click', active ? actions.toggledTray : actions.openedOverview)
+      .on('click', actions.toggledTray)
       .children(
         shown.map(({ status, count }) =>
           h.span
@@ -73,10 +72,17 @@ export const workerBadge = <M>(
             .class('worker-count')
             .children(threadStatus(h, status), `${count} ${countWords[status]}`),
         ),
-        active && icon(h, 'chevronUp'),
+        icon(h, 'chevronUp'),
       ),
   )
 }
+
+export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>
+  h.button
+    .class(`toggle-workers ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
+    .attrs({ type: 'button', 'aria-label': 'Open the workers panel' })
+    .on('click', actions.openedOverview)
+    .children(icon(h, 'panelRight'))
 
 const workerAge = <M>(h: Html.H<M>, worker: ThreadSummary, now: number | null) =>
   worker.lastActivityAt !== null &&
@@ -150,48 +156,28 @@ export const workerTray = <M>(
     )
 }
 
-const resizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) => {
-  const handle = h.div
-    .class('panel-resizer')
-    .attrs({
-      role: 'separator',
-      tabindex: '0',
-      'aria-label': 'Resize the workers panel',
-      'aria-orientation': 'vertical',
-      'aria-valuenow': String(panel.width),
-      'aria-valuemin': String(panelWidthLimits.min),
-      'aria-valuemax': String(panelWidthLimits.max),
-      'data-resizing': panel.resize === null ? undefined : '',
-    })
-    .on('pointerdown', ({ button, x }) => (button === 0 ? actions.startedResize(x) : undefined), {
-      capturePointer: true,
-      preventDefault: true,
-    })
-    .on(
-      'keydown',
-      ({ key }) => {
-        switch (key) {
-          case 'ArrowLeft':
-            return actions.nudgedWidth(1)
-          case 'ArrowRight':
-            return actions.nudgedWidth(-1)
-          case 'Escape':
-            return panel.resize === null ? undefined : actions.cancelledResize
-          default:
-            return undefined
-        }
-      },
-      { preventDefault: true },
-    )
-    .children(h.span.class('panel-resizer-grip').attr('aria-hidden', 'true'))
+export const PanelWidth = styleLength('PanelWidth', '--worker-panel')
 
-  return panel.resize === null
-    ? handle
-    : handle
-        .on('pointermove', ({ x }) => actions.movedResize(x))
-        .on('pointerup', actions.endedResize)
-        .on('pointercancel', actions.cancelledResize)
-}
+const resizerActions = <M>(actions: WorkerActions<M>): ResizerActions<M> => ({
+  started: actions.startedResize,
+  moved: actions.movedResize,
+  cancelled: actions.cancelledResize,
+  nudged: actions.nudgedWidth,
+})
+
+const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) =>
+  resizer(
+    h,
+    {
+      label: 'Resize the workers panel',
+      placement: 'panel-resizer',
+      width: panel.width,
+      ...panelWidthLimits,
+      resizing: panel.resize !== null,
+      grows: 'ArrowLeft',
+    },
+    resizerActions(actions),
+  )
 
 const tab = <M>(h: Html.H<M>, pressed: boolean, open: M) =>
   h.button
@@ -241,9 +227,9 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
 
   return h.div
     .class('worker-dock')
-    .style({ '--worker-panel': `${panel.width}px` })
+    .onMount(PanelWidth({ width: panel.width }))
     .children(
-      !panel.maximized && resizer(h, panel, actions),
+      !panel.maximized && panelResizer(h, panel, actions),
       h.aside
         .class('worker-panel')
         .attr('aria-label', 'Workers')

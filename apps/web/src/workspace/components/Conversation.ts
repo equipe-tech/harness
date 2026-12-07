@@ -9,6 +9,8 @@ import type { Html } from 'effect/ui/html'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { turnScrollTop } from '../timeline-scroll.ts'
+import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
 import { answerCard } from './AnswerCard.ts'
 import { workBlock } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
@@ -29,6 +31,41 @@ const AcknowledgeThreadRead = Mount.make(
           Effect.ignore,
         ),
       ),
+    ).pipe(Effect.as(Component.noop)),
+)
+
+export const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: ScrollBehavior) => {
+  const turn =
+    'querySelector' in timeline
+      ? timeline.querySelector<HTMLElement>(`[data-turn="${sequence}"]`)
+      : null
+
+  if (turn === null) {
+    return false
+  }
+
+  const top = turnScrollTop({
+    scrollTop: timeline.scrollTop,
+    timelineTop: timeline.getBoundingClientRect().top,
+    turnTop: turn.getBoundingClientRect().top,
+    scrollMargin: getComputedStyle(turn).scrollMarginBlockStart,
+  })
+
+  timeline.scrollTo({ top, behavior })
+
+  return true
+}
+
+export const FollowLatestTurn = Mount.make(
+  'FollowLatestTurn',
+  { args: { turn: Schema.Natural } },
+  (timeline: HTMLElement, _initial, changes) =>
+    Stream.runForEach(changes, ({ turn }) =>
+      Effect.sync(() => {
+        if (!scrollToTurn(timeline, turn, 'instant')) {
+          timeline.scrollTop = timeline.scrollHeight
+        }
+      }),
     ).pipe(Effect.as(Component.noop)),
 )
 
@@ -77,8 +114,91 @@ const entryView = <M>(h: Html.H<M>, thread: ThreadDetail, entry: TimelineEntry) 
   }
 }
 
+const sentTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+
+const startTime = <M>(h: Html.H<M>, sentAt: number) =>
+  h.time
+    .key('started')
+    .class('timeline-time')
+    .attr('datetime', new Date(sentAt).toISOString())
+    .children(sentTime.format(sentAt))
+
+const entriesView = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  entries: ReadonlyArray<TimelineEntry>,
+) => {
+  const first = thread.timeline.find(isMessage)
+
+  return entries.flatMap((entry) => [
+    entry === first && first.sentAt !== null && startTime(h, first.sentAt),
+    entryView(h, thread, entry),
+  ])
+}
+
+const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
+  thread.streaming &&
+  h.p
+    .key('streaming')
+    .class('message message-assistant')
+    .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
+    .children(thread.streaming)
+
+const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
+  thread.status === 'Running' &&
+  WorkingLine(h, {
+    key: `working-${thread.id}`,
+    props: {
+      activity: runActivity(thread),
+      retryAt: retryWait(thread),
+      startedAt: thread.runStartedAt,
+    },
+  })
+
+const turnsView = <M>(h: Html.H<M>, thread: ThreadDetail) => {
+  const { lead, turns } = turnsOf(thread.timeline)
+
+  return [
+    lead.length > 0 &&
+      h.div
+        .key('lead')
+        .class('turn')
+        .children(entriesView(h, thread, lead)),
+    ...turns.map((turn, index) => {
+      const latest = index === turns.length - 1
+
+      return h.div
+        .key(`turn-${turn[0]?.sequence}`)
+        .class(latest ? 'turn turn-latest' : 'turn')
+        .attr('data-turn', String(turn[0]?.sequence))
+        .children(
+          entriesView(h, thread, turn),
+          latest && streamingView(h, thread),
+          latest && workingView(h, thread),
+        )
+    }),
+  ]
+}
+
 const isEmpty = ({ timeline, streaming, status }: ThreadDetail) =>
   timeline.length === 0 && !streaming && status !== 'Running'
+
+const contentView = <M>(h: Html.H<M>, thread: ThreadDetail) => {
+  const content = h.div.class('timeline-content')
+
+  if (isEmpty(thread)) {
+    return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))
+  }
+
+  const turns = turnsView(h, thread)
+  const untold = !thread.timeline.some(isUserMessage)
+
+  return content.children(
+    turns,
+    untold && streamingView(h, thread),
+    untold && workingView(h, thread),
+  )
+}
 
 export const conversation = <M>(
   h: Html.H<M>,
@@ -86,34 +206,16 @@ export const conversation = <M>(
   markRead: boolean,
   label = 'Conversation timeline',
 ) => {
-  const timeline = h.section
+  const content = contentView(h, thread)
+
+  return h.section
     .key(thread.id)
     .class('timeline')
     .attr('aria-label', label)
+    .onMount(FollowLatestTurn({ turn: latestTurn(thread.timeline) }))
     .children(
-      h.div.class('timeline-content').children(
-        isEmpty(thread)
-          ? h.p.class('workspace-notice').children('No messages in this thread.')
-          : thread.timeline.map((entry) => entryView(h, thread, entry)),
-        thread.streaming &&
-          h.p
-            .key('streaming')
-            .class('message message-assistant')
-            .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
-            .children(thread.streaming),
-        thread.status === 'Running' &&
-          WorkingLine(h, {
-            key: `working-${thread.id}`,
-            props: {
-              activity: runActivity(thread),
-              retryAt: retryWait(thread),
-              startedAt: thread.runStartedAt,
-            },
-          }),
-      ),
+      markRead && thread.sequence > 0
+        ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
+        : content,
     )
-
-  return markRead && thread.sequence > 0
-    ? timeline.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
-    : timeline
 }

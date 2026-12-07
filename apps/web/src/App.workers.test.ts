@@ -5,8 +5,11 @@ import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps } from './App.ts'
+import { AppNoDeps, RailWidth } from './App.ts'
+import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { PanelWidth } from './workspace/components/Workers.ts'
 
 const id = ThreadId.make('coordinator')
 
@@ -47,13 +50,16 @@ const detail = (thread: ThreadSummary, workers?: ReadonlyArray<ThreadSummary>): 
 const said = (thread: ThreadDetail, text: string): ThreadDetail => ({
   ...thread,
   sequence: 1,
-  timeline: [{ _tag: 'Message', sequence: 1, role: 'Assistant', text }],
+  timeline: [{ _tag: 'Message', sequence: 1, role: 'Assistant', text, sentAt: null }],
 })
 
 const scene = () =>
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', workspace)
     .loaded('thread', detail(coordinator, [done, running, waiting]))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
 
 const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
 const badge = HtmlLocator.role('button', { name: 'Workers: 1 running, 1 waiting' })
@@ -64,6 +70,7 @@ const openWorker = (title: string) =>
   scene()
     .click(badge)
     .click(HtmlLocator.role('button', { name: title }))
+    .expectMount(PanelWidth({ width: 420 }))
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '420')
 
@@ -113,6 +120,7 @@ test('hides the coordinator chat while the workers panel is maximized', () => {
 
   openWorker('Audit src/api')
     .loaded('worker', detail(running))
+    .mounted(HtmlLocator.role('region', { name: 'Worker conversation' }), FollowLatestTurn)
     .click(maximize)
     .expect(chat)
     .toBeAbsent()
@@ -146,9 +154,41 @@ test('resizes the workers panel with the arrow keys', () => {
     .keydown(separator, 'ArrowLeft')
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '452')
+    .expectMount(PanelWidth({ width: 452 }))
     .keydown(separator, 'ArrowRight')
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '436')
+})
+
+test('collapses and expands the workspace sidebar from the title bar', () => {
+  const collapse = HtmlLocator.role('button', { name: 'Collapse workspace sidebar' })
+  const expand = HtmlLocator.role('button', { name: 'Expand workspace sidebar' })
+
+  scene()
+    .click(collapse)
+    .expect(expand)
+    .toHaveAttribute('aria-expanded', 'false')
+    .expect(Locator.className('shell-rail-collapsed'))
+    .toExist()
+    .click(expand)
+    .expect(collapse)
+    .toHaveAttribute('aria-expanded', 'true')
+    .expect(Locator.className('shell-rail-collapsed'))
+    .toBeAbsent()
+})
+
+test('ends a drag only when its own pointer is released, wherever it is released', () => {
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .fire(separator, 'pointerdown', { button: 0, x: 1000, pointerId: 1 })
+    .expect(separator)
+    .toHaveAttribute('data-resizing', '')
+    .fireDocument('pointerup', { x: 400, pointerId: 2 })
+    .expect(separator)
+    .toHaveAttribute('data-resizing', '')
+    .fireDocument('pointerup', { x: 700, pointerId: 1 })
+    .expect(separator)
+    .toHaveAttribute('data-resizing', false)
 })
 
 test('clamps a dragged panel width and restores it when the drag is cancelled', () => {
@@ -156,12 +196,12 @@ test('clamps a dragged panel width and restores it when the drag is cancelled', 
   const width = () => story.model.workerPanel.width
 
   story
-    .send(AppMessage.StartedPanelResize({ x: 1000 }))
-    .send(AppMessage.MovedPanelResize({ x: 900 }))
+    .send(AppMessage.StartedPanelResize({ x: 1000, pointer: 1 }))
+    .send(AppMessage.MovedPanelResize({ x: 900, pointer: 1 }))
 
   const dragged = width()
 
-  story.send(AppMessage.MovedPanelResize({ x: 200 }))
+  story.send(AppMessage.MovedPanelResize({ x: 200, pointer: 1 }))
 
   const widest = width()
 
@@ -173,14 +213,14 @@ test('clamps a dragged panel width and restores it when the drag is cancelled', 
 test('ends an active drag when the workers panel is maximized', () => {
   const story = Story.start(AppNoDeps, { selected: id })
     .keepPending('workspace')
-    .send(AppMessage.StartedPanelResize({ x: 1000 }))
-    .send(AppMessage.MovedPanelResize({ x: 900 }))
+    .send(AppMessage.StartedPanelResize({ x: 1000, pointer: 1 }))
+    .send(AppMessage.MovedPanelResize({ x: 900, pointer: 1 }))
     .send(AppMessage.ToggledWorkerPanelSize())
 
   expect(story.model.workerPanel).toMatchObject({ maximized: true, resize: null, width: 520 })
 })
 
-test('replaces the tray with the finished badge when the last active worker finishes', () => {
+test('removes the tray and the badge when the last active worker finishes', () => {
   const finished = [waiting, running, done].map((worker) => ({
     ...worker,
     status: 'Done' as const,
@@ -193,17 +233,64 @@ test('replaces the tray with the finished badge when the last active worker fini
     .loaded('workspace', { threads: [coordinator, ...finished], preview: false })
     .expect(HtmlLocator.role('group', { name: 'Active workers' }))
     .toBeAbsent()
-    .click(HtmlLocator.role('button', { name: 'Workers: 3 done' }))
-    .expect(HtmlLocator.role('region', { name: 'All workers' }))
+    .expect(HtmlLocator.role('button', { name: /^Workers:/u }))
+    .toBeAbsent()
+})
+
+test('offers the workers panel only once the thread detail loads', () => {
+  const opener = HtmlLocator.role('button', { name: 'Open the workers panel' })
+
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
+    .loaded('workspace', workspace)
+    .expect(opener)
+    .toBeAbsent()
+    .loaded('thread', detail(coordinator, [done, running, waiting]))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expect(opener)
     .toExist()
+})
+
+test('hides the title bar workers button while the workers panel is open', () => {
+  const opener = HtmlLocator.role('button', { name: 'Open the workers panel' })
+  const overview = HtmlLocator.role('region', { name: 'All workers' })
+
+  scene()
+    .click(opener)
+    .expect(overview)
+    .toExist()
+    .expect(opener)
+    .toBeAbsent()
+    .mounted(PanelWidth)
+    .click(HtmlLocator.role('button', { name: 'Close the workers panel' }))
+    .expect(overview)
+    .toBeAbsent()
+    .expect(opener)
+    .toExist()
+})
+
+test('opens an empty workers panel for a thread without workers', () => {
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
+    .loaded('workspace', { threads: [coordinator], preview: false })
+    .loaded('thread', detail(coordinator))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
+    .expect(HtmlLocator.role('region', { name: 'All workers' }))
+    .toHaveText('Workers0')
 })
 
 test('leaves waiting workers out of the Activity count and rows', () => {
   const asking = summary('plan', 'Plan the release', 'Waiting')
 
   const view = HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', { threads: [asking, coordinator, waiting], preview: false })
     .loaded('thread', detail(coordinator, [waiting]))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
     .click(HtmlLocator.role('button', { name: /^Activity/u }))
 
   view.expect(HtmlLocator.role('button', { name: /^Activity/u })).toHaveText('Activity1')

@@ -258,6 +258,39 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .say('The total now rounds once, after tax, and the test covers both orders.')
     .end()
 
+  const turns = settled('turns', now - 90 * minute)
+    .say(
+      'The total now rounds once, after tax. The API and the nightly job both build invoices through roundInvoiceTotal, so one change covers both paths. The billing tests pass, and the order from the report now totals the same amount on the invoice and in the ledger.',
+    )
+    .after(60)
+    .input('Do the stored invoices from last month still carry the old totals?')
+    .after(2)
+    .call('search', { pattern: 'invoice_total', path: 'src/billing/migrations' })
+    .after(1)
+    .finish()
+    .say(
+      'Yes. The change only affects new invoices. Stored invoices keep the totals they had when they were issued, so 214 invoices from last month still differ by one cent from a fresh calculation. None of them is paid yet.',
+    )
+    .after(45)
+    .input('Write a backfill for the unpaid ones, but do not run it.')
+    .after(2)
+    .call('apply_patch', { input: patch })
+    .after(2)
+    .finish()
+    .call('exec_command', { cmd: 'bun test ./src/billing' })
+    .after(7)
+    .finish(exited(0))
+    .say(
+      'The backfill recalculates each unpaid invoice with the new rounding and writes the new total only when it differs. It runs in batches of 100 and logs every change. I did not run it. The tests cover a changed invoice, an unchanged invoice, and a paid invoice that it skips.',
+    )
+    .after(30)
+    .input('Summarize the change for the release notes.')
+    .after(2)
+    .say(
+      'Invoice totals now round once, after tax, so multi-line orders no longer drift by a cent. A backfill recalculates unpaid invoices from before the fix. Paid invoices keep their original totals.',
+    )
+    .end()
+
   const silent = investigate('no-reply', now - 70 * minute)
     .after(2)
     .end()
@@ -334,6 +367,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     },
     { id: 'case-answered', title: 'Answered questions', status: 'Done', events: answered.events },
     { id: 'case-no-reply', title: 'Ended without a reply', status: 'Done', events: silent.events },
+    { id: 'case-turns', title: 'Several turns', status: 'Done', events: turns.events },
     {
       id: 'case-interrupted',
       title: 'Interrupted by a restart',

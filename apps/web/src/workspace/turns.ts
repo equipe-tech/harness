@@ -1,0 +1,51 @@
+import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
+
+type Timeline = ThreadDetail['timeline']
+
+type Message = Extract<TimelineEntry, { _tag: 'Message' }>
+
+export type TurnPreview = {
+  readonly sequence: number
+  readonly prompt: string
+  readonly reply: string | null
+}
+
+const previewLength = 280
+
+export const isMessage = (entry: TimelineEntry): entry is Message => entry._tag === 'Message'
+
+export const isUserMessage = (entry: TimelineEntry): entry is Message =>
+  isMessage(entry) && entry.role === 'User'
+
+const isAssistantMessage = (entry: TimelineEntry): entry is Message =>
+  isMessage(entry) && entry.role === 'Assistant'
+
+export const turnsOf = (timeline: Timeline) => {
+  const starts = timeline.flatMap((entry, index) => (isUserMessage(entry) ? [index] : []))
+
+  return {
+    lead: timeline.slice(0, starts[0] ?? timeline.length),
+    turns: starts.map((start, index) => timeline.slice(start, starts[index + 1])),
+  }
+}
+
+export const latestTurn = (timeline: Timeline) => timeline.findLast(isUserMessage)?.sequence ?? 0
+
+const preview = (text: string) => text.replaceAll(/\s+/gu, ' ').trim().slice(0, previewLength)
+
+export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>
+  turnsOf(timeline).turns.flatMap(([prompt, ...rest]) => {
+    if (prompt === undefined || !isUserMessage(prompt)) {
+      return []
+    }
+
+    const reply = rest.findLast(isAssistantMessage)
+
+    return [
+      {
+        sequence: prompt.sequence,
+        prompt: preview(prompt.text),
+        reply: reply === undefined ? null : preview(reply.text),
+      },
+    ]
+  })

@@ -2,9 +2,12 @@ import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { AppMessage, idleStop } from './app-state.ts'
@@ -16,12 +19,15 @@ import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { idleSettingsSave, settingsFailureText } from './workspace/components/ThreadModelMenu.ts'
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
-import { workerBadge, workerTray } from './workspace/components/Workers.ts'
+import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
+import { workerBadge, workersOpener, workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { isActiveWorker, workersOf } from './workspace/worker-panel.ts'
+import { isAtTimelineEnd } from './workspace/timeline-scroll.ts'
+import { turnPreviews } from './workspace/turns.ts'
+import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
 
 export const workerActions: WorkerActions<typeof AppMessage.Type> = {
@@ -30,14 +36,41 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   openedOverview: AppMessage.OpenedWorkerOverview(),
   closedPanel: AppMessage.ClosedWorkerPanel(),
   toggledMaximized: AppMessage.ToggledWorkerPanelSize(),
-  startedResize: (x) => AppMessage.StartedPanelResize({ x }),
-  movedResize: (x) => AppMessage.MovedPanelResize({ x }),
-  endedResize: AppMessage.EndedPanelResize(),
+  startedResize: (x, pointer) => AppMessage.StartedPanelResize({ x, pointer }),
+  movedResize: (x, pointer) => AppMessage.MovedPanelResize({ x, pointer }),
   cancelledResize: AppMessage.CancelledPanelResize(),
   nudgedWidth: (steps) => AppMessage.NudgedPanelWidth({ steps }),
 }
 
 export type H = Html.H<typeof AppMessage.Type>
+
+const insetTimeline = (area: HTMLElement) => {
+  const sheet = area.parentElement
+  const timeline = sheet?.querySelector<HTMLElement>(':scope > .timeline')
+
+  const atEnd = timeline !== null && timeline !== undefined && isAtTimelineEnd(timeline)
+
+  sheet?.style.setProperty('--composer-block', `${area.offsetHeight}px`)
+
+  if (atEnd) {
+    timeline.scrollTop = timeline.scrollHeight
+  }
+}
+
+export const InsetTimeline = Mount.make('InsetTimeline', {}, (area: HTMLElement) =>
+  typeof ResizeObserver === 'undefined'
+    ? Effect.succeed(Component.noop)
+    : Effect.acquireRelease(
+        Effect.sync(() => {
+          const observer = new ResizeObserver(() => insetTimeline(area))
+
+          observer.observe(area)
+
+          return observer
+        }),
+        (observer) => Effect.sync(() => observer.disconnect()),
+      ).pipe(Effect.andThen(Effect.never)),
+)
 
 export type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
 
@@ -50,7 +83,12 @@ export const isComposing = (
 ) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
 
-const sheetHeader = (h: H, state: AppModel, bar: Parameters<typeof threadTitleBar>[1]) =>
+const sheetHeader = (
+  h: H,
+  state: AppModel,
+  bar: Parameters<typeof threadTitleBar>[1],
+  workers = false,
+) =>
   h.header.class('sheet-header').children(
     h.button
       .class('toggle-sidebar')
@@ -62,7 +100,20 @@ const sheetHeader = (h: H, state: AppModel, bar: Parameters<typeof threadTitleBa
       })
       .on('click', AppMessage.ToggledSidebar())
       .children(icon(h, 'panel')),
+    h.button
+      .class(`toggle-rail ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
+      .attrs({
+        type: 'button',
+        'aria-label': state.rail.collapsed
+          ? 'Expand workspace sidebar'
+          : 'Collapse workspace sidebar',
+        'aria-controls': 'workspace-sidebar',
+        'aria-expanded': `${!state.rail.collapsed}`,
+      })
+      .on('click', AppMessage.ToggledRail())
+      .children(icon(h, 'panel')),
     ...threadTitleBar(h, bar),
+    workers && !state.workerPanel.open && workersOpener(h, workerActions),
   )
 
 const newChat = (h: H, project: string | null) =>
@@ -82,13 +133,11 @@ export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
 const workerSlots = (h: H, workspace: WorkspaceResult, thread: ThreadDetail, state: AppModel) => {
   const workers = AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, thread) : []
 
-  if (workers.length === 0) {
+  if (!workers.some(isActiveWorker)) {
     return {}
   }
 
-  const tray = state.workerPanel.tray && workers.some(isActiveWorker)
-
-  return tray
+  return state.workerPanel.tray
     ? { tray: workerTray(h, workers, state.workerPanel, state.sidebarNow, workerActions) }
     : { above: workerBadge(h, workers, workerActions) }
 }
@@ -128,19 +177,24 @@ const questionArea = (
     )
 }
 
+const turnNavigator = (h: H, thread: ThreadDetail) => {
+  const turns = turnPreviews(thread.timeline)
+
+  return turns.length > 1 && TurnNavigator(h, { key: `turns-${thread.id}`, props: { turns } })
+}
+
 const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
   const data = openThread(thread, state.selected)
 
   if (data) {
-    const covered = state.workerPanel.open && state.workerPanel.maximized
+    const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
 
     const live = AsyncResult.isSuccess(workspace) && !workspace.value.preview
     const slots = workerSlots(h, workspace, data, state)
     const question = data.coordinator === undefined ? data.pendingQuestion : undefined
     const stop = state.stops[data.id] ?? idleStop
 
-    return [
-      conversation(h, data, live && !covered),
+    const area =
       question === undefined
         ? composer(
             h,
@@ -154,7 +208,12 @@ const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, stat
             ),
             slots,
           )
-        : questionArea(h, data, question, live, stop, slots),
+        : questionArea(h, data, question, live, stop, slots)
+
+    return [
+      conversation(h, data, live && !covered),
+      turnNavigator(h, data),
+      area.onMount(InsetTimeline()),
     ]
   }
 
@@ -177,14 +236,17 @@ export const sheet = (h: H, workspace: WorkspaceResult, thread: ThreadResult, st
 
   const detail = openThread(thread, state.selected)
 
-  return h.main.class('sheet').children(
-    sheetHeader(h, state, {
-      title: summary?.title ?? detail?.title ?? 'Harness',
-      summary,
-      detail,
-    }),
-    threadView(h, workspace, thread, state),
-  )
+  return h.main
+    .class('sheet')
+    .children(
+      sheetHeader(
+        h,
+        state,
+        { title: summary?.title ?? detail?.title ?? 'Harness', summary, detail },
+        detail !== undefined && AsyncResult.isSuccess(workspace),
+      ),
+      threadView(h, workspace, thread, state),
+    )
 }
 
 const renderDraft = (
