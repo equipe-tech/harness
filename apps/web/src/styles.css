@@ -779,6 +779,27 @@ textarea:focus-visible {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
+@supports (anchor-name: --turn-dash) {
+  .sheet > .turn-navigator {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  .sheet > .turn-navigator::-webkit-scrollbar {
+    display: none;
+  }
+  .turn-dash:hover,
+  .turn-dash:focus-visible {
+    anchor-name: --turn-dash;
+  }
+  .turn-preview {
+    position: fixed;
+    position-anchor: --turn-dash;
+    top: anchor(center);
+    left: anchor(right);
+    margin-inline-start: var(--space-2);
+  }
+}
 @container sheet (max-width: 860px) {
   .sheet > .turn-navigator {
     display: none;
