@@ -53,7 +53,7 @@ const stepLabel = <M>(h: Html.H<M>, verb: string, target = '', proseTarget = fal
     target !== '' &&
       h.span
         .class('step-target', proseTarget && 'step-prose')
-        .attr('title', target)
+        .attr('title', proseTarget ? undefined : target)
         .children(target),
   )
 

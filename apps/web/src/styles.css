@@ -1109,7 +1109,8 @@ textarea:focus-visible {
 .step {
   display: flex;
   align-items: center;
-  height: var(--control-height-xs);
+  min-height: var(--control-height-xs);
+  padding-block: var(--space-1);
 }
 .step::before,
 .step-thought::before {
@@ -1170,8 +1171,12 @@ textarea:focus-visible {
   font-family: var(--type-mono);
   text-overflow: ellipsis;
 }
+.step-label:has(.step-prose) {
+  white-space: normal;
+}
 .step-prose {
   font-family: inherit;
+  overflow-wrap: anywhere;
 }
 .step-note {
   color: var(--ink-text-faint);
