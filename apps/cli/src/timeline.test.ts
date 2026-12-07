@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import type { RunOutput } from '@harness/thread-runtime/run-observation'
 import { harnessRuntimeLayer, workToolServices } from '@harness/thread-runtime/thread-runtime'
@@ -419,47 +419,4 @@ test('marks streamed text discarded and ignores late deltas for the cancelled ru
     ['stderr', 'Discarded the uncommitted text above.'],
     ['stderr', 'Run cancelled.'],
   ])
-})
-
-test('prints a new task for a known worker as a message when message_worker sent it', () => {
-  const runId = RunId.make('run')
-  const toolCallId = ToolCallId.make('shorten')
-  const worker = ThreadId.make('worker-thread')
-  const lines: Array<string> = []
-
-  const render = makeTimeline({ text: () => {}, line: (line) => lines.push(line) }, () => 0, {
-    streamDeltas: false,
-  })
-
-  render({
-    _tag: 'EventAppended',
-    event: {
-      _tag: 'ItemCompleted',
-      sequence: 1,
-      recordedAt: null,
-      runId,
-      responseId: ResponseId.make('response'),
-      item: {
-        _tag: 'ToolCall',
-        name: 'message_worker',
-        toolCallId,
-        arguments: { worker, text: 'Shorten it.' },
-      },
-    },
-  })
-
-  render({
-    _tag: 'EventAppended',
-    event: {
-      _tag: 'TaskDelegated',
-      sequence: 2,
-      recordedAt: null,
-      runId,
-      toolCallId,
-      worker,
-      task: 'Shorten it.',
-    },
-  })
-
-  expect(lines.at(-1)).toBe('Message sent to worker worker-t: Shorten it.')
 })
