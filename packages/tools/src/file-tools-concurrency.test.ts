@@ -21,15 +21,18 @@ import { read } from './read.ts'
 
 const signal = (gate: Deferred.Deferred<void>) => Deferred.succeed(gate, undefined)
 
-const call = (name: string, args: Schema.Json): ProviderEvent => ({
+const cell = (id: string, lines: ReadonlyArray<string>): ProviderEvent => ({
   _tag: 'ItemClosed',
-  item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(name), arguments: args },
+  item: {
+    _tag: 'ToolCall',
+    name: 'exec',
+    toolCallId: ToolCallId.make(id),
+    arguments: { code: lines.join('\n') },
+  },
 })
 
 const patch = (old: string, replacement: string) =>
-  call('apply_patch', {
-    input: `*** Begin Patch\n*** Update File: fixture.txt\n@@\n-${old}\n+${replacement}\n*** End Patch`,
-  })
+  `tools.apply_patch(${JSON.stringify(`*** Begin Patch\n*** Update File: fixture.txt\n@@\n-${old}\n+${replacement}\n*** End Patch`)})`
 
 const end = (stopReason: 'ToolUse' | 'Stop'): ProviderEvent => ({
   _tag: 'ResponseEnded',
@@ -59,7 +62,6 @@ const loopLayer = (
         thinking: 'off',
         speed: 'standard',
         systemPrompt: 'Work on fixture.txt.',
-        toolMode: 'direct',
       }),
       Layer.effect(
         ToolRegistry,
@@ -92,6 +94,19 @@ const withFixture = async (run: (directory: string) => Promise<void>) => {
   }
 }
 
+const patchAndRead = () =>
+  Stream.make(
+    cell('patch-and-read', [
+      `const patched = ${patch('old', 'new')};`,
+      'await tools.entered({});',
+      'const reading = tools.read({ path: "fixture.txt" });',
+      'text(await tools.release({}));',
+      'text(await patched);',
+      'text(await reading);',
+    ]),
+    end('ToolUse'),
+  )
+
 test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
   withFixture(async (cwd) => {
     const entered = Deferred.makeUnsafe<void>()
@@ -113,15 +128,13 @@ test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
       run: () => signal(release).pipe(Effect.as('released')),
     })
 
-    const script = () =>
-      Stream.make(patch('old', 'new')).pipe(
-        Stream.concat(
-          Stream.fromEffect(
-            Deferred.await(entered).pipe(Effect.as(call('read', { path: 'fixture.txt' }))),
-          ),
-        ),
-        Stream.concat(Stream.make(call('release', {}), end('ToolUse'))),
-      )
+    const patchEntered = defineTool({
+      name: 'entered',
+      description: 'Wait until the patch holds its file lock.',
+      inputSchema: Schema.Record(Schema.String, Schema.Json),
+      lockMode: 'none',
+      run: () => Deferred.await(entered).pipe(Effect.as('entered')),
+    })
 
     const events = await Effect.runPromise(
       Effect.gen(function* () {
@@ -135,20 +148,40 @@ test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
 
         return yield* store.read(thread)
       }).pipe(
-        Effect.provide(loopLayer(cwd, locks, script, [barrier])),
+        Effect.provide(loopLayer(cwd, locks, patchAndRead, [barrier, patchEntered])),
         Effect.timeout('30 seconds'),
       ),
     )
 
-    expect(
-      events
-        .filter((event) => event._tag === 'ToolCallStarted')
-        .map((event) => String(event.toolCallId)),
-    ).toEqual(['apply_patch', 'release', 'read'])
+    const names = new Map(
+      events.flatMap((event) =>
+        event._tag === 'ToolCallStarted' && event.nested
+          ? [[event.toolCallId, event.nested.name] as const]
+          : [],
+      ),
+    )
+
+    expect(Array.from(names.values())).toEqual(['apply_patch', 'entered', 'read', 'release'])
+
+    const finished = events.flatMap((event) =>
+      event._tag === 'ToolCallFinished' && event.nested
+        ? [[names.get(event.toolCallId), event.outcome] as const]
+        : [],
+    )
+
+    expect(Object.fromEntries(finished)).toEqual({
+      entered: { _tag: 'Completed', content: 'entered' },
+      release: { _tag: 'Completed', content: 'released' },
+      apply_patch: {
+        _tag: 'Completed',
+        content: 'Success. Updated the following files:\nM fixture.txt\n',
+      },
+      read: { _tag: 'Completed', content: 'new\n' },
+    })
 
     expect(
-      events.find((event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'read'),
-    ).toMatchObject({ outcome: { _tag: 'Completed', content: 'new\n' } })
+      finished.flatMap(([name]) => (name === 'apply_patch' || name === 'read' ? [name] : [])),
+    ).toEqual(['apply_patch', 'read'])
   }))
 
 test('serializes apply_patch calls to the same file across two threads', () =>
@@ -197,7 +230,9 @@ test('serializes apply_patch calls to the same file across two threads', () =>
 
     const script = ({ threadId }: ModelRequest) =>
       Stream.make(
-        threadId === first ? patch('old', 'middle') : patch('middle', 'final'),
+        cell(threadId, [
+          `text(await ${threadId === first ? patch('old', 'middle') : patch('middle', 'final')})`,
+        ]),
         end('ToolUse'),
       )
 
@@ -234,7 +269,26 @@ test('serializes apply_patch calls to the same file across two threads', () =>
 
     expect(await readFile(join(cwd, 'fixture.txt'), 'utf8')).toBe('final\n')
 
-    expect(events.find((event) => event._tag === 'ToolCallFinished')).toMatchObject({
-      outcome: { _tag: 'Completed' },
-    })
+    expect(
+      events.flatMap((event) =>
+        event._tag === 'ToolCallFinished'
+          ? [{ nested: !!event.nested, outcome: event.outcome }]
+          : [],
+      ),
+    ).toEqual([
+      {
+        nested: true,
+        outcome: {
+          _tag: 'Completed',
+          content: 'Success. Updated the following files:\nM fixture.txt\n',
+        },
+      },
+      {
+        nested: false,
+        outcome: {
+          _tag: 'Completed',
+          content: 'Script completed.\nSuccess. Updated the following files:\nM fixture.txt\n',
+        },
+      },
+    ])
   }))

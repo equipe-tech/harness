@@ -29,11 +29,11 @@ export const threadSettingsUpdate =
         catalog.find(id),
         Option.match({
           onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-          onSome: ({ cwd, model, thinking, speed, toolMode }) =>
+          onSome: ({ cwd, model, thinking, speed }) =>
             Effect.succeed({
               cwd,
-              saved: { model, thinking, speed, toolMode },
-              selection: { model, thinking, speed, toolMode, ...changes },
+              saved: { model, thinking, speed },
+              selection: { model, thinking, speed, ...changes },
             }),
         }),
       )
@@ -62,7 +62,7 @@ export const threadSettingsUpdate =
             Effect.provideContext(provider),
           )
 
-          yield* catalog.updateSettings(id, { ...chosen, toolMode: current.selection.toolMode })
+          yield* catalog.updateSettings(id, chosen)
         }).pipe(Effect.scoped),
       ).pipe(
         Effect.catchTag('ThreadLockError', ({ reason }) =>

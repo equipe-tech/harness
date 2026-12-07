@@ -28,7 +28,7 @@ const delegateThree = () =>
     toolCall('delegate', 'task-files', { task: ' Count the files. ' }),
     toolCall('delegate', 'task-tests', { task: 'Count the tests.' }),
     toolCall('delegate', 'task-lines', { task: 'Count the lines.' }),
-    toolCall('sample'),
+    toolCall('exec', 'sample', { code: 'await tools.sample({})' }),
     responseEnded('ToolUse'),
   )
 
@@ -75,7 +75,8 @@ test('parks the run for delegated tasks and continues it with each worker result
       expect(provider.requests).toHaveLength(1)
 
       expect(provider.requestAt(0).tools.map(({ name }) => name)).toEqual([
-        'sample',
+        'exec',
+        'wait',
         'ask',
         'delegate',
       ])
@@ -144,7 +145,7 @@ test('parks the run for delegated tasks and continues it with each worker result
         {
           _tag: 'ToolResult',
           toolCallId: 'sample',
-          outcome: { _tag: 'Completed', content: 'sampled' },
+          outcome: { _tag: 'Completed', content: 'Script completed.\nsampled' },
         },
       ])
 
@@ -205,7 +206,7 @@ test('does not offer or park delegate when composition leaves delegation out', a
 
       const events = yield* store.read(thread)
 
-      expect(provider.requestAt(0).tools.map(({ name }) => name)).toEqual(['sample', 'ask'])
+      expect(provider.requestAt(0).tools.map(({ name }) => name)).toEqual(['exec', 'wait', 'ask'])
       expect(provider.requests).toHaveLength(2)
       expect(events.some(({ _tag }) => _tag === 'TaskDelegated')).toBe(false)
       expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded' })

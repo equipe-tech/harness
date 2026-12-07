@@ -14,6 +14,7 @@ import { makeToolPipeline } from '@harness/agent-loop/tool-pipeline'
 import { ToolRegistry, ToolStopped, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import type { Tool, ToolStop } from '@harness/agent-loop/tool-registry'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { rgPath } from '@vscode/ripgrep'
 import {
   Deferred,
@@ -60,16 +61,6 @@ const stopAt = (ready: Effect.Effect<void>): ToolStop => ({
 
 const stopNow = stopAt(Effect.void)
 
-const idFrom = (value: string) => {
-  const id = /Process running with session ID (\d+)/.exec(value)?.[1]
-
-  if (id === undefined) {
-    throw new Error(`Expected a command session ID: ${value}`)
-  }
-
-  return Number(id)
-}
-
 const toolResult = (request: ModelRequest, id: string) => {
   const result = request.messages.find(
     (message) => message._tag === 'ToolResult' && message.toolCallId === id,
@@ -80,11 +71,11 @@ const toolResult = (request: ModelRequest, id: string) => {
     : undefined
 }
 
-const withDirectory = async (body: (directory: string) => Promise<void>) => {
+const withDirectory = async <A>(body: (directory: string) => Promise<A>) => {
   const directory = await mkdtemp(join(tmpdir(), 'harness-command-tools-'))
 
   try {
-    await body(directory)
+    return await body(directory)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -499,7 +490,6 @@ const loopLayer = (
         thinking: 'off',
         speed: 'standard',
         systemPrompt: 'Run a test command.',
-        toolMode: 'direct',
       }),
       directories,
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
@@ -521,7 +511,9 @@ test('does not launch a command whose working directory resolves after an interr
       () =>
         requests++ === 0
           ? Stream.make(
-              call('exec_command', 'exec', { ...shell, cmd: ': > launched' }),
+              call('exec', 'exec', {
+                code: 'await tools.exec_command({ shell: "/bin/sh", login: false, cmd: ": > launched" })',
+              }),
               end('ToolUse'),
             )
           : Stream.make(end('Stop')),
@@ -555,42 +547,70 @@ test('does not launch a command whose working directory resolves after an interr
       }).pipe(Effect.scoped, Effect.provide(layer), hangGuard),
     )
 
+    expect(
+      events.flatMap((event) =>
+        event._tag === 'ToolCallStarted' ||
+        event._tag === 'ToolCallFinished' ||
+        event._tag === 'CellStarted'
+          ? [event._tag]
+          : [],
+      ),
+    ).toEqual(['ToolCallStarted', 'ToolCallFinished'])
+
     expect(events.find(({ _tag }) => _tag === 'ToolCallFinished')).toMatchObject({
+      toolCallId: 'exec',
       outcome: { _tag: 'Cancelled' },
     })
 
     expect(await Bun.file(join(cwd, 'launched')).exists()).toBe(false)
   }))
 
+const openedSessions = (events: ReadonlyArray<ThreadEvent>) =>
+  events.flatMap((event) => (event._tag === 'CommandSessionOpened' ? [event.sessionId] : []))
+
 const collectAfter = (
   yieldTime: number,
-  stopRun: (loop: typeof AgentLoop.Service, cwd: string) => Effect.Effect<void, unknown>,
+  stopRun: (
+    loop: typeof AgentLoop.Service,
+    store: typeof ThreadStore.Service,
+    cwd: string,
+    remember: (sessionId: number) => void,
+  ) => Effect.Effect<void, unknown>,
 ) =>
   withDirectory(async (cwd) => {
-    let final: ModelRequest | undefined
+    const requests: Array<ModelRequest> = []
+    let remembered: number | undefined
 
     const stream = (request: ModelRequest) => {
-      final = request
+      requests.push(request)
 
-      const launched = toolResult(request, 'exec')
+      const launched = toolResult(request, 'launch')
 
       if (launched === undefined) {
         return Stream.make(
-          call('exec_command', 'exec', {
-            ...shell,
-            cmd: ': > ready; read text; printf "collected:%s" "$text"; exit 11',
-            yield_time_ms: yieldTime,
+          call('exec', 'launch', {
+            code: [
+              `const launched = await tools.exec_command(${JSON.stringify({
+                ...shell,
+                cmd: ': > ready; read text; printf "collected:%s" "$text"; exit 11',
+                yield_time_ms: yieldTime,
+              })});`,
+              'text(launched.session_id);',
+            ].join('\n'),
           }),
           end('ToolUse'),
         )
       }
 
       if (toolResult(request, 'write') === undefined) {
+        const session = /^Script completed\.\n(\d+)$/.exec(launched)?.[1] ?? remembered
+
         return Stream.make(
-          call('write_stdin', 'write', {
-            session_id: idFrom(launched),
-            chars: 'payload\n',
-            yield_time_ms: 30_000,
+          call('exec', 'write', {
+            code: [
+              `const written = await tools.write_stdin({ session_id: ${session}, chars: "payload\\n", yield_time_ms: 30000 });`,
+              '[written.exit_code, written.original_token_count, written.output]',
+            ].join('\n'),
           }),
           end('ToolUse'),
         )
@@ -601,49 +621,108 @@ const collectAfter = (
 
     const program = Effect.gen(function* () {
       const loop = yield* AgentLoop
+      const store = yield* ThreadStore
 
       yield* loop.submit(threadId, 'Start a command.', 'Interrupt')
 
-      const stopping = yield* Effect.forkScoped(stopRun(loop, cwd), { startImmediately: true })
+      const stopping = yield* Effect.forkScoped(
+        stopRun(loop, store, cwd, (sessionId) => {
+          remembered = sessionId
+        }),
+        { startImmediately: true },
+      )
 
       yield* loop.run(threadId)
 
       yield* Fiber.join(stopping)
+
+      return yield* store.read(threadId)
     })
 
-    await Effect.runPromise(
+    const events = await Effect.runPromise(
       program.pipe(Effect.scoped, Effect.provide(loopLayer(cwd, stream)), hangGuard),
     )
 
-    if (final === undefined) {
-      throw new Error('No model requests.')
+    const [opened, ...others] = openedSessions(events)
+
+    if (opened === undefined) {
+      throw new Error('Expected an opened command session.')
     }
 
-    expect(toolResult(final, 'write')).toMatch(
-      /Process exited with code 11\nOriginal token count: 5\nOutput:\ncollected:payload$/,
-    )
+    expect(others).toEqual([])
+
+    expect(
+      events.flatMap((event) =>
+        event._tag === 'CommandSessionClosed'
+          ? [{ id: event.sessionId, reason: event.reason }]
+          : [],
+      ),
+    ).toEqual([{ id: opened, reason: 'Exited' }])
+
+    expect(requests.at(-1)?.messages.at(-1)).toMatchObject({
+      _tag: 'ToolResult',
+      toolCallId: 'write',
+      outcome: { _tag: 'Completed', content: 'Script completed.\n[11,5,"collected:payload"]' },
+    })
+
+    return { events, requests, opened }
   })
 
-test('agent-loop collects an exec session after deadline yield', () =>
-  collectAfter(250, () => Effect.void))
+test('agent-loop collects an exec session after deadline yield', async () => {
+  const { requests, opened } = await collectAfter(250, () => Effect.void)
 
-test('agent-loop collects an exec session after interrupt', () =>
-  collectAfter(30_000, (loop, cwd) =>
-    marker(cwd, 'ready').pipe(
-      Effect.andThen(loop.submit(threadId, 'Collect the command.', 'Interrupt')),
-      Effect.asVoid,
-    ),
-  ))
+  expect(requests[1]?.messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    toolCallId: 'launch',
+    outcome: { _tag: 'Completed', content: `Script completed.\n${opened}` },
+  })
+})
 
-test('agent-loop collects an exec session in a new run after cancel', () =>
-  collectAfter(30_000, (loop, cwd) =>
+test('agent-loop collects an exec session in a new run after cancel', async () => {
+  const { events, requests, opened } = await collectAfter(30_000, (loop, store, cwd, remember) =>
     marker(cwd, 'ready').pipe(
       Effect.andThen(loop.cancel(threadId)),
+      Effect.andThen(store.read(threadId)),
+      Effect.tap((events) =>
+        Effect.forEach(openedSessions(events), (id) => Effect.sync(() => remember(id))),
+      ),
       Effect.andThen(loop.submit(threadId, 'Collect the command.', 'FollowUp')),
       Effect.andThen(loop.run(threadId)),
       Effect.asVoid,
     ),
-  ))
+  )
+
+  const cancelledRun = requests[0]?.runId
+
+  const finished = events.flatMap((event) =>
+    event._tag === 'ToolCallFinished' && event.runId === cancelledRun ? [event] : [],
+  )
+
+  expect(finished.filter(({ nested }) => nested !== undefined)).toMatchObject([
+    {
+      outcome: {
+        _tag: 'Completed',
+        content: { session_id: opened, original_token_count: 0, truncated_tokens: 0, output: '' },
+      },
+    },
+  ])
+
+  expect(finished.filter(({ nested }) => nested === undefined)).toMatchObject([
+    {
+      toolCallId: 'launch',
+      outcome: {
+        _tag: 'Completed',
+        content: expect.stringMatching(/^Script running with cell ID [\w-]+$/),
+      },
+    },
+  ])
+
+  expect(
+    events.filter((event) => event._tag === 'CellEnded' && event.runId === cancelledRun),
+  ).toMatchObject([{ status: 'Interrupted' }])
+
+  expect(requests[1]?.runId).not.toBe(cancelledRun)
+})
 
 const commandPipeline = (...additionalTools: Array<Tool>) =>
   Effect.gen(function* () {

@@ -74,8 +74,7 @@ export class AgentLoop extends Context.Service<
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
-      const toolMode = settings.toolMode === 'direct' ? 'direct' : 'code'
-      const tools = modelToolDefinitions(registry.definitions, delegation !== undefined)[toolMode]
+      const tools = modelToolDefinitions(registry.definitions, delegation !== undefined)
       const reserved = new Set([askTool.name, delegateTool.name])
 
       const workTools = ToolRegistry.of({
@@ -156,36 +155,33 @@ export class AgentLoop extends Context.Service<
 
             const restarted = restartedCells(history, run.id)
 
-            const modelTools =
-              toolMode === 'direct'
-                ? workTools
-                : ToolRegistry.make(
-                    codeModeTools(
-                      cells,
-                      owner,
-                      restarted,
-                      workTools.definitions,
-                      (cellId, call, project) =>
-                        nested(
-                          threadId,
-                          run,
-                          {
-                            toolCallId: ToolCallId.make(crypto.randomUUID()),
-                            name: call.name,
-                            arguments: call.arguments,
-                            nested: { cellId, line: call.line },
-                          },
-                          project,
-                        ).pipe(
-                          Effect.mapError(
-                            () =>
-                              new ToolFailure({
-                                message: 'Could not record the nested tool call.',
-                              }),
-                          ),
-                        ),
+            const modelTools = ToolRegistry.make(
+              codeModeTools(
+                cells,
+                owner,
+                restarted,
+                workTools.definitions,
+                (cellId, call, project) =>
+                  nested(
+                    threadId,
+                    run,
+                    {
+                      toolCallId: ToolCallId.make(crypto.randomUUID()),
+                      name: call.name,
+                      arguments: call.arguments,
+                      nested: { cellId, line: call.line },
+                    },
+                    project,
+                  ).pipe(
+                    Effect.mapError(
+                      () =>
+                        new ToolFailure({
+                          message: 'Could not record the nested tool call.',
+                        }),
                     ),
-                  )
+                  ),
+              ),
+            )
 
             const request = yield* prepareRequest(
               threadId,

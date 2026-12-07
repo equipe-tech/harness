@@ -16,7 +16,6 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 
 import {
   backendLayer,
-  call,
   execute,
   item,
   message,
@@ -26,6 +25,9 @@ import {
   switchAccount,
   terminal,
 } from '../src/provider-codex.fixture.ts'
+
+const cell = (id: string, input: string) =>
+  item({ type: 'custom_tool_call', name: 'exec', call_id: id, input, status: 'completed' })
 
 test('rejects minimal thinking for GPT-5.6 Luna without sending a request', async () => {
   const input = { ...request, model: 'gpt-5.6-luna', thinking: 'minimal' } as const
@@ -46,6 +48,7 @@ test('rejects minimal thinking for GPT-5.6 Luna without sending a request', asyn
 })
 
 test('runs a tool before the Codex response ends and replays the committed result through the router', async () => {
+  const lookup = 'text(JSON.stringify(await tools.lookup({ color: "teal" })))'
   const requests: Array<unknown> = []
   const accounts: Array<string | null> = []
 
@@ -64,7 +67,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
             return sse(message('The value is teal.') + terminal)
           }
 
-          const stream = Stream.make(call('call_color', '{"color":"teal"}')).pipe(
+          const stream = Stream.make(cell('call_color', lookup)).pipe(
             Stream.concat(Stream.fromEffect(Deferred.await(called).pipe(Effect.as(terminal)))),
             Stream.map((frame) => encoder.encode(frame)),
             Stream.toReadableStream(),
@@ -96,7 +99,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
           ThreadStore.sqlite(':memory:'),
           ToolWorkingDirectory.layer(process.cwd()),
           ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-          Layer.succeed(ModelSettings, { ...request, toolMode: 'direct' }),
+          Layer.succeed(ModelSettings, request),
         ]),
       )
 
@@ -121,8 +124,12 @@ test('runs a tool before the Codex response ends and replays the committed resul
     input: [
       { role: 'developer', content: 'Test prompt' },
       { role: 'user', content: 'Look up teal.' },
-      { type: 'function_call', call_id: 'call_color', arguments: '{"color":"teal"}' },
-      { type: 'function_call_output', call_id: 'call_color', output: '{"seen":{"color":"teal"}}' },
+      { type: 'custom_tool_call', name: 'exec', call_id: 'call_color', input: lookup },
+      {
+        type: 'custom_tool_call_output',
+        call_id: 'call_color',
+        output: 'Script completed.\n{"seen":{"color":"teal"}}',
+      },
     ],
   })
 
@@ -133,16 +140,16 @@ test('runs a tool before the Codex response ends and replays the committed resul
       items: [
         {
           _tag: 'ToolCall',
-          name: 'lookup',
+          name: 'exec',
           toolCallId: 'call_color',
-          arguments: { color: 'teal' },
+          arguments: { code: lookup },
         },
       ],
     },
     {
       _tag: 'ToolResult',
       toolCallId: 'call_color',
-      outcome: { _tag: 'Completed', content: { seen: { color: 'teal' } } },
+      outcome: { _tag: 'Completed', content: 'Script completed.\n{"seen":{"color":"teal"}}' },
     },
     { _tag: 'ModelResponse', items: [{ _tag: 'AssistantText', text: 'The value is teal.' }] },
   ])
@@ -240,7 +247,7 @@ const accountLoop = (
       bodies.push(yield* Effect.promise(() => input.text()))
 
       return accounts.length === 1
-        ? sse(call('call_switch', '{}') + terminal)
+        ? sse(cell('call_switch', 'await tools.lookup({})') + terminal)
         : sse(message('Done.') + terminal)
     }),
   )
@@ -263,7 +270,7 @@ const accountLoop = (
       ToolWorkingDirectory.layer(process.cwd()),
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       store,
-      Layer.succeed(ModelSettings, { ...request, toolMode: 'direct' }),
+      Layer.succeed(ModelSettings, request),
     ]),
     Layer.provideMerge(codex),
   )

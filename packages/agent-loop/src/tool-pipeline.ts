@@ -58,7 +58,6 @@ export const makeToolPipeline = (
     run: ToolRun,
     call: ToolInvocation,
     stop: Deferred.Deferred<void>,
-    direct: boolean,
     onDiscard: (discard: Effect.Effect<void>) => void,
   ) {
     const { threadId, runId, toolCallId } = identity
@@ -137,7 +136,7 @@ export const makeToolPipeline = (
 
               const context = { ...identity, workingDirectory }
 
-              return Effect.map(invoke.run(context, control, direct), (content) => ({
+              return Effect.map(invoke.run(context, control), (content) => ({
                 _tag: 'Completed',
                 content,
               }))
@@ -177,8 +176,8 @@ export const makeToolPipeline = (
       Effect.gen(function* () {
         const { toolCallId, nested } = call
         const runId = run.id
-        const direct = { threadId, runId, toolCallId }
-        const identity = nested ? { ...direct, nested } : direct
+        const topLevel = { threadId, runId, toolCallId }
+        const identity = nested ? { ...topLevel, nested } : topLevel
         let discard = Effect.void
 
         if (nested) {
@@ -193,7 +192,7 @@ export const makeToolPipeline = (
         return yield* Effect.gen(function* () {
           const exit = yield* Effect.exit(
             restore(
-              runTool(identity, run, call, stop, !nested && project !== undefined, (release) => {
+              runTool(identity, run, call, stop, (release) => {
                 discard = release
               }),
             ),

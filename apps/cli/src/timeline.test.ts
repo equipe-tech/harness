@@ -230,7 +230,7 @@ const scenario = async () => {
       Stream.make(
         { _tag: 'TextDelta', text: 'Reading the marker.' },
         assistantText('Reading the marker.'),
-        toolCall('read', 'read-marker', { path: 'marker.txt' }),
+        toolCall('exec', 'read-marker', { code: 'text(await tools.read({ path: "marker.txt" }))' }),
         { ...responseEnded('ToolUse'), usage },
       ),
     () => Stream.make(assistantText('Found the marker.'), { ...responseEnded(), usage }),
@@ -245,7 +245,6 @@ const scenario = async () => {
     thinking: 'low',
     speed: 'standard',
     systemPrompt: 'Read the marker.',
-    toolMode: 'direct',
   }).pipe(
     Layer.provide([
       provider.layer,
@@ -284,8 +283,16 @@ test('runs a work tool in the project and observes each committed event in order
   expect(observed.events).toContainEqual(
     expect.objectContaining({
       _tag: 'ToolCallFinished',
-      toolCallId: 'read-marker',
+      nested: expect.objectContaining({ line: 1 }),
       outcome: { _tag: 'Completed', content: 'marker from the project\n' },
+    }),
+  )
+
+  expect(observed.events).toContainEqual(
+    expect.objectContaining({
+      _tag: 'ToolCallFinished',
+      toolCallId: 'read-marker',
+      outcome: { _tag: 'Completed', content: 'Script completed.\nmarker from the project\n' },
     }),
   )
 
@@ -311,11 +318,21 @@ test('prints committed assistant text only when no delta was printed for its res
     }
   }
 
+  const cell = observed.events.find((event) => event._tag === 'CellStarted')?.cellId.slice(0, 8)
+
+  const [nested] = observed.events.flatMap((event) =>
+    event._tag === 'ToolCallStarted' && event.nested ? [event.toolCallId.slice(0, 12)] : [],
+  )
+
   expect(printed).toEqual([
     'Input accepted.',
     'Reading the marker.',
-    'Call read (read-marker): {"path":"marker.txt"}',
-    'Result (read-marker) Completed: marker from the project',
+    String.raw`Call exec (read-marker): {"code":"text(await tools.read({ path: \"marker.txt\" }))"}`,
+    `Cell ${cell} started.`,
+    `  Cell ${cell}, line 1: Call read (${nested}): {"path":"marker.txt"}`,
+    `  Cell ${cell}, line 1: Result (${nested}) Completed: marker from the project`,
+    `Cell ${cell} Completed.`,
+    'Result (read-marker) Completed: Script completed. marker from the project',
     'Found the marker.',
   ])
 })

@@ -25,11 +25,18 @@ import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolLockMode } from './tool-registry.ts'
 
+const exec = (id: string, code: string) => toolCall('exec', id, { code })
+
 test('reports invalid arguments to the model without starting the tool', async () => {
   let invoked = false
 
   const provider = scriptedProvider([
-    () => Stream.make(toolCall('lookup', 'lookup', { path: 42 }), responseEnded('ToolUse')),
+    () =>
+      Stream.make(
+        toolCall('exec', 'invalid', { code: 42 }),
+        exec('lookup', 'await tools.lookup({ path: 42 })'),
+        responseEnded('ToolUse'),
+      ),
     stop,
   ])
 
@@ -61,24 +68,57 @@ test('reports invalid arguments to the model without starting the tool', async (
   )
 
   expect(invoked).toBe(false)
-  expect(events.some((event) => event._tag === 'ToolCallStarted')).toBe(false)
 
-  expect(provider.requestAt(1).messages.find(({ _tag }) => _tag === 'ToolResult')).toMatchObject({
-    outcome: {
-      _tag: 'Failed',
-      message: expect.stringMatching(/Invalid arguments for lookup:.*path/s),
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallStarted' && !event.nested ? [event.toolCallId] : [],
+    ),
+  ).toEqual([ToolCallId.make('lookup')])
+
+  expect(events.filter((event) => event._tag === 'ToolCallFinished' && event.nested)).toMatchObject(
+    [
+      {
+        nested: { line: 1 },
+        outcome: {
+          _tag: 'Failed',
+          message: expect.stringMatching(/^Invalid arguments for lookup:.*path/s),
+        },
+      },
+    ],
+  )
+
+  expect(
+    provider.requestAt(1).messages.filter((message) => message._tag === 'ToolResult'),
+  ).toMatchObject([
+    {
+      toolCallId: 'invalid',
+      outcome: {
+        _tag: 'Failed',
+        message: expect.stringMatching(/^Invalid arguments for exec:.*code/s),
+      },
     },
-  })
+    {
+      toolCallId: 'lookup',
+      outcome: {
+        _tag: 'Failed',
+        message: expect.stringMatching(
+          /^Script failed on line 1: Invalid arguments for lookup:.*path/s,
+        ),
+      },
+    },
+  ])
 })
 
-const dumpOutputs = async (parent: string, run: () => Effect.Effect<Schema.Json, ToolFailure>) => {
+const dumpCode = '// @exec: {"max_output_tokens":30000}\ntext(await tools.dump({}))'
+
+const dumpOutputs = async (
+  parent: string,
+  run: () => Effect.Effect<Schema.Json, ToolFailure>,
+  code = dumpCode,
+) => {
   const provider = scriptedProvider([
     () =>
-      Stream.make(
-        toolCall('dump', 'first_dump'),
-        toolCall('dump', 'second_dump'),
-        responseEnded('ToolUse'),
-      ),
+      Stream.make(exec('first_dump', code), exec('second_dump', code), responseEnded('ToolUse')),
     stop,
   ])
 
@@ -124,14 +164,14 @@ test('saves complete oversized outputs in one thread directory and gives the mod
     const other = spillPath(second)
 
     expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(51_200)
-    expect(preview).toMatch(/^📘+\n\[Output truncated/u)
+    expect(preview).toMatch(/^Script completed\.\n📘+\n\[Output truncated/u)
     expect(dirname(path)).toBe(dirname(other.path))
     expect(basename(path)).toMatch(/^first_dump-/)
     expect(basename(other.path)).toMatch(/^second_dump-/)
 
-    expect(await readFile(path, 'utf8')).toBe(output)
+    expect(await readFile(path, 'utf8')).toBe(`Script completed.\n${output}`)
 
-    expect(await readFile(other.path, 'utf8')).toBe(output)
+    expect(await readFile(other.path, 'utf8')).toBe(`Script completed.\n${output}`)
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
@@ -151,7 +191,7 @@ test('reports a successful preview when the full output cannot be saved', async 
     expect(first?.outcome).toMatchObject({
       _tag: 'Completed',
       content: expect.stringMatching(
-        /^line\n[\s\S]+\[Output truncated\. Could not save the full output\.\]$/,
+        /^Script completed\.\nline\n[\s\S]+\[Output truncated\. Could not save the full output\.\]$/,
       ),
     })
 
@@ -166,11 +206,18 @@ test('keeps an oversized tool failure failed when its spill cannot be saved', as
 
   const blocked = join(parent, 'not-a-directory')
 
+  const code = [
+    '// @exec: {"max_output_tokens":30000}',
+    'await tools.dump({}).catch((error) => { text(error.message); throw error })',
+  ].join('\n')
+
   try {
     await writeFile(blocked, 'unchanged')
 
-    const [first] = await dumpOutputs(blocked, () =>
-      Effect.fail(new ToolFailure({ message: '📘'.repeat(20_000) })),
+    const [first] = await dumpOutputs(
+      blocked,
+      () => Effect.fail(new ToolFailure({ message: '📘'.repeat(20_000) })),
+      code,
     )
 
     const outcome = first?.outcome
@@ -180,26 +227,12 @@ test('keeps an oversized tool failure failed when its spill cannot be saved', as
     }
 
     expect(outcome.message).toMatch(
-      /^📘+\n\[Output truncated\. Could not save the full output\.\]$/u,
+      /^Script failed on line 2: 📘+\n📘+\n\[Output truncated\. Could not save the full output\.\]$/u,
     )
 
     expect(Buffer.byteLength(outcome.message)).toBeLessThanOrEqual(51_200)
 
     expect(await readFile(blocked, 'utf8')).toBe('unchanged')
-  } finally {
-    await rm(parent, { recursive: true, force: true })
-  }
-})
-
-test('keeps structured tool output structured even above the text cap', async () => {
-  const output = { rows: ['data'.repeat(20_000)] }
-
-  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
-
-  try {
-    const [first] = await dumpOutputs(parent, () => Effect.succeed(output))
-
-    expect(first?.outcome).toEqual({ _tag: 'Completed', content: output })
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
@@ -216,7 +249,7 @@ test('starts a tool before its response ends', async () => {
 
   const provider = scriptedProvider([
     () =>
-      Stream.make(toolCall('read')).pipe(
+      Stream.make(exec('read', 'text(await tools.read({}))')).pipe(
         Stream.concat(
           Stream.fromEffect(Deferred.await(started).pipe(Effect.as(responseEnded('ToolUse')))),
         ),
@@ -274,18 +307,29 @@ test('starts a tool before its response ends', async () => {
     }),
   )
 
-  expect(committed).toEqual(['InputQueued', 'InputAccepted', 'ItemCompleted', 'ToolCallStarted'])
+  expect(committed).toEqual([
+    'InputQueued',
+    'InputAccepted',
+    'ItemCompleted',
+    'ToolCallStarted',
+    'CellStarted',
+    'ToolCallStarted',
+  ])
 
   expect(events.map((event) => event._tag).filter((tag) => tag !== 'ResponseEnded')).toEqual([
     'InputQueued',
     'InputAccepted',
     'ItemCompleted',
     'ToolCallStarted',
+    'CellStarted',
+    'ToolCallStarted',
+    'ToolCallFinished',
+    'CellEnded',
     'ToolCallFinished',
     'RunEnded',
   ])
 
-  expect(events.map((event) => event.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+  expect(events.map((event) => event.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 
   expect(provider.requests).toHaveLength(2)
   expect(responseEnds(continuation)).toEqual([provider.requestAt(0).responseId])
@@ -296,7 +340,23 @@ test('starts a tool before its response ends', async () => {
   ])
 
   expect(events.slice(-2).map((event) => event._tag)).toEqual(['ResponseEnded', 'RunEnded'])
+
+  expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    toolCallId: 'read',
+    outcome: { _tag: 'Completed', content: 'Script completed.\ncontents' },
+  })
 })
+
+const nestedStarted = (events: ReadonlyArray<ThreadEvent>, name: string) =>
+  events.some((event) => event._tag === 'ToolCallStarted' && event.nested?.name === name)
+
+const awaitEvents = (
+  store: typeof ThreadStore.Service,
+  until: (events: ReadonlyArray<ThreadEvent>) => boolean,
+) => Effect.yieldNow.pipe(Effect.andThen(store.read(thread)), Effect.repeat({ until }))
+
+const cell = (name: string) => exec(name, `text(await tools.${name}({}))`)
 
 test('runs parallel tools together and an exclusive tool alone', async () => {
   const readers = Deferred.makeUnsafe<void>()
@@ -335,11 +395,11 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
 
   const provider = scriptedProvider([
     () =>
-      Stream.make(toolCall('first'), toolCall('second')).pipe(
+      Stream.make(cell('first'), cell('second')).pipe(
         Stream.concat(
           Stream.fromEffect(
             Effect.all([Deferred.await(firstStarted), Deferred.await(secondStarted)]).pipe(
-              Effect.as(toolCall('exclusive')),
+              Effect.as(cell('exclusive')),
             ),
           ),
         ),
@@ -347,7 +407,7 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
           Stream.fromEffect(
             signal(exclusiveQueued).pipe(
               Effect.andThen(Deferred.await(exclusiveStarted)),
-              Effect.as(toolCall('late')),
+              Effect.as(cell('late')),
             ),
           ),
         ),
@@ -370,6 +430,7 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
     tools,
     Effect.gen(function* () {
       const loop = yield* AgentLoop
+      const store = yield* ThreadStore
 
       yield* loop.submit(thread, 'run the tools', 'Interrupt')
 
@@ -377,9 +438,13 @@ test('runs parallel tools together and an exclusive tool alone', async () => {
 
       yield* Deferred.await(exclusiveQueued)
 
+      yield* awaitEvents(store, (events) => nestedStarted(events, 'exclusive'))
+
       yield* signal(readers)
 
       yield* Deferred.await(lateQueued)
+
+      yield* awaitEvents(store, (events) => nestedStarted(events, 'late'))
 
       yield* signal(exclusive)
 
@@ -400,7 +465,12 @@ test('completes sibling tool calls after a tool defects', async () => {
   const siblingRelease = Deferred.makeUnsafe<void>()
 
   const provider = scriptedProvider([
-    () => Stream.make(toolCall('defective'), toolCall('sibling'), responseEnded('ToolUse')),
+    () =>
+      Stream.make(
+        exec('defective', 'text(await tools.defective({}))'),
+        exec('sibling', 'text(await tools.sibling({}))'),
+        responseEnded('ToolUse'),
+      ),
     stop,
   ])
 
@@ -431,14 +501,10 @@ test('completes sibling tool calls after a tool defects', async () => {
 
       const running = yield* loop.run(thread).pipe(Effect.forkScoped)
 
-      yield* Effect.yieldNow.pipe(
-        Effect.andThen(store.read(thread)),
-        Effect.repeat({
-          until: (events) =>
-            events.some(
-              (event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'defective',
-            ),
-        }),
+      yield* awaitEvents(store, (events) =>
+        events.some(
+          (event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'defective',
+        ),
       )
 
       yield* signal(siblingRelease)
@@ -449,16 +515,26 @@ test('completes sibling tool calls after a tool defects', async () => {
     }),
   )
 
-  expect(events.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
-    { toolCallId: 'defective', outcome: { _tag: 'Failed' } },
-    { toolCallId: 'sibling', outcome: { _tag: 'Completed', content: 'sibling result' } },
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallFinished' && event.nested ? [event.outcome] : [],
+    ),
+  ).toEqual([
+    { _tag: 'Failed', message: 'Tool execution failed' },
+    { _tag: 'Completed', content: 'sibling result' },
   ])
 
   expect(
     provider.requestAt(1).messages.filter((message) => message._tag === 'ToolResult'),
   ).toMatchObject([
-    { toolCallId: 'defective', outcome: { _tag: 'Failed' } },
-    { toolCallId: 'sibling', outcome: { _tag: 'Completed', content: 'sibling result' } },
+    {
+      toolCallId: 'defective',
+      outcome: { _tag: 'Failed', message: 'Script failed on line 1: Tool execution failed' },
+    },
+    {
+      toolCallId: 'sibling',
+      outcome: { _tag: 'Completed', content: 'Script completed.\nsibling result' },
+    },
   ])
 })
 
@@ -466,12 +542,16 @@ test('delivers tool results in call order after reverse completion', async () =>
   const firstStarted = Deferred.makeUnsafe<void>()
   const firstRelease = Deferred.makeUnsafe<void>()
   const secondReturned = Deferred.makeUnsafe<void>()
+  const firstCode = 'text(await tools.first({}))'
+  const secondCode = 'text(await tools.second({}))'
 
   const provider = scriptedProvider([
     () =>
-      Stream.make(assistantText('reading'), toolCall('first')).pipe(
+      Stream.make(assistantText('reading'), exec('first', firstCode)).pipe(
         Stream.concat(
-          Stream.fromEffect(Deferred.await(firstStarted).pipe(Effect.as(toolCall('second')))),
+          Stream.fromEffect(
+            Deferred.await(firstStarted).pipe(Effect.as(exec('second', secondCode))),
+          ),
         ),
         Stream.concat(Stream.make(responseEnded('ToolUse'))),
       ),
@@ -503,14 +583,8 @@ test('delivers tool results in call order after reverse completion', async () =>
 
       yield* Deferred.await(secondReturned)
 
-      yield* Effect.yieldNow.pipe(
-        Effect.andThen(store.read(thread)),
-        Effect.repeat({
-          until: (events) =>
-            events.some(
-              (event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'second',
-            ),
-        }),
+      yield* awaitEvents(store, (events) =>
+        events.some((event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'second'),
       )
 
       yield* signal(firstRelease)
@@ -522,33 +596,46 @@ test('delivers tool results in call order after reverse completion', async () =>
   )
 
   const messages = provider.requestAt(1).messages
-  const finished = events.filter((event) => event._tag === 'ToolCallFinished')
 
-  expect(finished.map((event) => String(event.toolCallId))).toEqual(['second', 'first'])
+  const finished = events.flatMap((event) =>
+    event._tag === 'ToolCallFinished' && !event.nested ? [String(event.toolCallId)] : [],
+  )
 
-  expect(messages?.map((message) => message._tag)).toEqual([
+  expect(finished).toEqual(['second', 'first'])
+
+  expect(messages.map((message) => message._tag)).toEqual([
     'UserMessage',
     'ModelResponse',
     'ToolResult',
     'ToolResult',
   ])
 
-  expect(messages?.find((message) => message._tag === 'ModelResponse')?.items).toEqual([
+  expect(messages.find((message) => message._tag === 'ModelResponse')?.items).toEqual([
     { _tag: 'AssistantText', text: 'reading' },
-    { _tag: 'ToolCall', toolCallId: ToolCallId.make('first'), name: 'first', arguments: {} },
-    { _tag: 'ToolCall', toolCallId: ToolCallId.make('second'), name: 'second', arguments: {} },
+    {
+      _tag: 'ToolCall',
+      toolCallId: ToolCallId.make('first'),
+      name: 'exec',
+      arguments: { code: firstCode },
+    },
+    {
+      _tag: 'ToolCall',
+      toolCallId: ToolCallId.make('second'),
+      name: 'exec',
+      arguments: { code: secondCode },
+    },
   ])
 
-  expect(messages?.filter((message) => message._tag === 'ToolResult')).toEqual([
+  expect(messages.filter((message) => message._tag === 'ToolResult')).toEqual([
     {
       _tag: 'ToolResult',
       toolCallId: ToolCallId.make('first'),
-      outcome: { _tag: 'Completed', content: 'one' },
+      outcome: { _tag: 'Completed', content: 'Script completed.\none' },
     },
     {
       _tag: 'ToolResult',
       toolCallId: ToolCallId.make('second'),
-      outcome: { _tag: 'Completed', content: 'two' },
+      outcome: { _tag: 'Completed', content: 'Script completed.\ntwo' },
     },
   ])
 })

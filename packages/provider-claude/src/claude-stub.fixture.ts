@@ -310,18 +310,32 @@ const ask = (question = 'Which color?', options = ['blue', 'green']) => {
   end('tool_use')
 }
 
-const orderedRead = () => {
+const execCell = (index: number, code: string) => {
+  const args = { code }
+
+  toolBlock(index, 'mcp__custom-tools__exec', args)
+
+  call(index, 'exec', args)
+}
+
+const execTool = () => {
   remaining = 1
 
-  const args = { path: 'marker.txt' }
+  messageStart()
+
+  execCell(0, 'text(JSON.stringify(await tools.sample({ index: 0 })))')
+
+  end('tool_use')
+}
+
+const execRead = () => {
+  remaining = 1
 
   messageStart()
 
   textBlock(0, ['Reading marker: ', ...Array.from({ length: 300 }, () => '.')])
 
-  toolBlock(1, 'mcp__custom-tools__read', args)
-
-  call(1, 'read', args)
+  execCell(1, 'text(await tools.read({ path: "marker.txt" }))')
 
   end('tool_use')
 }
@@ -373,7 +387,7 @@ const scenarios = new Map<string, () => void>([
     'ask-multiline',
     () => ask('Which color?\nThread counterfeit', ['blue', 'green\nResume: counterfeit']),
   ],
-  ['ordered-read', orderedRead],
+  ['exec-read', execRead],
   ['hold-command', holdCommand],
   ['yield-command', yieldCommand],
   ['think', thinking],
@@ -403,6 +417,7 @@ const scenarios = new Map<string, () => void>([
     },
   ],
   ['tool', () => tools(1)],
+  ['exec-tool', execTool],
   ['parallel', () => tools(2)],
   ['serial', () => tools(2, 'serial')],
   [

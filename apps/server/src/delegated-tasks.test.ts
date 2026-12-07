@@ -41,7 +41,6 @@ const project = Effect.gen(function* () {
       model: 'stub',
       thinking: 'low',
       speed: 'standard',
-      toolMode: 'direct',
     }),
   ).pipe(Effect.provide(threadCatalogLayer(database)))
 

@@ -13,11 +13,13 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Layer, Schema } from 'effect'
 
 import { imageBase64, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
 import { definition, stubLayer, withStubLog } from '../src/provider-claude.fixture.ts'
 
+let execEvents: ReadonlyArray<ThreadEvent>
 let history: ReadonlyArray<ModelMessage>
 let unknownHistory: ReadonlyArray<ModelMessage>
 let coldHistory: ReadonlyArray<ModelMessage>
@@ -38,7 +40,6 @@ const loopLayer = (
           thinking: 'off',
           speed: 'standard',
           systemPrompt: 'Fixture',
-          toolMode: 'direct',
         }),
         ToolWorkingDirectory.layer(dirname(database)),
         ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
@@ -62,7 +63,7 @@ const roundTrip = (database: string, provider: ReturnType<typeof stubLayer>) =>
     const store = yield* ThreadStore
     const thread = ThreadId.make('e2e-claude')
 
-    yield* loop.submit(thread, 'tool', 'Interrupt')
+    yield* loop.submit(thread, 'exec-tool', 'Interrupt')
 
     yield* loop.run(thread)
 
@@ -72,10 +73,7 @@ const roundTrip = (database: string, provider: ReturnType<typeof stubLayer>) =>
 
     yield* loop.run(unknown)
 
-    return [
-      modelHistory(yield* store.read(thread)),
-      modelHistory(yield* store.read(unknown)),
-    ] as const
+    return [yield* store.read(thread), modelHistory(yield* store.read(unknown))] as const
   }).pipe(Effect.provide(loopLayer(database, provider)))
 
 beforeAll(async () => {
@@ -105,7 +103,9 @@ beforeAll(async () => {
     )
   })
 
-  history = output.known
+  execEvents = output.known
+
+  history = modelHistory(output.known)
 
   unknownHistory = output.unknown
 
@@ -191,26 +191,45 @@ test.each([
   })
 })
 
+const code = 'text(JSON.stringify(await tools.sample({ index: 0 })))'
+const cellOutput = 'Script completed.\n{"echoed":{"index":0}}'
+
 test('runs and commits an AgentLoop tool round through the Claude process', () => {
   expect(history).toMatchObject([
-    { _tag: 'UserMessage', attachments: [], text: 'tool' },
+    { _tag: 'UserMessage', attachments: [], text: 'exec-tool' },
     {
       _tag: 'ModelResponse',
-      items: [{ _tag: 'ToolCall', name: 'sample', toolCallId: 'toolu_0', arguments: { index: 0 } }],
+      items: [{ _tag: 'ToolCall', name: 'exec', toolCallId: 'toolu_0', arguments: { code } }],
     },
     {
       _tag: 'ToolResult',
       toolCallId: 'toolu_0',
-      outcome: { _tag: 'Completed', content: { echoed: { index: 0 } } },
+      outcome: { _tag: 'Completed', content: cellOutput },
     },
     {
       _tag: 'ModelResponse',
       items: [
         {
           _tag: 'AssistantText',
-          text: '[{"id":"mcp-10","value":"{\\"echoed\\":{\\"index\\":0}}","failed":false}]',
+          text: JSON.stringify([{ id: 'mcp-10', value: cellOutput, failed: false }]),
         },
       ],
+    },
+  ])
+
+  const [cellId] = execEvents.flatMap((event) =>
+    event._tag === 'CellStarted' && event.toolCallId === 'toolu_0' ? [event.cellId] : [],
+  )
+
+  expect(execEvents.filter((event) => 'nested' in event && event.nested)).toMatchObject([
+    {
+      _tag: 'ToolCallStarted',
+      nested: { cellId, line: 1, name: 'sample', arguments: { index: 0 } },
+    },
+    {
+      _tag: 'ToolCallFinished',
+      nested: { cellId, line: 1 },
+      outcome: { _tag: 'Completed', content: { echoed: { index: 0 } } },
     },
   ])
 })
@@ -222,15 +241,15 @@ test('imports the committed tool result with its call ID after reopening SQLite'
       {
         _tag: 'AssistantText',
         text: JSON.stringify([
-          { type: 'user', content: [{ type: 'text', text: 'tool' }] },
+          { type: 'user', content: [{ type: 'text', text: 'exec-tool' }] },
           {
             type: 'assistant',
             content: [
               {
                 type: 'tool_use',
                 id: 'toolu_0',
-                name: 'mcp__custom-tools__sample',
-                input: { index: 0 },
+                name: 'mcp__custom-tools__exec',
+                input: { code },
               },
             ],
           },
@@ -240,7 +259,7 @@ test('imports the committed tool result with its call ID after reopening SQLite'
               {
                 type: 'tool_result',
                 tool_use_id: 'toolu_0',
-                content: [{ type: 'text', text: '{"echoed":{"index":0}}' }],
+                content: [{ type: 'text', text: cellOutput }],
               },
             ],
           },
@@ -249,7 +268,7 @@ test('imports the committed tool result with its call ID after reopening SQLite'
             content: [
               {
                 type: 'text',
-                text: '[{"id":"mcp-10","value":"{\\"echoed\\":{\\"index\\":0}}","failed":false}]',
+                text: JSON.stringify([{ id: 'mcp-10', value: cellOutput, failed: false }]),
                 cache_control: { type: 'ephemeral', ttl: '1h' },
               },
             ],

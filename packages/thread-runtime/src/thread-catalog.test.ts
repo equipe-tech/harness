@@ -50,7 +50,6 @@ test('guards a settings update using saved values rather than an earlier snapsho
       model: 'fixture',
       thinking: 'low',
       speed: 'standard',
-      toolMode: 'code',
     } as const
 
     const id = yield* catalog.create({ cwd, systemPrompt: '', ...desired })
@@ -245,4 +244,75 @@ test('reads a thread saved before delegation as a coordinator after the upgrade'
   )
 
   expect(Option.getOrThrow(saved)).toMatchObject({ cwd: '/project', coordinator: null })
+})
+
+test('drops the saved tool mode and creates threads in a catalog saved before code mode only', async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-' })
+      const filename = join(directory, 'threads.sqlite')
+      const id = ThreadId.make('saved-in-direct-mode')
+
+      {
+        using db = new Database(filename)
+
+        db.run(`CREATE TABLE threads (
+          id TEXT PRIMARY KEY NOT NULL,
+          cwd TEXT NOT NULL,
+          system_prompt TEXT NOT NULL,
+          model TEXT NOT NULL,
+          thinking TEXT NOT NULL,
+          speed TEXT NOT NULL,
+          tool_mode TEXT NOT NULL,
+          project TEXT,
+          origin_input TEXT,
+          read_sequence INTEGER NOT NULL DEFAULT 0,
+          coordinator TEXT
+        ) WITHOUT ROWID`)
+
+        db.run('CREATE TABLE projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID')
+
+        db.run('CREATE UNIQUE INDEX threads_origin_input ON threads (origin_input)')
+
+        db.run(`INSERT INTO threads VALUES
+          ('${id}', '/project', 'Prompt.', 'test', 'low', 'standard', 'direct', NULL, NULL, 0, NULL)`)
+      }
+
+      return yield* Effect.gen(function* () {
+        const catalog = yield* ThreadCatalog
+
+        const created = yield* catalog.create({
+          cwd: '/project',
+          systemPrompt: 'Prompt.',
+          model: 'test',
+          thinking: 'medium',
+          speed: 'standard',
+        })
+
+        using db = new Database(filename, { readonly: true })
+
+        return {
+          saved: yield* catalog.find(id),
+          created: yield* catalog.find(created),
+          columns: db
+            .query("SELECT name FROM pragma_table_info('threads') WHERE name = 'tool_mode'")
+            .values(),
+        }
+      }).pipe(Effect.provide(threadCatalogLayer(filename)))
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  )
+
+  expect(result.columns).toEqual([])
+
+  expect(Option.getOrThrow(result.saved)).toEqual({
+    cwd: '/project',
+    systemPrompt: 'Prompt.',
+    model: 'test',
+    thinking: 'low',
+    speed: 'standard',
+    coordinator: null,
+  })
+
+  expect(Option.getOrThrow(result.created)).toMatchObject({ thinking: 'medium', coordinator: null })
 })

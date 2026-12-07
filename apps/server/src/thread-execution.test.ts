@@ -88,11 +88,16 @@ const commandProvider = (polled: Deferred.Deferred<string>) => {
   return scriptedProvider([
     () =>
       Stream.make(
-        toolCall('exec_command', 'start-command', {
-          shell: '/bin/sh',
-          login: false,
-          cmd: 'read text; printf "collected:%s" "$text"',
-          yield_time_ms: 250,
+        toolCall('exec', 'start-command', {
+          code: [
+            'const started = await tools.exec_command({',
+            '  shell: "/bin/sh",',
+            '  login: false,',
+            '  cmd: \'read text; printf "collected:%s" "$text"\',',
+            '  yield_time_ms: 250',
+            '});',
+            'text(`session ID ${started.session_id}`);',
+          ].join('\n'),
         }),
         responseEnded('ToolUse'),
       ),
@@ -103,10 +108,15 @@ const commandProvider = (polled: Deferred.Deferred<string>) => {
     },
     () =>
       Stream.make(
-        toolCall('write_stdin', 'poll-command', {
-          session_id: session,
-          chars: 'payload\n',
-          yield_time_ms: 5000,
+        toolCall('exec', 'poll-command', {
+          code: [
+            'const polled = await tools.write_stdin({',
+            `  session_id: ${session},`,
+            String.raw`  chars: "payload\n",`,
+            '  yield_time_ms: 5000',
+            '});',
+            'text(polled.output);',
+          ].join('\n'),
         }),
         responseEnded('ToolUse'),
       ),
@@ -129,7 +139,10 @@ const start = Effect.gen(function* () {
 
   const provider = scriptedProvider([
     () =>
-      Stream.make(toolCall('read', 'fixture-call', { path: 'note.txt' }), responseEnded('ToolUse')),
+      Stream.make(
+        toolCall('exec', 'fixture-call', { code: 'text(await tools.read({ path: "note.txt" }))' }),
+        responseEnded('ToolUse'),
+      ),
     () =>
       Stream.fromEffect(
         Deferred.succeed(atAnswer, undefined).pipe(Effect.andThen(Deferred.await(release))),
@@ -162,7 +175,6 @@ const start = Effect.gen(function* () {
         model: 'stub',
         thinking: 'low',
         speed: 'standard',
-        toolMode: 'direct',
       }),
     ).pipe(Effect.provide(threadCatalogLayer(database)))
 
@@ -476,7 +488,7 @@ test('returns a saved receipt during a later run and rejects changed text for th
 
 test('streams a speed-only change and runs with the saved settings', () => {
   expect(observed.refreshed).toEqual(['standard', 'fast'])
-  expect(observed.nextRequest).toMatchObject({ ...fastSettings, toolMode: 'direct' })
+  expect(observed.nextRequest).toMatchObject(fastSettings)
 })
 
 test('rejects changes while the thread lock is held, a run is active, or a run is paused', () => {
@@ -534,7 +546,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
   const catalog = threadCatalogLayer(database)
 
   const id = yield* ThreadCatalog.use((threads) =>
-    threads.create({ cwd, systemPrompt: 'Fixture prompt', toolMode: 'direct', ...settings }),
+    threads.create({ cwd, systemPrompt: 'Fixture prompt', ...settings }),
   ).pipe(Effect.provide(catalog))
 
   const provider = scriptedProvider([
@@ -682,7 +694,7 @@ describe('thread settings across server restarts', () => {
 
   test('uses the updated settings for the first run after restart', () => {
     expect(observed.saved).toMatchObject({ ...replacementSettings, status: 'Idle' })
-    expect(observed.providerRequest).toMatchObject({ ...replacementSettings, toolMode: 'direct' })
+    expect(observed.providerRequest).toMatchObject(replacementSettings)
   })
 
   test('rejects changes to a waiting thread after its runner exits', () => {
@@ -708,7 +720,6 @@ const terminalFailure = (reason: 'BillingRestricted' | 'AccountChanged') =>
         model: 'stub',
         thinking: 'low',
         speed: 'standard',
-        toolMode: 'direct',
       }),
     ).pipe(Effect.provide(threadCatalogLayer(database)))
 

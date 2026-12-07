@@ -267,15 +267,12 @@ const waitSpec = {
 export const modelToolDefinitions = (
   definitions: ReadonlyArray<ToolDefinition>,
   delegation = false,
-): Readonly<Record<'code' | 'direct', ReadonlyArray<ToolDefinition>>> => {
+): ReadonlyArray<ToolDefinition> => {
   const work = definitions.filter(({ name }) => name !== askTool.name && name !== delegateTool.name)
 
   const parking = delegation ? [askTool, delegateTool] : [askTool]
 
-  return {
-    direct: [...work, ...parking],
-    code: [toolDefinition(execSpec(work)), toolDefinition(waitSpec), ...parking],
-  }
+  return [toolDefinition(execSpec(work)), toolDefinition(waitSpec), ...parking]
 }
 
 export const codeModeTools = (

@@ -11,23 +11,15 @@ export const ThreadSettings = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   speed: Schema.NonEmptyString,
-  toolMode: Schema.Literals(['code', 'direct']),
 })
 
 export type ThreadSettings = typeof ThreadSettings.Type
 
-type ModelSelection = Omit<ThreadSettings, 'toolMode'>
-
-export type ThreadSettingsUpdate = ModelSelection & Partial<Pick<ThreadSettings, 'toolMode'>>
-
-export const sameThreadSettings = (current: ThreadSettings, next: ThreadSettingsUpdate) =>
-  current.model === next.model &&
-  current.thinking === next.thinking &&
-  current.speed === next.speed &&
-  current.toolMode === (next.toolMode ?? current.toolMode)
+export const sameThreadSettings = (current: ThreadSettings, next: ThreadSettings) =>
+  current.model === next.model && current.thinking === next.thinking && current.speed === next.speed
 
 class InvalidModelSelection extends Data.TaggedError('InvalidModelSelection')<{
-  readonly field: keyof ModelSelection
+  readonly field: keyof ThreadSettings
   readonly value: string
   readonly choices: ReadonlyArray<string>
 }> {}
@@ -41,7 +33,7 @@ type ModelOptions<Thinking, Speed> = {
 export const selectModelSettings = Effect.fnUntraced(function* <
   Thinking extends string,
   Speed extends string,
->(models: ReadonlyArray<ModelOptions<Thinking, Speed>>, selection: ModelSelection) {
+>(models: ReadonlyArray<ModelOptions<Thinking, Speed>>, selection: ThreadSettings) {
   const model = models.find(({ id }) => id === selection.model)
 
   if (!model) {
@@ -75,7 +67,7 @@ export const selectModelSettings = Effect.fnUntraced(function* <
   return { model: model.id, thinking, speed }
 })
 
-export const resolveModelSettings = (selection: ModelSelection) =>
+export const resolveModelSettings = (selection: ThreadSettings) =>
   Effect.flatMap(ModelProvider, ({ models }) => selectModelSettings(models, selection))
 
 export class ThreadSettingsOpenRun extends Data.TaggedError('ThreadSettingsOpenRun') {}
@@ -85,15 +77,14 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
     Request: ThreadId,
     Result: ThreadSettings,
     execute: (id) => sql`
-      SELECT model, thinking, speed, tool_mode AS toolMode FROM threads WHERE id = ${id}
+      SELECT model, thinking, speed FROM threads WHERE id = ${id}
     `,
   })
 
   const write = SqlSchema.void({
     Request: Schema.Struct({ id: ThreadId, ...ThreadSettings.fields }),
-    execute: ({ id, model, thinking, speed, toolMode }) => sql`
-      UPDATE threads SET model = ${model}, thinking = ${thinking}, speed = ${speed},
-        tool_mode = ${toolMode} WHERE id = ${id}
+    execute: ({ id, model, thinking, speed }) => sql`
+      UPDATE threads SET model = ${model}, thinking = ${thinking}, speed = ${speed} WHERE id = ${id}
     `,
   })
 
@@ -128,7 +119,7 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
     }
   })
 
-  const update = (id: ThreadId, next: ThreadSettingsUpdate) =>
+  const update = (id: ThreadId, next: ThreadSettings) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const saved = yield* current(id)
@@ -139,19 +130,15 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
 
         yield* ensureEditable(id)
 
-        yield* write({ id, ...next, toolMode: next.toolMode ?? saved.toolMode })
+        yield* write({ id, ...next })
       }),
     )
 
   return { ensureEditable, update }
 }
 
-export type NewThreadSettings = Omit<typeof ModelSettings.Service, 'systemPrompt' | 'toolMode'> &
-  Pick<ThreadSettings, 'toolMode'>
-
-export const newThreadDefaults: NewThreadSettings = {
+export const newThreadDefaults: Omit<typeof ModelSettings.Service, 'systemPrompt'> = {
   model: 'gpt-6.2-sol',
   thinking: 'medium',
   speed: 'standard',
-  toolMode: 'code',
 }

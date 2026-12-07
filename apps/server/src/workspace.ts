@@ -51,7 +51,6 @@ const SavedThread = Schema.Struct({
   ...ThreadRow.fields,
   speed: Schema.NonEmptyString,
   systemPrompt: Schema.NullOr(Schema.String),
-  toolMode: Schema.NullOr(Schema.Literals(['code', 'direct'])),
   coordinator: Schema.NullOr(ThreadId),
 })
 
@@ -271,7 +270,7 @@ const makeReader = Effect.fnUntraced(function* (
     Request: ThreadId,
     Result: SavedThread,
     execute: (id) => sql`SELECT ${threadFields}, t.speed, t.system_prompt AS systemPrompt,
-      t.tool_mode AS toolMode, ${coordinator} AS coordinator FROM threads t WHERE t.id = ${id}`,
+      ${coordinator} AS coordinator FROM threads t WHERE t.id = ${id}`,
   })
 
   const revision = SqlSchema.findOneOption({

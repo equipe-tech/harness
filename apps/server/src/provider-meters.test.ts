@@ -57,7 +57,6 @@ test('revisions select the latest saved binding and ignore unrelated unreadable 
       thinking: 'off',
       systemPrompt,
       speed: 'standard',
-      toolMode: 'code',
     } as const
 
     const codex = yield* threads.create({ ...settings, model: 'gpt-6-luna' })
@@ -175,7 +174,6 @@ const quotaFixture = Effect.gen(function* () {
     thinking: 'off',
     speed: 'standard',
     systemPrompt,
-    toolMode: 'code',
   } as const
 
   const id = yield* threads.create(thread)
@@ -324,9 +322,9 @@ const quotaScenario = Effect.gen(function* () {
   const client = yield* workspaceClient(server.url)
   const empty = yield* client.GetNewChat()
 
-  const run = (model: string, toolMode: 'code' | 'direct', thinking: 'off' | 'low') =>
+  const run = (model: string, thinking: 'off' | 'low') =>
     Effect.gen(function* () {
-      const thread = { model, toolMode, thinking, systemPrompt, speed: 'standard' as const, cwd }
+      const thread = { model, thinking, systemPrompt, speed: 'standard' as const, cwd }
       const id = yield* threads.create(thread)
       const before = yield* client.GetThread({ id })
 
@@ -353,12 +351,12 @@ const quotaScenario = Effect.gen(function* () {
           Effect.provide(ThreadStore.sqlite(database)),
         )
 
-        return { before, first, later, history, model, toolMode }
+        return { before, first, later, history, model }
       }).pipe(Effect.provide(runtime))
     })
 
-  const codexRun = yield* run('gpt-6-luna', 'code', 'off')
-  const claudeRun = yield* run('haiku', 'direct', 'low')
+  const codexRun = yield* run('gpt-6-luna', 'off')
+  const claudeRun = yield* run('haiku', 'low')
 
   yield* TestClock.setTime(900_001)
 
@@ -370,7 +368,6 @@ const quotaScenario = Effect.gen(function* () {
     thinking: 'off',
     speed: 'standard',
     systemPrompt,
-    toolMode: 'code',
   })
 
   const draft = yield* client.GetThread({ id: draftId })
@@ -416,7 +413,7 @@ test('keeps the latest observed quotas across responses without quota data', asy
   expect(runs.map(({ first }) => first.provider)).toEqual(['Codex', 'Claude'])
   expect(runs.map(({ later }) => later.meters?.context)).toEqual([7, 5])
 
-  for (const { before, first, later, history, model, toolMode } of runs) {
+  for (const { before, first, later, history, model } of runs) {
     const capability = models.find(({ id }) => id === model)
 
     if (!capability) {
@@ -427,7 +424,7 @@ test('keeps the latest observed quotas across responses without quota data', asy
       events: history,
       model: capability,
       systemPrompt,
-      tools: tools.coordinator[toolMode],
+      tools: tools.coordinator,
     })
 
     const context = Math.round((tokens * 100) / capability.contextWindow)

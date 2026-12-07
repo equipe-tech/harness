@@ -30,22 +30,6 @@ const toOutput = (result: CommandResult) => ({
     : { exit_code: result.exitCode }),
 })
 
-const render = (result: ReturnType<typeof toOutput>) => {
-  const status =
-    'session_id' in result
-      ? `Process running with session ID ${result.session_id}`
-      : `Process exited with code ${result.exit_code}`
-
-  return [
-    `Chunk ID: ${result.chunk_id}`,
-    `Wall time: ${result.wall_time_seconds.toFixed(4)} seconds`,
-    status,
-    `Original token count: ${result.original_token_count}`,
-    'Output:',
-    result.output,
-  ].join('\n')
-}
-
 export const makeCommandTools = Effect.gen(function* () {
   const sessions = yield* CommandSessions
   const store = yield* ThreadStore
@@ -113,7 +97,6 @@ export const makeCommandTools = Effect.gen(function* () {
         ),
         Effect.map(toOutput),
       ),
-    renderDirect: render,
   })
 
   const write = defineTool({
@@ -157,7 +140,6 @@ export const makeCommandTools = Effect.gen(function* () {
         ),
         Effect.map(toOutput),
       ),
-    renderDirect: render,
   })
 
   return [exec, write]

@@ -25,7 +25,7 @@ const firstResponse = () =>
   Stream.make(
     toolCall('ask', 'ask-color', { question: 'Which color?', options: ['blue', 'green'] }),
     toolCall('ask', 'ask-size', { question: 'Which size?' }),
-    toolCall('sample'),
+    toolCall('exec', 'sample', { code: 'await tools.sample({})' }),
     responseEnded('ToolUse'),
   )
 
@@ -62,8 +62,13 @@ test('parks one question, finishes sibling tools, and submits the answer once to
           }),
           expect.objectContaining({
             _tag: 'ToolCallFinished',
-            toolCallId: 'sample',
+            nested: expect.objectContaining({ line: 1 }),
             outcome: { _tag: 'Completed', content: 'sampled' },
+          }),
+          expect.objectContaining({
+            _tag: 'ToolCallFinished',
+            toolCallId: 'sample',
+            outcome: { _tag: 'Completed', content: 'Script completed.\nsampled' },
           }),
         ]),
       )
@@ -93,7 +98,7 @@ test('parks one question, finishes sibling tools, and submits the answer once to
         {
           _tag: 'ToolResult',
           toolCallId: 'sample',
-          outcome: { _tag: 'Completed', content: 'sampled' },
+          outcome: { _tag: 'Completed', content: 'Script completed.\nsampled' },
         },
       ])
     }),
@@ -214,12 +219,7 @@ test('exposes ask beside exec but does not expose it inside the cell', async () 
       yield* loop.run(thread)
 
       return yield* store.read(thread)
-    }).pipe(
-      Effect.provide(
-        loopLayer(provider.layer, [reserved], undefined, undefined, undefined, 'code-mode'),
-      ),
-      Effect.timeout('30 seconds'),
-    ),
+    }).pipe(Effect.provide(loopLayer(provider.layer, [reserved])), Effect.timeout('30 seconds')),
   )
 
   expect(projectPendingQuestion(saved)).toMatchObject({
