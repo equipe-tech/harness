@@ -11,8 +11,8 @@ export type ResizerProps = {
 }
 
 export type ResizerActions<M> = {
-  readonly started: (x: number) => M
-  readonly moved: (x: number) => M
+  readonly started: (x: number, pointer: number) => M
+  readonly moved: (x: number, pointer: number) => M
   readonly cancelled: M
   readonly nudged: (steps: number) => M
 }
@@ -30,10 +30,14 @@ export const resizer = <M>(h: Html.H<M>, props: ResizerProps, actions: ResizerAc
       'aria-valuemax': String(props.max),
       'data-resizing': props.resizing ? '' : undefined,
     })
-    .on('pointerdown', ({ button, x }) => (button === 0 ? actions.started(x) : undefined), {
-      capturePointer: true,
-      preventDefault: true,
-    })
+    .on(
+      'pointerdown',
+      ({ button, x, pointerId }) => (button === 0 ? actions.started(x, pointerId) : undefined),
+      {
+        capturePointer: true,
+        preventDefault: true,
+      },
+    )
     .on(
       'keydown',
       ({ key }) => {
@@ -49,5 +53,7 @@ export const resizer = <M>(h: Html.H<M>, props: ResizerProps, actions: ResizerAc
       },
       { preventDefault: true },
     )
-    .on('pointermove', ({ x }) => (props.resizing ? actions.moved(x) : undefined))
+    .on('pointermove', ({ x, pointerId }) =>
+      props.resizing ? actions.moved(x, pointerId) : undefined,
+    )
     .children(h.span.class('resizer-grip').attr('aria-hidden', 'true'))

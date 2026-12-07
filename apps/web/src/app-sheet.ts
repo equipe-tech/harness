@@ -35,8 +35,8 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   openedOverview: AppMessage.OpenedWorkerOverview(),
   closedPanel: AppMessage.ClosedWorkerPanel(),
   toggledMaximized: AppMessage.ToggledWorkerPanelSize(),
-  startedResize: (x) => AppMessage.StartedPanelResize({ x }),
-  movedResize: (x) => AppMessage.MovedPanelResize({ x }),
+  startedResize: (x, pointer) => AppMessage.StartedPanelResize({ x, pointer }),
+  movedResize: (x, pointer) => AppMessage.MovedPanelResize({ x, pointer }),
   cancelledResize: AppMessage.CancelledPanelResize(),
   nudgedWidth: (steps) => AppMessage.NudgedPanelWidth({ steps }),
 }

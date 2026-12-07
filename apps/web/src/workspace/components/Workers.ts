@@ -26,8 +26,8 @@ export type WorkerActions<M> = {
   readonly openedOverview: M
   readonly closedPanel: M
   readonly toggledMaximized: M
-  readonly startedResize: (x: number) => M
-  readonly movedResize: (x: number) => M
+  readonly startedResize: (x: number, pointer: number) => M
+  readonly movedResize: (x: number, pointer: number) => M
   readonly cancelledResize: M
   readonly nudgedWidth: (steps: number) => M
 }

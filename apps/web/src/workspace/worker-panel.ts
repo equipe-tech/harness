@@ -2,7 +2,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-import { clampWidth, WidthDrag } from './width-drag.ts'
+import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const panelWidthLimits = { min: 320, max: 640, step: 16 }
 
@@ -55,13 +55,13 @@ export const nudgedWidth = (panel: WorkerPanel, steps: number): WorkerPanel => (
   width: clampWidth(panelWidthLimits, panel.width + steps * panelWidthLimits.step),
 })
 
-export const startedResize = (panel: WorkerPanel, x: number): WorkerPanel => ({
+export const startedResize = (panel: WorkerPanel, x: number, pointer: number): WorkerPanel => ({
   ...panel,
-  resize: { x, width: panel.width },
+  resize: { x, width: panel.width, pointer },
 })
 
-export const movedResize = (panel: WorkerPanel, x: number): WorkerPanel =>
-  panel.resize === null
+export const movedResize = (panel: WorkerPanel, x: number, pointer: number): WorkerPanel =>
+  panel.resize === null || !ownsDrag(panel.resize, pointer)
     ? panel
     : { ...panel, width: clampWidth(panelWidthLimits, panel.resize.width + panel.resize.x - x) }
 

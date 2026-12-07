@@ -1,6 +1,13 @@
 import { Schema } from 'effect'
 
-export const WidthDrag = Schema.Struct({ x: Schema.Number, width: Schema.Number })
+export const WidthDrag = Schema.Struct({
+  x: Schema.Number,
+  width: Schema.Number,
+  pointer: Schema.Number,
+})
+
+export const ownsDrag = (resize: { readonly pointer: number } | null, pointer: number) =>
+  resize !== null && resize.pointer === pointer
 
 export type WidthLimits = { readonly min: number; readonly max: number; readonly step: number }
 

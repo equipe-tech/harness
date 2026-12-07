@@ -177,13 +177,16 @@ test('collapses and expands the workspace sidebar from the title bar', () => {
     .toBeAbsent()
 })
 
-test('ends a drag released away from the resize handle', () => {
+test('ends a drag only when its own pointer is released, wherever it is released', () => {
   openWorker('Audit src/api')
     .keepPending('worker')
-    .fire(separator, 'pointerdown', { button: 0, x: 1000 })
+    .fire(separator, 'pointerdown', { button: 0, x: 1000, pointerId: 1 })
     .expect(separator)
     .toHaveAttribute('data-resizing', '')
-    .fireDocument('pointerup', { x: 700 })
+    .fireDocument('pointerup', { x: 400, pointerId: 2 })
+    .expect(separator)
+    .toHaveAttribute('data-resizing', '')
+    .fireDocument('pointerup', { x: 700, pointerId: 1 })
     .expect(separator)
     .toHaveAttribute('data-resizing', false)
 })
@@ -193,12 +196,12 @@ test('clamps a dragged panel width and restores it when the drag is cancelled', 
   const width = () => story.model.workerPanel.width
 
   story
-    .send(AppMessage.StartedPanelResize({ x: 1000 }))
-    .send(AppMessage.MovedPanelResize({ x: 900 }))
+    .send(AppMessage.StartedPanelResize({ x: 1000, pointer: 1 }))
+    .send(AppMessage.MovedPanelResize({ x: 900, pointer: 1 }))
 
   const dragged = width()
 
-  story.send(AppMessage.MovedPanelResize({ x: 200 }))
+  story.send(AppMessage.MovedPanelResize({ x: 200, pointer: 1 }))
 
   const widest = width()
 
@@ -210,8 +213,8 @@ test('clamps a dragged panel width and restores it when the drag is cancelled', 
 test('ends an active drag when the workers panel is maximized', () => {
   const story = Story.start(AppNoDeps, { selected: id })
     .keepPending('workspace')
-    .send(AppMessage.StartedPanelResize({ x: 1000 }))
-    .send(AppMessage.MovedPanelResize({ x: 900 }))
+    .send(AppMessage.StartedPanelResize({ x: 1000, pointer: 1 }))
+    .send(AppMessage.MovedPanelResize({ x: 900, pointer: 1 }))
     .send(AppMessage.ToggledWorkerPanelSize())
 
   expect(story.model.workerPanel).toMatchObject({ maximized: true, resize: null, width: 520 })

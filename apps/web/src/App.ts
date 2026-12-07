@@ -40,6 +40,7 @@ import {
   removedImage,
   updateDraft,
 } from './workspace/thread-draft.ts'
+import { ownsDrag } from './workspace/width-drag.ts'
 import {
   cancelledResize,
   closedPanel,
@@ -318,18 +319,30 @@ export const AppNoDeps = Html.component({
       }),
     ClosedWorkerPanel: ($) =>
       $.evolve({ workerPanel: (panel) => ({ ...closedPanel(panel), tray: panel.tray }) }),
-    StartedPanelResize: ($, { x }) => $.evolve({ workerPanel: (panel) => startedResize(panel, x) }),
-    MovedPanelResize: ($, { x }) => $.evolve({ workerPanel: (panel) => movedResize(panel, x) }),
+    StartedPanelResize: ($, { x, pointer }) =>
+      $.evolve({ workerPanel: (panel) => startedResize(panel, x, pointer) }),
+    MovedPanelResize: ($, { x, pointer }) =>
+      $.evolve({ workerPanel: (panel) => movedResize(panel, x, pointer) }),
     CancelledPanelResize: ($) => $.evolve({ workerPanel: cancelledResize }),
     NudgedPanelWidth: ($, { steps }) =>
       $.evolve({ workerPanel: (panel) => nudgedWidth(panel, steps) }),
     ToggledRail: ($) => $.evolve({ rail: toggledRail }),
-    StartedRailResize: ($, { x }) => $.evolve({ rail: (rail) => startedRailResize(rail, x) }),
-    MovedRailResize: ($, { x }) => $.evolve({ rail: (rail) => movedRailResize(rail, x) }),
+    StartedRailResize: ($, { x, pointer }) =>
+      $.evolve({ rail: (rail) => startedRailResize(rail, x, pointer) }),
+    MovedRailResize: ($, { x, pointer }) =>
+      $.evolve({ rail: (rail) => movedRailResize(rail, x, pointer) }),
     CancelledRailResize: ($) => $.evolve({ rail: cancelledRailResize }),
     NudgedRailWidth: ($, { steps }) => $.evolve({ rail: (rail) => nudgedRail(rail, steps) }),
-    ReleasedPointer: ($) => $.evolve({ workerPanel: endedResize, rail: endedRailResize }),
-    CancelledPointer: ($) => $.evolve({ workerPanel: cancelledResize, rail: cancelledRailResize }),
+    ReleasedPointer: ($, { pointer }) =>
+      $.evolve({
+        workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? endedResize(panel) : panel),
+        rail: (rail) => (ownsDrag(rail.resize, pointer) ? endedRailResize(rail) : rail),
+      }),
+    CancelledPointer: ($, { pointer }) =>
+      $.evolve({
+        workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? cancelledResize(panel) : panel),
+        rail: (rail) => (ownsDrag(rail.resize, pointer) ? cancelledRailResize(rail) : rail),
+      }),
   },
   subscriptions: ({ model, queries }) => [
     AsyncResult.isSuccess(queries.workspace) &&
@@ -344,8 +357,12 @@ export const AppNoDeps = Html.component({
         ? [{ key: 'Escape', whileTyping: true, message: AppMessage.PressedEscape() }]
         : []),
     ]),
-    HtmlSubscription.onDocument('pointerup', () => AppMessage.ReleasedPointer()),
-    HtmlSubscription.onDocument('pointercancel', () => AppMessage.CancelledPointer()),
+    HtmlSubscription.onDocument('pointerup', ({ pointerId }) =>
+      AppMessage.ReleasedPointer({ pointer: pointerId }),
+    ),
+    HtmlSubscription.onDocument('pointercancel', ({ pointerId }) =>
+      AppMessage.CancelledPointer({ pointer: pointerId }),
+    ),
   ],
   view: (h, model) => {
     const { workspace, thread } = h.queries
@@ -410,8 +427,8 @@ const railResizer = (h: H, rail: SidebarRail) =>
       grows: 'ArrowRight',
     },
     {
-      started: (x) => AppMessage.StartedRailResize({ x }),
-      moved: (x) => AppMessage.MovedRailResize({ x }),
+      started: (x, pointer) => AppMessage.StartedRailResize({ x, pointer }),
+      moved: (x, pointer) => AppMessage.MovedRailResize({ x, pointer }),
       cancelled: AppMessage.CancelledRailResize(),
       nudged: (steps) => AppMessage.NudgedRailWidth({ steps }),
     },

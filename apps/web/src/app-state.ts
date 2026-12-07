@@ -40,17 +40,17 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedWorkerOverview: {},
   ClosedWorkerPanel: {},
   ToggledWorkerPanelSize: {},
-  StartedPanelResize: { x: Schema.Number },
-  MovedPanelResize: { x: Schema.Number },
+  StartedPanelResize: { x: Schema.Number, pointer: Schema.Number },
+  MovedPanelResize: { x: Schema.Number, pointer: Schema.Number },
   CancelledPanelResize: {},
   NudgedPanelWidth: { steps: Schema.Number },
   ToggledRail: {},
-  StartedRailResize: { x: Schema.Number },
-  MovedRailResize: { x: Schema.Number },
+  StartedRailResize: { x: Schema.Number, pointer: Schema.Number },
+  MovedRailResize: { x: Schema.Number, pointer: Schema.Number },
   CancelledRailResize: {},
   NudgedRailWidth: { steps: Schema.Number },
-  ReleasedPointer: {},
-  CancelledPointer: {},
+  ReleasedPointer: { pointer: Schema.Number },
+  CancelledPointer: { pointer: Schema.Number },
 })
 
 export const Stop = Schema.Struct({

@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { clampWidth, WidthDrag } from './width-drag.ts'
+import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const railLimits = { min: 200, max: 360, step: 16 }
 
@@ -29,14 +29,14 @@ export const toggledRail = (rail: SidebarRail): SidebarRail => ({
   resize: null,
 })
 
-export const startedRailResize = (rail: SidebarRail, x: number): SidebarRail => ({
+export const startedRailResize = (rail: SidebarRail, x: number, pointer: number): SidebarRail => ({
   ...rail,
   animated: false,
-  resize: { x, width: rail.width, collapsed: rail.collapsed },
+  resize: { x, width: rail.width, pointer, collapsed: rail.collapsed },
 })
 
-export const movedRailResize = (rail: SidebarRail, x: number): SidebarRail => {
-  if (rail.resize === null) {
+export const movedRailResize = (rail: SidebarRail, x: number, pointer: number): SidebarRail => {
+  if (rail.resize === null || !ownsDrag(rail.resize, pointer)) {
     return rail
   }
 
