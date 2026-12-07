@@ -3,6 +3,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { readStoredThread, withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Option, Queue } from 'effect'
 import type { Cause } from 'effect'
@@ -10,6 +11,10 @@ import type { Cause } from 'effect'
 import { savedEvents } from './thread-attempt.ts'
 
 export type RunOwner = {
+  readonly interrupt: (
+    request: SubmitThreadInput,
+    account?: string,
+  ) => Effect.Effect<InputId, WorkspaceError>
   readonly cancel: (runId: RunId) => Effect.Effect<void, WorkspaceError>
   readonly cancelInput: (inputId: InputId) => Effect.Effect<void, WorkspaceError>
 }

@@ -82,6 +82,9 @@ const eventLine = (now: () => number) =>
       QuestionAnswered: () => 'Answer accepted.',
       TaskDelegated: ({ worker, task }) =>
         `Task delegated to worker ${worker.slice(0, 8)}: ${preview(task)}`,
+      WorkerMessaged: ({ worker, text }) =>
+        `Message sent to worker ${worker.slice(0, 8)}: ${preview(text)}`,
+      TaskAsked: () => undefined,
       TaskFinished: () => undefined,
       ProviderAccountBound: () => undefined,
       ProviderAccountChanged: () => 'Provider account changed.',

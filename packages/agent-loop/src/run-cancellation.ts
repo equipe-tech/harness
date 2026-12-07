@@ -1,11 +1,11 @@
 import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
-import { taskFinishEvents } from './task-delegation.ts'
+import { closeOpenTasks } from './task-delegation.ts'
 import { activeRun, recoverCells, recoveryEvents, submittedInput } from './thread-projections.ts'
-import { projectPendingQuestion, projectPendingTasks } from './thread-status.ts'
+import { projectPendingQuestion } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
 export const recoverRun = (
@@ -25,9 +25,7 @@ export const recordRunCancellation = (
 ) => {
   const question = projectPendingQuestion(events)
 
-  const waits: Array<ThreadEventData> = projectPendingTasks(events, runId).flatMap((task) =>
-    taskFinishEvents(task, { _tag: 'Cancelled' }),
-  )
+  const waits = [...closeOpenTasks(events, runId)]
 
   if (question?.runId === runId) {
     waits.push({

@@ -82,7 +82,7 @@ A recorded error that stops the agent loop without ending its run. The same run 
 _Avoid_: Cancel, retry
 
 **Pending question**:
-A question the agent has asked that the user has not answered. The run stays open while it waits.
+A question the agent has asked that has no answer yet. The run stays open while it waits. The user answers a coordinator, and a coordinator answers its worker.
 _Avoid_: Approval request, run pause
 
 **Thread status**:
@@ -153,13 +153,29 @@ _Avoid_: Memory, retrieval
 ## Coordination
 
 **Coordinator**:
-An agent that delegates tasks to workers and continues its run with their results.
+An agent that delegates tasks to workers, answers their questions, and continues its run with their replies.
 _Avoid_: Orchestrator, parent, lead
 
 **Worker**:
-An agent that works on one task in its own thread. Its final message is the result of the task.
+An agent that works on the tasks of one coordinator in its own thread. Its final message is the result of a task.
 _Avoid_: Subagent, child
 
 **Task**:
-A unit of work that a coordinator delegates to one worker. It is pending until the worker run ends, is cancelled, or pauses.
+A unit of work that a coordinator delegates to one worker. It is open until the worker run ends, is cancelled, or pauses, or until the coordinator run stops.
 _Avoid_: Job, ticket, dispatch
+
+**Worker call**:
+A `delegate` or `message_worker` tool call of a coordinator. It is pending until the worker replies.
+_Avoid_: Dispatch, invocation
+
+**Worker reply**:
+The first question or stop of the worker run that took the input of a worker call. It becomes the result of that call.
+_Avoid_: Response, which names a model response. Report
+
+**Worker question**:
+A pending question of a worker. It reaches the coordinator as a worker reply, and the task stays open.
+_Avoid_: Escalation, approval request
+
+**Worker message**:
+A text that a coordinator sends to one of its workers. It answers a worker question, interrupts a running worker, or delegates a new task to a worker that finished.
+_Avoid_: Mail, steer, follow-up, which names an input delivery

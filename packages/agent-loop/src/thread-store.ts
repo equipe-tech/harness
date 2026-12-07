@@ -46,12 +46,19 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.account') = 'text' AND json_extract(payload, '$.account') <> '' END
 `
 
-const taskProgress = (sql: SqlClient.SqlClient) => sql`
+const workerProgress = (sql: SqlClient.SqlClient) => sql`
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-    IN ('TaskDelegated', 'TaskFinished', 'RunEnded', 'RunCancelled', 'RunPaused') END
+    IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished', 'QuestionAsked',
+      'RunEnded', 'RunCancelled', 'RunPaused') END
 `
 
-const storeIndexes = ['thread_events_account_binding', 'thread_events_task_progress']
+const workerProgressIndex = 'thread_events_worker_progress'
+
+const retiredTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
+
+const taskIndexes = [workerProgressIndex, ...retiredTaskIndexes]
+
+const storeIndexes = ['thread_events_account_binding', workerProgressIndex]
 
 export const latestThreadAccount = (
   sql: SqlClient.SqlClient,
@@ -72,11 +79,19 @@ const readTaskEvents = (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
 
-    const index = yield* sql`
-      SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_task_progress'
+    const indexes = yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ${sql.in(taskIndexes)}
     `
 
-    return index.length === 0 ? [] : yield* decodeTaskProgress(yield* query(sql))
+    if (indexes.length === 0) {
+      return []
+    }
+
+    if (indexes.every(({ name }) => name !== workerProgressIndex)) {
+      yield* Effect.asVoid(ThreadStore).pipe(Effect.provide(sqliteStore(filename)))
+    }
+
+    return yield* decodeTaskProgress(yield* query(sql))
   }).pipe(
     Effect.provide(SqliteClient.layer({ filename, readonly: true })),
     Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
@@ -90,12 +105,16 @@ export const readOpenTaskRuns = (filename: string) =>
         SELECT MAX(sequence) FROM thread_events latest WHERE latest.thread_id = open.threadId
       ) AS sequence
       FROM (
-        SELECT thread_id AS threadId, MAX(sequence), json_extract(payload, '$._tag') AS tag
-        FROM thread_events INDEXED BY thread_events_task_progress
-        WHERE ${taskProgress(sql)}
+        SELECT thread_id AS threadId,
+          MAX(CASE WHEN json_extract(payload, '$._tag')
+            IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished') THEN sequence END) AS task,
+          MAX(CASE WHEN json_extract(payload, '$._tag')
+            IN ('RunEnded', 'RunCancelled', 'RunPaused') THEN sequence END) AS stopped
+        FROM thread_events INDEXED BY thread_events_worker_progress
+        WHERE ${workerProgress(sql)}
         GROUP BY thread_id
       ) open
-      WHERE open.tag IN ('TaskDelegated', 'TaskFinished')
+      WHERE open.task > COALESCE(open.stopped, 0)
     `,
   )
 
@@ -106,8 +125,8 @@ export const readTaskProgress = (filename: string, threads: ReadonlyArray<Thread
         filename,
         (sql) => sql`
           SELECT thread_id AS threadId, MAX(sequence) AS sequence
-          FROM thread_events INDEXED BY thread_events_task_progress
-          WHERE thread_id IN ${sql.in(threads)} AND ${taskProgress(sql)}
+          FROM thread_events INDEXED BY thread_events_worker_progress
+          WHERE thread_id IN ${sql.in(threads)} AND ${workerProgress(sql)}
           GROUP BY thread_id
         `,
       )
@@ -152,9 +171,11 @@ const sqliteStore = (filename: string) =>
 
             yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`
 
+            yield* sql`DROP INDEX IF EXISTS thread_events_task_progress`
+
             yield* sql`
-              CREATE INDEX IF NOT EXISTS thread_events_task_progress
-              ON thread_events (thread_id, sequence) WHERE ${taskProgress(sql)}
+              CREATE INDEX IF NOT EXISTS thread_events_worker_progress
+              ON thread_events (thread_id, sequence) WHERE ${workerProgress(sql)}
             `
           }),
         )

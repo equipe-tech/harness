@@ -52,6 +52,7 @@ const descriptions = new Map<string, (args: Schema.Json) => ToolDescription>([
   ['wait', described('Script')],
   ['ask', described('Question', 'question')],
   ['delegate', described('Task', 'task')],
+  ['message_worker', described('Task', 'text')],
 ])
 
 export const describeToolCall = (name: string, args: Schema.Json): ToolDescription =>

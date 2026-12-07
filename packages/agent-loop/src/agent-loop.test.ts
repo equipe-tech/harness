@@ -351,12 +351,12 @@ test('a late cancellation leaves the saved terminal failure intact', async () =>
       Effect.succeed(
         ThreadStore.of({
           ...store,
-          append: (id, event) =>
+          appendBatch: (id, events) =>
             store
-              .append(id, event)
+              .appendBatch(id, events)
               .pipe(
                 Effect.tap(() =>
-                  event._tag === 'RunEnded'
+                  events.some(({ _tag }) => _tag === 'RunEnded')
                     ? signal(ended).pipe(Effect.andThen(Deferred.await(release)))
                     : Effect.void,
                 ),

@@ -2,7 +2,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { activeRun } from '@harness/agent-loop/thread-projections'
-import { projectPendingQuestion, projectPendingTasks } from '@harness/agent-loop/thread-status'
+import { projectPendingCalls, projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSettingsError } from '@harness/contracts/workspace-rpc'
@@ -99,6 +99,16 @@ const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 const storedThread = (database: string, id: ThreadId) =>
   readStoredThread(database, id).pipe(Effect.mapError(unavailable))
 
+const commitInput = (loop: AgentLoop['Service'], request: SubmitThreadInput, account?: string) =>
+  loop
+    .submit(request.id, request.text, 'Interrupt', request.inputId, request.attachmentIds, account)
+    .pipe(
+      Effect.catchTags({
+        InputIdConflict: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
+        AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
+      }),
+    )
+
 export const threadExecutionLayer = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
@@ -120,6 +130,10 @@ export const threadExecutionLayer = <E>(
 
       const observe: RunObserver['Service'] = (output) => {
         outputs.observe(output)
+
+        if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {
+          tasks.taskFinished(output.threadId, output.event.runId)
+        }
 
         if (output._tag !== 'TextClosed') {
           changes.publish(output.threadId, output._tag === 'TextDelta' ? 'Text' : 'Durable')
@@ -185,21 +199,7 @@ export const threadExecutionLayer = <E>(
             return
           }
 
-          const id = yield* loop
-            .submit(
-              request.id,
-              request.text,
-              'Interrupt',
-              request.inputId,
-              request.attachmentIds,
-              account,
-            )
-            .pipe(
-              Effect.catchTags({
-                InputIdConflict: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
-                AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
-              }),
-            )
+          const id = yield* commitInput(loop, request, account)
 
           yield* Deferred.succeed(accepted, id)
 
@@ -258,6 +258,10 @@ export const threadExecutionLayer = <E>(
           let current = first
 
           owners.set(id, {
+            interrupt: (request, account) =>
+              commitInput(loop, request, account).pipe(
+                Effect.catchTag('ThreadStoreError', () => Effect.fail(unavailable())),
+              ),
             cancel: (runId) => loop.cancel(id, runId).pipe(Effect.mapError(unavailable)),
             cancelInput: (inputId) =>
               loop.cancelInput(id, inputId).pipe(Effect.mapError(unavailable)),
@@ -401,6 +405,15 @@ export const threadExecutionLayer = <E>(
           }),
         )
 
+      const deliver = (request: SubmitThreadInput, account?: string) =>
+        Effect.suspend(() => {
+          const owner = owners.get(request.id)
+
+          return owner !== undefined && attempts.has(request.id)
+            ? owner.interrupt(request, account).pipe(Effect.tap(() => resume(request.id)))
+            : submit(request, account)
+        })
+
       const { cancelRun, cancelInput } = makeThreadCancellation({
         database,
         fs,
@@ -411,7 +424,7 @@ export const threadExecutionLayer = <E>(
       })
 
       const tasks = yield* makeDelegatedTasks(database, catalogLayer, {
-        submit,
+        submit: deliver,
         resume,
         cancel: cancelRun,
         cancelInput: (id, inputId) =>
@@ -429,7 +442,7 @@ export const threadExecutionLayer = <E>(
           isOwned: (history) =>
             attempts.has(id) ||
             (projectPendingQuestion(history) === undefined &&
-              projectPendingTasks(history).length > 0),
+              projectPendingCalls(history).length > 0),
           start: Effect.gen(function* () {
             const found = yield* storedThread(database, id)
 

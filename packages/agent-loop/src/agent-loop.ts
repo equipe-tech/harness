@@ -21,14 +21,20 @@ import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
-import { collectTaskResults, delegateTool, TaskDelegation } from './task-delegation.ts'
+import {
+  collectWorkerReplies,
+  delegateTool,
+  messageWorkerTool,
+  recordRunEnd,
+  TaskDelegation,
+} from './task-delegation.ts'
 import { idle, makeControl, makeRun } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput } from './thread-input.ts'
 import type { InputIdConflict } from './thread-input.ts'
 import { activeRun, nextStep, pendingInput, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
-import { projectPendingQuestion, projectPendingTasks } from './thread-status.ts'
+import { projectPendingCalls, projectPendingQuestion } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
@@ -75,7 +81,7 @@ export class AgentLoop extends Context.Service<
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
       const tools = modelToolDefinitions(registry.definitions, delegation !== undefined)
-      const reserved = new Set([askTool.name, delegateTool.name])
+      const reserved = new Set([askTool.name, delegateTool.name, messageWorkerTool.name])
 
       const workTools = ToolRegistry.of({
         definitions: registry.definitions.filter(({ name }) => !reserved.has(name)),
@@ -123,11 +129,7 @@ export class AgentLoop extends Context.Service<
             }
 
             if (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged') {
-              yield* store.append(threadId, {
-                _tag: 'RunEnded',
-                runId: run.id,
-                failure: recordedRunFailure(error),
-              })
+              yield* recordRunEnd(store, threadId, run.id, recordedRunFailure(error))
 
               control.phase = { _tag: 'Ended', run }
             } else if (yield* cells.hasRun({ threadId, runId: run.id })) {
@@ -207,14 +209,21 @@ export class AgentLoop extends Context.Service<
               const recovered = resumed ? [] : yield* recover(threadId, events)
 
               const settled = [...events, ...recovered]
-              const collected = yield* collectTaskResults(store, threadId, settled, output.project)
+
+              const collected = yield* collectWorkerReplies(
+                store,
+                threadId,
+                settled,
+                output.project,
+              )
+
               const history = [...settled, ...collected]
               const pending = pendingInput(history)
               const [first] = pending
 
               if (
                 projectPendingQuestion(history) ||
-                projectPendingTasks(history).length > 0 ||
+                projectPendingCalls(history).length > 0 ||
                 (Option.isNone(id) && first === undefined)
               ) {
                 return idle
@@ -299,7 +308,7 @@ export class AgentLoop extends Context.Service<
 
                 yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
 
-                yield* store.append(threadId, { _tag: 'RunEnded', runId: run.id })
+                yield* recordRunEnd(store, threadId, run.id)
 
                 control.phase = idle
 
@@ -405,7 +414,9 @@ export class AgentLoop extends Context.Service<
                   }
 
                   if (phase._tag !== 'Ended' && !Deferred.isDoneUnsafe(phase.run.cancel)) {
-                    yield* store.append(threadId, { _tag: 'RunCancelled', runId: phase.run.id })
+                    const events = yield* store.read(threadId)
+
+                    yield* recordRunCancellation(store, threadId, phase.run.id, events)
 
                     yield* Deferred.succeed(phase.run.cancel, undefined)
 

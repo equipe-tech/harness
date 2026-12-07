@@ -21,7 +21,9 @@ type At = typeof RecordedAt.Type
 
 type Tagged<Tag extends ThreadEvent['_tag']> = Extract<ThreadEvent, { _tag: Tag }>
 
-type CallEvent = Tagged<'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' | 'TaskDelegated'>
+type CallEvent = Tagged<
+  'ToolCallStarted' | 'ToolCallFinished' | 'QuestionAsked' | 'TaskDelegated' | 'WorkerMessaged'
+>
 
 type Call = { readonly name: string; readonly arguments: Schema.Json }
 
@@ -263,6 +265,10 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
 
         tool.target = clipTarget(event.task)
       },
+      WorkerMessaged: (event) => {
+        toolOf(event, event.recordedAt)
+      },
+      TaskAsked: () => {},
       TaskFinished: () => {},
       ProviderAccountBound: () => {},
       ProviderAccountChanged: () => {},

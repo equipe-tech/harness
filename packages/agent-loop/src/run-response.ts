@@ -8,7 +8,13 @@ import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
-import { decodeTask, delegateTool } from './task-delegation.ts'
+import {
+  decodeTask,
+  decodeWorkerMessage,
+  delegateTool,
+  messageWorkerTool,
+  workerMessageEvent,
+} from './task-delegation.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { makeToolPipeline, ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -44,13 +50,17 @@ type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
 
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
-type RunWait = Extract<ThreadEventData, { _tag: 'QuestionAsked' | 'TaskDelegated' }>
+type RunWait = Extract<
+  ThreadEventData,
+  { _tag: 'QuestionAsked' | 'TaskDelegated' | 'WorkerMessaged' }
+>
 
 type StagedCall = Extract<ResponseItem, { _tag: 'ToolCall' }>
 
 const unsettledWait = {
   QuestionAsked: 'The response did not finish asking the question.',
   TaskDelegated: 'The response did not finish delegating the task.',
+  WorkerMessaged: 'The response did not finish sending the message.',
 } as const
 
 const responseEndEvent = (request: ModelRequest, { usage }: ResponseEnded) =>
@@ -105,7 +115,10 @@ export const makeResponseRunner = (
     item: ResponseItem,
     scope: Scope.Scope,
     stage: Readonly<
-      Record<'question' | 'task', (item: StagedCall) => Effect.Effect<void, ThreadStoreError>>
+      Record<
+        'question' | 'task' | 'message',
+        (item: StagedCall) => Effect.Effect<void, ThreadStoreError>
+      >
     >,
   ) =>
     Effect.gen(function* () {
@@ -136,6 +149,12 @@ export const makeResponseRunner = (
 
       if (taskLimit !== undefined && name === delegateTool.name) {
         yield* stage.task(item)
+
+        return Option.none<ToolFiber>()
+      }
+
+      if (taskLimit !== undefined && name === messageWorkerTool.name) {
+        yield* stage.message(item)
 
         return Option.none<ToolFiber>()
       }
@@ -171,6 +190,10 @@ export const makeResponseRunner = (
               outcome: { _tag: 'Failed', message },
             })
             .pipe(Effect.asVoid)
+
+        const workerCalls = () => waits.filter((wait) => wait._tag !== 'QuestionAsked')
+
+        const workerCallLimit = `One response can make at most ${taskLimit} worker calls. Make the rest after these return.`
 
         const question = ({ toolCallId, arguments: args }: StagedCall) => {
           const decoded = decodeAsk(args)
@@ -210,11 +233,8 @@ export const makeResponseRunner = (
             return refuse(toolCallId, 'Delegate requires a non-empty task.')
           }
 
-          if (waits.filter(({ _tag }) => _tag === 'TaskDelegated').length === taskLimit) {
-            return refuse(
-              toolCallId,
-              `One response can delegate at most ${taskLimit} tasks. Delegate the rest after these finish.`,
-            )
+          if (workerCalls().length === taskLimit) {
+            return refuse(toolCallId, workerCallLimit)
           }
 
           waits.push({
@@ -227,6 +247,48 @@ export const makeResponseRunner = (
 
           return Effect.void
         }
+
+        const message = ({ toolCallId, arguments: args }: StagedCall) =>
+          Effect.gen(function* () {
+            const decoded = decodeWorkerMessage(args)
+
+            staged = true
+
+            if (Option.isNone(decoded)) {
+              return yield* refuse(
+                toolCallId,
+                'Message_worker requires a worker ID and a non-empty text.',
+              )
+            }
+
+            const { worker } = decoded.value
+
+            if (workerCalls().some((call) => call.worker === worker)) {
+              return yield* refuse(
+                toolCallId,
+                'A worker takes one message at a time. Send the next message after this one returns.',
+              )
+            }
+
+            if (workerCalls().length === taskLimit) {
+              return yield* refuse(toolCallId, workerCallLimit)
+            }
+
+            const event = workerMessageEvent(yield* store.read(request.threadId), {
+              runId: request.runId,
+              toolCallId,
+              ...decoded.value,
+            })
+
+            if (Option.isNone(event)) {
+              return yield* refuse(
+                toolCallId,
+                `No worker has the ID ${worker}. Use the worker ID from a delegate or message_worker result.`,
+              )
+            }
+
+            waits.push(event.value)
+          })
 
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
@@ -267,7 +329,11 @@ export const makeResponseRunner = (
               case 'ItemClosed': {
                 produced = true
 
-                const tool = yield* closeItem(phase, event.item, toolScope, { question, task })
+                const tool = yield* closeItem(phase, event.item, toolScope, {
+                  question,
+                  task,
+                  message,
+                })
 
                 if (Option.isSome(tool)) {
                   tools.push(tool.value)
@@ -314,7 +380,7 @@ export const makeResponseRunner = (
           toolsRan: staged || tools.length > 0,
           interrupted,
           waits: waits.map((wait): RunWait =>
-            wait._tag === 'TaskDelegated' && account !== undefined ? { ...wait, account } : wait,
+            wait._tag !== 'QuestionAsked' && account !== undefined ? { ...wait, account } : wait,
           ),
         }
       }),

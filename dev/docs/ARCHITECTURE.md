@@ -33,8 +33,9 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0029](adr/0029-share-patch-locks-across-processes.md) | Harness processes that share a database take patch locks through the same lock files | Accepted |
 | [0030](adr/0030-record-command-session-closure-in-thread-history.md) | The thread history records command session closure, and each run start closes lost sessions | Accepted |
 | [0031](adr/0031-delegate-tasks-to-worker-threads-through-thread-history.md) | A coordinator delegates tasks to worker threads, and thread histories hold all task state | Accepted |
+| [0033](adr/0033-route-worker-questions-and-messages-through-the-coordinator.md) | A worker question returns to the coordinator, and the coordinator sends messages to its workers | Accepted |
 
-ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005.
+ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031.
 
 ## Target components
 
@@ -50,8 +51,8 @@ harness CLI ─────────socket RPC────┘        │     
 | Component | Responsibility |
 | --- | --- |
 | `packages/contracts` | Shared thread identifiers, turn items, thread events, RPC schemas, and the paths of the server state files |
-| `apps/server` | Serves the web app and the RPC surface over loopback for the browser and over a private Unix socket for the CLI, reads saved threads, and owns every execution. Holds the ownership lock of its database and publishes the server state files. Streams the events and text deltas of a thread to followers. Reconciles delegated tasks from thread histories: starts a worker thread for each task, continues a coordinator when a result is ready, and cancels workers with their coordinator |
-| `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Parks a run for a user question or for delegated tasks, and collects each worker result from the worker's history. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
+| `apps/server` | Serves the web app and the RPC surface over loopback for the browser and over a private Unix socket for the CLI, reads saved threads, and owns every execution. Holds the ownership lock of its database and publishes the server state files. Streams the events and text deltas of a thread to followers. Reconciles delegated tasks from thread histories: creates a worker thread for each new task, submits the input of each worker call, continues a coordinator when a worker replies, and stops workers with their coordinator |
+| `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Parks a run for a question or for worker calls, and collects each worker reply from the worker's history. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads and across Harness processes. `CommandSessions` owns thread-scoped processes across runs and records their opening and closure in the thread history. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items, request usage, and quota observations. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP |
@@ -85,7 +86,7 @@ The CLI runs no agent work. It reads the server state files, sends requests over
 1. For a new thread, the CLI checks the model flags against `GetNewChat`, adds its working directory as a project, and calls `CreateThread`. For a saved thread, it calls `UpdateThreadSettings` with only the settings that a flag names, and then `SubmitThreadInput`.
 2. The CLI uploads each `--attach` file through `UploadAttachment` before it saves a setting or sends the input. It refuses attachments for a pending question before it uploads any bytes.
 3. The CLI calls `FollowThread` with the last sequence that it knows. Without a prompt, the call also continues an open run or pending input.
-4. `FollowThread` sends the committed events after that sequence and the text deltas of the running response. A follower that joins during a response first receives the streamed text that no event commits yet. The stream ends when no execution owns the thread and its run waits for no delegated task. A pending question ends the stream.
+4. `FollowThread` sends the committed events after that sequence and the text deltas of the running response. A follower that joins during a response first receives the streamed text that no event commits yet. The stream ends when no execution owns the thread and its run waits for no worker. A pending question ends the stream.
 5. The CLI renders assistant text to stdout and committed timeline events to stderr. When stdout is not a terminal, the CLI writes only committed assistant text items, in commit order, and never writes text deltas or line breaks of its own. When stdout is a terminal, the CLI streams text deltas, renders the committed text of a response that streamed none, and ends an open text line before each status line. If a retry or cancel discards streamed, uncommitted text, the CLI states the discard on stderr before the retry or cancellation status. When the stream ends, the CLI prints the resume command and usage to stderr.
 6. The first Ctrl-C asks the server to cancel the run through `CancelThreadInput` or `CancelThreadRun`. `CancelThreadInput` cancels the run that accepted the input or that the input answered. An input that waits behind an open run joins that run first, so the cancellation ends that run and its delegated tasks. Without a prompt, the CLI waits for the first event of a run before it sends `CancelThreadRun`. The second Ctrl-C exits the CLI at once. A run that the server could not cancel continues on the server.
 
@@ -106,7 +107,7 @@ The thread history records each command session that outlives its tool call and 
 
 If a provider failure leaves a run open, the server keeps its runtime, cells, and thread lock for up to five minutes. The next input in that thread resumes the same run and collects its retained cells. When the hold ends, the server closes the runtime and releases the lock.
 
-One projection supplies thread status to the sidebar and thread detail. A pending question takes precedence over a live run owner. An open run with no live owner is failed, even if the process exited without recording a pause. A run with a pending task is the exception and shows as running. A failed end stays failed until the loop accepts later input. A successful run end above the catalog's read sequence is done. Queued input and cancellation do not count as a successful end.
+One projection supplies thread status to the sidebar and thread detail. A pending question takes precedence over a live run owner. An open run with no live owner is failed, even if the process exited without recording a pause. A run with a pending worker call is the exception and shows as running. A failed end stays failed until the loop accepts later input. A successful run end above the catalog's read sequence is done. Queued input and cancellation do not count as a successful end.
 
 The server publishes live execution with a separate SQLite activity file for the thread. The server can retain the run lock after failure without publishing activity. A status reader never attempts to acquire the run lock. The browser acknowledges the sequence of the selected thread through `MarkThreadRead`. The CLI acknowledges the run end or cancellation that it prints, also through `MarkThreadRead`. See [ADR-0025](adr/0025-project-thread-status-from-history-and-ownership.md).
 
@@ -137,6 +138,8 @@ The providers validate and normalize quota reports independently of model token 
 When the model calls `ask`, the agent loop records the question after the response and its other tools finish. The run stays open, but the loop releases its cells and provider session. The server releases the thread lock. The timeline shows the question and its options.
 
 The next input answers the question. The loop records the answer and the tool result together. The next model request continues the same run with that tool result. Compaction only runs when the loop prepares a model request, so it never sees a pending question. For Claude, a new CLI process imports the call and its result from thread history. See [ADR-0023](adr/0023-park-runs-for-user-questions.md).
+
+The question of a worker goes to its coordinator instead of the user. See [Delegation](#delegation).
 
 ### A run
 
@@ -178,22 +181,22 @@ The target flow adds the server and compaction:
 
 ### Delegation
 
-[ADR-0031](adr/0031-delegate-tasks-to-worker-threads-through-thread-history.md) defines delegation. Only the server offers it.
+[ADR-0031](adr/0031-delegate-tasks-to-worker-threads-through-thread-history.md) defines delegation. [ADR-0033](adr/0033-route-worker-questions-and-messages-through-the-coordinator.md) routes worker questions and messages through the coordinator. Only the server offers both tools.
 
-1. The model of a coordinator calls `delegate` with a task as text. One response can delegate up to eight tasks.
-2. When the response ends, the loop commits `TaskDelegated` for each task in the same transaction as the response end. The event names a new worker thread ID and the provider account of the run. The run parks as it does for a user question.
-3. The server creates each worker thread in the thread catalog with the working directory, system prompt, and thread settings of the coordinator. It submits the task as input with an input ID derived from the tool call ID. The worker run binds to the provider account of the task before its first request. A worker does not receive `delegate`.
-4. When the run that accepted the task first ends, is cancelled, or pauses, the server continues the coordinator.
-5. Before the coordinator's loop continues the run, it reads each worker's history. For each finished task it commits `TaskFinished` and the tool result in one transaction. An ended run gives its last assistant text, and every other outcome gives a failure.
-6. The run continues when no task and no question is pending. The model receives each result as the result of its `delegate` call.
+1. The model of a coordinator calls `delegate` with a task as text, or `message_worker` with a worker thread ID and a text. Both are worker calls. One response can make up to eight worker calls.
+2. When the response ends, the loop commits one event for each worker call in the same transaction as the response end. `TaskDelegated` names a new worker thread ID. `WorkerMessaged` names a worker that has an open task. A message for a worker without an open task commits `TaskDelegated` with the existing worker thread ID. Each event carries the provider account of the run. The run parks as it does for a user question.
+3. The server creates the worker thread of a new task in the thread catalog with the working directory, system prompt, and thread settings of the coordinator. It submits the text of each worker call as input with an input ID derived from the tool call ID. A worker with a pending question takes the input as its answer. A running worker takes it as an interrupt. Any other worker starts a new run, which binds to the provider account of the call before its first request. A worker receives neither `delegate` nor `message_worker`.
+4. A worker replies when the run that took the input asks a question, ends, is cancelled, or pauses. The first of these events is the reply. The server then continues the coordinator.
+5. Before the coordinator's loop continues the run, it reads each worker's history. For a question, it commits `TaskAsked` and the tool result in one transaction, and the task stays open. For any other reply, it commits `TaskFinished` and the tool result in one transaction. An ended run gives its last assistant text, and every other stop gives a failure. Each result names the worker thread ID.
+6. The run continues when no worker call and no question is pending. The model receives each reply as the result of its worker call. It answers a worker question with `message_worker`, or it first asks the user with its own `ask`.
 
-Stop on a coordinator commits a cancelled result for every pending task. The server then cancels the worker run that accepted each task. A task input that no run accepted is recorded as accepted by a cancelled run, so it never starts. Input for a coordinator with pending tasks waits until the tasks finish.
+Stop on a coordinator commits `TaskFinished` for every open task and a cancelled result for every pending worker call. A run that ends commits `TaskFinished` for every task whose worker still waits for an answer. The server then cancels the worker run that took each input of those tasks. An input that no run accepted is recorded as accepted by a cancelled run, so it never starts. Input for a coordinator with a pending worker call waits until the worker replies.
 
-A coordinator with pending tasks shows as running, although no process owns its run. The timeline of the coordinator shows each pending task as a started `delegate` call.
+A coordinator with a pending worker call shows as running, although no process owns its run. The timeline of the coordinator shows each pending worker call as a started call.
 
-The workspace list marks each worker thread with its coordinator, and the coordinator's detail lists its workers in delegation order. The web sidebar leaves worker threads out. A badge above the coordinator's composer counts its running and waiting workers and opens a tray of them. A worker opens in a resizable panel beside the coordinator, with an Overview of every worker. The panel can be maximized over the coordinator's conversation. The panel has no composer, so the web app cannot answer a worker's question.
+The workspace list marks each worker thread with its coordinator, and the coordinator's detail lists its workers in delegation order. The web sidebar leaves worker threads out. A badge above the coordinator's composer counts its running and waiting workers and opens a tray of them. A worker opens in a resizable panel beside the coordinator, with an Overview of every worker. The panel can be maximized over the coordinator's conversation. The panel has no composer, because the coordinator answers a worker's question.
 
-The server reconciles delegated tasks when it starts, when an execution ends, and once each second. It finds the open task runs through an index on the task and run end events. It creates missing workers, continues worker runs that have no owner, and continues coordinators whose results are ready or already committed. A continuation that fails repeats on the next tick. This is the only recovery that starts without a request.
+The server reconciles worker calls when it starts, when an execution ends, and once each second. It finds the open task runs through an index on the task events, the questions, and the run end events. It creates missing workers, submits missing inputs, continues worker runs that have no owner, and continues coordinators whose replies are ready or already committed. A continuation that fails repeats on the next tick. This is the only recovery that starts without a request.
 
 A thread that the CLI creates is a coordinator, like a thread from the browser.
 
@@ -252,7 +255,7 @@ The [Effect UI practices](best_practices/effect-ui.md#project-structure) define 
 ## Reference implementations
 
 - [T3 Code at `0353e27`](https://github.com/pingdotgg/t3code/tree/0353e276be35d8ab1a84d0d009db8c5bb7388cdd): the run timeline, and the transactional outbox that ADR-0031 rejects.
-- [Orca at `594fe53`](https://github.com/stablyai/orca/tree/594fe53b6e3afc3cdab79367dbd6e4c0ef7834b1): worktrees, and the tasks, dispatches, and mailboxes that ADR-0031 rejects.
+- [Orca at `594fe53`](https://github.com/stablyai/orca/tree/594fe53b6e3afc3cdab79367dbd6e4c0ef7834b1): worktrees, and the tasks, dispatches, and mailboxes that ADR-0031 rejects. Also the route of worker questions and messages through the coordinator.
 - [pi at `d1b37c4`](https://github.com/earendil-works/pi/tree/d1b37c4a9e473203244dec74d1beb49cf35bf85a): the agent loop, compaction, and the Codex provider.
 - [Codex at `d67d903`](https://github.com/openai/codex/tree/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd): tool dispatch during the stream, interrupts, phased compaction, and code mode.
 - [Eta at `c179359`](https://github.com/0xfe-project/eta/tree/c1793598b1920ab13b96bb31e4e6f4fb7a7936b5): an agent loop that keeps failed responses out of the history, and code mode conveniences.

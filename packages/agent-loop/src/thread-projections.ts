@@ -5,7 +5,7 @@ import { Option } from 'effect'
 
 import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
 import { retainedSessions, runNote } from './run-notes.ts'
-import { projectPendingQuestion, projectPendingTasks, projectThreadRun } from './thread-status.ts'
+import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -315,7 +315,7 @@ const parkedCalls = (events: ReadonlyArray<ThreadEvent>) => {
   const question = projectPendingQuestion(events)
 
   return new Set(
-    [...(question ? [question] : []), ...projectPendingTasks(events)].map(({ runId, toolCallId }) =>
+    [...(question ? [question] : []), ...projectPendingCalls(events)].map(({ runId, toolCallId }) =>
       callKey(runId, toolCallId),
     ),
   )
