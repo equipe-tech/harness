@@ -42,7 +42,7 @@ import { usageMeter } from './UsageMeter.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({ Created: { id: ThreadId } })
 
-class CreateThread extends Command.Service<CreateThread>()('workspace/CreateThread', {
+export class CreateThread extends Command.Service<CreateThread>()('workspace/CreateThread', {
   args: CreateThreadRequest.fields,
   success: ThreadId,
   error: WorkspaceError,
@@ -272,7 +272,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   )
 })
 
-const NewChatNoDeps = NewChatDef.make({
+export const NewChatNoDeps = NewChatDef.make({
   init: () => ({
     text: '',
     inputId: null,
@@ -337,7 +337,8 @@ const NewChatNoDeps = NewChatDef.make({
       }),
     FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
     PickedCheckout: pickedCheckout,
-    PickedModelSettings: ($, { settings }) => $.evolve({ settings, inputId: null, error: null }),
+    PickedModelSettings: ($, { settings }) =>
+      $.model.sending ? $.model : $.evolve({ settings, inputId: null, error: null }),
   },
   view: (h, model) => {
     const { newChat } = h.queries
