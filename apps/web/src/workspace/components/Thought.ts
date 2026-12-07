@@ -57,7 +57,7 @@ export const Thought = Html.component({
     return h.li.class('step-thought').children(
       h.p
         .class('thought-text')
-        .attr('data-folded', model.open ? undefined : '')
+        .attr('data-folded', folds && !model.open ? '' : undefined)
         .onMount(
           MeasureLines({ text: h.props.text }).pipe(
             Mount.map((lines) => ThoughtMessage.MeasuredLines({ lines })),

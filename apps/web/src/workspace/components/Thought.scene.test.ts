@@ -9,12 +9,16 @@ const text = 'The saved dossier keeps completedSteps, but the empty draft wins.'
 
 const fold = HtmlLocator.role('button')
 
-test('folds a thought longer than four lines and names its full length', () => {
+test('folds a thought only after it measures longer than four lines and names its full length', () => {
   HtmlScene.start(Thought, { text })
     .expectMount(MeasureLines({ text }))
+    .expect(Locator.className('thought-text'))
+    .toHaveAttribute('data-folded', false)
     .mounted(MeasureLines, 4)
     .expect(fold)
     .toBeAbsent()
+    .expect(Locator.className('thought-text'))
+    .toHaveAttribute('data-folded', false)
     .mounted(MeasureLines, 9)
     .expect(fold)
     .toHaveText('Show all 9 lines')
