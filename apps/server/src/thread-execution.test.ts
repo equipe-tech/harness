@@ -546,7 +546,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
   const catalog = threadCatalogLayer(database)
 
   const id = yield* ThreadCatalog.use((threads) =>
-    threads.create({ cwd, systemPrompt: 'Fixture prompt', ...settings }),
+    threads.create({ cwd, systemPrompt: 'Fixture prompt', ...settings, account: 'stub-account' }),
   ).pipe(Effect.provide(catalog))
 
   const provider = scriptedProvider([
@@ -690,6 +690,12 @@ describe('thread settings across server restarts', () => {
   test('changes only the settings that an update names', () => {
     expect(observed.partial).toMatchObject({ ...replacementSettings, speed: 'standard' })
     expect(observed.saved).toMatchObject(replacementSettings)
+  })
+
+  test('clears the preferred account when an update moves the thread to another provider', () => {
+    expect(observed.unchanged.account).toBe('stub-account')
+    expect(observed.partial.account).toBeUndefined()
+    expect(observed.saved.account).toBeUndefined()
   })
 
   test('uses the updated settings for the first run after restart', () => {
