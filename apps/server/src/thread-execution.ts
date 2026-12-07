@@ -215,10 +215,12 @@ export const threadExecutionLayer = <E>(
               request.inputId,
               request.attachmentIds,
               yield* workerAccount(thread, account),
+              request.answer,
             )
             .pipe(
               Effect.catchTags({
                 InputIdConflict: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
+                AnswerRejected: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
                 AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
               }),
             )

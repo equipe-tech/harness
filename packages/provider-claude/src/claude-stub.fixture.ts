@@ -299,7 +299,7 @@ const unknownTool = () => {
 const ask = (question = 'Which color?', options = ['blue', 'green']) => {
   remaining = 1
 
-  const args = { question, options }
+  const args = { questions: [{ question, options: options.map((label) => ({ label })) }] }
 
   messageStart()
 

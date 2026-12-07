@@ -240,7 +240,7 @@ test('answers a question and waits for the task when one response asks and deleg
     () =>
       Stream.make(
         toolCall('delegate', 'task-files', { task: 'Count the files.' }),
-        toolCall('ask', 'question', { question: 'Which folder?' }),
+        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
         responseEnded('ToolUse'),
       ),
     answer('Seven files.'),
@@ -396,12 +396,12 @@ test('cancels the run that accepted a task input and no later run of the worker'
     answer('Seven files.'),
     () =>
       Stream.make(
-        toolCall('ask', 'question', { question: 'Which folder?' }),
+        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
         responseEnded('ToolUse'),
       ),
     () =>
       Stream.make(
-        toolCall('ask', 'question', { question: 'Which folder?' }),
+        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
         responseEnded('ToolUse'),
       ),
   ])
@@ -448,7 +448,7 @@ test('cancels the run that an answer resumed when the input of the answer is can
   const provider = scriptedProvider([
     () =>
       Stream.make(
-        toolCall('ask', 'question', { question: 'Which folder?' }),
+        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
         responseEnded('ToolUse'),
       ),
     stop,
@@ -528,7 +528,9 @@ const delegateFiles = () =>
 
 const askFolder = () =>
   Stream.make(
-    toolCall('ask', 'question', { question: 'Which folder?', options: ['src', 'test'] }),
+    toolCall('ask', 'question', {
+      questions: [{ question: 'Which folder?', options: [{ label: 'src' }, { label: 'test' }] }],
+    }),
     responseEnded('ToolUse'),
   )
 
@@ -613,8 +615,13 @@ test('gives a worker question to the coordinator and finishes the task with the 
         {
           _tag: 'TaskAsked',
           toolCallId: 'task-files',
-          question: 'Which folder?',
-          options: ['src', 'test'],
+          questions: [
+            {
+              question: 'Which folder?',
+              field: 'SingleChoice',
+              options: [{ label: 'src' }, { label: 'test' }],
+            },
+          ],
         },
         { _tag: 'WorkerMessaged', toolCallId: 'reply', worker, text: 'The source folder.' },
       ])
@@ -920,7 +927,7 @@ test('keeps a task open while the coordinator asks the user and finishes it when
     askFolder,
     () =>
       Stream.make(
-        toolCall('ask', 'escalated', { question: 'Which folder do you want?' }),
+        toolCall('ask', 'escalated', { questions: [{ question: 'Which folder do you want?' }] }),
         responseEnded('ToolUse'),
       ),
   ])
@@ -939,7 +946,10 @@ test('keeps a task open while the coordinator asks the user and finishes it when
 
       expect(projectThreadStatus(waiting, 0, false)).toMatchObject({
         status: 'Waiting',
-        pendingQuestion: { toolCallId: 'escalated', question: 'Which folder do you want?' },
+        pendingQuestion: {
+          toolCallId: 'escalated',
+          questions: [{ question: 'Which folder do you want?' }],
+        },
       })
 
       expect(projectOpenTasks(waiting)).toMatchObject([
@@ -1039,8 +1049,7 @@ const asked: ThreadEventData = {
   _tag: 'QuestionAsked',
   runId,
   toolCallId: ToolCallId.make('question'),
-  question: 'Which folder?',
-  options: [],
+  questions: [{ question: 'Which folder?', field: 'ShortText', options: [] }],
 }
 
 const answered: ThreadEventData = {
@@ -1065,8 +1074,7 @@ const history = (...data: ReadonlyArray<ThreadEventData>) =>
 
 const question: WorkerReply = {
   _tag: 'Asked',
-  question: 'Which folder?',
-  options: [],
+  questions: [{ question: 'Which folder?', field: 'ShortText', options: [] }],
   outcome: { _tag: 'Completed', content: 'Worker worker asks:\n\nWhich folder?' },
 }
 

@@ -1,7 +1,7 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { ThreadId } from '@harness/contracts/ids'
-import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Clock, Context, Data, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
@@ -11,7 +11,7 @@ export class ThreadStoreError extends Data.TaggedError('ThreadStoreError')<{
   readonly cause: unknown
 }> {}
 
-const EventPayload = Schema.fromJsonString(ThreadEventData)
+const EventPayload = Schema.fromJsonString(StoredThreadEventData)
 
 const EventRow = Schema.Struct({
   sequence: ThreadSequence,

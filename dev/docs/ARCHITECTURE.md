@@ -35,8 +35,9 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0031](adr/0031-delegate-tasks-to-worker-threads-through-thread-history.md) | A coordinator delegates tasks to worker threads, and thread histories hold all task state | Accepted |
 | [0033](adr/0033-route-worker-questions-and-messages-through-the-coordinator.md) | A worker question returns to the coordinator, and the coordinator sends messages to its workers | Accepted |
 | [0034](adr/0034-choose-worker-thread-settings-per-task.md) | A coordinator chooses the thread settings of each new worker | Accepted |
+| [0035](adr/0035-ask-the-user-a-form-of-typed-questions.md) | One `ask` call carries a form of typed questions that one input answers | Accepted |
 
-ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033.
+ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023.
 
 ## Target components
 
@@ -136,9 +137,9 @@ The providers validate and normalize quota reports independently of model token 
 
 ### A user question
 
-When the model calls `ask`, the agent loop records the question after the response and its other tools finish. The run stays open, but the loop releases its cells and provider session. The server releases the thread lock. The timeline shows the question and its options.
+When the model calls `ask`, the agent loop records the question form after the response and its other tools finish. A form holds up to four questions. Each question is a single choice, multiple choice, yes or no, short text, or long text. The run stays open, but the loop releases its cells and provider session. The server releases the thread lock. The web shows the form above the composer, with one tab for each question.
 
-The next input answers the question. The loop records the answer and the tool result together. The next model request continues the same run with that tool result. Compaction only runs when the loop prepares a model request, so it never sees a pending question. For Claude, a new CLI process imports the call and its result from thread history. See [ADR-0023](adr/0023-park-runs-for-user-questions.md).
+The next input answers the question. The web sends a typed reply with the input, and the loop rejects a reply that does not fit the pending form. The CLI sends free text. The loop records the answer and the tool result together, and the timeline shows the answer under its questions. See [ADR-0035](adr/0035-ask-the-user-a-form-of-typed-questions.md). The next model request continues the same run with that tool result. Compaction only runs when the loop prepares a model request, so it never sees a pending question. For Claude, a new CLI process imports the call and its result from thread history. See [ADR-0023](adr/0023-park-runs-for-user-questions.md).
 
 The question of a worker goes to its coordinator instead of the user. See [Delegation](#delegation).
 

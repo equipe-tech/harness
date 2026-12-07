@@ -7,7 +7,7 @@ import { projectThreadStatus, runLifecycleTags } from '@harness/agent-loop/threa
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import type { Quota } from '@harness/contracts/provider-quota'
-import { RecordedAt, ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
@@ -45,7 +45,7 @@ const ThreadRow = Schema.Struct({
 const EventRow = Schema.Struct({
   sequence: ThreadSequence,
   recordedAt: RecordedAt,
-  data: Schema.fromJsonString(ThreadEventData),
+  data: Schema.fromJsonString(StoredThreadEventData),
 })
 
 const SavedThread = Schema.Struct({

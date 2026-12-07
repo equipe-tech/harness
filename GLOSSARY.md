@@ -85,6 +85,10 @@ _Avoid_: Cancel, retry
 A question the agent has asked that has no answer yet. The run stays open while it waits. The user answers a coordinator, and a coordinator answers its worker.
 _Avoid_: Approval request, run pause
 
+**Question form**:
+The questions of one `ask` call. The user answers or dismisses the whole form with one input, and can skip a single question.
+_Avoid_: Survey, questionnaire
+
 **Thread status**:
 The thread's current state projected from its history, live run owner, and read sequence. The states are running, waiting, failed, done, and idle.
 

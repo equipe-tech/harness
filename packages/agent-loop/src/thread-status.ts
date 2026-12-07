@@ -185,13 +185,13 @@ export const projectThreadStatus = (
     const pending = projectPendingQuestion(events, runId)
 
     if (pending !== undefined) {
-      const { toolCallId, question, options } = pending
+      const { toolCallId, questions } = pending
 
       return {
         status: 'Waiting',
         runId,
         runStartedAt,
-        pendingQuestion: { runId, toolCallId, question, options },
+        pendingQuestion: { runId, toolCallId, questions },
       }
     }
 

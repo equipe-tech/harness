@@ -9,6 +9,7 @@ import type { Html } from 'effect/ui/html'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { answerCard } from './AnswerCard.ts'
 import { workBlock } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
@@ -33,10 +34,26 @@ const AcknowledgeThreadRead = Mount.make(
 
 const isActive = ({ status }: ThreadDetail) => status === 'Running' || status === 'Waiting'
 
+type Work = Extract<TimelineEntry, { _tag: 'Work' }>
+
+const answeredInPlace = (step: Work['steps'][number]) =>
+  step._tag === 'Tool' &&
+  step.kind === 'Question' &&
+  (step.status === 'Waiting' || step.status === 'Completed')
+
+const workView = <M>(h: Html.H<M>, thread: ThreadDetail, work: Work) => {
+  const worker = thread.coordinator !== undefined
+  const steps = worker ? work.steps : work.steps.filter((step) => !answeredInPlace(step))
+
+  return steps.length > 0 && workBlock(h, { ...work, steps }, isActive(thread), worker)
+}
+
 const entryView = <M>(h: Html.H<M>, thread: ThreadDetail, entry: TimelineEntry) => {
   switch (entry._tag) {
     case 'Work':
-      return workBlock(h, entry, isActive(thread), thread.coordinator !== undefined)
+      return workView(h, thread, entry)
+    case 'Answer':
+      return answerCard(h, entry, thread.coordinator !== undefined)
     case 'AttachmentsWithheld':
       return h.p
         .key(String(entry.sequence))

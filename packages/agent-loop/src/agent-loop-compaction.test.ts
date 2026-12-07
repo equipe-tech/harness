@@ -162,7 +162,7 @@ test('fails the run when a retry of the compacted request overflows again', asyn
   ])
 
   expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'ContextOverflow' } })
-  expect(compactions(events)).toHaveLength(1)
+  expect(compactions(events).filter(([, reason]) => reason === 'Overflow')).toHaveLength(1)
   expect(provider.requests).toHaveLength(5)
 })
 

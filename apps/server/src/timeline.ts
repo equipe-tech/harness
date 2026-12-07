@@ -55,14 +55,23 @@ const stepKey = (event: CallEvent) =>
     'nested' in event ? event.nested?.cellId : undefined,
   ])
 
-const questionTarget = ({ question, options }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
-  clipTarget(options.length === 0 ? question : `${question} ${options.join(' / ')}`)
+const questionTarget = ({ questions }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
+  clipTarget(
+    questions
+      .map(({ question, options }) =>
+        options.length === 0
+          ? question
+          : `${question} ${options.map(({ label }) => label).join(' / ')}`,
+      )
+      .join(' · '),
+  )
 
 const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
   const withheld = projectAttachmentWithholdings(history)
   const queued = new Map<InputId, Tagged<'InputQueued'>>()
   const calls = new Map<string, Call>()
+  const asked = new Map<string, ReadonlyArray<string>>()
   const tools = new Map<string, ToolDraft>()
   const scripts = new Map<CellId, ToolDraft>()
   const cells = new Map<ToolDraft, CellState>()
@@ -257,9 +266,22 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
         tool.target = questionTarget(event)
 
         tool.status = 'Waiting'
+
+        asked.set(
+          callKey(event),
+          event.questions.map(({ question }) => question),
+        )
       },
       QuestionAnswered: (event) => {
-        pushMessage(event, { role: 'User', text: event.text })
+        pushEntry(
+          {
+            _tag: 'Answer',
+            sequence: event.sequence,
+            questions: asked.get(callKey(event)) ?? [],
+            reply: event.reply ?? { _tag: 'Text', text: event.text },
+          },
+          event.recordedAt,
+        )
       },
       TaskDelegated: (event) => {
         const tool = toolOf(event, event.recordedAt)

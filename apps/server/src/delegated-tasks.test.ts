@@ -323,7 +323,7 @@ const asked: ReadonlyArray<ThreadEventData> = [
       _tag: 'ToolCall',
       name: 'ask',
       toolCallId: question,
-      arguments: { question: 'Which file?' },
+      arguments: { questions: [{ question: 'Which file?' }] },
     },
   },
   {
@@ -338,8 +338,7 @@ const asked: ReadonlyArray<ThreadEventData> = [
     _tag: 'QuestionAsked',
     runId: workerRun,
     toolCallId: question,
-    question: 'Which file?',
-    options: [],
+    questions: [{ question: 'Which file?', field: 'ShortText', options: [] }],
   },
 ]
 
@@ -417,7 +416,12 @@ const savedReplies: ReadonlyArray<readonly [name: string, reply: ThreadEventData
   ['task result', { _tag: 'TaskFinished', runId, toolCallId }],
   [
     'worker question',
-    { _tag: 'TaskAsked', runId, toolCallId, question: 'Which file?', options: [] },
+    {
+      _tag: 'TaskAsked',
+      runId,
+      toolCallId,
+      questions: [{ question: 'Which file?', field: 'ShortText', options: [] }],
+    },
   ],
 ]
 
@@ -694,7 +698,10 @@ test('cancels the worker run when the coordinator run is cancelled', async () =>
 })
 
 const askFile = () =>
-  Stream.make(toolCall('ask', 'question', { question: 'Which file?' }), responseEnded('ToolUse'))
+  Stream.make(
+    toolCall('ask', 'question', { questions: [{ question: 'Which file?' }] }),
+    responseEnded('ToolUse'),
+  )
 
 const message = (id: string, to: ThreadId, text: string) =>
   Stream.make(toolCall('message_worker', id, { worker: to, text }), responseEnded('ToolUse'))
@@ -994,7 +1001,12 @@ const messageResponse = ResponseId.make('message-response')
 
 const messaged: ReadonlyArray<ThreadEventData> = [
   ...parked,
-  { _tag: 'TaskAsked', runId, toolCallId, question: 'Which file?', options: [] },
+  {
+    _tag: 'TaskAsked',
+    runId,
+    toolCallId,
+    questions: [{ question: 'Which file?', field: 'ShortText', options: [] }],
+  },
   {
     _tag: 'ToolCallFinished',
     runId,
@@ -1187,7 +1199,12 @@ test('cancels a worker that waits for an answer when its running coordinator is 
 
 const pausedAfterQuestion: ReadonlyArray<ThreadEventData> = [
   ...parked,
-  { _tag: 'TaskAsked', runId, toolCallId, question: 'Which file?', options: [] },
+  {
+    _tag: 'TaskAsked',
+    runId,
+    toolCallId,
+    questions: [{ question: 'Which file?', field: 'ShortText', options: [] }],
+  },
   {
     _tag: 'ToolCallFinished',
     runId,
@@ -1621,11 +1638,16 @@ const answeredAfterReply: ReadonlyArray<ThreadEventData> = [
       _tag: 'ToolCall',
       name: 'ask',
       toolCallId: userQuestion,
-      arguments: { question: 'Which scope?' },
+      arguments: { questions: [{ question: 'Which scope?' }] },
     },
   },
   ...parked.slice(3),
-  { _tag: 'QuestionAsked', runId, toolCallId: userQuestion, question: 'Which scope?', options: [] },
+  {
+    _tag: 'QuestionAsked',
+    runId,
+    toolCallId: userQuestion,
+    questions: [{ question: 'Which scope?', field: 'ShortText', options: [] }],
+  },
   { _tag: 'TaskFinished', runId, toolCallId },
   {
     _tag: 'ToolCallFinished',

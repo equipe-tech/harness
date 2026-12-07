@@ -216,7 +216,7 @@ test('advertises a grammar and replays a multiline Codex call with its custom ou
         strict: false,
         parameters: { properties: { max_tokens: expect.any(Object) } },
       },
-      { type: 'function', name: 'ask', parameters: { required: ['question'] } },
+      { type: 'function', name: 'ask', parameters: { required: ['questions'] } },
     ],
   })
 

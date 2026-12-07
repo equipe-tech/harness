@@ -2,18 +2,27 @@ import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
+import { fitsQuestions, replyText } from '@harness/contracts/question'
 import type { Delivery } from '@harness/contracts/thread-event'
+import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Data, Effect } from 'effect'
 
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
 import { submittedInput } from './thread-projections.ts'
 import { projectPendingQuestion } from './thread-status.ts'
+import type { PendingQuestion } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 
 export class InputIdConflict extends Data.TaggedError('InputIdConflict')<{
   readonly inputId: InputId
 }> {}
+
+export class AnswerRejected extends Data.TaggedError('AnswerRejected')<{
+  readonly reason: 'QuestionClosed' | 'InvalidAnswer'
+}> {}
+
+export type QuestionAnswerInput = NonNullable<SubmitThreadInput['answer']>
 
 export const sameAttachmentIds = (
   left: ReadonlyArray<AttachmentId> = [],
@@ -56,6 +65,60 @@ export const resolveInputAttachments = Effect.fnUntraced(function* (
   return yield* Effect.forEach(ids, store.find)
 })
 
+const commitAnswer = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  question: PendingQuestion | undefined,
+  {
+    inputId,
+    text,
+    attachmentIds,
+    answer,
+  }: {
+    readonly inputId: InputId
+    readonly text: string
+    readonly attachmentIds: ReadonlyArray<AttachmentId>
+    readonly answer: QuestionAnswerInput | undefined
+  },
+) {
+  if (
+    question === undefined ||
+    (answer !== undefined && question.toolCallId !== answer.toolCallId)
+  ) {
+    return yield* new AnswerRejected({ reason: 'QuestionClosed' })
+  }
+
+  if (attachmentIds.length > 0) {
+    return yield* new AttachmentError({ reason: 'QuestionAttachmentsUnsupported' })
+  }
+
+  const { runId, toolCallId, questions } = question
+
+  if (
+    answer !== undefined &&
+    !(fitsQuestions(questions, answer.reply) && replyText(questions, answer.reply) === text)
+  ) {
+    return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
+  }
+
+  yield* store.appendBatch(threadId, [
+    {
+      _tag: 'QuestionAnswered',
+      runId,
+      toolCallId,
+      inputId,
+      text,
+      ...(answer !== undefined && { reply: answer.reply }),
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId,
+      outcome: { _tag: 'Completed', content: text },
+    },
+  ])
+})
+
 export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -66,6 +129,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
   account?: string,
+  answer?: QuestionAnswerInput,
 ) {
   const inputId = requestedId ?? InputId.make(crypto.randomUUID())
   const events = yield* store.read(threadId)
@@ -81,22 +145,8 @@ export const commitThreadInput = Effect.fnUntraced(function* (
 
   const question = projectPendingQuestion(events)
 
-  if (question) {
-    if (attachmentIds.length > 0) {
-      return yield* new AttachmentError({ reason: 'QuestionAttachmentsUnsupported' })
-    }
-
-    const { runId, toolCallId } = question
-
-    yield* store.appendBatch(threadId, [
-      { _tag: 'QuestionAnswered', runId, toolCallId, inputId, text },
-      {
-        _tag: 'ToolCallFinished',
-        runId,
-        toolCallId,
-        outcome: { _tag: 'Completed', content: text },
-      },
-    ])
+  if (question !== undefined || answer !== undefined) {
+    yield* commitAnswer(store, threadId, question, { inputId, text, attachmentIds, answer })
 
     return { inputId, interrupt: false }
   }

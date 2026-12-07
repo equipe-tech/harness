@@ -1,4 +1,5 @@
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { legacyQuestion } from '@harness/contracts/question'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
@@ -117,7 +118,11 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
     return {
       ...threadDetail,
       runId,
-      pendingQuestion: { runId, toolCallId: ToolCallId.make('ask'), question, options: [] },
+      pendingQuestion: {
+        runId,
+        toolCallId: ToolCallId.make('ask'),
+        questions: [legacyQuestion(question, [])],
+      },
     }
   }
 

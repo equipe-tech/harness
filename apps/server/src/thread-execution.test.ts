@@ -552,7 +552,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
   const provider = scriptedProvider([
     () =>
       Stream.make(
-        toolCall('ask', 'fixture-question', { question: 'Which color?' }),
+        toolCall('ask', 'fixture-question', { questions: [{ question: 'Which color?' }] }),
         responseEnded('ToolUse'),
       ),
   ])

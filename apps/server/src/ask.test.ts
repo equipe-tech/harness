@@ -5,6 +5,8 @@ import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { replyText } from '@harness/contracts/question'
+import type { Question, QuestionReply } from '@harness/contracts/question'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import {
   ThreadCatalog,
@@ -26,10 +28,32 @@ const responseId = ResponseId.make('color-response')
 const toolCallId = ToolCallId.make('ask-color')
 const promptId = InputId.make('prompt')
 const answerId = InputId.make('answer')
-const question = 'Which color?'
-const options = ['blue', 'green']
 
-const waiting: ReadonlyArray<ThreadEventData> = [
+const questions: ReadonlyArray<Question> = [
+  {
+    question: 'Which color?',
+    field: 'SingleChoice',
+    options: [{ label: 'blue' }, { label: 'green' }],
+  },
+]
+
+const form: ReadonlyArray<Question> = [
+  {
+    header: 'Color',
+    question: 'Which color?',
+    field: 'SingleChoice',
+    options: [{ label: 'blue', description: 'The calm one.' }, { label: 'green' }],
+  },
+  {
+    header: 'Sizes',
+    question: 'Which sizes?',
+    field: 'MultipleChoice',
+    options: [{ label: 'S' }, { label: 'M' }, { label: 'L' }],
+  },
+  { header: 'Name', question: 'What should it be called?', field: 'ShortText', options: [] },
+]
+
+const asking = (asked: ReadonlyArray<Question>): ReadonlyArray<ThreadEventData> => [
   {
     _tag: 'InputQueued',
     attachments: [],
@@ -42,7 +66,7 @@ const waiting: ReadonlyArray<ThreadEventData> = [
     _tag: 'ItemCompleted',
     runId,
     responseId,
-    item: { _tag: 'ToolCall', name: 'ask', toolCallId, arguments: { question, options } },
+    item: { _tag: 'ToolCall', name: 'ask', toolCallId, arguments: { questions: asked } },
   },
   { _tag: 'ToolCallStarted', runId, toolCallId },
   {
@@ -53,8 +77,10 @@ const waiting: ReadonlyArray<ThreadEventData> = [
     usage: { input: 30, output: 18, cacheRead: 0, cacheWrite: 0 },
     promptCharacters: 411,
   },
-  { _tag: 'QuestionAsked', runId, toolCallId, question, options },
+  { _tag: 'QuestionAsked', runId, toolCallId, questions: asked },
 ]
+
+const waiting = asking(questions)
 
 const answered: ReadonlyArray<ThreadEventData> = [
   ...waiting,
@@ -142,6 +168,103 @@ test('retries a saved answer after the original execution exited before resuming
   })
 })
 
+const answerForm = (reply: QuestionReply, answeredCall = toolCallId) =>
+  Effect.gen(function* () {
+    const { id, database } = yield* seed(asking(form))
+    const requested = yield* Deferred.make<ModelRequest>()
+
+    const provider = scriptedProvider([
+      (request) =>
+        Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
+          Stream.drain,
+          Stream.concat(Stream.make(responseEnded())),
+        ),
+    ])
+
+    return yield* Effect.gen(function* () {
+      const execution = yield* ThreadExecution
+
+      const receipt = yield* execution.submit({
+        id,
+        inputId: answerId,
+        text: replyText(form, reply),
+        answer: { toolCallId: answeredCall, reply },
+      })
+
+      const request = yield* Deferred.await(requested)
+
+      const history = yield* Effect.flatMap(ThreadStore, (store) => store.read(id))
+
+      return { receipt, messages: request.messages, history }
+    }).pipe(
+      Effect.provide(threadExecutionLayer(database, () => provider.layer)),
+      Effect.provide(ThreadStore.sqlite(database)),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunServices.layer),
+    Effect.timeout('5 seconds'),
+    Effect.runPromise,
+  )
+
+test('continues the run with every answer of a question form as the tool result', async () => {
+  const reply: QuestionReply = {
+    _tag: 'Answered',
+    answers: [{ choices: [], text: 'teal' }, { choices: ['S', 'L'] }, { choices: [] }],
+  }
+
+  const { receipt, messages, history } = await answerForm(reply)
+
+  expect(receipt).toBe(answerId)
+
+  expect(messages.at(-1)).toEqual({
+    _tag: 'ToolResult',
+    toolCallId,
+    outcome: {
+      _tag: 'Completed',
+      content:
+        'Which color?\nAnswer: teal\n\nWhich sizes?\nAnswer: S, L\n\nWhat should it be called?\nAnswer: Skipped',
+    },
+  })
+
+  expect(history.find((event) => event._tag === 'QuestionAnswered')).toMatchObject({ reply })
+})
+
+test('tells the model that the user dismissed the question form', async () => {
+  const { messages } = await answerForm({ _tag: 'Dismissed' })
+
+  expect(messages.at(-1)).toMatchObject({
+    outcome: {
+      _tag: 'Completed',
+      content: 'The user dismissed the questions without answering.',
+    },
+  })
+})
+
+test('rejects an answer that does not fit the pending question form', async () => {
+  const error = await answerForm({
+    _tag: 'Answered',
+    answers: [{ choices: ['blue', 'green'] }, { choices: [] }, { choices: [] }],
+  }).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
+})
+
+test('rejects an answer for a question that is no longer pending', async () => {
+  const error = await answerForm(
+    { _tag: 'Answered', answers: [{ choices: ['blue'] }, { choices: [] }, { choices: [] }] },
+    ToolCallId.make('ask-older'),
+  ).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidInput' })
+})
+
 test('reports the same waiting status in the saved thread list and detail', async () => {
   const { detail, summary } = await Effect.gen(function* () {
     const { id, database } = yield* seed(waiting)
@@ -154,18 +277,14 @@ test('reports the same waiting status in the saved thread list and detail', asyn
 
   expect(detail).toMatchObject({
     status: 'Waiting',
-    pendingQuestion: {
-      question: 'Which color?',
-      options: ['blue', 'green'],
-      toolCallId: 'ask-color',
-    },
+    pendingQuestion: { questions, toolCallId: 'ask-color' },
   })
 
   expect(summary?.status).toBe('Waiting')
   expect(summary?.lastActivityAt).toBe(detail.lastActivityAt)
 })
 
-test('shows the question with its options and the user answer in the timeline', () => {
+test('shows the question and the typed answer of the user in the timeline', () => {
   const history = answered.map((event, index): ThreadEvent => ({
     ...event,
     sequence: index + 1,
@@ -193,6 +312,11 @@ test('shows the question with its options and the user answer in the timeline', 
         },
       ],
     },
-    { _tag: 'Message', sequence: 7, role: 'User', text: 'green' },
+    {
+      _tag: 'Answer',
+      sequence: 7,
+      questions: ['Which color?'],
+      reply: { _tag: 'Text', text: 'green' },
+    },
   ])
 })
