@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { BunServices } from '@effect/platform-bun'
-import { selectModelSettings } from '@harness/agent-loop/model-provider'
+import { matchAccount, selectModelSettings } from '@harness/agent-loop/model-provider'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
@@ -62,17 +62,24 @@ const selectAccount = (
   const provider = models.find(({ id }) => id === model)?.provider
   const connected = accounts.filter((account) => account.provider === provider)
 
-  const found = connected.find(
-    ({ id, label }) => id === wanted || label.toLowerCase() === wanted.toLowerCase(),
-  )
+  const match = matchAccount(connected, wanted)
 
-  return found
-    ? Effect.succeed(found.id)
-    : Effect.fail(
+  switch (match._tag) {
+    case 'Found':
+      return Effect.succeed(match.account.id)
+    case 'Ambiguous':
+      return Effect.fail(
         new CommandError({
-          message: `Invalid --account ${JSON.stringify(wanted)}. Valid values: ${[automaticAccount, ...connected.map(({ label }) => label)].join(', ')}.`,
+          message: `--account ${JSON.stringify(wanted)} matches several accounts. Pass one of these IDs: ${match.accounts.map(({ id }) => id).join(', ')}.`,
         }),
       )
+    case 'Missing':
+      return Effect.fail(
+        new CommandError({
+          message: `Invalid --account ${JSON.stringify(wanted)}. Valid values: ${[automaticAccount, ...new Set(connected.map(({ label }) => label))].join(', ')}.`,
+        }),
+      )
+  }
 }
 
 const selectSettings = (

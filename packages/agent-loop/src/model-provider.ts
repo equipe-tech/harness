@@ -52,6 +52,34 @@ export type ProviderAccount = {
   readonly label: string
 }
 
+export type AccountMatch<A> =
+  | { readonly _tag: 'Found'; readonly account: A }
+  | { readonly _tag: 'Ambiguous'; readonly accounts: ReadonlyArray<A> }
+  | { readonly _tag: 'Missing' }
+
+export const matchAccount = <A extends Pick<ProviderAccount, 'id' | 'label'>>(
+  accounts: ReadonlyArray<A>,
+  reference: string,
+): AccountMatch<A> => {
+  const exact = accounts.find(({ id }) => id === reference)
+
+  if (exact !== undefined) {
+    return { _tag: 'Found', account: exact }
+  }
+
+  const wanted = reference.trim().toLowerCase()
+  const labeled = accounts.filter(({ label }) => label.toLowerCase() === wanted)
+  const [only, ...others] = labeled
+
+  if (only === undefined) {
+    return { _tag: 'Missing' }
+  }
+
+  return others.length === 0
+    ? { _tag: 'Found', account: only }
+    : { _tag: 'Ambiguous', accounts: labeled }
+}
+
 export type ModelRequest = ModelConfiguration & {
   readonly threadId: ThreadId
   readonly runId: RunId
