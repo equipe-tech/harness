@@ -4,11 +4,10 @@ import type { AttachmentId } from '@harness/contracts/input-attachment'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 'effect'
 
-import { askTool } from './ask-tool.ts'
 import { AttachmentStore } from './attachment-store.ts'
 import type { AttachmentError } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
-import { codeModeTools, modelToolDefinitions } from './code-mode-tools.ts'
+import { codeModeTools, modelToolDefinitions, parkingToolNames } from './code-mode-tools.ts'
 import type { FileOperations } from './history-summary.ts'
 import type { ProviderError } from './model-provider.ts'
 import { ModelProvider, ModelSettings } from './model-provider.ts'
@@ -21,13 +20,7 @@ import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
-import {
-  collectWorkerReplies,
-  delegateTool,
-  messageWorkerTool,
-  recordRunEnd,
-  TaskDelegation,
-} from './task-delegation.ts'
+import { collectWorkerReplies, recordRunEnd, TaskDelegation } from './task-delegation.ts'
 import { idle, makeControl, makeRun } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput } from './thread-input.ts'
@@ -84,12 +77,11 @@ export class AgentLoop extends Context.Service<
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
-      const tools = modelToolDefinitions(registry.definitions, delegation !== undefined)
-      const reserved = new Set([askTool.name, delegateTool.name, messageWorkerTool.name])
+      const tools = modelToolDefinitions(registry.definitions, delegation && provider.models)
 
       const workTools = ToolRegistry.of({
-        definitions: registry.definitions.filter(({ name }) => !reserved.has(name)),
-        get: (name) => (reserved.has(name) ? Option.none() : registry.get(name)),
+        definitions: registry.definitions.filter(({ name }) => !parkingToolNames.has(name)),
+        get: (name) => (parkingToolNames.has(name) ? Option.none() : registry.get(name)),
       })
 
       const nested = makeToolPipeline(store, workTools, directories)

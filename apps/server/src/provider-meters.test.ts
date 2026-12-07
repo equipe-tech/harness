@@ -213,7 +213,7 @@ test('runs and reads threads and New Chat when optional quota storage fails', as
 
     writer.run('CREATE TABLE provider_quota (provider TEXT)')
 
-    const tools = yield* runtimeToolDefinitions(database)
+    const tools = yield* runtimeToolDefinitions(database, models)
 
     const workspace = localWorkspace(database, catalog, {
       models,
@@ -294,7 +294,6 @@ const quotaScenario = Effect.gen(function* () {
   const database = join(cwd, 'threads.sqlite')
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
   const threads = yield* Effect.provide(ThreadCatalog, catalog)
-  const tools = yield* runtimeToolDefinitions(database)
   const claude = stubLayer({ cwd, env: { STUB_QUOTA: '1' } })
   let requests = 0
 
@@ -309,6 +308,7 @@ const quotaScenario = Effect.gen(function* () {
 
   const providers = modelRouterLayer([codex, claude])
   const { models } = yield* Effect.provide(ModelProvider, providers)
+  const tools = yield* runtimeToolDefinitions(database, models)
   let codexAccount = 'acct-fixture'
   const currentCodexAccount = Effect.sync(() => codexAccount)
 
@@ -411,7 +411,7 @@ test('keeps the latest observed quotas across responses without quota data', asy
   expect(switchedDraft.meters).toBeUndefined()
   expect(switchedBound.meters?.quota).toEqual(expected.Codex)
   expect(runs.map(({ first }) => first.provider)).toEqual(['Codex', 'Claude'])
-  expect(runs.map(({ later }) => later.meters?.context)).toEqual([8, 5])
+  expect(runs.map(({ later }) => later.meters?.context)).toEqual([8, 6])
 
   for (const { before, first, later, history, model } of runs) {
     const capability = models.find(({ id }) => id === model)

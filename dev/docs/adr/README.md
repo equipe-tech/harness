@@ -41,6 +41,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) | Delegate tasks to worker threads through thread history | Accepted |
 | [0032](0032-push-thread-views-and-uncommitted-text.md) | Push thread views and uncommitted text | Accepted |
 | [0033](0033-route-worker-questions-and-messages-through-the-coordinator.md) | Route worker questions and messages through the coordinator | Accepted |
+| [0034](0034-choose-worker-thread-settings-per-task.md) | Choose worker thread settings per task | Accepted |
 
 ## When to write an ADR
 

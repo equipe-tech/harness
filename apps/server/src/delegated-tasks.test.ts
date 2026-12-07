@@ -32,6 +32,7 @@ import {
   scriptedProvider,
   signal,
   toolCall,
+  withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
@@ -595,6 +596,58 @@ test('binds the worker run to the provider account of the coordinator run', asyn
   expect(result.worker).toContainEqual(
     expect.objectContaining({ _tag: 'ProviderAccountBound', account: 'acct-coordinator' }),
   )
+})
+
+test('runs each worker with the settings of its task and the coordinator account only for the same provider', async () => {
+  const other = Deferred.makeUnsafe<ModelRequest>()
+  const same = Deferred.makeUnsafe<ModelRequest>()
+
+  const worker = (request: ModelRequest) =>
+    capture(request.model === 'stub-claude' ? other : same)(request)
+
+  const provider = scriptedProvider(
+    [
+      () =>
+        Stream.make(
+          { _tag: 'AccountBound' as const, account: 'acct-coordinator' },
+          toolCall('delegate', 'review', { task, model: 'stub-claude', thinking: 'high' }),
+          toolCall('delegate', 'count', { task, model: 'stub-mini' }),
+          responseEnded('ToolUse'),
+        ),
+      worker,
+      worker,
+    ],
+    withOtherProvider,
+  )
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, id, saved } = yield* project
+      const execution = yield* serve(database, provider)
+
+      yield* execution.submit({ id, inputId: InputId.make('measure'), text: 'Read the docs.' })
+
+      const requests = { other: yield* Deferred.await(other), same: yield* Deferred.await(same) }
+
+      return { ...requests, row: yield* saved(requests.other.threadId) }
+    }),
+  )
+
+  expect(result.other).toMatchObject({
+    model: 'stub-claude',
+    thinking: 'high',
+    speed: 'standard',
+    account: Option.none(),
+  })
+
+  expect(result.same).toMatchObject({
+    model: 'stub-mini',
+    thinking: 'low',
+    speed: 'standard',
+    account: Option.some('acct-coordinator'),
+  })
+
+  expect(result.row).toMatchObject({ model: 'stub-claude', thinking: 'high', speed: 'standard' })
 })
 
 test('cancels the worker run when the coordinator run is cancelled', async () => {
@@ -1338,7 +1391,7 @@ test.each(closedTaskRuns)(
   },
 )
 
-test('gives a known worker the current model settings of its coordinator with a new task', async () => {
+test('keeps the model settings of a known worker when its coordinator changes them', async () => {
   const requested = Deferred.makeUnsafe<ModelRequest>()
   const provider = scriptedProvider([capture(requested)])
 
@@ -1360,7 +1413,49 @@ test('gives a known worker the current model settings of its coordinator with a 
     }),
   )
 
-  expect(request).toMatchObject({ threadId: worker, speed: 'fast' })
+  expect(request).toMatchObject({ threadId: worker, speed: 'standard' })
+})
+
+test('binds no coordinator account to a known worker whose saved model has another provider', async () => {
+  const requested = Deferred.makeUnsafe<ModelRequest>()
+  const provider = scriptedProvider([capture(requested)], withOtherProvider)
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, id, events } = yield* project
+
+      yield* Effect.flatMap(ThreadCatalog, ({ prepareWorker, updateSettings }) =>
+        updateSettings(id, { model: 'stub-claude', thinking: 'low', speed: 'standard' }).pipe(
+          Effect.andThen(prepareWorker(worker, id)),
+          Effect.andThen(updateSettings(id, { model: 'stub', thinking: 'low', speed: 'standard' })),
+        ),
+      ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+      yield* save(
+        database,
+        id,
+        parked.map((event) =>
+          event._tag === 'TaskDelegated' ? { ...event, account: 'acct-coordinator' } : event,
+        ),
+      )
+
+      yield* serve(database, provider)
+
+      const request = yield* Deferred.await(requested)
+
+      return { request, history: yield* events(worker) }
+    }),
+  )
+
+  expect(result.request).toMatchObject({
+    threadId: worker,
+    model: 'stub-claude',
+    account: Option.none(),
+  })
+
+  expect(result.history).not.toContainEqual(
+    expect.objectContaining({ _tag: 'ProviderAccountBound' }),
+  )
 })
 
 test('cancels the worker and its pending message when the coordinator run is cancelled', async () => {

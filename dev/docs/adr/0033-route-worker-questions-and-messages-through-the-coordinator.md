@@ -106,3 +106,7 @@ Worker-to-worker messages, delegation from a worker, and a coordinator that work
 - Open worker runs: `readOpenWorkers` in [`packages/thread-runtime/src/thread-runtime.ts`](../../../packages/thread-runtime/src/thread-runtime.ts).
 - Orca `ask`, `reply --id`, and `send --to dispatch:<id>`: [`skill-guides/orchestration.md` at `594fe53`](https://github.com/stablyai/orca/blob/594fe53b6e3afc3cdab79367dbd6e4c0ef7834b1/skill-guides/orchestration.md).
 - Tardigrade child agents and escalation: [`packages/deprecated/agent/src/packages/agents.ts`](https://github.com/clavia-labs/tardigrade/blob/12818f854456f8d00d406990b37f30985796261e/packages/deprecated/agent/src/packages/agents.ts) and [`packages/deprecated/agent/src/component/escalate`](https://github.com/clavia-labs/tardigrade/tree/12818f854456f8d00d406990b37f30985796261e/packages/deprecated/agent/src/component/escalate) at `12818f8`.
+
+## Notes
+
+- 2026-12-07: [ADR-0034](0034-choose-worker-thread-settings-per-task.md) amends item 7. The server no longer copies the settings of the coordinator to an existing worker, and a worker keeps the settings of its first task. The worker input carries the provider account of a worker call only when the saved worker model has the provider of the saved coordinator model.

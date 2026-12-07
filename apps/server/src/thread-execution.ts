@@ -1,5 +1,5 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import type { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { projectPendingCalls, projectPendingQuestion } from '@harness/agent-loop/thread-status'
@@ -152,7 +152,7 @@ export const threadExecutionLayer = <E>(
 
           const settings = yield* configuration(thread).pipe(Effect.provideContext(provider))
 
-          return yield* Layer.build(
+          const built = yield* Layer.build(
             harnessRuntimeLayer(database, thread.cwd, settings).pipe(
               Layer.provide([
                 Layer.succeedContext(tools),
@@ -162,9 +162,27 @@ export const threadExecutionLayer = <E>(
               ]),
             ),
           )
+
+          return Context.merge(built, provider)
         })
 
-      const attempt = (current: Attempt) =>
+      const workerAccount = (thread: SavedThread, account: string | undefined) =>
+        Effect.gen(function* () {
+          if (account === undefined || thread.coordinator === null) {
+            return account
+          }
+
+          const coordinator = yield* storedThread(database, thread.coordinator)
+          const { models } = yield* ModelProvider
+          const providerOf = (model: string) => models.find(({ id }) => id === model)?.provider
+
+          return Option.isSome(coordinator) &&
+            providerOf(coordinator.value.model) === providerOf(thread.model)
+            ? account
+            : undefined
+        })
+
+      const attempt = (current: Attempt, thread: SavedThread) =>
         Effect.gen(function* () {
           const loop = yield* AgentLoop
 
@@ -196,7 +214,7 @@ export const threadExecutionLayer = <E>(
               'Interrupt',
               request.inputId,
               request.attachmentIds,
-              account,
+              yield* workerAccount(thread, account),
             )
             .pipe(
               Effect.catchTags({
@@ -273,7 +291,7 @@ export const threadExecutionLayer = <E>(
             const retain = yield* trackThreadRun(
               database,
               id,
-              attempt(current).pipe(
+              attempt(current, found.value).pipe(
                 Effect.provideContext(context),
                 Effect.exit,
                 Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),

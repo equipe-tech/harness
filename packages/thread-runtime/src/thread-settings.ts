@@ -1,71 +1,15 @@
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ModelProvider, selectModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelSettings } from '@harness/agent-loop/model-provider'
 import { projectThreadRun, runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import { ThreadSettings } from '@harness/contracts/thread-settings'
 import { Data, Effect, Option, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
-export const ThreadSettings = Schema.Struct({
-  model: Schema.NonEmptyString,
-  thinking: Schema.NonEmptyString,
-  speed: Schema.NonEmptyString,
-})
-
-export type ThreadSettings = typeof ThreadSettings.Type
-
 export const sameThreadSettings = (current: ThreadSettings, next: ThreadSettings) =>
   current.model === next.model && current.thinking === next.thinking && current.speed === next.speed
-
-class InvalidModelSelection extends Data.TaggedError('InvalidModelSelection')<{
-  readonly field: keyof ThreadSettings
-  readonly value: string
-  readonly choices: ReadonlyArray<string>
-}> {}
-
-type ModelOptions<Thinking, Speed> = {
-  readonly id: string
-  readonly thinkingLevels: ReadonlyArray<Thinking>
-  readonly speeds: ReadonlyArray<Speed>
-}
-
-export const selectModelSettings = Effect.fnUntraced(function* <
-  Thinking extends string,
-  Speed extends string,
->(models: ReadonlyArray<ModelOptions<Thinking, Speed>>, selection: ThreadSettings) {
-  const model = models.find(({ id }) => id === selection.model)
-
-  if (!model) {
-    return yield* new InvalidModelSelection({
-      field: 'model',
-      value: selection.model,
-      choices: models.map(({ id }) => id),
-    })
-  }
-
-  const thinking = model.thinkingLevels.find((level) => level === selection.thinking)
-
-  if (!thinking) {
-    return yield* new InvalidModelSelection({
-      field: 'thinking',
-      value: selection.thinking,
-      choices: model.thinkingLevels,
-    })
-  }
-
-  const speed = model.speeds.find((value) => value === selection.speed)
-
-  if (!speed) {
-    return yield* new InvalidModelSelection({
-      field: 'speed',
-      value: selection.speed,
-      choices: model.speeds,
-    })
-  }
-
-  return { model: model.id, thinking, speed }
-})
 
 export const resolveModelSettings = (selection: ThreadSettings) =>
   Effect.flatMap(ModelProvider, ({ models }) =>

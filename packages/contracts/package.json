@@ -8,6 +8,7 @@
     "./provider-quota": "./src/provider-quota.ts",
     "./server-state": "./src/server-state.ts",
     "./thread-event": "./src/thread-event.ts",
+    "./thread-settings": "./src/thread-settings.ts",
     "./turn-item": "./src/turn-item.ts",
     "./workspace-rpc": "./src/workspace-rpc.ts"
   },

@@ -9,19 +9,21 @@ import { contextPercent } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
 test('counts the delegate tool in the context estimate of a coordinator only', () => {
+  const models: MeterSources['models'] = [
+    {
+      id: 'stub',
+      name: 'Fixture',
+      provider: 'Codex',
+      thinkingLevels: ['low'],
+      speeds: ['standard'],
+      imageInput: false,
+      contextWindow: 2048,
+    },
+  ]
+
   const sources: MeterSources = {
-    models: [
-      {
-        id: 'stub',
-        name: 'Fixture',
-        provider: 'Codex',
-        thinkingLevels: ['low'],
-        speeds: ['standard'],
-        imageInput: false,
-        contextWindow: 1024,
-      },
-    ],
-    tools: { coordinator: modelToolDefinitions([], true), worker: modelToolDefinitions([]) },
+    models,
+    tools: { coordinator: modelToolDefinitions([], models), worker: modelToolDefinitions([]) },
     currentCodexAccount: Effect.succeed(undefined),
   }
 
@@ -43,5 +45,5 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
   expect([
     contextPercent({ ...row, coordinator: null }, history, sources),
     contextPercent({ ...row, coordinator: ThreadId.make('coordinator') }, history, sources),
-  ]).toEqual([89, 56])
+  ]).toEqual([52, 28])
 })

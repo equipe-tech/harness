@@ -317,7 +317,7 @@ test('drops the saved tool mode and creates threads in a catalog saved before co
   expect(Option.getOrThrow(result.created)).toMatchObject({ thinking: 'medium', coordinator: null })
 })
 
-test('gives a known worker the model, thinking level, and speed that its coordinator has now', async () => {
+test('gives a new worker the requested settings and keeps them for a known worker', async () => {
   const worker = ThreadId.make('known-worker')
 
   const result = await Effect.gen(function* () {
@@ -336,9 +336,9 @@ test('gives a known worker the model, thinking level, and speed that its coordin
       speed: 'standard',
     })
 
-    yield* catalog.prepareWorker(worker, id)
+    yield* catalog.prepareWorker(worker, id, { model: 'second', thinking: 'high', speed: 'fast' })
 
-    yield* catalog.updateSettings(id, { model: 'second', thinking: 'high', speed: 'fast' })
+    yield* catalog.updateSettings(id, { model: 'third', thinking: 'medium', speed: 'standard' })
 
     yield* catalog.prepareWorker(worker, id)
 

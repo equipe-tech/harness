@@ -2,6 +2,7 @@ import { Schema, Tuple } from 'effect'
 
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { InputAttachments } from './input-attachment.ts'
+import { ThreadSettings } from './thread-settings.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
 
 export const Delivery = Schema.Literals(['Interrupt', 'FollowUp'])
@@ -154,6 +155,7 @@ export const ThreadEventData = Schema.Union([
     toolCallId: ToolCallId,
     worker: ThreadId,
     task: Schema.NonEmptyString,
+    settings: Schema.optionalKey(ThreadSettings),
     account: Schema.optionalKey(Schema.NonEmptyString),
   }),
   Schema.TaggedStruct('WorkerMessaged', {

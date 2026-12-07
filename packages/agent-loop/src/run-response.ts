@@ -5,14 +5,15 @@ import { Clock, Deferred, Duration, Effect, Fiber, Option, PubSub, Result, Strea
 import type { Scope, TxReentrantLock } from 'effect'
 
 import { askTool, decodeAsk } from './ask-tool.ts'
-import { ProviderError } from './model-provider.ts'
+import { ProviderError, selectModelSettings } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import {
   decodeTask,
   decodeWorkerMessage,
-  delegateTool,
+  delegateToolName,
   messageWorkerTool,
+  selectionRefusal,
   workerMessageEvent,
 } from './task-delegation.ts'
 import type { ResponseItem } from './thread-projections.ts'
@@ -147,7 +148,7 @@ export const makeResponseRunner = (
         return Option.none<ToolFiber>()
       }
 
-      if (taskLimit !== undefined && name === delegateTool.name) {
+      if (taskLimit !== undefined && name === delegateToolName) {
         yield* stage.task(item)
 
         return Option.none<ToolFiber>()
@@ -224,29 +225,50 @@ export const makeResponseRunner = (
           return Effect.void
         }
 
-        const task = ({ toolCallId, arguments: args }: StagedCall) => {
-          const decoded = decodeTask(args)
+        const task = ({ toolCallId, arguments: args }: StagedCall) =>
+          Effect.gen(function* () {
+            const decoded = decodeTask(args)
 
-          staged = true
+            staged = true
 
-          if (Option.isNone(decoded)) {
-            return refuse(toolCallId, 'Delegate requires a non-empty task.')
-          }
+            if (Result.isFailure(decoded)) {
+              return yield* refuse(toolCallId, decoded.failure)
+            }
 
-          if (workerCalls().length === taskLimit) {
-            return refuse(toolCallId, workerCallLimit)
-          }
+            if (workerCalls().length === taskLimit) {
+              return yield* refuse(toolCallId, workerCallLimit)
+            }
 
-          waits.push({
-            _tag: 'TaskDelegated',
-            runId: request.runId,
-            toolCallId,
-            worker: ThreadId.make(crypto.randomUUID()),
-            task: decoded.value,
+            const { task: text, model, thinking, speed } = decoded.success
+
+            const selection = {
+              model: model ?? request.model,
+              thinking: thinking ?? request.thinking,
+              speed: speed ?? request.speed,
+            }
+
+            const selected = yield* Effect.result(
+              selectModelSettings(
+                model === undefined
+                  ? provider.models
+                  : provider.models.filter(({ retired }) => retired !== true),
+                selection,
+              ),
+            )
+
+            if (Result.isFailure(selected)) {
+              return yield* refuse(toolCallId, selectionRefusal(selected.failure, selection.model))
+            }
+
+            waits.push({
+              _tag: 'TaskDelegated',
+              runId: request.runId,
+              toolCallId,
+              worker: ThreadId.make(crypto.randomUUID()),
+              task: text,
+              settings: selected.success,
+            })
           })
-
-          return Effect.void
-        }
 
         const message = ({ toolCallId, arguments: args }: StagedCall) =>
           Effect.gen(function* () {

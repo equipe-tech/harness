@@ -1,6 +1,7 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ModelUsage, ProviderFailureReason } from '@harness/contracts/thread-event'
+import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import { Context, Data, Effect, Layer, Stream } from 'effect'
 import type { Duration, Option } from 'effect'
 
@@ -10,9 +11,13 @@ import type { ModelImageInput } from './request-attachments.ts'
 import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
-export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
-export type Speed = 'standard' | 'fast' | 'ultrafast'
+export type ThinkingLevel = (typeof thinkingLevels)[number]
+
+export const speeds = ['standard', 'fast', 'ultrafast'] as const
+
+export type Speed = (typeof speeds)[number]
 
 export type ModelCapability = ModelImageInput & {
   readonly id: string
@@ -202,3 +207,52 @@ export const modelRouterLayer = <E, R>(
       Layer.build(provider).pipe(Effect.map(Context.get(ModelProvider))),
     ).pipe(Effect.flatMap(routeModels)),
   )
+
+class InvalidModelSelection extends Data.TaggedError('InvalidModelSelection')<{
+  readonly field: keyof ThreadSettings
+  readonly value: string
+  readonly choices: ReadonlyArray<string>
+}> {}
+
+type ModelOptions<Thinking, Speed> = {
+  readonly id: string
+  readonly thinkingLevels: ReadonlyArray<Thinking>
+  readonly speeds: ReadonlyArray<Speed>
+}
+
+export const selectModelSettings = Effect.fnUntraced(function* <
+  Thinking extends string,
+  Speed extends string,
+>(models: ReadonlyArray<ModelOptions<Thinking, Speed>>, selection: ThreadSettings) {
+  const model = models.find(({ id }) => id === selection.model)
+
+  if (!model) {
+    return yield* new InvalidModelSelection({
+      field: 'model',
+      value: selection.model,
+      choices: models.map(({ id }) => id),
+    })
+  }
+
+  const thinking = model.thinkingLevels.find((level) => level === selection.thinking)
+
+  if (!thinking) {
+    return yield* new InvalidModelSelection({
+      field: 'thinking',
+      value: selection.thinking,
+      choices: model.thinkingLevels,
+    })
+  }
+
+  const speed = model.speeds.find((value) => value === selection.speed)
+
+  if (!speed) {
+    return yield* new InvalidModelSelection({
+      field: 'speed',
+      value: selection.speed,
+      choices: model.speeds,
+    })
+  }
+
+  return { model: model.id, thinking, speed }
+})
