@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Stream } from 'effect'
+import { ThreadEventData } from '@harness/contracts/thread-event'
+import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
 
 import {
   assistantText,
@@ -641,4 +642,108 @@ describe('after a process crash', () => {
     expect(observed.third.events).toEqual(observed.recovered)
     expect(observed.thirdRequests).toEqual([])
   })
+})
+
+test('resumes a run saved with direct tool calls through code mode only', async () => {
+  const observed = await withDatabase(function* (database) {
+    const legacy = {
+      runId: 'legacy-run',
+      responseId: 'legacy-response',
+    }
+
+    const call = (toolCallId: string) => ({
+      _tag: 'ItemCompleted',
+      ...legacy,
+      item: { _tag: 'ToolCall', toolCallId, name: 'read', arguments: {} },
+    })
+
+    yield* Effect.flatMap(ThreadStore, (store) =>
+      store.appendBatch(
+        thread,
+        [
+          {
+            _tag: 'InputQueued',
+            inputId: 'legacy-input',
+            text: 'read twice',
+            delivery: 'Interrupt',
+            attachments: [],
+          },
+          { _tag: 'InputAccepted', inputId: 'legacy-input', runId: legacy.runId },
+          call('saved'),
+          { _tag: 'ToolCallStarted', runId: legacy.runId, toolCallId: 'saved' },
+          {
+            _tag: 'ToolCallFinished',
+            runId: legacy.runId,
+            toolCallId: 'saved',
+            outcome: { _tag: 'Completed', content: 'saved result' },
+          },
+          call('queued'),
+        ].map((event) => Schema.decodeUnknownSync(ThreadEventData)(event)),
+      ),
+    ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+    let reads = 0
+
+    const provider = scriptedProvider([
+      () =>
+        Stream.make(
+          toolCall('read', 'direct'),
+          toolCall('exec', 'cell', { code: 'text(await tools.read({}))' }),
+          responseEnded('ToolUse'),
+        ),
+      stop,
+    ])
+
+    yield* loopScenario(
+      provider.layer,
+      [
+        testTool('read', {
+          lockMode: 'shared',
+          run: () =>
+            Effect.sync(() => {
+              reads++
+
+              return 'fresh result'
+            }),
+        }),
+      ],
+      Effect.flatMap(AgentLoop, (loop) => loop.run(thread)),
+      database,
+    )
+
+    const results = (index: number) =>
+      provider
+        .requestAt(index)
+        .messages.flatMap((message) => (message._tag === 'ToolResult' ? [message] : []))
+
+    return { first: results(0), second: results(1), reads }
+  })
+
+  expect(observed.first).toEqual([
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('saved'),
+      outcome: { _tag: 'Completed', content: 'saved result' },
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('queued'),
+      outcome: { _tag: 'NotRunAfterRestart' },
+    },
+  ])
+
+  expect(observed.second.slice(2)).toEqual([
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('direct'),
+      outcome: { _tag: 'Failed', message: 'Unknown tool: read' },
+    },
+    {
+      _tag: 'ToolResult',
+      toolCallId: ToolCallId.make('cell'),
+      outcome: { _tag: 'Completed', content: 'Script completed.\nfresh result' },
+    },
+  ])
+
+  expect(observed.reads).toBe(1)
 })
