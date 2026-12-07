@@ -40,6 +40,7 @@ type Cell = CellOwner & {
   readonly output: Array<string>
   readonly stop: Deferred.Deferred<Closure>
   readonly done: Deferred.Deferred<void, ToolFailure>
+  readonly calls: Set<Deferred.Deferred<void>>
   observing: boolean
   state: CellState
   workerShutdown?: CellWorkerShutdown
@@ -143,6 +144,10 @@ const playCell = (
               break
             }
 
+            const settled = Deferred.makeUnsafe<void>()
+
+            cell.calls.add(settled)
+
             yield* Effect.forkIn(
               invoke(cell.id, message, project).pipe(
                 Effect.catchTag('ToolFailure', ({ message }) =>
@@ -150,6 +155,11 @@ const playCell = (
                 ),
                 Effect.map(nestedResult),
                 Effect.flatMap(sendResult),
+                Effect.ensuring(
+                  Deferred.succeed(settled, undefined).pipe(
+                    Effect.andThen(Effect.sync(() => cell.calls.delete(settled))),
+                  ),
+                ),
               ),
               scope,
               { startImmediately: true },
@@ -169,6 +179,17 @@ const playCell = (
       }
     }),
   )
+
+const settleCalls = (cell: Cell): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    const pending = [...cell.calls]
+
+    return pending.length === 0
+      ? Effect.void
+      : Effect.forEach(pending, Deferred.await, { discard: true }).pipe(
+          Effect.andThen(settleCalls(cell)),
+        )
+  })
 
 export class CodeModeCells extends Context.Service<
   CodeModeCells,
@@ -214,7 +235,14 @@ export class CodeModeCells extends Context.Service<
           Effect.gen(function* () {
             const execute = runtime.pipe(
               Effect.flatMap((wasm) => playCell(cell, input, wasm, workers)),
-              Effect.raceFirst(Deferred.await(cell.stop).pipe(Effect.map(interrupted))),
+              Effect.raceFirst(
+                Deferred.await(cell.stop).pipe(
+                  Effect.tap((reason) =>
+                    reason === 'Cancelled' ? settleCalls(cell) : Effect.void,
+                  ),
+                  Effect.map(interrupted),
+                ),
+              ),
               Effect.timeoutOrElse({
                 duration: '5 minutes',
                 orElse: () => Effect.succeed(interrupted('TimedOut')),
@@ -271,6 +299,7 @@ export class CodeModeCells extends Context.Service<
               output: [],
               stop: Deferred.makeUnsafe(),
               done: Deferred.makeUnsafe(),
+              calls: new Set(),
               observing: false,
             }
 
