@@ -12,6 +12,7 @@ import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.t
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
 import { answerCard } from './AnswerCard.ts'
+import { messageMarkdown } from './MessageMarkdown.ts'
 import { workBlock } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
@@ -103,14 +104,19 @@ const entryView = <M>(h: Html.H<M>, thread: ThreadDetail, entry: TimelineEntry) 
         .attr('data-cause', entry.cause)
         .children(runStopText(entry))
     case 'Message':
-      return h.p
-        .key(String(entry.sequence))
-        .class(`message message-${entry.role.toLowerCase()}`)
-        .attrs({ 'aria-label': entry.role })
-        .children(
-          entry.text,
-          entry.attachments?.map(({ name }) => `\n${name}`),
-        )
+      return entry.role === 'Assistant'
+        ? messageMarkdown(h, entry.text)
+            .key(String(entry.sequence))
+            .class('message message-assistant')
+            .attrs({ 'aria-label': entry.role })
+        : h.p
+            .key(String(entry.sequence))
+            .class('message message-user')
+            .attrs({ 'aria-label': entry.role })
+            .children(
+              entry.text,
+              entry.attachments?.map(({ name }) => `\n${name}`),
+            )
   }
 }
 
@@ -138,11 +144,10 @@ const entriesView = <M>(
 
 const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
   thread.streaming &&
-  h.p
+  messageMarkdown(h, thread.streaming)
     .key('streaming')
     .class('message message-assistant')
     .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
-    .children(thread.streaming)
 
 const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
   thread.status === 'Running' &&
