@@ -136,7 +136,8 @@ const modelDetails = <M>(
       h.dl
         .class('model-facts')
         .children(
-          modelFact(h, 'Context window', contextSize.format(choice.contextWindow)),
+          choice.contextWindow !== undefined &&
+            modelFact(h, 'Context window', contextSize.format(choice.contextWindow)),
           modelFact(h, 'Image input', choice.imageInput ? 'Yes' : 'No'),
         ),
       h.div.class('menu-divider'),

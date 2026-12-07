@@ -221,7 +221,7 @@ export const ModelChoice = Schema.Struct({
   thinkingLevels: Schema.Array(Schema.NonEmptyString),
   speeds: Schema.Array(Schema.NonEmptyString),
   imageInput: Schema.optionalKey(Schema.Boolean),
-  contextWindow: Schema.Int.check(Schema.isGreaterThan(0)),
+  contextWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 })
 
 export type ModelChoice = typeof ModelChoice.Type
