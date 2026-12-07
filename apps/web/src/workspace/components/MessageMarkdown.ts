@@ -8,7 +8,7 @@ import { boundedMemo } from '../bounded-memo.ts'
 import { CodeBlock } from './CodeBlock.ts'
 
 const parsedMessage = boundedMemo(
-  500,
+  400_000,
   (text) => MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document,
 )
 

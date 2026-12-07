@@ -90,7 +90,7 @@ const loadedLanguage = (language: string) => {
 
 const separator = '\u0000'
 
-const highlighted = boundedMemo(200, (key) => {
+const highlighted = boundedMemo(200_000, (key) => {
   const split = key.indexOf(separator)
   const language = key.slice(0, split)
   const code = key.slice(split + 1)

@@ -1,5 +1,6 @@
-export const boundedMemo = <A>(limit: number, compute: (key: string) => A) => {
+export const boundedMemo = <A>(budget: number, compute: (key: string) => A) => {
   const entries = new Map<string, A>()
+  let size = 0
 
   return (key: string): A => {
     const cached = entries.get(key)
@@ -14,14 +15,22 @@ export const boundedMemo = <A>(limit: number, compute: (key: string) => A) => {
 
     const value = compute(key)
 
+    if (key.length > budget) {
+      return value
+    }
+
     entries.set(key, value)
 
+    size += key.length
+
     for (const oldest of entries.keys()) {
-      if (entries.size <= limit) {
+      if (size <= budget) {
         break
       }
 
       entries.delete(oldest)
+
+      size -= oldest.length
     }
 
     return value
