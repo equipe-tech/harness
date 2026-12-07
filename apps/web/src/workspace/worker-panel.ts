@@ -2,6 +2,8 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
+import { clampWidth, WidthDrag } from './width-drag.ts'
+
 export const panelWidthLimits = { min: 320, max: 640, step: 16 }
 
 export const WorkerPanel = Schema.Struct({
@@ -11,7 +13,7 @@ export const WorkerPanel = Schema.Struct({
   overview: Schema.Boolean,
   maximized: Schema.Boolean,
   width: Schema.Number,
-  resize: Schema.NullOr(Schema.Struct({ x: Schema.Number, width: Schema.Number })),
+  resize: Schema.NullOr(WidthDrag),
 })
 
 export type WorkerPanel = typeof WorkerPanel.Type
@@ -48,12 +50,9 @@ export const openedOverview = (panel: WorkerPanel): WorkerPanel => ({
 export const shownWorker = ({ open, overview, worker }: WorkerPanel) =>
   open && !overview ? worker : null
 
-const clampWidth = (width: number) =>
-  Math.round(Math.min(panelWidthLimits.max, Math.max(panelWidthLimits.min, width)))
-
 export const nudgedWidth = (panel: WorkerPanel, steps: number): WorkerPanel => ({
   ...panel,
-  width: clampWidth(panel.width + steps * panelWidthLimits.step),
+  width: clampWidth(panelWidthLimits, panel.width + steps * panelWidthLimits.step),
 })
 
 export const startedResize = (panel: WorkerPanel, x: number): WorkerPanel => ({
@@ -64,7 +63,10 @@ export const startedResize = (panel: WorkerPanel, x: number): WorkerPanel => ({
 export const movedResize = (panel: WorkerPanel, x: number): WorkerPanel =>
   panel.resize === null
     ? panel
-    : { ...panel, width: clampWidth(panel.resize.width + panel.resize.x - x) }
+    : { ...panel, width: clampWidth(panelWidthLimits, panel.resize.width + panel.resize.x - x) }
+
+export const endedResize = (panel: WorkerPanel): WorkerPanel =>
+  panel.resize === null ? panel : { ...panel, resize: null }
 
 export const cancelledResize = (panel: WorkerPanel): WorkerPanel =>
   panel.resize === null ? panel : { ...panel, width: panel.resize.width, resize: null }

@@ -7,6 +7,7 @@ import { UiSchema } from 'effect/ui'
 import { SelectedFiles } from './workspace/attachment-draft.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
+import { SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
 import { WorkerPanel } from './workspace/worker-panel.ts'
 
@@ -41,9 +42,15 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledWorkerPanelSize: {},
   StartedPanelResize: { x: Schema.Number },
   MovedPanelResize: { x: Schema.Number },
-  EndedPanelResize: {},
   CancelledPanelResize: {},
   NudgedPanelWidth: { steps: Schema.Number },
+  ToggledRail: {},
+  StartedRailResize: { x: Schema.Number },
+  MovedRailResize: { x: Schema.Number },
+  CancelledRailResize: {},
+  NudgedRailWidth: { steps: Schema.Number },
+  ReleasedPointer: {},
+  CancelledPointer: {},
 })
 
 export const Stop = Schema.Struct({
@@ -66,6 +73,7 @@ export const AppModel = Schema.Struct({
   stops: Schema.Record(Schema.String, Stop),
   settingsSaves: Schema.Record(Schema.String, SettingsSave),
   workerPanel: WorkerPanel,
+  rail: SidebarRail,
 })
 
 export type AppModel = typeof AppModel.Type

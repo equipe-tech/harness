@@ -7,6 +7,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { AppMessage, idleStop } from './app-state.ts'
@@ -36,7 +37,6 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   toggledMaximized: AppMessage.ToggledWorkerPanelSize(),
   startedResize: (x) => AppMessage.StartedPanelResize({ x }),
   movedResize: (x) => AppMessage.MovedPanelResize({ x }),
-  endedResize: AppMessage.EndedPanelResize(),
   cancelledResize: AppMessage.CancelledPanelResize(),
   nudgedWidth: (steps) => AppMessage.NudgedPanelWidth({ steps }),
 }
@@ -101,6 +101,18 @@ const sheetHeader = (
         'aria-expanded': `${state.panelOpen}`,
       })
       .on('click', AppMessage.ToggledSidebar())
+      .children(icon(h, 'panel')),
+    h.button
+      .class(`toggle-rail ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
+      .attrs({
+        type: 'button',
+        'aria-label': state.rail.collapsed
+          ? 'Expand workspace sidebar'
+          : 'Collapse workspace sidebar',
+        'aria-controls': 'workspace-sidebar',
+        'aria-expanded': `${!state.rail.collapsed}`,
+      })
+      .on('click', AppMessage.ToggledRail())
       .children(icon(h, 'panel')),
     ...threadTitleBar(h, bar),
     workers && workersToggle(h, state.workerPanel, workerActions),

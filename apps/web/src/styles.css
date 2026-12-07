@@ -18,10 +18,10 @@
   color-scheme: dark;
   -webkit-font-smoothing: antialiased;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --rail: 264px;
   --conversation: 771px;
   --worker-panel: 420px;
   --sheet-min: 400px;
+  --shell-gap: var(--space-2);
   --title-bar: 56px;
   overflow: hidden;
   overscroll-behavior: none;
@@ -100,6 +100,10 @@ textarea:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.thread-title {
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, white calc(100% - var(--space-6)), transparent);
 }
 
 .button {
@@ -364,14 +368,19 @@ textarea:focus-visible {
 }
 
 .shell {
+  --rail-open: var(--sidebar-width, 264px);
+  --rail: var(--rail-open);
   display: grid;
   grid-template-columns: var(--rail) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--shell-gap);
   height: 100dvh;
   padding: var(--space-2);
 }
 
+.shell > .sidebar {
+  grid-area: 1 / 1;
+}
 .sidebar {
   position: relative;
   display: flex;
@@ -380,7 +389,10 @@ textarea:focus-visible {
   min-width: 0;
   padding: var(--space-2);
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+.sidebar::-webkit-scrollbar {
+  display: none;
 }
 .shortcut,
 .project-row,
@@ -607,6 +619,10 @@ textarea:focus-visible {
 .toggle-workers {
   flex: none;
   margin-inline: auto calc(var(--space-2) * -1);
+}
+.toggle-rail {
+  flex: none;
+  margin-inline-start: calc(var(--space-2) * -1);
 }
 .toggle-workers[aria-expanded='true'] {
   color: var(--ink-text);
@@ -1456,37 +1472,45 @@ textarea:focus-visible {
   display: flex;
   width: min(
     var(--worker-panel),
-    100vw - var(--rail) - var(--sheet-min) - 2 * var(--space-2) - 2 * var(--space-3)
+    100vw - var(--rail) - var(--sheet-min) - 2 * var(--space-2) - 2 * var(--shell-gap)
   );
   min-width: 0;
 }
-.panel-resizer {
-  position: absolute;
+.resizer {
   z-index: 1;
-  inset-block: 0;
-  inset-inline-start: calc(-1 * var(--space-3));
   display: grid;
   place-items: center;
-  width: var(--space-3);
+  width: var(--shell-gap);
   cursor: col-resize;
   touch-action: none;
   user-select: none;
 }
-.panel-resizer:focus-visible {
+.resizer:focus-visible {
   outline: 0;
 }
-.panel-resizer-grip {
+.panel-resizer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(-1 * var(--shell-gap));
+}
+.rail-resizer {
+  position: relative;
+  grid-area: 1 / 1;
+  justify-self: end;
+  margin-inline-end: calc(-1 * var(--shell-gap));
+}
+.resizer-grip {
   width: 3px;
   height: var(--space-8);
   border-radius: var(--rounded-xs);
   background: var(--control-outline);
   transition: background-color 150ms var(--ease-out);
 }
-.panel-resizer:hover .panel-resizer-grip,
-.panel-resizer[data-resizing] .panel-resizer-grip {
+.resizer:hover .resizer-grip,
+.resizer[data-resizing] .resizer-grip {
   background: var(--ink-text-muted);
 }
-.panel-resizer:focus-visible .panel-resizer-grip {
+.resizer:focus-visible .resizer-grip {
   background: var(--ink-text-muted);
   outline: var(--control-focus-width) solid var(--control-focus-ring);
   outline-offset: var(--control-focus-width);
@@ -1968,9 +1992,62 @@ textarea:focus-visible {
   justify-self: start;
 }
 
+@media (min-width: 761px) {
+  .shell > .sidebar {
+    width: var(--rail-open);
+  }
+  .shell-rail-collapsed {
+    --rail: 0px;
+    padding-inline-start: 0;
+  }
+  .shell-rail-collapsed > .sidebar {
+    visibility: hidden;
+    opacity: 0;
+  }
+  .shell-rail-collapsed > .rail-resizer:not(:hover, :focus-visible, [data-resizing]) .resizer-grip {
+    background: transparent;
+  }
+  .shell-rail-collapsed .sheet-home > .sheet-header {
+    display: flex;
+  }
+}
+
+@media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
+  .shell-rail-animated {
+    transition:
+      grid-template-columns 220ms var(--ease-out),
+      padding-inline-start 220ms var(--ease-out);
+  }
+  .shell-rail-animated > .sidebar {
+    transition: opacity 150ms var(--ease-out) 220ms;
+  }
+  .shell-rail-animated.shell-rail-collapsed {
+    transition-delay: 80ms;
+  }
+  .shell-rail-animated.shell-rail-collapsed > .sidebar {
+    transition:
+      opacity 80ms var(--ease-out),
+      visibility 0s linear 300ms;
+  }
+}
+
+@media (min-width: 761px) and (prefers-reduced-motion: reduce) {
+  .shell-rail-animated > .sidebar {
+    transition: opacity 200ms var(--ease-out);
+  }
+  .shell-rail-animated.shell-rail-collapsed > .sidebar {
+    transition:
+      opacity 200ms var(--ease-out),
+      visibility 0s linear 200ms;
+  }
+}
+
 @media (max-width: 1020px) {
-  :root {
-    --rail: 240px;
+  .shell {
+    --rail-open: 240px;
+  }
+  .rail-resizer {
+    display: none;
   }
   .shell-workers {
     grid-template-columns: var(--rail) minmax(0, 1fr);
@@ -1991,8 +2068,11 @@ textarea:focus-visible {
 }
 
 @media (max-width: 760px) {
-  :root {
+  .shell {
     --rail: min(300px, 82vw);
+  }
+  .toggle-rail {
+    display: none;
   }
   .shell {
     display: flex;

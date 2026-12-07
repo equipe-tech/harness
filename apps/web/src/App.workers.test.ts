@@ -7,8 +7,9 @@ import { Locator, Story } from 'effect/ui/testing'
 
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps } from './App.ts'
+import { AppNoDeps, RailWidth } from './App.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { PanelWidth } from './workspace/components/Workers.ts'
 
 const id = ThreadId.make('coordinator')
 
@@ -54,6 +55,7 @@ const said = (thread: ThreadDetail, text: string): ThreadDetail => ({
 
 const scene = () =>
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', workspace)
     .loaded('thread', detail(coordinator, [done, running, waiting]))
     .mounted(FollowLatestTurn)
@@ -68,8 +70,7 @@ const openWorker = (title: string) =>
   scene()
     .click(badge)
     .click(HtmlLocator.role('button', { name: title }))
-    .expect(separator)
-    .toHaveAttribute('aria-valuenow', '420')
+    .expectMount(PanelWidth({ width: 420 }))
 
 test('keeps worker threads out of the sidebar thread lists', () => {
   const view = scene()
@@ -151,9 +152,38 @@ test('resizes the workers panel with the arrow keys', () => {
     .keydown(separator, 'ArrowLeft')
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '452')
+    .expectMount(PanelWidth({ width: 452 }))
     .keydown(separator, 'ArrowRight')
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '436')
+})
+
+test('collapses and expands the workspace sidebar from the title bar', () => {
+  const collapse = HtmlLocator.role('button', { name: 'Collapse workspace sidebar' })
+  const expand = HtmlLocator.role('button', { name: 'Expand workspace sidebar' })
+
+  scene()
+    .click(collapse)
+    .expect(expand)
+    .toHaveAttribute('aria-expanded', 'false')
+    .expect(Locator.className('shell-rail-collapsed'))
+    .toExist()
+    .click(expand)
+    .expect(collapse)
+    .toHaveAttribute('aria-expanded', 'true')
+    .expect(Locator.className('shell-rail-collapsed'))
+    .toBeAbsent()
+})
+
+test('ends a drag released away from the resize handle', () => {
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .fire(separator, 'pointerdown', { button: 0, x: 1000 })
+    .expect(separator)
+    .toHaveAttribute('data-resizing', '')
+    .fireDocument('pointerup', { x: 700 })
+    .expect(separator)
+    .toHaveAttribute('data-resizing', false)
 })
 
 test('clamps a dragged panel width and restores it when the drag is cancelled', () => {
@@ -212,6 +242,7 @@ test('opens and closes the workers panel from the title bar', () => {
     .toExist()
     .expect(toggle)
     .toHaveAttribute('aria-expanded', 'true')
+    .mounted(PanelWidth)
     .click(toggle)
     .expect(overview)
     .toBeAbsent()
@@ -221,6 +252,7 @@ test('opens and closes the workers panel from the title bar', () => {
 
 test('opens an empty workers panel for a thread without workers', () => {
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', { threads: [coordinator], preview: false })
     .loaded('thread', detail(coordinator))
     .mounted(FollowLatestTurn)
@@ -234,6 +266,7 @@ test('leaves waiting workers out of the Activity count and rows', () => {
   const asking = summary('plan', 'Plan the release', 'Waiting')
 
   const view = HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', { threads: [asking, coordinator, waiting], preview: false })
     .loaded('thread', detail(coordinator, [waiting]))
     .mounted(FollowLatestTurn)

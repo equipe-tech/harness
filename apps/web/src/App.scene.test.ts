@@ -7,7 +7,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { InsetTimeline } from './app-sheet.ts'
-import { AppNoDeps } from './App.ts'
+import { AppNoDeps, RailWidth } from './App.ts'
 import {
   CancelThreadRun,
   SendThreadInput,
@@ -54,6 +54,7 @@ const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 
 const scene = (detail: ThreadDetail) =>
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', workspace)
     .loaded('thread', detail)
     .mounted(FollowLatestTurn)
@@ -85,6 +86,7 @@ test('lights the dither cells that the System defines for each thread status', (
 
 test('replaces the summary status in the title bar when the thread detail arrives', () => {
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', workspace)
     .expect(titleStatus)
     .toHaveText('Idle')
@@ -202,6 +204,7 @@ test('tells the user to select the images again when their upload fails', () => 
 
 test('shows a placeholder until the detail of the selected thread arrives', () => {
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', workspace)
     .expect(HtmlLocator.role('status', { name: 'Loading thread' }))
     .toExist()
@@ -365,6 +368,7 @@ test('opens the conversation at its start time and follows each new user turn', 
   const start = Locator.tag('time')
 
   HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
     .loaded('workspace', workspace)
     .loaded('thread', { ...thread, timeline })
     .expectMount(FollowLatestTurn({ turn: 4 }))

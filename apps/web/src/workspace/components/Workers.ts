@@ -5,6 +5,9 @@ import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import { resizer } from '#components/Resizer'
+import type { ResizerActions } from '#components/Resizer'
+import { styleLength } from '#components/StyleLength'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { panelWidthLimits, shownWorker } from '../worker-panel.ts'
@@ -25,7 +28,6 @@ export type WorkerActions<M> = {
   readonly toggledMaximized: M
   readonly startedResize: (x: number) => M
   readonly movedResize: (x: number) => M
-  readonly endedResize: M
   readonly cancelledResize: M
   readonly nudgedWidth: (steps: number) => M
 }
@@ -158,48 +160,28 @@ export const workerTray = <M>(
     )
 }
 
-const resizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) => {
-  const handle = h.div
-    .class('panel-resizer')
-    .attrs({
-      role: 'separator',
-      tabindex: '0',
-      'aria-label': 'Resize the workers panel',
-      'aria-orientation': 'vertical',
-      'aria-valuenow': String(panel.width),
-      'aria-valuemin': String(panelWidthLimits.min),
-      'aria-valuemax': String(panelWidthLimits.max),
-      'data-resizing': panel.resize === null ? undefined : '',
-    })
-    .on('pointerdown', ({ button, x }) => (button === 0 ? actions.startedResize(x) : undefined), {
-      capturePointer: true,
-      preventDefault: true,
-    })
-    .on(
-      'keydown',
-      ({ key }) => {
-        switch (key) {
-          case 'ArrowLeft':
-            return actions.nudgedWidth(1)
-          case 'ArrowRight':
-            return actions.nudgedWidth(-1)
-          case 'Escape':
-            return panel.resize === null ? undefined : actions.cancelledResize
-          default:
-            return undefined
-        }
-      },
-      { preventDefault: true },
-    )
-    .children(h.span.class('panel-resizer-grip').attr('aria-hidden', 'true'))
+export const PanelWidth = styleLength('PanelWidth', '--worker-panel')
 
-  return panel.resize === null
-    ? handle
-    : handle
-        .on('pointermove', ({ x }) => actions.movedResize(x))
-        .on('pointerup', actions.endedResize)
-        .on('pointercancel', actions.cancelledResize)
-}
+const resizerActions = <M>(actions: WorkerActions<M>): ResizerActions<M> => ({
+  started: actions.startedResize,
+  moved: actions.movedResize,
+  cancelled: actions.cancelledResize,
+  nudged: actions.nudgedWidth,
+})
+
+const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) =>
+  resizer(
+    h,
+    {
+      label: 'Resize the workers panel',
+      placement: 'panel-resizer',
+      width: panel.width,
+      ...panelWidthLimits,
+      resizing: panel.resize !== null,
+      grows: 'ArrowLeft',
+    },
+    resizerActions(actions),
+  )
 
 const tab = <M>(h: Html.H<M>, pressed: boolean, open: M) =>
   h.button
@@ -249,9 +231,9 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
 
   return h.div
     .class('worker-dock')
-    .style({ '--worker-panel': `${panel.width}px` })
+    .onMount(PanelWidth({ width: panel.width }))
     .children(
-      !panel.maximized && resizer(h, panel, actions),
+      !panel.maximized && panelResizer(h, panel, actions),
       h.aside
         .class('worker-panel')
         .attr('aria-label', 'Workers')
