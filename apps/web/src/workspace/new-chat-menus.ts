@@ -334,7 +334,6 @@ export const modelChoiceMenu = (
     open: state.open && !model.sending,
     search: state.search,
     disabled: model.sending,
-    notice: undefined,
     picked: (settings) => NewChatMessage.PickedModelSettings({ settings }),
     requestedOpen: () => NewChatMessage.RequestedOpenMenu({ menu: 'Model' }),
     requestedClose: () => NewChatMessage.RequestedCloseMenu({ menu: 'Model' }),

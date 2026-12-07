@@ -120,13 +120,7 @@ const speedSwitch = <M>(
         ),
   })
 
-const modelDetails = <M>(
-  h: Html.H<M>,
-  chosen: ChosenModel,
-  choice: ModelChoice,
-  pick: Picked<M>,
-  notice: string | undefined,
-) =>
+const modelDetails = <M>(h: Html.H<M>, chosen: ChosenModel, choice: ModelChoice, pick: Picked<M>) =>
   h.div
     .class('menu model-details')
     .children(
@@ -149,7 +143,6 @@ const modelDetails = <M>(
       ...speedOptions.flatMap((option) =>
         choice.speeds.includes(option.speed) ? [speedSwitch(h, chosen, option, pick)] : [],
       ),
-      notice && h.p.class('model-notice').attr('role', 'alert').children(notice),
     )
 
 export type ModelMenu<M> = {
@@ -160,7 +153,6 @@ export type ModelMenu<M> = {
   readonly open: boolean
   readonly search: string
   readonly disabled: boolean
-  readonly notice: string | undefined
   readonly picked: (settings: ModelSettings) => M
   readonly requestedOpen: () => M
   readonly requestedClose: () => M
@@ -252,7 +244,7 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
                 ),
               ),
             ),
-            chosen.choice && modelDetails(h, chosen, chosen.choice, pick, menu.notice),
+            chosen.choice && modelDetails(h, chosen, chosen.choice, pick),
           ),
         ),
       ),

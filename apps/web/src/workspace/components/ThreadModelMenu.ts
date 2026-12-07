@@ -16,12 +16,12 @@ import { modelLabel, modelMenu } from '../model-menu.ts'
 import { chosenModel, ModelSettings, modelSummary } from '../model-settings.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 
-const SettingsFailure = Schema.Union([
+export const SettingsFailure = Schema.Union([
   WorkspaceError.fields.reason,
   ThreadSettingsError.fields.reason,
 ])
 
-type SettingsFailure = typeof SettingsFailure.Type
+export type SettingsFailure = typeof SettingsFailure.Type
 
 const SettingsField = Schema.Literals(['model', 'thinking', 'speed'])
 
@@ -89,7 +89,7 @@ const failureCopy = new Map<SettingsFailure, string>([
   ['ReadOnly', 'This workspace is read-only.'],
 ])
 
-const failureText = (reason: SettingsFailure) =>
+export const settingsFailureText = (reason: SettingsFailure) =>
   failureCopy.get(reason) ?? 'Could not change the model. Try again.'
 
 export const ThreadModelMenuMessage = UiSchema.TaggedEnum({
@@ -97,8 +97,17 @@ export const ThreadModelMenuMessage = UiSchema.TaggedEnum({
   RequestedCloseMenu: {},
   EditedMenuSearch: { text: Schema.String },
   PickedModelSettings: { settings: ModelSettings },
-  FailedModelSettings: { reason: SettingsFailure },
+  SettledModelSettings: { revision: Schema.Number, failure: Schema.NullOr(SettingsFailure) },
 })
+
+export const SettingsSave = Schema.Struct({
+  saving: Schema.Boolean,
+  failure: Schema.NullOr(SettingsFailure),
+})
+
+export const idleSettingsSave: typeof SettingsSave.Type = { saving: false, failure: null }
+
+export const ThreadModelMenuEvents = UiSchema.TaggedEnum({ ChangedSave: SettingsSave.fields })
 
 const queries = { choices: { query: GetNewChat, args: () => ({}) } }
 
@@ -113,9 +122,12 @@ const ThreadModelMenuDef = Html.component({
   model: Schema.Struct({
     open: Schema.Boolean,
     search: Schema.String,
+    saving: Schema.Number,
+    revision: Schema.Number,
     failure: Schema.NullOr(SettingsFailure),
   }),
   message: ThreadModelMenuMessage,
+  events: ThreadModelMenuEvents,
   queries,
 })
 
@@ -133,30 +145,45 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
     return $.model
   }
 
-  return $.evolve({ failure: null }).run(
-    ChangeThreadSettings.make({
-      id: $.props.id,
-      provider: choice.provider,
-      imageInput: choice.imageInput === true,
-      ...next,
-      changed,
-    }).pipe(
-      Command.match({
-        onSuccess: () => Component.noop,
-        onFailure: ({ reason }) => ThreadModelMenuMessage.FailedModelSettings({ reason }),
-      }),
-    ),
-  )
+  const revision = $.model.revision + 1
+
+  return $.evolve({ saving: (saving) => saving + 1, revision, failure: null })
+    .emit(ThreadModelMenuEvents.ChangedSave({ saving: true, failure: null }))
+    .run(
+      ChangeThreadSettings.make({
+        id: $.props.id,
+        provider: choice.provider,
+        imageInput: choice.imageInput === true,
+        ...next,
+        changed,
+      }).pipe(
+        Command.match({
+          onSuccess: () => ThreadModelMenuMessage.SettledModelSettings({ revision, failure: null }),
+          onFailure: ({ reason }) =>
+            ThreadModelMenuMessage.SettledModelSettings({ revision, failure: reason }),
+        }),
+      ),
+    )
 })
 
 export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
-  init: () => ({ open: false, search: '', failure: null }),
+  init: ($) =>
+    $.set({ open: false, search: '', saving: 0, revision: 0, failure: null }).emit(
+      ThreadModelMenuEvents.ChangedSave({ saving: false, failure: null }),
+    ),
   update: {
     RequestedOpenMenu: ($) => $.evolve({ open: true, search: '' }),
     RequestedCloseMenu: ($) => $.evolve({ open: false, search: '' }),
     EditedMenuSearch: ($, { text }) => $.evolve({ search: text }),
     PickedModelSettings: picked,
-    FailedModelSettings: ($, { reason }) => $.evolve({ failure: reason }),
+    SettledModelSettings: ($, { revision, failure }) => {
+      const saving = $.model.saving - 1
+      const latest = revision === $.model.revision ? failure : $.model.failure
+
+      return $.evolve({ saving, failure: latest }).emit(
+        ThreadModelMenuEvents.ChangedSave({ saving: saving > 0, failure: latest }),
+      )
+    },
   },
   view: (h, model) => {
     const { choices } = h.queries
@@ -175,7 +202,6 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
       open: model.open && h.props.editable,
       search: model.search,
       disabled: !h.props.editable,
-      notice: model.failure === null ? undefined : failureText(model.failure),
       picked: (settings) => ThreadModelMenuMessage.PickedModelSettings({ settings }),
       requestedOpen: () => ThreadModelMenuMessage.RequestedOpenMenu(),
       requestedClose: () => ThreadModelMenuMessage.RequestedCloseMenu(),

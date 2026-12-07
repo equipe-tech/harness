@@ -3,13 +3,14 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSettingsError } from '@harness/contracts/workspace-rpc'
 import type { NewChat, ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
-import { Query } from 'effect/ui'
+import { Component, Query } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 
 import { GetThread } from '../../queries/GetThread.ts'
 import { WatchWorkspace } from '../../queries/WatchWorkspace.ts'
 import {
   ChangeThreadSettings,
+  ThreadModelMenuEvents,
   ThreadModelMenuMessage,
   ThreadModelMenuNoDeps,
 } from './ThreadModelMenu.ts'
@@ -84,8 +85,18 @@ const thread: ThreadDetail = {
 
 const workspace: Workspace = { preview: false, threads: [summary] }
 
+const saved = ThreadModelMenuEvents.ChangedSave({ saving: false, failure: null })
+
+const saving = ThreadModelMenuEvents.ChangedSave({ saving: true, failure: null })
+
+const pick = (settings: { model: string; thinking: string; speed: string }) =>
+  ThreadModelMenuMessage.PickedModelSettings({ settings })
+
+const start = (initial: typeof props) =>
+  Story.start(ThreadModelMenuNoDeps, initial).emitted(saved).loaded('choices', choices)
+
 test('shows a picked model on the thread and its sidebar row while the change is saved', () => {
-  const story = Story.start(ThreadModelMenuNoDeps, props).loaded('choices', choices)
+  const story = start(props)
 
   story.send(
     ThreadModelMenuMessage.PickedModelSettings({
@@ -114,7 +125,7 @@ test('shows a picked model on the thread and its sidebar row while the change is
 })
 
 test('saves only the thread settings that the pick changes', () => {
-  const story = Story.start(ThreadModelMenuNoDeps, props).loaded('choices', choices)
+  const story = start(props)
 
   story.send(
     ThreadModelMenuMessage.PickedModelSettings({
@@ -122,7 +133,7 @@ test('saves only the thread settings that the pick changes', () => {
     }),
   )
 
-  story.expectExact(ChangeThreadSettings)
+  story.expectExact(ChangeThreadSettings).emitted(saving)
 
   expect(story.pending.map(({ command }) => command.args)).toEqual([
     {
@@ -135,17 +146,30 @@ test('saves only the thread settings that the pick changes', () => {
       changed: ['model', 'speed'],
     },
   ])
+})
 
-  story.fail(ChangeThreadSettings, new ThreadSettingsError({ reason: 'OpenRun' }))
+test('reports the failure of the latest pick only, until its save ends', () => {
+  const story = start(props)
 
-  expect(story.model).toMatchObject({ failure: 'OpenRun' })
+  story.send(pick({ model: 'astra', thinking: 'high', speed: 'fast' })).emitted(saving)
+
+  story.send(pick({ model: 'opus', thinking: 'high', speed: 'standard' })).emitted(saving)
+
+  story
+    .fail(ChangeThreadSettings, new ThreadSettingsError({ reason: 'InvalidModel' }))
+    .emitted(saving)
+
+  story.resolve(ChangeThreadSettings, Component.noop).emitted(saved)
+
+  story.send(pick({ model: 'sol', thinking: 'low', speed: 'standard' })).emitted(saving)
+
+  story
+    .fail(ChangeThreadSettings, new ThreadSettingsError({ reason: 'OpenRun' }))
+    .emitted(ThreadModelMenuEvents.ChangedSave({ saving: false, failure: 'OpenRun' }))
 })
 
 test('sends no change while the thread has an open run', () => {
-  const story = Story.start(ThreadModelMenuNoDeps, { ...props, editable: false }).loaded(
-    'choices',
-    choices,
-  )
+  const story = start({ ...props, editable: false })
 
   story.send(
     ThreadModelMenuMessage.PickedModelSettings({

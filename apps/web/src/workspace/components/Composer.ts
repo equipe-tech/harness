@@ -26,6 +26,7 @@ import { SelectedFiles } from '../attachment-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
+import type { SettingsFailure } from './ThreadModelMenu.ts'
 
 export class SendThreadInput extends Command.Service<SendThreadInput>()(
   'workspace/SendThreadInput',
@@ -267,6 +268,10 @@ type Controls<M> = {
   readonly edit: (text: string) => M
   readonly submit: () => M
   readonly stop: (() => M) | undefined
+  readonly changedSettingsSave: (save: {
+    readonly saving: boolean
+    readonly failure: SettingsFailure | null
+  }) => M
   readonly attachments: AttachmentControls<M>
 }
 
@@ -320,6 +325,7 @@ const liveComposer = <M>(h: Html.H<M>, thread: ThreadDetail, controls: Controls<
             speed: thread.speed,
             editable: thread.runId === undefined && thread.status !== 'Running',
           },
+          onEmit: { ChangedSave: controls.changedSettingsSave },
         }),
         controls.attachments,
         [
