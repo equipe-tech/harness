@@ -8,8 +8,15 @@ import { Data, Effect, Option, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+type AccountSettings = ThreadSettings & { readonly account: string | null }
+
+type AccountUpdate = ThreadSettings & { readonly account?: string | null | undefined }
+
 export const sameThreadSettings = (current: ThreadSettings, next: ThreadSettings) =>
   current.model === next.model && current.thinking === next.thinking && current.speed === next.speed
+
+export const sameAccountSettings = (current: AccountSettings, next: AccountSettings) =>
+  sameThreadSettings(current, next) && current.account === next.account
 
 export const resolveModelSettings = (selection: ThreadSettings) =>
   Effect.flatMap(ModelProvider, ({ models }) =>
@@ -24,19 +31,53 @@ export const resolveStoredModelSettings = (selection: ThreadSettings) =>
 
 export class ThreadSettingsOpenRun extends Data.TaggedError('ThreadSettingsOpenRun') {}
 
+export class InvalidAccountSelection extends Data.TaggedError('InvalidAccountSelection')<{
+  readonly account: string
+}> {}
+
+export const resolveThreadAccount = (
+  model: string,
+  account: string | null,
+  previousModel?: string,
+) =>
+  Effect.gen(function* () {
+    const provider = yield* ModelProvider
+    const providerOf = (id: string) => provider.models.find((entry) => entry.id === id)?.provider
+
+    if (account === null) {
+      return null
+    }
+
+    if (previousModel !== undefined) {
+      return providerOf(previousModel) === providerOf(model) ? account : null
+    }
+
+    const listed = yield* provider.accounts ?? Effect.succeed([])
+
+    return listed.some((entry) => entry.id === account && entry.provider === providerOf(model))
+      ? account
+      : yield* new InvalidAccountSelection({ account })
+  })
+
 export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
+  const Saved = Schema.Struct({
+    ...ThreadSettings.fields,
+    account: Schema.NullOr(Schema.NonEmptyString),
+  })
+
   const current = SqlSchema.findOne({
     Request: ThreadId,
-    Result: ThreadSettings,
+    Result: Saved,
     execute: (id) => sql`
-      SELECT model, thinking, speed FROM threads WHERE id = ${id}
+      SELECT model, thinking, speed, account FROM threads WHERE id = ${id}
     `,
   })
 
   const write = SqlSchema.void({
-    Request: Schema.Struct({ id: ThreadId, ...ThreadSettings.fields }),
-    execute: ({ id, model, thinking, speed }) => sql`
-      UPDATE threads SET model = ${model}, thinking = ${thinking}, speed = ${speed} WHERE id = ${id}
+    Request: Schema.Struct({ id: ThreadId, ...Saved.fields }),
+    execute: ({ id, model, thinking, speed, account }) => sql`
+      UPDATE threads SET model = ${model}, thinking = ${thinking}, speed = ${speed},
+        account = ${account} WHERE id = ${id}
     `,
   })
 
@@ -71,12 +112,17 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
     }
   })
 
-  const update = (id: ThreadId, next: ThreadSettings) =>
+  const update = (id: ThreadId, requested: AccountUpdate) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const saved = yield* current(id)
 
-        if (sameThreadSettings(saved, next)) {
+        const next = {
+          ...requested,
+          account: requested.account === undefined ? saved.account : requested.account,
+        }
+
+        if (sameAccountSettings(saved, next)) {
           return
         }
 

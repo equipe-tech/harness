@@ -3,14 +3,21 @@ import { fileURLToPath } from 'node:url'
 
 import { Effect, Redacted } from 'effect'
 
-import { CredentialStore } from './credential-store.ts'
+import { CredentialStore, legacyEntry } from './credential-store.ts'
 
-export const fileStore = (path: string) =>
-  CredentialStore.layerSecret({
-    get: Effect.sync(() => (existsSync(path) ? Redacted.make(readFileSync(path, 'utf8')) : null)),
-    set: (value) => Effect.sync(() => writeFileSync(path, Redacted.value(value))),
-    delete: Effect.sync(() => rmSync(path, { force: true })),
+export const fileStore = (path: string) => {
+  const file = (name: string) =>
+    name === legacyEntry ? path : `${path}.${encodeURIComponent(name)}`
+
+  return CredentialStore.layerVault({
+    get: (name) =>
+      Effect.sync(() =>
+        existsSync(file(name)) ? Redacted.make(readFileSync(file(name), 'utf8')) : null,
+      ),
+    set: (name, value) => Effect.sync(() => writeFileSync(file(name), Redacted.value(value))),
+    delete: (name) => Effect.sync(() => rmSync(file(name), { force: true })),
   })
+}
 
 type ChildCommand = 'refresh' | 'sign-out'
 

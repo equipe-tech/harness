@@ -8,7 +8,7 @@ import { TestClock } from 'effect/testing'
 
 import { imageAttachment, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
-import { CredentialStore } from './credential-store.ts'
+import { ChatGptAccountId, CredentialStore } from './credential-store.ts'
 import {
   accessToken,
   backendLayer,
@@ -20,7 +20,7 @@ import {
   request,
   requestJson,
   sse,
-  switchAccount,
+  addAccount,
   terminal,
   text,
 } from './provider-codex.fixture.ts'
@@ -636,7 +636,7 @@ test('interrupts a stream waiting for a 401 refresh and still saves the rotation
 
         yield* auth.credential
 
-        const saved = yield* store.get
+        const saved = yield* store.get(ChatGptAccountId.make('acct-fixture'))
 
         return {
           cancelledWhileRefreshing,
@@ -1050,7 +1050,7 @@ test('rejects an unfinished turn when replaying the request cannot advance it', 
 test('reports SignedOut when no ChatGPT credential is stored', async () => {
   const observed = await execute(
     Effect.gen(function* () {
-      yield* (yield* CredentialStore).delete
+      yield* (yield* CredentialStore).clear
 
       return yield* collect(yield* ModelProvider, { ...request, account: Option.none() }).pipe(
         Effect.result,
@@ -1063,12 +1063,14 @@ test('reports SignedOut when no ChatGPT credential is stored', async () => {
   expect(Result.isFailure(observed) ? observed.failure.reason : undefined).toBe('SignedOut')
 })
 
-test('stops a bound run before refreshing the credential of another ChatGPT account', async () => {
+test('stops a bound run whose ChatGPT account is no longer signed in', async () => {
   const calls: Array<string> = []
 
   const result = await execute(
     Effect.gen(function* () {
-      yield* switchAccount('acct-other', 0)
+      yield* addAccount('acct-other', 0)
+
+      yield* (yield* CredentialStore).delete(ChatGptAccountId.make('acct-fixture'))
 
       return yield* collect(yield* ModelProvider).pipe(Effect.result)
     }).pipe(
@@ -1090,4 +1092,37 @@ test('stops a bound run before refreshing the credential of another ChatGPT acco
   })
 
   expect(calls).toEqual([])
+})
+
+test('sends a bound request with the credential of its own ChatGPT account', async () => {
+  const accounts: Array<string | null> = []
+
+  const result = await execute(
+    Effect.gen(function* () {
+      yield* addAccount('acct-other')
+
+      const provider = yield* ModelProvider
+
+      return {
+        listed: yield* provider.accounts ?? Effect.succeed([]),
+        events: yield* collect(provider, { ...request, account: Option.some('acct-other') }).pipe(
+          Effect.result,
+        ),
+      }
+    }).pipe(
+      Effect.provide(
+        backendLayer((incoming) =>
+          Effect.sync(() => {
+            accounts.push(incoming.headers.get('chatgpt-account-id'))
+
+            return sse(terminal)
+          }),
+        ),
+      ),
+    ),
+  )
+
+  expect(result.listed.map(({ id }) => id)).toEqual(['acct-fixture', 'acct-other'])
+  expect(result.events).toMatchObject({ _tag: 'Success', success: [{ _tag: 'ResponseEnded' }] })
+  expect(accounts).toEqual(['acct-other'])
 })

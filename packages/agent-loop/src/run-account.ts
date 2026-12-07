@@ -1,0 +1,51 @@
+import { Effect, Option } from 'effect'
+
+import type { ModelCapability, ModelProvider } from './model-provider.ts'
+import type { QuotaLedger } from './quota-ledger.ts'
+
+export type AccountChoice = {
+  readonly initial: Effect.Effect<string | undefined>
+  readonly fallback: (tried: ReadonlySet<string>) => Effect.Effect<string | undefined>
+}
+
+export const makeAccountChoice = (
+  provider: ModelProvider['Service'],
+  quota: QuotaLedger['Service'],
+  model: Option.Option<ModelCapability>,
+  preferred: string | undefined,
+): AccountChoice => {
+  const candidates = Effect.gen(function* () {
+    if (Option.isNone(model) || provider.accounts === undefined) {
+      return { ordered: [], limited: new Set<string>() }
+    }
+
+    const name = model.value.provider
+
+    const listed = yield* provider.accounts.pipe(
+      Effect.map((accounts) => accounts.filter((account) => account.provider === name)),
+      Effect.orElseSucceed(() => []),
+    )
+
+    const ids = listed.map(({ id }) => id)
+
+    const ordered =
+      preferred !== undefined && ids.includes(preferred)
+        ? [preferred, ...ids.filter((id) => id !== preferred)]
+        : ids
+
+    const limited = yield* quota
+      .limited(name)
+      .pipe(Effect.orElseSucceed((): ReadonlySet<string> => new Set()))
+
+    return { ordered, limited }
+  })
+
+  const pick = (exclude: ReadonlySet<string>) =>
+    Effect.map(candidates, ({ ordered, limited }) => {
+      const remaining = ordered.filter((id) => !exclude.has(id))
+
+      return remaining.find((id) => !limited.has(id)) ?? remaining[0]
+    })
+
+  return { initial: pick(new Set()), fallback: pick }
+}

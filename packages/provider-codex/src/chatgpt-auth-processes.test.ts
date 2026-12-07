@@ -11,7 +11,14 @@ import type { HttpClientRequest } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
 import { fileStore, startAuthProcess } from './chatgpt-auth-process.fixture.ts'
-import { accessToken, authLayer, entry, nextRefresh, unexpected } from './chatgpt-auth.fixture.ts'
+import {
+  accessToken,
+  accountId,
+  authLayer,
+  entry,
+  nextRefresh,
+  unexpected,
+} from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
@@ -64,15 +71,14 @@ const signOutDuringRefresh = () =>
       const auth = yield* ChatGptAuth
       const store = yield* CredentialStore
 
-      const signOut = yield* auth.signOut.pipe(
-        Effect.result,
-        Effect.forkChild({ startImmediately: true }),
-      )
+      const signOut = yield* auth
+        .signOut()
+        .pipe(Effect.result, Effect.forkChild({ startImmediately: true }))
 
       yield* TestClock.adjust('100 millis')
 
       const pendingWhileRefreshing = signOut.pollUnsafe() === undefined
-      const savedWhileRefreshing = Option.isSome(yield* store.get)
+      const savedWhileRefreshing = Option.isSome(yield* store.get(accountId))
 
       yield* refresh.release
 
@@ -126,7 +132,9 @@ const signInDuringRefresh = () =>
 
       return {
         signInResult,
-        saved: Option.map(yield* store.get, ({ refreshToken }) => Redacted.value(refreshToken)),
+        saved: Option.map(yield* store.get(accountId), ({ refreshToken }) =>
+          Redacted.value(refreshToken),
+        ),
         refreshExit: yield* refresh.exitCode,
       }
     }).pipe(

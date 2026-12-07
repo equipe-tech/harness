@@ -46,7 +46,8 @@ const hash = (value: Schema.Json) =>
 export const launchSignature = (
   { model, thinking, systemPrompt, tools }: ModelRequest,
   cwd: string,
-): string => hash([model, thinking, systemPrompt, cwd, tools])
+  accountDirectory?: string,
+): string => hash([model, thinking, systemPrompt, cwd, tools, accountDirectory ?? null])
 
 const checkpoint = (messages: ReadonlyArray<ModelMessage>): Checkpoint => ({
   length: messages.length,

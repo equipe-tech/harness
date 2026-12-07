@@ -329,6 +329,7 @@ export const modelChoiceMenu = (
   return modelMenu(h, {
     key: 'model',
     models: data.models,
+    accounts: data.accounts,
     chosen,
     summary: modelSettings(data, chosen).summary,
     open: state.open && !model.sending,

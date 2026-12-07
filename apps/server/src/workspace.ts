@@ -51,6 +51,7 @@ const EventRow = Schema.Struct({
 const SavedThread = Schema.Struct({
   ...ThreadRow.fields,
   speed: Schema.NonEmptyString,
+  account: Schema.NullOr(Schema.String),
   systemPrompt: Schema.NullOr(Schema.String),
 })
 
@@ -68,6 +69,7 @@ const SavedRevision = Schema.Struct({
   model: Schema.NullOr(Schema.String),
   thinking: Schema.NullOr(Schema.String),
   speed: Schema.NullOr(Schema.String),
+  account: Schema.NullOr(Schema.String),
 })
 
 export type ThreadRevision = typeof SavedRevision.Type & {
@@ -110,6 +112,7 @@ const emptyRevision: ThreadRevision = {
   model: null,
   thinking: null,
   speed: null,
+  account: null,
   live: false,
   quota: undefined,
 }
@@ -150,6 +153,7 @@ const savedTables = (sql: SqlClient.SqlClient) =>
     UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
     UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
     UNION ALL SELECT 'threads.coordinator' FROM pragma_table_info('threads') WHERE name = 'coordinator'
+    UNION ALL SELECT 'threads.account' FROM pragma_table_info('threads') WHERE name = 'account'
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`.pipe(
     Effect.map((rows) => ({
       threads: rows.some(({ name }) => name === 'threads'),
@@ -157,6 +161,7 @@ const savedTables = (sql: SqlClient.SqlClient) =>
       projects: rows.some(({ name }) => name === 'threads.project'),
       readSequence: rows.some(({ name }) => name === 'threads.read_sequence'),
       coordinator: rows.some(({ name }) => name === 'threads.coordinator'),
+      account: rows.some(({ name }) => name === 'threads.account'),
       recordedAt: rows.some(({ name }) => name === 'thread_events.recorded_at'),
     })),
   )
@@ -188,11 +193,14 @@ const makeReader = Effect.fnUntraced(function* (
         return undefined
       }
 
+      const bound = id && tables.events ? yield* boundAccount(id) : undefined
+
       if (provider === 'Claude') {
-        return yield* readWindow({ provider })
+        const observed = bound ? yield* readWindow({ provider, account: bound }) : undefined
+
+        return observed ?? (yield* readWindow({ provider }))
       }
 
-      const bound = id && tables.events ? yield* boundAccount(id) : undefined
       const account = bound ?? (yield* sources.currentCodexAccount)
 
       return account ? yield* readWindow({ provider, account }) : undefined
@@ -203,6 +211,7 @@ const makeReader = Effect.fnUntraced(function* (
   const project = tables.projects ? sql`COALESCE(t.project, t.cwd)` : sql`t.cwd`
   const readSequence = tables.readSequence ? sql`t.read_sequence` : sql`0`
   const coordinator = tables.coordinator ? sql`t.coordinator` : sql`NULL`
+  const account = tables.account ? sql`t.account` : sql`NULL`
   const recordedAt = tables.recordedAt ? sql`recorded_at` : sql`NULL`
 
   const lastSequence = tables.events
@@ -270,8 +279,8 @@ const makeReader = Effect.fnUntraced(function* (
   const find = SqlSchema.findOneOption({
     Request: ThreadId,
     Result: SavedThread,
-    execute: (id) => sql`SELECT ${threadFields}, t.speed, t.system_prompt AS systemPrompt
-      FROM threads t WHERE t.id = ${id}`,
+    execute: (id) => sql`SELECT ${threadFields}, t.speed, ${account} AS account,
+      t.system_prompt AS systemPrompt FROM threads t WHERE t.id = ${id}`,
   })
 
   const revision = SqlSchema.findOneOption({
@@ -279,7 +288,7 @@ const makeReader = Effect.fnUntraced(function* (
     Result: SavedRevision,
     execute: (id) =>
       sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking,
-        t.speed FROM threads t WHERE t.id = ${id}`,
+        t.speed, ${account} AS account FROM threads t WHERE t.id = ${id}`,
   })
 
   const events = SqlSchema.findAll({
@@ -378,6 +387,7 @@ const makeReader = Effect.fnUntraced(function* (
           imageInput: sources.models.some(({ id, imageInput }) => id === row.model && imageInput),
           thinking: row.thinking,
           speed: row.speed,
+          ...(row.account !== null && { account: row.account }),
           ...projectWork(history),
           ...projectWorkers(history),
           ...metersFor(context, quota),

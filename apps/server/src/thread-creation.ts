@@ -7,7 +7,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { resolveModelSettings } from '@harness/thread-runtime/thread-settings'
+import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
 import { Context, Deferred, Effect, FileSystem, Layer, Option } from 'effect'
 
 import {
@@ -126,7 +126,9 @@ export const threadCreationLayer = <E>(
               models.some((model) => model.id === selection.model && model.imageInput),
             )
 
-            return selection
+            const account = yield* resolveThreadAccount(selection.model, request.account ?? null)
+
+            return { ...selection, ...(account !== null && { account }) }
           }).pipe(
             Effect.provide(providers(request.project)),
             Effect.mapError((error) =>

@@ -41,7 +41,7 @@ A tool call that a cell makes instead of the model.
 _Avoid_: Subcall, inner call
 
 **Provider account**:
-The account at a provider that serves a run, such as a ChatGPT account. A run keeps the account that served its first model request.
+An account at a provider, such as a ChatGPT account, that is connected to Harness and can serve a run. A provider can have several. The first is the default. A run keeps its account until the account reaches its usage limit, and then moves to another account of the same provider.
 _Avoid_: User, login, profile
 
 **Quota window**:

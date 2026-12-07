@@ -156,6 +156,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
       model: null,
       thinking: null,
       speed: null,
+      account: null,
       live: false,
       quota: undefined,
     }),
@@ -202,6 +203,10 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
   newChat: Effect.succeed({
     host: 'nothing',
     projects: previewProjects,
+    accounts: [
+      { provider: 'Codex' as const, id: 'preview-work', label: 'nothing@serra.com.br' },
+      { provider: 'Codex' as const, id: 'preview-personal', label: 'nothing@gmail.com' },
+    ],
     models: [
       {
         id: 'claude-opus-5-5',

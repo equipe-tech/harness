@@ -21,6 +21,7 @@ const choices: NewChat = {
       contextWindow: 500_000,
     },
   ],
+  accounts: [],
   model: 'sol',
   thinking: 'low',
   speed: 'standard',

@@ -141,6 +141,7 @@ export const ThreadDetail = Schema.Struct({
   imageInput: Schema.optionalKey(Schema.Boolean),
   thinking: Schema.String,
   speed: Schema.String,
+  account: Schema.optionalKey(Schema.NonEmptyString),
   host: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
   draft: Schema.optionalKey(Schema.String),
@@ -188,7 +189,13 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
 export class ThreadSettingsError extends Schema.TaggedError<ThreadSettingsError>()(
   'ThreadSettingsError',
   {
-    reason: Schema.Literals(['OpenRun', 'InvalidModel', 'InvalidThinking', 'InvalidSpeed']),
+    reason: Schema.Literals([
+      'OpenRun',
+      'InvalidModel',
+      'InvalidThinking',
+      'InvalidSpeed',
+      'InvalidAccount',
+    ]),
   },
 ) {}
 
@@ -197,6 +204,7 @@ export const UpdateThreadSettings = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
   thinking: Schema.optionalKey(Schema.String),
   speed: Schema.optionalKey(Schema.String),
+  account: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
 })
 
 export type UpdateThreadSettings = typeof UpdateThreadSettings.Type
@@ -244,11 +252,20 @@ export const ModelChoice = Schema.Struct({
 
 export type ModelChoice = typeof ModelChoice.Type
 
+export const AccountChoice = Schema.Struct({
+  provider: ThreadSummary.fields.provider,
+  id: Schema.NonEmptyString,
+  label: Schema.NonEmptyString,
+})
+
+export type AccountChoice = typeof AccountChoice.Type
+
 export const NewChat = Schema.Struct({
   quotas: Schema.Struct({ Claude: Schema.optionalKey(Quota), Codex: Schema.optionalKey(Quota) }),
   host: Schema.NonEmptyString,
   projects: Schema.Array(ProjectChoice),
   models: Schema.Array(ModelChoice),
+  accounts: Schema.Array(AccountChoice),
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   speed: Schema.NonEmptyString,
@@ -289,6 +306,7 @@ export const CreateThread = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   speed: Schema.NonEmptyString,
+  account: Schema.optionalKey(Schema.NonEmptyString),
 })
 
 export type CreateThread = typeof CreateThread.Type

@@ -188,7 +188,7 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   }
 
   const inputId = $.model.inputId ?? newInputId
-  const { model, thinking, speed } = newChatModel(data.value, $.model)
+  const { model, thinking, speed, account } = newChatModel(data.value, $.model)
 
   return $.evolve({ inputId, sending: true, error: null, uploadError: null }).run(
     CreateThread.make({
@@ -202,6 +202,7 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
       model,
       thinking,
       speed,
+      ...(account !== null && { account }),
     }).pipe(
       Command.match({
         onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),

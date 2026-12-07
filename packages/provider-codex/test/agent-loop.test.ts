@@ -22,7 +22,8 @@ import {
   request,
   requestJson,
   sse,
-  switchAccount,
+  addAccount,
+  replaceAccount,
   terminal,
 } from '../src/provider-codex.fixture.ts'
 
@@ -285,7 +286,7 @@ const runEvents = (events: ReadonlyArray<ThreadEvent>) =>
       : [],
   )
 
-test('stops the next Codex request after the ChatGPT account changes during a tool call', async () => {
+test('stops the next Codex request after the bound ChatGPT account signs out during a tool call', async () => {
   const accounts: Array<string | null> = []
   const bodies: Array<string> = []
 
@@ -316,7 +317,7 @@ test('stops the next Codex request after the ChatGPT account changes during a to
 
         yield* loop.submit(request.threadId, 'Interrupt before the switch.', 'Interrupt')
 
-        yield* switchAccount('acct-other')
+        yield* replaceAccount('acct-other')
 
         yield* Deferred.succeed(switched, undefined)
 
@@ -367,7 +368,7 @@ test('stops the next Codex request after the ChatGPT account changes during a to
   ])
 })
 
-test('refuses to continue a run after a restart under another ChatGPT account', async () => {
+test('refuses to continue a run after a restart when its ChatGPT account signed out', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'codex-account-'))
 
   const database = join(directory, 'thread.sqlite')
@@ -405,7 +406,7 @@ test('refuses to continue a run after a restart under another ChatGPT account', 
           const loop = yield* AgentLoop
           const store = yield* ThreadStore
 
-          yield* switchAccount('acct-other')
+          yield* replaceAccount('acct-other')
 
           return {
             failure: yield* Effect.flip(loop.run(request.threadId)),
@@ -448,6 +449,10 @@ const refuseBinding = Layer.effect(
         event._tag === 'ProviderAccountBound'
           ? Effect.fail(new ThreadStoreError({ operation: 'append', cause: 'Refused binding.' }))
           : store.append(threadId, event),
+      appendBatch: (threadId, events) =>
+        events.some(({ _tag }) => _tag === 'ProviderAccountBound')
+          ? Effect.fail(new ThreadStoreError({ operation: 'append', cause: 'Refused binding.' }))
+          : store.appendBatch(threadId, events),
     })
   }),
 ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
@@ -471,4 +476,111 @@ test('sends no Codex request when the account binding cannot be committed', asyn
 
   expect(failure).toMatchObject({ _tag: 'ThreadStoreError', operation: 'append' })
   expect(accounts).toEqual([])
+})
+
+const fallbackLoop = (
+  accounts: Array<string | null>,
+  respond: (account: string | null) => Response,
+  settings: Partial<ModelSettings['Service']> = {},
+  limited: ReadonlySet<string> = new Set(),
+) => {
+  const codex = backendLayer((input) =>
+    Effect.sync(() => {
+      const account = input.headers.get('chatgpt-account-id')
+
+      accounts.push(account)
+
+      return respond(account)
+    }),
+  )
+
+  return Layer.effectDiscard(addAccount('acct-other')).pipe(
+    Layer.provideMerge(
+      AgentLoop.layer.pipe(
+        Layer.provide(
+          Layer.succeed(QuotaLedger, {
+            observe: () => Effect.void,
+            limited: () => Effect.succeed(limited),
+          }),
+        ),
+        Layer.provideMerge([
+          modelRouterLayer([codex]),
+          ToolRegistry.layer([]),
+          ToolWorkingDirectory.layer(process.cwd()),
+          ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
+          ThreadStore.sqlite(':memory:'),
+          Layer.succeed(ModelSettings, { ...request, ...settings }),
+        ]),
+        Layer.provideMerge(codex),
+      ),
+    ),
+  )
+}
+
+const usageLimit = () => Response.json({ error: { type: 'usage_limit_reached' } }, { status: 429 })
+
+const runOnce = (layer: ReturnType<typeof fallbackLoop>) =>
+  execute(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(request.threadId, 'Answer briefly.', 'Interrupt')
+
+      const result = yield* Effect.result(loop.run(request.threadId))
+
+      return {
+        result,
+        bindings: (yield* store.read(request.threadId)).flatMap((event) =>
+          event._tag === 'ProviderAccountBound'
+            ? [{ account: event.account, fallbackFrom: event.fallbackFrom }]
+            : [],
+        ),
+      }
+    }).pipe(Effect.provide(layer)),
+  )
+
+test('moves a run to the next ChatGPT account when its account reaches the usage limit', async () => {
+  const accounts: Array<string | null> = []
+
+  const observed = await runOnce(
+    fallbackLoop(accounts, (account) =>
+      account === 'acct-fixture' ? usageLimit() : sse(message('Done.') + terminal),
+    ),
+  )
+
+  expect(observed.result._tag).toBe('Success')
+  expect(accounts).toEqual(['acct-fixture', 'acct-other'])
+
+  expect(observed.bindings).toEqual([
+    { account: 'acct-fixture', fallbackFrom: undefined },
+    { account: 'acct-other', fallbackFrom: 'acct-fixture' },
+  ])
+})
+
+test('pauses the run with the usage limit after every ChatGPT account reached it', async () => {
+  const accounts: Array<string | null> = []
+
+  const observed = await runOnce(fallbackLoop(accounts, usageLimit))
+
+  expect(observed.result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'UsageLimitReached' },
+  })
+
+  expect(accounts).toEqual(['acct-fixture', 'acct-other'])
+})
+
+const done = () => sse(message('Done.') + terminal)
+
+test('starts a run on the preferred account and skips an account at its quota limit', async () => {
+  const preferred: Array<string | null> = []
+  const skipped: Array<string | null> = []
+
+  await runOnce(fallbackLoop(preferred, done, { preferredAccount: 'acct-other' }))
+
+  await runOnce(fallbackLoop(skipped, done, {}, new Set(['acct-fixture'])))
+
+  expect(preferred).toEqual(['acct-other'])
+  expect(skipped).toEqual(['acct-other'])
 })

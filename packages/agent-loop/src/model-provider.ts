@@ -41,9 +41,16 @@ type ModelConfiguration = {
   readonly systemPrompt: string
 }
 
-export class ModelSettings extends Context.Service<ModelSettings, ModelConfiguration>()(
-  '@harness/agent-loop/ModelSettings',
-) {}
+export class ModelSettings extends Context.Service<
+  ModelSettings,
+  ModelConfiguration & { readonly preferredAccount?: string | undefined }
+>()('@harness/agent-loop/ModelSettings') {}
+
+export type ProviderAccount = {
+  readonly provider: ModelCapability['provider']
+  readonly id: string
+  readonly label: string
+}
 
 export type ModelRequest = ModelConfiguration & {
   readonly threadId: ThreadId
@@ -81,6 +88,7 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
 interface ModelProviderService {
   readonly models: ReadonlyArray<ModelCapability>
   readonly stream: (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
+  readonly accounts?: Effect.Effect<ReadonlyArray<ProviderAccount>, ProviderError>
   readonly releaseSession?: (
     request: Pick<ModelRequest, 'threadId' | 'model'>,
   ) => Effect.Effect<void, ProviderError>
@@ -170,8 +178,17 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
     }
   }
 
+  const accounts = Effect.forEach(providers, (provider) =>
+    (provider.accounts ?? Effect.succeed([])).pipe(
+      Effect.catch((error) =>
+        Effect.as(Effect.logWarning(`Could not list provider accounts: ${error.message}`), []),
+      ),
+    ),
+  ).pipe(Effect.map((lists) => lists.flat()))
+
   return ModelProvider.of({
     models: Array.from(routes.values(), ({ model }) => model),
+    accounts,
     releaseSession: (request) =>
       routes.get(request.model)?.provider.releaseSession?.(request) ?? Effect.void,
     stream: (request) => {

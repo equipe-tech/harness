@@ -23,6 +23,8 @@ export const request: ModelRequest = {
   tools: [{ name: 'lookup', description: 'Look up a value.', inputSchema: { type: 'object' } }],
 }
 
+const fixtureAccount = ChatGptAccountId.make('acct-fixture')
+
 const credential = Redacted.make(
   JSON.stringify({
     _tag: 'ChatGptCredential',
@@ -40,10 +42,7 @@ export const accessToken = (accountId: string) =>
     }),
   )}.signature`
 
-export const switchAccount = Effect.fnUntraced(function* (
-  accountId: string,
-  expiresAt = 3_600_000,
-) {
+export const addAccount = Effect.fnUntraced(function* (accountId: string, expiresAt = 3_600_000) {
   const store = yield* CredentialStore
 
   yield* store.set(
@@ -55,6 +54,11 @@ export const switchAccount = Effect.fnUntraced(function* (
     }),
   )
 })
+
+export const replaceAccount = (accountId: string) =>
+  addAccount(accountId).pipe(
+    Effect.andThen(Effect.flatMap(CredentialStore, (store) => store.delete(fixtureAccount))),
+  )
 
 export const storedSignInLayer = ChatGptAuth.layer.pipe(
   Layer.provideMerge(CredentialStore.layerMemory(credential)),

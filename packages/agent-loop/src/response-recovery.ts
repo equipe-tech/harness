@@ -5,8 +5,9 @@ import { Effect, Option } from 'effect'
 import { hasRequestImages } from './model-provider.ts'
 import type { ProviderError } from './model-provider.ts'
 import { scheduleRetry } from './response-retry.ts'
+import type { AccountChoice } from './run-account.ts'
 import type { Run, Streaming } from './run-response.ts'
-import { pendingInput } from './thread-projections.ts'
+import { pendingInput, runAccount, runBindings } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
@@ -41,7 +42,40 @@ export const recoverResponse = (
     run: Run,
     failure: ProviderError,
   ) => Effect.Effect<never, ThreadStoreError | ProviderError>,
+  accounts: AccountChoice,
 ) => {
+  const fallBack = (phase: Streaming) =>
+    Effect.gen(function* () {
+      const history = yield* store.read(threadId)
+      const current = Option.getOrUndefined(runAccount(history, phase.run.id))
+
+      if (current === undefined) {
+        return Option.none()
+      }
+
+      const next = yield* accounts.fallback(new Set(runBindings(history, phase.run.id)))
+
+      if (next === undefined) {
+        return Option.none()
+      }
+
+      const bound = yield* store.append(threadId, {
+        _tag: 'ProviderAccountBound',
+        runId: phase.run.id,
+        account: next,
+        fallbackFrom: current,
+      })
+
+      return Option.some(
+        yield* openResponse(phase.run, [...history, bound], interruptInput(history), {
+          ...firstRequest,
+          compactedForOverflow: phase.compactedForOverflow,
+          withheldForRejection: phase.withheldForRejection,
+          retries: phase.retries,
+        }),
+      )
+    })
+
   const retryOrFail = (phase: Streaming, failure: ProviderError) =>
     Effect.gen(function* () {
       const history = yield* store.read(threadId)
@@ -97,6 +131,13 @@ export const recoverResponse = (
           retries: phase.retries,
         })
       }
+    }
+
+    if (failure.reason === 'UsageLimitReached') {
+      return yield* Effect.flatMap(
+        fallBack(phase),
+        Option.match({ onNone: () => retryOrFail(phase, failure), onSome: Effect.succeed }),
+      )
     }
 
     return yield* retryOrFail(phase, failure)

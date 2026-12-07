@@ -14,13 +14,15 @@ import {
 } from './chatgpt-oauth.ts'
 import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
-import type { ChatGptCredential, StoreUnavailable } from './credential-store.ts'
+import type { ChatGptAccountId, ChatGptCredential, StoreUnavailable } from './credential-store.ts'
 
 export { RefreshFailed, SignedOut, SignInFailed } from './chatgpt-auth-error.ts'
 
 export type ChatGptAccess = Pick<ChatGptCredential, 'accessToken' | 'accountId'>
 
-type SignedIn = Pick<ChatGptCredential, 'accountId' | 'expiresAt'> & { readonly _tag: 'SignedIn' }
+export type SignedIn = Pick<ChatGptCredential, 'accountId' | 'expiresAt' | 'email'> & {
+  readonly _tag: 'SignedIn'
+}
 
 type Rotation = {
   readonly replaces: ChatGptCredential
@@ -38,32 +40,36 @@ export interface ChatGptSignIn {
   readonly onPrompt: (prompt: ChatGptSignInPrompt) => Effect.Effect<void>
 }
 
+type AccessError = SignedOut | RefreshFailed | StoreUnavailable
+
 interface ChatGptAuthService {
   readonly signIn: (
     options: ChatGptSignIn,
   ) => Effect.Effect<SignedIn, SignInFailed | StoreUnavailable>
+  readonly accounts: Effect.Effect<ReadonlyArray<SignedIn>, StoreUnavailable>
   readonly status: Effect.Effect<ChatGptSignInState, StoreUnavailable>
-  readonly credential: Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
+  readonly credential: Effect.Effect<ChatGptAccess, AccessError>
   readonly accountCredential: (
-    accountId: ChatGptAccess['accountId'],
-  ) => Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
+    accountId: ChatGptAccountId,
+  ) => Effect.Effect<ChatGptAccess, AccessError>
   readonly refreshRejectedAccess: (
     rejected: ChatGptAccess,
-  ) => Effect.Effect<ChatGptAccess, SignedOut | RefreshFailed | StoreUnavailable>
-  readonly signOut: Effect.Effect<void, StoreUnavailable>
+  ) => Effect.Effect<ChatGptAccess, AccessError>
+  readonly setDefault: (
+    accountId: ChatGptAccountId,
+  ) => Effect.Effect<void, SignedOut | StoreUnavailable>
+  readonly signOut: (accountId?: ChatGptAccountId) => Effect.Effect<void, StoreUnavailable>
 }
 
-const signedIn = ({ accountId, expiresAt }: ChatGptCredential): SignedIn => ({
+const signedIn = ({ accountId, expiresAt, email }: ChatGptCredential): SignedIn => ({
   _tag: 'SignedIn',
   accountId,
   expiresAt,
+  ...(email !== undefined && { email }),
 })
 
-const requireAccount = (
-  credential: ChatGptCredential,
-  accountId: ChatGptAccess['accountId'] | undefined,
-) =>
-  accountId === undefined || credential.accountId === accountId
+const requireAccount = (credential: ChatGptCredential, accountId: ChatGptAccountId) =>
+  credential.accountId === accountId
     ? Effect.succeed(credential)
     : Effect.fail(new RefreshFailed({ reason: 'AccountChanged' }))
 
@@ -77,11 +83,12 @@ const makeAuth = Effect.fn(function* (port: number) {
   const lock = yield* CredentialLock
   const oauth = codexOAuth(yield* HttpClient.HttpClient)
   const scope = yield* Effect.scope
-  let unsaved: Rotation | undefined
+  const unsaved = new Map<ChatGptAccountId, Rotation>()
 
-  const forgetRotation = Effect.sync(() => {
-    unsaved = undefined
-  })
+  const forgetRotation = (accountId: ChatGptAccountId) =>
+    Effect.sync(() => {
+      unsaved.delete(accountId)
+    })
 
   const browser = Effect.fn(function* (onPrompt: ChatGptSignIn['onPrompt']) {
     const { state, verifier, url } = browserAuthorization()
@@ -105,7 +112,7 @@ const makeAuth = Effect.fn(function* (port: number) {
 
   const signIn = Effect.fn(function* ({ method, onPrompt }: ChatGptSignIn) {
     const signOuts = yield* lock.exclusive(({ read }) =>
-      store.get.pipe(
+      store.accounts.pipe(
         Effect.asVoid,
         Effect.catchIf(
           ({ reason }) => reason === 'InvalidCredential',
@@ -128,7 +135,7 @@ const makeAuth = Effect.fn(function* (port: number) {
 
         yield* store.set(credential)
 
-        yield* forgetRotation
+        yield* forgetRotation(credential.accountId)
       }).pipe(Effect.uninterruptible),
     )
 
@@ -136,14 +143,19 @@ const makeAuth = Effect.fn(function* (port: number) {
   }, Effect.scoped)
 
   const persistRotation = Effect.fn(function* (rotation: Rotation) {
+    const { accountId } = rotation.credential
     const saved = yield* Effect.result(store.set(rotation.credential))
 
-    unsaved = saved._tag === 'Failure' ? rotation : undefined
+    if (saved._tag === 'Failure') {
+      unsaved.set(accountId, rotation)
+    } else {
+      unsaved.delete(accountId)
+    }
   })
 
   const requireSaved = Effect.fnUntraced(function* (
     stored: Option.Option<ChatGptCredential>,
-    accountId: ChatGptAccess['accountId'] | undefined,
+    accountId: ChatGptAccountId,
   ) {
     if (Option.isNone(stored)) {
       return yield* new SignedOut({ reason: 'NoCredential' })
@@ -152,77 +164,77 @@ const makeAuth = Effect.fn(function* (port: number) {
     return yield* requireAccount(stored.value, accountId)
   })
 
-  const recoverRejected = Effect.fn(function* (
-    rejected: ChatGptCredential,
-    accountId: ChatGptAccess['accountId'] | undefined,
-  ) {
-    yield* forgetRotation
+  const recoverRejected = Effect.fn(function* (rejected: ChatGptCredential) {
+    const { accountId } = rejected
 
-    const current = yield* store.get
+    yield* forgetRotation(accountId)
+
+    const current = yield* store.get(accountId)
 
     if (Option.isSome(current)) {
-      const credential = yield* requireAccount(current.value, accountId)
-
-      if (!Equal.equals(credential.refreshToken, rejected.refreshToken)) {
-        return credential
+      if (!Equal.equals(current.value.refreshToken, rejected.refreshToken)) {
+        return current.value
       }
 
-      yield* store.delete
+      yield* store.delete(accountId)
     }
 
     return yield* Effect.fail(new SignedOut({ reason: 'RefreshRejected' }))
   })
 
-  const refresh = Effect.fn(function* (
-    stored: ChatGptCredential,
-    accountId: ChatGptAccess['accountId'] | undefined,
-  ) {
+  const refresh = Effect.fn(function* (stored: ChatGptCredential) {
     const result = yield* Effect.result(oauth.refresh(stored.refreshToken))
 
     if (result._tag === 'Failure') {
       const { reason } = result.failure
 
       return reason === 'Rejected'
-        ? yield* recoverRejected(stored, accountId)
+        ? yield* recoverRejected(stored)
         : yield* Effect.fail(new RefreshFailed({ reason }))
     }
 
-    const renewed = yield* requireAccount(result.success, accountId)
+    const issued = yield* requireAccount(result.success, stored.accountId)
 
-    if (accountId !== undefined) {
-      yield* requireSaved(yield* store.get, accountId)
-    }
+    const email = issued.email ?? stored.email
 
-    yield* persistRotation({ replaces: unsaved?.replaces ?? stored, credential: renewed })
+    const renewed: ChatGptCredential = email === undefined ? issued : { ...issued, email }
+
+    yield* requireSaved(yield* store.get(stored.accountId), stored.accountId)
+
+    yield* persistRotation({
+      replaces: unsaved.get(stored.accountId)?.replaces ?? stored,
+      credential: renewed,
+    })
 
     return renewed
   }, Effect.uninterruptible)
 
-  const readCredential = Effect.fnUntraced(function* (
-    accountId: ChatGptAccess['accountId'] | undefined,
-  ) {
-    const saved = yield* store.get
-    const pending = unsaved
+  const defaultAccount = Effect.flatMap(store.accounts, (accounts) =>
+    accounts[0] === undefined
+      ? Effect.fail(new SignedOut({ reason: 'NoCredential' }))
+      : Effect.succeed(accounts[0]),
+  )
+
+  const readCredential = Effect.fnUntraced(function* (accountId: ChatGptAccountId) {
+    const saved = yield* store.get(accountId)
+    const pending = unsaved.get(accountId)
 
     if (!pending || !Equal.equals(saved, Option.some(pending.replaces))) {
-      yield* forgetRotation
+      yield* forgetRotation(accountId)
 
       return yield* requireSaved(saved, accountId)
     }
 
-    yield* requireAccount(pending.replaces, accountId)
-
-    const credential = yield* requireAccount(pending.credential, accountId)
-
     yield* Effect.uninterruptible(persistRotation(pending))
 
-    return credential
+    return pending.credential
   })
 
   const resolve = Effect.fnUntraced(function* (
-    accountId: ChatGptAccess['accountId'] | undefined,
+    requested: ChatGptAccountId | undefined,
     rejected?: ChatGptAccess,
   ) {
+    const accountId = requested ?? (yield* defaultAccount)
     const stored = yield* readCredential(accountId)
     const now = yield* DateTime.now
     const stillAccepted = !rejected || !Equal.equals(stored.accessToken, rejected.accessToken)
@@ -231,7 +243,7 @@ const makeAuth = Effect.fn(function* (port: number) {
       stillAccepted &&
       DateTime.isGreaterThan(stored.expiresAt, DateTime.addDuration(now, '1 minute'))
         ? stored
-        : yield* refresh(stored, accountId)
+        : yield* refresh(stored)
 
     return { accessToken: credential.accessToken, accountId: credential.accountId }
   })
@@ -239,27 +251,50 @@ const makeAuth = Effect.fn(function* (port: number) {
   const inFlight = yield* Cache.make({
     capacity: 16,
     timeToLive: 0,
-    lookup: (accountId: ChatGptAccess['accountId'] | null) =>
+    lookup: (accountId: ChatGptAccountId | null) =>
       lock.exclusive(() => resolve(accountId ?? undefined)),
   })
 
+  const accounts = Effect.flatMap(store.accounts, (ids) =>
+    Effect.forEach(ids, (accountId) =>
+      Effect.map(store.get(accountId), (saved) => Option.map(saved, signedIn)),
+    ).pipe(Effect.map((saved) => saved.flatMap((entry) => Option.toArray(entry)))),
+  )
+
+  const removeAccount = (accountId: ChatGptAccountId) =>
+    Effect.andThen(store.delete(accountId), forgetRotation(accountId))
+
   return ChatGptAuth.of({
     signIn,
-    status: Effect.map(
-      store.get,
-      Option.match({ onNone: (): ChatGptSignInState => ({ _tag: 'SignedOut' }), onSome: signedIn }),
-    ),
+    accounts,
+    status: Effect.map(accounts, (saved): ChatGptSignInState => saved[0] ?? { _tag: 'SignedOut' }),
     credential: Cache.get(inFlight, null),
     accountCredential: (accountId) => Cache.get(inFlight, accountId),
     refreshRejectedAccess: (rejected) =>
       lock
         .exclusive(() => resolve(rejected.accountId, rejected))
         .pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join)),
-    signOut: Effect.gen(function* () {
-      yield* lock.exclusive(({ increment }) => increment)
+    setDefault: (accountId) =>
+      lock
+        .exclusive(() => store.setDefault(accountId))
+        .pipe(
+          Effect.flatMap((found) =>
+            found ? Effect.void : Effect.fail(new SignedOut({ reason: 'NoCredential' })),
+          ),
+        ),
+    signOut: (accountId) =>
+      Effect.gen(function* () {
+        yield* lock.exclusive(({ increment }) => increment)
 
-      yield* lock.exclusive(() => Effect.andThen(store.delete, forgetRotation))
-    }).pipe(Effect.uninterruptible),
+        yield* lock.exclusive(() =>
+          accountId === undefined
+            ? Effect.andThen(
+                store.clear,
+                Effect.sync(() => unsaved.clear()),
+              )
+            : removeAccount(accountId),
+        )
+      }).pipe(Effect.uninterruptible),
   })
 })
 

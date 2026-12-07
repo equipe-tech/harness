@@ -15,6 +15,21 @@ if (process.argv.includes('--version')) {
   process.exit(0)
 }
 
+if (process.argv.includes('auth') && process.argv.includes('status')) {
+  const directory = process.env.CLAUDE_CONFIG_DIR
+
+  const email = directory
+    ? readFileSync(`${directory}/stub-email`, 'utf8').trim()
+    : (process.env.STUB_DEFAULT_EMAIL ?? '')
+
+  await Bun.write(
+    Bun.stdout,
+    JSON.stringify(email ? { loggedIn: true, email, orgId: 'stub-org' } : { loggedIn: false }),
+  )
+
+  process.exit(0)
+}
+
 const Schema = await import('effect/Schema')
 
 const decode = Schema.decodeUnknownOption(
@@ -718,6 +733,7 @@ record({
     'FORCE_PROMPT_CACHING_5M',
   ].filter((key) => Object.hasOwn(process.env, key)),
   cacheTtl: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? '',
+  configDirectory: process.env.CLAUDE_CONFIG_DIR ?? '',
 })
 
 rpc(1, 'initialize')

@@ -21,7 +21,7 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
-import { Effect } from 'effect'
+import { Effect, Schema } from 'effect'
 import type { Option } from 'effect'
 
 import { imageBase64, imageUpload } from '../../../packages/agent-loop/src/attachment.fixture.ts'
@@ -702,13 +702,92 @@ describe.each([
     expect(resumed).toMatchObject({
       code: 1,
       out: '',
-      err: expect.stringContaining('--model, --thinking, or --speed'),
+      err: expect.stringContaining('--model, --thinking, --speed, or --account'),
     })
 
     expect(saved).toMatchObject({
       _tag: 'Some',
       value: { model: 'gpt-6.2-sol', thinking: 'medium', speed: 'standard' },
     })
+  })
+})
+
+const decodeLaunch = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ configDirectory: Schema.optionalKey(Schema.String) })),
+)
+
+describe('account selection', () => {
+  const state = join(home, 'account-selection')
+  const second = join(state, '.harness', 'claude-accounts', 'second')
+  const log = join(state, 'stub.log')
+  let picked: Awaited<ReturnType<typeof result>>
+  let unknown: Awaited<ReturnType<typeof result>>
+  let history: ReadonlyArray<ThreadEvent>
+  let launches: ReadonlyArray<{ readonly configDirectory?: string }>
+
+  beforeAll(async () => {
+    await mkdir(second, { recursive: true })
+
+    await writeFile(join(second, 'stub-email'), 'second@example.com')
+
+    await withServer(
+      state,
+      { STUB_DEFAULT_EMAIL: 'first@example.com', STUB_LOG: log },
+      async () => {
+        unknown = await result(
+          start(state, cwd, [
+            '--model',
+            'claude-opus-5-5',
+            '--account',
+            'nobody@example.com',
+            'hi',
+          ]),
+        )
+
+        picked = await result(
+          start(state, cwd, [
+            '--model',
+            'claude-opus-5-5',
+            '--account',
+            'SECOND@example.com',
+            'hi',
+          ]),
+        )
+      },
+    )
+
+    history = await readHistory(join(state, '.harness', 'threads.sqlite'), threadFrom(picked.err))
+
+    launches = (await readFile(log, 'utf8'))
+      .trimEnd()
+      .split('\n')
+      .map((line) => decodeLaunch(line))
+      .filter(({ configDirectory }) => configDirectory !== undefined)
+  })
+
+  test('refuses an account that is not connected to the provider and names the valid ones', () => {
+    expect(unknown).toMatchObject({
+      code: 1,
+      out: '',
+      err: expect.stringContaining(
+        'Invalid --account "nobody@example.com". Valid values: auto, first@example.com, second@example.com.',
+      ),
+    })
+  })
+
+  test('runs the thread on the picked account and its configuration directory', () => {
+    expect(picked.code).toBe(0)
+
+    expect(history.filter(({ _tag }) => _tag === 'ProviderAccountBound')).toEqual([
+      expect.objectContaining({
+        account: new Bun.CryptoHasher('sha256')
+          .update('stub-org\nsecond@example.com')
+          .digest('hex')
+          .slice(0, 32),
+      }),
+    ])
+
+    expect(launches.map(({ configDirectory }) => configDirectory)).toEqual([second])
   })
 })
 

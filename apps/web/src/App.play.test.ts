@@ -110,6 +110,7 @@ const app = (
                 contextWindow: 272_000,
               },
             ],
+            accounts: [],
             quotas: {},
           }),
         GetProjectCheckout: ({ project }) =>

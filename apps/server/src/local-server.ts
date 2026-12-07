@@ -17,7 +17,7 @@ import {
   runtimeToolDefinitions,
   threadCatalogLayer,
 } from '@harness/thread-runtime/thread-runtime'
-import { Config, Console, Data, Effect, FileSystem, Layer, Redacted, Schema } from 'effect'
+import { Config, Console, Context, Data, Effect, FileSystem, Layer, Redacted, Schema } from 'effect'
 
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
@@ -82,7 +82,9 @@ const serve = Effect.fnUntraced(function* (database: string) {
   const port = yield* serverPort
   const socket = join(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-' }), 'server.sock')
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
-  const { models } = yield* ModelProvider.pipe(Effect.provide(liveProviders(homedir())))
+  const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
+  const { models } = provider
+  const accounts = provider.accounts ?? Effect.succeed([])
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
   const tools = yield* runtimeToolDefinitions(database, models)
 
@@ -90,7 +92,9 @@ const serve = Effect.fnUntraced(function* (database: string) {
     port,
     token: Redacted.make(token),
     workspace: localWorkspace(database, catalog, { models, tools, currentCodexAccount }),
-    folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
+    folders: localProjectFolders(models, accounts.pipe(Effect.orElseSucceed(() => []))).pipe(
+      Layer.provide([catalog, BunServices.layer]),
+    ),
     execution: threadExecutionLayer(database, liveProviders, catalog).pipe(
       Layer.provide(BunServices.layer),
     ),

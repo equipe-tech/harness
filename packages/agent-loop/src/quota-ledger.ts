@@ -12,12 +12,16 @@ export class QuotaLedger extends Context.Service<
   QuotaLedger,
   {
     readonly observe: (observation: QuotaObservation) => Effect.Effect<void, SqlError>
+    readonly limited: (provider: string) => Effect.Effect<ReadonlySet<string>, SqlError>
   }
 >()('@harness/agent-loop/QuotaLedger') {
   static readonly sqlite = (filename: string) =>
     Layer.effect(QuotaLedger, makeLedger).pipe(Layer.provide(SqliteClient.layer({ filename })))
 
-  static readonly discard = Layer.succeed(QuotaLedger, { observe: () => Effect.void })
+  static readonly discard = Layer.succeed(QuotaLedger, {
+    observe: () => Effect.void,
+    limited: () => Effect.succeed(new Set<string>()),
+  })
 }
 
 export const quotaTableExists = (sql: SqlClient.SqlClient) =>
@@ -64,6 +68,16 @@ const makeLedger = Effect.gen(function* () {
         WHERE excluded.observed_at >= provider_quota.observed_at
       `.pipe(Effect.asVoid)
     },
+    limited: (provider) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap(
+          (now) => sql<{ readonly account: string }>`
+            SELECT DISTINCT account FROM provider_quota
+            WHERE provider = ${provider} AND used_percent >= 100 AND resets_at > ${now}
+          `,
+        ),
+        Effect.map((rows) => new Set(rows.map(({ account }) => account))),
+      ),
   })
 })
 

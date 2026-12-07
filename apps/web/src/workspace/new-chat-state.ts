@@ -140,7 +140,7 @@ export const menuEvents = (
 })
 
 export const newChatModel = (data: NewChatData, model: NewChatModel) =>
-  chosenModel(data.models, data, model.settings)
+  chosenModel(data.models, data, model.settings, data.accounts)
 
 export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
   const summary = modelSummary(chosen, 'Codex')

@@ -20,7 +20,7 @@ await Effect.runPromise(
   Effect.gen(function* () {
     const auth = yield* ChatGptAuth
 
-    yield* command === 'refresh' ? auth.credential : auth.signOut
+    yield* command === 'refresh' ? auth.credential : auth.signOut()
 
     process.stdout.write('done\n')
   }).pipe(

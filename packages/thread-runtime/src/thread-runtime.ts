@@ -31,6 +31,7 @@ const StoredThread = Schema.Struct({
   cwd: Schema.NonEmptyString,
   systemPrompt: Schema.String,
   ...ThreadSettings.fields,
+  account: Schema.NullOr(Schema.NonEmptyString),
 })
 
 export type StoredThread = typeof StoredThread.Type
@@ -58,7 +59,8 @@ export class ThreadCatalog extends Context.Service<
   ThreadCatalog,
   {
     readonly create: (
-      thread: StoredThread & {
+      thread: Omit<StoredThread, 'account'> & {
+        readonly account?: string | undefined
         readonly project?: string | undefined
         readonly origin?: InputId | undefined
       },
@@ -86,7 +88,7 @@ export class ThreadCatalog extends Context.Service<
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
     readonly updateSettings: (
       id: ThreadId,
-      settings: ThreadSettings,
+      settings: ThreadSettings & { readonly account?: string | null | undefined },
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
@@ -96,7 +98,7 @@ const findStoredThread = (sql: SqlClient.SqlClient) =>
     Request: ThreadId,
     Result: SavedThread,
     execute: (id) => sql`
-    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, coordinator
+    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, account, coordinator
     FROM threads WHERE id = ${id}
   `,
   })
@@ -149,7 +151,7 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   const schemaReady = sql`
     SELECT 1
-    WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator')) = 4
+    WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account')) = 5
       AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'projects')
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
@@ -197,6 +199,10 @@ const makeThreadCatalog = Effect.gen(function* () {
           yield* sql`ALTER TABLE threads ADD COLUMN coordinator TEXT`
         }
 
+        if (!named('account')) {
+          yield* sql`ALTER TABLE threads ADD COLUMN account TEXT`
+        }
+
         if (named('tool_mode')) {
           yield* sql`ALTER TABLE threads DROP COLUMN tool_mode`
         }
@@ -213,9 +219,9 @@ const makeThreadCatalog = Effect.gen(function* () {
       project: Schema.NullOr(Schema.String),
       origin: Schema.NullOr(InputId),
     }),
-    execute: ({ id, cwd, systemPrompt, model, thinking, speed, project, origin }) => sql`
-      INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, project, origin_input)
-      VALUES (${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${project}, ${origin})
+    execute: ({ id, cwd, systemPrompt, model, thinking, speed, account, project, origin }) => sql`
+      INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, account, project, origin_input)
+      VALUES (${id}, ${cwd}, ${systemPrompt}, ${model}, ${thinking}, ${speed}, ${account}, ${project}, ${origin})
     `,
   })
 
@@ -230,20 +236,26 @@ const makeThreadCatalog = Effect.gen(function* () {
   const settings = storedThreadSettings(sql)
 
   return ThreadCatalog.of({
-    create: ({ project, origin, ...thread }) => {
+    create: ({ project, origin, account, ...thread }) => {
       const id = ThreadId.make(crypto.randomUUID())
 
-      return insert({ id, ...thread, project: project ?? null, origin: origin ?? null }).pipe(
+      return insert({
+        id,
+        ...thread,
+        account: account ?? null,
+        project: project ?? null,
+        origin: origin ?? null,
+      }).pipe(
         Effect.as(id),
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )
     },
     prepareWorker: (id, coordinator, settings) =>
       sql`
-        INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, project, coordinator)
+        INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, account, project, coordinator)
         SELECT ${id}, cwd, system_prompt, COALESCE(${settings?.model ?? null}, model),
           COALESCE(${settings?.thinking ?? null}, thinking),
-          COALESCE(${settings?.speed ?? null}, speed), project, ${coordinator}
+          COALESCE(${settings?.speed ?? null}, speed), account, project, ${coordinator}
         FROM threads WHERE id = ${coordinator}
         ON CONFLICT (id) DO NOTHING
       `.pipe(
@@ -426,12 +438,15 @@ export const runtimeToolDefinitions = (filename: string, models: ReadonlyArray<M
   )
 
 export const runtimeConfiguration = (
-  thread: typeof ModelSettings.Service,
+  thread: Omit<typeof ModelSettings.Service, 'preferredAccount'> & {
+    readonly account?: string | null | undefined
+  },
 ): typeof ModelSettings.Service => ({
   model: thread.model,
   thinking: thread.thinking,
   speed: thread.speed,
   systemPrompt: thread.systemPrompt,
+  ...(typeof thread.account === 'string' && { preferredAccount: thread.account }),
 })
 
 const closeLostSessionsBeforeRun = Layer.effect(

@@ -43,6 +43,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0033](0033-route-worker-questions-and-messages-through-the-coordinator.md) | Route worker questions and messages through the coordinator | Accepted |
 | [0034](0034-choose-worker-thread-settings-per-task.md) | Choose worker thread settings per task | Accepted |
 | [0035](0035-ask-the-user-a-form-of-typed-questions.md) | Ask the user a form of typed questions | Accepted |
+| [0036](0036-connect-several-accounts-per-provider.md) | Connect several accounts per provider | Accepted |
 
 ## When to write an ADR
 

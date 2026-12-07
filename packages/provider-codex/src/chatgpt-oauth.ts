@@ -10,6 +10,7 @@ const origin = 'https://auth.openai.com'
 const tokenUrl = `${origin}/oauth/token`
 export const deviceRedirect = `${origin}/deviceauth/callback`
 const accountClaim = 'https://api.openai.com/auth'
+const profileClaim = 'https://api.openai.com/profile'
 
 export const callbackPort = 1455
 export const callbackPath = '/auth/callback'
@@ -22,7 +23,23 @@ const tokenResponse = Schema.Struct({
   access_token: secret,
   refresh_token: secret,
   expires_in: Schema.Int.check(Schema.isGreaterThan(0)),
+  id_token: Schema.optionalKey(Schema.String),
 })
+
+const emailPayload = Schema.StringFromBase64Url.pipe(
+  Schema.decodeTo(
+    Schema.fromJsonString(
+      Schema.Struct({
+        email: Schema.optionalKey(Schema.NonEmptyString),
+        [profileClaim]: Schema.optionalKey(
+          Schema.Struct({ email: Schema.optionalKey(Schema.NonEmptyString) }),
+        ),
+      }),
+    ),
+  ),
+)
+
+const decodeEmail = Schema.decodeUnknownOption(emailPayload)
 
 const jwtPayload = Schema.StringFromBase64Url.pipe(
   Schema.decodeTo(
@@ -75,6 +92,17 @@ const accountId = (token: Redacted.Redacted<string>) => {
     : Option.none()
 }
 
+const tokenEmail = (token: string | undefined) => {
+  const payload = token?.split('.')[1]
+
+  return payload === undefined
+    ? undefined
+    : Option.match(decodeEmail(payload), {
+        onNone: () => undefined,
+        onSome: (claims) => claims.email ?? claims[profileClaim]?.email,
+      })
+}
+
 const readToken = Effect.fn(function* (token: typeof tokenResponse.Type) {
   const now = yield* Clock.currentTimeMillis
   const expiresAt = DateTime.make(now + token.expires_in * 1000)
@@ -84,11 +112,14 @@ const readToken = Effect.fn(function* (token: typeof tokenResponse.Type) {
     return yield* Effect.fail(failure('InvalidResponse'))
   }
 
+  const email = tokenEmail(token.id_token) ?? tokenEmail(Redacted.value(token.access_token))
+
   return ChatGptCredential.make({
     accessToken: token.access_token,
     refreshToken: token.refresh_token,
     accountId: account.value,
     expiresAt: expiresAt.value,
+    ...(email !== undefined && { email }),
   })
 })
 

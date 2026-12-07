@@ -29,16 +29,18 @@ const accountChanged = () =>
   new ProviderError({
     reason: 'AccountChanged',
     message:
-      'The ChatGPT account changed during the run. Submit new input to continue with the current account.',
+      'The ChatGPT account of this run is no longer signed in. Submit new input to continue with another account.',
   })
 
-const authError = (error: Effect.Error<typeof ChatGptAuth.Service.credential>) =>
-  error._tag === 'RefreshFailed' && error.reason === 'AccountChanged'
-    ? accountChanged()
-    : new ProviderError({
-        reason: error._tag === 'SignedOut' ? 'SignedOut' : 'ProviderUnavailable',
-        message: `ChatGPT access failed (${error._tag}: ${error.reason}).`,
-      })
+const authError =
+  (bound: boolean) => (error: Effect.Error<typeof ChatGptAuth.Service.credential>) =>
+    (error._tag === 'RefreshFailed' && error.reason === 'AccountChanged') ||
+    (bound && error._tag === 'SignedOut' && error.reason === 'NoCredential')
+      ? accountChanged()
+      : new ProviderError({
+          reason: error._tag === 'SignedOut' ? 'SignedOut' : 'ProviderUnavailable',
+          message: `ChatGPT access failed (${error._tag}: ${error.reason}).`,
+        })
 
 const accountBinding = (
   request: ModelRequest,
@@ -166,15 +168,33 @@ const makeProvider = Effect.gen(function* () {
 
   return ModelProvider.of({
     models: codexModels,
+    accounts: auth.accounts.pipe(
+      Effect.map((accounts) =>
+        accounts.map(({ accountId, email }) => ({
+          provider: 'Codex' as const,
+          id: accountId,
+          label: email ?? accountId,
+        })),
+      ),
+      Effect.mapError(
+        (error) =>
+          new ProviderError({
+            reason: 'ProviderUnavailable',
+            message: `Could not read the ChatGPT accounts (${error.reason}).`,
+          }),
+      ),
+    ),
     stream: (request) =>
       Stream.unwrap(
         Effect.gen(function* () {
           const images = yield* readRequestImages(request)
 
+          const bound = Option.isSome(request.account)
+
           const access = yield* Option.match(request.account, {
             onNone: () => auth.credential,
             onSome: (account) => auth.accountCredential(ChatGptAccountId.make(account)),
-          }).pipe(Effect.mapError(authError))
+          }).pipe(Effect.mapError(authError(bound)))
 
           const wire = responsesRequest(request, images)
           const hasImages = hasRequestImages(request.messages)
@@ -183,7 +203,7 @@ const makeProvider = Effect.gen(function* () {
             Stream.catchTag('Unauthorized', () =>
               Stream.unwrap(
                 auth.refreshRejectedAccess(access).pipe(
-                  Effect.mapError(authError),
+                  Effect.mapError(authError(true)),
                   Effect.filterOrFail(
                     (renewed) => renewed.accountId === access.accountId,
                     accountChanged,
