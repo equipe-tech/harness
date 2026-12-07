@@ -1036,6 +1036,8 @@ button:disabled {
 .worker-tray {
   display: flex;
   flex-direction: column;
+  max-height: 40dvh;
+  overflow-y: auto;
 }
 .worker-group {
   display: flex;
