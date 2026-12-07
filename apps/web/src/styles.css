@@ -1469,5 +1469,11 @@ button:disabled {
   .model-menu {
     flex-direction: column;
     align-items: stretch;
+    max-height: var(--available-height, 440px);
+    overflow-y: auto;
+  }
+  .model-menu > .menu {
+    flex: none;
+    max-height: none;
   }
 }
