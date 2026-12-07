@@ -100,6 +100,21 @@ export const fitsQuestions = (questions: ReadonlyArray<Question>, reply: Questio
 export const answerLine = ({ choices, text }: QuestionAnswer) =>
   [...choices, ...(text === undefined ? [] : [text])].join(', ')
 
+const quoted = (value: string) => JSON.stringify(value)
+
+const answerLines = (answer: QuestionAnswer | undefined) => {
+  if (answer === undefined || !isAnswered(answer)) {
+    return ['Skipped.']
+  }
+
+  const { choices, text } = answer
+
+  return [
+    ...(choices.length === 0 ? [] : [`Chosen: ${choices.map(quoted).join(', ')}`]),
+    ...(text === undefined ? [] : [`Own answer: ${quoted(text)}`]),
+  ]
+}
+
 export const replyText = (questions: ReadonlyArray<Question>, reply: QuestionReply) => {
   if (reply._tag === 'Dismissed') {
     return questions.length === 1
@@ -108,11 +123,6 @@ export const replyText = (questions: ReadonlyArray<Question>, reply: QuestionRep
   }
 
   return questions
-    .map((question, index) => {
-      const answer = reply.answers[index]
-      const line = answer === undefined || !isAnswered(answer) ? 'Skipped' : answerLine(answer)
-
-      return `${question.question}\nAnswer: ${line}`
-    })
+    .map((question, index) => [question.question, ...answerLines(reply.answers[index])].join('\n'))
     .join('\n\n')
 }

@@ -131,6 +131,38 @@ test('writes each answer under its question and marks skipped questions', () => 
       ),
     ),
   ).toBe(
-    'Which color?\nAnswer: green\n\nWhich sizes?\nAnswer: S, XL\n\nReady?\nAnswer: Skipped\n\nName?\nAnswer: Ana',
+    'Which color?\nChosen: "green"\n\nWhich sizes?\nChosen: "S"\nOwn answer: "XL"\n\nReady?\nSkipped.\n\nName?\nOwn answer: "Ana"',
+  )
+})
+
+test('tells a skipped question from an own answer that reads Skipped', () => {
+  const skipped = answered(
+    { choices: ['green'] },
+    { choices: [] },
+    { choices: [] },
+    { choices: [] },
+  )
+
+  const typed = answered(
+    { choices: ['green'] },
+    { choices: [] },
+    { choices: [] },
+    { choices: [], text: 'Skipped.' },
+  )
+
+  expect(replyText(form, skipped)).not.toBe(replyText(form, typed))
+})
+
+test('keeps the boundaries of chosen labels that contain a comma', () => {
+  const labels: ReadonlyArray<Question> = [
+    {
+      question: 'Which?',
+      field: 'MultipleChoice',
+      options: [{ label: 'A, B' }, { label: 'A' }, { label: 'B' }],
+    },
+  ]
+
+  expect(replyText(labels, answered({ choices: ['A, B'] }))).not.toBe(
+    replyText(labels, answered({ choices: ['A', 'B'] })),
   )
 })

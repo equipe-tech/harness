@@ -263,7 +263,7 @@ test('continues the run with every answer of a question form as the tool result'
     outcome: {
       _tag: 'Completed',
       content:
-        'Which color?\nAnswer: teal\n\nWhich sizes?\nAnswer: S, L\n\nWhat should it be called?\nAnswer: Skipped',
+        'Which color?\nOwn answer: "teal"\n\nWhich sizes?\nChosen: "S", "L"\n\nWhat should it be called?\nSkipped.',
     },
   })
 
