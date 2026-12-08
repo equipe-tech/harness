@@ -21,6 +21,18 @@ test('reports a function that two files of one package declare with the same tex
   ])
 })
 
+test('allows a repeated object whose property is a callback', () => {
+  const text =
+    'const queries = { usage: { query: GetProviderUsage, args: () => ({ window: 5 }) } }\n'
+
+  const files = [
+    { path: 'apps/web/src/settings/UsagePage.ts', text },
+    { path: 'apps/web/src/settings/ProvidersPage.ts', text },
+  ]
+
+  expect(duplicateDeclarations(files)).toEqual([])
+})
+
 test('allows repeated constants and functions that differ in their text', () => {
   const files = [
     {

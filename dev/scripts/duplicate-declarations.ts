@@ -7,6 +7,12 @@ type Duplicate = { readonly declaration: string; readonly paths: ReadonlyArray<s
 
 const minimumLength = 60
 
+const declaresFunction = (declaration: string) =>
+  /^(?:async )?function /u.test(declaration) ||
+  /^const [\w$]+(?:: .+?)? = Effect\.fn(?:Untraced)?\(/u.test(declaration) ||
+  (/^const [\w$]+(?:: .+?)? = (?:async )?(?:<.+>)?\(/u.test(declaration) &&
+    declaration.includes('=>'))
+
 const declarations = (text: string) => {
   const lines = text.split('\n')
   const found: Array<string> = []
@@ -34,8 +40,7 @@ const declarations = (text: string) => {
   }
 
   return found.filter(
-    (declaration) =>
-      declaration.length >= minimumLength && /=>|^(?:async )?function /u.test(declaration),
+    (declaration) => declaration.length >= minimumLength && declaresFunction(declaration),
   )
 }
 
