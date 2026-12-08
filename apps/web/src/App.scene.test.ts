@@ -328,6 +328,26 @@ test('keeps Stop for an open run until an image without text uploads, then sends
   })
 })
 
+test('brings Stop back for an open run after the only image of a blank reply is removed', () => {
+  const image = png('chart.png')
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+
+  const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
+    .fire(draft, 'paste', { text: '', files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .resolve(UploadImage, uploaded(image.name, 'e'))
+    .expect(send)
+    .toBeDisabled(false)
+    .click(HtmlLocator.role('button', { name: 'Remove chart.png' }))
+    .expect(send)
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expectExact(CancelThreadRun)
+
+  expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
+})
+
 test('leaves a paste of text and an image to the message field', () => {
   scene({ ...thread, imageInput: true })
     .fire(draft, 'paste', { text: 'Q3 total', files: [png('cells.png')] })
