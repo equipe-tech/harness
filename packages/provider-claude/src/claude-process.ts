@@ -26,7 +26,7 @@ export type ClaudeLaunch = ClaudeCommand & { readonly cacheTtl: PromptCacheTtl }
 const transportFailed = (message: string) =>
   new ProviderError({ reason: 'TransportFailed', message })
 
-const unavailable = (message: string) =>
+export const unavailable = (message: string) =>
   new ProviderError({ reason: 'ProviderUnavailable', message })
 
 export const checkCli = Effect.fnUntraced(

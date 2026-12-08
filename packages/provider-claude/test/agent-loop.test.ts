@@ -6,7 +6,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
-import { modelHistory } from '@harness/agent-loop/thread-projections'
+import { contextMessages, modelContext } from '@harness/agent-loop/thread-projections'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -73,7 +73,10 @@ const roundTrip = (database: string, provider: ReturnType<typeof stubLayer>) =>
 
     yield* loop.run(unknown)
 
-    return [yield* store.read(thread), modelHistory(yield* store.read(unknown))] as const
+    return [
+      yield* store.read(thread),
+      contextMessages(modelContext(yield* store.read(unknown))),
+    ] as const
   }).pipe(Effect.provide(loopLayer(database, provider)))
 
 beforeAll(async () => {
@@ -90,7 +93,7 @@ beforeAll(async () => {
 
       yield* loop.run(thread)
 
-      return modelHistory(yield* store.read(thread))
+      return contextMessages(modelContext(yield* store.read(thread)))
     }).pipe(Effect.provide(loopLayer(database, stubLayer({ env }))))
 
     return Effect.runPromise(
@@ -105,7 +108,7 @@ beforeAll(async () => {
 
   execEvents = output.known
 
-  history = modelHistory(output.known)
+  history = contextMessages(modelContext(output.known))
 
   unknownHistory = output.unknown
 

@@ -11,12 +11,12 @@ import { playCompletionSound } from './completion-sound.ts'
 import { CompletionSound } from './preferences.ts'
 import type { Preferences } from './preferences.ts'
 
-export const ThreadAlert = Schema.Struct({
+const ThreadAlert = Schema.Struct({
   id: ThreadId,
   status: Schema.Literals(['Done', 'Waiting', 'Failed']),
 })
 
-export type ThreadAlert = typeof ThreadAlert.Type
+type ThreadAlert = typeof ThreadAlert.Type
 
 export const ObservedThread = Schema.Struct({
   id: ThreadId,

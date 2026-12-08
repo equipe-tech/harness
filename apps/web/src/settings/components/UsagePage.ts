@@ -6,7 +6,7 @@ import { Html } from 'effect/ui/html'
 
 import { providerIcon } from '#components/Icon'
 
-import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
+import { GetProviderUsage, providerUsageQueries } from '../../queries/GetProviderUsage.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { currentWindows, quotaWindowName } from '../quota-window.ts'
 import { quotaMeter } from './QuotaMeter.ts'
@@ -57,14 +57,12 @@ const accountSection = <M>(h: Html.H<M>, account: AccountUsage, now: number | nu
     )
 }
 
-const queries = { usage: { query: GetProviderUsage, args: () => ({}) } }
-
-export const UsagePageNoDeps = Html.component({
+const UsagePageNoDeps = Html.component({
   name: 'UsagePage',
   props: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
   model: Schema.Struct({}),
   message: Schema.Never,
-  queries,
+  queries: providerUsageQueries,
 }).make({
   init: () => ({}),
   update: ($) => $.model,

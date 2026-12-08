@@ -15,7 +15,7 @@ import {
   threadRunIsLive,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Fiber, FileSystem, Layer, Option, Result, Schedule, Stream } from 'effect'
+import { Context, Effect, Fiber, FileSystem, Layer, Option, Result, Stream } from 'effect'
 
 import {
   assistantText,
@@ -23,6 +23,7 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { pollUntil } from './scenario.test-utils.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
 const handle = (messages: ReadonlyArray<ModelMessage>) => {
@@ -56,18 +57,15 @@ const settled = (
   id: ThreadId,
   done: (events: Effect.Success<ReturnType<ThreadStore['Service']['read']>>) => boolean,
 ) =>
-  Effect.all([
-    Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-      Effect.provide(ThreadStore.sqlite(database)),
-    ),
-    threadRunIsLive(database, id),
-  ]).pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced('20 millis'),
-      until: ([events, live]) => !live && done(events),
-    }),
-    Effect.map(([events]) => events),
-  )
+  pollUntil(
+    Effect.all([
+      Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+        Effect.provide(ThreadStore.sqlite(database)),
+      ),
+      threadRunIsLive(database, id),
+    ]),
+    ([events, live]) => !live && done(events),
+  ).pipe(Effect.map(([events]) => events))
 
 const executionThread = (providerLayer: typeof provider.layer) =>
   Effect.gen(function* () {
@@ -186,9 +184,9 @@ test('rejects a retained run’s next send when activity cannot open and accepts
       .submit({ id, inputId: InputId.make('unavailable'), text: 'Resume.' })
       .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }))
 
-    yield* withThreadLock(database, id, Effect.void).pipe(
-      Effect.result,
-      Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: Result.isSuccess }),
+    yield* pollUntil(
+      withThreadLock(database, id, Effect.void).pipe(Effect.result),
+      Result.isSuccess,
     )
 
     yield* fs.remove(activity)

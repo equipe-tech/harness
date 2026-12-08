@@ -10,7 +10,7 @@ import { ToolFailure } from './tool-registry.ts'
 
 export const recallToolName = 'recall'
 
-export type RecallRequest = {
+type RecallRequest = {
   readonly query?: string
   readonly sequence?: number
   readonly page?: number

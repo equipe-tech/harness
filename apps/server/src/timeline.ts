@@ -378,9 +378,6 @@ export const projectWork = (
   return work.result()
 }
 
-export const projectTimeline = (history: ReadonlyArray<ThreadEvent>) =>
-  projectWork(history).timeline
-
 export const projectWorkers = (
   history: ReadonlyArray<ThreadEvent>,
 ): Pick<ThreadDetail, 'workers'> => {

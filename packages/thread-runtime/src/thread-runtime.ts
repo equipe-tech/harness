@@ -25,7 +25,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 import { observeRun } from './run-observation.ts'
 import { migrateThreadArchives, storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
-import { ThreadCatalogError } from './thread-catalog-error.ts'
+import { onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
 import { storedThreadDeletions } from './thread-deletions.ts'
 import type { ThreadDeletions } from './thread-deletions.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
@@ -49,8 +49,6 @@ const SavedThread = Schema.Struct({
 })
 
 export type SavedThread = typeof SavedThread.Type
-
-const onUpdateError = (cause: unknown) => new ThreadCatalogError({ operation: 'update', cause })
 
 type SettingsError = Effect.Error<ReturnType<ReturnType<typeof storedThreadSettings>['update']>>
 

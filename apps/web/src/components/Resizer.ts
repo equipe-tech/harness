@@ -1,6 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
-export type ResizerProps = {
+type ResizerProps = {
   readonly label: string
   readonly placement: string
   readonly width: number

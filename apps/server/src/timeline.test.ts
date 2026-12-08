@@ -5,7 +5,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
 
-import { projectTimeline, projectWork } from './timeline.ts'
+import { projectWork } from './timeline.ts'
 
 const runId = RunId.make('timeline-run')
 const responseId = ResponseId.make('timeline-response')
@@ -52,7 +52,7 @@ const finished = (id: string, outcome: ToolOutcome): ThreadEventData => ({
 const completed: ToolOutcome = { _tag: 'Completed', content: 'done' }
 
 test('groups the reasoning and tool calls between two messages into one closed work block', () => {
-  const timeline = projectTimeline(
+  const timeline = projectWork(
     history([
       ...input,
       {
@@ -76,7 +76,7 @@ test('groups the reasoning and tool calls between two messages into one closed w
       },
       { _tag: 'RunEnded', runId },
     ]),
-  )
+  ).timeline
 
   expect(timeline).toEqual([
     { _tag: 'Message', sequence: 2, role: 'User', text: 'Fix the rounding.', sentAt: 200 },
@@ -135,7 +135,7 @@ const cell = (outcome: ToolOutcome): ReadonlyArray<ThreadEventData> => [
 ]
 
 const steps = (events: ReadonlyArray<ThreadEventData>) =>
-  projectTimeline(history(events)).flatMap((entry) =>
+  projectWork(history(events)).timeline.flatMap((entry) =>
     entry._tag === 'Work'
       ? entry.steps.flatMap((step) => (step._tag === 'Tool' ? [[step.kind, step.status]] : []))
       : [],
@@ -166,7 +166,7 @@ test('shows an exec call whose cell makes no nested tool call', () => {
 test('finishes a nested tool call above the message that interrupted its cell', () => {
   const [searchStarted, searchFinished] = nested('search-round', 'search', { pattern: 'round' })
 
-  const timeline = projectTimeline(
+  const timeline = projectWork(
     history([
       ...input,
       call('script', 'exec', 'await tools.search({ pattern: "round" })'),
@@ -184,7 +184,7 @@ test('finishes a nested tool call above the message that interrupted its cell', 
       { _tag: 'InputAccepted', runId, inputId: InputId.make('timeline-interrupt') },
       searchFinished,
     ]),
-  )
+  ).timeline
 
   expect(
     timeline.map((entry) =>
@@ -275,13 +275,13 @@ test('marks a command that exits with an error code as failed in each result for
 })
 
 test('names a tool call that restart retired before it started', () => {
-  const [, work] = projectTimeline(
+  const [, work] = projectWork(
     history([
       ...input,
       call('patch', 'apply_patch', { input: '*** Begin Patch' }),
       finished('patch', { _tag: 'NotRunAfterRestart' }),
     ]),
-  )
+  ).timeline
 
   expect(work).toMatchObject({
     steps: [{ name: 'apply_patch', kind: 'Edit', status: 'Interrupted', startedAt: null }],
@@ -300,7 +300,7 @@ test('shows one clipped line as the target of a tool call, and never a command l
     '*** End Patch',
   ].join('\n')
 
-  const [, work] = projectTimeline(
+  const [, work] = projectWork(
     history([
       ...input,
       call('fetch', 'exec_command', { cmd: 'curl -H "Authorization: Bearer token" api.test' }),
@@ -314,7 +314,7 @@ test('shows one clipped line as the target of a tool call, and never a command l
       call('script', 'exec', 'await tools.read({ path: "secrets.env" })'),
       started('script'),
     ]),
-  )
+  ).timeline
 
   expect(
     work?._tag === 'Work' &&
@@ -329,13 +329,13 @@ test('shows one clipped line as the target of a tool call, and never a command l
 })
 
 test('keeps the work block open while its run can still add steps', () => {
-  const [, work] = projectTimeline(
+  const [, work] = projectWork(
     history([
       ...input,
       call('patch', 'apply_patch', { input: '*** Begin Patch' }),
       started('patch'),
     ]),
-  )
+  ).timeline
 
   expect(work).toMatchObject({
     open: true,
@@ -345,7 +345,7 @@ test('keeps the work block open while its run can still add steps', () => {
 })
 
 test('closes the work block and records the reason when the run pauses', () => {
-  const timeline = projectTimeline(
+  const timeline = projectWork(
     history([
       ...input,
       {
@@ -358,7 +358,7 @@ test('closes the work block and records the reason when the run pauses', () => {
       },
       { _tag: 'RunPaused', runId, reason: 'UsageLimitReached', message: 'Limit reached.' },
     ]),
-  )
+  ).timeline
 
   expect(timeline.slice(1)).toEqual([
     {
@@ -371,6 +371,29 @@ test('closes the work block and records the reason when the run pauses', () => {
     },
     { _tag: 'RunStopped', sequence: 4, cause: 'Paused', reason: 'UsageLimitReached' },
   ])
+})
+
+test('keeps the question of a saved single-question ask call that recorded no QuestionAsked', () => {
+  const { timeline } = projectWork(
+    history([
+      ...input,
+      call('ask-rounding', 'ask', { question: 'Round each line or the total?' }),
+      started('ask-rounding'),
+      finished('ask-rounding', { _tag: 'Failed', message: 'The run stopped.' }),
+    ]),
+  )
+
+  expect(timeline.at(-1)).toMatchObject({
+    _tag: 'Work',
+    steps: [
+      {
+        _tag: 'Tool',
+        kind: 'Question',
+        target: 'Round each line or the total?',
+        status: 'Failed',
+      },
+    ],
+  })
 })
 
 test('shows a new task that message_worker gives a known worker as a worker message', () => {

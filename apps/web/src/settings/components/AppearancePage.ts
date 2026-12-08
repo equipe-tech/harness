@@ -80,7 +80,7 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
   MeasuredSheet: { ratio: Schema.Number },
 })
 
-export const AppearancePageModel = Schema.Struct({
+const AppearancePageModel = Schema.Struct({
   effectMenu: Schema.Boolean,
   reading: Schema.Boolean,
   failure: Schema.NullOr(BackgroundImageFailure),

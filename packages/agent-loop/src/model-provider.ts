@@ -66,7 +66,7 @@ export interface ProviderAccountControl {
   readonly signOut: (account: string) => Effect.Effect<void, ProviderError>
 }
 
-export type AccountMatch<A> =
+type AccountMatch<A> =
   | { readonly _tag: 'Found'; readonly account: A }
   | { readonly _tag: 'Ambiguous'; readonly accounts: ReadonlyArray<A> }
   | { readonly _tag: 'Missing' }

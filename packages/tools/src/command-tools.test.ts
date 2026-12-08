@@ -16,17 +16,7 @@ import type { Tool, ToolStop } from '@harness/agent-loop/tool-registry'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { rgPath } from '@vscode/ripgrep'
-import {
-  Deferred,
-  Effect,
-  Fiber,
-  FileSystem,
-  Layer,
-  Schedule,
-  Schema,
-  Stream,
-  TxReentrantLock,
-} from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Layer, Schema, Stream, TxReentrantLock } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -34,7 +24,9 @@ import { CommandOutput } from './command-output.ts'
 import { sessionToPrune } from './command-session-order.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
+import { call, end } from './provider-events.test-utils.ts'
 import { read } from './read.ts'
+import { pollUntil } from './state-poll.test-utils.ts'
 
 const hangGuard = Effect.timeout('30 seconds')
 
@@ -101,10 +93,10 @@ test('returns exit codes and combines stdout and stderr', () =>
   ))
 
 const marker = (cwd: string, name: string) =>
-  Effect.promise(() => Bun.file(join(cwd, name)).exists()).pipe(
-    Effect.repeat({ schedule: Schedule.spaced('10 millis'), until: (exists) => exists }),
-    Effect.asVoid,
-  )
+  pollUntil(
+    Effect.promise(() => Bun.file(join(cwd, name)).exists()),
+    (exists) => exists,
+  ).pipe(Effect.asVoid)
 
 const sessionId = (result: Effect.Success<ReturnType<typeof CommandSessions.Service.exec>>) => {
   if (result._tag !== 'Running') {
@@ -463,18 +455,6 @@ test('puts the bundled rg first even when login startup replaces PATH', () =>
     expect(result.output.split('\n')).toContain(rgPath)
     expect(result.output).toMatch(/^ripgrep \d+/m)
   }))
-
-const call = (name: string, id: string, args: Schema.Json): ProviderEvent => ({
-  _tag: 'ItemClosed',
-  item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
-})
-
-const end = (stopReason: 'ToolUse' | 'Stop'): ProviderEvent => ({
-  _tag: 'ResponseEnded',
-  stopReason,
-  unfinished: false,
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-})
 
 const loopLayer = (
   cwd: string,

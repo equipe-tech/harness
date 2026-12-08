@@ -5,6 +5,7 @@ import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 
 import {
   assistantText,
+  handle,
   hold,
   loopLayer,
   responseEnded,
@@ -20,20 +21,8 @@ import { AgentLoop } from './agent-loop.ts'
 import { modelToolDefinitions } from './code-mode-tools.ts'
 import { ProviderError } from './model-provider.ts'
 import type { ProviderEvent } from './model-provider.ts'
-import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { Tool } from './tool-registry.ts'
-
-const handle = (messages: ReadonlyArray<ModelMessage>) => {
-  const result = messages.findLast((message) => message._tag === 'ToolResult')
-  const content = result?.outcome._tag === 'Completed' ? result.outcome.content : undefined
-
-  if (typeof content !== 'string' || !content.startsWith('Script running with cell ID ')) {
-    throw new Error(`Expected a yielded cell, got ${JSON.stringify(result)}.`)
-  }
-
-  return content.split('\n')[0]?.slice('Script running with cell ID '.length) ?? ''
-}
 
 test('estimates and sends one built-in ask even when the work registry declares that name', async () => {
   const provider = scriptedProvider([stop])

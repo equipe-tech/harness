@@ -5,6 +5,7 @@ import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Fiber, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeWorkspaceWatch } from './workspace-watch.ts'
 
@@ -41,9 +42,6 @@ const fixture = Effect.fnUntraced(function* (preview = false) {
     },
   }
 })
-
-const runTimed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.timeout('30 seconds'))
 
 test('sends the current list first and refreshes on any durable hint but not on text', async () => {
   const result = await Effect.gen(function* () {

@@ -242,7 +242,7 @@ type Frame<M, R = never> = {
   readonly context: View.Children<M, R> | undefined
 } & ComposerSlots<M, R>
 
-export type ComposerSlots<M, R = never> = {
+type ComposerSlots<M, R = never> = {
   readonly above?: View.Content<M, R>
   readonly tray?: View.Content<M, R>
 }

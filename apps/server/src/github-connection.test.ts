@@ -129,20 +129,6 @@ const running = (pid: number) => {
   }
 }
 
-const exited = async (pid: number, attempts = 60): Promise<boolean> => {
-  if (!running(pid)) {
-    return true
-  }
-
-  if (attempts === 0) {
-    return false
-  }
-
-  await Bun.sleep(50)
-
-  return exited(pid, attempts - 1)
-}
-
 test('stops the gh sign-in when the stream closes after the prompt', async () => {
   const observed = await withStub(
     { 'status.json': JSON.stringify({ hosts: {} }), hang: '' },
@@ -156,7 +142,7 @@ test('stops the gh sign-in when the stream closes after the prompt', async () =>
 
       const pid = Number(await Bun.file(join(command, '..', 'pid')).text())
 
-      return { prompts: prompts.map(({ _tag }) => _tag), exited: await exited(pid) }
+      return { prompts: prompts.map(({ _tag }) => _tag), exited: !running(pid) }
     },
   )
 

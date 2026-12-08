@@ -107,10 +107,6 @@ textarea:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.thread-title {
-  text-overflow: clip;
-  mask-image: linear-gradient(to right, white calc(100% - var(--space-6)), transparent);
-}
 
 .button {
   display: inline-flex;
@@ -499,6 +495,8 @@ textarea:focus-visible {
 }
 .thread-title {
   flex: 1;
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, white calc(100% - var(--space-6)), transparent);
 }
 .thread-row {
   font-size: var(--type-small-size);
@@ -874,17 +872,20 @@ textarea:focus-visible {
   height: var(--space-1);
   appearance: none;
 }
-.metric meter::-webkit-meter-bar {
+.metric meter::-webkit-meter-bar,
+.quota meter::-webkit-meter-bar {
   height: var(--space-1);
   border: 0;
   border-radius: var(--rounded-full);
   background: var(--surface-raised);
 }
-.metric meter::-webkit-meter-optimum-value {
+.metric meter::-webkit-meter-optimum-value,
+.quota meter::-webkit-meter-optimum-value {
   border-radius: var(--rounded-full);
   background: var(--ink-text-muted);
 }
-.metric meter::-moz-meter-bar {
+.metric meter::-moz-meter-bar,
+.quota meter::-moz-meter-bar {
   border-radius: var(--rounded-full);
   background: var(--ink-text-muted);
 }
@@ -2904,20 +2905,6 @@ textarea:focus-visible {
   height: var(--space-1);
   appearance: none;
 }
-.quota meter::-webkit-meter-bar {
-  height: var(--space-1);
-  border: 0;
-  border-radius: var(--rounded-full);
-  background: var(--surface-raised);
-}
-.quota meter::-webkit-meter-optimum-value {
-  border-radius: var(--rounded-full);
-  background: var(--ink-text-muted);
-}
-.quota meter::-moz-meter-bar {
-  border-radius: var(--rounded-full);
-  background: var(--ink-text-muted);
-}
 .quota[data-limit] .quota-percent {
   color: var(--status-failed);
 }
@@ -3376,13 +3363,11 @@ textarea:focus-visible {
 }
 
 @media (max-width: 760px) {
-  .shell {
-    --rail: min(300px, 82vw);
-  }
   .toggle-rail {
     display: none;
   }
   .shell {
+    --rail: min(300px, 82vw);
     display: flex;
   }
   .sheet {

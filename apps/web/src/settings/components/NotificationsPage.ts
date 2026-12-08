@@ -10,9 +10,9 @@ import { playCompletionSound } from '../completion-sound.ts'
 import { CompletionSound, Preferences } from '../preferences.ts'
 import { settingsSelect } from './SettingsSelect.ts'
 
-export const NotificationAccess = Schema.Literals(['Granted', 'Default', 'Denied', 'Unsupported'])
+const NotificationAccess = Schema.Literals(['Granted', 'Default', 'Denied', 'Unsupported'])
 
-export type NotificationAccess = typeof NotificationAccess.Type
+type NotificationAccess = typeof NotificationAccess.Type
 
 const accessOf: Record<NotificationPermission, NotificationAccess> = {
   granted: 'Granted',
@@ -28,7 +28,7 @@ const accessChanges = Stream.fromEffect(Effect.sync(currentAccess)).pipe(
   Stream.changes,
 )
 
-export class RequestNotificationAccess extends Command.Service<RequestNotificationAccess>()(
+class RequestNotificationAccess extends Command.Service<RequestNotificationAccess>()(
   'settings/RequestNotificationAccess',
   { success: NotificationAccess },
 ) {
@@ -44,18 +44,18 @@ export class RequestNotificationAccess extends Command.Service<RequestNotificati
   )
 }
 
-export class PlayCompletionSound extends Command.Service<PlayCompletionSound>()(
+class PlayCompletionSound extends Command.Service<PlayCompletionSound>()(
   'settings/PlayCompletionSound',
   { args: { sound: CompletionSound } },
 ) {
   static readonly layer = this.toLayer(Effect.succeed(({ sound }) => playCompletionSound(sound)))
 }
 
-export const NotificationsPageEvents = UiSchema.TaggedEnum({
+const NotificationsPageEvents = UiSchema.TaggedEnum({
   RequestedPreferences: { preferences: Preferences },
 })
 
-export const NotificationsPageMessage = UiSchema.TaggedEnum({
+const NotificationsPageMessage = UiSchema.TaggedEnum({
   ChangedAccess: { access: NotificationAccess },
   ToggledSystemNotifications: { checked: Schema.Boolean },
   ReceivedAccess: { access: NotificationAccess },
@@ -64,7 +64,7 @@ export const NotificationsPageMessage = UiSchema.TaggedEnum({
   ClickedPlaySound: {},
 })
 
-export const NotificationsPageModel = Schema.Struct({
+const NotificationsPageModel = Schema.Struct({
   access: Schema.NullOr(NotificationAccess),
   soundMenu: Schema.Boolean,
 })
@@ -107,7 +107,7 @@ const blockedNotice = <M>(h: Html.H<M>, access: NotificationAccess | null) => {
 const blocked = (access: NotificationAccess | null) =>
   access === 'Denied' || access === 'Unsupported'
 
-export const NotificationsPageNoDeps = Html.component({
+const NotificationsPageNoDeps = Html.component({
   name: 'NotificationsPage',
   props: Schema.Struct({ preferences: Preferences }),
   model: NotificationsPageModel,

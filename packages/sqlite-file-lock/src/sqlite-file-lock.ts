@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 
 import { Clock, Context, Data, Duration, Effect, FileSystem, Layer, Semaphore } from 'effect'
 
-export class SqliteFileLockError extends Data.TaggedError('SqliteFileLockError')<{
+class SqliteFileLockError extends Data.TaggedError('SqliteFileLockError')<{
   readonly reason: 'Timeout' | 'Failed'
 }> {}
 

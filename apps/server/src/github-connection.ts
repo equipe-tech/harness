@@ -3,6 +3,8 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Option, Queue, Schedule, Schema, Semaphore, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
+import { unavailable } from './workspace-unavailable.ts'
+
 const host = 'github.com'
 
 const signInCode = /\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/u
@@ -21,8 +23,6 @@ const AuthStatus = Schema.Struct({
 })
 
 const decodeAuthStatus = Schema.decodeUnknownOption(Schema.fromJsonString(AuthStatus))
-
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 const gitHubStatus = (output: string) =>
   Option.map(decodeAuthStatus(output), ({ hosts }) => {

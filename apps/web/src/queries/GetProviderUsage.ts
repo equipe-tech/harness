@@ -18,3 +18,5 @@ export class GetProviderUsage extends Query.Service<GetProviderUsage>()(
     }),
   )
 }
+
+export const providerUsageQueries = { usage: { query: GetProviderUsage, args: () => ({}) } }

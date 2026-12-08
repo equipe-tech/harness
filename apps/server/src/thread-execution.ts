@@ -61,6 +61,7 @@ import type { ThreadChanges } from './thread-changes.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
 export class ThreadExecution extends Context.Service<
   ThreadExecution,
@@ -101,8 +102,6 @@ const configuration = (thread: StoredThread) =>
   )
 
 const pausedRunHold = '5 minutes'
-
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 export const threadExecutionLayer = <E>(
   database: string,

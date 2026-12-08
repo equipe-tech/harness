@@ -8,29 +8,18 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
-import { modelHistory } from '@harness/agent-loop/thread-projections'
+import { contextMessages, modelContext } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
-import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { makeApplyPatch } from '@harness/tools/apply-patch'
+import { ThreadId } from '@harness/contracts/ids'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
-import { read } from '@harness/tools/read'
-import { makeSearchTools } from '@harness/tools/search-tools'
 import { Effect, Layer, Stream } from 'effect'
-import type { Schema } from 'effect'
 
-const call = (name: string, id: string, args: Schema.Json): ProviderEvent => ({
-  _tag: 'ItemClosed',
-  item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
-})
-
-const close = (stopReason: 'ToolUse' | 'Stop'): ProviderEvent => ({
-  _tag: 'ResponseEnded',
-  stopReason,
-  unfinished: false,
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-})
+import { makeApplyPatch } from './apply-patch.ts'
+import { call, end } from './provider-events.test-utils.ts'
+import { read } from './read.ts'
+import { makeSearchTools } from './search-tools.ts'
 
 const patchText = '*** Begin Patch\n*** Update File: fixture.txt\n@@\n-old\n+new\n*** End Patch'
 
@@ -50,7 +39,7 @@ const replay = (history: Array<ModelRequest>) => {
       readResult.outcome._tag === 'Completed' &&
       readResult.outcome.content ===
         'Script completed.\n2: old\n\n[More lines exist. Use offset=3 to continue.]'
-      ? Stream.make(patchCall, close('ToolUse'))
+      ? Stream.make(patchCall, end('ToolUse'))
       : Stream.fail(
           new ProviderError({
             reason: 'InvalidRequest',
@@ -60,7 +49,7 @@ const replay = (history: Array<ModelRequest>) => {
   }
 
   const replies = [
-    () => Stream.make(readCall, close('ToolUse')),
+    () => Stream.make(readCall, end('ToolUse')),
     afterRead,
     () =>
       Stream.make(
@@ -68,7 +57,7 @@ const replay = (history: Array<ModelRequest>) => {
           _tag: 'ItemClosed',
           item: { _tag: 'AssistantText', text: 'Updated.' },
         } satisfies ProviderEvent,
-        close('Stop'),
+        end('Stop'),
       ),
   ]
 
@@ -142,7 +131,7 @@ test('reads and patches a thread file and replays both committed tool results', 
         )
 
         return {
-          committed: modelHistory(events),
+          committed: contextMessages(modelContext(events)),
           nested: events.flatMap((event) =>
             event._tag === 'ToolCallFinished' && event.nested
               ? [{ name: names.get(event.toolCallId), outcome: event.outcome }]
@@ -230,7 +219,7 @@ const searchReplay = (requests: Array<ModelRequest>) => {
 
       requests.push(request)
 
-      return calls ? Stream.make(...calls, close('ToolUse')) : Stream.make(close('Stop'))
+      return calls ? Stream.make(...calls, end('ToolUse')) : Stream.make(end('Stop'))
     },
   })
 }

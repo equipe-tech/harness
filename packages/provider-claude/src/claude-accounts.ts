@@ -10,6 +10,7 @@ import { ChildProcess } from 'effect/process'
 
 import { launchEnvironment } from './claude-launch.ts'
 import type { ClaudeLaunch } from './claude-process.ts'
+import { unavailable } from './claude-process.ts'
 
 export const defaultAccountsDirectory = join(homedir(), '.harness', 'claude-accounts')
 
@@ -35,9 +36,6 @@ const AuthStatus = Schema.Struct({
 const decodeStatus = Schema.decodeUnknownOption(Schema.fromJsonString(AuthStatus))
 
 const statusTtl = 30_000
-
-const unavailable = (message: string) =>
-  new ProviderError({ reason: 'ProviderUnavailable', message })
 
 export const accountKey = (email: string, organization: string | undefined) =>
   new Bun.CryptoHasher('sha256')
@@ -120,7 +118,7 @@ export const runClaudeAuth = Effect.fnUntraced(function* (
   return yield* child.exitCode
 }, Effect.scoped)
 
-export const accountDirectories = (fs: FileSystem.FileSystem, root: string) =>
+const accountDirectories = (fs: FileSystem.FileSystem, root: string) =>
   fs.readDirectory(root).pipe(
     Effect.map((names) => names.filter((name) => !name.startsWith('.')).toSorted()),
     Effect.flatMap((names) =>

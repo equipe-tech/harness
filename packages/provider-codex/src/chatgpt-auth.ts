@@ -16,8 +16,6 @@ import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
 import type { ChatGptAccountId, ChatGptCredential, StoreUnavailable } from './credential-store.ts'
 
-export { RefreshFailed, SignedOut, SignInFailed } from './chatgpt-auth-error.ts'
-
 export type ChatGptAccess = Pick<ChatGptCredential, 'accessToken' | 'accountId'>
 
 export type SignedIn = Pick<ChatGptCredential, 'accountId' | 'expiresAt' | 'email'> & {
@@ -29,13 +27,13 @@ type Rotation = {
   readonly credential: ChatGptCredential
 }
 
-export type ChatGptSignInState = { readonly _tag: 'SignedOut' } | SignedIn
+type ChatGptSignInState = { readonly _tag: 'SignedOut' } | SignedIn
 
 export type ChatGptSignInPrompt =
   | { readonly _tag: 'Browser'; readonly url: string }
   | { readonly _tag: 'Device'; readonly url: string; readonly userCode: Redacted.Redacted<string> }
 
-export interface ChatGptSignIn {
+interface ChatGptSignIn {
   readonly method: ChatGptSignInPrompt['_tag']
   readonly onPrompt: (prompt: ChatGptSignInPrompt) => Effect.Effect<void>
 }

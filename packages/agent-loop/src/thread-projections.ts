@@ -37,7 +37,7 @@ export type HistoryEntry =
       readonly results: ReadonlyArray<Extract<ModelMessage, { _tag: 'ToolResult' }>>
     }
 
-export type HistoryCut = Pick<
+type HistoryCut = Pick<
   Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>,
   'firstKept' | 'summary' | 'runId'
 >
@@ -243,9 +243,6 @@ export const contextMessages = ({
     onSome: (text): ReadonlyArray<ModelMessage> => [{ _tag: 'RunNote', text }, ...messages],
   })
 }
-
-export const modelHistory = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<ModelMessage> =>
-  contextMessages(modelContext(events))
 
 export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) =>
   events.find(
@@ -454,7 +451,7 @@ export const requiredAccount = (events: ReadonlyArray<ThreadEvent>, runId: RunId
   )?.account
 }
 
-export type NextStep =
+type NextStep =
   | { readonly _tag: 'Continue'; readonly input: ReadonlyArray<PendingInput> }
   | { readonly _tag: 'FollowUp'; readonly input: PendingInput }
   | { readonly _tag: 'End' }

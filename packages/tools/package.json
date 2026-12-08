@@ -3,14 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./apply-patch": "./src/apply-patch.ts",
     "./command-session-closure": "./src/command-session-closure.ts",
     "./command-sessions": "./src/command-sessions.ts",
-    "./command-tools": "./src/command-tools.ts",
     "./file-mutation-locks": "./src/file-mutation-locks.ts",
     "./patch-outline": "./src/patch-outline.ts",
-    "./read": "./src/read.ts",
-    "./search-tools": "./src/search-tools.ts",
     "./work-tools": "./src/work-tools.ts"
   },
   "dependencies": {

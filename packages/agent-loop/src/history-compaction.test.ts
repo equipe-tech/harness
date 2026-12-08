@@ -6,7 +6,8 @@ import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
 import type { FileOperations } from './history-summary.ts'
-import { modelHistory, recoverCells } from './thread-projections.ts'
+import { sequenced } from './thread-events.test-utils.ts'
+import { contextMessages, modelContext, recoverCells } from './thread-projections.ts'
 
 const runId = RunId.make('run')
 const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
@@ -54,9 +55,6 @@ const turn = (index: number, size: number, usage = noUsage): ReadonlyArray<Threa
 
 const turns = (from: number, until: number, size: number) =>
   Array.from({ length: until - from }, (_, index) => turn(from + index, size)).flat()
-
-const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
-  events.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null }))
 
 const fileOperations: FileOperations = ({ name, arguments: input }) => {
   if (name === 'apply_patch' && typeof input === 'string') {
@@ -245,7 +243,7 @@ test('holds the input of the compacting run before the cut and sizes the tail ar
 
   expect(compaction.firstKept).toBe(10)
 
-  expect(modelHistory(sequenced([...events, compaction]))).toEqual([
+  expect(contextMessages(modelContext(sequenced([...events, compaction])))).toEqual([
     { _tag: 'RunNote', text: compaction.summary },
     { _tag: 'UserMessage', attachments: [], text },
     {
@@ -401,19 +399,29 @@ test('holds a response between the summary and the tail until the model collects
     { _tag: 'ToolCallFinished', runId, toolCallId: waitId, outcome: waitOutcome },
   ])
 
-  expect(modelHistory(events)).toEqual([...held, ...execEntry, ...tail])
-  expect(modelHistory(invalidWait).slice(0, 4)).toEqual([...held, ...execEntry])
+  expect(contextMessages(modelContext(events))).toEqual([...held, ...execEntry, ...tail])
+  expect(contextMessages(modelContext(invalidWait)).slice(0, 4)).toEqual([...held, ...execEntry])
 
   const lost = { _tag: 'CellEnded', runId, cellId, status: 'InterruptedByRestart' } as const
 
   expect(recoverCells(ended)).toEqual([lost])
   expect(recoverCells(collected)).toEqual([])
-  expect(modelHistory(sequenced([...ended, lost])).slice(0, 3)).toEqual([...held, ...tail])
+
+  expect(contextMessages(modelContext(sequenced([...ended, lost]))).slice(0, 3)).toEqual([
+    ...held,
+    ...tail,
+  ])
 
   expect([estimatedTokens(ended), estimatedTokens(collected)]).toEqual([1037, 505])
-  expect(modelHistory(ended)).toEqual([...held, ...execEntry, ...tail, ...readEntry])
 
-  expect(modelHistory(collected)).toEqual([
+  expect(contextMessages(modelContext(ended))).toEqual([
+    ...held,
+    ...execEntry,
+    ...tail,
+    ...readEntry,
+  ])
+
+  expect(contextMessages(modelContext(collected))).toEqual([
     ...held,
     ...tail,
     ...readEntry,
@@ -421,11 +429,9 @@ test('holds a response between the summary and the tail until the model collects
     { _tag: 'ToolResult', toolCallId: waitId, outcome: waitOutcome },
   ])
 
-  expect(modelHistory(sequenced([...ended, { _tag: 'RunEnded', runId }]))).toEqual([
-    ...held,
-    ...tail,
-    ...readEntry,
-  ])
+  expect(contextMessages(modelContext(sequenced([...ended, { _tag: 'RunEnded', runId }])))).toEqual(
+    [...held, ...tail, ...readEntry],
+  )
 })
 
 test('keeps the first request when a category exceeds its limit', () => {
@@ -490,7 +496,7 @@ test('reapplies the latest cut to release the input that an earlier run held', (
 
   const committed = Option.getOrThrow(compaction)
 
-  expect(modelHistory(sequenced([...events, committed]))).toEqual([
+  expect(contextMessages(modelContext(sequenced([...events, committed])))).toEqual([
     { _tag: 'RunNote', text: committed.summary },
     {
       _tag: 'ModelResponse',

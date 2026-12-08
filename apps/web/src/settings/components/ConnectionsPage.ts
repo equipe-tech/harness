@@ -12,7 +12,7 @@ import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { ConnectGitHub } from '../github-connection.ts'
 import { SignInPrompt, signInDialog } from './SignInDialog.ts'
 
-export const ConnectionsPageMessage = UiSchema.TaggedEnum({
+const ConnectionsPageMessage = UiSchema.TaggedEnum({
   ClickedConnect: {},
   SignInProgressed: { event: GitHubSignIn },
   FailedSignIn: {},
@@ -89,7 +89,7 @@ const gitHubRow = (
 
 const queries = { github: { query: GetGitHubStatus, args: () => ({}) } }
 
-export const ConnectionsPageNoDeps = Html.component({
+const ConnectionsPageNoDeps = Html.component({
   name: 'ConnectionsPage',
   props: Schema.Struct({ live: Schema.Boolean }),
   model: ConnectionsPageModel,

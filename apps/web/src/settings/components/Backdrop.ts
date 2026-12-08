@@ -23,7 +23,7 @@ const showImage = (node: HTMLElement, image: Blob) => {
   return { image, url }
 }
 
-export const PaintBackdrop = Mount.make(
+const PaintBackdrop = Mount.make(
   'PaintBackdrop',
   {
     args: { variables: Variables, image: Schema.instanceOf(Blob) },

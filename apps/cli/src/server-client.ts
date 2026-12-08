@@ -25,13 +25,13 @@ import { Socket } from 'effect/socket'
 
 import { CommandError } from './terminal-output.ts'
 
-export class ServerNotRunning extends Data.TaggedError('ServerNotRunning') {}
+class ServerNotRunning extends Data.TaggedError('ServerNotRunning') {}
 
 const decodeState = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerState))
 
-export const localDatabase = Effect.flatMap(harnessDatabase, canonicalDatabase)
+const localDatabase = Effect.flatMap(harnessDatabase, canonicalDatabase)
 
-export class UntrustedServerFile extends Data.TaggedError('UntrustedServerFile')<{
+class UntrustedServerFile extends Data.TaggedError('UntrustedServerFile')<{
   readonly path: string
 }> {}
 

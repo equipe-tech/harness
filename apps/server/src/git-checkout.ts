@@ -2,7 +2,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 
 import { Data, Effect, FileSystem } from 'effect'
 
-export class GitFailure extends Data.TaggedError('GitFailure')<{
+class GitFailure extends Data.TaggedError('GitFailure')<{
   readonly args: ReadonlyArray<string>
   readonly output: string
 }> {}
@@ -130,7 +130,7 @@ export const addWorktree = (options: {
     )
   })
 
-export type WorktreeLoss = 'UncommittedChanges' | 'UnreachableCommits'
+type WorktreeLoss = 'UncommittedChanges' | 'UnreachableCommits'
 
 export type WorktreeInspection =
   | {

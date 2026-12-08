@@ -7,7 +7,7 @@ import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
-import { modelHistory } from '@harness/agent-loop/thread-projections'
+import { contextMessages, modelContext } from '@harness/agent-loop/thread-projections'
 import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
@@ -113,7 +113,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
 
         yield* loop.run(request.threadId)
 
-        return modelHistory(yield* store.read(request.threadId))
+        return contextMessages(modelContext(yield* store.read(request.threadId)))
       }).pipe(Effect.provide(layer))
     }),
   )

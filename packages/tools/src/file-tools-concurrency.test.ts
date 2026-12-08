@@ -17,6 +17,7 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 
 import { makeApplyPatch } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
+import { end } from './provider-events.test-utils.ts'
 import { read } from './read.ts'
 
 const signal = (gate: Deferred.Deferred<void>) => Deferred.succeed(gate, undefined)
@@ -33,13 +34,6 @@ const cell = (id: string, lines: ReadonlyArray<string>): ProviderEvent => ({
 
 const patch = (old: string, replacement: string) =>
   `tools.apply_patch(${JSON.stringify(`*** Begin Patch\n*** Update File: fixture.txt\n@@\n-${old}\n+${replacement}\n*** End Patch`)})`
-
-const end = (stopReason: 'ToolUse' | 'Stop'): ProviderEvent => ({
-  _tag: 'ResponseEnded',
-  stopReason,
-  unfinished: false,
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-})
 
 const loopLayer = (
   cwd: string,

@@ -2,7 +2,7 @@ import { join, relative, sep } from 'node:path'
 
 import { Data, Effect, FileSystem } from 'effect'
 
-export class ProjectPromptError extends Data.TaggedError('ProjectPromptError')<{
+class ProjectPromptError extends Data.TaggedError('ProjectPromptError')<{
   readonly file: string
   readonly reason: string
 }> {

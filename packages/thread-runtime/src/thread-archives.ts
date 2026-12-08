@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
-import { ThreadCatalogError } from './thread-catalog-error.ts'
+import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 
 const ReclaimedWorktree = Schema.Struct({
@@ -13,16 +13,12 @@ const ReclaimedWorktree = Schema.Struct({
   head: Schema.NonEmptyString,
 })
 
-export type ReclaimedWorktree = typeof ReclaimedWorktree.Type
+type ReclaimedWorktree = typeof ReclaimedWorktree.Type
 
 const ProjectWorktree = Schema.Struct({
   project: Schema.NonEmptyString,
   path: Schema.NonEmptyString,
 })
-
-const onFindError = (cause: unknown) => new ThreadCatalogError({ operation: 'find', cause })
-
-const onUpdateError = (cause: unknown) => new ThreadCatalogError({ operation: 'update', cause })
 
 export const migrateThreadArchives = (sql: SqlClient.SqlClient, archivedColumn: boolean) =>
   Effect.gen(function* () {

@@ -13,7 +13,7 @@ export const clipTarget = (text: string) => {
   return line.length > targetLimit ? `${line.slice(0, targetLimit - 1)}…` : line
 }
 
-export type ToolDescription = Pick<ToolStep, 'kind' | 'target'> & Pick<Partial<ToolStep>, 'changes'>
+type ToolDescription = Pick<ToolStep, 'kind' | 'target'> & Pick<Partial<ToolStep>, 'changes'>
 
 const decodeFields = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 
@@ -23,8 +23,10 @@ const field = (args: Schema.Json, key: string) => {
   return typeof value === 'string' ? value : ''
 }
 
+const patchKey = 'input'
+
 const patchDescription = (args: Schema.Json): ToolDescription =>
-  Option.match(outlinePatch(typeof args === 'string' ? args : field(args, 'input')), {
+  Option.match(outlinePatch(typeof args === 'string' ? args : field(args, patchKey)), {
     onNone: () => ({ kind: 'Edit', target: '' }),
     onSome: ({ paths, lines }) => ({
       kind: 'Edit',
@@ -33,30 +35,38 @@ const patchDescription = (args: Schema.Json): ToolDescription =>
     }),
   })
 
-const described =
-  (kind: ToolStep['kind'], ...keys: ReadonlyArray<string>) =>
-  (args: Schema.Json): ToolDescription => ({
+type ToolTarget = {
+  readonly keys: ReadonlyArray<string>
+  readonly describe: (args: Schema.Json) => ToolDescription
+}
+
+const described = (kind: ToolStep['kind'], ...keys: ReadonlyArray<string>): ToolTarget => ({
+  keys,
+  describe: (args) => ({
     kind,
     target: clipTarget(keys.map((key) => field(args, key)).find((value) => value !== '') ?? ''),
-  })
+  }),
+})
 
-const descriptions = new Map<string, (args: Schema.Json) => ToolDescription>([
+const savedSingleQuestion = described('Question', 'question').describe
+
+export const toolTargets = new Map<string, ToolTarget>([
   ['exec_command', described('Command')],
   ['write_stdin', described('CommandSession')],
   ['read', described('Read', 'path')],
   ['search', described('Search', 'pattern')],
   ['files', described('Files', 'query', 'glob')],
   ['recall', described('Recall', 'query')],
-  ['apply_patch', patchDescription],
+  ['apply_patch', { keys: [patchKey], describe: patchDescription }],
   ['exec', described('Script')],
   ['wait', described('Script')],
-  ['ask', described('Question', 'question')],
+  ['ask', { keys: [], describe: savedSingleQuestion }],
   ['delegate', described('Task', 'task')],
   ['message_worker', described('WorkerMessage', 'text')],
 ])
 
 export const describeToolCall = (name: string, args: Schema.Json): ToolDescription =>
-  descriptions.get(name)?.(args) ?? { kind: 'Other', target: '' }
+  toolTargets.get(name)?.describe(args) ?? { kind: 'Other', target: '' }
 
 const decodeExit = Schema.decodeUnknownOption(Schema.Struct({ exit_code: Schema.Number }))
 

@@ -47,7 +47,7 @@ const day = 24 * 60 * 60 * 1000
 
 const latestDate = 8.64e15
 
-export const validReset = (resetsAt: number) => Math.abs(resetsAt) <= latestDate
+const validReset = (resetsAt: number) => Math.abs(resetsAt) <= latestDate
 
 export const resetFormat = (locale?: string, timeZone?: string) => ({
   clock: new Intl.DateTimeFormat(locale, {

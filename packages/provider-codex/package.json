@@ -3,8 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./chatgpt-auth": "./src/chatgpt-auth.ts",
-    "./credential-store": "./src/credential-store.ts",
     "./provider-codex": "./src/provider-codex.ts"
   },
   "dependencies": {

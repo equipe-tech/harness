@@ -37,6 +37,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { previewProjectFolders } from './preview-workspace.ts'
+import { failure } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
@@ -460,9 +461,6 @@ beforeAll(async () => {
 })
 
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
-
-const failure = (result: Result.Result<unknown, unknown>) =>
-  Result.isFailure(result) ? result.failure : undefined
 
 test('rejects a browser send while the terminal owns the thread lock', () => {
   expect(failure(observed.blocked)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })

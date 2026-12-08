@@ -3,7 +3,7 @@ import { Option } from 'effect'
 import { parsePatch } from './codex-patch/patch-parser.ts'
 import type { PatchHunk } from './codex-patch/patch-parser.ts'
 
-export type PatchOutline = {
+type PatchOutline = {
   readonly paths: ReadonlyArray<string>
   readonly lines: { readonly added: number; readonly removed: number } | undefined
 }

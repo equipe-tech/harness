@@ -35,7 +35,7 @@ import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
-export type AgentLoopError = ProviderError | ThreadStoreError
+type AgentLoopError = ProviderError | ThreadStoreError
 
 export class AgentLoop extends Context.Service<
   AgentLoop,

@@ -1,13 +1,13 @@
 import type { ModelChoice, NewChat } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-export const DefaultModel = Schema.Struct({
+const DefaultModel = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   speed: Schema.NonEmptyString,
 })
 
-export type DefaultModel = typeof DefaultModel.Type
+type DefaultModel = typeof DefaultModel.Type
 
 export const ModelPreferences = Schema.Struct({
   default: Schema.NullOr(DefaultModel),

@@ -15,6 +15,7 @@ import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, FileSystem, Layer } from 'effect'
 
 import { localBranches, readCheckout } from './git-checkout.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
 const folderLimit = 100
 
@@ -28,8 +29,6 @@ export class ProjectFolders extends Context.Service<
   }
 >()('@harness/server/ProjectFolders') {}
 
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
-
 export const machineName = () => hostname().replace(/\.local$/u, '') || 'local'
 
 export const projectChoice = (path: string): ProjectChoice => ({
@@ -37,7 +36,7 @@ export const projectChoice = (path: string): ProjectChoice => ({
   name: basename(path) || path,
 })
 
-export const modelChoice = (model: ModelCapability): ModelChoice => ({
+const modelChoice = (model: ModelCapability): ModelChoice => ({
   id: model.id,
   name: model.name,
   provider: model.provider,
@@ -47,7 +46,7 @@ export const modelChoice = (model: ModelCapability): ModelChoice => ({
   contextWindow: model.contextWindow,
 })
 
-export const expandPath = (input: string) => {
+const expandPath = (input: string) => {
   const home = homedir()
 
   if (input === '~' || input.startsWith('~/')) {

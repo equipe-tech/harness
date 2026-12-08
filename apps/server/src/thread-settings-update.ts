@@ -10,13 +10,13 @@ import {
 } from '@harness/thread-runtime/thread-settings'
 import { Effect, FileSystem, Layer, Option } from 'effect'
 
+import { unavailable } from './workspace-unavailable.ts'
+
 const invalidSelectionReasons = {
   model: 'InvalidModel',
   thinking: 'InvalidThinking',
   speed: 'InvalidSpeed',
 } as const
-
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 export const threadSettingsUpdate =
   <E>(

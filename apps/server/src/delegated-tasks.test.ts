@@ -1,8 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { projectPendingCalls } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -10,19 +8,7 @@ import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contr
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import {
-  Context,
-  Deferred,
-  Effect,
-  Exit,
-  Fiber,
-  FileSystem,
-  Layer,
-  Option,
-  Queue,
-  Stream,
-} from 'effect'
-import type { Scope } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Option, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -35,29 +21,14 @@ import {
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
-import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-import { projectTimeline } from './timeline.ts'
+import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const task = 'Summarize the README.'
 
 const project = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-delegation-' })
-  const database = join(directory, 'threads.sqlite')
-  const cwd = join(directory, 'project')
-
-  yield* fs.makeDirectory(cwd)
-
-  const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-    catalog.create({
-      cwd,
-      systemPrompt: 'Fixture system prompt.',
-      model: 'stub',
-      thinking: 'low',
-      speed: 'standard',
-    }),
-  ).pipe(Effect.provide(threadCatalogLayer(database)))
+  const { database, cwd, id } = yield* threadProject
 
   const events = (thread: ThreadId) =>
     Effect.flatMap(ThreadStore, (store) => store.read(thread)).pipe(
@@ -72,16 +43,6 @@ const project = Effect.gen(function* () {
 
   return { database, cwd, id, events, saved }
 })
-
-const serve = (database: string, provider: ReturnType<typeof scriptedProvider>) =>
-  Layer.build(
-    threadExecutionLayer(database, () => provider.layer).pipe(Layer.provide(BunServices.layer)),
-  ).pipe(Effect.map(Context.get(ThreadExecution)))
-
-const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
-  Effect.runPromise(
-    program.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
-  )
 
 const delegate = () =>
   Stream.make(toolCall('delegate', 'summarize', { task }), responseEnded('ToolUse'))
@@ -178,7 +139,7 @@ test('shows a pending task as a started delegate call with its task text', () =>
     recordedAt: (index + 1) * 100,
   }))
 
-  expect(projectTimeline(history)).toEqual([
+  expect(projectWork(history).timeline).toEqual([
     { _tag: 'Message', sequence: 2, role: 'User', text: 'Read the docs.', sentAt: 200 },
     {
       _tag: 'Work',
@@ -1042,7 +1003,7 @@ test('shows a worker question and the pending message that answers it', () => {
     recordedAt: (index + 1) * 100,
   }))
 
-  expect(projectTimeline(history).at(-1)).toMatchObject({
+  expect(projectWork(history).timeline.at(-1)).toMatchObject({
     _tag: 'Work',
     open: true,
     steps: [

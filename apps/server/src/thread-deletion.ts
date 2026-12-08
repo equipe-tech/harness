@@ -7,6 +7,7 @@ import { Context, Effect, FileSystem, Layer } from 'effect'
 
 import { coordinatorThread, lockedCatalogWrite } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export class ThreadDeletion extends Context.Service<
@@ -24,8 +25,6 @@ export class ThreadDeletion extends Context.Service<
     remove: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 }
-
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 const worktreeScope = (worktree: ThreadDeletionImpact['worktree']) =>
   worktree === null
