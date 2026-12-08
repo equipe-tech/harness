@@ -7,6 +7,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 import { styleLength } from '#components/StyleLength'
 
 import {
+  createdThreadListed,
   deletionThread,
   liveSidebar,
   selectedId,
@@ -30,6 +31,7 @@ import {
   ArchiveThread,
   changedArchive,
   UnarchiveThread,
+  withoutArchiveError,
 } from './workspace/components/ThreadArchive.ts'
 import {
   DeleteThread,
@@ -98,6 +100,7 @@ export const AppNoDeps = Html.component({
     view: 'Threads',
     sidebarNow: null,
     selected: null,
+    created: null,
     collapsed: [],
     search: null,
     panelOpen: false,
@@ -116,6 +119,7 @@ export const AppNoDeps = Html.component({
     PickedThread: ($, { id }) =>
       $.evolve({
         selected: id,
+        created: null,
         panelOpen: false,
         composing: false,
         threadOptions: false,
@@ -124,9 +128,11 @@ export const AppNoDeps = Html.component({
     StartedChat: ($) =>
       $.evolve({ composing: true, panelOpen: false, search: null, workerPanel: closedPanel }),
     CreatedThread: ($, { id }) =>
-      $.evolve({ selected: id, composing: false, workerPanel: closedPanel }).run(
+      $.evolve({ selected: id, created: id, composing: false, workerPanel: closedPanel }).run(
         RememberThread.make({ id }).pipe(Command.asNoop),
       ),
+    ListedCreatedThread: ($, { id }) =>
+      $.evolve({ created: (created) => (created === id ? null : created) }),
     SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
     UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
     ToggledProject: ($, { project }) =>
@@ -155,6 +161,7 @@ export const AppNoDeps = Html.component({
 
       return $.evolve({
         drafts: (drafts) => ({ ...drafts, [id]: { ...draft, uploading: true, uploadError: null } }),
+        archives: (archives) => withoutArchiveError(archives, id),
       }).run(
         UploadAttachments.make({ files }).pipe(
           Command.match({
@@ -199,6 +206,7 @@ export const AppNoDeps = Html.component({
             uploadError: null,
           })),
         stops: (stops) => ({ ...stops, [id]: idleStop }),
+        archives: (archives) => withoutArchiveError(archives, id),
       }).run(
         SendThreadInput.make({
           id,
@@ -240,6 +248,7 @@ export const AppNoDeps = Html.component({
               return draft === undefined ? drafts : { ...drafts, [id]: { ...draft, error: null } }
             },
             stops: (stops) => ({ ...stops, [id]: { runId, sending: true, error: null } }),
+            archives: (archives) => withoutArchiveError(archives, id),
           }).run(
             CancelThreadRun.make({ id, runId }).pipe(
               Command.match({
@@ -410,6 +419,12 @@ export const AppNoDeps = Html.component({
         'sidebar-clock',
         Stream.map(sidebarTime, (now) => AppMessage.UpdatedSidebarTime({ now })),
       ),
+    model.created !== null &&
+      createdThreadListed(queries.workspace, model.created) &&
+      Subscription.make(
+        `listed-${model.created}`,
+        Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
+      ),
     HtmlSubscription.shortcuts([
       { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
       { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat() },
@@ -429,7 +444,7 @@ export const AppNoDeps = Html.component({
   ],
   view: (h, model) => {
     const { workspace, thread } = h.queries
-    const currentId = selectedId(workspace, model.selected, h.props.selected) ?? null
+    const currentId = selectedId(workspace, model, h.props.selected) ?? null
     const state = { ...model, selected: currentId }
     const dock = workerDock(h, workspace, thread, h.queries.worker, state)
     const maximized = dock !== undefined && model.workerPanel.maximized

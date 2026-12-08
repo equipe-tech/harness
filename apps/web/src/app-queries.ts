@@ -9,14 +9,23 @@ import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { isArchived, isWorker } from './workspace/components/Sidebar.ts'
 import { shownWorker } from './workspace/worker-panel.ts'
 
+const listed = (workspace: Workspace, id: ThreadId | null) =>
+  workspace.threads.find((thread) => thread.id === id)?.id
+
+export const createdThreadListed = (
+  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
+  created: ThreadId | null,
+) => AsyncResult.isSuccess(workspace) && listed(workspace.value, created) !== undefined
+
 export const selectedId = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  selected: ThreadId | null,
+  { selected, created }: Pick<AppModel, 'selected' | 'created'>,
   initial: ThreadId | null,
 ) =>
   AsyncResult.isSuccess(workspace)
-    ? (selected ??
-      workspace.value.threads.find(({ id }) => id === initial)?.id ??
+    ? ((selected !== null && selected === created ? selected : undefined) ??
+      listed(workspace.value, selected) ??
+      listed(workspace.value, initial) ??
       workspace.value.threads.find((thread) => !isWorker(thread) && !isArchived(thread))?.id)
     : undefined
 
@@ -47,7 +56,7 @@ export const workspaceQueries = {
       readonly props: { readonly selected: ThreadId | null }
       readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
     }) => {
-      const id = selectedId(queries.workspace, model.selected, props.selected)
+      const id = selectedId(queries.workspace, model, props.selected)
 
       return id !== undefined &&
         AsyncResult.isSuccess(queries.workspace) &&
@@ -75,7 +84,7 @@ export const workspaceQueries = {
         return undefined
       }
 
-      const coordinator = selectedId(workspace, model.selected, props.selected)
+      const coordinator = selectedId(workspace, model, props.selected)
       const worker = workspace.value.threads.find((thread) => thread.id === id)
 
       return worker?.coordinator !== undefined && worker.coordinator === coordinator

@@ -1,6 +1,6 @@
 import { test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Command, Component } from 'effect/ui'
@@ -9,8 +9,11 @@ import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { InsetTimeline } from './app-sheet.ts'
-import { AppNoDeps, RailWidth } from './App.ts'
+import { AppMessage } from './app-state.ts'
+import { AppNoDeps, RailWidth, RememberThread } from './App.ts'
+import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { NewChat, NewChatEvents } from './workspace/components/NewChat.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 
@@ -59,6 +62,7 @@ const sidebarRow = (title: string) =>
   )
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
+const heading = (name: string) => HtmlLocator.role('heading', { name })
 const archiveOption = HtmlLocator.role('menuitem', { name: 'Archive' })
 const unarchiveOption = HtmlLocator.role('menuitem', { name: 'Unarchive' })
 const openOptions = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
@@ -169,7 +173,7 @@ test('warns about every loss, asks again when the impact changes, and leaves the
     .fail(DeleteThread, new WorkspaceError({ reason: 'DeletionChanged' }))
     .expectExact(issued(GetThreadDeletion.make({ id })))
     .expect(Locator.inside(deletionDialog, HtmlLocator.role('alert')))
-    .toHaveText('This thread changed. Review what goes with it and confirm again.')
+    .toHaveText('This thread changed. Review it and confirm again.')
     .expect(confirmDelete)
     .toBeDisabled(true)
     .resolve(GetThreadDeletion, dirty)
@@ -216,4 +220,70 @@ test('tells the user when deletion keeps a worktree that the dialog said it woul
     .childEmit(Dialog, 'thread-deletion', DialogEvents.RequestedClose({ reason: 'close-press' }))
     .expect(kept)
     .toBeAbsent()
+})
+
+test('replaces a failed archive notice with the result of a later Stop', () => {
+  const runId = RunId.make('failed-run')
+  const failed = { ...detail(summary), status: 'Failed' as const, runId }
+
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
+    .loaded('workspace', { threads: [summary], preview: false })
+    .loaded('thread', failed)
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .childEmit(Menu, 'thread-options', openOptions)
+    .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
+    .expectExact(ArchiveThread)
+    .fail(ArchiveThread, new WorkspaceError({ reason: 'OpenRun' }))
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Stop the run before you archive this thread.')
+    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expectExact(CancelThreadRun)
+    .fail(CancelThreadRun, new WorkspaceError({ reason: 'Busy' }))
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Another process is changing this run. Try again in a moment.')
+})
+
+test('leaves a thread that another tab deleted and keeps a new thread until the list shows it', () => {
+  const other = { ...summary, id: ThreadId.make('thread-other'), title: 'Draft release notes' }
+  const fresh = { ...summary, id: ThreadId.make('thread-fresh'), title: 'Start the release' }
+
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
+    .loaded('workspace', { threads: [summary, other], preview: false })
+    .loaded('thread', detail(summary))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .click(sidebarRow('Draft release notes'))
+    .expectExact(RememberThread)
+    .resolve(RememberThread, undefined)
+    .loaded('thread', detail(other))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expect(heading('Draft release notes'))
+    .toExist()
+    .loaded('workspace', { threads: [summary], preview: false })
+    .loaded('thread', detail(summary))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expect(heading('Fix the composer'))
+    .toExist()
+    .click(HtmlLocator.role('button', { name: 'New chat' }))
+    .childEmit(NewChat, NewChatEvents.Created({ id: fresh.id }))
+    .expectExact(RememberThread)
+    .resolve(RememberThread, undefined)
+    .loaded('thread', detail(fresh))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expect(heading('Start the release'))
+    .toExist()
+    .loaded('workspace', { threads: [summary, fresh], preview: false })
+    .subscription(`listed-${fresh.id}`, AppMessage.ListedCreatedThread({ id: fresh.id }))
+    .loaded('workspace', { threads: [summary], preview: false })
+    .loaded('thread', detail(summary))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expect(heading('Fix the composer'))
+    .toExist()
 })

@@ -49,11 +49,17 @@ export const changedArchive = (
   change: Partial<ArchiveChange>,
 ) => ({ ...archives, [id]: { ...(archives[id] ?? idleArchiveChange), ...change } })
 
+export const withoutArchiveError = (
+  archives: Readonly<Record<string, ArchiveChange>>,
+  id: ThreadId,
+) =>
+  (archives[id]?.error ?? null) === null ? archives : changedArchive(archives, id, { error: null })
+
 const keptCopy: Record<Extract<WorktreeOutcome, { _tag: 'Kept' }>['reason'], string> = {
-  Shared: 'The worktree stays because another thread uses it.',
-  UncommittedChanges: 'The worktree stays because it has uncommitted changes.',
-  UnreachableCommits: 'The worktree stays because it has commits that no branch holds.',
-  Unavailable: 'Harness could not remove the worktree.',
+  Shared: 'Its worktree stayed because another thread was using it.',
+  UncommittedChanges: 'Its worktree stayed because it had uncommitted changes.',
+  UnreachableCommits: 'Its worktree stayed because it had commits that no branch held.',
+  Unavailable: 'Harness could not remove its worktree.',
 }
 
 const worktreeCopy = (worktree: WorktreeOutcome | null) => {
@@ -75,7 +81,7 @@ export const threadChangeFailureText = (
     case 'OpenRun':
       return `Stop the run before you ${change} this thread.`
     case 'DeletionChanged':
-      return 'This thread changed. Review what goes with it and confirm again.'
+      return 'This thread changed. Review it and confirm again.'
     case 'Busy':
       return 'This thread is busy. Try again in a moment.'
     case 'Unauthorized':
