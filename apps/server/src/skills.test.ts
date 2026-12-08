@@ -141,7 +141,7 @@ test('stores the resolved skill path and tells the model to read it', () => {
 
   expect(sent.messages[0]).toMatchObject({
     _tag: 'UserMessage',
-    text: `Run /testing on the reopen path\n\n["/testing" is the skill at ${path}. Read that file and follow it.]`,
+    text: `Run /testing on the reopen path\n\n["/testing" is the skill at "${path}". Read that file and follow it.]`,
   })
 })
 

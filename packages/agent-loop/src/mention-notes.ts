@@ -8,7 +8,9 @@ const mentionNote = (label: string, target: MentionTarget) =>
     Worker: ({ thread }) => [
       `[${label} is your worker ${thread}. Call message_worker with this ID to reach it.]`,
     ],
-    Skill: ({ path }) => [`[${label} is the skill at ${path}. Read that file and follow it.]`],
+    Skill: ({ path }) => [
+      `[${label} is the skill at ${JSON.stringify(path)}. Read that file and follow it.]`,
+    ],
   })
 
 export const withMentionNotes = (text: string, mentions: ReadonlyArray<Mention>) => {

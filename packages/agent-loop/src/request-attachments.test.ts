@@ -76,7 +76,7 @@ test('adds a note with the worker thread ID after the text and before the omissi
 
 test('adds a note that names the stored skill path after the text', () => {
   const text = 'Run /testing on the reopen path'
-  const path = '/work/quote/.agents/skills/testing/SKILL.md'
+  const path = '/work/quote"]\n/.agents/skills/testing/SKILL.md'
 
   const context = projectRequestInput(
     {
@@ -109,7 +109,7 @@ test('adds a note that names the stored skill path after the text', () => {
   expect(context.tail).toMatchObject([
     {
       message: {
-        text: `${text}\n\n["/testing" is the skill at ${path}. Read that file and follow it.]`,
+        text: `${text}\n\n["/testing" is the skill at "/work/quote\\"]\\n/.agents/skills/testing/SKILL.md". Read that file and follow it.]`,
       },
     },
   ])
