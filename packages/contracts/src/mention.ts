@@ -3,11 +3,11 @@ import { Effect, Schema } from 'effect'
 import { AttachmentId } from './input-attachment.ts'
 import type { InputAttachment } from './input-attachment.ts'
 
-export const MentionTarget = Schema.TaggedUnion({
+const MentionTarget = Schema.TaggedUnion({
   Image: { attachmentId: AttachmentId },
 })
 
-export type MentionTarget = typeof MentionTarget.Type
+type MentionTarget = typeof MentionTarget.Type
 
 export const Mention = Schema.Struct({
   start: Schema.Natural,

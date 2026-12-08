@@ -16,11 +16,11 @@ import { projectPendingQuestion } from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 
-export class InputIdConflict extends Data.TaggedError('InputIdConflict')<{
+class InputIdConflict extends Data.TaggedError('InputIdConflict')<{
   readonly inputId: InputId
 }> {}
 
-export class AnswerRejected extends Data.TaggedError('AnswerRejected')<{
+class AnswerRejected extends Data.TaggedError('AnswerRejected')<{
   readonly reason: 'QuestionClosed' | 'InvalidAnswer'
 }> {}
 

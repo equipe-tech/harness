@@ -6,7 +6,7 @@ import { badgeClass } from '#components/Badge'
 
 import { PreviewImage } from './Composer.ts'
 
-export type MentionPart = string | { readonly mention: Mention; readonly label: string }
+type MentionPart = string | { readonly mention: Mention; readonly label: string }
 
 export const mentionParts = (
   text: string,
