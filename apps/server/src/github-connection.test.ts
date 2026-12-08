@@ -15,6 +15,7 @@ case "$2" in
   login)
     printf '\\n! One-time code (85F1-5A78) copied to clipboard\\n' >&2
     printf 'Open this URL to continue in your web browser: https://github.com/login/device\\n' >&2
+    if [ -f "$dir/hang" ]; then echo $$ > "$dir/pid"; exec sleep 30; fi
     [ -f "$dir/login.json" ] || exit 1
     cp "$dir/login.json" "$dir/status.json"
     printf '✓ Authentication complete.\\n✓ Logged in as %s\\n' "$(cat "$dir/login-as")" >&2
@@ -115,6 +116,50 @@ test('fails a sign-in whose login is not the ready active account', async () => 
   )
 
   expect(signIns.map(({ signIn }) => signIn)).toEqual(['Unavailable', 'Unavailable'])
+})
+
+const running = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+
+    return true
+  } catch {
+    return false
+  }
+}
+
+const exited = async (pid: number, attempts = 60): Promise<boolean> => {
+  if (!running(pid)) {
+    return true
+  }
+
+  if (attempts === 0) {
+    return false
+  }
+
+  await Bun.sleep(50)
+
+  return exited(pid, attempts - 1)
+}
+
+test('stops the gh sign-in when the stream closes after the prompt', async () => {
+  const observed = await withStub(
+    { 'status.json': JSON.stringify({ hosts: {} }), hang: '' },
+    async (command) => {
+      const prompts = await Effect.gen(function* () {
+        return yield* Stream.runCollect((yield* GitHubConnection).connect.pipe(Stream.take(1)))
+      }).pipe(
+        Effect.provide(GitHubConnection.make(command).pipe(Layer.provide(BunServices.layer))),
+        Effect.runPromise,
+      )
+
+      const pid = Number(await Bun.file(join(command, '..', 'pid')).text())
+
+      return { prompts: prompts.map(({ _tag }) => _tag), exited: await exited(pid) }
+    },
+  )
+
+  expect(observed).toEqual({ prompts: ['Prompted'], exited: true })
 })
 
 test('reports a missing gh executable', async () => {
