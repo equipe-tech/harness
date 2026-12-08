@@ -22,14 +22,15 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
+import type { FileSystem } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
 import { savedColumns, savedTables } from './saved-columns.ts'
-import { readThreadAttachment } from './thread-attachments.ts'
+import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
@@ -93,6 +94,10 @@ type WorkspaceSnapshots<R = never> = {
   readonly readThread: (id: ThreadId) => Effect.Effect<ThreadRead, WorkspaceError, R>
   readonly revision: (id: ThreadId) => Effect.Effect<ThreadRevision, WorkspaceError, R>
   readonly GetQuotas: () => Effect.Effect<NewChat['quotas'], WorkspaceError, R>
+  readonly GetThreadAttachment: (request: {
+    readonly id: ThreadId
+    readonly attachmentId: AttachmentId
+  }) => Effect.Effect<typeof AttachmentContent.Type, WorkspaceError, R>
 }
 
 export class WorkspaceReader extends Context.Service<
@@ -105,10 +110,6 @@ export class WorkspaceReader extends Context.Service<
       readonly id: ThreadId
       readonly sequence: number
     }) => Effect.Effect<void, WorkspaceError>
-    readonly GetThreadAttachment: (request: {
-      readonly id: ThreadId
-      readonly attachmentId: AttachmentId
-    }) => Effect.Effect<typeof AttachmentContent.Type, WorkspaceError>
     readonly GetUsage: () => ReturnType<typeof localProviderUsage>
   }
 >()('@harness/server/WorkspaceReader') {}
@@ -132,6 +133,7 @@ const emptyWorkspace: WorkspaceSnapshots = {
   readThread: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
   GetQuotas: () => Effect.succeed({}),
+  GetThreadAttachment: () => Effect.fail(notFound()),
 }
 
 const toSummary = (
@@ -421,6 +423,9 @@ const makeReader = Effect.fnUntraced(function* (
         ),
         Effect.mapError(unavailable),
       ),
+    GetThreadAttachment: tables.events
+      ? readSentAttachment(sql, filename)
+      : () => Effect.fail(notFound()),
   } satisfies WorkspaceSnapshots<FileSystem.FileSystem>
 })
 
@@ -462,10 +467,7 @@ export const localWorkspace = (
     readWorkspace: () => read((reader) => reader.readWorkspace()),
     readThread,
     GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
-    GetThreadAttachment: ({ id, attachmentId }) =>
-      Effect.flatMap(FileSystem.FileSystem, (fs) =>
-        readThreadAttachment(filename, fs)(id, attachmentId),
-      ).pipe(Effect.provide(BunFileSystem.layer)),
+    GetThreadAttachment: (request) => read((reader) => reader.GetThreadAttachment(request)),
     MarkThreadRead: ({ id, sequence }) =>
       Effect.flatMap(ThreadCatalog, (threads) => threads.markRead(id, sequence)).pipe(
         Effect.provide(catalog),

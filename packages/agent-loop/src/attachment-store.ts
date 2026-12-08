@@ -101,14 +101,24 @@ const verifiedBytes = (path: string, size: number, digest: string) =>
     catch: missing,
   })
 
+const attachmentDirectory = (filename: string) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(filename)).pipe(
+    Effect.map((database) => join(dirname(database), `${basename(database)}.attachments`)),
+  )
+
+export const readSavedAttachment = (filename: string, { sha256: hash, size }: InputAttachment) =>
+  attachmentDirectory(filename).pipe(
+    Effect.mapError(unavailable),
+    Effect.flatMap((directory) => verifiedBytes(join(directory, hash), size, hash)),
+  )
+
 const storeLayer = (filename: string) =>
   Layer.effect(
     AttachmentStore,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const sql = yield* SqlClient.SqlClient
-      const database = yield* fs.realPath(filename)
-      const directory = join(dirname(database), `${basename(database)}.attachments`)
+      const directory = yield* attachmentDirectory(filename)
 
       if ((yield* Effect.tryPromise(() => lstat(directory)).pipe(Effect.option))._tag === 'Some') {
         yield* privateDirectory(directory)
