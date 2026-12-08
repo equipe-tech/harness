@@ -47,6 +47,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0037](0037-archive-threads-and-reclaim-their-worktrees.md) | Archive threads and reclaim their worktrees | Accepted |
 | [0038](0038-delete-threads-permanently.md) | Delete threads permanently | Accepted |
 | [0039](0039-keep-interface-preferences-in-the-browser.md) | Keep interface preferences in the browser | Accepted |
+| [0040](0040-carry-mentions-as-ranges-over-the-input-text.md) | Carry mentions as ranges over the input text | Accepted |
 
 ## When to write an ADR
 

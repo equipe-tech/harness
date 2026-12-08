@@ -37,6 +37,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0034](adr/0034-choose-worker-thread-settings-per-task.md) | A coordinator chooses the thread settings of each new worker | Accepted |
 | [0035](adr/0035-ask-the-user-a-form-of-typed-questions.md) | One `ask` call carries a form of typed questions that one input answers | Accepted |
 | [0036](adr/0036-connect-several-accounts-per-provider.md) | Each provider connects several accounts, and a run moves to another account at the usage limit | Accepted |
+| [0040](adr/0040-carry-mentions-as-ranges-over-the-input-text.md) | User input carries typed mentions as ranges over its exact text | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018.
 
@@ -97,9 +98,9 @@ The server orders the stream. Each execution reports its committed events and te
 
 ### A browser run
 
-1. The browser uploads each image through `UploadAttachment` as soon as the user adds it with the + button, a paste, or a drop over the chat area. It sends input for a saved thread after every upload finishes. Input needs text or at least one image. A retry reuses the input ID of the last send only when the text and attachment IDs are the same.
+1. The browser uploads each image through `UploadAttachment` as soon as the user adds it with the + button, a paste, or a drop over the chat area. It sends input for a saved thread after every upload finishes. Input needs text or at least one image. The browser sends the exact text it holds. A retry reuses the input ID of the last send only when the text, attachment IDs, and mentions are the same.
 2. The server rejects an unknown thread or returns a saved receipt before it takes the shared thread lock. It then loads the thread's saved settings.
-3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID, text, and attachment IDs returns the same receipt.
+3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID, text, attachment IDs, and mentions returns the same receipt.
 4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page, or exiting the CLI, does not stop or restart it.
 5. Stop names the open run that the browser shows. The server cancels that run only if it is still open, so a delayed Stop never ends a later run.
 6. The server cancels its own run or a run held after a provider failure through the owning loop. Without an owner, the server takes the thread lock and records the cancellation from saved history, without a provider or the working directory. A client receives `Busy` while another execution owns the thread.
@@ -147,6 +148,10 @@ Appearance chooses the System, Light, or Dark theme and the New chat background:
 ### Input attachments
 
 The server keeps a private attachment store next to the thread database. The store publishes bytes by SHA-256 and registers an attachment ID derived from the name and digest. The thread history carries metadata, not bytes. The workspace reader serves `GetThreadAttachment` through its read-only database connection. It checks that the requested thread references an attachment, then verifies the stored bytes against the digest before it returns them. The read never migrates the database or repairs the store, so the read-only preview serves sample images too. The browser shows the images of a user message as a strip above its bubble and keeps each fetched image for the rest of the session. One projection selects inline images for the providers and context estimate. When a provider rejects an image before output, the loop records a withholding mark and repeats the request once. Later requests name the withheld files without reading them. See [ADR-0028](adr/0028-store-input-attachments-by-content.md).
+
+### Mentions
+
+User input can carry mentions, typed ranges over its exact text. The loop checks the ranges and their targets against the submitted text and attachments before it appends `InputQueued`, and `CreateThread` runs the same check before it creates a thread. An image mention names an attachment of the same input, and its text is the attachment name. An answer to a pending question rejects mentions. The history, the model message, and the timeline keep the ranges beside the text. Providers, compaction, recall, titles, and the CLI read the plain text. The browser draws each range of a sent message as a chip. See [ADR-0040](adr/0040-carry-mentions-as-ranges-over-the-input-text.md).
 
 ### Provider meters
 
