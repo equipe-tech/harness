@@ -4,14 +4,17 @@ import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contra
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
+import { Preferences } from './settings/preferences.ts'
+import { SettingsArea } from './settings/settings-area.ts'
+import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
 import { SelectedFiles } from './workspace/attachment-draft.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
-import { SidebarRail } from './workspace/sidebar-rail.ts'
+import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
-import { WorkerPanel } from './workspace/worker-panel.ts'
+import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
@@ -67,6 +70,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedPanelOverlay: { overlaid: Schema.Boolean },
   ReleasedPointer: { pointer: Schema.Number },
   CancelledPointer: { pointer: Schema.Number },
+  OpenedSettings: {},
+  PickedSettingsArea: { area: SettingsArea },
+  ClosedSettings: {},
+  ChangedPreferences: { preferences: Preferences },
+  ObservedThreads: { threads: Schema.Array(ObservedThread), preview: Schema.Boolean },
 })
 
 export const Stop = Schema.Struct({
@@ -95,6 +103,32 @@ export const AppModel = Schema.Struct({
   workerPanel: WorkerPanel,
   overlaidPanel: Schema.Boolean,
   rail: SidebarRail,
+  settings: Schema.NullOr(SettingsArea),
+  preferences: Preferences,
+  threadStatuses: Schema.NullOr(ThreadStatuses),
 })
 
 export type AppModel = typeof AppModel.Type
+
+export const initialModel = (preferences: Preferences): AppModel => ({
+  view: 'Threads',
+  sidebarNow: null,
+  selected: null,
+  created: null,
+  collapsed: [],
+  search: null,
+  panelOpen: false,
+  composing: false,
+  drafts: {},
+  stops: {},
+  settingsSaves: {},
+  archives: {},
+  threadOptions: false,
+  deletion: null,
+  workerPanel: closedWorkerPanel,
+  overlaidPanel: false,
+  rail: openRail,
+  settings: null,
+  preferences,
+  threadStatuses: null,
+})

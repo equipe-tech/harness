@@ -61,7 +61,7 @@ harness CLI ─────────socket RPC────┘        │     
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items, request usage, and quota observations. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP. Each provider lists its connected accounts |
 | `packages/sqlite-file-lock` | Owns SQLite file locking across processes. Defines no application tables |
 | `packages/thread-runtime` | Shares the thread catalog, thread archives, thread settings update rule, execution layers, per-thread lock identity, and patch lock directory. Reports each committed event and text delta of a run to one observer. Closes lost command sessions before each run |
-| `apps/web` | Renders projects, activity, and the live timeline. Submits input to an existing thread through Effect UI |
+| `apps/web` | Renders projects, activity, the live timeline, and Settings. Submits input to an existing thread through Effect UI. Keeps interface preferences in browser storage |
 | `apps/cli` | Sends each request to the local server and renders the thread output that it follows. `harness server` starts the server in the foreground |
 
 The remaining package names are decided when each component lands.
@@ -137,6 +137,12 @@ The server removes the worktree of the thread when every thread that uses it is 
 ### A thread deletion
 
 The Thread options menu offers Delete. The browser reads `GetThreadDeletion` and shows a confirmation dialog that names the workers and the worktree changes that the deletion discards. `DeleteThread` sends that report back. The server refuses with `DeletionChanged` when the report no longer matches. Otherwise it removes the coordinator, its workers, and their histories in one catalog transaction under the per-thread lock, refuses an open run, and saves a pending discard of the worktree. The server then closes their command sessions and removes the worktree within the confirmed losses when no other thread uses it. Startup finishes a pending discard that a stop interrupted. The branch stays. See [ADR-0038](adr/0038-delete-threads-permanently.md).
+
+### Settings
+
+The Settings button at the foot of the sidebar replaces the sidebar with the Settings menu and the thread sheet with the chosen area. The menu groups Appearance and Notifications under You, Providers under Agents, and Threads under Workspace. Opening a thread, starting a chat, or opening search closes Settings.
+
+Appearance chooses the System, Light, or Dark theme. Notifications enables system notifications and a completion sound for a coordinator that finishes, fails, or waits for an answer after the page loads. Preview never announces a thread. Providers lists the connected accounts from `GetNewChat` and the provider quota. Threads lists archived coordinators and unarchives or deletes them through the thread archive and deletion flows. The browser keeps the theme, notification, and sound preferences in its storage. See [ADR-0039](adr/0039-keep-interface-preferences-in-the-browser.md).
 
 ### Input attachments
 

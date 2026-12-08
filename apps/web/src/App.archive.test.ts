@@ -10,12 +10,13 @@ import { Locator } from 'effect/ui/testing'
 
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps, RailWidth, RememberThread } from './App.ts'
+import { AppNoDeps, RailWidth } from './App.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { NewChat, NewChatEvents } from './workspace/components/NewChat.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 
 const id = ThreadId.make('thread-active')
 const archivedId = ThreadId.make('thread-archived')

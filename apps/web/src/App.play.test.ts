@@ -6,13 +6,15 @@ import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { KeyValueStore } from 'effect/persistence'
 import { RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
-import { App, RememberThread } from './App.ts'
+import { App } from './App.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { ThreadWatch, WorkspaceWatch } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
@@ -129,6 +131,7 @@ const app = (
         Layer.succeed(ThreadWatch, watchThread),
         Layer.succeed(WorkspaceWatch, workspace),
         RememberThread.toLayer(() => Effect.void),
+        KeyValueStore.layerMemory,
       ),
     ),
   )
@@ -339,6 +342,34 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
 
     yield* play.expect(Locator.and(row, Locator.attr('aria-current', 'true'))).toHaveText(title)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('keeps the New chat draft while Settings is open', async () => {
+  const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
+
+    yield* play.type(draft, 'Plan the release')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Settings' }))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Close Settings' }))
+
+    yield* play.expect(draft).toHaveValue('Plan the release')
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 const workerId = ThreadId.make('mounted-worker')

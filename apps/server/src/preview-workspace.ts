@@ -70,6 +70,28 @@ const threads = [
     'Idle',
     previewTime - 72 * hour,
   ),
+  {
+    ...thread(
+      'invoice-backfill',
+      'serra-corretora',
+      'Backfill stored invoices',
+      'Codex',
+      'Done',
+      previewTime - 50 * hour,
+    ),
+    archivedAt: previewTime - 48 * hour,
+  },
+  {
+    ...thread(
+      'court-aliases',
+      'vetor-jurimetria',
+      'Merge court aliases',
+      'Claude',
+      'Idle',
+      previewTime - 122 * hour,
+    ),
+    archivedAt: previewTime - 120 * hour,
+  },
   ...cases.map(({ id, title, status, events, coordinator }) => ({
     ...thread(id, 'transcript-cases', title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
     ...(coordinator !== undefined && { coordinator: ThreadId.make(coordinator) }),

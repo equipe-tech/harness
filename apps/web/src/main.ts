@@ -2,12 +2,15 @@ import { ThreadId } from '@harness/contracts/ids'
 import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import { KeyValueStore } from 'effect/persistence'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
 import { accessToken, bindAccess, lockAccess } from './Access.ts'
-import { App, RememberThread } from './App.ts'
+import { App } from './App.ts'
+import { applyTheme, loadPreferences } from './settings/preferences.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const rememberThread = RememberThread.toLayer(({ id }) =>
@@ -60,13 +63,21 @@ if (container) {
     ]),
   )
 
-  BrowserHost.mount(App, { selected }, container).pipe(
-    Layer.provide([
-      http,
-      rememberThread,
-      workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
-    ]),
-    Layer.launch,
-    Effect.runFork,
-  )
+  const preferences = KeyValueStore.layerStorage(() => localStorage)
+
+  Effect.gen(function* () {
+    const initialPreferences = yield* loadPreferences
+
+    applyTheme(document.documentElement, initialPreferences.theme)
+
+    return yield* BrowserHost.mount(App, { selected, initialPreferences }, container).pipe(
+      Layer.provide([
+        http,
+        rememberThread,
+        preferences,
+        workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
+      ]),
+      Layer.launch,
+    )
+  }).pipe(Effect.provide(preferences), Effect.runFork)
 }
