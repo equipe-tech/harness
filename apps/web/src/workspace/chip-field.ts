@@ -221,9 +221,15 @@ export const attachChipField = <T>(
       : caretAt(direction < 0 ? at.start : at.end)
   }
 
+  const touchesChip = (at: Selection) => {
+    const focus = at.direction === 'backward' ? at.start : at.end
+
+    return value.mentions.some(({ start, end }) => start === focus || end === focus)
+  }
+
   const keyCommand = (event: KeyboardEvent) => {
     const key = event.key.toLowerCase()
-    const arrow = arrows.get(event.key)
+    const arrow = touchesChip(current()) ? arrows.get(event.key) : undefined
 
     if (isModified(event) && key === 'z') {
       return () => travel(event.shiftKey ? redone : undone)
