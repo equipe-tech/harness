@@ -1,4 +1,5 @@
 import { BunHttpServer } from '@effect/platform-bun'
+import { GitHubStatus } from '@harness/contracts/github-connection'
 import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
 import {
   WorkspaceAccess,
@@ -14,6 +15,7 @@ import { ByteSize, Effect, Layer, Redacted } from 'effect'
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
+import { GitHubConnection } from './github-connection.ts'
 import type { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -116,6 +118,7 @@ type ServeOptions = {
   readonly archive?: Layer.Layer<ThreadArchive, never, ThreadExecution>
   readonly deletion?: Layer.Layer<ThreadDeletion, never, ThreadExecution>
   readonly accounts?: Layer.Layer<ProviderAccounts>
+  readonly github?: Layer.Layer<GitHubConnection>
   readonly socket?: string
 }
 
@@ -129,6 +132,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     archive: choose(options.archive, ThreadArchive.readOnly),
     deletion: choose(options.deletion, ThreadDeletion.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
+    github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
   }
 }
 
@@ -163,10 +167,13 @@ export const serveWorkspace = (options: ServeOptions) =>
 
     const live = expected !== undefined && options.execution !== undefined
 
-    const { execution, creation, archive, deletion, accounts } = commandLayers(options, live)
+    const { execution, creation, archive, deletion, accounts, github } = commandLayers(
+      options,
+      live,
+    )
 
     const runtime = workspaceHandlers(live).pipe(
-      Layer.provide([creation, archive, deletion, accounts]),
+      Layer.provide([creation, archive, deletion, accounts, github]),
       Layer.provideMerge(execution),
       Layer.provide([options.workspace, options.folders]),
     )

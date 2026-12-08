@@ -43,7 +43,7 @@ const ProvidersPageModel = Schema.Struct({
   menu: Schema.NullOr(Schema.String),
   changing: Schema.NullOr(Schema.String),
   failure: Schema.NullOr(WorkspaceError.fields.reason),
-  signIn: Schema.NullOr(SignInPrompt),
+  signIn: Schema.NullOr(Schema.Struct({ provider: ProviderName, ...SignInPrompt.fields })),
 })
 
 type ProvidersPageModel = typeof ProvidersPageModel.Type
@@ -170,7 +170,7 @@ const accountChange = (provider: ProviderName, account: string, action: AccountA
     ? MakeDefaultAccount.make({ provider, account }).pipe(changed)
     : SignOutAccount.make({ provider, account }).pipe(changed)
 
-const opened = (provider: ProviderName): SignInPrompt => ({
+const opened = (provider: ProviderName) => ({
   provider,
   url: null,
   code: null,
@@ -235,6 +235,8 @@ export const ProvidersPageNoDeps = Html.component({
             ),
       signInDialog(h, {
         prompt: model.signIn,
+        title: `Add ${model.signIn?.provider ?? ''} account`,
+        note: `Open the sign-in page to connect your ${model.signIn?.provider ?? ''} account.`,
         closed: ProvidersPageMessage.ClosedSignIn(),
         retried: ProvidersPageMessage.RetriedSignIn(),
       }),

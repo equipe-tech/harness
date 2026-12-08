@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Option } from 'effect'
 
+import { GitHubConnection } from './github-connection.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -23,6 +24,7 @@ export const workspaceHandlers = (live: boolean) =>
         const archive = yield* ThreadArchive
         const deletion = yield* ThreadDeletion
         const accounts = yield* ProviderAccounts
+        const github = yield* GitHubConnection
 
         const changed = (id: ThreadId) =>
           Effect.sync(() => execution.changes.publish(id, 'Durable'))
@@ -59,6 +61,7 @@ export const workspaceHandlers = (live: boolean) =>
           GetProviderUsage: () => reader.GetUsage(),
           MakeDefaultAccount: accounts.makeDefault,
           SignOutAccount: accounts.signOut,
+          GetGitHubStatus: () => github.status,
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: ({ path }) => folders.add(path),
           GetProjectCheckout: ({ project }) => folders.checkout(project),
@@ -77,12 +80,14 @@ export const workspaceHandlers = (live: boolean) =>
         const execution = yield* ThreadExecution
         const workspace = yield* makeWorkspaceWatch(reader, execution.changes)
         const accounts = yield* ProviderAccounts
+        const github = yield* GitHubConnection
 
         return {
           WatchWorkspace: () => workspace,
           WatchThread: ({ id }) => watchThread(reader, execution, id),
           FollowThread: execution.follow,
           AddAccount: ({ provider }) => accounts.add(provider),
+          ConnectGitHub: () => github.connect,
         }
       }),
     ),

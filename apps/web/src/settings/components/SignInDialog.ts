@@ -1,4 +1,3 @@
-import { ProviderName } from '@harness/contracts/provider-account'
 import { Schema } from 'effect'
 import type { Html } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
@@ -6,7 +5,6 @@ import { Dialog } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 
 export const SignInPrompt = Schema.Struct({
-  provider: ProviderName,
   url: Schema.NullOr(Schema.String),
   code: Schema.NullOr(Schema.String),
   failed: Schema.Boolean,
@@ -16,17 +14,19 @@ export type SignInPrompt = typeof SignInPrompt.Type
 
 type SignInDialog<M> = {
   readonly prompt: SignInPrompt | null
+  readonly title: string
+  readonly note: string
   readonly closed: M
   readonly retried: M
 }
 
-const instructions = <M>(h: Html.H<M>, { provider, url, code }: SignInPrompt) => {
+const instructions = <M>(h: Html.H<M>, { url, code }: SignInPrompt, note: string) => {
   if (url === null) {
     return [h.p.class('dialog-note').attr('role', 'status').children('Starting sign-in…')]
   }
 
   return [
-    h.p.class('dialog-note').children(`Open the sign-in page to connect your ${provider} account.`),
+    h.p.class('dialog-note').children(note),
     code !== null &&
       h.dl
         .class('dialog-facts')
@@ -42,7 +42,10 @@ const instructions = <M>(h: Html.H<M>, { provider, url, code }: SignInPrompt) =>
   ]
 }
 
-export const signInDialog = <M>(h: Html.H<M>, { prompt, closed, retried }: SignInDialog<M>) =>
+export const signInDialog = <M>(
+  h: Html.H<M>,
+  { prompt, title, note, closed, retried }: SignInDialog<M>,
+) =>
   Dialog(h, {
     key: 'account-sign-in',
     props: { open: prompt !== null },
@@ -60,12 +63,8 @@ export const signInDialog = <M>(h: Html.H<M>, { prompt, closed, retried }: SignI
               dialog.popup(h.div.class('dialog sign-in-dialog')).children(
                 h.div
                   .class('dialog-header')
-                  .children(
-                    dialog
-                      .title(h.h2.class('dialog-title'))
-                      .children(`Add ${prompt.provider} account`),
-                  ),
-                h.div.class('dialog-body').children(instructions(h, prompt)),
+                  .children(dialog.title(h.h2.class('dialog-title')).children(title)),
+                h.div.class('dialog-body').children(instructions(h, prompt, note)),
                 h.div.class('dialog-footer').children(
                   h.p
                     .class('dialog-status')

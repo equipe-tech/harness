@@ -8,6 +8,7 @@ import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
+import { ConnectionsPage } from './settings/components/ConnectionsPage.ts'
 import { DefaultModelsPage } from './settings/components/DefaultModelsPage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
@@ -78,6 +79,8 @@ const archivedThreads = (workspace: WorkspaceResult) =>
     : []
 
 const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, state: AppModel) => {
+  const live = AsyncResult.isSuccess(workspace) && !workspace.value.preview
+
   switch (area) {
     case 'Appearance':
       return AppearancePage(h, {
@@ -96,13 +99,17 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
       return ProvidersPage(h, {
         props: {
           now: state.sidebarNow,
-          live: AsyncResult.isSuccess(workspace) && !workspace.value.preview,
+          live,
         },
       })
     case 'Default models':
       return DefaultModelsPage(h, {
         props: { preferences: state.preferences },
         onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
+      })
+    case 'Connections':
+      return ConnectionsPage(h, {
+        props: { live },
       })
     case 'Usage':
       return UsagePage(h, { props: { now: state.sidebarNow } })
@@ -113,7 +120,7 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
           threads: archivedThreads(workspace),
           archives: state.archives,
           now: state.sidebarNow,
-          live: AsyncResult.isSuccess(workspace) && !workspace.value.preview,
+          live,
         },
         {
           unarchived: (id) => AppMessage.RequestedUnarchive({ id }),

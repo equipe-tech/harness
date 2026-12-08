@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
+import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
   attachmentCountLimit,
@@ -409,6 +410,7 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetProviderUsage', { success: ProviderUsage, error: WorkspaceError }),
   Rpc.make('MakeDefaultAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
+  Rpc.make('GetGitHubStatus', { success: GitHubStatus, error: WorkspaceError }),
   Rpc.make('BrowseFolders', {
     payload: { path: Schema.String.check(Schema.isMaxLength(1024)) },
     success: Schema.Array(ProjectFolder),
@@ -470,4 +472,5 @@ export const WorkspaceLiveRpc = RpcGroup.make(
     error: WorkspaceError,
     stream: true,
   }),
+  Rpc.make('ConnectGitHub', { success: GitHubSignIn, error: WorkspaceError, stream: true }),
 ).middleware(WorkspaceAccess)
