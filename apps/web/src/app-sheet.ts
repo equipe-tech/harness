@@ -13,6 +13,7 @@ import { icon } from '#components/Icon'
 import { AppMessage, idleStop } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
+import type { ModelPreferences } from './settings/model-preferences.ts'
 import { composer } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
@@ -139,9 +140,9 @@ const sheetHeader = (
     workers && !state.workerPanel.open && workersOpener(h, workerActions),
   )
 
-const newChat = (h: H, project: string | null) =>
+const newChat = (h: H, project: string | null, models: ModelPreferences) =>
   NewChat(h, {
-    props: { project, live: true },
+    props: { project, live: true, models },
     onEmit: { Created: ({ id }) => AppMessage.CreatedThread({ id }) },
     fallback: () =>
       h.div
@@ -240,6 +241,7 @@ const threadArea = (h: H, workspace: WorkspaceResult, data: ThreadDetail, state:
       stop,
       state.settingsSaves[data.id] ?? idleSettingsSave,
       archive,
+      state.preferences.models.picker,
     ),
     slots,
   )
@@ -273,7 +275,7 @@ const homeSheet = (h: H, state: AppModel, project: string | null) => {
   ).children(
     backdrop(h, background, image),
     sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, project),
+    newChat(h, project, state.preferences.models),
   )
 }
 
@@ -323,6 +325,7 @@ const renderDraft = (
   stop: typeof Stop.Type,
   save: typeof SettingsSave.Type,
   archive: ArchiveChange,
+  picker: ReadonlyArray<string> | null,
 ) => {
   if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
     return undefined
@@ -337,6 +340,7 @@ const renderDraft = (
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
+    picker,
     notice: draftNotice(thread, draft, stop, save, archive),
     edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),
     submit: () =>

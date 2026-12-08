@@ -392,6 +392,7 @@ export const AppNoDeps = Html.component({
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedPreferences: ($, { preferences }) =>
       $.evolve({ preferences }).run(...savedPreferences($.model.preferences, preferences)),
+    SettledPreferences: ($, { saved }) => $.evolve({ preferencesSaved: saved }),
     ObservedThreads: ($, { threads, preview }) =>
       $.evolve({ threadStatuses: threadStatuses(threads) }).run(
         ...alertCommands($.model, threads, preview),

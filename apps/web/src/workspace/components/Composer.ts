@@ -271,6 +271,7 @@ type Controls<M> = {
   readonly sending: boolean
   readonly running: boolean
   readonly stopping: boolean
+  readonly picker: ReadonlyArray<string> | null
   readonly notice: string | undefined
   readonly edit: (text: string) => M
   readonly submit: () => M
@@ -339,6 +340,7 @@ const liveComposer = <M>(
             speed: thread.speed,
             ...(thread.account && { account: thread.account }),
             editable: thread.runId === undefined && thread.status !== 'Running',
+            picker: controls.picker,
           },
           onEmit: { ChangedSave: controls.changedSettingsSave },
         }),

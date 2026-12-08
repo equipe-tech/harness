@@ -74,6 +74,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSettingsArea: { area: SettingsArea },
   ClosedSettings: {},
   ChangedPreferences: { preferences: Preferences },
+  SettledPreferences: { saved: Schema.Boolean },
   ObservedThreads: { threads: Schema.Array(ObservedThread), preview: Schema.Boolean },
   ChangedBackgroundImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
 })
@@ -106,6 +107,7 @@ export const AppModel = Schema.Struct({
   rail: SidebarRail,
   settings: Schema.NullOr(SettingsArea),
   preferences: Preferences,
+  preferencesSaved: Schema.Boolean,
   threadStatuses: Schema.NullOr(ThreadStatuses),
   backgroundImage: Schema.NullOr(Schema.instanceOf(Blob)),
 })
@@ -132,6 +134,7 @@ export const initialModel = (preferences: Preferences, backgroundImage: Blob | n
   rail: openRail,
   settings: null,
   preferences,
+  preferencesSaved: true,
   threadStatuses: null,
   backgroundImage,
 })

@@ -3,6 +3,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
 import { Background, defaultBackground } from './background.ts'
+import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 
 export const Theme = Schema.Literals(['System', 'Light', 'Dark'])
 
@@ -17,6 +18,7 @@ export const Preferences = Schema.Struct({
   systemNotifications: Schema.Boolean,
   completionSound: CompletionSound,
   background: Background.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultBackground))),
+  models: ModelPreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(noModelPreferences))),
 })
 
 export type Preferences = typeof Preferences.Type
@@ -26,6 +28,7 @@ export const defaultPreferences: Preferences = {
   systemNotifications: false,
   completionSound: 'None',
   background: defaultBackground,
+  models: noModelPreferences,
 }
 
 const preferencesKey = 'harness/preferences'
@@ -46,12 +49,13 @@ export const applyTheme = (root: HTMLElement, theme: Theme) => {
 
 export class SavePreferences extends Command.Service<SavePreferences>()(
   'settings/SavePreferences',
-  { args: Preferences.fields },
+  { args: Preferences.fields, error: Schema.Literal('Unsaved'), mode: 'queue' },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
       preferencesStore,
-      (store) => (preferences) => store.set(preferencesKey, preferences).pipe(Effect.ignore),
+      (store) => (preferences) =>
+        store.set(preferencesKey, preferences).pipe(Effect.mapError(() => 'Unsaved' as const)),
     ),
   )
 }

@@ -65,11 +65,13 @@ const app = (
     workspace = liveValue({ threads: [snapshot], preview }),
     watchThread = () => liveValue(snapshot),
     create = unavailable,
+    store = KeyValueStore.layerMemory,
   }: {
     readonly preview?: boolean
     readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
     readonly watchThread?: ThreadWatch['Service']
     readonly create?: () => Effect.Effect<ThreadId, WorkspaceError>
+    readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
   const client = Layer.effect(
@@ -136,7 +138,7 @@ const app = (
         Layer.succeed(WorkspaceWatch, workspace),
         Layer.succeed(AccountSignInStream, () => Stream.never),
         RememberThread.toLayer(() => Effect.void),
-        KeyValueStore.layerMemory,
+        store,
       ),
     ),
   )
@@ -369,6 +371,43 @@ test('keeps the New chat draft while Settings is open', async () => {
     yield* play.click(HtmlLocator.role('button', { name: 'Close Settings' }))
 
     yield* play.expect(draft).toHaveValue('Plan the release')
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+const fullStorage: Storage = {
+  length: 0,
+  clear: () => undefined,
+  getItem: () => null,
+  key: () => null,
+  removeItem: () => undefined,
+  setItem: () => {
+    throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+  },
+}
+
+test('warns in Settings when the browser cannot store a changed preference', async () => {
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { store: KeyValueStore.layerStorage(() => fullStorage) }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Settings' }))
+
+    yield* play.type(HtmlLocator.role('slider', { name: 'Brightness' }), '120')
+
+    yield* play
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText(
+        'Your settings were not savedThis browser could not store them. They reset when you reload.',
+      )
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),

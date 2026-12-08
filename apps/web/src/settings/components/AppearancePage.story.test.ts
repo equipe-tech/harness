@@ -15,6 +15,7 @@ const preferences: Preferences = {
   systemNotifications: false,
   completionSound: 'None',
   background: { ...defaultBackground, zoom: 180, focusX: 20, focusY: 70 },
+  models: { default: null, picker: null },
 }
 
 const image = new Blob(['saved'], { type: 'image/jpeg' })

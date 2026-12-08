@@ -220,16 +220,21 @@ export type ModelMenu<M> = {
   readonly requestedOpen: () => M
   readonly requestedClose: () => M
   readonly editedSearch: (text: string) => M
+  readonly side?: 'top' | 'bottom'
+  readonly align?: 'start' | 'end'
 }
 
 export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
   const { models, chosen } = menu
   const pick = changed(chosen, menu.picked)
 
+  const runs = models.filter((model, index) => models[index - 1]?.provider !== model.provider)
+  const grouped = new Set(runs.map(({ provider }) => provider)).size === runs.length
+
   const items = models.map(({ id, name, provider }) => ({
     value: `model:${id}`,
     label: name,
-    group: provider,
+    ...(grouped && { group: provider }),
   }))
 
   const providerOf = (value: string) => models.find(({ id }) => `model:${id}` === value)?.provider
@@ -237,8 +242,8 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
   return Combobox(h, {
     key: menu.key,
     props: {
-      side: 'top',
-      align: 'start',
+      side: menu.side ?? 'top',
+      align: menu.align ?? 'start',
       sideOffset: 8,
       open: menu.open,
       inputValue: menu.search,

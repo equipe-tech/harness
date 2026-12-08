@@ -64,6 +64,7 @@ const props = {
   thinking: 'high',
   speed: 'ultrafast',
   editable: true,
+  picker: null,
 }
 
 const summary = {

@@ -8,6 +8,7 @@ import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
+import { DefaultModelsPage } from './settings/components/DefaultModelsPage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
@@ -44,7 +45,12 @@ export const openedSettings = {
 } as const
 
 export const savedPreferences = (previous: Preferences, next: Preferences) => [
-  SavePreferences.make(next).pipe(Command.asNoop),
+  SavePreferences.make(next).pipe(
+    Command.match({
+      onSuccess: () => AppMessage.SettledPreferences({ saved: true }),
+      onFailure: () => AppMessage.SettledPreferences({ saved: false }),
+    }),
+  ),
   ...(next.theme === previous.theme
     ? []
     : [ApplyTheme.make({ theme: next.theme }).pipe(Command.asNoop)]),
@@ -113,6 +119,11 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
           live: AsyncResult.isSuccess(workspace) && !workspace.value.preview,
         },
       })
+    case 'Default models':
+      return DefaultModelsPage(h, {
+        props: { preferences: state.preferences },
+        onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
+      })
     case 'Usage':
       return UsagePage(h, { props: { now: state.sidebarNow } })
     case 'Threads':
@@ -151,5 +162,21 @@ export const settingsSheet = (
         .on('click', AppMessage.ToggledSidebar())
         .children(icon(h, 'panel')),
     ),
+    !state.preferencesSaved &&
+      h.div
+        .class('settings-notice settings-save-notice')
+        .attr('role', 'alert')
+        .children(
+          h.div
+            .class('settings-row-text')
+            .children(
+              h.span
+                .class('settings-row-title settings-strong')
+                .children('Your settings were not saved'),
+              h.span
+                .class('settings-row-detail')
+                .children('This browser could not store them. They reset when you reload.'),
+            ),
+        ),
     settingsPage(h, area, workspace, state),
   )
