@@ -9,6 +9,8 @@ import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { commandRows } from './workspace/composer-commands.ts'
 import type { ComposerCommand } from './workspace/composer-commands.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
+import { fileDrawer } from './workspace/file-mentions.ts'
+import type { FileSearch } from './workspace/file-mentions.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 
 type ThreadCommandContext = {
@@ -66,7 +68,11 @@ export const threadCommandContext = (
   archive: model.archives[thread.id] ?? idleArchiveChange,
 })
 
-export const threadDrawer = (draft: ThreadDraft, context: ThreadCommandContext) => {
+export const threadDrawer = (
+  draft: ThreadDraft,
+  context: ThreadCommandContext,
+  files: FileSearch,
+) => {
   const { id } = context.thread
 
   return openDrawer<typeof AppMessage.Type>(
@@ -83,6 +89,7 @@ export const threadDrawer = (draft: ThreadDraft, context: ThreadCommandContext) 
         ],
         empty: 'No matching command',
       }),
+      '@': () => fileDrawer(files, (path) => AppMessage.PickedFile({ id, path })),
     },
     {
       highlighted: (row) => AppMessage.HighlightedDrawerRow({ id, row }),

@@ -11,6 +11,7 @@ import {
   editedDraft,
   highlightedDrawerRow,
   movedCaret,
+  pickedFile,
   ranCommand,
   requestedArchive,
   requestedStop,
@@ -30,6 +31,7 @@ import {
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
+import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { threadStatuses } from './settings/thread-alerts.ts'
@@ -132,6 +134,7 @@ export const AppNoDeps = AppDef.make({
     HighlightedDrawerRow: highlightedDrawerRow,
     ClosedDrawer: closedDrawer,
     RanCommand: ranCommand,
+    PickedFile: pickedFile,
     ChangedModelMenu: changedModelMenu,
     AddedImages: ($, { id, images }) => {
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
@@ -410,7 +413,7 @@ export const AppNoDeps = AppDef.make({
         navigation(h, { workspace, thread }, state),
         model.panelOpen && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
-        content(h, { workspace, thread }, state, maximized),
+        content(h, { workspace, thread, files: h.queries.files }, state, maximized),
         dock,
         deletionDialog(h, model.deletion, deletionThread(workspace, model.deletion), {
           closed: AppMessage.ClosedDeletion(),
@@ -427,6 +430,7 @@ export const App = AppNoDeps.pipe(
     Layer.mergeAll(
       WatchWorkspace.layer,
       GetThread.layer,
+      SearchFiles.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
       UploadImage.layer,

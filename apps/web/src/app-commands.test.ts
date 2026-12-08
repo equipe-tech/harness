@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
 
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import { idleStop } from './app-state.ts'
@@ -27,6 +28,8 @@ const thread: ThreadDetail = {
   speed: 'standard',
 }
 
+const noFiles = AsyncResult.initial()
+
 const typed = (query: string) => ({
   ...blankDraft,
   trigger: Trigger.Open({ character: '/', start: 0, query, active: 0 }),
@@ -37,10 +40,9 @@ const shown = (
   query = '',
   model: Parameters<typeof threadCommandContext>[1] = { stops: {}, archives: {} },
 ) =>
-  threadDrawer(typed(query), threadCommandContext(detail, model))?.groups.map(({ label, rows }) => [
-    label,
-    rows.map((row) => `${row.label} ${row.description}`),
-  ])
+  threadDrawer(typed(query), threadCommandContext(detail, model), noFiles)?.groups.map(
+    ({ label, rows }) => [label, rows.map((row) => `${row.label} ${row.description}`)],
+  )
 
 test('lists the commands that apply to the thread under Commands', () => {
   expect([
@@ -85,10 +87,11 @@ test('filters the commands by the typed query and opens nothing while the draft 
     shown(thread, 'AR'),
     shown(thread, 'e'),
     shown(thread, 'depl'),
-    threadDrawer(blankDraft, threadCommandContext(thread, { stops: {}, archives: {} })),
+    threadDrawer(blankDraft, threadCommandContext(thread, { stops: {}, archives: {} }), noFiles),
     threadDrawer(
       { ...typed(''), sending: true },
       threadCommandContext(thread, { stops: {}, archives: {} }),
+      noFiles,
     ),
   ]).toEqual([
     [['Commands', ['/archive Archive this thread']]],

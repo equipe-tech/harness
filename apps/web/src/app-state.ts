@@ -37,6 +37,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   HighlightedDrawerRow: { id: ThreadId, row: Schema.Int },
   ClosedDrawer: { id: ThreadId },
   RanCommand: { id: ThreadId, name: CommandName },
+  PickedFile: { id: ThreadId, path: Schema.NonEmptyString },
   ChangedModelMenu: { id: ThreadId, open: Schema.Boolean },
   AddedImages: { id: ThreadId, images: PickedImages },
   UploadedImage: { id: ThreadId, key: ImageKey, attachment: InputAttachment },

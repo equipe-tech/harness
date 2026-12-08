@@ -5,6 +5,7 @@ import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { addedImages, removedImage } from './attachment-draft.ts'
 import type { DraftImage, PickedImage } from './attachment-draft.ts'
 import { withoutChips } from './chip-text.ts'
+import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 
 type ChipDraft = {
@@ -15,11 +16,16 @@ type ChipDraft = {
   readonly error: WorkspaceError['reason'] | null
 }
 
-const chipKeys = (message: MessageDraft) => message.mentions.map(({ target }) => target.key)
+const isImage = ChipTarget.is('Image')
+
+const imageTargets = (message: MessageDraft) =>
+  message.mentions.flatMap(({ target }) => (isImage(target) ? [target] : []))
+
+const chipKeys = (message: MessageDraft) => imageTargets(message).map(({ key }) => key)
 
 export const withChipsOfImages = <D extends ChipDraft>(draft: D): D => {
   const kept = new Set(draft.images.map(({ key }) => key))
-  const message = withoutChips(draft.message, ({ key }) => !kept.has(key))
+  const message = withoutChips(draft.message, (target) => isImage(target) && !kept.has(target.key))
 
   return message === draft.message ? draft : { ...draft, message }
 }
@@ -33,9 +39,9 @@ export const editedChips = <D extends ChipDraft>(draft: D, message: MessageDraft
 
   const present = new Set(trimmed.images.map(({ key }) => key))
 
-  const arrived: ReadonlyArray<PickedImage> = message.mentions
-    .filter(({ target }) => !present.has(target.key))
-    .map(({ target }) => ({ key: target.key, file: target.file }))
+  const arrived: ReadonlyArray<PickedImage> = imageTargets(message)
+    .filter(({ key }) => !present.has(key))
+    .map(({ key, file }) => ({ key, file }))
 
   const { draft: added, uploads } = addedImages(trimmed, arrived)
 
@@ -52,6 +58,12 @@ export const submittedMentions = (draft: Pick<ChipDraft, 'message' | 'images'>) 
   )
 
   return draft.message.mentions.flatMap(({ start, end, target }): ReadonlyArray<Mention> => {
+    if (target._tag === 'File') {
+      const mention: Mention = { start, end, target: { _tag: 'File', path: target.path } }
+
+      return mentionsFit(text, [mention], []) ? [mention] : []
+    }
+
     const attachment = uploaded.get(target.key)
 
     if (attachment === undefined) {

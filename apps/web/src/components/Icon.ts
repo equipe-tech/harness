@@ -39,6 +39,10 @@ const paths = {
   enter: 'M19 5v6a3 3 0 0 1-3 3H6m3.5-3.5L6 14l3.5 3.5',
   terminal: 'M4 5h16v14H4V5Zm3.5 4.5 3 2.5-3 2.5m5 0h4',
   file: 'M7 3h7l4 4v14H7V3Zm7 0v4h4m-8 5h5m-5 4h5',
+  fileBlank: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4',
+  fileCode:
+    'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4M10 12.5 8 15l2 2.5m4-5 2 2.5-2 2.5',
+  database: 'M3 5a9 3 0 1 0 18 0 9 3 0 1 0-18 0Zm0 0v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0',
   pen: 'M4 20h4L19 9l-4-4L4 16v4Zm9-13 4 4',
   thought: 'M5 5h14v10h-9l-4 4v-4H5V5Z',
   question:
@@ -64,19 +68,37 @@ const paths = {
 
 export type IconName = keyof typeof paths
 
+const iconAttributes = {
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  'stroke-width': '1.5',
+  'stroke-linecap': 'round',
+  'stroke-linejoin': 'round',
+  'aria-hidden': 'true',
+} as const
+
 export const icon = <M>(h: Html.H<M>, name: IconName) =>
-  h.svg
-    .class('icon')
-    .attrs({
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      stroke: 'currentColor',
-      'stroke-width': '1.5',
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-      'aria-hidden': 'true',
-    })
-    .children(h.path.attr('d', paths[name]))
+  h.svg.class('icon').attrs(iconAttributes).children(h.path.attr('d', paths[name]))
+
+const svgNamespace = 'http://www.w3.org/2000/svg'
+
+export const iconElement = (document: Document, name: IconName) => {
+  const svg = document.createElementNS(svgNamespace, 'svg')
+  const path = document.createElementNS(svgNamespace, 'path')
+
+  svg.setAttribute('class', 'icon')
+
+  for (const [attribute, value] of Object.entries(iconAttributes)) {
+    svg.setAttribute(attribute, value)
+  }
+
+  path.setAttribute('d', paths[name])
+
+  svg.append(path)
+
+  return svg
+}
 
 export const providerIcon = <M>(h: Html.H<M>, provider: keyof typeof marks) =>
   h.svg

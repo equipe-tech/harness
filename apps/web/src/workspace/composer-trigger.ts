@@ -1,10 +1,10 @@
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
-import { applyEdit } from './chip-text.ts'
-import type { ChipText } from './chip-text.ts'
+import { applyEdit, insertedChips } from './chip-text.ts'
+import type { ChipLabel, ChipText } from './chip-text.ts'
 
-export const TriggerCharacter = Schema.Literals(['/'])
+export const TriggerCharacter = Schema.Literals(['/', '@'])
 
 export type TriggerCharacter = typeof TriggerCharacter.Type
 
@@ -75,5 +75,13 @@ export const highlightedRow = (trigger: Trigger, row: number): Trigger =>
 export const dismissedTrigger = (trigger: Trigger): Trigger =>
   trigger._tag === 'Open' ? Trigger.Dismissed({ start: trigger.start }) : trigger
 
+const triggerRange = (trigger: OpenTrigger) => ({
+  start: trigger.start,
+  end: trigger.start + 1 + trigger.query.length,
+})
+
 export const withoutTriggerText = <T>(value: ChipText<T>, trigger: OpenTrigger) =>
-  applyEdit(value, { start: trigger.start, end: trigger.start + 1 + trigger.query.length }).value
+  applyEdit(value, triggerRange(trigger)).value
+
+export const withTriggerChip = <T>(value: ChipText<T>, trigger: OpenTrigger, chip: ChipLabel<T>) =>
+  insertedChips(value, triggerRange(trigger), [chip]).value

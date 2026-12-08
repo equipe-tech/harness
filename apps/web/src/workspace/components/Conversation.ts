@@ -1,5 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
+import { MentionTarget } from '@harness/contracts/mention'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
@@ -8,6 +9,7 @@ import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
+import { fileName } from '../file-mentions.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
@@ -96,16 +98,14 @@ const userText = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
   mentionParts(entry.text, entry.mentions ?? []).map((part) =>
     typeof part === 'string'
       ? part
-      : part.mention.target._tag === 'Image'
-        ? SentImageMention(h, {
-            key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
-            props: {
-              thread: thread.id,
-              attachmentId: part.mention.target.attachmentId,
-              label: part.label,
-            },
-          })
-        : mentionChip(h, icon(h, 'file'), part.label),
+      : MentionTarget.match(part.mention.target, {
+          Image: ({ attachmentId }) =>
+            SentImageMention(h, {
+              key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
+              props: { thread: thread.id, attachmentId, label: part.label },
+            }),
+          File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path)),
+        }),
   )
 
 const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) => {

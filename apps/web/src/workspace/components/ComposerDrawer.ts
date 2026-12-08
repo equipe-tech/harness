@@ -1,9 +1,13 @@
 import type { Html } from 'effect/ui/html'
 
+import { icon } from '#components/Icon'
+import type { IconName } from '#components/Icon'
+
 import type { Trigger, TriggerCharacter } from '../composer-trigger.ts'
 
 export type DrawerRow<M> = {
   readonly key: string
+  readonly icon?: IconName
   readonly label: string
   readonly description: string
   readonly picked: M
@@ -17,6 +21,7 @@ type DrawerGroup<M> = {
 type DrawerContent<M> = {
   readonly groups: ReadonlyArray<DrawerGroup<M>>
   readonly empty: string
+  readonly searching?: boolean
 }
 
 type DrawerTable<M> = Readonly<Record<TriggerCharacter, (query: string) => DrawerContent<M>>>
@@ -26,7 +31,8 @@ type DrawerMessages<M> = {
   readonly closed: M
 }
 
-export type Drawer<M> = DrawerContent<M> & DrawerMessages<M> & { readonly active: number }
+export type Drawer<M> = DrawerContent<M> &
+  DrawerMessages<M> & { readonly active: number; readonly character: TriggerCharacter }
 
 type KeyPress = { readonly key: string; readonly shift: boolean }
 
@@ -43,7 +49,12 @@ export const openDrawer = <M>(
   messages: DrawerMessages<M>,
 ): Drawer<M> | undefined =>
   trigger._tag === 'Open'
-    ? { ...table[trigger.character](trigger.query), ...messages, active: trigger.active }
+    ? {
+        ...table[trigger.character](trigger.query),
+        ...messages,
+        active: trigger.active,
+        character: trigger.character,
+      }
     : undefined
 
 const rowsOf = <M>(drawer: Drawer<M>) => drawer.groups.flatMap(({ rows }) => rows)
@@ -76,7 +87,10 @@ const pressedKey =
       return drawer.highlighted((active + step + rows.length) % rows.length)
     }
 
-    return chosenRow(drawer, press) && drawer.highlighted(active)
+    const waits =
+      drawer.searching === true && rows.length === 0 && choices.has(press.key) && !press.shift
+
+    return chosenRow(drawer, press) !== undefined || waits ? drawer.highlighted(active) : undefined
   }
 
 const listId = <M>(h: Html.H<M>) => h.id('composer-drawer')
@@ -107,6 +121,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
     .on('pointermove', () => (active ? undefined : drawer.highlighted(index)))
     .on('click', () => row.picked)
     .children(
+      row.icon && icon(h, row.icon),
       h.span.class('composer-drawer-name').children(row.label),
       h.span.class('truncate muted').children(row.description),
     )
@@ -131,7 +146,11 @@ export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
     .key('composer-drawer')
     .id(listId(h))
     .class('composer-drawer')
-    .attrs({ role: 'listbox', 'aria-label': groups.map(({ label }) => label).join(', ') })
+    .attrs({
+      role: 'listbox',
+      'aria-label': groups.map(({ label }) => label).join(', '),
+      'data-trigger': drawer.character,
+    })
     .children(
       ...groups.map((group, index) =>
         h.div

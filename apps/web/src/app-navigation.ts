@@ -9,6 +9,7 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarView } from './workspace/components/Sidebar.ts'
+import type { FileSearch } from './workspace/file-mentions.ts'
 
 const sidebarActions = (preview: boolean) => ({
   pickedThread: (id: ThreadId) => AppMessage.PickedThread({ id }),
@@ -53,14 +54,14 @@ export const navigation = (h: H, { workspace, thread }: Queries, state: AppModel
 
 export const content = (
   h: H,
-  { workspace, thread }: Queries,
+  { workspace, thread, files }: Queries & { readonly files: FileSearch },
   state: AppModel,
   maximized: boolean,
 ) => {
   const settings = settingsArea(workspace, state)
 
   return [
-    sheet(h, workspace, thread, state)
+    sheet(h, workspace, thread, state, files)
       .key('sheet')
       .attr('hidden', maximized || settings !== null ? '' : undefined),
     settings !== null && settingsSheet(h, settings, workspace, state).key('settings'),

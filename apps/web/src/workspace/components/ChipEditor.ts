@@ -2,10 +2,13 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { iconElement } from '#components/Icon'
+
 import { pickedImages } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
 import type { Caret } from '../composer-trigger.ts'
+import { fileName } from '../file-mentions.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
 import type { FieldDrawer } from './ComposerDrawer.ts'
 import { mentionChipClass, mentionThumbnailClass } from './MentionChip.ts'
@@ -14,27 +17,37 @@ const ShownMessage = Schema.declare(Schema.is(MessageDraft), {
   toEquivalence: () => sameMessage,
 })
 
-const imageChips = (document: Document): ChipNodes<ChipTarget> => ({
+const imagePreview = (document: Document, file: File) => {
+  const thumbnail = document.createElement('span')
+  const image = document.createElement('img')
+
+  thumbnail.className = mentionThumbnailClass
+
+  thumbnail.setAttribute('aria-hidden', 'true')
+
+  image.alt = ''
+  image.src = URL.createObjectURL(file)
+
+  thumbnail.append(image)
+
+  return thumbnail
+}
+
+const chipNodes = (document: Document): ChipNodes<ChipTarget> => ({
   make: (target, label) => {
     const chip = document.createElement('span')
-    const thumbnail = document.createElement('span')
-    const image = document.createElement('img')
     const name = document.createElement('span')
 
     chip.className = mentionChipClass
 
-    thumbnail.className = mentionThumbnailClass
+    name.textContent = target._tag === 'File' ? fileName(target.path) : label
 
-    thumbnail.setAttribute('aria-hidden', 'true')
-
-    image.alt = ''
-    image.src = URL.createObjectURL(target.file)
-
-    name.textContent = label
-
-    thumbnail.append(image)
-
-    chip.append(thumbnail, name)
+    chip.append(
+      target._tag === 'File'
+        ? iconElement(document, 'fileCode')
+        : imagePreview(document, target.file),
+      name,
+    )
 
     return chip
   },
@@ -68,7 +81,7 @@ export const ChipEditor = Mount.makeStream(
                   { readOnly, acceptsFiles: acceptsImages },
                   {
                     same: sameMessage,
-                    chips: imageChips(node.ownerDocument),
+                    chips: chipNodes(node.ownerDocument),
                     fileChips,
                     changed: (message, caret) =>
                       Queue.offerUnsafe(queue, { _tag: 'Edited', message, caret }),
