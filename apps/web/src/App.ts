@@ -22,7 +22,7 @@ import {
   threadStatusSubscription,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
-import { AppMessage, AppModel, idleStop } from './app-state.ts'
+import { AppMessage, AppModel, idleStop, initialModel } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences, Preferences } from './settings/preferences.ts'
@@ -54,7 +54,6 @@ import {
   endedRailResize,
   movedRailResize,
   nudgedRail,
-  openRail,
   shownRail,
   startedRailResize,
   toggledRail,
@@ -70,7 +69,6 @@ import { ownsDrag } from './workspace/width-drag.ts'
 import {
   cancelledResize,
   closedPanel,
-  closedWorkerPanel,
   endedResize,
   movedResize,
   nudgedWidth,
@@ -90,28 +88,7 @@ export const AppNoDeps = Html.component({
   message: AppMessage,
   queries: workspaceQueries,
 }).make({
-  init: ($) => ({
-    view: 'Threads',
-    sidebarNow: null,
-    selected: null,
-    created: null,
-    collapsed: [],
-    search: null,
-    panelOpen: false,
-    composing: false,
-    drafts: {},
-    stops: {},
-    settingsSaves: {},
-    archives: {},
-    threadOptions: false,
-    deletion: null,
-    workerPanel: closedWorkerPanel,
-    overlaidPanel: false,
-    rail: openRail,
-    settings: null,
-    preferences: $.props.initialPreferences ?? defaultPreferences,
-    threadStatuses: null,
-  }),
+  init: ($) => initialModel($.props.initialPreferences ?? defaultPreferences),
   update: {
     PickedThread: ($, { id }) =>
       $.evolve({

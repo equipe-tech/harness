@@ -12,9 +12,9 @@ import { SidebarView } from './workspace/components/Sidebar.ts'
 import { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
-import { SidebarRail } from './workspace/sidebar-rail.ts'
+import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
-import { WorkerPanel } from './workspace/worker-panel.ts'
+import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
@@ -109,3 +109,26 @@ export const AppModel = Schema.Struct({
 })
 
 export type AppModel = typeof AppModel.Type
+
+export const initialModel = (preferences: Preferences): AppModel => ({
+  view: 'Threads',
+  sidebarNow: null,
+  selected: null,
+  created: null,
+  collapsed: [],
+  search: null,
+  panelOpen: false,
+  composing: false,
+  drafts: {},
+  stops: {},
+  settingsSaves: {},
+  archives: {},
+  threadOptions: false,
+  deletion: null,
+  workerPanel: closedWorkerPanel,
+  overlaidPanel: false,
+  rail: openRail,
+  settings: null,
+  preferences,
+  threadStatuses: null,
+})
