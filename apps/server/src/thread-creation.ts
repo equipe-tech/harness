@@ -55,7 +55,7 @@ export const threadCreationLayer = <E>(
           return path
         })
 
-      const checkout = (project: string, choice: Checkout, text: string) =>
+      const checkout = (project: string, choice: Checkout, text: string, inputId: InputId) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
             return project
@@ -78,7 +78,7 @@ export const threadCreationLayer = <E>(
               project,
               base: choice.base,
               root: worktrees(project),
-              slug: worktreeSlug(text.split('\n', 1)[0] ?? ''),
+              slug: worktreeSlug(text.split('\n', 1)[0] ?? '', inputId),
               reserved: reclaim.reserved,
             }).pipe(Effect.mapError(rejected('Unavailable')))
 
@@ -144,7 +144,12 @@ export const threadCreationLayer = <E>(
           )
 
           const placed = Effect.gen(function* () {
-            const cwd = yield* checkout(request.project, request.checkout, request.text)
+            const cwd = yield* checkout(
+              request.project,
+              request.checkout,
+              request.text,
+              request.inputId,
+            )
 
             const systemPrompt = yield* projectPrompt(cwd).pipe(
               Effect.mapError(rejected('InvalidSettings')),
