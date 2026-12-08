@@ -27,12 +27,14 @@ import { GetThread } from './queries/GetThread.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences, Preferences } from './settings/preferences.ts'
 import { threadStatuses } from './settings/thread-alerts.ts'
-import { uploadedImages } from './workspace/attachment-draft.ts'
 import {
-  CancelThreadRun,
-  SendThreadInput,
-  UploadAttachments,
-} from './workspace/components/Composer.ts'
+  addedImages,
+  attachmentIds,
+  failedImage,
+  removedImage,
+  uploadedImage,
+} from './workspace/attachment-draft.ts'
+import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import {
   ArchiveThread,
@@ -58,13 +60,7 @@ import {
   startedRailResize,
   toggledRail,
 } from './workspace/sidebar-rail.ts'
-import {
-  blankDraft,
-  draftBlocked,
-  editedText,
-  removedImage,
-  updateDraft,
-} from './workspace/thread-draft.ts'
+import { blankDraft, draftBlocked, editedText, updateDraft } from './workspace/thread-draft.ts'
 import { ownsDrag } from './workspace/width-drag.ts'
 import {
   cancelledResize,
@@ -138,39 +134,38 @@ export const AppNoDeps = Html.component({
     PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
     EditedDraft: ($, { id, text }) =>
       $.evolve({ drafts: (drafts) => updateDraft(drafts, id, (draft) => editedText(draft, text)) }),
-    PickedAttachments: ($, { id, files }) => {
-      const draft = $.model.drafts[id] ?? blankDraft
-
-      if (draft.sending || draft.uploading) {
-        return $.model
-      }
+    AddedImages: ($, { id, images }) => {
+      const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
 
       return $.evolve({
-        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, uploading: true, uploadError: null } }),
+        drafts: (drafts) => ({ ...drafts, [id]: draft }),
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(
-        UploadAttachments.make({ files }).pipe(
-          Command.match({
-            onSuccess: (attachments) => AppMessage.UploadedAttachments({ id, attachments }),
-            onFailure: ({ reason }) => AppMessage.FailedAttachments({ id, reason }),
-          }),
+        ...uploads.map(({ key, file }) =>
+          UploadImage.make({ file }).pipe(
+            Command.match({
+              onSuccess: (attachment) => AppMessage.UploadedImage({ id, key, attachment }),
+              onFailure: ({ reason }) => AppMessage.FailedImage({ id, key, reason }),
+            }),
+          ),
         ),
       )
     },
-    UploadedAttachments: ($, { id, attachments }) =>
+    UploadedImage: ($, { id, key, attachment }) =>
       $.evolve({
         drafts: (drafts) =>
-          updateDraft(drafts, id, (draft) => ({ ...draft, ...uploadedImages(draft, attachments) })),
+          updateDraft(drafts, id, (draft) => uploadedImage(draft, key, attachment)),
       }),
-    FailedAttachments: ($, { id, reason }) =>
+    FailedImage: ($, { id, key, reason }) =>
       $.evolve({
-        drafts: (drafts) =>
-          updateDraft(drafts, id, (draft) => ({ ...draft, uploading: false, uploadError: reason })),
+        drafts: (drafts) => updateDraft(drafts, id, (draft) => failedImage(draft, key, reason)),
       }),
-    RemovedAttachment: ($, { id, attachmentId }) =>
+    RemovedImage: ($, { id, key }) =>
       $.evolve({
-        drafts: (drafts) => updateDraft(drafts, id, (draft) => removedImage(draft, attachmentId)),
+        drafts: (drafts) => updateDraft(drafts, id, (draft) => removedImage(draft, key)),
       }),
+    DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
+    DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
     SubmittedDraft: ($, { id, newInputId }) => {
       const draft = $.model.drafts[id] ?? blankDraft
       const thread = $.queries.thread
@@ -198,9 +193,7 @@ export const AppNoDeps = Html.component({
           id,
           inputId,
           text: draft.text.trim(),
-          ...(draft.attachments.length > 0 && {
-            attachmentIds: draft.attachments.map((attachment) => attachment.id),
-          }),
+          ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
         }).pipe(
           Command.match({
             onSuccess: () => AppMessage.AcceptedDraft({ id, inputId }),
@@ -471,7 +464,7 @@ export const App = AppNoDeps.pipe(
       GetThread.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
-      UploadAttachments.layer,
+      UploadImage.layer,
       ArchiveThread.layer,
       UnarchiveThread.layer,
       GetThreadDeletion.layer,

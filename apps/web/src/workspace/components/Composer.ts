@@ -1,12 +1,9 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import {
   AttachmentName,
-  attachmentCountLimit,
-  attachmentSizeLimit,
   ImageMediaType,
   InputAttachment,
 } from '@harness/contracts/input-attachment'
-import type { AttachmentId } from '@harness/contracts/input-attachment'
 import {
   SubmitThreadInput,
   threadInputLength,
@@ -14,15 +11,17 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
-import { Command } from 'effect/ui'
+import { Command, Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import { threadStatus } from '#components/ThreadStatus'
 
-import { SelectedFiles } from '../attachment-draft.ts'
+import { isFull, isUploading } from '../attachment-draft.ts'
+import type { DraftImage, ImageKey } from '../attachment-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
@@ -58,44 +57,42 @@ export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
   )
 }
 
-export class UploadAttachments extends Command.Service<UploadAttachments>()(
-  'workspace/UploadAttachments',
-  {
-    args: { files: SelectedFiles },
-    success: Schema.Array(InputAttachment),
-    error: WorkspaceError,
-  },
-) {
+export class UploadImage extends Command.Service<UploadImage>()('workspace/UploadImage', {
+  args: { file: Schema.instanceOf(File) },
+  success: InputAttachment,
+  error: WorkspaceError,
+}) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return Effect.fnUntraced(function* ({ files }) {
-        if (files.length > attachmentCountLimit) {
-          return yield* new WorkspaceError({ reason: 'TooManyAttachments' })
-        }
-
-        return yield* Effect.forEach(files, (file) =>
-          Effect.gen(function* () {
-            if (file.size > attachmentSizeLimit) {
-              return yield* new WorkspaceError({ reason: 'AttachmentTooLarge' })
-            }
-
-            const name = yield* Schema.decodeUnknownEffect(AttachmentName)(file.name).pipe(
-              Effect.mapError(() => new WorkspaceError({ reason: 'InvalidInput' })),
-            )
-
-            const bytes = yield* HtmlFiles.readAsBytes(file).pipe(Effect.mapError(workspaceFailure))
-
-            return yield* client
-              .UploadAttachment({ name, mediaType: file.type, bytes })
-              .pipe(Effect.mapError(workspaceFailure))
-          }),
+      return Effect.fnUntraced(function* ({ file }) {
+        const name = yield* Schema.decodeUnknownEffect(AttachmentName)(file.name).pipe(
+          Effect.mapError(() => new WorkspaceError({ reason: 'InvalidInput' })),
         )
+
+        const bytes = yield* HtmlFiles.readAsBytes(file).pipe(Effect.mapError(workspaceFailure))
+
+        return yield* client
+          .UploadAttachment({ name, mediaType: file.type, bytes })
+          .pipe(Effect.mapError(workspaceFailure))
       })
     }),
   )
 }
+
+export const PreviewImage = Mount.make(
+  'PreviewImage',
+  { args: { file: Schema.instanceOf(Blob) } },
+  (image: HTMLImageElement, { file }) =>
+    Effect.callback<never>(() => {
+      const url = URL.createObjectURL(file)
+
+      image.src = url
+
+      return Effect.sync(() => URL.revokeObjectURL(url))
+    }),
+)
 
 type IconName = Parameters<typeof icon>[1]
 
@@ -112,6 +109,7 @@ type Field<M> = {
   readonly readOnly: boolean
   readonly edit: ((text: string) => M) | undefined
   readonly submit: (() => M) | undefined
+  readonly images?: ImageControls<M> | undefined
 }
 
 export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
@@ -131,23 +129,29 @@ export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
         key === 'Enter' && !shift && !composing ? field.submit?.() : undefined,
       { preventDefault: true },
     )
+    .on(
+      'paste',
+      ({ text, files }) =>
+        field.images?.accepting === true && text.length === 0 && files.length > 0
+          ? field.images.add(files)
+          : undefined,
+      { preventDefault: true },
+    )
 
-type AttachmentControls<M> = {
-  readonly attachments: ReadonlyArray<InputAttachment>
-  readonly uploading: boolean
-  readonly locked: boolean
-  readonly canAttach: boolean
-  readonly pick: (files: ReadonlyArray<File>) => M
-  readonly remove: (id: AttachmentId) => M
+export type ImageControls<M> = {
+  readonly images: ReadonlyArray<DraftImage>
+  readonly sending: boolean
+  readonly accepting: boolean
+  readonly add: (files: ReadonlyArray<File>) => M
+  readonly remove: (key: ImageKey) => M
 }
 
-const attachmentPicker = <M>(h: Html.H<M>, controls?: AttachmentControls<M>) =>
+const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
   h.label
     .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }), 'add-attachment')
     .children(
       icon(h, 'plus'),
       h.input
-        .key(String(controls?.uploading ?? false))
         .class('attachment-input')
         .attrs({
           type: 'file',
@@ -157,41 +161,81 @@ const attachmentPicker = <M>(h: Html.H<M>, controls?: AttachmentControls<M>) =>
         })
         .disabled(
           controls === undefined ||
-            controls.locked ||
-            !controls.canAttach ||
-            controls.attachments.length >= attachmentCountLimit,
+            !controls.accepting ||
+            isUploading(controls) ||
+            isFull(controls),
         )
-        .on('change', ({ files }) => (files.length === 0 ? undefined : controls?.pick(files))),
+        .on('change', ({ files }) => (files.length === 0 ? undefined : controls?.add(files))),
     )
 
-export const attachmentList = <M>(h: Html.H<M>, controls: AttachmentControls<M>) =>
-  controls.attachments.length > 0 &&
-  h.ul
-    .class('attachment-list')
-    .attr('aria-label', 'Attachments')
+const imageThumbnail = <M>(h: Html.H<M>, image: DraftImage, controls: ImageControls<M>) =>
+  h.li
+    .key(image.key)
+    .class('composer-image')
+    .attr('aria-busy', `${image._tag === 'Uploading'}`)
     .children(
-      controls.attachments.map(({ id, name }) =>
-        h.li.key(id).children(
-          name,
-          h.button
-            .attrs({ type: 'button', 'aria-label': `Remove ${name}` })
-            .disabled(controls.locked)
-            .on('click', () => controls.remove(id))
-            .children('×'),
-        ),
-      ),
+      h.img.attrs({ alt: image.file.name }).onMount(PreviewImage({ file: image.file })),
+      image._tag === 'Uploading'
+        ? h.span.class('composer-image-upload').children(threadStatus(h, 'Running'))
+        : h.button
+            .class('composer-image-remove')
+            .attrs({ type: 'button', 'aria-label': `Remove ${image.file.name}` })
+            .disabled(controls.sending)
+            .on('click', () => controls.remove(image.key))
+            .children(icon(h, 'close')),
     )
+
+export const composerImages = <M>(h: Html.H<M>, controls: ImageControls<M>) =>
+  controls.images.length > 0 &&
+  h.ul
+    .class('composer-images')
+    .attr('aria-label', 'Attachments')
+    .children(controls.images.map((image) => imageThumbnail(h, image, controls)))
+
+type ImageDrop<M> = {
+  readonly images: ImageControls<M> | undefined
+  readonly dragging: boolean
+  readonly draggedIn: M
+  readonly draggedOut: M
+}
+
+const imageDropOverlay = <M>(h: Html.H<M>) =>
+  h.div
+    .class('image-drop')
+    .attr('aria-hidden', 'true')
+    .children(h.div.class('image-drop-label').children(icon(h, 'plus'), 'Drop images to attach'))
+
+export const imageDropArea = <M, R, Node extends HTMLElement, Tag extends 'main' | 'div'>(
+  h: Html.H<M>,
+  area: Html.Element<M, R, Html.Events, Node, Tag>,
+  drop: ImageDrop<M>,
+) => {
+  const { images } = drop
+  const listening = area.on('dragleave', () => drop.draggedOut)
+
+  if (images === undefined || !images.accepting) {
+    return { area: listening, overlay: null }
+  }
+
+  return {
+    area: listening
+      .dropTarget({ accepts: ['Files'], dropEffect: 'copy' })
+      .on('drop', ({ files }) => (files.length === 0 ? undefined : images.add(files)))
+      .on('dragenter', () => drop.draggedIn),
+    overlay: drop.dragging && imageDropOverlay(h),
+  }
+}
 
 export const composerToolbar = <M, R = never>(
   h: Html.H<M>,
   model: View.Content<M, R>,
-  attachments: AttachmentControls<M> | undefined,
+  images: ImageControls<M> | undefined,
   actions: View.Children<M, R>,
 ) =>
   h.div
     .class('composer-toolbar')
     .children(
-      attachmentPicker(h, attachments),
+      attachmentPicker(h, images),
       model,
       h.div.class('composer-actions').children(...actions),
     )
@@ -280,7 +324,7 @@ type Controls<M> = {
     readonly saving: boolean
     readonly failure: SettingsFailure | null
   }) => M
-  readonly attachments: AttachmentControls<M>
+  readonly images: ImageControls<M>
 }
 
 const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlots<M>) =>
@@ -319,6 +363,7 @@ const liveComposer = <M>(
     notice: controls.notice,
     submit: controls.submit,
     raised: [
+      composerImages(h, controls.images),
       messageField(h, {
         rows: 1,
         text: controls.text,
@@ -326,8 +371,8 @@ const liveComposer = <M>(
         readOnly: controls.sending,
         edit: controls.edit,
         submit: controls.submit,
+        images: controls.images,
       }),
-      attachmentList(h, controls.attachments),
       composerToolbar(
         h,
         ThreadModelMenu(h, {
@@ -344,7 +389,7 @@ const liveComposer = <M>(
           },
           onEmit: { ChangedSave: controls.changedSettingsSave },
         }),
-        controls.attachments,
+        controls.images,
         [
           controls.running ||
           (controls.stop !== undefined && controls.text.trim().length === 0 && !controls.sending)

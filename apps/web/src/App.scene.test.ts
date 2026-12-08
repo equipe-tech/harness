@@ -1,17 +1,20 @@
 import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import {
   CancelThreadRun,
+  PreviewImage,
   SendThreadInput,
-  UploadAttachments,
+  UploadImage,
 } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
@@ -203,13 +206,91 @@ test('shows the latest Stop failure only while its run is open', () => {
   view.expect(HtmlLocator.role('alert')).toHaveCount(0)
 })
 
+const png = (name: string) => new File(['image'], name, { type: 'image/png' })
+
 test('tells the user to select the images again when their upload fails', () => {
+  const image = png('image.png')
+
   scene({ ...thread, imageInput: true })
-    .change(HtmlLocator.label('Add attachment'), { files: [new File(['image'], 'image.png')] })
-    .expectExact(UploadAttachments)
-    .fail(UploadAttachments, new WorkspaceError({ reason: 'Unavailable' }))
+    .change(HtmlLocator.label('Add attachment'), { files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .fail(UploadImage, new WorkspaceError({ reason: 'Unavailable' }))
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Could not upload the images. Select them again to retry.')
+    .expect(HtmlLocator.role('img', { name: 'image.png' }))
+    .toBeAbsent()
+})
+
+const uploaded = (name: string, hex: string) => ({
+  ...imageAttachment,
+  id: AttachmentId.make(hex.repeat(64)),
+  name,
+})
+
+test('attaches pasted images up to the limit of four and names the first rejected file', () => {
+  const kept = ['1.png', '2.png', '3.png', '4.png'].map(png)
+  const extra = png('5.png')
+  const note = new File(['note'], 'note.txt', { type: 'text/plain' })
+  const add = HtmlLocator.label('Add attachment')
+
+  const view = scene({ ...thread, imageInput: true }).fire(draft, 'paste', {
+    text: '',
+    files: [...kept.slice(0, 1), note, ...kept.slice(1), extra],
+  })
+
+  kept.forEach((file) => view.expectMount(PreviewImage({ file })))
+
+  view
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Attach a PNG, JPEG, GIF, or WebP image.')
+    .expect(HtmlLocator.role('img', { name: '5.png' }))
+    .toBeAbsent()
+
+  kept.forEach((file, index) => view.resolve(UploadImage, uploaded(file.name, `${index}`)))
+
+  view
+    .expect(add)
+    .toBeDisabled()
+    .click(HtmlLocator.role('button', { name: 'Remove 1.png' }))
+    .expect(HtmlLocator.role('alert'))
+    .toHaveCount(0)
+    .fire(draft, 'paste', { text: '', files: [extra] })
+    .expectMount(PreviewImage({ file: extra }))
+    .resolve(UploadImage, uploaded(extra.name, '9'))
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Remove an attachment before adding more images.')
+    .expect(add)
+    .toBeDisabled()
+})
+
+test('drops an image anywhere over the open thread and removes it once uploaded', () => {
+  const image = png('shot.png')
+  const pasted = png('pasted.png')
+  const title = HtmlLocator.role('heading', { name: thread.title })
+  const remove = HtmlLocator.role('button', { name: 'Remove shot.png' })
+
+  scene({ ...thread, imageInput: true })
+    .fire(title, 'dragenter')
+    .expect(Locator.text('Drop images to attach'))
+    .toExist()
+    .drop(title, { files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .expect(remove)
+    .toBeAbsent()
+    .keepPending(UploadImage)
+    .fire(draft, 'paste', { text: '', files: [pasted] })
+    .expectMount(PreviewImage({ file: pasted }))
+    .expectExact(UploadImage, UploadImage)
+    .resolve(UploadImage, imageAttachment)
+    .resolve(UploadImage, uploaded(pasted.name, 'c'))
+    .fire(title, 'dragleave')
+    .expect(Locator.text('Drop images to attach'))
+    .toBeAbsent()
+    .click(remove)
+    .expect(HtmlLocator.role('img', { name: 'shot.png' }))
+    .toBeAbsent()
 })
 
 test('shows a placeholder until the detail of the selected thread arrives', () => {

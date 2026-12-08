@@ -4,10 +4,14 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
-import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import {
+  imageAttachment,
+  imageUpload,
+} from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
-import { SendThreadInput } from './workspace/components/Composer.ts'
+import { ImageKey } from './workspace/attachment-draft.ts'
+import { SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 
 const id = ThreadId.make('thread-retry')
 const first = InputId.make('first-input')
@@ -55,15 +59,21 @@ test('reuses the unconfirmed input ID until the sent text changes', () => {
 test('keeps the receipt ID when an upload adds no new attachment', () => {
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
+  const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
+
   story.send(AppMessage.EditedDraft({ id, text }))
 
-  story.send(AppMessage.UploadedAttachments({ id, attachments: [imageAttachment] }))
+  story.send(AppMessage.AddedImages({ id, images: [{ key: ImageKey.make('first'), file }] }))
+
+  story.resolve(UploadImage, imageAttachment)
 
   const sent = submit(story, first)
 
   story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
 
-  story.send(AppMessage.UploadedAttachments({ id, attachments: [imageAttachment] }))
+  story.send(AppMessage.AddedImages({ id, images: [{ key: ImageKey.make('again'), file }] }))
+
+  story.resolve(UploadImage, imageAttachment)
 
   const retried = submit(story, 'second-input')
 

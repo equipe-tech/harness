@@ -1,6 +1,5 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import type { AttachmentId } from '@harness/contracts/input-attachment'
 import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -14,7 +13,9 @@ import { AppMessage, idleStop } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { ModelPreferences } from './settings/model-preferences.ts'
-import { composer } from './workspace/components/Composer.ts'
+import { isUploading, pickedImages } from './workspace/attachment-draft.ts'
+import { composer, imageDropArea } from './workspace/components/Composer.ts'
+import type { ImageControls } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
@@ -215,7 +216,43 @@ const turnNavigator = (h: H, thread: ThreadDetail) => {
 const isLive = (workspace: WorkspaceResult) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview
 
-const threadArea = (h: H, workspace: WorkspaceResult, data: ThreadDetail, state: AppModel) => {
+const pendingQuestion = (thread: ThreadDetail) =>
+  thread.coordinator === undefined ? thread.pendingQuestion : undefined
+
+const imageControls = (
+  workspace: WorkspaceResult,
+  thread: ThreadDetail | undefined,
+  state: AppModel,
+): ImageControls<typeof AppMessage.Type> | undefined => {
+  if (thread === undefined || !isLive(workspace) || pendingQuestion(thread) !== undefined) {
+    return undefined
+  }
+
+  const draft = state.drafts[thread.id] ?? blankDraft
+  const saving = state.settingsSaves[thread.id]?.saving === true
+  const { id } = thread
+
+  return {
+    images: draft.images,
+    sending: draft.sending,
+    accepting:
+      thread.imageInput === true &&
+      thread.status !== 'Waiting' &&
+      thread.status !== 'Running' &&
+      !draft.sending &&
+      !saving,
+    add: (files) => AppMessage.AddedImages({ id, images: pickedImages(files) }),
+    remove: (key) => AppMessage.RemovedImage({ id, key }),
+  }
+}
+
+const threadArea = (
+  h: H,
+  workspace: WorkspaceResult,
+  data: ThreadDetail,
+  state: AppModel,
+  images: ImageControls<typeof AppMessage.Type> | undefined,
+) => {
   const live = isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
 
@@ -224,7 +261,7 @@ const threadArea = (h: H, workspace: WorkspaceResult, data: ThreadDetail, state:
       ? workerSlots(h, workspace, data, state)
       : { above: archivedNotice(h, archive) }
 
-  const question = data.coordinator === undefined ? data.pendingQuestion : undefined
+  const question = pendingQuestion(data)
   const stop = state.stops[data.id] ?? idleStop
 
   if (question !== undefined) {
@@ -234,35 +271,41 @@ const threadArea = (h: H, workspace: WorkspaceResult, data: ThreadDetail, state:
   return composer(
     h,
     data,
-    renderDraft(
-      workspace,
-      data,
-      state.drafts[data.id] ?? blankDraft,
-      stop,
-      state.settingsSaves[data.id] ?? idleSettingsSave,
-      archive,
-      state.preferences.models.picker,
-    ),
+    images &&
+      renderDraft(
+        data,
+        state.drafts[data.id] ?? blankDraft,
+        stop,
+        state.settingsSaves[data.id] ?? idleSettingsSave,
+        archive,
+        state.preferences.models.picker,
+        images,
+      ),
     slots,
   )
 }
 
-const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
+const threadView = (
+  h: H,
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  state: AppModel,
+  images: ImageControls<typeof AppMessage.Type> | undefined,
+) => {
   const data = openThread(thread, state.selected)
 
-  if (data) {
-    const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
-    const live = isLive(workspace)
-    const area = threadArea(h, workspace, data, state)
-
-    return [
-      conversation(h, data, live && !covered),
-      turnNavigator(h, data),
-      area.onMount(InsetTimeline()),
-    ]
+  if (data === undefined) {
+    return workspaceNotice(h, workspace, thread, state.selected)
   }
 
-  return workspaceNotice(h, workspace, thread, state.selected)
+  const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
+  const area = threadArea(h, workspace, data, state, images)
+
+  return [
+    conversation(h, data, isLive(workspace) && !covered),
+    turnNavigator(h, data),
+    area.onMount(InsetTimeline()),
+  ]
 }
 
 const homeSheet = (h: H, state: AppModel, project: string | null) => {
@@ -289,19 +332,26 @@ export const sheet = (h: H, workspace: WorkspaceResult, thread: ThreadResult, st
   }
 
   const detail = openThread(thread, state.selected)
+  const images = imageControls(workspace, detail, state)
 
-  return h.main
-    .class('sheet')
-    .children(
-      sheetHeader(
-        h,
-        state,
-        { title: summary?.title ?? detail?.title ?? 'Harness', summary, detail },
-        detail !== undefined && AsyncResult.isSuccess(workspace),
-        isLive(workspace),
-      ),
-      threadView(h, workspace, thread, state),
-    )
+  const { area, overlay } = imageDropArea(h, h.main.class('sheet'), {
+    images,
+    dragging: state.draggingFiles,
+    draggedIn: AppMessage.DraggedFilesIn(),
+    draggedOut: AppMessage.DraggedFilesOut(),
+  })
+
+  return area.children(
+    sheetHeader(
+      h,
+      state,
+      { title: summary?.title ?? detail?.title ?? 'Harness', summary, detail },
+      detail !== undefined && AsyncResult.isSuccess(workspace),
+      isLive(workspace),
+    ),
+    threadView(h, workspace, thread, state, images),
+    overlay,
+  )
 }
 
 const draftNotice = (
@@ -319,19 +369,16 @@ const draftNotice = (
 }
 
 const renderDraft = (
-  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
   thread: ThreadDetail,
   draft: ThreadDraft,
   stop: typeof Stop.Type,
   save: typeof SettingsSave.Type,
   archive: ArchiveChange,
   picker: ReadonlyArray<string> | null,
+  images: ImageControls<typeof AppMessage.Type>,
 ) => {
-  if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
-    return undefined
-  }
+  const locked = draft.sending || isUploading(draft) || save.saving || thread.status === 'Running'
 
-  const locked = draft.sending || draft.uploading || save.saving || thread.status === 'Running'
   const { id, runId } = thread
 
   return {
@@ -348,14 +395,6 @@ const renderDraft = (
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
     changedSettingsSave: (change: typeof SettingsSave.Type) =>
       AppMessage.ChangedSettingsSave({ id, ...change }),
-    attachments: {
-      attachments: draft.attachments,
-      uploading: draft.uploading,
-      locked,
-      canAttach: thread.imageInput === true && thread.status !== 'Waiting',
-      pick: (files: ReadonlyArray<File>) => AppMessage.PickedAttachments({ id: thread.id, files }),
-      remove: (attachmentId: AttachmentId) =>
-        AppMessage.RemovedAttachment({ id: thread.id, attachmentId }),
-    },
+    images,
   }
 }

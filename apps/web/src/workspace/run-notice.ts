@@ -1,7 +1,8 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
 
-import { attachmentFailureCopy, uploadFailureText } from './attachment-draft.ts'
+import { attachmentFailureCopy, limitNotice, uploadFailureText } from './attachment-draft.ts'
+import type { DraftImage } from './attachment-draft.ts'
 
 type Reason = WorkspaceError['reason']
 
@@ -41,7 +42,11 @@ const stopError: Record<Reason, string> = {
 
 export const runNotice = (
   thread: Pick<ThreadDetail, 'status' | 'runId' | 'failure'>,
-  draft: { readonly error: Reason | null; readonly uploadError: Reason | null },
+  draft: {
+    readonly error: Reason | null
+    readonly uploadError: Reason | null
+    readonly images: ReadonlyArray<DraftImage>
+  },
   stop: { readonly runId: RunId | null; readonly error: Reason | null },
 ) => {
   if (stop.error !== null && stop.runId === thread.runId) {
@@ -60,5 +65,5 @@ export const runNotice = (
     return thread.failure.message
   }
 
-  return thread.status === 'Failed' ? 'The run stopped before it finished.' : undefined
+  return thread.status === 'Failed' ? 'The run stopped before it finished.' : limitNotice(draft)
 }

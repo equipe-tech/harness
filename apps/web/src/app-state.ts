@@ -1,5 +1,5 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
+import { InputAttachment } from '@harness/contracts/input-attachment'
 import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
@@ -7,7 +7,7 @@ import { UiSchema } from 'effect/ui'
 import { Preferences } from './settings/preferences.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
-import { SelectedFiles } from './workspace/attachment-draft.ts'
+import { ImageKey, PickedImages } from './workspace/attachment-draft.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
@@ -30,10 +30,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedSidebar: {},
   PressedEscape: {},
   EditedDraft: { id: ThreadId, text: Schema.String },
-  PickedAttachments: { id: ThreadId, files: SelectedFiles },
-  UploadedAttachments: { id: ThreadId, attachments: Schema.Array(InputAttachment) },
-  FailedAttachments: { id: ThreadId, reason: WorkspaceError.fields.reason },
-  RemovedAttachment: { id: ThreadId, attachmentId: AttachmentId },
+  AddedImages: { id: ThreadId, images: PickedImages },
+  UploadedImage: { id: ThreadId, key: ImageKey, attachment: InputAttachment },
+  FailedImage: { id: ThreadId, key: ImageKey, reason: WorkspaceError.fields.reason },
+  RemovedImage: { id: ThreadId, key: ImageKey },
+  DraggedFilesIn: {},
+  DraggedFilesOut: {},
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
   RejectedDraft: { id: ThreadId, inputId: InputId, reason: WorkspaceError.fields.reason },
@@ -96,6 +98,7 @@ export const AppModel = Schema.Struct({
   search: Schema.NullOr(Schema.String),
   panelOpen: Schema.Boolean,
   composing: Schema.Boolean,
+  draggingFiles: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
   stops: Schema.Record(Schema.String, Stop),
   settingsSaves: Schema.Record(Schema.String, SettingsSave),
@@ -123,6 +126,7 @@ export const initialModel = (preferences: Preferences, backgroundImage: Blob | n
   search: null,
   panelOpen: false,
   composing: false,
+  draggingFiles: false,
   drafts: {},
   stops: {},
   settingsSaves: {},
