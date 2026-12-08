@@ -68,6 +68,20 @@ test('keeps a rejection and an upload failure on screen until the next add', () 
   expect(addedImages(finished, [picked('next')]).draft.uploadErrors).toEqual([])
 })
 
+test('keeps an upload failure on screen when another add starts before the other uploads finish', () => {
+  const added = addedImages(blankDraft, [picked('failed'), picked('pending')]).draft
+  const failed = failedImage(added, ImageKey.make('failed'), 'Unavailable')
+
+  const note = {
+    key: ImageKey.make('note'),
+    file: new File(['n'], 'n.txt', { type: 'text/plain' }),
+  }
+
+  const pasted = addedImages(failed, [picked('next'), note]).draft
+
+  expect(pasted.uploadErrors).toEqual(['Unavailable', 'InvalidAttachmentType'])
+})
+
 const upload = (draft: typeof blankDraft, key: string, hex: string) =>
   uploadedImage(
     addedImages(draft, [picked(key)]).draft,
