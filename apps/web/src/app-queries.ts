@@ -20,13 +20,15 @@ export const selectedId = (
       workspace.value.threads.find((thread) => !isWorker(thread) && !isArchived(thread))?.id)
     : undefined
 
-export const deletionTitle = (
+export const deletionThread = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
   prompt: AppModel['deletion'],
 ) =>
   (AsyncResult.isSuccess(workspace) &&
-    workspace.value.threads.find(({ id }) => id === prompt?.id)?.title) ||
-  'this thread'
+    workspace.value.threads.find(({ id }) => id === prompt?.id)) || {
+    title: 'This thread',
+    status: 'Idle' as const,
+  }
 
 export const shownThread = (thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>) =>
   AsyncResult.isSuccess(thread) ? thread.value.id : null

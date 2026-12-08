@@ -122,8 +122,8 @@ test('archives a sidebar row in place and opens the thread when the server refus
 })
 
 test('warns before deleting a worktree with uncommitted changes and leaves the thread on success', () => {
-  const dialog = HtmlLocator.role('alertdialog', { name: 'Delete thread?' })
-  const confirm = Locator.inside(dialog, HtmlLocator.role('button', { name: 'Delete' }))
+  const dialog = HtmlLocator.role('alertdialog', { name: 'Delete this thread?' })
+  const confirm = Locator.inside(dialog, HtmlLocator.role('button', { name: 'Delete thread' }))
 
   scene(id)
     .childEmit(Menu, 'thread-options', openOptions)
@@ -135,15 +135,11 @@ test('warns before deleting a worktree with uncommitted changes and leaves the t
       workers: 2,
       worktree: { path: '/work/worktrees/fix-the-composer', state: 'UncommittedChanges' },
     })
-    .expect(
-      Locator.text(
-        "Harness permanently deletes the history of “Fix the composer” and its 2 workers. You can't undo this.",
-      ),
-    )
+    .expect(Locator.text("Its messages, runs, and 2 workers go with it. This can't be undone."))
     .toExist()
     .expect(
       Locator.text(
-        'Harness also deletes its worktree, including its uncommitted changes. The branch stays.',
+        'Harness removes the worktree with its uncommitted changes and keeps its branch.',
       ),
     )
     .toExist()

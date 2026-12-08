@@ -7,7 +7,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 import { styleLength } from '#components/StyleLength'
 
 import {
-  deletionTitle,
+  deletionThread,
   liveSidebar,
   selectedId,
   shownThread,
@@ -439,7 +439,7 @@ export const AppNoDeps = Html.component({
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
         sheet(h, workspace, thread, state).attr('hidden', maximized ? '' : undefined),
         dock,
-        deletionDialog(h, model.deletion, deletionTitle(workspace, model.deletion), {
+        deletionDialog(h, model.deletion, deletionThread(workspace, model.deletion), {
           closed: AppMessage.ClosedDeletion(),
           confirmed: AppMessage.ConfirmedDelete(),
         }),

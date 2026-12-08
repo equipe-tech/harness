@@ -1,11 +1,13 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { AlertDialog } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { threadStatus } from '#components/ThreadStatus'
 
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { threadChangeFailureText } from './ThreadArchive.ts'
@@ -53,67 +55,84 @@ export const openedDeletion = (id: ThreadId): DeletionPrompt => ({
   error: null,
 })
 
-const workerCopy = (workers: number) => {
+type Thread = Pick<ThreadSummary, 'title' | 'status'>
+
+const consequence = (workers: number) => {
   if (workers === 0) {
-    return ''
+    return 'Its messages and runs go with it.'
   }
 
-  return workers === 1 ? ' and its worker' : ` and its ${workers} workers`
+  return workers === 1
+    ? 'Its messages, runs, and worker go with it.'
+    : `Its messages, runs, and ${workers} workers go with it.`
 }
 
-const worktreeCopy = (worktree: ThreadDeletion['worktree']) => {
-  if (worktree === null) {
-    return undefined
-  }
-
-  switch (worktree.state) {
-    case 'Clean':
-      return 'Harness also deletes its worktree. The branch stays.'
-    case 'UncommittedChanges':
-      return 'Harness also deletes its worktree, including its uncommitted changes. The branch stays.'
-    case 'UnreachableCommits':
-      return 'Harness also deletes its worktree, including commits that no branch holds.'
-    case 'Shared':
-      return 'The worktree stays because another thread uses it.'
-    case 'Unavailable':
-      return 'Harness cannot inspect the worktree and keeps it.'
-  }
+const worktreeCopy: Record<NonNullable<ThreadDeletion['worktree']>['state'], string> = {
+  Clean: 'Harness removes the worktree and keeps its branch.',
+  UncommittedChanges:
+    'Harness removes the worktree with its uncommitted changes and keeps its branch.',
+  UnreachableCommits: 'Harness removes the worktree with commits that no branch holds.',
+  Shared: 'The worktree stays because another thread uses it.',
+  Unavailable: 'Harness cannot inspect the worktree and keeps it.',
 }
 
 const losesWork = (worktree: ThreadDeletion['worktree']) =>
   worktree?.state === 'UncommittedChanges' || worktree?.state === 'UnreachableCommits'
+
+const shortPath = (path: string) => path.split('/').filter(Boolean).slice(-2).join('/')
 
 type DeletionActions<M> = {
   readonly closed: M
   readonly confirmed: M
 }
 
+const fact = <M>(h: Html.H<M>, label: string, value: string, full?: string) =>
+  h.div.class('dialog-fact').children(
+    h.dt(label),
+    h.dd
+      .class(full === undefined ? 'truncate' : 'dialog-mono truncate')
+      .attr('title', full)
+      .children(value),
+  )
+
+const facts = <M>(h: Html.H<M>, thread: Thread, impact: ThreadDeletion | null) =>
+  h.dl
+    .class('dialog-facts')
+    .children(
+      h.div
+        .class('dialog-subject')
+        .children(threadStatus(h, thread.status), h.dd.class('truncate').children(thread.title)),
+      impact !== null && impact.workers > 0 && fact(h, 'Workers', String(impact.workers)),
+      impact?.worktree &&
+        fact(h, 'Worktree', shortPath(impact.worktree.path), impact.worktree.path),
+    )
+
 const worktreeNotice = <M>(h: Html.H<M>, impact: ThreadDeletion | null) => {
   if (impact === null) {
-    return h.p.class('dialog-description').attr('role', 'status').children('Checking the worktree…')
+    return h.p.class('dialog-note').attr('role', 'status').children('Checking the worktree…')
   }
 
-  const copy = worktreeCopy(impact.worktree)
-
   return (
-    copy !== undefined &&
+    impact.worktree !== null &&
     h.p
-      .class(
-        losesWork(impact.worktree) ? 'dialog-description dialog-warning' : 'dialog-description',
-      )
-      .children(copy)
+      .class(losesWork(impact.worktree) ? 'dialog-note dialog-warning' : 'dialog-note')
+      .children(worktreeCopy[impact.worktree.state])
   )
 }
 
 const deletionError = <M>(h: Html.H<M>, error: DeletionPrompt['error'] | undefined) =>
-  error !== null &&
-  error !== undefined &&
-  h.p.class('dialog-error').attr('role', 'alert').children(threadChangeFailureText(error, 'delete'))
+  h.div
+    .class('dialog-status')
+    .children(
+      error !== null &&
+        error !== undefined &&
+        h.p.attr('role', 'alert').children(threadChangeFailureText(error, 'delete')),
+    )
 
 export const deletionDialog = <M>(
   h: Html.H<M>,
   prompt: DeletionPrompt | null,
-  title: string,
+  thread: Thread,
   actions: DeletionActions<M>,
 ) => {
   const impact = prompt?.impact ?? null
@@ -133,26 +152,31 @@ export const deletionDialog = <M>(
           dialog.backdrop(h.div.class('dialog-backdrop')),
           dialog.viewport(h.div.class('dialog-viewport')).children(
             dialog.popup(h.div.class('dialog')).children(
-              dialog.title(h.h2.class('dialog-title')).children('Delete thread?'),
-              dialog
-                .description(h.p.class('dialog-description'))
+              h.div
+                .class('dialog-header')
                 .children(
-                  `Harness permanently deletes the history of “${title}”${workerCopy(impact?.workers ?? 0)}. You can't undo this.`,
+                  dialog.title(h.h2.class('dialog-title')).children('Delete this thread?'),
+                  dialog
+                    .description(h.p.class('dialog-description'))
+                    .children(`${consequence(impact?.workers ?? 0)} This can't be undone.`),
                 ),
-              worktreeNotice(h, impact),
-              impact?.worktree && h.p.class('dialog-path').children(impact.worktree.path),
-              deletionError(h, prompt?.error),
-              h.div.class('dialog-actions').children(
-                dialog
-                  .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'secondary' }))))
-                  .disabled(sending)
-                  .children('Cancel'),
-                h.button
-                  .class(buttonClass({ variant: 'destructive' }))
-                  .attrs({ type: 'button', 'aria-busy': `${sending}` })
-                  .disabled(impact === null || sending)
-                  .on('click', actions.confirmed)
-                  .children('Delete'),
+              h.div
+                .class('dialog-body')
+                .children(facts(h, thread, impact), worktreeNotice(h, impact)),
+              h.div.class('dialog-footer').children(
+                deletionError(h, prompt?.error),
+                h.div.class('dialog-actions').children(
+                  dialog
+                    .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
+                    .disabled(sending)
+                    .children('Cancel'),
+                  h.button
+                    .class(buttonClass({ variant: 'destructive' }))
+                    .attrs({ type: 'button', 'aria-busy': `${sending}` })
+                    .disabled(impact === null || sending)
+                    .on('click', actions.confirmed)
+                    .children('Delete thread'),
+                ),
               ),
             ),
           ),
