@@ -191,7 +191,11 @@ test('follows the account that an earlier version saved in the legacy entry', as
   expect(observed.listed).toEqual([ChatGptAccountId.make('replacement-account'), second.accountId])
   expect(observed.legacy).not.toBeNull()
   expect(observed.replaced).toEqual(Option.none())
-  expect(observed.afterDelete).toEqual([ChatGptAccountId.make('replacement-account'), second.accountId])
+
+  expect(observed.afterDelete).toEqual([
+    ChatGptAccountId.make('replacement-account'),
+    second.accountId,
+  ])
 })
 
 test('refuses to sign out of every account when the account list is unreadable', async () => {
