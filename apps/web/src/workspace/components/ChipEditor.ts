@@ -1,4 +1,4 @@
-import { Effect, Equivalence, Queue, Schema, Stream } from 'effect'
+import { Effect, Queue, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -9,7 +9,7 @@ import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
 import { mentionChipClass, mentionThumbnailClass } from './MentionChip.ts'
 
 const ShownMessage = Schema.declare(Schema.is(MessageDraft), {
-  toEquivalence: () => Equivalence.strictEqual(),
+  toEquivalence: () => sameMessage,
 })
 
 const imageChips = (document: Document): ChipNodes<ChipTarget> => ({

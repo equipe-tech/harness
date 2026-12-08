@@ -25,6 +25,8 @@ import {
   uploadedImage,
   uploadFailureText,
 } from '../attachment-draft.ts'
+import type { PickedImage } from '../attachment-draft.ts'
+import { editedChips, submittedMentions, withChipsOfImages } from '../image-chips.ts'
 import { emptyMessage } from '../message-draft.ts'
 import { branchMenu, machineMenu, modelChoiceMenu, projectMenu } from '../new-chat-menus.ts'
 import {
@@ -47,6 +49,7 @@ import {
   composerFrame,
   composerImages,
   composerToolbar,
+  fieldDrop,
   imageDropArea,
   sendButton,
   UploadImage,
@@ -209,10 +212,13 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
     $.model,
   )
 
+  const mentions = submittedMentions($.model)
+
   const input = retriedCreate($.model.submitted, {
     inputId: newInputId,
     text: $.model.message.text,
     ...($.model.images.length > 0 && { attachmentIds: attachmentIds($.model) }),
+    ...(mentions.length > 0 && { mentions }),
     project,
     checkout,
     model,
@@ -232,6 +238,16 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
     ),
   )
 })
+
+const uploadImages = (uploads: ReadonlyArray<PickedImage>) =>
+  uploads.map(({ key, file }) =>
+    UploadImage.make({ file }).pipe(
+      Command.match({
+        onSuccess: (attachment) => NewChatMessage.UploadedImage({ key, attachment }),
+        onFailure: ({ reason }) => NewChatMessage.FailedImage({ key, reason }),
+      }),
+    ),
+  )
 
 const submit = () =>
   NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) })
@@ -280,7 +296,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           readOnly: model.sending,
           edit: (message) => NewChatMessage.EditedDraft({ message }),
           submit,
-          drop: undefined,
+          drop: fieldDrop(images),
         }),
         composerToolbar(h, modelChoiceMenu(h, data, model, chosen), images, [
           settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),
@@ -324,24 +340,20 @@ export const NewChatNoDeps = NewChatDef.make({
     settings: null,
   }),
   update: {
-    EditedDraft: ($, { message }) => $.evolve({ message, error: null }),
+    EditedDraft: ($, { message }) => {
+      const { draft, uploads } = editedChips($.model, message)
+
+      return $.evolve(draft).run(...uploadImages(uploads))
+    },
     AddedImages: ($, { images }) => {
       const { draft, uploads } = addedImages($.model, images)
 
-      return $.evolve({ ...draft, draggingFiles: false }).run(
-        ...uploads.map(({ key, file }) =>
-          UploadImage.make({ file }).pipe(
-            Command.match({
-              onSuccess: (attachment) => NewChatMessage.UploadedImage({ key, attachment }),
-              onFailure: ({ reason }) => NewChatMessage.FailedImage({ key, reason }),
-            }),
-          ),
-        ),
-      )
+      return $.evolve({ ...draft, draggingFiles: false }).run(...uploadImages(uploads))
     },
     UploadedImage: ($, { key, attachment }) => $.evolve(uploadedImage($.model, key, attachment)),
-    FailedImage: ($, { key, reason }) => $.evolve(failedImage($.model, key, reason)),
-    RemovedImage: ($, { key }) => $.evolve(removedImage($.model, key)),
+    FailedImage: ($, { key, reason }) =>
+      $.evolve(withChipsOfImages(failedImage($.model, key, reason))),
+    RemovedImage: ($, { key }) => $.evolve(withChipsOfImages(removedImage($.model, key))),
     DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
     DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
     SubmittedDraft: submittedDraft,

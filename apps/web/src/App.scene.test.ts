@@ -105,8 +105,8 @@ test('names the project, branch, and host of the thread in the title bar', () =>
 
 const typed = (text: string) => ({ text, mentions: [] })
 
-const editor = (value: MessageDraft, readOnly: boolean) =>
-  ChipEditor({ value, readOnly, acceptsImages: false })
+const editor = (value: MessageDraft, readOnly: boolean, acceptsImages = false) =>
+  ChipEditor({ value, readOnly, acceptsImages })
 
 test('sends the draft on Enter, keeps Shift+Enter for a new line, and clears it once accepted', () => {
   const view = scene(thread)
@@ -225,7 +225,7 @@ const png = (name: string) => new File(['image'], name, { type: 'image/png' })
 const add = HtmlLocator.label('Add attachment')
 
 const imageScene = () =>
-  scene({ ...thread, imageInput: true }).expectMount(editor(emptyMessage, false))
+  scene({ ...thread, imageInput: true }).expectMount(editor(emptyMessage, false, true))
 
 test('tells the user to select the images again when their upload fails', () => {
   const image = png('image.png')
@@ -320,7 +320,7 @@ test('sends an image without text on Enter and offers Send instead of Stop for a
   const send = HtmlLocator.role('button', { name: 'Send message' })
 
   const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
-    .expectMount(editor(emptyMessage, false))
+    .expectMount(editor(emptyMessage, false, true))
     .expect(send)
     .toBeAbsent()
     .change(add, { files: [image] })

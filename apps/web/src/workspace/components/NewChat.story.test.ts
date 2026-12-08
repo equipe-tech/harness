@@ -8,6 +8,7 @@ import { Story } from 'effect/ui/testing'
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { ImageKey } from '../attachment-draft.ts'
+import { ChipTarget } from '../message-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { UploadImage } from './Composer.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
@@ -155,6 +156,48 @@ test('creates the chat from an image without text', () => {
 
   expect(story.pending.map(({ command }) => command.args)).toMatchObject([
     { inputId: 'input', text: '', attachmentIds: [imageAttachment.id] },
+  ])
+})
+
+test('creates the chat with an image chip as a mention of its attachment', () => {
+  const image = new File(['image'], imageAttachment.name, { type: 'image/png' })
+  const target = ChipTarget.Image({ key: ImageKey.make('dropped'), file: image })
+
+  const story = Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+
+  story.send(
+    NewChatMessage.EditedDraft({
+      message: {
+        text: `${imageAttachment.name} `,
+        mentions: [{ start: 0, end: imageAttachment.name.length, target }],
+      },
+    }),
+  )
+
+  story.expectExact(UploadImage).resolve(UploadImage, imageAttachment)
+
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
+
+  story.expectExact(CreateThread)
+
+  expect(story.pending.map(({ command }) => command.args)).toMatchObject([
+    {
+      text: `${imageAttachment.name} `,
+      attachmentIds: [imageAttachment.id],
+      mentions: [
+        {
+          start: 0,
+          end: imageAttachment.name.length,
+          target: { _tag: 'Image', attachmentId: imageAttachment.id },
+        },
+      ],
+    },
   ])
 })
 

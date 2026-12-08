@@ -35,12 +35,6 @@ export const updateDraft = (
   edit: (draft: ThreadDraft) => ThreadDraft,
 ) => ({ ...drafts, [id]: edit(drafts[id] ?? blankDraft) })
 
-export const editedMessage = (draft: ThreadDraft, message: MessageDraft): ThreadDraft => ({
-  ...draft,
-  message,
-  error: null,
-})
-
 export const draftBlocked = (draft: ThreadDraft, busy: boolean) =>
   busy ||
   draft.sending ||

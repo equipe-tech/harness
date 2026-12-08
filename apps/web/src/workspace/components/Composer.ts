@@ -139,6 +139,11 @@ export type ImageControls<M> = {
   readonly draggedOut: M
 }
 
+export const fieldDrop = <M>(controls: ImageControls<M>) =>
+  controls.accepting
+    ? { draggedIn: controls.draggedIn, draggedOut: controls.draggedOut }
+    : undefined
+
 const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
   controls === undefined
     ? ''
@@ -372,7 +377,7 @@ const liveComposer = <M>(
         readOnly: controls.sending,
         edit: controls.edit,
         submit: controls.submit,
-        drop: undefined,
+        drop: fieldDrop(controls.images),
       }),
       composerToolbar(
         h,

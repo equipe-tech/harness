@@ -34,6 +34,7 @@ import {
   removedImage,
   uploadedImage,
 } from './workspace/attachment-draft.ts'
+import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import {
@@ -49,6 +50,7 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
+import { editedChips, submittedMentions, withChipsOfImages } from './workspace/image-chips.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
@@ -63,7 +65,6 @@ import {
 import {
   blankDraft,
   draftBlocked,
-  editedMessage,
   retriedThreadInput,
   updateDraft,
 } from './workspace/thread-draft.ts'
@@ -79,6 +80,16 @@ import {
   overlaidPanelQuery,
   startedResize,
 } from './workspace/worker-panel.ts'
+
+const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) =>
+  uploads.map(({ key, file }) =>
+    UploadImage.make({ file }).pipe(
+      Command.match({
+        onSuccess: (attachment) => AppMessage.UploadedImage({ id, key, attachment }),
+        onFailure: ({ reason }) => AppMessage.FailedImage({ id, key, reason }),
+      }),
+    ),
+  )
 
 export const AppNoDeps = Html.component({
   name: 'App',
@@ -138,10 +149,13 @@ export const AppNoDeps = Html.component({
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
-    EditedDraft: ($, { id, message }) =>
-      $.evolve({
-        drafts: (drafts) => updateDraft(drafts, id, (draft) => editedMessage(draft, message)),
-      }),
+    EditedDraft: ($, { id, message }) => {
+      const { draft, uploads } = editedChips($.model.drafts[id] ?? blankDraft, message)
+
+      return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: draft }) }).run(
+        ...uploadImages(id, uploads),
+      )
+    },
     AddedImages: ($, { id, images }) => {
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
 
@@ -149,16 +163,7 @@ export const AppNoDeps = Html.component({
         drafts: (drafts) => ({ ...drafts, [id]: draft }),
         draggingFiles: false,
         archives: (archives) => withoutArchiveError(archives, id),
-      }).run(
-        ...uploads.map(({ key, file }) =>
-          UploadImage.make({ file }).pipe(
-            Command.match({
-              onSuccess: (attachment) => AppMessage.UploadedImage({ id, key, attachment }),
-              onFailure: ({ reason }) => AppMessage.FailedImage({ id, key, reason }),
-            }),
-          ),
-        ),
-      )
+      }).run(...uploadImages(id, uploads))
     },
     UploadedImage: ($, { id, key, attachment }) =>
       $.evolve({
@@ -167,11 +172,13 @@ export const AppNoDeps = Html.component({
       }),
     FailedImage: ($, { id, key, reason }) =>
       $.evolve({
-        drafts: (drafts) => updateDraft(drafts, id, (draft) => failedImage(draft, key, reason)),
+        drafts: (drafts) =>
+          updateDraft(drafts, id, (draft) => withChipsOfImages(failedImage(draft, key, reason))),
       }),
     RemovedImage: ($, { id, key }) =>
       $.evolve({
-        drafts: (drafts) => updateDraft(drafts, id, (draft) => removedImage(draft, key)),
+        drafts: (drafts) =>
+          updateDraft(drafts, id, (draft) => withChipsOfImages(removedImage(draft, key))),
       }),
     DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
     DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
@@ -184,11 +191,14 @@ export const AppNoDeps = Html.component({
         return $.model
       }
 
+      const mentions = submittedMentions(draft)
+
       const input = retriedThreadInput(draft.submitted, {
         id,
         inputId: newInputId,
         text: draft.message.text,
         ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
+        ...(mentions.length > 0 && { mentions }),
       })
 
       const { inputId } = input

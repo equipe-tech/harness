@@ -1,0 +1,65 @@
+import { mentionsFit } from '@harness/contracts/mention'
+import type { Mention } from '@harness/contracts/mention'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+
+import { addedImages, removedImage } from './attachment-draft.ts'
+import type { DraftImage, PickedImage } from './attachment-draft.ts'
+import { withoutChips } from './chip-text.ts'
+import type { MessageDraft } from './message-draft.ts'
+
+type ChipDraft = {
+  readonly message: MessageDraft
+  readonly images: ReadonlyArray<DraftImage>
+  readonly uploadErrors: ReadonlyArray<WorkspaceError['reason']>
+  readonly sending: boolean
+  readonly error: WorkspaceError['reason'] | null
+}
+
+const chipKeys = (message: MessageDraft) => message.mentions.map(({ target }) => target.key)
+
+export const withChipsOfImages = <D extends ChipDraft>(draft: D): D => {
+  const kept = new Set(draft.images.map(({ key }) => key))
+  const message = withoutChips(draft.message, ({ key }) => !kept.has(key))
+
+  return message === draft.message ? draft : { ...draft, message }
+}
+
+export const editedChips = <D extends ChipDraft>(draft: D, message: MessageDraft) => {
+  const kept = new Set(chipKeys(message))
+
+  const trimmed = chipKeys(draft.message)
+    .filter((key) => !kept.has(key))
+    .reduce(removedImage, { ...draft, message, error: null })
+
+  const present = new Set(trimmed.images.map(({ key }) => key))
+
+  const arrived: ReadonlyArray<PickedImage> = message.mentions
+    .filter(({ target }) => !present.has(target.key))
+    .map(({ target }) => ({ key: target.key, file: target.file }))
+
+  const { draft: added, uploads } = addedImages(trimmed, arrived)
+
+  return { draft: withChipsOfImages(added), uploads }
+}
+
+export const submittedMentions = (draft: Pick<ChipDraft, 'message' | 'images'>) => {
+  const { text } = draft.message
+
+  const uploaded = new Map(
+    draft.images.flatMap((image) =>
+      image._tag === 'Uploaded' ? [[image.key, image.attachment] as const] : [],
+    ),
+  )
+
+  return draft.message.mentions.flatMap(({ start, end, target }): ReadonlyArray<Mention> => {
+    const attachment = uploaded.get(target.key)
+
+    if (attachment === undefined) {
+      return []
+    }
+
+    const mention: Mention = { start, end, target: { _tag: 'Image', attachmentId: attachment.id } }
+
+    return mentionsFit(text, [mention], [attachment]) ? [mention] : []
+  })
+}

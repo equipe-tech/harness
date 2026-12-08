@@ -13,6 +13,7 @@ import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
 import { SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
+import { ChipTarget } from './workspace/message-draft.ts'
 
 const id = ThreadId.make('thread-retry')
 const first = InputId.make('first-input')
@@ -164,4 +165,42 @@ test('expands a collapsed sidebar when the search shortcut opens search', () => 
   story.send(AppMessage.ToggledSearch())
 
   expect([opened, story.model.rail.collapsed]).toEqual([{ search: '', collapsed: false }, false])
+})
+
+test('sends an image chip as a mention and retries it with the same input ID', () => {
+  const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
+  const key = ImageKey.make('pasted')
+  const label = `See ${imageUpload.name}`
+
+  story.send(
+    AppMessage.EditedDraft({
+      id,
+      message: {
+        text: label,
+        mentions: [
+          { start: 4, end: label.length, target: ChipTarget.Image({ key, file: imageFile }) },
+        ],
+      },
+    }),
+  )
+
+  story.expectExact(UploadImage).resolve(UploadImage, imageAttachment)
+
+  const sent = submit(story, first)
+
+  story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+
+  const retried = submit(story, 'second-input')
+
+  expect(sent).toEqual({
+    id,
+    inputId: first,
+    text: label,
+    attachmentIds: [imageAttachment.id],
+    mentions: [
+      { start: 4, end: label.length, target: { _tag: 'Image', attachmentId: imageAttachment.id } },
+    ],
+  })
+
+  expect(retried).toEqual(sent)
 })
