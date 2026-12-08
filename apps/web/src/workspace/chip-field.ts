@@ -15,11 +15,14 @@ import type { EditHistory, EditKind } from './edit-history.ts'
 
 type FieldFlags = { readonly readOnly: boolean; readonly acceptsFiles: boolean }
 
+export type FieldCaret = TextRange | null
+
 type FieldOptions<T> = {
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
   readonly chips: ChipNodes<T>
   readonly fileChips: (files: ReadonlyArray<File>) => ReadonlyArray<ChipLabel<T>>
-  readonly changed: (value: ChipText<T>) => void
+  readonly changed: (value: ChipText<T>, caret: FieldCaret) => void
+  readonly moved: (caret: FieldCaret) => void
 }
 
 type ChipField<T> = {
@@ -56,6 +59,14 @@ const lineBreaks = new Set(['insertLineBreak', 'insertParagraph'])
 
 const isModified = (event: KeyboardEvent) => event.metaKey || event.ctrlKey
 
+const sameCaret = (first: FieldCaret | undefined, second: FieldCaret) =>
+  first === second ||
+  (first !== undefined &&
+    first !== null &&
+    second !== null &&
+    first.start === second.start &&
+    first.end === second.end)
+
 const arrows = new Map<string, -1 | 1>([
   ['ArrowLeft', -1],
   ['ArrowRight', 1],
@@ -76,6 +87,7 @@ export const attachChipField = <T>(
   let composing = false
   let held: Held<T> | undefined
   let flags = initialFlags
+  let reported: FieldCaret | undefined
 
   const observer = new MutationObserver(() => {
     if (!composing) {
@@ -99,10 +111,25 @@ export const attachChipField = <T>(
     paint()
   }
 
+  const caretNow = (): FieldCaret =>
+    document.activeElement === node ? { start: selection.start, end: selection.end } : null
+
+  const tell = (caret: FieldCaret) => {
+    if (!sameCaret(reported, caret)) {
+      reported = caret
+
+      options.moved(caret)
+    }
+  }
+
+  const report = () => tell(caretNow())
+
   const emit = () => {
     sent = [...sent, value]
 
-    options.changed(value)
+    reported = caretNow()
+
+    options.changed(value, reported)
   }
 
   const commitEdit = (edited: Edited<T>, kind: EditKind) => {
@@ -227,6 +254,8 @@ export const attachChipField = <T>(
           selection = moved(arrow, event.shiftKey)
 
           surface.place(selection)
+
+          report()
         }
   }
 
@@ -255,6 +284,8 @@ export const attachChipField = <T>(
     } else {
       surface.place(selection)
     }
+
+    report()
   }
 
   const insertFiles = (files: ReadonlyArray<File>, at: TextRange) => {
@@ -343,6 +374,8 @@ export const attachChipField = <T>(
     sent = []
 
     show({ value: next, selection: mappedSelection(value, next, selection) })
+
+    report()
   }
 
   const onCompositionEnd = (event: CompositionEvent) => {
@@ -382,9 +415,15 @@ export const attachChipField = <T>(
 
   node.addEventListener('compositionend', onCompositionEnd, { signal })
 
+  node.addEventListener('focus', report, { signal })
+
+  node.addEventListener('blur', () => tell(null), { signal })
+
   document.addEventListener('selectionchange', onSelectionChange, { signal })
 
   paint()
+
+  report()
 
   observer.observe(node, { childList: true, characterData: true, subtree: true })
 

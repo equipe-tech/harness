@@ -1,19 +1,25 @@
-import { ThreadId } from '@harness/contracts/ids'
-import { Layer, Schema, Stream } from 'effect'
+import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
-import { Html, HtmlSubscription } from 'effect/ui/html'
+import { HtmlSubscription } from 'effect/ui/html'
 
 import { styleLength } from '#components/StyleLength'
 
-import { content, navigation } from './app-navigation.ts'
 import {
-  createdThreadListed,
-  deletionThread,
-  selectedId,
-  shownThread,
-  workspaceQueries,
-} from './app-queries.ts'
+  changedModelMenu,
+  closedDrawer,
+  editedDraft,
+  highlightedDrawerRow,
+  movedCaret,
+  ranCommand,
+  requestedArchive,
+  requestedStop,
+  startedChat,
+  uploadImages,
+} from './app-composer.ts'
+import { AppDef } from './app-definition.ts'
+import { content, navigation } from './app-navigation.ts'
+import { createdThreadListed, deletionThread, selectedId } from './app-queries.ts'
 import {
   alertCommands,
   openedSettings,
@@ -22,10 +28,10 @@ import {
   threadStatusSubscription,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
-import { AppMessage, AppModel, idleStop, initialModel } from './app-state.ts'
+import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
-import { defaultPreferences, Preferences } from './settings/preferences.ts'
+import { defaultPreferences } from './settings/preferences.ts'
 import { threadStatuses } from './settings/thread-alerts.ts'
 import {
   addedImages,
@@ -34,7 +40,6 @@ import {
   removedImage,
   uploadedImage,
 } from './workspace/attachment-draft.ts'
-import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import {
@@ -50,7 +55,7 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
-import { editedChips, submittedMentions, withChipsOfImages } from './workspace/image-chips.ts'
+import { submittedMentions, withChipsOfImages } from './workspace/image-chips.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
@@ -81,27 +86,7 @@ import {
   startedResize,
 } from './workspace/worker-panel.ts'
 
-const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) =>
-  uploads.map(({ key, file }) =>
-    UploadImage.make({ file }).pipe(
-      Command.match({
-        onSuccess: (attachment) => AppMessage.UploadedImage({ id, key, attachment }),
-        onFailure: ({ reason }) => AppMessage.FailedImage({ id, key, reason }),
-      }),
-    ),
-  )
-
-export const AppNoDeps = Html.component({
-  name: 'App',
-  props: Schema.Struct({
-    selected: Schema.NullOr(ThreadId),
-    initialPreferences: Schema.optionalKey(Preferences),
-    initialBackground: Schema.optionalKey(Schema.NullOr(Schema.instanceOf(Blob))),
-  }),
-  model: AppModel,
-  message: AppMessage,
-  queries: workspaceQueries,
-}).make({
+export const AppNoDeps = AppDef.make({
   init: ($) =>
     initialModel(
       $.props.initialPreferences ?? defaultPreferences,
@@ -118,14 +103,7 @@ export const AppNoDeps = Html.component({
         workerPanel: closedPanel,
         settings: null,
       }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
-    StartedChat: ($) =>
-      $.evolve({
-        composing: true,
-        panelOpen: false,
-        search: null,
-        workerPanel: closedPanel,
-        settings: null,
-      }),
+    StartedChat: startedChat,
     CreatedThread: ($, { id }) =>
       $.evolve({ selected: id, created: id, composing: false, workerPanel: closedPanel }).run(
         RememberThread.make({ id }).pipe(Command.asNoop),
@@ -149,13 +127,12 @@ export const AppNoDeps = Html.component({
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
-    EditedDraft: ($, { id, message }) => {
-      const { draft, uploads } = editedChips($.model.drafts[id] ?? blankDraft, message)
-
-      return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: draft }) }).run(
-        ...uploadImages(id, uploads),
-      )
-    },
+    EditedDraft: editedDraft,
+    MovedCaret: movedCaret,
+    HighlightedDrawerRow: highlightedDrawerRow,
+    ClosedDrawer: closedDrawer,
+    RanCommand: ranCommand,
+    ChangedModelMenu: changedModelMenu,
     AddedImages: ($, { id, images }) => {
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
 
@@ -238,25 +215,7 @@ export const AppNoDeps = Html.component({
             : drafts
         },
       }),
-    RequestedStop: ($, { id, runId }) =>
-      $.model.stops[id]?.sending === true
-        ? $.model
-        : $.evolve({
-            drafts: (drafts) => {
-              const draft = drafts[id]
-
-              return draft === undefined ? drafts : { ...drafts, [id]: { ...draft, error: null } }
-            },
-            stops: (stops) => ({ ...stops, [id]: { runId, sending: true, error: null } }),
-            archives: (archives) => withoutArchiveError(archives, id),
-          }).run(
-            CancelThreadRun.make({ id, runId }).pipe(
-              Command.match({
-                onSuccess: () => AppMessage.StoppedRun({ id, runId }),
-                onFailure: ({ reason }) => AppMessage.FailedStop({ id, runId, reason }),
-              }),
-            ),
-          ),
+    RequestedStop: requestedStop,
     StoppedRun: ($, { id, runId }) =>
       $.evolve({
         stops: (stops) => (stops[id]?.runId === runId ? { ...stops, [id]: idleStop } : stops),
@@ -270,22 +229,7 @@ export const AppNoDeps = Html.component({
       }),
     ChangedSettingsSave: ($, { id, saving, failure }) =>
       $.evolve({ settingsSaves: (saves) => ({ ...saves, [id]: { saving, failure } }) }),
-    RequestedArchive: ($, { id }) =>
-      $.model.archives[id]?.sending === true
-        ? $.evolve({ threadOptions: false })
-        : $.evolve({
-            selected: (selected) => selected ?? shownThread($.queries.thread),
-            threadOptions: false,
-            archives: (archives) =>
-              changedArchive(archives, id, { sending: true, worktree: null, error: null }),
-          }).run(
-            ArchiveThread.make({ id }).pipe(
-              Command.match({
-                onSuccess: (worktree) => AppMessage.ArchivedThread({ id, worktree }),
-                onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
-              }),
-            ),
-          ),
+    RequestedArchive: requestedArchive,
     ArchivedThread: ($, { id, worktree }) =>
       $.evolve({
         archives: (archives) => changedArchive(archives, id, { sending: false, worktree }),

@@ -11,6 +11,7 @@ import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fix
 import { InsetTimeline } from './app-sheet.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { PreviewImage } from './workspace/components/PreviewImage.ts'
@@ -103,7 +104,11 @@ test('names the project, branch, and host of the thread in the title bar', () =>
     .toHaveAttribute('title', '/work/harness')
 })
 
-const typed = (text: string) => ({ text, mentions: [] })
+const typed = (text: string): FieldChange => ({
+  _tag: 'Edited',
+  message: { text, mentions: [] },
+  caret: null,
+})
 
 const editor = (value: MessageDraft, readOnly: boolean, acceptsImages = false) =>
   ChipEditor({ value, readOnly, acceptsImages })

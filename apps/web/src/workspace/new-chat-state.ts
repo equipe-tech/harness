@@ -17,6 +17,10 @@ import {
   isUploading,
   PickedImages,
 } from './attachment-draft.ts'
+import { openDrawer } from './components/ComposerDrawer.ts'
+import { CommandName, commandRows } from './composer-commands.ts'
+import type { ComposerCommand } from './composer-commands.ts'
+import { Caret, closedTrigger, Trigger } from './composer-trigger.ts'
 import { inputRetry } from './input-retry.ts'
 import { MessageDraft } from './message-draft.ts'
 import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
@@ -29,7 +33,11 @@ type Menu = typeof Menu.Type
 const Reason = WorkspaceError.fields.reason
 
 export const NewChatMessage = UiSchema.TaggedEnum({
-  EditedDraft: { message: MessageDraft },
+  EditedDraft: { message: MessageDraft, caret: Caret },
+  MovedCaret: { caret: Caret },
+  HighlightedDrawerRow: { row: Schema.Int },
+  ClosedDrawer: {},
+  RanCommand: { name: CommandName },
   AddedImages: { images: PickedImages },
   UploadedImage: { key: ImageKey, attachment: InputAttachment },
   FailedImage: { key: ImageKey, reason: Reason },
@@ -49,8 +57,11 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   PickedModelSettings: { settings: ModelSettings },
 })
 
+export type NewChatMessage = typeof NewChatMessage.Type
+
 export const NewChatModel = Schema.Struct({
   message: MessageDraft,
+  trigger: Trigger,
   submitted: Schema.NullOr(CreateThread),
   sending: Schema.Boolean,
   ...attachmentDraftFields,
@@ -186,3 +197,36 @@ export const projectHint = (projects: ReadonlyArray<ProjectChoice>, project: Pro
   projects.filter(({ name }) => name === project.name).length > 1
     ? project.path.split('/').at(-2)
     : undefined
+
+export const newChatCommands: ReadonlyArray<
+  ComposerCommand<NewChatModel, Extract<NewChatMessage, { readonly _tag: 'RequestedOpenMenu' }>>
+> = [
+  {
+    name: 'model',
+    description: 'Switch the model of this chat',
+    run: (model) =>
+      model.sending ? undefined : NewChatMessage.RequestedOpenMenu({ menu: 'Model' }),
+  },
+]
+
+export const newChatDrawer = (model: NewChatModel) =>
+  openDrawer<NewChatMessage>(
+    model.sending ? closedTrigger : model.trigger,
+    {
+      '/': (query) => ({
+        groups: [
+          {
+            label: 'Commands',
+            rows: commandRows(newChatCommands, model, query, (name) =>
+              NewChatMessage.RanCommand({ name }),
+            ),
+          },
+        ],
+        empty: 'No matching command',
+      }),
+    },
+    {
+      highlighted: (row) => NewChatMessage.HighlightedDrawerRow({ row }),
+      closed: NewChatMessage.ClosedDrawer(),
+    },
+  )

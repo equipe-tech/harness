@@ -1,0 +1,164 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import { AsyncResult } from 'effect/reactivity'
+import { Command } from 'effect/ui'
+
+import { threadCommandContext, threadCommands } from './app-commands.ts'
+import type { ThreadCommandMessage } from './app-commands.ts'
+import { AppDef } from './app-definition.ts'
+import { shownThread } from './app-queries.ts'
+import { AppMessage } from './app-state.ts'
+import type { PickedImage } from './workspace/attachment-draft.ts'
+import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
+import {
+  ArchiveThread,
+  changedArchive,
+  withoutArchiveError,
+} from './workspace/components/ThreadArchive.ts'
+import { commandMessage } from './workspace/composer-commands.ts'
+import {
+  closedTrigger,
+  dismissedTrigger,
+  highlightedRow,
+  nextTrigger,
+  withoutTriggerText,
+} from './workspace/composer-trigger.ts'
+import type { Trigger } from './workspace/composer-trigger.ts'
+import { editedChips } from './workspace/image-chips.ts'
+import { blankDraft } from './workspace/thread-draft.ts'
+import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { closedPanel } from './workspace/worker-panel.ts'
+
+type Update = Parameters<typeof startedChat>[0]
+
+export const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) =>
+  uploads.map(({ key, file }) =>
+    UploadImage.make({ file }).pipe(
+      Command.match({
+        onSuccess: (attachment) => AppMessage.UploadedImage({ id, key, attachment }),
+        onFailure: ({ reason }) => AppMessage.FailedImage({ id, key, reason }),
+      }),
+    ),
+  )
+
+export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret }) => {
+  const current = $.model.drafts[id] ?? blankDraft
+  const { draft, uploads } = editedChips(current, message)
+  const trigger = nextTrigger(current.trigger, message, caret)
+
+  return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger } }) }).run(
+    ...uploadImages(id, uploads),
+  )
+})
+
+const withTrigger = ($: Update, id: ThreadId, next: (draft: ThreadDraft) => Trigger) => {
+  const draft = $.model.drafts[id] ?? blankDraft
+  const trigger = next(draft)
+
+  return trigger === draft.trigger
+    ? $.model
+    : $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger } }) })
+}
+
+export const movedCaret = AppDef.update('MovedCaret', ($, { id, caret }) =>
+  withTrigger($, id, (draft) => nextTrigger(draft.trigger, draft.message, caret)),
+)
+
+export const highlightedDrawerRow = AppDef.update('HighlightedDrawerRow', ($, { id, row }) =>
+  withTrigger($, id, (draft) => highlightedRow(draft.trigger, row)),
+)
+
+export const closedDrawer = AppDef.update('ClosedDrawer', ($, { id }) =>
+  withTrigger($, id, (draft) => dismissedTrigger(draft.trigger)),
+)
+
+export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open }) =>
+  $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),
+)
+
+export const startedChat = AppDef.update('StartedChat', ($) =>
+  $.evolve({
+    composing: true,
+    panelOpen: false,
+    search: null,
+    workerPanel: closedPanel,
+    settings: null,
+  }),
+)
+
+export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =>
+  $.model.stops[id]?.sending === true
+    ? $.model
+    : $.evolve({
+        drafts: (drafts) => {
+          const draft = drafts[id]
+
+          return draft === undefined ? drafts : { ...drafts, [id]: { ...draft, error: null } }
+        },
+        stops: (stops) => ({ ...stops, [id]: { runId, sending: true, error: null } }),
+        archives: (archives) => withoutArchiveError(archives, id),
+      }).run(
+        CancelThreadRun.make({ id, runId }).pipe(
+          Command.match({
+            onSuccess: () => AppMessage.StoppedRun({ id, runId }),
+            onFailure: ({ reason }) => AppMessage.FailedStop({ id, runId, reason }),
+          }),
+        ),
+      ),
+)
+
+export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) =>
+  $.model.archives[id]?.sending === true
+    ? $.evolve({ threadOptions: false })
+    : $.evolve({
+        selected: (selected) => selected ?? shownThread($.queries.thread),
+        threadOptions: false,
+        archives: (archives) =>
+          changedArchive(archives, id, { sending: true, worktree: null, error: null }),
+      }).run(
+        ArchiveThread.make({ id }).pipe(
+          Command.match({
+            onSuccess: (worktree) => AppMessage.ArchivedThread({ id, worktree }),
+            onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
+          }),
+        ),
+      ),
+)
+
+const commandStep = ($: Update, message: ThreadCommandMessage) => {
+  switch (message._tag) {
+    case 'ChangedModelMenu':
+      return changedModelMenu($, message)
+    case 'RequestedStop':
+      return requestedStop($, message)
+    case 'RequestedArchive':
+      return requestedArchive($, message)
+    case 'StartedChat':
+      return startedChat($, message)
+  }
+}
+
+export const ranCommand = AppDef.update('RanCommand', ($, { id, name }) => {
+  const draft = $.model.drafts[id] ?? blankDraft
+  const { trigger } = draft
+  const thread = $.queries.thread
+
+  const message =
+    AsyncResult.isSuccess(thread) && thread.value.id === id && !draft.sending
+      ? commandMessage(threadCommands, threadCommandContext(thread.value, $.model), name)
+      : undefined
+
+  if (trigger._tag !== 'Open' || message === undefined) {
+    return $.model
+  }
+
+  const removed = {
+    ...draft,
+    message: withoutTriggerText(draft.message, trigger),
+    trigger: closedTrigger,
+  }
+
+  return $.combine(
+    ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: removed }) }),
+    ($) => commandStep($, message),
+  )
+})

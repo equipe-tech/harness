@@ -18,10 +18,13 @@ import { threadStatus } from '#components/ThreadStatus'
 
 import { hasSendableContent, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, ImageKey } from '../attachment-draft.ts'
+import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { chipEditor } from './ChipEditor.ts'
+import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
+import type { Drawer } from './ComposerDrawer.ts'
 import { PreviewImage } from './PreviewImage.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 import type { SettingsFailure } from './ThreadModelMenu.ts'
@@ -243,6 +246,7 @@ export const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
 
 type Frame<M, R = never> = {
   readonly label: string
+  readonly drawer: Drawer<M> | undefined
   readonly live: boolean
   readonly notice: string | undefined
   readonly submit: (() => M) | undefined
@@ -267,7 +271,7 @@ export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
         .attr('data-mode', frame.live ? 'live' : 'preview')
         .on('submit', () => frame.submit?.())
         .children(
-          frame.tray,
+          frame.drawer === undefined ? frame.tray : composerDrawer(h, frame.drawer),
           h.div
             .key('composer-raised')
             .class('composer-raised')
@@ -284,7 +288,11 @@ type Controls<M> = {
   readonly stopping: boolean
   readonly picker: ReadonlyArray<string> | null
   readonly notice: string | undefined
-  readonly edit: (message: MessageDraft) => M
+  readonly edit: (message: MessageDraft, caret: Caret) => M
+  readonly moved: (caret: Caret) => M
+  readonly drawer: Drawer<M> | undefined
+  readonly modelMenu: boolean
+  readonly changedModelMenu: (open: boolean) => M
   readonly submit: () => M
   readonly stop: (() => M) | undefined
   readonly changedSettingsSave: (save: {
@@ -294,10 +302,14 @@ type Controls<M> = {
   readonly images: ImageControls<M>
 }
 
+export const modelEditable = (thread: ThreadDetail) =>
+  thread.runId === undefined && thread.status !== 'Running'
+
 const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlots<M>) =>
   composerFrame(h, {
     ...slots,
     label: 'Reply',
+    drawer: undefined,
     live: false,
     notice: undefined,
     submit: undefined,
@@ -307,8 +319,10 @@ const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlo
         placeholder: '',
         readOnly: true,
         edit: undefined,
+        moved: undefined,
         submit: undefined,
         drop: undefined,
+        drawer: undefined,
       }),
       composerToolbar(h, modelLabel(h, thread), undefined, [
         sendButton(h, { sending: false, disabled: true }),
@@ -325,6 +339,7 @@ const liveComposer = <M>(
 ) =>
   composerFrame(h, {
     ...slots,
+    drawer: controls.drawer,
     label: 'Reply',
     live: true,
     notice: controls.notice,
@@ -336,8 +351,10 @@ const liveComposer = <M>(
         placeholder: 'Continue this thread',
         readOnly: controls.sending,
         edit: controls.edit,
+        moved: controls.moved,
         submit: controls.submit,
         drop: fieldDrop(controls.images),
+        drawer: fieldDrawer(h, controls.drawer),
       }),
       composerToolbar(
         h,
@@ -350,10 +367,14 @@ const liveComposer = <M>(
             thinking: thread.thinking,
             speed: thread.speed,
             ...(thread.account && { account: thread.account }),
-            editable: thread.runId === undefined && thread.status !== 'Running',
+            editable: modelEditable(thread),
+            open: controls.modelMenu,
             picker: controls.picker,
           },
-          onEmit: { ChangedSave: controls.changedSettingsSave },
+          onEmit: {
+            ChangedSave: controls.changedSettingsSave,
+            RequestedOpen: ({ open }) => controls.changedModelMenu(open),
+          },
         }),
         controls.images,
         [

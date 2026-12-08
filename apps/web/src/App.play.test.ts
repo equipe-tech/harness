@@ -340,7 +340,11 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
 
     yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
 
-    yield* play.mounted(ChipEditor, { text: title, mentions: [] })
+    yield* play.mounted(ChipEditor, {
+      _tag: 'Edited',
+      message: { text: title, mentions: [] },
+      caret: null,
+    })
 
     yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
 
@@ -372,7 +376,7 @@ test('keeps the New chat draft while Settings is open', async () => {
 
     yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
 
-    yield* play.mounted(ChipEditor, planned)
+    yield* play.mounted(ChipEditor, { _tag: 'Edited', message: planned, caret: null })
 
     yield* play.click(HtmlLocator.role('button', { name: 'Settings' }))
 

@@ -5,7 +5,9 @@ import type { Html } from 'effect/ui/html'
 import { pickedImages } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
+import type { Caret } from '../composer-trigger.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
+import type { FieldDrawer } from './ComposerDrawer.ts'
 import { mentionChipClass, mentionThumbnailClass } from './MentionChip.ts'
 
 const ShownMessage = Schema.declare(Schema.is(MessageDraft), {
@@ -43,6 +45,10 @@ const imageChips = (document: Document): ChipNodes<ChipTarget> => ({
   },
 })
 
+export type FieldChange =
+  | { readonly _tag: 'Edited'; readonly message: MessageDraft; readonly caret: Caret }
+  | { readonly _tag: 'Moved'; readonly caret: Caret }
+
 const fileChips = (files: ReadonlyArray<File>) =>
   pickedImages(files).map((image) => ({ label: image.file.name, target: ChipTarget.Image(image) }))
 
@@ -52,7 +58,7 @@ export const ChipEditor = Mount.makeStream(
   (node: HTMLElement, { value, readOnly, acceptsImages }, changes) =>
     typeof MutationObserver === 'undefined'
       ? Stream.never
-      : Stream.callback<MessageDraft>((queue) =>
+      : Stream.callback<FieldChange>((queue) =>
           Effect.gen(function* () {
             const field = yield* Effect.acquireRelease(
               Effect.sync(() =>
@@ -64,7 +70,9 @@ export const ChipEditor = Mount.makeStream(
                     same: sameMessage,
                     chips: imageChips(node.ownerDocument),
                     fileChips,
-                    changed: (message) => Queue.offerUnsafe(queue, message),
+                    changed: (message, caret) =>
+                      Queue.offerUnsafe(queue, { _tag: 'Edited', message, caret }),
+                    moved: (caret) => Queue.offerUnsafe(queue, { _tag: 'Moved', caret }),
                   },
                 ),
               ),
@@ -89,10 +97,17 @@ type Field<M> = {
   readonly message: MessageDraft
   readonly placeholder: string
   readonly readOnly: boolean
-  readonly edit: ((message: MessageDraft) => M) | undefined
+  readonly edit: ((message: MessageDraft, caret: Caret) => M) | undefined
+  readonly moved: ((caret: Caret) => M) | undefined
   readonly submit: (() => M) | undefined
   readonly drop: Drop<M> | undefined
+  readonly drawer: FieldDrawer<M> | undefined
 }
+
+const changeMessage = <M>(field: Field<M>, change: FieldChange) =>
+  change._tag === 'Edited'
+    ? field.edit?.(change.message, change.caret)
+    : field.moved?.(change.caret)
 
 export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
   const editor = h.div
@@ -105,19 +120,32 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       'aria-label': 'Message draft',
       'aria-placeholder': field.placeholder || undefined,
       'aria-readonly': field.readOnly ? 'true' : undefined,
+      'aria-controls': field.drawer?.list,
+      'aria-activedescendant': field.drawer?.active,
     })
     .on(
       'keydown',
-      ({ key, shift, composing }) =>
-        key === 'Enter' && !shift && !composing ? field.submit?.() : undefined,
+      ({ key, shift, composing }) => {
+        if (composing) {
+          return undefined
+        }
+
+        return (
+          field.drawer?.pressed({ key, shift }) ??
+          (key === 'Enter' && !shift ? field.submit?.() : undefined)
+        )
+      },
       { preventDefault: true },
+    )
+    .on('keyup', ({ key, shift, composing }) =>
+      composing ? undefined : field.drawer?.released({ key, shift }),
     )
     .onMount(
       ChipEditor({
         value: field.message,
         readOnly: field.readOnly,
         acceptsImages: field.drop !== undefined,
-      }).pipe(Mount.map((message) => field.edit?.(message) ?? Component.noop)),
+      }).pipe(Mount.map((change) => changeMessage(field, change) ?? Component.noop)),
     )
 
   const { drop } = field

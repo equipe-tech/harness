@@ -1,0 +1,92 @@
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+
+import { AppMessage, idleStop } from './app-state.ts'
+import type { AppModel, Stop } from './app-state.ts'
+import { modelEditable } from './workspace/components/Composer.ts'
+import { openDrawer } from './workspace/components/ComposerDrawer.ts'
+import { idleArchiveChange } from './workspace/components/ThreadArchive.ts'
+import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
+import { commandRows } from './workspace/composer-commands.ts'
+import type { ComposerCommand } from './workspace/composer-commands.ts'
+import { closedTrigger } from './workspace/composer-trigger.ts'
+import type { ThreadDraft } from './workspace/thread-draft.ts'
+
+export type ThreadCommandContext = {
+  readonly thread: ThreadDetail
+  readonly stop: typeof Stop.Type
+  readonly archive: ArchiveChange
+}
+
+export type ThreadCommandMessage = Extract<
+  typeof AppMessage.Type,
+  { readonly _tag: 'ChangedModelMenu' | 'RequestedStop' | 'RequestedArchive' | 'StartedChat' }
+>
+
+export const threadCommands: ReadonlyArray<
+  ComposerCommand<ThreadCommandContext, ThreadCommandMessage>
+> = [
+  {
+    name: 'model',
+    description: 'Switch the model of this thread',
+    run: ({ thread }) =>
+      modelEditable(thread)
+        ? AppMessage.ChangedModelMenu({ id: thread.id, open: true })
+        : undefined,
+  },
+  {
+    name: 'stop',
+    description: 'Stop the current run',
+    run: ({ thread: { id, runId }, stop }) =>
+      runId === undefined || stop.sending ? undefined : AppMessage.RequestedStop({ id, runId }),
+  },
+  {
+    name: 'archive',
+    description: 'Archive this thread',
+    run: ({ thread, archive }) =>
+      thread.runId === undefined &&
+      thread.archivedAt === undefined &&
+      thread.coordinator === undefined &&
+      !archive.sending
+        ? AppMessage.RequestedArchive({ id: thread.id })
+        : undefined,
+  },
+  {
+    name: 'new',
+    description: 'Start a new chat in this project',
+    run: () => AppMessage.StartedChat(),
+  },
+]
+
+export const threadCommandContext = (
+  thread: ThreadDetail,
+  model: Pick<AppModel, 'stops' | 'archives'>,
+): ThreadCommandContext => ({
+  thread,
+  stop: model.stops[thread.id] ?? idleStop,
+  archive: model.archives[thread.id] ?? idleArchiveChange,
+})
+
+export const threadDrawer = (draft: ThreadDraft, context: ThreadCommandContext) => {
+  const { id } = context.thread
+
+  return openDrawer<typeof AppMessage.Type>(
+    draft.sending ? closedTrigger : draft.trigger,
+    {
+      '/': (query) => ({
+        groups: [
+          {
+            label: 'Commands',
+            rows: commandRows(threadCommands, context, query, (name) =>
+              AppMessage.RanCommand({ id, name }),
+            ),
+          },
+        ],
+        empty: 'No matching command',
+      }),
+    },
+    {
+      highlighted: (row) => AppMessage.HighlightedDrawerRow({ id, row }),
+      closed: AppMessage.ClosedDrawer({ id }),
+    },
+  )
+}
