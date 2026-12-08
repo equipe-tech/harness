@@ -11,7 +11,7 @@ import { GetThreadAttachment } from '../../queries/GetThreadAttachment.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { PreviewImage } from './Composer.ts'
 
-export const SentImagesMessage = UiSchema.TaggedEnum({
+const SentImagesMessage = UiSchema.TaggedEnum({
   ClickedImage: { attachmentId: AttachmentId },
   RequestedCloseImage: {},
   LoadedImage: { attachmentId: AttachmentId },
