@@ -344,17 +344,17 @@ const liveComposer = <M>(
         }),
         controls.attachments,
         [
-          (controls.running || controls.stop !== undefined) &&
-            stopButton(h, {
-              stopping: controls.stopping,
-              primary: controls.running,
-              stop: controls.stop,
-            }),
-          !controls.running &&
-            sendButton(h, {
-              sending: controls.sending,
-              disabled: controls.locked || controls.text.trim().length === 0,
-            }),
+          controls.running ||
+          (controls.stop !== undefined && controls.text.trim().length === 0 && !controls.sending)
+            ? stopButton(h, {
+                stopping: controls.stopping,
+                primary: controls.running,
+                stop: controls.stop,
+              })
+            : sendButton(h, {
+                sending: controls.sending,
+                disabled: controls.locked || controls.text.trim().length === 0,
+              }),
         ],
       ),
     ],
