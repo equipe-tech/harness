@@ -6,6 +6,7 @@ import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
 import { projectThreadStatus, runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
+import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
 import type { Quota } from '@harness/contracts/provider-quota'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -21,14 +22,14 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Schema } from 'effect'
-import type { FileSystem } from 'effect'
+import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
 import { savedColumns, savedTables } from './saved-columns.ts'
+import { readThreadAttachment } from './thread-attachments.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
@@ -104,6 +105,10 @@ export class WorkspaceReader extends Context.Service<
       readonly id: ThreadId
       readonly sequence: number
     }) => Effect.Effect<void, WorkspaceError>
+    readonly GetThreadAttachment: (request: {
+      readonly id: ThreadId
+      readonly attachmentId: AttachmentId
+    }) => Effect.Effect<typeof AttachmentContent.Type, WorkspaceError>
     readonly GetUsage: () => ReturnType<typeof localProviderUsage>
   }
 >()('@harness/server/WorkspaceReader') {}
@@ -457,6 +462,10 @@ export const localWorkspace = (
     readWorkspace: () => read((reader) => reader.readWorkspace()),
     readThread,
     GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
+    GetThreadAttachment: ({ id, attachmentId }) =>
+      Effect.flatMap(FileSystem.FileSystem, (fs) =>
+        readThreadAttachment(filename, fs)(id, attachmentId),
+      ).pipe(Effect.provide(BunFileSystem.layer)),
     MarkThreadRead: ({ id, sequence }) =>
       Effect.flatMap(ThreadCatalog, (threads) => threads.markRead(id, sequence)).pipe(
         Effect.provide(catalog),
