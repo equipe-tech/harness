@@ -318,7 +318,7 @@ export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
 
 type Controls<M> = {
   readonly text: string
-  readonly locked: boolean
+  readonly blocked: boolean
   readonly sending: boolean
   readonly running: boolean
   readonly stopping: boolean
@@ -407,7 +407,7 @@ const liveComposer = <M>(
               })
             : sendButton(h, {
                 sending: controls.sending,
-                disabled: controls.locked || controls.text.trim().length === 0,
+                disabled: controls.blocked,
               }),
         ],
       ),

@@ -268,6 +268,35 @@ test('attaches pasted images up to the limit of four and names each rejection', 
     .toBeDisabled()
 })
 
+test('holds Enter and Send until the last image of the reply finishes uploading', () => {
+  const first = png('first.png')
+  const last = png('last.png')
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+
+  const view = scene({ ...thread, imageInput: true })
+    .type(draft, 'Compare these.')
+    .fire(draft, 'paste', { text: '', files: [first, last] })
+    .expectMount(PreviewImage({ file: first }))
+    .expectMount(PreviewImage({ file: last }))
+    .expectExact(UploadImage, UploadImage)
+    .keepPending(UploadImage)
+    .resolve(UploadImage, uploaded(first.name, 'a'))
+    .keydown(draft, 'Enter')
+    .expectExact(UploadImage)
+    .expect(send)
+    .toBeDisabled()
+    .resolve(UploadImage, uploaded(last.name, 'b'))
+    .expect(send)
+    .toBeDisabled(false)
+    .keydown(draft, 'Enter')
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({
+    text: 'Compare these.',
+    attachmentIds: [uploaded(first.name, 'a').id, uploaded(last.name, 'b').id],
+  })
+})
+
 test('leaves a paste of text and an image to the message field', () => {
   scene({ ...thread, imageInput: true })
     .fire(draft, 'paste', { text: 'Q3 total', files: [png('cells.png')] })

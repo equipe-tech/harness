@@ -13,7 +13,7 @@ import { AppMessage, idleStop } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { ModelPreferences } from './settings/model-preferences.ts'
-import { isUploading, pickedImages } from './workspace/attachment-draft.ts'
+import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
@@ -33,7 +33,7 @@ import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { workerBadge, workersOpener, workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import { runNotice } from './workspace/run-notice.ts'
-import { blankDraft } from './workspace/thread-draft.ts'
+import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isAtTimelineEnd } from './workspace/timeline-scroll.ts'
 import { turnPreviews } from './workspace/turns.ts'
@@ -378,13 +378,11 @@ const renderDraft = (
   picker: ReadonlyArray<string> | null,
   images: ImageControls<typeof AppMessage.Type>,
 ) => {
-  const locked = draft.sending || isUploading(draft) || save.saving || thread.status === 'Running'
-
   const { id, runId } = thread
 
   return {
     text: draft.text,
-    locked,
+    blocked: draftBlocked(draft, save.saving || thread.status === 'Running'),
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
