@@ -168,7 +168,9 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
           )),
     })
 
-  const reclaim = worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer]))
+  const worktrees = () => join(directory, 'worktrees')
+
+  const reclaim = worktreeReclaimLayer(worktrees).pipe(Layer.provide([catalog, BunServices.layer]))
 
   const { url } = yield* serveWorkspace({
     port: 0,
@@ -178,7 +180,7 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     execution: threadExecutionLayer(database, providers, catalog, home).pipe(
       Layer.provide(BunServices.layer),
     ),
-    creation: threadCreationLayer(providers, undefined, home).pipe(
+    creation: threadCreationLayer(providers, worktrees, home).pipe(
       Layer.provide([catalog, reclaim, BunServices.layer]),
     ),
     sources: mentionSourcesLayer(home).pipe(Layer.provide([catalog, reclaim, BunServices.layer])),

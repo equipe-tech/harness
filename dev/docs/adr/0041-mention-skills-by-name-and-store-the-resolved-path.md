@@ -14,9 +14,9 @@ The model needs the skill instructions, but the history must stay provider-neutr
 
 A skill mention is a reference that the server resolves once, at submission, to an absolute `SKILL.md` path on the server machine. The request tells the model to read that file. Harness never copies the skill text into the history at submission.
 
-1. `ListSkills` lists the skills of a scope: the project skills of the directory that the server selects for a thread or a new chat, then the personal skills. A skill needs a `SKILL.md` with a non-empty `name` and `description` in its front matter. Within one source, the first directory in name order wins a repeated name.
+1. `ListSkills` lists the skills of a scope: the project skills of the checkout that the thread or the new chat uses, then the personal skills. A new chat that switches to another branch or creates a worktree lists the project skills committed on that branch or base, and the server does not change the checkout to read them. A skill needs a `SKILL.md` whose front matter has a `name` of lowercase letters, digits, and single hyphens, at most 64 characters, and a non-empty `description`. Within one source, the first directory in name order wins a repeated name. A missing skill directory lists nothing, and a directory that the server cannot read fails as `Unavailable`.
 2. The client sends `Skill { name, source }`, with `source` either `Project` or `Personal`, and never a path. The text in the range is `/` plus the name.
-3. The server resolves the target against the working directory of the thread, or against the final checkout of a new thread before it creates the thread, and against the expanded home directory. It stores `Skill { name, source, path }` in `InputQueued`. A target that its source does not have fails as `InvalidInput`.
+3. The server resolves the target against the working directory of the thread, or against the checkout that a new thread will use, and against the expanded home directory. For a branch switch or a new worktree, it resolves against the committed branch or base before it changes any checkout. Thread creation passes the resolved mentions to the first input, so the server resolves a first input once. It stores `Skill { name, source, path }` in `InputQueued`. A target that its source does not have fails as `InvalidInput`.
 4. The request projection adds a note after the user text that names the stored path and tells the model to read the file and follow it. It is the mention-note projection of [ADR-0040](0040-carry-mentions-as-ranges-over-the-input-text.md), so the sent request, the context estimate, recall, and the compaction summary carry the same note. The projection reads no file.
 5. A repeated input ID compares the submitted `{ name, source }`, never the stored path. A retry returns its receipt even after the skill directory disappears.
 
@@ -32,7 +32,7 @@ The path is a live reference on the server machine. A database restored on anoth
 
 The model's `read` of the skill is a normal tool call, and its result enters the history like any other tool result. Skill text therefore enters the history after a read, never at submission.
 
-A new worktree that lacks a project skill rejects the input after the server created the worktree and before it creates the thread. The worktree stays for the worktree reclaim.
+A branch or a worktree base that lacks a project skill rejects the input before the server switches the branch or creates the worktree. The request projection writes the stored path as a quoted string, so an unusual directory name stays one value in the note.
 
 ## References
 

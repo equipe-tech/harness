@@ -69,7 +69,14 @@ export const mentionSourcesLayer = (home: string) =>
           ),
         listSkills: ({ scope }) =>
           selectedDirectory(scope).pipe(
-            Effect.flatMap((directory) => listSkills(fs, directory, home)),
+            Effect.flatMap((directory) =>
+              listSkills(
+                fs,
+                directory,
+                home,
+                scope._tag === 'NewChat' ? scope.checkout : undefined,
+              ),
+            ),
             Effect.map((skills) =>
               skills.map(({ name, description, source }) => ({ name, description, source })),
             ),

@@ -13,8 +13,9 @@ import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { readStoredThread } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
-import type { Cause } from 'effect'
+import type { Cause, FileSystem } from 'effect'
 
+import { resolveSkillMentions } from './skills.ts'
 import { attachmentRejection } from './thread-attachments.ts'
 
 export type Attempt =
@@ -22,6 +23,7 @@ export type Attempt =
       readonly _tag: 'Input'
       readonly request: SubmitThreadInput
       readonly account: string | undefined
+      readonly mentions: ReadonlyArray<Mention> | undefined
       readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
     }
   | {
@@ -174,6 +176,16 @@ export const acceptedInput = (database: string, request: SubmitThreadInput) =>
   )
 
 const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
+
+export const attemptMentions = (
+  fs: FileSystem.FileSystem,
+  home: string,
+  thread: SavedThread,
+  { request, mentions }: Extract<Attempt, { readonly _tag: 'Input' }>,
+) =>
+  mentions === undefined
+    ? resolveSkillMentions(fs, thread.cwd, home, request.mentions ?? [])
+    : Effect.succeed(mentions)
 
 export const submitInput = (
   loop: AgentLoop['Service'],

@@ -3,11 +3,17 @@ import { join } from 'node:path'
 import { SkillName } from '@harness/contracts/mention'
 import type { Mention, SkillSource, SubmittedMention } from '@harness/contracts/mention'
 import type { SkillSummary } from '@harness/contracts/mention-sources'
+import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Array as Arr, Effect, Schema } from 'effect'
-import type { FileSystem } from 'effect'
+import { Array as Arr, Effect, FileSystem, Option, Schema } from 'effect'
 
-type FoundSkill = SkillSummary & { readonly path: string }
+import { git, readCheckout } from './git-checkout.ts'
+
+type FoundSkill = SkillSummary & { readonly entry: string }
+
+const skillsFolder = join('.agents', 'skills')
+
+const current: Checkout = { _tag: 'Current' }
 
 const FrontMatter = Schema.Struct({
   name: SkillName,
@@ -21,29 +27,23 @@ const frontMatter = (content: string) =>
     Bun.YAML.parse(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(content)?.[1] ?? ''),
   )
 
-const readSkill = (fs: FileSystem.FileSystem, root: string, source: SkillSource, entry: string) => {
-  const path = join(root, entry, 'SKILL.md')
-
-  return fs.readFileString(path).pipe(
+const foundSkill = <E>(content: Effect.Effect<string, E>, source: SkillSource, entry: string) =>
+  content.pipe(
     Effect.flatMap(frontMatter),
     Effect.flatMap(decodeFrontMatter),
-    Effect.map(({ name, description }): FoundSkill => ({ name, description, source, path })),
+    Effect.map(({ name, description }): FoundSkill => ({ name, description, source, entry })),
     Effect.option,
   )
-}
 
-const sourceSkills = (fs: FileSystem.FileSystem, root: string, source: SkillSource) =>
-  fs.readDirectory(root).pipe(
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
-    Effect.flatMap((entries) =>
-      Effect.forEach(
-        entries.toSorted((left, right) => left.localeCompare(right)),
-        (entry) => readSkill(fs, root, source, entry),
-        {
-          concurrency: 8,
-        },
-      ),
-    ),
+const firstByName = (
+  entries: ReadonlyArray<string>,
+  read: (entry: string) => Effect.Effect<Option.Option<FoundSkill>>,
+) =>
+  Effect.forEach(
+    entries.toSorted((left, right) => left.localeCompare(right)),
+    read,
+    { concurrency: 8 },
+  ).pipe(
     Effect.map((found) =>
       Arr.getSomes(found).filter(
         (skill, index, all) => all.findIndex(({ name }) => name === skill.name) === index,
@@ -51,29 +51,83 @@ const sourceSkills = (fs: FileSystem.FileSystem, root: string, source: SkillSour
     ),
   )
 
-export const listSkills = (fs: FileSystem.FileSystem, directory: string, home: string) =>
-  Effect.map(
-    Effect.all([
-      sourceSkills(fs, join(directory, '.agents', 'skills'), 'Project'),
-      sourceSkills(fs, join(home, '.agents', 'skills'), 'Personal'),
-    ]),
-    (sources) => sources.flat(),
-  )
+const directorySkills = (fs: FileSystem.FileSystem, directory: string, source: SkillSource) => {
+  const root = join(directory, skillsFolder)
 
-export const resolveSkillMentions = (
+  return fs.readDirectory(root).pipe(
+    Effect.catchTag('PlatformError', ({ reason }) =>
+      reason._tag === 'NotFound'
+        ? Effect.succeed<ReadonlyArray<string>>([])
+        : Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+    ),
+    Effect.flatMap((entries) =>
+      firstByName(entries, (entry) =>
+        foundSkill(fs.readFileString(join(root, entry, 'SKILL.md')), source, entry),
+      ),
+    ),
+  )
+}
+
+const branchSkills = (project: string, branch: string) => {
+  const tree = `refs/heads/${branch}:.agents/skills`
+
+  return git(project, ['ls-tree', '-z', '--name-only', tree]).pipe(
+    Effect.map((output) => output.split('\0').filter(Boolean)),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    Effect.flatMap((entries) =>
+      firstByName(entries, (entry) =>
+        foundSkill(git(project, ['show', `${tree}/${entry}/SKILL.md`]), 'Project', entry),
+      ),
+    ),
+  )
+}
+
+const committedBranch = (fs: FileSystem.FileSystem, project: string, checkout: Checkout) =>
+  Effect.gen(function* () {
+    if (checkout._tag === 'NewWorktree') {
+      return Option.some(checkout.base)
+    }
+
+    if (checkout._tag !== 'Branch') {
+      return Option.none<string>()
+    }
+
+    const { branch } = yield* readCheckout(project)
+
+    return branch === checkout.branch ? Option.none<string>() : Option.some(checkout.branch)
+  }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
+
+export const listSkills = (
+  fs: FileSystem.FileSystem,
+  directory: string,
+  home: string,
+  checkout: Checkout = current,
+) =>
+  Effect.gen(function* () {
+    const branch = yield* committedBranch(fs, directory, checkout)
+
+    const project = Option.isSome(branch)
+      ? yield* branchSkills(directory, branch.value)
+      : yield* directorySkills(fs, directory, 'Project')
+
+    return [...project, ...(yield* directorySkills(fs, home, 'Personal'))]
+  })
+
+const isSkill = ({ target }: SubmittedMention) => target._tag === 'Skill'
+
+const skillLocator = (
   fs: FileSystem.FileSystem,
   directory: string,
   home: string,
   mentions: ReadonlyArray<SubmittedMention>,
+  checkout: Checkout = current,
 ) =>
   Effect.gen(function* () {
-    const skills = mentions.some(({ target }) => target._tag === 'Skill')
-      ? yield* listSkills(fs, directory, home)
-      : []
+    const skills = mentions.some(isSkill) ? yield* listSkills(fs, directory, home, checkout) : []
 
-    return yield* Effect.forEach(mentions, ({ target, ...range }) => {
+    const located = yield* Effect.forEach(mentions, ({ target, ...range }) => {
       if (target._tag !== 'Skill') {
-        return Effect.succeed<Mention>({ ...range, target })
+        return Effect.succeed((): Mention => ({ ...range, target }))
       }
 
       const found = skills.find(
@@ -82,6 +136,47 @@ export const resolveSkillMentions = (
 
       return found === undefined
         ? Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
-        : Effect.succeed<Mention>({ ...range, target: { ...target, path: found.path } })
+        : Effect.succeed((checkoutDirectory: string): Mention => ({
+            ...range,
+            target: {
+              ...target,
+              path: join(
+                found.source === 'Project' ? checkoutDirectory : home,
+                skillsFolder,
+                found.entry,
+                'SKILL.md',
+              ),
+            },
+          }))
     })
+
+    return (checkoutDirectory: string) => located.map((locate) => locate(checkoutDirectory))
+  })
+
+export const resolveSkillMentions = (
+  fs: FileSystem.FileSystem,
+  directory: string,
+  home: string,
+  mentions: ReadonlyArray<SubmittedMention>,
+) => Effect.map(skillLocator(fs, directory, home, mentions), (locate) => locate(directory))
+
+export const skillMentionsBeforeCheckout = (
+  fs: FileSystem.FileSystem,
+  project: string,
+  checkout: Checkout,
+  home: string,
+  mentions: ReadonlyArray<SubmittedMention>,
+) =>
+  Effect.gen(function* () {
+    const branch = mentions.some(isSkill)
+      ? yield* committedBranch(fs, project, checkout)
+      : Option.none<string>()
+
+    if (Option.isNone(branch)) {
+      return (directory: string) => resolveSkillMentions(fs, directory, home, mentions)
+    }
+
+    const locate = yield* skillLocator(fs, project, home, mentions, checkout)
+
+    return (directory: string) => Effect.succeed(locate(directory))
   })

@@ -12,6 +12,9 @@ import {
   responseEnded,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { selection, setup } from './attachments.fixture.ts'
+import { git, readCheckout } from './git-checkout.ts'
+
+const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
 const skillFile = (name: string, description?: string) =>
   [
@@ -44,11 +47,27 @@ const scenario = Effect.gen(function* () {
       fs.writeFileString(join(root, '.agents', 'skills', entry, 'SKILL.md'), content),
     )
 
+  yield* git(directory, ['init', '--quiet', '--initial-branch=main'])
+
+  yield* git(directory, [...commit, '--quiet', '--allow-empty', '--message', 'Start'])
+
+  yield* git(directory, ['switch', '--quiet', '--create', 'skills'])
+
+  yield* write(directory, 'review', skillFile('review', 'Review a change'))
+
+  yield* git(directory, ['add', '.agents/skills/review'])
+
+  yield* git(directory, [...commit, '--quiet', '--message', 'Add review'])
+
+  yield* git(directory, ['switch', '--quiet', 'main'])
+
   yield* Effect.all([
     write(directory, 'testing', skillFile('testing', 'Choose test layers')),
+    write(directory, 'testing-copy', skillFile('testing', 'A second testing skill')),
     write(directory, 'broken', skillFile('broken')),
     write(directory, 'spaced', skillFile('Run this now', 'Not a skill name')),
     write(home, 'unslop', skillFile('unslop', 'Cut AI tells')),
+    write(home, 'testing', skillFile('testing', 'Personal testing')),
   ])
 
   const text = 'Run /testing on the reopen path'
@@ -66,6 +85,27 @@ const scenario = Effect.gen(function* () {
 
   const listed = yield* rpc.ListSkills({ scope: { _tag: 'Thread', id } })
 
+  const onBranch = yield* Effect.all(
+    [
+      { _tag: 'Branch' as const, branch: 'skills' },
+      { _tag: 'NewWorktree' as const, base: 'skills' },
+    ].map((checkout) =>
+      rpc.ListSkills({ scope: { _tag: 'NewChat', project: directory, checkout } }),
+    ),
+  )
+
+  const switchRejected = yield* rpc
+    .CreateThread({
+      ...create,
+      inputId: InputId.make('switch-skilled'),
+      checkout: { _tag: 'Branch', branch: 'skills' },
+    })
+    .pipe(Effect.flip)
+
+  const branchAfterRejection = (yield* readCheckout(directory).pipe(
+    Effect.provide(BunServices.layer),
+  )).branch
+
   const rejected = yield* Effect.all({
     unknown: rpc
       .SubmitThreadInput({
@@ -75,7 +115,11 @@ const scenario = Effect.gen(function* () {
       })
       .pipe(Effect.flip),
     otherSource: rpc
-      .SubmitThreadInput({ ...request, mentions: [skill('Personal')] })
+      .SubmitThreadInput({
+        ...request,
+        text: 'Run /unslop now',
+        mentions: [skill('Project', 'unslop')],
+      })
       .pipe(Effect.flip),
     creation: rpc
       .CreateThread({
@@ -92,6 +136,22 @@ const scenario = Effect.gen(function* () {
 
   const sent = yield* Deferred.await(requested)
 
+  const sourceRetry = yield* rpc
+    .SubmitThreadInput({ ...request, mentions: [skill('Personal')] })
+    .pipe(Effect.flip)
+
+  const reviewText = 'Run /review on it'
+
+  const worktreeThread = yield* rpc.CreateThread({
+    ...create,
+    inputId: InputId.make('worktree-skilled'),
+    checkout: { _tag: 'NewWorktree', base: 'skills' },
+    text: reviewText,
+    mentions: [skill('Project', 'review')],
+  })
+
+  const worktree = Option.getOrThrow(yield* threads.find(worktreeThread)).cwd
+
   yield* fs.remove(join(directory, '.agents'), { recursive: true })
 
   return {
@@ -104,6 +164,12 @@ const scenario = Effect.gen(function* () {
     retried: yield* rpc.SubmitThreadInput(request),
     history: yield* store.read(id),
     path,
+    onBranch,
+    switchRejected,
+    branchAfterRejection,
+    sourceRetry,
+    worktree,
+    worktreeHistory: yield* store.read(worktreeThread),
   }
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
@@ -113,11 +179,50 @@ beforeAll(async () => {
   observed = await Effect.runPromise(scenario)
 })
 
-test('lists the valid skills of the thread directory and of the user', () => {
+test('lists the valid skills of the thread directory and of the user, first directory per name', () => {
   expect(observed.listed).toEqual([
     { name: 'testing', description: 'Choose test layers', source: 'Project' },
+    { name: 'testing', description: 'Personal testing', source: 'Personal' },
     { name: 'unslop', description: 'Cut AI tells', source: 'Personal' },
   ])
+})
+
+test('lists the project skills of the chosen branch or worktree base without switching', () => {
+  const fromBranch = [
+    { name: 'review', description: 'Review a change', source: 'Project' as const },
+    { name: 'testing', description: 'Personal testing', source: 'Personal' as const },
+    { name: 'unslop', description: 'Cut AI tells', source: 'Personal' as const },
+  ]
+
+  expect(observed.onBranch).toEqual([fromBranch, fromBranch])
+})
+
+test('rejects a skill that the chosen branch lacks before it switches the project', () => {
+  expect(observed.switchRejected.reason).toBe('InvalidInput')
+  expect(observed.branchAfterRejection).toBe('main')
+})
+
+test('stores the skill path inside the new worktree for a skill that only its base has', () => {
+  const { worktree, worktreeHistory } = observed
+
+  expect(worktreeHistory.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([
+    {
+      mentions: [
+        {
+          target: {
+            _tag: 'Skill',
+            name: 'review',
+            source: 'Project',
+            path: join(worktree, '.agents', 'skills', 'review', 'SKILL.md'),
+          },
+        },
+      ],
+    },
+  ])
+})
+
+test('rejects a retry of a saved input that changes only the skill source', () => {
+  expect(observed.sourceRetry.reason).toBe('InvalidInput')
 })
 
 test('rejects a skill that its source does not have before it records input or a thread', () => {

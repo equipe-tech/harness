@@ -28,7 +28,13 @@ test('joins an attempt in flight only when the ordered mentions also match', asy
 
     yield* Deferred.succeed(accepted, inputId)
 
-    const current = { _tag: 'Input' as const, request, account: undefined, accepted }
+    const current = {
+      _tag: 'Input' as const,
+      request,
+      account: undefined,
+      mentions: undefined,
+      accepted,
+    }
 
     return {
       same: yield* joinAttempt(current, { ...request }),
