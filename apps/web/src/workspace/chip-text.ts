@@ -184,6 +184,28 @@ export const withoutChips = <T>(value: ChipText<T>, drop: (target: T) => boolean
     .filter(({ target }) => drop(target))
     .reduceRight((current, chip) => applyEdit(current, chip).value, value)
 
+export const restoredChips = <T>(
+  current: ChipText<T>,
+  restored: ChipText<T>,
+  renewed: ((target: T) => T) | undefined,
+): ChipText<T> => {
+  const present = new Set(current.mentions.map(({ target }) => target))
+  const arrived = (target: T) => !present.has(target)
+
+  if (!restored.mentions.some(({ target }) => arrived(target))) {
+    return restored
+  }
+
+  return renewed === undefined
+    ? withoutChips(restored, arrived)
+    : {
+        ...restored,
+        mentions: restored.mentions.map((chip) =>
+          arrived(chip.target) ? { ...chip, target: renewed(chip.target) } : chip,
+        ),
+      }
+}
+
 type Edge = { readonly near: number; readonly far: number }
 
 type EdgePair = Edge & { readonly same: boolean }

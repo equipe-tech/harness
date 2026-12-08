@@ -2,7 +2,7 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { pickedImages } from '../attachment-draft.ts'
+import { ImageKey, pickedImages } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
@@ -64,6 +64,8 @@ export const ChipEditor = Mount.makeStream(
                     same: sameMessage,
                     chips: imageChips(node.ownerDocument),
                     fileChips,
+                    renewed: ({ file }) =>
+                      ChipTarget.Image({ key: ImageKey.make(crypto.randomUUID()), file }),
                     changed: (message) => Queue.offerUnsafe(queue, message),
                   },
                 ),

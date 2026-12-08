@@ -7,6 +7,7 @@ import {
   insertedChips,
   mappedSelection,
   nextStop,
+  restoredChips,
   snappedSelection,
 } from './chip-text.ts'
 import type { ChipLabel, ChipText, Edited, Selection, TextRange } from './chip-text.ts'
@@ -19,6 +20,7 @@ type FieldOptions<T> = {
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
   readonly chips: ChipNodes<T>
   readonly fileChips: (files: ReadonlyArray<File>) => ReadonlyArray<ChipLabel<T>>
+  readonly renewed: (target: T) => T
   readonly changed: (value: ChipText<T>) => void
 }
 
@@ -126,9 +128,19 @@ export const attachChipField = <T>(
     const moved = flags.readOnly ? undefined : step(history, { value, selection })
 
     if (moved !== undefined) {
+      const { state } = moved
+      const renewed = flags.acceptsFiles ? options.renewed : undefined
+      const restored = restoredChips(value, state.value, renewed)
+
       history = moved.history
 
-      show(moved.state)
+      show({
+        value: restored,
+        selection:
+          restored.text === state.value.text
+            ? state.selection
+            : mappedSelection(state.value, restored, state.selection),
+      })
 
       emit()
     }
