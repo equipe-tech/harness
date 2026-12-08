@@ -38,8 +38,6 @@ const playTone = (context: AudioContext, { frequency, start, length }: Tone) => 
   oscillator.start(at)
 
   oscillator.stop(at + length)
-
-  return oscillator
 }
 
 export const playCompletionSound = (sound: CompletionSound) =>
@@ -49,12 +47,22 @@ export const playCompletionSound = (sound: CompletionSound) =>
     }
 
     const context = new AudioContext()
-    const oscillators = tones[sound].map((tone) => playTone(context, tone))
-    const last = oscillators.at(-1)
+    const notes = tones[sound]
+    const seconds = Math.max(...notes.map(({ start, length }) => start + length))
 
-    if (last !== undefined) {
-      last.onended = () => void context.close()
+    let closing = false
+
+    const close = () => {
+      if (!closing) {
+        closing = true
+
+        void context.close()
+      }
     }
 
-    void context.resume()
+    notes.forEach((tone) => playTone(context, tone))
+
+    window.setTimeout(close, (seconds + 0.1) * 1000)
+
+    void context.resume().catch(close)
   })
