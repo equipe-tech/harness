@@ -39,6 +39,12 @@ export const railResizer = (h: H, rail: SidebarRail) =>
     },
   )
 
+export const sidebarScrim = (h: H) =>
+  h.button
+    .class('sidebar-scrim')
+    .attrs({ type: 'button', tabindex: '-1', 'aria-label': 'Dismiss sidebar' })
+    .on('click', AppMessage.ClosedSidebar())
+
 export const workerDock = (
   h: H,
   workspace: WorkspaceResult,
@@ -48,7 +54,12 @@ export const workerDock = (
 ) => {
   const coordinator = openThread(thread, state.selected)
 
-  if (!state.workerPanel.open || coordinator === undefined || !AsyncResult.isSuccess(workspace)) {
+  if (
+    !state.workerPanel.open ||
+    state.settings !== null ||
+    coordinator === undefined ||
+    !AsyncResult.isSuccess(workspace)
+  ) {
     return undefined
   }
 

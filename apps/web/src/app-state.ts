@@ -4,6 +4,9 @@ import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contra
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
+import { Preferences } from './settings/preferences.ts'
+import { SettingsArea } from './settings/settings-area.ts'
+import { ThreadAlert } from './settings/thread-alerts.ts'
 import { SelectedFiles } from './workspace/attachment-draft.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import { ArchiveChange } from './workspace/components/ThreadArchive.ts'
@@ -67,6 +70,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedPanelOverlay: { overlaid: Schema.Boolean },
   ReleasedPointer: { pointer: Schema.Number },
   CancelledPointer: { pointer: Schema.Number },
+  OpenedSettings: {},
+  PickedSettingsArea: { area: SettingsArea },
+  ClosedSettings: {},
+  ChangedPreferences: { preferences: Preferences },
+  NoticedThreadAlert: { alert: ThreadAlert },
 })
 
 export const Stop = Schema.Struct({
@@ -95,6 +103,9 @@ export const AppModel = Schema.Struct({
   workerPanel: WorkerPanel,
   overlaidPanel: Schema.Boolean,
   rail: SidebarRail,
+  settings: Schema.NullOr(SettingsArea),
+  preferences: Preferences,
+  alertsSince: Schema.NullOr(Schema.Number),
 })
 
 export type AppModel = typeof AppModel.Type

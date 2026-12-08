@@ -37,6 +37,7 @@ type Actions<M> = {
   readonly startedChat: M | false
   readonly archivedThread: ((id: ThreadId) => M) | false
   readonly unarchivedThread: ((id: ThreadId) => M) | false
+  readonly openedSettings: M
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -351,5 +352,14 @@ export const sidebar = <M>(
       state.search === null
         ? views[state.view]()
         : search(h, workspace, state, actions, state.search),
+      h.div
+        .class('sidebar-footer')
+        .children(
+          h.button
+            .class('shortcut')
+            .attr('type', 'button')
+            .on('click', actions.openedSettings)
+            .children(icon(h, 'sliders'), h.span.class('shortcut-label').children('Settings')),
+        ),
     )
 }

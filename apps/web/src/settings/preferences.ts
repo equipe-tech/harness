@@ -1,0 +1,61 @@
+import { Effect, Option, Schema } from 'effect'
+import { KeyValueStore } from 'effect/persistence'
+import { Command } from 'effect/ui'
+
+export const Theme = Schema.Literals(['System', 'Light', 'Dark'])
+
+export type Theme = typeof Theme.Type
+
+export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping'])
+
+export type CompletionSound = typeof CompletionSound.Type
+
+export const Preferences = Schema.Struct({
+  theme: Theme,
+  systemNotifications: Schema.Boolean,
+  completionSound: CompletionSound,
+})
+
+export type Preferences = typeof Preferences.Type
+
+export const defaultPreferences: Preferences = {
+  theme: 'Dark',
+  systemNotifications: false,
+  completionSound: 'None',
+}
+
+const preferencesKey = 'harness/preferences'
+
+const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) =>
+  KeyValueStore.toSchemaStore(store, Preferences),
+)
+
+export const loadPreferences = preferencesStore.pipe(
+  Effect.flatMap((store) => store.get(preferencesKey)),
+  Effect.map(Option.getOrElse(() => defaultPreferences)),
+  Effect.orElseSucceed(() => defaultPreferences),
+)
+
+export const applyTheme = (root: HTMLElement, theme: Theme) => {
+  root.dataset['theme'] = theme.toLowerCase()
+}
+
+export class SavePreferences extends Command.Service<SavePreferences>()(
+  'settings/SavePreferences',
+  { args: Preferences.fields },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      preferencesStore,
+      (store) => (preferences) => store.set(preferencesKey, preferences).pipe(Effect.ignore),
+    ),
+  )
+}
+
+export class ApplyTheme extends Command.Service<ApplyTheme>()('settings/ApplyTheme', {
+  args: { theme: Theme },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ theme }) => Effect.sync(() => applyTheme(document.documentElement, theme))),
+  )
+}

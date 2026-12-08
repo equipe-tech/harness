@@ -1,0 +1,128 @@
+import { Layer, Stream } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Command, Subscription } from 'effect/ui'
+
+import { icon } from '#components/Icon'
+
+import type { H, WorkspaceResult } from './app-sheet.ts'
+import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import { appearancePage } from './settings/components/AppearancePage.ts'
+import { NotificationsPage } from './settings/components/NotificationsPage.ts'
+import { ProvidersPage } from './settings/components/ProvidersPage.ts'
+import { settingsMenu } from './settings/components/SettingsMenu.ts'
+import { threadsPage } from './settings/components/ThreadsPage.ts'
+import { ApplyTheme, SavePreferences } from './settings/preferences.ts'
+import type { Preferences } from './settings/preferences.ts'
+import type { SettingsArea } from './settings/settings-area.ts'
+import { AnnounceThread, threadAlertKey, threadAlerts } from './settings/thread-alerts.ts'
+import type { ThreadAlert } from './settings/thread-alerts.ts'
+import { isArchived, isWorker } from './workspace/components/Sidebar.ts'
+import { shownRail } from './workspace/sidebar-rail.ts'
+
+const changedPreferences = (preferences: Preferences) =>
+  AppMessage.ChangedPreferences({ preferences })
+
+export const settingsLayer = Layer.mergeAll(
+  SavePreferences.layer,
+  ApplyTheme.layer,
+  AnnounceThread.layer,
+)
+
+export const openedSettings = {
+  settings: 'Appearance',
+  search: null,
+  panelOpen: false,
+  threadOptions: false,
+  rail: shownRail,
+} as const
+
+export const savedPreferences = (previous: Preferences, next: Preferences) => [
+  SavePreferences.make(next).pipe(Command.asNoop),
+  ...(next.theme === previous.theme
+    ? []
+    : [ApplyTheme.make({ theme: next.theme }).pipe(Command.asNoop)]),
+]
+
+export const announcedAlert = (alert: ThreadAlert, preferences: Preferences) =>
+  AnnounceThread.make({
+    alert,
+    notify: preferences.systemNotifications,
+    sound: preferences.completionSound,
+  }).pipe(Command.asNoop)
+
+export const threadAlertSubscriptions = (workspace: WorkspaceResult, state: AppModel) =>
+  AsyncResult.isSuccess(workspace)
+    ? threadAlerts(workspace.value, state.alertsSince, state.preferences).map((alert) =>
+        Subscription.make(
+          threadAlertKey(alert),
+          Stream.make(AppMessage.NoticedThreadAlert({ alert })),
+        ),
+      )
+    : []
+
+export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
+  settingsMenu(h, area, state.panelOpen, {
+    closed: AppMessage.ClosedSettings(),
+    picked: (picked) => AppMessage.PickedSettingsArea({ area: picked }),
+    closedSidebar: AppMessage.ClosedSidebar(),
+  })
+
+const archivedThreads = (workspace: WorkspaceResult) =>
+  AsyncResult.isSuccess(workspace)
+    ? workspace.value.threads
+        .filter((thread) => isArchived(thread) && !isWorker(thread))
+        .toSorted((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
+    : []
+
+const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, state: AppModel) => {
+  switch (area) {
+    case 'Appearance':
+      return appearancePage(h, state.preferences.theme, (theme) =>
+        changedPreferences({ ...state.preferences, theme }),
+      )
+    case 'Notifications':
+      return NotificationsPage(h, {
+        props: { preferences: state.preferences },
+        onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
+      })
+    case 'Providers':
+      return ProvidersPage(h, { props: { now: state.sidebarNow } })
+    case 'Threads':
+      return threadsPage(
+        h,
+        {
+          threads: archivedThreads(workspace),
+          archives: state.archives,
+          now: state.sidebarNow,
+          live: AsyncResult.isSuccess(workspace) && !workspace.value.preview,
+        },
+        {
+          unarchived: (id) => AppMessage.RequestedUnarchive({ id }),
+          deleted: (id) => AppMessage.RequestedDelete({ id }),
+        },
+      )
+  }
+}
+
+export const settingsSheet = (
+  h: H,
+  area: SettingsArea,
+  workspace: WorkspaceResult,
+  state: AppModel,
+) =>
+  h.main.class('sheet settings-sheet').children(
+    h.header.class('sheet-header settings-header').children(
+      h.button
+        .class('toggle-sidebar')
+        .attrs({
+          type: 'button',
+          'aria-label': 'Toggle settings menu',
+          'aria-controls': 'workspace-sidebar',
+          'aria-expanded': `${state.panelOpen}`,
+        })
+        .on('click', AppMessage.ToggledSidebar())
+        .children(icon(h, 'panel')),
+    ),
+    settingsPage(h, area, workspace, state),
+  )

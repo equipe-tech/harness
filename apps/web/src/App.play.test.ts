@@ -6,6 +6,7 @@ import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { KeyValueStore } from 'effect/persistence'
 import { RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
@@ -129,6 +130,7 @@ const app = (
         Layer.succeed(ThreadWatch, watchThread),
         Layer.succeed(WorkspaceWatch, workspace),
         RememberThread.toLayer(() => Effect.void),
+        KeyValueStore.layerMemory,
       ),
     ),
   )
