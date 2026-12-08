@@ -14,7 +14,11 @@ import { PreviewImage } from './Composer.ts'
 export const SentImagesMessage = UiSchema.TaggedEnum({
   ClickedImage: { attachmentId: AttachmentId },
   RequestedCloseImage: {},
+  LoadedImage: { attachmentId: AttachmentId },
+  FailedImage: { attachmentId: AttachmentId },
 })
+
+const ImageLoad = Schema.Literals(['Loaded', 'Failed'])
 
 type Image = AsyncResult.AsyncResult<Blob, WorkspaceError> | undefined
 
@@ -23,20 +27,40 @@ type H = Html.H<typeof SentImagesMessage.Type>
 const loaded = (image: Image) =>
   image !== undefined && AsyncResult.isSuccess(image) ? image.value : undefined
 
-const thumbnail = (h: H, attachment: InputAttachment, image: Image) => {
+const thumbnail = (
+  h: H,
+  attachment: InputAttachment,
+  image: Image,
+  load: typeof ImageLoad.Type | undefined,
+) => {
   const blob = loaded(image)
+  const { id: attachmentId } = attachment
+
+  if (load === 'Failed' || (image !== undefined && AsyncResult.isFailure(image))) {
+    return h.span
+      .key(attachmentId)
+      .class('sent-image sent-image-unavailable')
+      .children(attachment.name)
+  }
 
   return h.button
-    .key(attachment.id)
+    .key(attachmentId)
     .class('sent-image')
     .attrs({
       type: 'button',
       'aria-label': `Enlarge ${attachment.name}`,
-      'aria-busy': `${image === undefined || AsyncResult.isInitial(image)}`,
+      'aria-busy': `${load === undefined}`,
     })
-    .disabled(blob === undefined)
-    .on('click', SentImagesMessage.ClickedImage({ attachmentId: attachment.id }))
-    .children(blob !== undefined && h.img.attrs({ alt: '' }).onMount(PreviewImage({ file: blob })))
+    .disabled(load === undefined)
+    .on('click', SentImagesMessage.ClickedImage({ attachmentId }))
+    .children(
+      blob !== undefined &&
+        h.img
+          .attrs({ alt: '' })
+          .on('load', SentImagesMessage.LoadedImage({ attachmentId }))
+          .on('error', SentImagesMessage.FailedImage({ attachmentId }))
+          .onMount(PreviewImage({ file: blob })),
+    )
 }
 
 const enlargedImage = (h: H, attachment: InputAttachment | undefined, image: Image) => {
@@ -80,7 +104,10 @@ const enlargedImage = (h: H, attachment: InputAttachment | undefined, image: Ima
 export const SentImagesNoDeps = Html.component({
   name: 'SentImages',
   props: Schema.Struct({ thread: ThreadId, attachments: Schema.Array(InputAttachment) }),
-  model: Schema.Struct({ enlarged: Schema.NullOr(AttachmentId) }),
+  model: Schema.Struct({
+    enlarged: Schema.NullOr(AttachmentId),
+    loads: Schema.Record(AttachmentId, ImageLoad),
+  }),
   message: SentImagesMessage,
   queries: {
     images: {
@@ -90,17 +117,23 @@ export const SentImagesNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ enlarged: null }),
+  init: () => ({ enlarged: null, loads: {} }),
   update: {
     ClickedImage: ($, { attachmentId }) => $.evolve({ enlarged: attachmentId }),
     RequestedCloseImage: ($) => $.evolve({ enlarged: null }),
+    LoadedImage: ($, { attachmentId }) =>
+      $.evolve({ loads: (loads) => ({ ...loads, [attachmentId]: 'Loaded' }) }),
+    FailedImage: ($, { attachmentId }) =>
+      $.evolve({ loads: (loads) => ({ ...loads, [attachmentId]: 'Failed' }) }),
   },
-  view: (h, { enlarged }) => {
+  view: (h, { enlarged, loads }) => {
     const image = (id: AttachmentId | null) =>
       h.queries.images.find(({ args }) => args.attachmentId === id)?.result
 
     return h.div.class('sent-images').children(
-      h.props.attachments.map((attachment) => thumbnail(h, attachment, image(attachment.id))),
+      h.props.attachments.map((attachment) =>
+        thumbnail(h, attachment, image(attachment.id), loads[attachment.id]),
+      ),
       enlargedImage(
         h,
         h.props.attachments.find(({ id }) => id === enlarged),

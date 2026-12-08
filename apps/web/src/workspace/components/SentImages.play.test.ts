@@ -2,13 +2,15 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { TestHost } from 'effect/ui/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { GetThreadAttachment } from '../../queries/GetThreadAttachment.ts'
+import { PreviewImage } from './Composer.ts'
 import { SentImagesNoDeps } from './SentImages.ts'
 
 const thread = ThreadId.make('thread-images')
@@ -19,7 +21,16 @@ const second = {
   name: 'reopen-screen.png',
 }
 
-test('enlarges the sent image that the user clicks', async () => {
+const bytes = new Map([
+  [imageAttachment.id, new Blob(['first'], { type: 'image/png' })],
+  [second.id, new Blob(['second'], { type: 'image/png' })],
+])
+
+const enlarge = (name: string) => HtmlLocator.role('button', { name: `Enlarge ${name}` })
+
+const thumbnail = (name: string) => Locator.inside(enlarge(name), Locator.tag('img'))
+
+test('enlarges the sent image that the user clicks once the browser loads it', async () => {
   const fetched: Array<unknown> = []
 
   const images = SentImagesNoDeps.pipe(
@@ -29,7 +40,7 @@ test('enlarges the sent image that the user clicks', async () => {
           Effect.sync(() => {
             fetched.push(args)
 
-            return new Blob([args.attachmentId], { type: 'image/png' })
+            return bytes.get(args.attachmentId) ?? new Blob()
           }),
         ),
       ),
@@ -37,19 +48,24 @@ test('enlarges the sent image that the user clicks', async () => {
   )
 
   const dialog = HtmlLocator.role('dialog', { name: second.name })
+  const enlarged = HtmlLocator.role('img', { name: second.name })
 
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(images, { thread, attachments: [imageAttachment, second] })
 
+    yield* play.expect(enlarge(second.name)).toBeDisabled()
+
+    yield* play.fire(thumbnail(second.name), 'load')
+
     yield* play.expect(dialog).toHaveCount(0)
 
-    yield* play.click(HtmlLocator.role('button', { name: `Enlarge ${second.name}` }))
+    yield* play.click(enlarge(second.name))
 
     yield* play.expect(dialog).toHaveCount(1)
 
-    yield* play
-      .expect(HtmlLocator.role('img', { name: second.name }))
-      .toHaveAttribute('alt', second.name)
+    yield* play.expect(enlarged).toHaveAttribute('alt', second.name)
+
+    yield* play.expectMount(enlarged, PreviewImage({ file: bytes.get(second.id) ?? new Blob() }))
 
     yield* play.click(HtmlLocator.role('button', { name: 'Close image' }))
 
@@ -60,4 +76,32 @@ test('enlarges the sent image that the user clicks', async () => {
     { id: thread, attachmentId: imageAttachment.id },
     { id: thread, attachmentId: second.id },
   ])
+})
+
+test('names a sent image that cannot be read or decoded and offers no enlargement', async () => {
+  const images = SentImagesNoDeps.pipe(
+    Component.provide(
+      GetThreadAttachment.toLayer(
+        Effect.succeed(({ attachmentId }) =>
+          attachmentId === imageAttachment.id
+            ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
+            : Effect.succeed(bytes.get(attachmentId) ?? new Blob()),
+        ),
+      ),
+    ),
+  )
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(images, { thread, attachments: [imageAttachment, second] })
+
+    yield* play.expect(enlarge(imageAttachment.name)).toHaveCount(0)
+
+    yield* play.expect(Locator.text(imageAttachment.name)).toHaveCount(1)
+
+    yield* play.fire(thumbnail(second.name), 'error')
+
+    yield* play.expect(enlarge(second.name)).toHaveCount(0)
+
+    yield* play.expect(Locator.text(second.name)).toHaveCount(1)
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })

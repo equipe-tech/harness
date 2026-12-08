@@ -1071,14 +1071,27 @@ textarea:focus-visible {
   height: var(--space-24);
   border-radius: var(--rounded-lg);
   background: var(--surface-raised);
+  min-width: var(--space-6);
   overflow: hidden;
   cursor: zoom-in;
 }
-.sent-image:not(:has(img)) {
+.sent-image[aria-busy='true'],
+.sent-image-unavailable {
   width: var(--space-24);
 }
-.sent-image:disabled {
+.sent-image:disabled,
+.sent-image-unavailable {
   cursor: default;
+}
+.sent-image-unavailable {
+  display: grid;
+  place-items: center;
+  padding: var(--space-2);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 .sent-image::after {
   content: '';
@@ -1092,6 +1105,7 @@ textarea:focus-visible {
   display: block;
   width: auto;
   height: 100%;
+  margin-inline: auto;
 }
 .image-dialog {
   display: grid;
