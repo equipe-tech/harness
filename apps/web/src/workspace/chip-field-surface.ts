@@ -1,0 +1,232 @@
+import {
+  fieldPieces,
+  offsetBeforeChild,
+  offsetInText,
+  pointAt,
+  spacer,
+} from './chip-field-layout.ts'
+import type { Piece } from './chip-field-layout.ts'
+import type { Chip, ChipText, Selection } from './chip-text.ts'
+
+export type ChipNodes<T> = {
+  readonly make: (target: T, label: string) => HTMLElement
+  readonly release: (node: HTMLElement) => void
+}
+
+export type FieldSurface<T> = {
+  readonly paint: (value: ChipText<T>, selection: Selection) => void
+  readonly place: (selection: Selection) => void
+  readonly mark: (selection: Selection) => void
+  readonly offsetOf: (container: Node | null, offset: number) => number | undefined
+  readonly readSelection: () => Selection | undefined
+  readonly read: () => ChipText<T>
+  readonly release: () => void
+}
+
+type Painted<T> = { readonly target: T; readonly label: string; readonly start: number }
+
+type Reading<T> = { text: string; readonly mentions: Array<Chip<T>> }
+
+const isBlock = (node: Node) => node.nodeName === 'DIV' || node.nodeName === 'P'
+
+export const ordered = (anchor: number, focus: number): Selection => ({
+  start: Math.min(anchor, focus),
+  end: Math.max(anchor, focus),
+  direction: focus < anchor ? 'backward' : focus > anchor ? 'forward' : 'none',
+})
+
+export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSurface<T> => {
+  const document = node.ownerDocument
+  const chipNodes = new Map<T, HTMLElement>()
+  const painted = new WeakMap<Node, Painted<T>>()
+  let pieces: ReadonlyArray<Piece<T>> = []
+  let length = 0
+
+  const chipNode = (target: T, label: string, live: Set<T>) => {
+    const cached = live.has(target) ? undefined : chipNodes.get(target)
+    const element = cached ?? chips.make(target, label)
+
+    if (!live.has(target)) {
+      chipNodes.set(target, element)
+    }
+
+    live.add(target)
+
+    element.contentEditable = 'false'
+
+    return element
+  }
+
+  const pieceNode = (value: ChipText<T>, piece: Piece<T>, live: Set<T>) => {
+    if (piece._tag === 'Text') {
+      return document.createTextNode(piece.data)
+    }
+
+    const label = value.text.slice(piece.chip.start, piece.chip.end)
+    const element = chipNode(piece.chip.target, label, live)
+
+    painted.set(element, { target: piece.chip.target, label, start: piece.chip.start })
+
+    return element
+  }
+
+  const releaseChips = (live: Set<T>) => {
+    for (const [target, element] of chipNodes) {
+      if (!live.has(target)) {
+        chipNodes.delete(target)
+
+        chips.release(element)
+      }
+    }
+  }
+
+  const domPoint = (offset: number): readonly [Node, number] => {
+    const point = pointAt(pieces, offset, 'after')
+
+    return point._tag === 'InText'
+      ? [node.childNodes[point.piece] ?? node, point.offset]
+      : [node, point.child]
+  }
+
+  const mark = (selection: Selection) => {
+    for (const element of node.children) {
+      const chip = painted.get(element)
+
+      const covered =
+        chip !== undefined &&
+        selection.start < selection.end &&
+        selection.start <= chip.start &&
+        chip.start + chip.label.length <= selection.end
+
+      element.toggleAttribute('data-selected', covered)
+    }
+  }
+
+  const place = (selection: Selection) => {
+    const [anchor, focus] =
+      selection.direction === 'backward'
+        ? [selection.end, selection.start]
+        : [selection.start, selection.end]
+
+    const [anchorNode, anchorOffset] = domPoint(anchor)
+    const [focusNode, focusOffset] = domPoint(focus)
+
+    document.getSelection()?.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+
+    mark(selection)
+  }
+
+  const paint = (value: ChipText<T>, selection: Selection) => {
+    const live = new Set<T>()
+
+    pieces = fieldPieces(value)
+
+    length = value.text.length
+
+    node.replaceChildren(
+      ...pieces.map((piece) => pieceNode(value, piece, live)),
+      document.createElement('br'),
+    )
+
+    releaseChips(live)
+
+    node.toggleAttribute('data-empty', value.text === '')
+
+    if (document.activeElement === node) {
+      place(selection)
+    } else {
+      mark(selection)
+    }
+  }
+
+  const childOf = (target: Node) => {
+    let current: Node | null = target
+
+    while (current !== null && current.parentNode !== node) {
+      current = current.parentNode
+    }
+
+    return current
+  }
+
+  const offsetOf = (container: Node | null, offset: number) => {
+    if (container === node) {
+      return offsetBeforeChild(pieces, offset, length)
+    }
+
+    const child = container === null ? null : childOf(container)
+
+    if (child === null) {
+      return undefined
+    }
+
+    const children: ReadonlyArray<Node> = [...node.childNodes]
+    const piece = pieces[children.indexOf(child)]
+
+    return piece === undefined ? length : offsetInText(piece, container === child ? offset : 1)
+  }
+
+  const readSelection = () => {
+    const selected = document.getSelection()
+
+    if (selected === null || selected.rangeCount === 0 || !node.contains(selected.anchorNode)) {
+      return undefined
+    }
+
+    const anchor = offsetOf(selected.anchorNode, selected.anchorOffset)
+    const focus = offsetOf(selected.focusNode, selected.focusOffset)
+
+    return anchor === undefined || focus === undefined ? undefined : ordered(anchor, focus)
+  }
+
+  const readNode = (child: Node, read: Reading<T>, last: boolean) => {
+    const chip = painted.get(child)
+
+    if (chip !== undefined) {
+      read.mentions.push({
+        start: read.text.length,
+        end: read.text.length + chip.label.length,
+        target: chip.target,
+      })
+
+      read.text += chip.label
+    } else if (child.nodeType === Node.TEXT_NODE) {
+      read.text += (child.textContent ?? '').replaceAll(spacer, '')
+    } else if (child.nodeName === 'BR') {
+      read.text += last ? '' : '\n'
+    } else {
+      readChildren(child, read)
+    }
+  }
+
+  const readChildren = (parent: Node, read: Reading<T>) => {
+    if (isBlock(parent) && read.text !== '' && !read.text.endsWith('\n')) {
+      read.text += '\n'
+    }
+
+    const children = [...parent.childNodes]
+    const closes = parent === node || isBlock(parent)
+
+    children.forEach((child, index) =>
+      readNode(child, read, closes && index === children.length - 1),
+    )
+  }
+
+  const read = () => {
+    const reading: Reading<T> = { text: '', mentions: [] }
+
+    readChildren(node, reading)
+
+    return reading
+  }
+
+  return {
+    paint,
+    place,
+    mark,
+    offsetOf,
+    readSelection,
+    read,
+    release: () => releaseChips(new Set()),
+  }
+}

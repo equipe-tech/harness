@@ -27,12 +27,16 @@ export const mentionParts = (
   return [...parts, text.slice(offset)].filter((part) => part !== '')
 }
 
+export const mentionChipClass = `${badgeClass({})} mention-chip`
+
+export const mentionThumbnailClass = 'mention-thumbnail'
+
 export const mentionChip = <M, I extends View.Input<M>>(h: Html.H<M>, icon: I, label: string) =>
-  h.span.class(`${badgeClass({})} mention-chip`).children(icon, h.span.children(label))
+  h.span.class(mentionChipClass).children(icon, h.span.children(label))
 
 export const mentionThumbnail = <M>(h: Html.H<M>, file: Blob | undefined, failed: M) =>
   h.span
-    .class('mention-thumbnail')
+    .class(mentionThumbnailClass)
     .attr('aria-hidden', 'true')
     .children(
       file !== undefined &&

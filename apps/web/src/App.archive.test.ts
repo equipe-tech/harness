@@ -11,12 +11,16 @@ import { Locator } from 'effect/ui/testing'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
+import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { NewChat, NewChatEvents } from './workspace/components/NewChat.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
+import { emptyMessage } from './workspace/message-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+
+const blankEditor = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false })
 
 const id = ThreadId.make('thread-active')
 const archivedId = ThreadId.make('thread-archived')
@@ -55,6 +59,7 @@ const scene = (selected: ThreadId) =>
     .loaded('thread', detail(selected === id ? summary : archivedSummary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
 
 const sidebarRow = (title: string) =>
   Locator.inside(
@@ -115,6 +120,7 @@ test('archives a sidebar row in place and opens the thread when the server refus
     .loaded('thread', detail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
     .expectExact(ArchiveThread)
     .expect(HtmlLocator.role('heading', { name: 'Fix the composer' }))
@@ -233,6 +239,7 @@ test('replaces a failed archive notice with the result of a later Stop', () => {
     .loaded('thread', failed)
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .childEmit(Menu, 'thread-options', openOptions)
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
     .expectExact(ArchiveThread)
@@ -256,18 +263,21 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .loaded('thread', detail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .click(sidebarRow('Draft release notes'))
     .expectExact(RememberThread)
     .resolve(RememberThread, undefined)
     .loaded('thread', detail(other))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .expect(heading('Draft release notes'))
     .toExist()
     .loaded('workspace', { threads: [summary], preview: false })
     .loaded('thread', detail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .expect(heading('Fix the composer'))
     .toExist()
     .click(HtmlLocator.role('button', { name: 'New chat' }))
@@ -277,6 +287,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .loaded('thread', detail(fresh))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .expect(heading('Start the release'))
     .toExist()
     .loaded('workspace', { threads: [summary, fresh], preview: false })
@@ -285,6 +296,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .loaded('thread', detail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .expect(heading('Fix the composer'))
     .toExist()
 })

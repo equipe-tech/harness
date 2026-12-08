@@ -32,6 +32,7 @@ import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { workerBadge, workersOpener, workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
+import type { MessageDraft } from './workspace/message-draft.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -244,6 +245,8 @@ const imageControls = (
       !saving,
     add: (files) => AppMessage.AddedImages({ id, images: pickedImages(files) }),
     remove: (key) => AppMessage.RemovedImage({ id, key }),
+    draggedIn: AppMessage.DraggedFilesIn(),
+    draggedOut: AppMessage.DraggedFilesOut(),
   }
 }
 
@@ -381,14 +384,14 @@ const renderDraft = (
   const { id, runId } = thread
 
   return {
-    text: draft.text,
+    message: draft.message,
     blocked: draftBlocked(draft, save.saving || thread.status === 'Running'),
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
     picker,
     notice: draftNotice(thread, draft, stop, save, archive),
-    edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),
+    edit: (message: MessageDraft) => AppMessage.EditedDraft({ id: thread.id, message }),
     submit: () =>
       AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),

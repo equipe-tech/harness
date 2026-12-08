@@ -8,8 +8,12 @@ import { Locator, Story } from 'effect/ui/testing'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
+import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
+import { emptyMessage } from './workspace/message-draft.ts'
+
+const blankEditor = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false })
 
 const id = ThreadId.make('coordinator')
 
@@ -60,6 +64,7 @@ const scene = () =>
     .loaded('thread', detail(coordinator, [done, running, waiting]))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
 
 const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
 const badge = HtmlLocator.role('button', { name: 'Workers: 1 running, 1 waiting' })
@@ -248,6 +253,7 @@ test('offers the workers panel only once the thread detail loads', () => {
     .loaded('thread', detail(coordinator, [done, running, waiting]))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .expect(opener)
     .toExist()
 })
@@ -277,6 +283,7 @@ test('opens an empty workers panel for a thread without workers', () => {
     .loaded('thread', detail(coordinator))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
     .expect(HtmlLocator.role('region', { name: 'All workers' }))
     .toHaveText('Workers0')
@@ -291,6 +298,7 @@ test('leaves waiting workers out of the Activity count and rows', () => {
     .loaded('thread', detail(coordinator, [waiting]))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: /^Activity/u }))
 
   view.expect(HtmlLocator.role('button', { name: /^Activity/u })).toHaveText('Activity1')

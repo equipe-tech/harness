@@ -29,7 +29,7 @@ const submit = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>, newInpu
 test('reuses the unconfirmed input ID until the sent text changes', () => {
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
-  story.send(AppMessage.EditedDraft({ id, text }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
 
   const sent = submit(story, first)
 
@@ -39,13 +39,15 @@ test('reuses the unconfirmed input ID until the sent text changes', () => {
 
   story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
 
-  story.send(AppMessage.EditedDraft({ id, text: `  ${text} ` }))
+  story.send(AppMessage.EditedDraft({ id, message: { text: `  ${text} `, mentions: [] } }))
 
   const padded = submit(story, 'third-input')
 
   story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
 
-  story.send(AppMessage.EditedDraft({ id, text: 'A different message.' }))
+  story.send(
+    AppMessage.EditedDraft({ id, message: { text: 'A different message.', mentions: [] } }),
+  )
 
   const changed = submit(story, 'fourth-input')
 
@@ -62,7 +64,7 @@ test('keeps the receipt ID when an upload adds no new attachment', () => {
 
   const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
 
-  story.send(AppMessage.EditedDraft({ id, text }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
 
   story.send(AppMessage.AddedImages({ id, images: [{ key: ImageKey.make('first'), file }] }))
 
@@ -90,7 +92,7 @@ const addImage = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>, key: 
 test('reuses the input ID when a replacement upload restores the sent attachments', () => {
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
-  story.send(AppMessage.EditedDraft({ id, text }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
 
   addImage(story, 'first').resolve(UploadImage, imageAttachment)
 
@@ -111,7 +113,7 @@ test('takes a fresh input ID after an image of the sent message is removed', () 
   const second = { ...imageAttachment, id: AttachmentId.make('b'.repeat(64)) }
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
-  story.send(AppMessage.EditedDraft({ id, text }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
 
   addImage(story, 'first').resolve(UploadImage, imageAttachment)
 
@@ -138,7 +140,7 @@ test('takes a fresh input ID after an image of the sent message is removed', () 
 test('sends a reply only after the thread model change is saved', () => {
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
-  story.send(AppMessage.EditedDraft({ id, text }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
 
   story.send(AppMessage.ChangedSettingsSave({ id, saving: true, failure: null }))
 

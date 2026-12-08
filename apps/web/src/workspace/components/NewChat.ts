@@ -254,6 +254,8 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
     accepting: h.props.live && settings.imageInput && !model.sending,
     add: (files) => NewChatMessage.AddedImages({ images: pickedImages(files) }),
     remove: (key) => NewChatMessage.RemovedImage({ key }),
+    draggedIn: NewChatMessage.DraggedFilesIn(),
+    draggedOut: NewChatMessage.DraggedFilesOut(),
   }
 
   const { area, overlay } = imageDropArea(h, h.div.class('new-chat'), {

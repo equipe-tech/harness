@@ -63,7 +63,7 @@ import {
 import {
   blankDraft,
   draftBlocked,
-  editedText,
+  editedMessage,
   retriedThreadInput,
   updateDraft,
 } from './workspace/thread-draft.ts'
@@ -138,8 +138,10 @@ export const AppNoDeps = Html.component({
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
-    EditedDraft: ($, { id, text }) =>
-      $.evolve({ drafts: (drafts) => updateDraft(drafts, id, (draft) => editedText(draft, text)) }),
+    EditedDraft: ($, { id, message }) =>
+      $.evolve({
+        drafts: (drafts) => updateDraft(drafts, id, (draft) => editedMessage(draft, message)),
+      }),
     AddedImages: ($, { id, images }) => {
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
 
@@ -185,7 +187,7 @@ export const AppNoDeps = Html.component({
       const input = retriedThreadInput(draft.submitted, {
         id,
         inputId: newInputId,
-        text: draft.text,
+        text: draft.message.text,
         ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
       })
 

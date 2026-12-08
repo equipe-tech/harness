@@ -22,8 +22,10 @@ import { threadStatus } from '#components/ThreadStatus'
 
 import { hasSendableContent, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, ImageKey } from '../attachment-draft.ts'
+import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { chipEditor } from './ChipEditor.ts'
 import { PreviewImage } from './PreviewImage.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 import type { SettingsFailure } from './ThreadModelMenu.ts'
@@ -133,6 +135,8 @@ export type ImageControls<M> = {
   readonly accepting: boolean
   readonly add: (files: ReadonlyArray<File>) => M
   readonly remove: (key: ImageKey) => M
+  readonly draggedIn: M
+  readonly draggedOut: M
 }
 
 const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
@@ -299,20 +303,23 @@ export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
         .on('submit', () => frame.submit?.())
         .children(
           frame.tray,
-          h.div.class('composer-raised').children(...frame.raised),
+          h.div
+            .key('composer-raised')
+            .class('composer-raised')
+            .children(...frame.raised),
           frame.context && h.div.class('composer-context').children(...frame.context),
         ),
     )
 
 type Controls<M> = {
-  readonly text: string
+  readonly message: MessageDraft
   readonly blocked: boolean
   readonly sending: boolean
   readonly running: boolean
   readonly stopping: boolean
   readonly picker: ReadonlyArray<string> | null
   readonly notice: string | undefined
-  readonly edit: (text: string) => M
+  readonly edit: (message: MessageDraft) => M
   readonly submit: () => M
   readonly stop: (() => M) | undefined
   readonly changedSettingsSave: (save: {
@@ -330,13 +337,13 @@ const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlo
     notice: undefined,
     submit: undefined,
     raised: [
-      messageField(h, {
-        rows: 1,
-        text: thread.draft ?? '',
+      chipEditor(h, {
+        message: { text: thread.draft ?? '', mentions: [] },
         placeholder: '',
         readOnly: true,
         edit: undefined,
         submit: undefined,
+        drop: undefined,
       }),
       composerToolbar(h, modelLabel(h, thread), undefined, [
         sendButton(h, { sending: false, disabled: true }),
@@ -359,14 +366,13 @@ const liveComposer = <M>(
     submit: controls.submit,
     raised: [
       composerImages(h, controls.images),
-      messageField(h, {
-        rows: 1,
-        text: controls.text,
+      chipEditor(h, {
+        message: controls.message,
         placeholder: 'Continue this thread',
         readOnly: controls.sending,
         edit: controls.edit,
         submit: controls.submit,
-        images: controls.images,
+        drop: undefined,
       }),
       composerToolbar(
         h,
@@ -388,7 +394,10 @@ const liveComposer = <M>(
         [
           controls.running ||
           (controls.stop !== undefined &&
-            !hasSendableContent({ text: controls.text, images: controls.images.images }) &&
+            !hasSendableContent({
+              text: controls.message.text,
+              images: controls.images.images,
+            }) &&
             !controls.sending)
             ? stopButton(h, {
                 stopping: controls.stopping,

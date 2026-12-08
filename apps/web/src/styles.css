@@ -1669,6 +1669,36 @@ textarea:focus-visible {
   background: var(--surface-sheet);
   box-shadow: 0 0 0 var(--edge-hairline-width) var(--edge-default);
 }
+.message-field {
+  position: relative;
+  max-height: min(240px, 40dvh);
+  overflow-y: auto;
+  padding: calc(var(--space-3) - var(--space-1-5) / 2) var(--space-4)
+    calc(var(--space-2) - var(--space-1-5) / 2);
+  line-height: calc(1.5em + var(--space-1-5));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.message-field:focus-visible {
+  outline: 0;
+}
+.message-field[data-empty]::before {
+  content: attr(aria-placeholder);
+  position: absolute;
+  color: var(--control-placeholder);
+  pointer-events: none;
+}
+.message-field .mention-chip {
+  cursor: default;
+}
+.message-field .mention-chip *::selection {
+  background: transparent;
+}
+.message-field .mention-chip[data-selected] {
+  background: var(--control-primary);
+  color: var(--control-on-primary);
+}
 .composer textarea {
   display: block;
   width: 100%;

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
@@ -10,10 +10,13 @@ import { Locator } from 'effect/ui/testing'
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
+import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { PreviewImage } from './workspace/components/PreviewImage.ts'
 import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
+import { emptyMessage } from './workspace/message-draft.ts'
+import type { MessageDraft } from './workspace/message-draft.ts'
 
 const id = ThreadId.make('thread-scene')
 const runId = RunId.make('run-scene')
@@ -100,8 +103,15 @@ test('names the project, branch, and host of the thread in the title bar', () =>
     .toHaveAttribute('title', '/work/harness')
 })
 
-test('sends the draft on Enter and keeps Shift+Enter for a new line', () => {
-  const view = scene(thread).type(draft, 'Run the checks.').keydown(draft, 'Enter', { shift: true })
+const typed = (text: string) => ({ text, mentions: [] })
+
+const editor = (value: MessageDraft, readOnly: boolean) =>
+  ChipEditor({ value, readOnly, acceptsImages: false })
+
+test('sends the draft on Enter, keeps Shift+Enter for a new line, and clears it once accepted', () => {
+  const view = scene(thread)
+    .mounted(ChipEditor, typed('Run the checks.'))
+    .keydown(draft, 'Enter', { shift: true })
 
   expect(view.defaultPrevented).toBe(false)
 
@@ -109,13 +119,21 @@ test('sends the draft on Enter and keeps Shift+Enter for a new line', () => {
 
   expect(view.defaultPrevented).toBe(true)
 
-  view.expectExact(SendThreadInput)
+  view.expectExact(SendThreadInput).expect(draft).toHaveAttribute('aria-readonly', 'true')
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: 'Run the checks.' })
+
+  view
+    .resolve(SendThreadInput, InputId.make('accepted'))
+    .expectMount(editor(emptyMessage, false))
+    .expect(draft)
+    .toHaveAttribute('aria-readonly', false)
 })
 
 test('keeps Enter for the input method while it composes', () => {
-  const view = scene(thread).type(draft, 'にほん').keydown(draft, 'Enter', { composing: true })
+  const view = scene(thread)
+    .mounted(ChipEditor, typed('にほん'))
+    .keydown(draft, 'Enter', { composing: true })
 
   expect(view.defaultPrevented).toBe(false)
 
@@ -128,7 +146,7 @@ test('replaces Send with Stop while the thread runs', () => {
   view
     .expect(HtmlLocator.role('button', { name: 'Send message' }))
     .toHaveCount(0)
-    .type(draft, 'Queue this.')
+    .mounted(ChipEditor, typed('Queue this.'))
     .keydown(draft, 'Enter')
 
   expect(view.defaultPrevented).toBe(true)
@@ -173,19 +191,19 @@ test('offers Stop for an open failed run until the draft has text, then Send', (
     .toBeDisabled(false)
     .expect(send)
     .toBeAbsent()
-    .type(draft, 'Try again.')
+    .mounted(ChipEditor, typed('Try again.'))
     .expect(send)
     .toBeDisabled(false)
     .expect(stop)
     .toBeAbsent()
-    .type(draft, '  ')
+    .mounted(ChipEditor, typed('  '))
     .expect(stop)
     .toExist()
 })
 
 test('shows the latest Stop failure only while its run is open', () => {
   const view = scene(thread)
-    .type(draft, 'Start the run.')
+    .mounted(ChipEditor, typed('Start the run.'))
     .keydown(draft, 'Enter')
     .expectExact(SendThreadInput)
     .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
@@ -204,11 +222,16 @@ test('shows the latest Stop failure only while its run is open', () => {
 
 const png = (name: string) => new File(['image'], name, { type: 'image/png' })
 
+const add = HtmlLocator.label('Add attachment')
+
+const imageScene = () =>
+  scene({ ...thread, imageInput: true }).expectMount(editor(emptyMessage, false))
+
 test('tells the user to select the images again when their upload fails', () => {
   const image = png('image.png')
 
-  scene({ ...thread, imageInput: true })
-    .change(HtmlLocator.label('Add attachment'), { files: [image] })
+  imageScene()
+    .change(add, { files: [image] })
     .expectMount(PreviewImage({ file: image }))
     .expectExact(UploadImage)
     .fail(UploadImage, new WorkspaceError({ reason: 'Unavailable' }))
@@ -224,14 +247,12 @@ const uploaded = (name: string, hex: string) => ({
   name,
 })
 
-test('attaches pasted images up to the limit of four and names each rejection', () => {
+test('attaches images up to the limit of four and names each rejection', () => {
   const kept = [png('1.png'), png('2.png'), new File(['image'], '3.png'), png('4.png')]
   const extra = png('5.png')
   const note = new File(['note'], 'note.txt', { type: 'text/plain' })
-  const add = HtmlLocator.label('Add attachment')
 
-  const view = scene({ ...thread, imageInput: true }).fire(draft, 'paste', {
-    text: '',
+  const view = imageScene().change(add, {
     files: [...kept.slice(0, 1), note, ...kept.slice(1), extra],
   })
 
@@ -255,7 +276,7 @@ test('attaches pasted images up to the limit of four and names each rejection', 
     .toHaveText('Attach a PNG, JPEG, GIF, or WebP image.')
     .expect(add)
     .toBeDisabled(false)
-    .fire(draft, 'paste', { text: '', files: [extra] })
+    .change(add, { files: [extra] })
     .expectMount(PreviewImage({ file: extra }))
     .resolve(UploadImage, uploaded(extra.name, '9'))
     .expect(HtmlLocator.role('alert'))
@@ -269,9 +290,9 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
   const last = png('last.png')
   const send = HtmlLocator.role('button', { name: 'Send message' })
 
-  const view = scene({ ...thread, imageInput: true })
-    .type(draft, 'Compare these.')
-    .fire(draft, 'paste', { text: '', files: [first, last] })
+  const view = imageScene()
+    .mounted(ChipEditor, typed('Compare these.'))
+    .change(add, { files: [first, last] })
     .expectMount(PreviewImage({ file: first }))
     .expectMount(PreviewImage({ file: last }))
     .expectExact(UploadImage, UploadImage)
@@ -299,9 +320,10 @@ test('sends an image without text on Enter and offers Send instead of Stop for a
   const send = HtmlLocator.role('button', { name: 'Send message' })
 
   const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
+    .expectMount(editor(emptyMessage, false))
     .expect(send)
     .toBeAbsent()
-    .fire(draft, 'paste', { text: '', files: [image] })
+    .change(add, { files: [image] })
     .expectMount(PreviewImage({ file: image }))
     .expectExact(UploadImage)
     .expect(stop)
@@ -322,19 +344,13 @@ test('sends an image without text on Enter and offers Send instead of Stop for a
   })
 })
 
-test('leaves a paste of text and an image to the message field', () => {
-  scene({ ...thread, imageInput: true })
-    .fire(draft, 'paste', { text: 'Q3 total', files: [png('cells.png')] })
-    .expectIgnored()
-})
-
 test('drops an image anywhere over the open thread and removes it once uploaded', () => {
   const image = png('shot.png')
-  const pasted = png('pasted.png')
+  const second = png('second.png')
   const title = HtmlLocator.role('heading', { name: thread.title })
   const remove = HtmlLocator.role('button', { name: 'Remove shot.png' })
 
-  scene({ ...thread, imageInput: true })
+  imageScene()
     .fire(title, 'dragenter')
     .expect(Locator.text('Drop images to attach'))
     .toExist()
@@ -346,11 +362,11 @@ test('drops an image anywhere over the open thread and removes it once uploaded'
     .expect(remove)
     .toBeAbsent()
     .keepPending(UploadImage)
-    .fire(draft, 'paste', { text: '', files: [pasted] })
-    .expectMount(PreviewImage({ file: pasted }))
+    .drop(title, { files: [second] })
+    .expectMount(PreviewImage({ file: second }))
     .expectExact(UploadImage, UploadImage)
     .resolve(UploadImage, imageAttachment)
-    .resolve(UploadImage, uploaded(pasted.name, 'c'))
+    .resolve(UploadImage, uploaded(second.name, 'c'))
     .click(remove)
     .expect(HtmlLocator.role('img', { name: 'shot.png' }))
     .toBeAbsent()
