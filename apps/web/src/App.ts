@@ -6,6 +6,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { styleLength } from '#components/StyleLength'
 
+import { uploadImages } from './app-image-uploads.ts'
 import { content, navigation } from './app-navigation.ts'
 import {
   createdThreadListed,
@@ -33,7 +34,6 @@ import {
   failedImage,
   removedImage,
 } from './workspace/attachment-draft.ts'
-import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import {
@@ -84,16 +84,6 @@ import {
   overlaidPanelQuery,
   startedResize,
 } from './workspace/worker-panel.ts'
-
-const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) =>
-  uploads.map(({ key, file }) =>
-    UploadImage.make({ file }).pipe(
-      Command.match({
-        onSuccess: (attachment) => AppMessage.UploadedImage({ id, key, attachment }),
-        onFailure: ({ reason }) => AppMessage.FailedImage({ id, key, reason }),
-      }),
-    ),
-  )
 
 export const AppNoDeps = Html.component({
   name: 'App',
