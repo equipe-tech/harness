@@ -37,22 +37,38 @@ export const quotaWindowName = (window: Quota['window']) => {
     : `${amount}-${name}${rest} window`
 }
 
+export const currentWindows = (windows: ReadonlyArray<Quota> | null, now: number | null) =>
+  windows === null ? [] : windows.filter(({ resetsAt }) => now === null || resetsAt > now)
+
 export const limitReached = (windows: ReadonlyArray<Quota>) =>
   windows.some(({ usedPercent }) => usedPercent >= 100)
 
 const day = 24 * 60 * 60 * 1000
 
-const clockTime = new Intl.DateTimeFormat(undefined, {
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
+const latestDate = 8.64e15
+
+export const validReset = (resetsAt: number) => Math.abs(resetsAt) <= latestDate
+
+export const resetFormat = (locale?: string, timeZone?: string) => ({
+  clock: new Intl.DateTimeFormat(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone,
+  }),
+  weekday: new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone }),
+  full: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
 })
 
-const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
+const localFormat = resetFormat()
 
-const fullTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+export const quotaResetLabel = (resetsAt: number, now: number, format = localFormat) => {
+  if (!validReset(resetsAt)) {
+    return ''
+  }
 
-export const quotaResetLabel = (resetsAt: number, now: number) =>
-  (resetsAt - now < day ? clockTime : weekday).format(resetsAt)
+  return (resetsAt - now < day ? format.clock : format.weekday).format(resetsAt)
+}
 
-export const quotaResetTitle = (resetsAt: number) => `Resets ${fullTime.format(resetsAt)}`
+export const quotaResetTitle = (resetsAt: number, format = localFormat) =>
+  validReset(resetsAt) ? `Resets ${format.full.format(resetsAt)}` : undefined

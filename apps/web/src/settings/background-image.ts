@@ -3,7 +3,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
 
-export const BackgroundImageFailure = Schema.Literals(['Unreadable', 'TooLarge'])
+export const BackgroundImageFailure = Schema.Literals(['Unreadable', 'TooLarge', 'Unstorable'])
 
 export type BackgroundImageFailure = typeof BackgroundImageFailure.Type
 
@@ -14,6 +14,10 @@ class BackgroundImageError extends Data.TaggedError('BackgroundImageError')<{
 const imageKey = 'harness/background-image'
 
 const longestEdge = 2560
+
+const maxBytes = 32 * 1024 * 1024
+
+const maxPixels = 40_000_000
 
 const quality = 0.85
 
@@ -35,30 +39,70 @@ const imageBlob = (dataUrl: string) => {
 export const loadBackgroundImage = Effect.gen(function* () {
   const store = yield* KeyValueStore.KeyValueStore
   const dataUrl = yield* store.get(imageKey)
-  const blob = dataUrl === undefined ? null : imageBlob(dataUrl)
 
-  return blob === null ? null : URL.createObjectURL(blob)
+  return dataUrl === undefined ? null : imageBlob(dataUrl)
 }).pipe(Effect.orElseSucceed(() => null))
 
+const unreadable = () => new BackgroundImageError({ reason: 'Unreadable' })
+
+const tooLarge = new BackgroundImageError({ reason: 'TooLarge' })
+
+const imageSize = (file: File) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => URL.createObjectURL(file)),
+    (url) =>
+      Effect.callback<{ readonly width: number; readonly height: number }, BackgroundImageError>(
+        (resume) => {
+          const image = new Image()
+
+          image.addEventListener('load', () =>
+            resume(Effect.succeed({ width: image.naturalWidth, height: image.naturalHeight })),
+          )
+
+          image.addEventListener('error', () => resume(Effect.fail(unreadable())))
+
+          image.src = url
+
+          return Effect.sync(() => image.removeAttribute('src'))
+        },
+      ),
+    (url) => Effect.sync(() => URL.revokeObjectURL(url)),
+  )
+
 const scaledImage = (file: File) =>
-  Effect.tryPromise({
-    try: async () => {
-      const bitmap = await createImageBitmap(file)
+  Effect.gen(function* () {
+    if (file.size > maxBytes) {
+      return yield* tooLarge
+    }
 
-      const scale = Math.min(1, longestEdge / Math.max(bitmap.width, bitmap.height))
+    const { width, height } = yield* imageSize(file)
 
-      const canvas = new OffscreenCanvas(
-        Math.max(1, Math.round(bitmap.width * scale)),
-        Math.max(1, Math.round(bitmap.height * scale)),
-      )
+    if (width * height > maxPixels) {
+      return yield* tooLarge
+    }
 
-      canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    const scale = Math.min(1, longestEdge / Math.max(width, height))
+    const resizeWidth = Math.max(1, Math.round(width * scale))
+    const resizeHeight = Math.max(1, Math.round(height * scale))
 
-      bitmap.close()
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const bitmap = await createImageBitmap(file, {
+          resizeWidth,
+          resizeHeight,
+          resizeQuality: 'high',
+        })
 
-      return canvas.convertToBlob({ type: 'image/jpeg', quality })
-    },
-    catch: () => new BackgroundImageError({ reason: 'Unreadable' }),
+        const canvas = new OffscreenCanvas(resizeWidth, resizeHeight)
+
+        canvas.getContext('2d')?.drawImage(bitmap, 0, 0)
+
+        bitmap.close()
+
+        return canvas.convertToBlob({ type: 'image/jpeg', quality })
+      },
+      catch: unreadable,
+    })
   })
 
 const storedImage = (file: File) =>
@@ -66,22 +110,20 @@ const storedImage = (file: File) =>
     const store = yield* KeyValueStore.KeyValueStore
     const blob = yield* scaledImage(file)
 
-    const dataUrl = yield* HtmlFiles.readAsDataUrl(blob).pipe(
-      Effect.mapError(() => new BackgroundImageError({ reason: 'Unreadable' })),
-    )
+    const dataUrl = yield* HtmlFiles.readAsDataUrl(blob).pipe(Effect.mapError(unreadable))
 
     yield* store
       .set(imageKey, dataUrl)
-      .pipe(Effect.mapError(() => new BackgroundImageError({ reason: 'TooLarge' })))
+      .pipe(Effect.mapError(() => new BackgroundImageError({ reason: 'Unstorable' })))
 
-    return URL.createObjectURL(blob)
+    return blob
   })
 
 export class SaveBackgroundImage extends Command.Service<SaveBackgroundImage>()(
   'settings/SaveBackgroundImage',
   {
     args: { file: Schema.instanceOf(File) },
-    success: Schema.String,
+    success: Schema.instanceOf(Blob),
     error: BackgroundImageFailure,
     mode: 'switch',
   },

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { quotaResetLabel, quotaWindowLabel } from './quota-window.ts'
+import { quotaResetLabel, quotaResetTitle, quotaWindowLabel, resetFormat } from './quota-window.ts'
 
 test('names Codex windows by their minutes and Claude windows by their keys', () => {
   expect([300, 10_080, 1440, 90, 45].map(quotaWindowLabel)).toEqual([
@@ -16,10 +16,22 @@ test('names Codex windows by their minutes and Claude windows by their keys', ()
   ).toEqual(['5h', '7d', '7d Opus', 'monthly extra'])
 })
 
-test('shows the clock time of a reset within a day and the weekday of a later one', () => {
+test('shows the clock time of a reset within a day and the weekday from a day on', () => {
   const now = Date.UTC(2026, 11, 7, 12)
-  const hour = 60 * 60 * 1000
+  const minute = 60 * 1000
+  const day = 24 * 60 * minute
+  const format = resetFormat('en-US', 'UTC')
 
-  expect(quotaResetLabel(now + 3 * hour, now)).toMatch(/^\d{2}:\d{2}$/u)
-  expect(quotaResetLabel(now + 30 * hour, now)).not.toMatch(/\d/u)
+  expect(
+    [now + 3 * 60 * minute, now + day - minute, now + day, now + 2 * day].map((resetsAt) =>
+      quotaResetLabel(resetsAt, now, format),
+    ),
+  ).toEqual(['15:00', '11:59', 'Tue', 'Wed'])
+
+  expect(quotaResetTitle(now + day, format)).toBe('Resets Dec 8, 2026 at 12:00 PM')
+})
+
+test('omits the reset of a time outside the JavaScript date range', () => {
+  expect(quotaResetLabel(9e15, 0)).toBe('')
+  expect(quotaResetTitle(9e15)).toBeUndefined()
 })

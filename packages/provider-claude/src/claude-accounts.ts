@@ -15,6 +15,12 @@ export const defaultAccountsDirectory = join(homedir(), '.harness', 'claude-acco
 
 export const defaultAccountFile = (root: string) => join(root, '.default')
 
+export const pendingAccountDirectory = (root: string) =>
+  join(root, `.pending-${crypto.randomUUID()}`)
+
+const accountDirectoryName = (now: number) =>
+  `${now.toString().padStart(15, '0')}-${crypto.randomUUID().slice(0, 8)}`
+
 export type ClaudeAccount = ProviderAccount & {
   readonly provider: 'Claude'
   readonly directory: string | undefined
@@ -90,6 +96,30 @@ export const readAccount = Effect.fnUntraced(
     ),
 )
 
+export const runClaudeAuth = Effect.fnUntraced(function* (
+  spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
+  command: ClaudeLaunch,
+  directory: string | undefined,
+  action: 'login' | 'logout',
+  onLine: (line: string) => Effect.Effect<void>,
+) {
+  const child = yield* spawner.spawn(
+    ChildProcess.make(command.command, [...command.args, 'auth', action], {
+      extendEnv: true,
+      env: accountEnvironment(command, directory),
+      cwd: command.cwd,
+      stdin: 'ignore',
+      stderr: 'ignore',
+      detached: false,
+      killSignal: 'SIGKILL',
+    }),
+  )
+
+  yield* child.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runForEach(onLine))
+
+  return yield* child.exitCode
+}, Effect.scoped)
+
 export const accountDirectories = (fs: FileSystem.FileSystem, root: string) =>
   fs.readDirectory(root).pipe(
     Effect.map((names) => names.filter((name) => !name.startsWith('.')).toSorted()),
@@ -112,6 +142,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
   root: string,
 ) {
   const permits = yield* Semaphore.make(1)
+  const changes = yield* Semaphore.make(1)
   let cached: { readonly at: number; readonly accounts: ReadonlyArray<ClaudeAccount> } | undefined
 
   const readAll = Effect.gen(function* () {
@@ -138,15 +169,17 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     return accounts
   })
 
-  const defaultFirst = (list: ReadonlyArray<ClaudeAccount>) =>
-    fs.readFileString(defaultAccountFile(root)).pipe(
-      Effect.map((saved) => {
-        const chosen = list.find(({ id }) => id === saved.trim())
+  const savedDefault = fs.readFileString(defaultAccountFile(root)).pipe(
+    Effect.map((saved) => saved.trim()),
+    Effect.orElseSucceed(() => ''),
+  )
 
-        return chosen === undefined ? list : [chosen, ...list.filter((entry) => entry !== chosen)]
-      }),
-      Effect.orElseSucceed(() => list),
-    )
+  const defaultFirst = (list: ReadonlyArray<ClaudeAccount>) =>
+    Effect.map(savedDefault, (saved) => {
+      const chosen = list.find(({ id }) => id === saved)
+
+      return chosen === undefined ? list : [chosen, ...list.filter((entry) => entry !== chosen)]
+    })
 
   const cachedList = (fresh: boolean) =>
     permits.withPermit(
@@ -184,5 +217,120 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       return (yield* load(true)).find((account) => account.id === id)
     })
 
-  return { list: load(false), fresh: load(true), all: readAll, find }
+  const signOutDirectory = (directory: string) =>
+    Effect.gen(function* () {
+      const code = yield* runClaudeAuth(spawner, command, directory, 'logout', () => Effect.void)
+
+      if (code !== 0) {
+        return yield* unavailable(
+          `Could not sign out of the Claude account in ${directory}. Try again.`,
+        )
+      }
+
+      yield* fs.remove(directory, { recursive: true, force: true })
+    })
+
+  const keepForCleanup = (pending: string) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      fs.rename(pending, join(root, accountDirectoryName(now))),
+    )
+
+  const discard = (pending: string) =>
+    signOutDirectory(pending).pipe(Effect.catchTag('ProviderError', () => keepForCleanup(pending)))
+
+  const abandon = (pending: string) =>
+    Effect.gen(function* () {
+      if (!(yield* fs.exists(pending))) {
+        return
+      }
+
+      const signedIn = yield* readAccount(spawner, command, pending).pipe(
+        Effect.map(Option.isSome),
+        Effect.orElseSucceed(() => true),
+      )
+
+      yield* signedIn ? discard(pending) : fs.remove(pending, { recursive: true, force: true })
+    }).pipe(Effect.ignore)
+
+  const pinDefault = (current: ReadonlyArray<ClaudeAccount>) =>
+    Effect.gen(function* () {
+      const saved = yield* savedDefault
+      const [first] = yield* defaultFirst(current)
+
+      if (first !== undefined && first.id !== saved) {
+        yield* fs.writeFileString(defaultAccountFile(root), first.id)
+      }
+    })
+
+  const invalidate = Effect.sync(() => {
+    cached = undefined
+  })
+
+  const retain = (pending: string, added: ClaudeAccount) =>
+    changes
+      .withPermit(
+        Effect.gen(function* () {
+          const current = yield* read
+          const existing = current.find(({ id }) => id === added.id)
+
+          if (existing !== undefined) {
+            yield* discard(pending)
+
+            return { account: existing, existing: true }
+          }
+
+          yield* pinDefault(current)
+
+          const directory = join(root, accountDirectoryName(yield* Clock.currentTimeMillis))
+
+          yield* fs.rename(pending, directory)
+
+          return { account: { ...added, directory }, existing: false }
+        }),
+      )
+      .pipe(Effect.ensuring(invalidate))
+
+  const signOut = (id: string) =>
+    changes
+      .withPermit(
+        Effect.gen(function* () {
+          const copies = (yield* readAll).filter((account) => account.id === id)
+
+          if (copies.length === 0) {
+            return yield* new ProviderError({
+              reason: 'SignedOut',
+              message: 'This Claude account is gone.',
+            })
+          }
+
+          for (const { directory } of copies) {
+            if (directory !== undefined) {
+              yield* signOutDirectory(directory)
+            }
+          }
+
+          if (copies.some(({ directory }) => directory === undefined)) {
+            return yield* new ProviderError({
+              reason: 'InvalidRequest',
+              message:
+                'This Claude account stays signed in through the claude CLI. Run `claude auth logout` to remove it.',
+            })
+          }
+
+          if ((yield* savedDefault) === id) {
+            yield* fs.remove(defaultAccountFile(root), { force: true })
+          }
+        }),
+      )
+      .pipe(Effect.ensuring(invalidate))
+
+  return {
+    list: load(false),
+    fresh: load(true),
+    all: readAll,
+    find,
+    retain,
+    abandon,
+    signOut,
+  }
 })

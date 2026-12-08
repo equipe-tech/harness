@@ -1,17 +1,19 @@
-import { join } from 'node:path'
-
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type {
   AccountSignInPrompt,
   ProviderAccountControl,
 } from '@harness/agent-loop/model-provider'
-import { Effect, Exit, Option, Stream } from 'effect'
+import { Effect, Exit, Option } from 'effect'
 import type { FileSystem } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
-import { ChildProcess } from 'effect/process'
 
-import { accountEnvironment, defaultAccountFile, readAccount } from './claude-accounts.ts'
-import type { ClaudeAccount } from './claude-accounts.ts'
+import {
+  defaultAccountFile,
+  pendingAccountDirectory,
+  readAccount,
+  runClaudeAuth,
+} from './claude-accounts.ts'
+import type { makeClaudeAccounts } from './claude-accounts.ts'
 import type { ClaudeLaunch } from './claude-process.ts'
 
 const unavailable = (message: string) =>
@@ -19,34 +21,7 @@ const unavailable = (message: string) =>
 
 const signInLink = /https:\/\/\S+/u
 
-type ClaudeAccounts = {
-  readonly fresh: Effect.Effect<ReadonlyArray<ClaudeAccount>>
-  readonly all: Effect.Effect<ReadonlyArray<ClaudeAccount>>
-}
-
-const runAuth = Effect.fnUntraced(function* (
-  spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
-  command: ClaudeLaunch,
-  directory: string | undefined,
-  action: 'login' | 'logout',
-  onLine: (line: string) => Effect.Effect<void>,
-) {
-  const child = yield* spawner.spawn(
-    ChildProcess.make(command.command, [...command.args, 'auth', action], {
-      extendEnv: true,
-      env: accountEnvironment(command, directory),
-      cwd: command.cwd,
-      stdin: 'ignore',
-      stderr: 'ignore',
-      detached: false,
-      killSignal: 'SIGKILL',
-    }),
-  )
-
-  yield* child.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runForEach(onLine))
-
-  return yield* child.exitCode
-}, Effect.scoped)
+type ClaudeAccounts = Effect.Success<ReturnType<typeof makeClaudeAccounts>>
 
 export const makeClaudeAccountControl = (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
@@ -68,13 +43,13 @@ export const makeClaudeAccountControl = (
 
   const signIn = (onPrompt: (prompt: AccountSignInPrompt) => Effect.Effect<void>) =>
     Effect.gen(function* () {
-      const directory = join(root, crypto.randomUUID())
+      const pending = pendingAccountDirectory(root)
       let prompted = false
 
-      yield* fs.makeDirectory(directory, { recursive: true })
+      yield* fs.makeDirectory(pending, { recursive: true, mode: 0o700 })
 
       const added = Effect.gen(function* () {
-        const code = yield* runAuth(spawner, command, directory, 'login', (line) => {
+        const code = yield* runClaudeAuth(spawner, command, pending, 'login', (line) => {
           const url = signInLink.exec(line)?.[0]
 
           if (prompted || url === undefined) {
@@ -90,31 +65,21 @@ export const makeClaudeAccountControl = (
           return yield* unavailable('Claude sign-in did not finish.')
         }
 
-        const account = Option.getOrUndefined(yield* readAccount(spawner, command, directory))
+        const account = Option.getOrUndefined(yield* readAccount(spawner, command, pending))
 
         if (account === undefined) {
           return yield* unavailable('Claude sign-in did not finish.')
         }
 
-        const duplicate = (yield* accounts.all).some(
-          (entry) => entry.id === account.id && entry.directory !== directory,
-        )
-
-        if (duplicate) {
-          yield* fs.remove(directory, { recursive: true })
-        }
+        const { account: kept } = yield* accounts.retain(pending, account)
 
         yield* accounts.fresh
 
-        return { provider: account.provider, id: account.id, label: account.label }
+        return { provider: kept.provider, id: kept.id, label: kept.label }
       })
 
       return yield* added.pipe(
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit)
-            ? Effect.void
-            : fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
-        ),
+        Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : accounts.abandon(pending))),
       )
     }).pipe(
       Effect.catchTag('PlatformError', (error) =>
@@ -139,20 +104,9 @@ export const makeClaudeAccountControl = (
     )
 
   const signOut = (id: string) =>
-    Effect.gen(function* () {
-      const account = yield* listed(id)
-      const code = yield* runAuth(spawner, command, account.directory, 'logout', () => Effect.void)
-
-      if (code !== 0) {
-        return yield* unavailable('Claude sign-out did not finish.')
-      }
-
-      if (account.directory !== undefined) {
-        yield* fs.remove(account.directory, { recursive: true, force: true })
-      }
-
-      yield* accounts.fresh
-    }).pipe(
+    accounts.signOut(id).pipe(
+      Effect.andThen(accounts.fresh),
+      Effect.asVoid,
       Effect.catchTag('PlatformError', (error) =>
         Effect.fail(unavailable(`Could not sign out of Claude (${error.reason._tag}).`)),
       ),

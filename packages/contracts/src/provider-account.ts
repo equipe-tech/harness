@@ -18,7 +18,7 @@ export const AccountUsage = Schema.Struct({
   provider: ProviderName,
   id: Schema.String,
   label: Schema.NonEmptyString,
-  windows: Schema.Array(Quota),
+  windows: Schema.NullOr(Schema.Array(Quota)),
 })
 
 export type AccountUsage = typeof AccountUsage.Type

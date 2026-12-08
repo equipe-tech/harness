@@ -29,19 +29,23 @@ export const providerUsage = Effect.fnUntraced(function* (
     : [...accounts, unlisted('Claude')]
 
   const usage = yield* Effect.forEach(listed, (account) =>
-    Effect.map(
-      readWindows({ provider: account.provider, account: account.id }),
-      (windows): AccountUsage => ({ ...account, windows }),
+    readWindows({ provider: account.provider, account: account.id }).pipe(
+      Effect.map((windows): AccountUsage => ({ ...account, windows })),
+      Effect.orElseSucceed((): AccountUsage => ({ ...account, windows: null })),
     ),
   )
 
   return {
-    accounts: usage.filter(({ id, windows }) => id !== '' || windows.length > 0),
+    accounts: usage.filter(({ id, windows }) => id !== '' || (windows?.length ?? 0) > 0),
   } satisfies ProviderUsage
 })
 
 const withoutWindows = (accounts: ReadonlyArray<ProviderAccount>): ProviderUsage => ({
   accounts: accounts.map((account) => ({ ...account, windows: [] })),
+})
+
+const unreadWindows = (accounts: ReadonlyArray<ProviderAccount>): ProviderUsage => ({
+  accounts: accounts.map((account) => ({ ...account, windows: null })),
 })
 
 export const localProviderUsage = (
@@ -54,6 +58,9 @@ export const localProviderUsage = (
     const exists = yield* Effect.promise(() => Bun.file(filename).exists())
 
     return exists
-      ? yield* providerUsage(accounts).pipe(Effect.provide(sqlite))
+      ? yield* providerUsage(accounts).pipe(
+          Effect.provide(sqlite),
+          Effect.orElseSucceed(() => unreadWindows(accounts)),
+        )
       : withoutWindows(accounts)
   }).pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
