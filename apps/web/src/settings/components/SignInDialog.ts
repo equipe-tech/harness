@@ -20,9 +20,11 @@ type SignInDialog<M> = {
   readonly retried: M
 }
 
-const instructions = <M>(h: Html.H<M>, { url, code }: SignInPrompt, note: string) => {
+const instructions = <M>(h: Html.H<M>, { url, code, failed }: SignInPrompt, note: string) => {
   if (url === null) {
-    return [h.p.class('dialog-note').attr('role', 'status').children('Starting sign-in…')]
+    return failed
+      ? []
+      : [h.p.class('dialog-note').attr('role', 'status').children('Starting sign-in…')]
   }
 
   return [
