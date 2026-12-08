@@ -130,26 +130,30 @@ test('waits for the last upload after another fails and creates the chat with th
   ])
 })
 
-test('creates the chat with a fresh input ID after the project changes', () => {
-  const story = Story.start(NewChatNoDeps, {
+const startedChat = (loaded: ProjectCheckout) =>
+  Story.start(NewChatNoDeps, {
     project: null,
     live: true,
     models: noModelPreferences,
   })
     .loaded('newChat', choices)
-    .loaded('checkout', checkout)
+    .loaded('checkout', loaded)
 
-  const create = (newInputId: string) => {
-    story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make(newInputId) }))
+const failedCreate = (story: ReturnType<typeof startedChat>, newInputId: string) => {
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make(newInputId) }))
 
-    story.expectExact(CreateThread)
+  story.expectExact(CreateThread)
 
-    const args = story.pending.at(-1)?.command.args
+  const args = story.pending.at(-1)?.command.args
 
-    story.fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+  story.fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
 
-    return args
-  }
+  return args
+}
+
+test('creates the chat with a fresh input ID after the project changes', () => {
+  const story = startedChat(checkout)
+  const create = (newInputId: string) => failedCreate(story, newInputId)
 
   story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
 
@@ -166,6 +170,24 @@ test('creates the chat with a fresh input ID after the project changes', () => {
     { inputId: 'first', project: '/fixture' },
     { inputId: 'first', project: '/fixture' },
     { inputId: 'third', project: '/other' },
+  ])
+})
+
+test('creates the chat with a fresh input ID after only the branch changes', () => {
+  const story = startedChat({ ...checkout, current: 'main', branches: ['main', 'audit', 'fix'] })
+
+  story
+    .send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+    .send(NewChatMessage.PickedCheckout({ value: 'worktree:new' }))
+    .send(NewChatMessage.PickedCheckout({ value: 'branch:audit' }))
+
+  const sent = failedCreate(story, 'first')
+
+  story.send(NewChatMessage.PickedCheckout({ value: 'branch:fix' }))
+
+  expect([sent, failedCreate(story, 'second')]).toMatchObject([
+    { inputId: 'first', checkout: { _tag: 'Branch', branch: 'audit' } },
+    { inputId: 'second', checkout: { _tag: 'Branch', branch: 'fix' } },
   ])
 })
 
