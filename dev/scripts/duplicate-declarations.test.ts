@@ -78,3 +78,20 @@ test('allows one nested selector under two parent selectors', () => {
 
   expect(duplicateDeclarations([{ path: 'apps/web/src/styles.css', text }])).toEqual([])
 })
+
+test('reports an async function declaration that two files of one package repeat', () => {
+  const text =
+    'export async function readManifest(path: string) {\n  return Bun.file(path).json()\n}\n'
+
+  const files = [
+    { path: 'packages/tools/src/read.ts', text },
+    { path: 'packages/tools/src/search.ts', text: text.replace('export ', '') },
+  ]
+
+  expect(duplicateDeclarations(files)).toEqual([
+    {
+      declaration: 'async function readManifest(path: string) {',
+      paths: ['packages/tools/src/read.ts', 'packages/tools/src/search.ts'],
+    },
+  ])
+})

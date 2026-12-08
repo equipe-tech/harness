@@ -12,7 +12,7 @@ const declarations = (text: string) => {
   const found: Array<string> = []
 
   for (let start = 0; start < lines.length; start++) {
-    if (!/^(?:export )?(?:const|function) /u.test(lines[start] ?? '')) {
+    if (!/^(?:export )?(?:const|(?:async )?function) /u.test(lines[start] ?? '')) {
       continue
     }
 
