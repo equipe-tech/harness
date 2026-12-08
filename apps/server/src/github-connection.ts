@@ -1,6 +1,6 @@
 import { GitHubSignIn, GitHubStatus } from '@harness/contracts/github-connection'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Option, Queue, Schema, Stream } from 'effect'
+import { Context, Effect, Layer, Option, Queue, Schedule, Schema, Semaphore, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 const host = 'github.com'
@@ -8,6 +8,8 @@ const host = 'github.com'
 const signInCode = /\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/u
 
 const signInLink = /https:\/\/\S+/u
+
+const signedInLogin = /Logged in as (\S+)/u
 
 const AuthStatus = Schema.Struct({
   hosts: Schema.Record(
@@ -71,6 +73,7 @@ export class GitHubConnection extends Context.Service<
       GitHubConnection,
       Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        const signIns = yield* Semaphore.make(1)
 
         const status = Effect.gen(function* () {
           const child = yield* spawner.spawn(
@@ -104,6 +107,7 @@ export class GitHubConnection extends Context.Service<
           Effect.gen(function* () {
             const lines: Array<string> = []
             let prompted = false
+            let login: string | undefined
 
             const child = yield* spawner.spawn(
               gh(command, ['auth', 'login', '--web', '--hostname', host], 'stderr'),
@@ -113,6 +117,8 @@ export class GitHubConnection extends Context.Service<
               Stream.decodeText(),
               Stream.splitLines,
               Stream.runForEach((line) => {
+                login = signedInLogin.exec(line)?.[1] ?? login
+
                 if (prompted) {
                   return Effect.void
                 }
@@ -130,23 +136,37 @@ export class GitHubConnection extends Context.Service<
               }),
             )
 
-            return yield* child.exitCode
+            const code = yield* child.exitCode
+
+            return code === 0 ? login : undefined
           }).pipe(Effect.scoped, Effect.mapError(unavailable))
+
+        const verified = (login: string) =>
+          status.pipe(
+            Effect.retry({ times: 2, schedule: Schedule.spaced('1 second') }),
+            Effect.filterOrFail(
+              (current) => current._tag === 'SignedIn' && current.ready && current.login === login,
+              unavailable,
+            ),
+          )
 
         const connect = Stream.callback<GitHubSignIn, WorkspaceError>((queue) =>
           Effect.gen(function* () {
-            const code = yield* login(queue)
+            const signedIn = yield* login(queue)
 
-            const signedIn = code === 0 ? yield* status : undefined
-
-            if (signedIn?._tag !== 'SignedIn') {
+            if (signedIn === undefined) {
               return yield* Effect.fail(unavailable())
             }
 
-            yield* Queue.offer(queue, GitHubSignIn.cases.SignedIn.make({ login: signedIn.login }))
+            yield* verified(signedIn)
+
+            yield* Queue.offer(queue, GitHubSignIn.cases.SignedIn.make({ login: signedIn }))
 
             yield* Queue.end(queue)
-          }).pipe(Effect.catch((error) => Queue.fail(queue, error))),
+          }).pipe(
+            signIns.withPermits(1),
+            Effect.catch((error) => Queue.fail(queue, error)),
+          ),
         )
 
         return { status, connect }

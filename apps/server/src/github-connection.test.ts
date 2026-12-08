@@ -17,6 +17,7 @@ case "$2" in
     printf 'Open this URL to continue in your web browser: https://github.com/login/device\\n' >&2
     [ -f "$dir/login.json" ] || exit 1
     cp "$dir/login.json" "$dir/status.json"
+    printf '✓ Authentication complete.\\n✓ Logged in as %s\\n' "$(cat "$dir/login-as")" >&2
     ;;
 esac
 `
@@ -71,6 +72,7 @@ test('connects GitHub through the gh device sign-in and reads the new login', as
     {
       'status.json': JSON.stringify({ hosts: {} }),
       'login.json': account('octocat', 'success'),
+      'login-as': 'octocat',
     },
     observe,
   )
@@ -93,6 +95,26 @@ test('reports an expired login and a failed sign-in', async () => {
     signIn: 'Unavailable',
     after: { _tag: 'SignedIn', login: 'octocat', ready: false },
   })
+})
+
+test('fails a sign-in whose login is not the ready active account', async () => {
+  const signIns = await Promise.all(
+    [
+      { login: account('octocat', 'error'), as: 'octocat' },
+      { login: account('octocat', 'success'), as: 'hubot' },
+    ].map(({ login, as }) =>
+      withStub(
+        {
+          'status.json': JSON.stringify({ hosts: {} }),
+          'login.json': login,
+          'login-as': as,
+        },
+        observe,
+      ),
+    ),
+  )
+
+  expect(signIns.map(({ signIn }) => signIn)).toEqual(['Unavailable', 'Unavailable'])
 })
 
 test('reports a missing gh executable', async () => {
