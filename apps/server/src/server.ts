@@ -15,7 +15,9 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import type { ProjectFolders } from './project-folders.ts'
+import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
+import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import type { WorkspaceReader } from './workspace.ts'
@@ -102,15 +104,26 @@ const requestGuard = (url: URL, expected: string | undefined) =>
     { global: true },
   )
 
-export const serveWorkspace = (options: {
+type ServeOptions = {
   readonly port: number
   readonly token?: Redacted.Redacted<string>
   readonly workspace: Layer.Layer<WorkspaceReader>
   readonly folders: Layer.Layer<ProjectFolders>
   readonly execution?: Layer.Layer<ThreadExecution>
   readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
+  readonly archive?: Layer.Layer<ThreadArchive, never, ThreadExecution>
+  readonly deletion?: Layer.Layer<ThreadDeletion, never, ThreadExecution>
   readonly socket?: string
-}) =>
+}
+
+const commandLayers = (options: ServeOptions, live: boolean) => ({
+  execution: (live && options.execution) || ThreadExecution.readOnly,
+  creation: (live && options.creation) || ThreadCreation.readOnly,
+  archive: (live && options.archive) || ThreadArchive.readOnly,
+  deletion: (live && options.deletion) || ThreadDeletion.readOnly,
+})
+
+export const serveWorkspace = (options: ServeOptions) =>
   Effect.gen(function* () {
     const limits = {
       maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
@@ -141,14 +154,10 @@ export const serveWorkspace = (options: {
 
     const live = expected !== undefined && options.execution !== undefined
 
-    const execution = live
-      ? (options.execution ?? ThreadExecution.readOnly)
-      : ThreadExecution.readOnly
-
-    const creation = live ? (options.creation ?? ThreadCreation.readOnly) : ThreadCreation.readOnly
+    const { execution, creation, archive, deletion } = commandLayers(options, live)
 
     const runtime = workspaceHandlers(live).pipe(
-      Layer.provide(creation),
+      Layer.provide([creation, archive, deletion]),
       Layer.provideMerge(execution),
       Layer.provide([options.workspace, options.folders]),
     )

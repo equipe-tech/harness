@@ -513,6 +513,50 @@ textarea:focus-visible {
 .thread-row[data-status='Idle'] .thread-title {
   color: var(--ink-text-muted);
 }
+.tree-row,
+.activity-row {
+  position: relative;
+}
+.row-actions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-1);
+  display: none;
+  align-items: center;
+}
+.row-action {
+  color: var(--ink-text-muted);
+}
+.row-action:hover {
+  color: var(--ink-text);
+}
+:is(.tree-row, .activity-row):has(:focus-visible) > .row-actions {
+  display: flex;
+}
+:is(.tree-row, .activity-row):has(:focus-visible):has(> .row-actions) .thread-row {
+  padding-inline-end: calc(var(--space-2) + var(--control-height-xs));
+}
+:is(.tree-row, .activity-row):has(:focus-visible):has(> .row-actions)
+  .thread-row
+  > :is(.row-age, .thread-status, .avatar) {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.tree-row, .activity-row):hover > .row-actions {
+    display: flex;
+  }
+  :is(.tree-row, .activity-row):hover:has(> .row-actions) .thread-row {
+    padding-inline-end: calc(var(--space-2) + var(--control-height-xs));
+  }
+  :is(.tree-row, .activity-row):hover:has(> .row-actions) .thread-row:not([aria-current='true']) {
+    background: var(--state-hover);
+  }
+  :is(.tree-row, .activity-row):hover:has(> .row-actions)
+    .thread-row
+    > :is(.row-age, .thread-status, .avatar) {
+    display: none;
+  }
+}
 .row-age {
   flex: none;
   color: var(--ink-text-muted);
@@ -626,6 +670,184 @@ textarea:focus-visible {
 }
 .metrics + .toggle-workers {
   margin-inline-start: var(--space-2);
+}
+.thread-options {
+  display: flex;
+  flex: none;
+  margin-inline: auto 0;
+}
+.metrics + .thread-options {
+  margin-inline-start: var(--space-2);
+}
+.thread-options:last-child {
+  margin-inline-end: calc(var(--space-2) * -1);
+}
+.thread-options + .toggle-workers {
+  margin-inline-start: var(--space-1);
+}
+.menu.thread-options-menu {
+  width: min(220px, calc(100vw - 2 * var(--space-2)));
+}
+.menu-shortcut {
+  margin-inline-start: auto;
+  color: var(--ink-text-muted);
+}
+.dialog-host {
+  display: contents;
+}
+.dialog-host > [data-dialog-portal] {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  color: inherit;
+}
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: oklch(0 0 0 / 0.6);
+}
+.dialog-viewport {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+}
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(440px, 100%);
+  border-radius: var(--rounded-xl);
+  background: var(--surface-tray);
+  box-shadow:
+    0 0 0 var(--edge-hairline-width) var(--edge-default),
+    0 2px 6px var(--elevation-3-contact),
+    0 24px 64px -12px var(--elevation-3-drop);
+}
+.dialog:focus-visible {
+  outline: 0;
+}
+.dialog-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-6) var(--space-6) 0;
+}
+.dialog-title {
+  font-size: var(--type-title3-size);
+  font-weight: var(--type-weight-semibold);
+  line-height: var(--type-title3-leading);
+}
+.dialog-description {
+  color: var(--ink-text-muted);
+}
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-6) var(--space-5);
+}
+.dialog-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border-radius: var(--rounded-lg);
+  background: var(--surface-sheet);
+  box-shadow: inset 0 0 0 1px var(--edge-default);
+}
+.dialog-subject,
+.dialog-fact {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: var(--space-2) calc(var(--space-3) + var(--space-0-5));
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.dialog-subject + .dialog-fact,
+.dialog-fact + .dialog-fact {
+  box-shadow: inset 0 1px 0 var(--edge-default);
+}
+.dialog-subject dd {
+  flex: 1;
+  font-size: var(--type-regular-size);
+  line-height: var(--type-regular-leading);
+}
+.dialog-fact {
+  justify-content: space-between;
+}
+.dialog-fact dt {
+  flex: none;
+  color: var(--ink-text-muted);
+}
+.dialog-facts dd {
+  margin: 0;
+}
+.dialog-fact dd {
+  min-width: 0;
+  text-align: end;
+}
+.dialog-mono {
+  font: var(--type-weight-regular) var(--type-mini-size) / var(--type-mini-leading) var(--type-mono);
+}
+.dialog-note {
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.dialog-warning,
+.dialog-status {
+  color: var(--control-destructive-ink);
+}
+.dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: calc(var(--space-3) + var(--space-0-5)) var(--space-6);
+  box-shadow: inset 0 1px 0 var(--edge-default);
+}
+.dialog-status {
+  min-width: 0;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.dialog-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+}
+@media (max-width: 640px) {
+  .dialog-viewport {
+    place-items: end stretch;
+    padding: var(--space-2);
+  }
+  .dialog {
+    width: 100%;
+  }
+  .dialog-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .dialog-actions {
+    flex-direction: column-reverse;
+  }
+  .dialog-actions > .button {
+    height: 44px;
+  }
+}
+.menu-item-danger,
+.menu-item-danger > .icon:first-child {
+  color: var(--control-destructive-ink);
 }
 .metric {
   display: flex;
@@ -1357,6 +1579,10 @@ textarea:focus-visible {
 }
 .composer textarea::placeholder {
   color: var(--control-placeholder);
+}
+.archived-notice strong {
+  color: var(--ink-text);
+  font-weight: var(--type-weight-medium);
 }
 .composer-notice {
   margin-block-end: var(--space-2);
@@ -2448,7 +2674,7 @@ textarea:focus-visible {
   .sheet-header,
   .sheet-home > .sheet-header {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
     gap: 0;
     height: auto;
     min-height: var(--title-bar);
@@ -2471,8 +2697,12 @@ textarea:focus-visible {
     grid-column: 4;
     margin-inline-start: 10px;
   }
-  .toggle-workers {
+  .thread-options {
     grid-column: 5;
+    margin-inline: var(--space-2) 0;
+  }
+  .toggle-workers {
+    grid-column: 6;
     margin-inline: var(--space-2) 0;
   }
   .title-where {

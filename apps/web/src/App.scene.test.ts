@@ -165,13 +165,23 @@ test('stops the run when the pending question form asks for it', () => {
   expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 })
 
-test('offers Stop and Send for a failed run that is still open', () => {
+test('offers Stop for an open failed run until the draft has text, then Send', () => {
+  const stop = HtmlLocator.role('button', { name: 'Stop run' })
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+
   scene({ ...thread, status: 'Failed', runId })
-    .expect(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expect(stop)
     .toBeDisabled(false)
+    .expect(send)
+    .toBeAbsent()
     .type(draft, 'Try again.')
-    .expect(HtmlLocator.role('button', { name: 'Send message' }))
+    .expect(send)
     .toBeDisabled(false)
+    .expect(stop)
+    .toBeAbsent()
+    .type(draft, '  ')
+    .expect(stop)
+    .toExist()
 })
 
 test('shows the latest Stop failure only while its run is open', () => {

@@ -1,0 +1,67 @@
+import { AsyncResult } from 'effect/reactivity'
+
+import { resizer } from '#components/Resizer'
+
+import { openThread, workerActions } from './app-sheet.ts'
+import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import { workerPanel } from './workspace/components/Workers.ts'
+import { railLimits } from './workspace/sidebar-rail.ts'
+import type { SidebarRail } from './workspace/sidebar-rail.ts'
+import { workersOf } from './workspace/worker-panel.ts'
+
+export const shellClass = (docked: boolean, { workerPanel, rail }: AppModel) => [
+  'shell',
+  rail.collapsed && 'shell-rail-collapsed',
+  rail.animated && 'shell-rail-animated',
+  docked && 'shell-workers',
+  docked && workerPanel.maximized && 'shell-workers-maximized',
+  (workerPanel.resize !== null || rail.resize !== null) && 'shell-resizing',
+]
+
+export const railResizer = (h: H, rail: SidebarRail) =>
+  resizer(
+    h,
+    {
+      label: 'Resize the workspace sidebar',
+      placement: 'rail-resizer',
+      width: rail.width,
+      ...railLimits,
+      resizing: rail.resize !== null,
+      grows: 'ArrowRight',
+    },
+    {
+      started: (x, pointer) => AppMessage.StartedRailResize({ x, pointer }),
+      moved: (x, pointer) => AppMessage.MovedRailResize({ x, pointer }),
+      cancelled: AppMessage.CancelledRailResize(),
+      nudged: (steps) => AppMessage.NudgedRailWidth({ steps }),
+    },
+  )
+
+export const workerDock = (
+  h: H,
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  worker: ThreadResult,
+  state: AppModel,
+) => {
+  const coordinator = openThread(thread, state.selected)
+
+  if (!state.workerPanel.open || coordinator === undefined || !AsyncResult.isSuccess(workspace)) {
+    return undefined
+  }
+
+  return workerPanel(
+    h,
+    {
+      workers: workersOf(workspace.value, coordinator),
+      panel: state.workerPanel,
+      now: state.sidebarNow,
+      workspace,
+      detail: worker,
+      markRead: !workspace.value.preview,
+    },
+    workerActions,
+  )
+}

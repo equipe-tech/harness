@@ -31,6 +31,7 @@ import { serveWorkspace } from './server.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
 import { localWorkspace } from './workspace.ts'
+import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const models = [
   {
@@ -58,7 +59,7 @@ export const selection = { model: 'fixture-vision', thinking: 'off', speed: 'sta
 export const upload = { ...imageUpload, bytes: new Uint8Array(imageUpload.bytes) }
 export const access = Redacted.make('attachment-rpc-fixture')
 
-const client = Effect.fnUntraced(function* (url: URL) {
+export const workspaceClient = Effect.fnUntraced(function* (url: URL) {
   const http = Layer.effect(
     HttpClient.HttpClient,
     Effect.map(
@@ -173,10 +174,16 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     execution: threadExecutionLayer(database, providers, catalog).pipe(
       Layer.provide(BunServices.layer),
     ),
-    creation: threadCreationLayer(providers).pipe(Layer.provide([catalog, BunServices.layer])),
+    creation: threadCreationLayer(providers).pipe(
+      Layer.provide([
+        catalog,
+        worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer])),
+        BunServices.layer,
+      ]),
+    ),
   })
 
-  const rpc = yield* client(url)
+  const rpc = yield* workspaceClient(url)
 
   return {
     fs,

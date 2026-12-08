@@ -40,6 +40,7 @@ const ThreadRow = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   readSequence: Schema.Natural,
   coordinator: Schema.NullOr(ThreadId),
+  archivedAt: Schema.NullOr(Schema.Natural),
 })
 
 const EventRow = Schema.Struct({
@@ -70,6 +71,7 @@ const SavedRevision = Schema.Struct({
   thinking: Schema.NullOr(Schema.String),
   speed: Schema.NullOr(Schema.String),
   account: Schema.NullOr(Schema.String),
+  archivedAt: Schema.NullOr(Schema.Natural),
 })
 
 export type ThreadRevision = typeof SavedRevision.Type & {
@@ -113,6 +115,7 @@ const emptyRevision: ThreadRevision = {
   thinking: null,
   speed: null,
   account: null,
+  archivedAt: null,
   live: false,
   quota: undefined,
 }
@@ -138,6 +141,7 @@ const toSummary = (
   status,
   lastActivityAt,
   ...(row.coordinator !== null && { coordinator: row.coordinator }),
+  ...(row.archivedAt !== null && { archivedAt: row.archivedAt }),
 })
 
 const toEvent = ({ sequence, recordedAt, data }: typeof EventRow.Type): ThreadEvent => ({
@@ -154,6 +158,7 @@ const savedTables = (sql: SqlClient.SqlClient) =>
     UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
     UNION ALL SELECT 'threads.coordinator' FROM pragma_table_info('threads') WHERE name = 'coordinator'
     UNION ALL SELECT 'threads.account' FROM pragma_table_info('threads') WHERE name = 'account'
+    UNION ALL SELECT 'threads.archived_at' FROM pragma_table_info('threads') WHERE name = 'archived_at'
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'`.pipe(
     Effect.map((rows) => ({
       threads: rows.some(({ name }) => name === 'threads'),
@@ -162,9 +167,22 @@ const savedTables = (sql: SqlClient.SqlClient) =>
       readSequence: rows.some(({ name }) => name === 'threads.read_sequence'),
       coordinator: rows.some(({ name }) => name === 'threads.coordinator'),
       account: rows.some(({ name }) => name === 'threads.account'),
+      archived: rows.some(({ name }) => name === 'threads.archived_at'),
       recordedAt: rows.some(({ name }) => name === 'thread_events.recorded_at'),
     })),
   )
+
+const savedColumns = (
+  sql: SqlClient.SqlClient,
+  tables: Effect.Success<ReturnType<typeof savedTables>>,
+) => ({
+  project: tables.projects ? sql`COALESCE(t.project, t.cwd)` : sql`t.cwd`,
+  readSequence: tables.readSequence ? sql`t.read_sequence` : sql`0`,
+  coordinator: tables.coordinator ? sql`t.coordinator` : sql`NULL`,
+  account: tables.account ? sql`t.account` : sql`NULL`,
+  archivedAt: tables.archived ? sql`t.archived_at` : sql`NULL`,
+  recordedAt: tables.recordedAt ? sql`recorded_at` : sql`NULL`,
+})
 
 const makeReader = Effect.fnUntraced(function* (
   filename: string,
@@ -228,11 +246,10 @@ const makeReader = Effect.fnUntraced(function* (
     Effect.orElseSucceed(() => undefined),
   )
 
-  const project = tables.projects ? sql`COALESCE(t.project, t.cwd)` : sql`t.cwd`
-  const readSequence = tables.readSequence ? sql`t.read_sequence` : sql`0`
-  const coordinator = tables.coordinator ? sql`t.coordinator` : sql`NULL`
-  const account = tables.account ? sql`t.account` : sql`NULL`
-  const recordedAt = tables.recordedAt ? sql`recorded_at` : sql`NULL`
+  const { project, readSequence, coordinator, account, archivedAt, recordedAt } = savedColumns(
+    sql,
+    tables,
+  )
 
   const lastSequence = tables.events
     ? sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = t.id)`
@@ -255,7 +272,7 @@ const makeReader = Effect.fnUntraced(function* (
 
   const threadFields = sql`
     t.id, t.cwd, ${project} AS project, t.model, t.thinking, ${title} AS title,
-    ${readSequence} AS readSequence, ${coordinator} AS coordinator
+    ${readSequence} AS readSequence, ${coordinator} AS coordinator, ${archivedAt} AS archivedAt
   `
 
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
@@ -308,7 +325,7 @@ const makeReader = Effect.fnUntraced(function* (
     Result: SavedRevision,
     execute: (id) =>
       sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking,
-        t.speed, ${account} AS account FROM threads t WHERE t.id = ${id}`,
+        t.speed, ${account} AS account, ${archivedAt} AS archivedAt FROM threads t WHERE t.id = ${id}`,
   })
 
   const events = SqlSchema.findAll({

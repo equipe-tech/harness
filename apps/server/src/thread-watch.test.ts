@@ -89,6 +89,7 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
           thinking: 'low',
           speed: 'standard',
           account: null,
+          archivedAt: null,
           live: true,
           quota: undefined,
         }

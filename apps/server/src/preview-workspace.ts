@@ -157,6 +157,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
       thinking: null,
       speed: null,
       account: null,
+      archivedAt: null,
       live: false,
       quota: undefined,
     }),

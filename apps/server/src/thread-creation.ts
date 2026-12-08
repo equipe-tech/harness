@@ -1,6 +1,3 @@
-import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
-
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -19,6 +16,7 @@ import {
   worktreeSlug,
 } from './git-checkout.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
 export class ThreadCreation extends Context.Service<
   ThreadCreation,
@@ -31,9 +29,6 @@ export class ThreadCreation extends Context.Service<
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
 
-export const worktreeRoot = (project: string) =>
-  join(homedir(), '.harness', 'worktrees', basename(project) || 'project')
-
 export const threadCreationLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   worktrees: (project: string) => string = worktreeRoot,
@@ -44,7 +39,21 @@ export const threadCreationLayer = <E>(
       const fs = yield* FileSystem.FileSystem
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
+      const reclaim = yield* WorktreeReclaim
       const pending = new Map<InputId, Deferred.Deferred<ThreadId, WorkspaceError>>()
+
+      const existingWorktree = (project: string, path: string) =>
+        Effect.gen(function* () {
+          const known = yield* catalog
+            .worktrees(project)
+            .pipe(Effect.mapError(rejected('Unavailable')))
+
+          if (!known.includes(path) || !(yield* reclaim.linked(project, path))) {
+            return yield* new WorkspaceError({ reason: 'NotFound' })
+          }
+
+          return path
+        })
 
       const checkout = (project: string, choice: Checkout, text: string) =>
         Effect.gen(function* () {
@@ -53,15 +62,7 @@ export const threadCreationLayer = <E>(
           }
 
           if (choice._tag === 'Worktree') {
-            const known = yield* catalog
-              .worktrees(project)
-              .pipe(Effect.mapError(rejected('Unavailable')))
-
-            if (!known.includes(choice.path)) {
-              return yield* new WorkspaceError({ reason: 'NotFound' })
-            }
-
-            return choice.path
+            return yield* existingWorktree(project, choice.path)
           }
 
           const branches = yield* localBranches(project).pipe(
@@ -78,6 +79,7 @@ export const threadCreationLayer = <E>(
               base: choice.base,
               root: worktrees(project),
               slug: worktreeSlug(text.split('\n', 1)[0] ?? ''),
+              reserved: reclaim.reserved,
             }).pipe(Effect.mapError(rejected('Unavailable')))
 
             return created.path
@@ -141,30 +143,37 @@ export const threadCreationLayer = <E>(
             ),
           )
 
-          const cwd = yield* checkout(request.project, request.checkout, request.text)
+          const placed = Effect.gen(function* () {
+            const cwd = yield* checkout(request.project, request.checkout, request.text)
 
-          const systemPrompt = yield* projectPrompt(cwd).pipe(
-            Effect.mapError(rejected('InvalidSettings')),
-          )
-
-          return yield* catalog
-            .create({
-              cwd,
-              systemPrompt,
-              ...chosen,
-              origin: request.inputId,
-              project: cwd === request.project ? undefined : request.project,
-            })
-            .pipe(
-              Effect.catch(() =>
-                catalog
-                  .createdBy(request.inputId)
-                  .pipe(
-                    Effect.flatMap(Effect.fromOption),
-                    Effect.mapError(rejected('Unavailable')),
-                  ),
-              ),
+            const systemPrompt = yield* projectPrompt(cwd).pipe(
+              Effect.mapError(rejected('InvalidSettings')),
             )
+
+            return yield* catalog
+              .create({
+                cwd,
+                systemPrompt,
+                ...chosen,
+                origin: request.inputId,
+                project: cwd === request.project ? undefined : request.project,
+              })
+              .pipe(
+                Effect.catch(() =>
+                  catalog
+                    .createdBy(request.inputId)
+                    .pipe(
+                      Effect.flatMap(Effect.fromOption),
+                      Effect.mapError(rejected('Unavailable')),
+                    ),
+                ),
+              )
+          })
+
+          return yield* request.checkout._tag === 'Worktree' ||
+          request.checkout._tag === 'NewWorktree'
+            ? reclaim.exclusive(placed)
+            : placed
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
       const create = (request: CreateThread) =>
