@@ -1,0 +1,254 @@
+import { expect, test } from 'bun:test'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { AccountSignInPrompt } from '@harness/agent-loop/model-provider'
+import { Deferred, Effect, Fiber } from 'effect'
+
+import { accountKey } from './claude-accounts.ts'
+import { stubLayer } from './provider-claude.fixture.ts'
+
+const labels = (accounts: ReadonlyArray<{ readonly label: string }>) =>
+  accounts.map(({ label }) => label)
+
+test('adds a Claude account in its own directory, makes it the default, and signs it out', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-claude-control-'))
+
+  try {
+    const observed = await Effect.gen(function* () {
+      const provider = yield* ModelProvider
+      const [control] = provider.accountControls ?? []
+      const list = provider.accounts?.() ?? Effect.succeed([])
+      const prompts: Array<AccountSignInPrompt> = []
+
+      if (control === undefined) {
+        return yield* Effect.die('Missing Claude account control')
+      }
+
+      const added = yield* control.signIn((prompt) => Effect.sync(() => prompts.push(prompt)))
+      const afterSignIn = labels(yield* list)
+
+      yield* control.setDefault(added.id)
+
+      const afterDefault = labels(yield* list)
+
+      yield* control.signOut(added.id)
+
+      return { added, prompts, afterSignIn, afterDefault, afterSignOut: labels(yield* list) }
+    }).pipe(
+      Effect.provide(
+        stubLayer({
+          accountsDirectory: root,
+          env: { STUB_DEFAULT_EMAIL: 'first@example.com', STUB_LOGIN_EMAIL: 'added@example.com' },
+        }),
+      ),
+      Effect.runPromise,
+    )
+
+    expect(observed).toMatchObject({
+      added: { provider: 'Claude', label: 'added@example.com' },
+      prompts: [{ url: 'https://claude.ai/oauth/authorize?stub=1' }],
+      afterSignIn: ['first@example.com', 'added@example.com'],
+      afterDefault: ['added@example.com', 'first@example.com'],
+      afterSignOut: ['first@example.com'],
+    })
+
+    expect(await readdir(root)).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('removes the new directory when the Claude sign-in does not finish', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-claude-control-'))
+
+  try {
+    const failure = await Effect.gen(function* () {
+      const [control] = (yield* ModelProvider).accountControls ?? []
+
+      return yield* Effect.flip(control?.signIn(() => Effect.void) ?? Effect.die('Missing'))
+    }).pipe(
+      Effect.provide(stubLayer({ accountsDirectory: root, env: { STUB_DEFAULT_EMAIL: '' } })),
+      Effect.runPromise,
+    )
+
+    expect(failure).toMatchObject({ reason: 'ProviderUnavailable' })
+
+    expect(await readdir(root)).toEqual([])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+const withRoot = async <A>(run: (root: string) => Promise<A>) => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-claude-control-'))
+
+  try {
+    return await run(root)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+const withControl = <A, E>(
+  root: string,
+  env: Record<string, string>,
+  run: (
+    control: NonNullable<ModelProvider['Service']['accountControls']>[number],
+    list: Effect.Effect<ReadonlyArray<{ readonly label: string }>, unknown>,
+  ) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const provider = yield* ModelProvider
+    const [control] = provider.accountControls ?? []
+
+    if (control === undefined) {
+      return yield* Effect.die('Missing Claude account control')
+    }
+
+    return yield* run(control, provider.accounts?.() ?? Effect.succeed([]))
+  }).pipe(
+    Effect.provide(stubLayer({ accountsDirectory: root, env: { STUB_DEFAULT_EMAIL: '', ...env } })),
+    Effect.runPromise,
+  )
+
+const managedCopy = async (root: string, name: string, email: string) => {
+  await mkdir(join(root, name))
+
+  await writeFile(join(root, name, 'stub-email'), email)
+}
+
+const stubId = (email: string) => accountKey(email, 'stub-org')
+
+test('keeps the original directory and signs out the discarded copy when an account signs in again', () =>
+  withRoot(async (root) => {
+    const logouts = join(root, '..', `${root.split('/').at(-1)}-logouts`)
+
+    const observed = await withControl(
+      root,
+      { STUB_LOGIN_EMAIL: 'same@example.com', STUB_LOGOUT_LOG: logouts },
+      (control, list) =>
+        Effect.gen(function* () {
+          yield* control.signIn(() => Effect.void)
+
+          const first = yield* Effect.promise(() => readdir(root))
+
+          yield* control.signIn(() => Effect.void)
+
+          const second = yield* Effect.promise(() => readdir(root))
+
+          return { first, second, listed: labels(yield* list) }
+        }),
+    )
+
+    expect(observed.second).toEqual(observed.first)
+    expect(observed.first).toHaveLength(1)
+    expect(observed.listed).toEqual(['same@example.com'])
+
+    const loggedOut = (await readFile(logouts, 'utf8')).trim().split('\n')
+
+    await rm(logouts, { force: true })
+
+    expect(loggedOut).toHaveLength(1)
+    expect(loggedOut[0]).toContain(join(root, '.pending-'))
+  }))
+
+test('signs out every copy of an account, clears its default, and keeps the remaining default after it returns', () =>
+  withRoot(async (root) => {
+    await managedCopy(root, '000000000000001-copy', 'twice@example.com')
+
+    await managedCopy(root, '000000000000002-copy', 'twice@example.com')
+
+    await managedCopy(root, '000000000000003-kept', 'kept@example.com')
+
+    await writeFile(join(root, '.default'), stubId('twice@example.com'))
+
+    const observed = await withControl(
+      root,
+      { STUB_LOGIN_EMAIL: 'twice@example.com' },
+      (control, list) =>
+        Effect.gen(function* () {
+          yield* control.signOut(stubId('twice@example.com'))
+
+          const afterSignOut = yield* Effect.promise(() => readdir(root))
+
+          yield* control.signIn(() => Effect.void)
+
+          return { afterSignOut, afterReturn: labels(yield* list) }
+        }),
+    )
+
+    expect(observed).toEqual({
+      afterSignOut: ['000000000000003-kept'],
+      afterReturn: ['kept@example.com', 'twice@example.com'],
+    })
+  }))
+
+test('keeps the first account when a new Claude account sorts ahead of it', () =>
+  withRoot(async (root) => {
+    await managedCopy(root, 'ffffffff-0000-4000-8000-000000000000', 'first@example.com')
+
+    const listed = await withControl(
+      root,
+      { STUB_LOGIN_EMAIL: 'added@example.com' },
+      (control, list) =>
+        control.signIn(() => Effect.void).pipe(Effect.andThen(list), Effect.map(labels)),
+    )
+
+    expect(listed).toEqual(['first@example.com', 'added@example.com'])
+  }))
+
+test('reports an account that stays signed in through the claude CLI after its copies sign out', () =>
+  withRoot(async (root) => {
+    await managedCopy(root, '000000000000001-copy', 'cli@example.com')
+
+    const observed = await withControl(
+      root,
+      { STUB_DEFAULT_EMAIL: 'cli@example.com' },
+      (control, list) =>
+        Effect.gen(function* () {
+          const failure = yield* Effect.flip(control.signOut(stubId('cli@example.com')))
+
+          return {
+            failure: failure.reason,
+            directories: yield* Effect.promise(() => readdir(root)),
+            listed: labels(yield* list),
+          }
+        }),
+    )
+
+    expect(observed).toEqual({
+      failure: 'InvalidRequest',
+      directories: [],
+      listed: ['cli@example.com'],
+    })
+  }))
+
+test('stops the Claude login and removes its directory when sign-in is interrupted after the prompt', () =>
+  withRoot(async (root) => {
+    const pidFile = join(root, '..', `${root.split('/').at(-1)}-login.pid`)
+
+    await withControl(root, { STUB_LOGIN_PID_FILE: pidFile }, (control) =>
+      Effect.gen(function* () {
+        const prompted = yield* Deferred.make<void>()
+
+        const fiber = yield* Effect.forkChild(
+          control.signIn(() => Deferred.succeed(prompted, undefined)),
+        )
+
+        yield* Deferred.await(prompted)
+
+        yield* Fiber.interrupt(fiber)
+      }),
+    )
+
+    const pid = Number(await readFile(pidFile, 'utf8'))
+
+    await rm(pidFile, { force: true })
+
+    expect(() => process.kill(pid, 0)).toThrow()
+
+    expect(await readdir(root)).toEqual([])
+  }))

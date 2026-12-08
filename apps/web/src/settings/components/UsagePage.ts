@@ -1,4 +1,4 @@
-import type { AccountUsage } from '@harness/contracts/workspace-rpc'
+import type { AccountUsage } from '@harness/contracts/provider-account'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component } from 'effect/ui'

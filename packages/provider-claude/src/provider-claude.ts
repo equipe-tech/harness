@@ -19,6 +19,7 @@ import {
 } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
+import { makeClaudeAccountControl } from './claude-account-control.ts'
 import { defaultAccountsDirectory, makeClaudeAccounts, readAccount } from './claude-accounts.ts'
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
@@ -93,12 +94,9 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : 0)),
   )
 
-  const accounts = yield* makeClaudeAccounts(
-    spawner,
-    fs,
-    command,
-    options.accountsDirectory ?? defaultAccountsDirectory,
-  )
+  const accountsRoot = options.accountsDirectory ?? defaultAccountsDirectory
+
+  const accounts = yield* makeClaudeAccounts(spawner, fs, command, accountsRoot)
 
   const sessions = makeSessionCache(owner, yield* Clock.Clock)
   const billingFailures = new Map<ThreadId, ProviderError>()
@@ -355,6 +353,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       Effect.map(accounts.list, (list) =>
         list.map(({ provider, id, label }) => ({ provider, id, label })),
       ),
+    accountControls: [makeClaudeAccountControl(spawner, fs, command, accountsRoot, accounts)],
     stream: (request) => Stream.unwrap(serve(request)),
     releaseSession: ({ threadId }) =>
       Effect.gen(function* () {

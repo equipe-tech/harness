@@ -5,6 +5,7 @@
   "exports": {
     "./ids": "./src/ids.ts",
     "./input-attachment": "./src/input-attachment.ts",
+    "./provider-account": "./src/provider-account.ts",
     "./provider-quota": "./src/provider-quota.ts",
     "./question": "./src/question.ts",
     "./server-state": "./src/server-state.ts",

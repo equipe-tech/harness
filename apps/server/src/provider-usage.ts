@@ -1,7 +1,7 @@
 import type { ProviderAccount } from '@harness/agent-loop/model-provider'
 import { quotaTableExists, readQuotaWindows } from '@harness/agent-loop/quota-ledger'
+import type { AccountUsage, ProviderUsage } from '@harness/contracts/provider-account'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { AccountUsage, ProviderUsage } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import type { Layer } from 'effect'
 import { SqlClient } from 'effect/sql'

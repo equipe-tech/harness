@@ -20,6 +20,7 @@ import {
 import { Config, Console, Context, Data, Effect, FileSystem, Layer, Redacted, Schema } from 'effect'
 
 import { localProjectFolders } from './project-folders.ts'
+import { ProviderAccounts } from './provider-accounts.ts'
 import { serveWorkspace } from './server.ts'
 import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
@@ -124,6 +125,7 @@ const serve = Effect.fnUntraced(function* (database: string) {
     ),
     archive,
     deletion,
+    accounts: ProviderAccounts.fromControls(provider.accountControls ?? []),
     socket,
   })
 

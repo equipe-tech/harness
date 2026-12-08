@@ -15,7 +15,11 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { App } from './App.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { ThreadWatch, WorkspaceWatch } from './workspace/services/WorkspaceClient.ts'
+import {
+  AccountSignInStream,
+  ThreadWatch,
+  WorkspaceWatch,
+} from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
 const answer = 'The work is complete.'
@@ -130,6 +134,7 @@ const app = (
         client,
         Layer.succeed(ThreadWatch, watchThread),
         Layer.succeed(WorkspaceWatch, workspace),
+        Layer.succeed(AccountSignInStream, () => Stream.never),
         RememberThread.toLayer(() => Effect.void),
         KeyValueStore.layerMemory,
       ),

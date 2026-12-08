@@ -1,30 +1,71 @@
-import { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import type { AccountUsage, ProviderUsage } from '@harness/contracts/workspace-rpc'
+import type { AccountUsage, ProviderUsage } from '@harness/contracts/provider-account'
+import { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
+import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Component } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { badgeClass } from '#components/Badge'
-import { providerIcon } from '#components/Icon'
+import { buttonClass } from '#components/Button'
+import { icon, providerIcon } from '#components/Icon'
 
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
+import { AddAccount, MakeDefaultAccount, SignOutAccount } from '../provider-accounts.ts'
 import { currentWindows, limitReached } from '../quota-window.ts'
+import { accountMenu } from './AccountMenu.ts'
+import type { AccountAction } from './AccountMenu.ts'
 import { compactQuota } from './QuotaMeter.ts'
+import { SignInPrompt, signInDialog } from './SignInDialog.ts'
 
 type Provider = ThreadSummary['provider']
 
 const providers = ThreadSummary.fields.provider.literals
 
-const accountRow = <M>(
-  h: Html.H<M>,
+export const ProvidersPageMessage = UiSchema.TaggedEnum({
+  ClickedAddAccount: { provider: ProviderName },
+  SignInProgressed: { event: AccountSignIn },
+  FailedSignIn: {},
+  RetriedSignIn: {},
+  ClosedSignIn: {},
+  ChangedMenu: { key: Schema.NullOr(Schema.String) },
+  PickedAccountAction: {
+    provider: ProviderName,
+    account: Schema.String,
+    action: Schema.Literals(['MakeDefault', 'SignOut']),
+  },
+  ChangedAccount: {},
+  FailedAccountChange: { reason: WorkspaceError.fields.reason },
+})
+
+const ProvidersPageModel = Schema.Struct({
+  menu: Schema.NullOr(Schema.String),
+  changing: Schema.NullOr(Schema.String),
+  failure: Schema.NullOr(WorkspaceError.fields.reason),
+  signIn: Schema.NullOr(SignInPrompt),
+})
+
+type ProvidersPageModel = typeof ProvidersPageModel.Type
+
+type Message = typeof ProvidersPageMessage.Type
+
+type View = {
+  readonly model: ProvidersPageModel
+  readonly now: number | null
+  readonly live: boolean
+}
+
+const accountKey = ({ provider, id }: Pick<AccountUsage, 'provider' | 'id'>) => `${provider}:${id}`
+
+const accountRow = (
+  h: Html.H<Message>,
   account: AccountUsage,
-  badge: string | false,
-  now: number | null,
+  index: number | null,
+  view: View,
 ) => {
-  const windows = currentWindows(account.windows, now)
-  const title = account.id === '' ? 'Unlisted account' : account.label
+  const windows = currentWindows(account.windows, view.now)
+  const title = index === null ? 'Unlisted account' : account.label
 
   return h.li
     .key(account.id)
@@ -34,7 +75,7 @@ const accountRow = <M>(
         .class('account-identity')
         .children(
           h.span.class('settings-row-title settings-strong truncate').children(title),
-          badge !== false && h.span.class(badgeClass({ size: 'sm' })).children(badge),
+          index === 0 && h.span.class(badgeClass({ size: 'sm' })).children('Default'),
           limitReached(windows) &&
             h.span
               .class(badgeClass({ size: 'sm', variant: 'destructive' }))
@@ -43,15 +84,39 @@ const accountRow = <M>(
       windows.length > 0 &&
         h.div
           .class('account-quota')
-          .children(windows.map((quota) => compactQuota(h, quota, now, title))),
+          .children(windows.map((quota) => compactQuota(h, quota, view.now, title))),
+      view.live &&
+        index !== null &&
+        accountMenu(h, {
+          id: `account-menu-${account.provider.toLowerCase()}-${index}`,
+          label: account.label,
+          open: view.model.menu === accountKey(account),
+          isDefault: index === 0,
+          busy: view.model.changing !== null,
+          changedOpen: (open) =>
+            ProvidersPageMessage.ChangedMenu({ key: open ? accountKey(account) : null }),
+          picked: (action: AccountAction) =>
+            ProvidersPageMessage.PickedAccountAction({
+              provider: account.provider,
+              account: account.id,
+              action,
+            }),
+        }),
     )
 }
 
-const providerSection = <M>(
-  h: Html.H<M>,
+const addAccountButton = (h: Html.H<Message>, provider: Provider, primary: boolean) =>
+  h.button
+    .class(buttonClass({ variant: primary ? 'primary' : 'secondary', size: 'xs' }))
+    .attrs({ type: 'button', 'aria-label': `Add ${provider} account` })
+    .on('click', ProvidersPageMessage.ClickedAddAccount({ provider }))
+    .children(primary ? undefined : icon(h, 'plus'), 'Add account')
+
+const providerSection = (
+  h: Html.H<Message>,
   provider: Provider,
   usage: ProviderUsage,
-  now: number | null,
+  view: View,
 ) => {
   const accounts = usage.accounts.filter((account) => account.provider === provider)
   const listed = accounts.filter(({ id }) => id !== '')
@@ -70,34 +135,109 @@ const providerSection = <M>(
             .class('settings-section-title provider-title')
             .attr('id', heading)
             .children(providerIcon(h, provider), provider),
+          view.live && listed.length > 0 && addAccountButton(h, provider, false),
         ),
       h.ul.class('settings-rows').children(
         listed.length > 0
-          ? listed.map((account, index) => accountRow(h, account, index === 0 && 'Default', now))
-          : h.li.key('empty').class('settings-row settings-row-empty').children('No accounts yet'),
-        unlisted.map((account) => accountRow(h, account, false, now)),
+          ? listed.map((account, index) => accountRow(h, account, index, view))
+          : h.li
+              .key('empty')
+              .class('settings-row settings-row-empty')
+              .children(
+                h.p.children('No accounts yet'),
+                view.live && addAccountButton(h, provider, true),
+              ),
+        unlisted.map((account) => accountRow(h, account, null, view)),
       ),
     )
 }
 
 const queries = { usage: { query: GetProviderUsage, args: () => ({}) } }
 
+const changeFailure = (reason: WorkspaceError['reason']) => {
+  switch (reason) {
+    case 'NotFound':
+      return 'That account is no longer signed in.'
+    case 'InvalidAccount':
+      return 'That account is still signed in through its CLI. Sign it out there.'
+    default:
+      return 'Could not change the account. Try again.'
+  }
+}
+
+const startSignIn = (provider: ProviderName) =>
+  AddAccount.make({ provider }).pipe(
+    Command.match({
+      onSuccess: (event) => ProvidersPageMessage.SignInProgressed({ event }),
+      onFailure: () => ProvidersPageMessage.FailedSignIn(),
+    }),
+  )
+
+const changed = Command.match({
+  onSuccess: () => ProvidersPageMessage.ChangedAccount(),
+  onFailure: ({ reason }: WorkspaceError) => ProvidersPageMessage.FailedAccountChange({ reason }),
+})
+
+const accountChange = (provider: ProviderName, account: string, action: AccountAction) =>
+  action === 'MakeDefault'
+    ? MakeDefaultAccount.make({ provider, account }).pipe(changed)
+    : SignOutAccount.make({ provider, account }).pipe(changed)
+
+const opened = (provider: ProviderName): SignInPrompt => ({
+  provider,
+  url: null,
+  code: null,
+  failed: false,
+})
+
 export const ProvidersPageNoDeps = Html.component({
   name: 'ProvidersPage',
-  props: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
+  props: Schema.Struct({ now: Schema.NullOr(Schema.Number), live: Schema.Boolean }),
+  model: ProvidersPageModel,
+  message: ProvidersPageMessage,
   queries,
 }).make({
-  init: () => ({}),
-  update: ($) => $.model,
-  view: (h) => {
+  init: () => ({ menu: null, changing: null, failure: null, signIn: null }),
+  update: {
+    ClickedAddAccount: ($, { provider }) =>
+      $.evolve({ signIn: opened(provider), failure: null }).run(startSignIn(provider)),
+    SignInProgressed: ($, { event }) =>
+      event._tag === 'SignedIn'
+        ? $.evolve({ signIn: null })
+        : $.evolve({
+            signIn: (prompt) =>
+              prompt === null ? prompt : { ...prompt, url: event.url, code: event.code ?? null },
+          }),
+    FailedSignIn: ($) =>
+      $.evolve({ signIn: (prompt) => (prompt === null ? prompt : { ...prompt, failed: true }) }),
+    RetriedSignIn: ($) =>
+      $.model.signIn === null
+        ? $.model
+        : $.evolve({ signIn: opened($.model.signIn.provider) }).run(
+            startSignIn($.model.signIn.provider),
+          ),
+    ClosedSignIn: ($) => $.evolve({ signIn: null }).run(Command.interrupt(AddAccount)),
+    ChangedMenu: ($, { key }) => $.evolve({ menu: key }),
+    PickedAccountAction: ($, { provider, account, action }) =>
+      $.evolve({ menu: null, changing: `${provider}:${account}`, failure: null }).run(
+        accountChange(provider, account, action),
+      ),
+    ChangedAccount: ($) => $.evolve({ changing: null }),
+    FailedAccountChange: ($, { reason }) => $.evolve({ changing: null, failure: reason }),
+  },
+  view: (h, model) => {
     const { usage } = h.queries
+    const view = { model, now: h.props.now, live: h.props.live }
 
     return h.div.class('settings-page').children(
       h.h1.class('settings-title').children('Providers'),
+      model.failure !== null &&
+        h.p
+          .class('settings-status settings-error')
+          .attr('role', 'alert')
+          .children(changeFailure(model.failure)),
       AsyncResult.isSuccess(usage)
-        ? providers.map((provider) => providerSection(h, provider, usage.value, h.props.now))
+        ? providers.map((provider) => providerSection(h, provider, usage.value, view))
         : h.p
             .class('settings-status')
             .attr('role', AsyncResult.isFailure(usage) ? 'alert' : 'status')
@@ -106,10 +246,22 @@ export const ProvidersPageNoDeps = Html.component({
                 ? 'Could not load providers. Refresh to try again.'
                 : 'Loading providers…',
             ),
+      signInDialog(h, {
+        prompt: model.signIn,
+        closed: ProvidersPageMessage.ClosedSignIn(),
+        retried: ProvidersPageMessage.RetriedSignIn(),
+      }),
     )
   },
 })
 
 export const ProvidersPage = ProvidersPageNoDeps.pipe(
-  Component.provide(GetProviderUsage.layer.pipe(Layer.provide(WorkspaceClient.layer))),
+  Component.provide(
+    Layer.mergeAll(
+      GetProviderUsage.layer,
+      MakeDefaultAccount.layer,
+      SignOutAccount.layer,
+      AddAccount.layer,
+    ).pipe(Layer.provide(WorkspaceClient.layer)),
+  ),
 )

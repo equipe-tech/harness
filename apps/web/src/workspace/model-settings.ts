@@ -1,4 +1,5 @@
-import type { AccountChoice, ModelChoice, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { AccountChoice } from '@harness/contracts/provider-account'
+import type { ModelChoice, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
 export const ModelSettings = Schema.Struct({

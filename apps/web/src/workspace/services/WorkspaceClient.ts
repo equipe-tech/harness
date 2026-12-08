@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
 import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
 import {
   WorkspaceError,
@@ -65,6 +66,11 @@ export class WorkspaceWatch extends Context.Service<
   Stream.Stream<Workspace, WorkspaceError>
 >()('web/WorkspaceWatch') {}
 
+export class AccountSignInStream extends Context.Service<
+  AccountSignInStream,
+  (provider: ProviderName) => Stream.Stream<AccountSignIn, WorkspaceError>
+>()('web/AccountSignInStream') {}
+
 export const workspaceWatches = (
   socketProtocol: Layer.Layer<RpcClient.Protocol>,
   access: {
@@ -72,7 +78,7 @@ export const workspaceWatches = (
     readonly lock: () => void
   },
 ) => {
-  const watch = <A, E extends { readonly _tag: string }>(
+  const open = <A, E extends { readonly _tag: string }>(
     request: (
       client: Effect.Success<typeof watchClient>,
       headers: Headers.Input | undefined,
@@ -87,9 +93,15 @@ export const workspaceWatches = (
 
         return request(client, headers)
       }),
-    ).pipe(
-      Stream.provide(socketProtocol),
-      Stream.mapError(workspaceFailure),
+    ).pipe(Stream.provide(socketProtocol), Stream.mapError(workspaceFailure))
+
+  const watch = <A, E extends { readonly _tag: string }>(
+    request: (
+      client: Effect.Success<typeof watchClient>,
+      headers: Headers.Input | undefined,
+    ) => Stream.Stream<A, E>,
+  ) =>
+    open(request).pipe(
       Stream.retry(
         Schedule.min([Schedule.exponential('400 millis'), Schedule.spaced('5 seconds')]).pipe(
           Schedule.while(
@@ -110,6 +122,9 @@ export const workspaceWatches = (
     Layer.succeed(
       WorkspaceWatch,
       watch((client, headers) => client.WatchWorkspace(undefined, { headers })),
+    ),
+    Layer.succeed(AccountSignInStream, (provider) =>
+      open((client, headers) => client.AddAccount({ provider }, { headers })),
     ),
     Layer.succeed(ThreadWatch, (id) =>
       watch((client, headers) =>

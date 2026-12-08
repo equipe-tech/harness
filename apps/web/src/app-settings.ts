@@ -107,7 +107,12 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
         onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
       })
     case 'Providers':
-      return ProvidersPage(h, { props: { now: state.sidebarNow } })
+      return ProvidersPage(h, {
+        props: {
+          now: state.sidebarNow,
+          live: AsyncResult.isSuccess(workspace) && !workspace.value.preview,
+        },
+      })
     case 'Usage':
       return UsagePage(h, { props: { now: state.sidebarNow } })
     case 'Threads':

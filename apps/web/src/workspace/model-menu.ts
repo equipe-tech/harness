@@ -1,4 +1,5 @@
-import type { AccountChoice, ModelChoice } from '@harness/contracts/workspace-rpc'
+import type { AccountChoice } from '@harness/contracts/provider-account'
+import type { ModelChoice } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 import { Combobox, RadioGroup, Switch } from 'effect/ui/kit'
 

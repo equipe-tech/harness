@@ -15,6 +15,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import type { ProjectFolders } from './project-folders.ts'
+import { ProviderAccounts } from './provider-accounts.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
@@ -114,15 +115,22 @@ type ServeOptions = {
   readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
   readonly archive?: Layer.Layer<ThreadArchive, never, ThreadExecution>
   readonly deletion?: Layer.Layer<ThreadDeletion, never, ThreadExecution>
+  readonly accounts?: Layer.Layer<ProviderAccounts>
   readonly socket?: string
 }
 
-const commandLayers = (options: ServeOptions, live: boolean) => ({
-  execution: (live && options.execution) || ThreadExecution.readOnly,
-  creation: (live && options.creation) || ThreadCreation.readOnly,
-  archive: (live && options.archive) || ThreadArchive.readOnly,
-  deletion: (live && options.deletion) || ThreadDeletion.readOnly,
-})
+const commandLayers = (options: ServeOptions, live: boolean) => {
+  const choose = <L>(layer: L | undefined, readOnly: L) =>
+    live && layer !== undefined ? layer : readOnly
+
+  return {
+    execution: choose(options.execution, ThreadExecution.readOnly),
+    creation: choose(options.creation, ThreadCreation.readOnly),
+    archive: choose(options.archive, ThreadArchive.readOnly),
+    deletion: choose(options.deletion, ThreadDeletion.readOnly),
+    accounts: choose(options.accounts, ProviderAccounts.readOnly),
+  }
+}
 
 export const serveWorkspace = (options: ServeOptions) =>
   Effect.gen(function* () {
@@ -155,10 +163,10 @@ export const serveWorkspace = (options: ServeOptions) =>
 
     const live = expected !== undefined && options.execution !== undefined
 
-    const { execution, creation, archive, deletion } = commandLayers(options, live)
+    const { execution, creation, archive, deletion, accounts } = commandLayers(options, live)
 
     const runtime = workspaceHandlers(live).pipe(
-      Layer.provide([creation, archive, deletion]),
+      Layer.provide([creation, archive, deletion, accounts]),
       Layer.provideMerge(execution),
       Layer.provide([options.workspace, options.folders]),
     )

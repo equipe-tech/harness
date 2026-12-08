@@ -3,6 +3,7 @@ import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contrac
 import { Effect, Layer, Option } from 'effect'
 
 import { ProjectFolders } from './project-folders.ts'
+import { ProviderAccounts } from './provider-accounts.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
@@ -21,6 +22,7 @@ export const workspaceHandlers = (live: boolean) =>
         const creation = yield* ThreadCreation
         const archive = yield* ThreadArchive
         const deletion = yield* ThreadDeletion
+        const accounts = yield* ProviderAccounts
 
         const changed = (id: ThreadId) =>
           Effect.sync(() => execution.changes.publish(id, 'Durable'))
@@ -55,6 +57,8 @@ export const workspaceHandlers = (live: boolean) =>
               quotas: reader.GetQuotas().pipe(Effect.orElseSucceed(() => ({}))),
             }).pipe(Effect.map(({ data, quotas }) => ({ ...data, quotas }))),
           GetProviderUsage: () => reader.GetUsage(),
+          MakeDefaultAccount: accounts.makeDefault,
+          SignOutAccount: accounts.signOut,
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: ({ path }) => folders.add(path),
           GetProjectCheckout: ({ project }) => folders.checkout(project),
@@ -72,11 +76,13 @@ export const workspaceHandlers = (live: boolean) =>
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
         const workspace = yield* makeWorkspaceWatch(reader, execution.changes)
+        const accounts = yield* ProviderAccounts
 
         return {
           WatchWorkspace: () => workspace,
           WatchThread: ({ id }) => watchThread(reader, execution, id),
           FollowThread: execution.follow,
+          AddAccount: ({ provider }) => accounts.add(provider),
         }
       }),
     ),
