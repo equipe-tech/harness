@@ -49,7 +49,7 @@ const fileIcons = new Map<string, IconName>([
 
 export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
-export const fileFolder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+const fileFolder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
 export const fileIcon = (path: string): IconName => {
   const name = fileName(path)

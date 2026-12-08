@@ -109,7 +109,7 @@ export const workspaceQueries = {
   },
 }
 
-export const threadFileSearch = (
+const threadFileSearch = (
   model: Pick<AppModel, 'drafts'>,
   thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
 ) => {

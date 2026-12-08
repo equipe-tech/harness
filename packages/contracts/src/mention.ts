@@ -3,12 +3,12 @@ import { Effect, Schema } from 'effect'
 import { AttachmentId } from './input-attachment.ts'
 import type { InputAttachment } from './input-attachment.ts'
 
-const MentionTarget = Schema.TaggedUnion({
+export const MentionTarget = Schema.TaggedUnion({
   Image: { attachmentId: AttachmentId },
   File: { path: Schema.NonEmptyString },
 })
 
-type MentionTarget = typeof MentionTarget.Type
+export type MentionTarget = typeof MentionTarget.Type
 
 export const Mention = Schema.Struct({
   start: Schema.Natural,

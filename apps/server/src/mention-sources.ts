@@ -5,9 +5,10 @@ import { makeFileSearch } from '@harness/tools/files'
 import { Context, Effect, Layer, Option } from 'effect'
 
 import { existingWorktree, listedProject } from './thread-creation.ts'
+import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
-export const fileSearchLimit = 50
+const fileSearchLimit = 50
 
 export class MentionSources extends Context.Service<
   MentionSources,
@@ -21,8 +22,6 @@ export class MentionSources extends Context.Service<
     searchFiles: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
   })
 }
-
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 export const mentionSourcesLayer = Layer.effect(
   MentionSources,

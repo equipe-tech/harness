@@ -18,7 +18,7 @@ type DrawerGroup<M> = {
   readonly rows: ReadonlyArray<DrawerRow<M>>
 }
 
-type DrawerContent<M> = {
+export type DrawerContent<M> = {
   readonly groups: ReadonlyArray<DrawerGroup<M>>
   readonly empty: string
   readonly searching?: boolean
