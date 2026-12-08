@@ -40,6 +40,18 @@ const skillRows = <M>(
       : [],
   )
 
+const skillsLoading = (skills: SkillList) => skills.waiting || AsyncResult.isInitial(skills)
+
+const slashLine = (skills: SkillList) => {
+  if (skillsLoading(skills)) {
+    return 'Loading skills…'
+  }
+
+  return AsyncResult.isFailure(skills)
+    ? 'Could not load the skills'
+    : 'No matching command or skill'
+}
+
 export const slashDrawer = <M>(
   commands: ReadonlyArray<DrawerRow<M>>,
   skills: SkillList,
@@ -50,5 +62,6 @@ export const slashDrawer = <M>(
     { label: 'Commands', rows: commands },
     { label: 'Skills', rows: skillRows(skills, query, picked) },
   ],
-  empty: 'No matching command or skill',
+  empty: slashLine(skills),
+  searching: skillsLoading(skills),
 })

@@ -83,3 +83,28 @@ test('filters Commands and Skills by one query, ignoring case, and lists no skil
     shown(AsyncResult.fail(new WorkspaceError({ reason: 'NotFound' })), '').rows.length,
   ]).toEqual([['Commands /stop', 'Skills /testing'], ['Skills /Unslop'], ['Commands /stop'], 2])
 })
+
+const state = (list: SkillList, query: string) => {
+  const { groups, empty, searching } = slashDrawer<unknown>(
+    commandRows(commands, undefined, query, (name) => name),
+    list,
+    query,
+    (chip) => chip,
+  )
+
+  return [groups.flatMap(({ rows }) => rows).length, empty, searching]
+}
+
+test('holds Enter while skills load and no command matches, and names a failed skill list', () => {
+  expect([
+    state(AsyncResult.initial(true), 'tes'),
+    state(AsyncResult.initial(true), 'st'),
+    state(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })), 'tes'),
+    state(skills, 'zz'),
+  ]).toEqual([
+    [0, 'Loading skills…', true],
+    [1, 'Loading skills…', true],
+    [0, 'Could not load the skills', false],
+    [0, 'No matching command or skill', false],
+  ])
+})
