@@ -414,6 +414,13 @@ test('reads a sent image only through its thread and leaves the saved files unch
       after: schema(),
       mode: (yield* fs.stat(images)).mode & 0o777,
       staging: yield* fs.exists(staging),
+      redirected: yield* fs
+        .rename(images, `${images}.moved`)
+        .pipe(
+          Effect.andThen(fs.symlink(`${images}.moved`, images)),
+          Effect.andThen(reader.GetThreadAttachment({ id, attachmentId: imageAttachment.id })),
+          Effect.flip,
+        ),
     }
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
 
@@ -427,6 +434,7 @@ test('reads a sent image only through its thread and leaves the saved files unch
   expect(result.after).toEqual(result.saved)
   expect(result.mode).toBe(0o755)
   expect(result.staging).toBe(true)
+  expect(result.redirected.reason).toBe('Unavailable')
 })
 
 test('lists saved threads before the event table exists', async () => {
