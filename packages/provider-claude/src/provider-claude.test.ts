@@ -6,12 +6,18 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Option, Result, Stream } from 'effect'
 import type { Schema } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
+import {
+  imageAttachment,
+  imageBase64,
+  imageUpload,
+} from '../../agent-loop/src/attachment.fixture.ts'
 import {
   assistant,
   definition,
@@ -586,6 +592,55 @@ describe('history replay', () => {
       ),
     )
   })
+})
+
+const imageOnlyReply = '1 images, no text'
+
+const imageOnly: ModelMessage = { _tag: 'UserMessage', text: '', attachments: [imageAttachment] }
+
+const withImages = (messages: ReadonlyArray<ModelMessage>) =>
+  request(messages, { readAttachment: () => Effect.succeed(imageUpload.bytes) })
+
+const imageOnlyScenarios = Effect.gen(function* () {
+  const fresh = withImages([imageOnly])
+  const freshEvents = yield* readEvents(fresh)
+  const reply = assistant(fresh, [{ _tag: 'AssistantText', text: imageOnlyReply }])
+
+  const warm = yield* readEvents(withImages([imageOnly, reply, imageOnly]))
+
+  const imported = yield* readEvents(
+    withImages([user('edited'), reply, imageOnly, reply, user('import')]),
+  )
+
+  return { fresh: freshEvents, warm, imported }
+})
+
+test('sends an image without text as image blocks alone in a fresh, warm, and imported request', async () => {
+  const { fresh, warm, imported } = await run(imageOnlyScenarios)
+
+  const image = {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: imageBase64 },
+  }
+
+  expect(fresh).toContainEqual(text(imageOnlyReply))
+  expect(warm).toContainEqual(text(imageOnlyReply))
+
+  expect(imported).toContainEqual(
+    text(
+      JSON.stringify([
+        { type: 'user', content: [{ type: 'text', text: 'edited' }] },
+        { type: 'assistant', content: [{ type: 'text', text: imageOnlyReply }] },
+        { type: 'user', content: [image] },
+        {
+          type: 'assistant',
+          content: [
+            { type: 'text', text: imageOnlyReply, cache_control: { type: 'ephemeral', ttl: '1h' } },
+          ],
+        },
+      ]),
+    ),
+  )
 })
 
 describe('usage credits', () => {

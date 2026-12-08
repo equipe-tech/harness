@@ -66,7 +66,9 @@ export const projectRequestAttachments = (
               message: {
                 ...message,
                 attachments,
-                text: [message.text, ...omitted.reverse()].join('\n\n'),
+                text: [message.text, ...omitted.reverse()]
+                  .filter((part) => /\S/u.test(part))
+                  .join('\n\n'),
               },
             }
           : entry

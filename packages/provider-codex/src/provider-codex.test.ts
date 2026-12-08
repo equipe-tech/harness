@@ -856,6 +856,44 @@ test('reports the captured Codex PNG decode frame as an image rejection only for
   })
 })
 
+test('sends an image without text as an image part alone', async () => {
+  const bodies: Array<unknown> = []
+
+  const backend = backendLayer((incoming) =>
+    requestJson(incoming).pipe(
+      Effect.tap((body) => Effect.sync(() => bodies.push(body))),
+      Effect.as(sse(terminal)),
+    ),
+  )
+
+  await execute(
+    Effect.gen(function* () {
+      return yield* collect(yield* ModelProvider, {
+        ...request,
+        messages: [{ _tag: 'UserMessage', text: '', attachments: [imageAttachment] }],
+        readAttachment: () => Effect.succeed(imageUpload.bytes),
+      })
+    }).pipe(Effect.provide(modelRouterLayer([backend]))),
+  )
+
+  expect(bodies).toMatchObject([
+    {
+      input: [
+        { role: 'developer' },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_image',
+              image_url: `data:image/png;base64,${imageUpload.bytes.toString('base64')}`,
+            },
+          ],
+        },
+      ],
+    },
+  ])
+})
+
 test.each([
   ['malformed SSE data', 'data: {bad json}\r\n\r\n'],
   ['a malformed known item', item({ type: 'message' })],
