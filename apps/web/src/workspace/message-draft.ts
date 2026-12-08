@@ -7,7 +7,7 @@ export const ChipTarget = UiSchema.TaggedEnum({ Image: PickedImage.fields })
 
 export type ChipTarget = typeof ChipTarget.Type
 
-export const DraftMention = Schema.Struct({
+const DraftMention = Schema.Struct({
   start: Schema.Int,
   end: Schema.Int,
   target: ChipTarget,

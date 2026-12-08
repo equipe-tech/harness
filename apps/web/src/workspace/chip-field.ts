@@ -13,16 +13,16 @@ import type { ChipLabel, ChipText, Edited, Selection, TextRange } from './chip-t
 import { emptyHistory, recorded, redone, undone } from './edit-history.ts'
 import type { EditHistory, EditKind } from './edit-history.ts'
 
-export type FieldFlags = { readonly readOnly: boolean; readonly acceptsFiles: boolean }
+type FieldFlags = { readonly readOnly: boolean; readonly acceptsFiles: boolean }
 
-export type FieldOptions<T> = {
+type FieldOptions<T> = {
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
   readonly chips: ChipNodes<T>
   readonly fileChips: (files: ReadonlyArray<File>) => ReadonlyArray<ChipLabel<T>>
   readonly changed: (value: ChipText<T>) => void
 }
 
-export type ChipField<T> = {
+type ChipField<T> = {
   readonly receive: (value: ChipText<T>, flags: FieldFlags) => void
   readonly detach: () => void
 }

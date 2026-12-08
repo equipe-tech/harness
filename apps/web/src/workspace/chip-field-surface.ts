@@ -13,7 +13,7 @@ export type ChipNodes<T> = {
   readonly release: (node: HTMLElement) => void
 }
 
-export type FieldSurface<T> = {
+type FieldSurface<T> = {
   readonly paint: (value: ChipText<T>, selection: Selection) => void
   readonly place: (selection: Selection) => void
   readonly mark: (selection: Selection) => void

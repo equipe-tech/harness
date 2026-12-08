@@ -12,7 +12,7 @@ export type Edited<T> = { readonly value: ChipText<T>; readonly caret: number }
 
 export type ChipLabel<T> = { readonly label: string; readonly target: T }
 
-export type TextEdit<T> = { readonly range: TextRange; readonly insert: ChipText<T> }
+type TextEdit<T> = { readonly range: TextRange; readonly insert: ChipText<T> }
 
 const noText = { text: '', mentions: [] }
 
@@ -25,7 +25,7 @@ export const caretAt = (offset: number): Selection => ({
 const chipAround = <T>(value: ChipText<T>, offset: number) =>
   value.mentions.find(({ start, end }) => start < offset && offset < end)
 
-export const coveredRange = <T>(value: ChipText<T>, range: TextRange): TextRange => {
+const coveredRange = <T>(value: ChipText<T>, range: TextRange): TextRange => {
   if (range.start === range.end) {
     const chip = chipAround(value, range.start)
 

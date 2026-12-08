@@ -11,7 +11,7 @@ export type Piece<T> =
     }
   | { readonly _tag: 'Chip'; readonly chip: Chip<T> }
 
-export type FieldPoint =
+type FieldPoint =
   | { readonly _tag: 'InText'; readonly piece: number; readonly offset: number }
   | { readonly _tag: 'BeforeChild'; readonly child: number }
 
