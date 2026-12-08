@@ -1,6 +1,5 @@
-import type { Quota } from '@harness/contracts/provider-quota'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import type { AccountChoice, NewChat } from '@harness/contracts/workspace-rpc'
+import type { AccountUsage, ProviderUsage } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component } from 'effect/ui'
@@ -9,53 +8,43 @@ import { Html } from 'effect/ui/html'
 import { badgeClass } from '#components/Badge'
 import { providerIcon } from '#components/Icon'
 
-import { GetNewChat } from '../../queries/GetNewChat.ts'
+import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { quotaResetLabel, quotaResetTitle, quotaWindowLabel } from '../quota-window.ts'
+import { limitReached } from '../quota-window.ts'
+import { compactQuota } from './QuotaMeter.ts'
 
 type Provider = ThreadSummary['provider']
 
 const providers = ThreadSummary.fields.provider.literals
 
-const quotaMeter = <M>(h: Html.H<M>, provider: Provider, quota: Quota, now: number | null) => {
-  const window = quotaWindowLabel(quota.window)
-
-  return h.div
-    .class('quota')
-    .attr('data-limit', quota.usedPercent >= 100 ? '' : undefined)
-    .children(
-      h.span.class('quota-window').children(window),
-      h.meter.attrs({
-        min: '0',
-        max: '100',
-        value: String(quota.usedPercent),
-        'aria-label': `${provider} ${window} quota`,
-      }),
-      h.span.class('quota-percent').children(`${quota.usedPercent}%`),
-      h.span
-        .class('quota-reset')
-        .attr('title', quotaResetTitle(quota.resetsAt))
-        .children(now === null ? '' : quotaResetLabel(quota.resetsAt, now)),
-    )
-}
-
-const accountRow = <M>(h: Html.H<M>, account: AccountChoice, index: number) =>
+const accountRow = <M>(h: Html.H<M>, account: AccountUsage, index: number, now: number | null) =>
   h.li
     .key(account.id)
     .class('settings-row account-row')
     .children(
-      h.span.class('settings-row-title truncate').children(account.label),
-      index === 0 && h.span.class(badgeClass({ size: 'sm' })).children('Default'),
+      h.div
+        .class('account-identity')
+        .children(
+          h.span.class('settings-row-title settings-strong truncate').children(account.label),
+          index === 0 && h.span.class(badgeClass({ size: 'sm' })).children('Default'),
+          limitReached(account.windows) &&
+            h.span
+              .class(badgeClass({ size: 'sm', variant: 'destructive' }))
+              .children('Limit reached'),
+        ),
+      account.windows.length > 0 &&
+        h.div
+          .class('account-quota')
+          .children(account.windows.map((quota) => compactQuota(h, quota, now, account.label))),
     )
 
 const providerSection = <M>(
   h: Html.H<M>,
   provider: Provider,
-  data: NewChat,
+  usage: ProviderUsage,
   now: number | null,
 ) => {
-  const accounts = data.accounts.filter((account) => account.provider === provider)
-  const quota = data.quotas[provider]
+  const accounts = usage.accounts.filter((account) => account.provider === provider)
   const heading = `provider-${provider.toLowerCase()}`
 
   return h.section
@@ -70,19 +59,18 @@ const providerSection = <M>(
             .class('settings-section-title provider-title')
             .attr('id', heading)
             .children(providerIcon(h, provider), provider),
-          quota !== undefined && quotaMeter(h, provider, quota, now),
         ),
       accounts.length > 0
         ? h.ul
             .class('settings-rows')
-            .children(accounts.map((account, index) => accountRow(h, account, index)))
+            .children(accounts.map((account, index) => accountRow(h, account, index, now)))
         : h.div
             .class('settings-rows')
             .children(h.p.class('settings-row settings-row-empty').children('No accounts yet')),
     )
 }
 
-const queries = { newChat: { query: GetNewChat, args: () => ({}) } }
+const queries = { usage: { query: GetProviderUsage, args: () => ({}) } }
 
 export const ProvidersPageNoDeps = Html.component({
   name: 'ProvidersPage',
@@ -94,17 +82,17 @@ export const ProvidersPageNoDeps = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   view: (h) => {
-    const { newChat } = h.queries
+    const { usage } = h.queries
 
     return h.div.class('settings-page').children(
       h.h1.class('settings-title').children('Providers'),
-      AsyncResult.isSuccess(newChat)
-        ? providers.map((provider) => providerSection(h, provider, newChat.value, h.props.now))
+      AsyncResult.isSuccess(usage)
+        ? providers.map((provider) => providerSection(h, provider, usage.value, h.props.now))
         : h.p
             .class('settings-status')
-            .attr('role', AsyncResult.isFailure(newChat) ? 'alert' : 'status')
+            .attr('role', AsyncResult.isFailure(usage) ? 'alert' : 'status')
             .children(
-              AsyncResult.isFailure(newChat)
+              AsyncResult.isFailure(usage)
                 ? 'Could not load providers. Refresh to try again.'
                 : 'Loading providers…',
             ),
@@ -113,5 +101,5 @@ export const ProvidersPageNoDeps = Html.component({
 })
 
 export const ProvidersPage = ProvidersPageNoDeps.pipe(
-  Component.provide(GetNewChat.layer.pipe(Layer.provide(WorkspaceClient.layer))),
+  Component.provide(GetProviderUsage.layer.pipe(Layer.provide(WorkspaceClient.layer))),
 )

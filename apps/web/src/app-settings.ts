@@ -12,6 +12,7 @@ import { NotificationsPage } from './settings/components/NotificationsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
+import { UsagePage } from './settings/components/UsagePage.ts'
 import { ApplyTheme, SavePreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
@@ -92,6 +93,8 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
       })
     case 'Providers':
       return ProvidersPage(h, { props: { now: state.sidebarNow } })
+    case 'Usage':
+      return UsagePage(h, { props: { now: state.sidebarNow } })
     case 'Threads':
       return threadsPage(
         h,

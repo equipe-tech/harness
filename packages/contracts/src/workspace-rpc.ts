@@ -304,6 +304,19 @@ export const NewChat = Schema.Struct({
 
 export type NewChat = typeof NewChat.Type
 
+export const AccountUsage = Schema.Struct({
+  provider: ThreadSummary.fields.provider,
+  id: Schema.String,
+  label: Schema.NonEmptyString,
+  windows: Schema.Array(Quota),
+})
+
+export type AccountUsage = typeof AccountUsage.Type
+
+export const ProviderUsage = Schema.Struct({ accounts: Schema.Array(AccountUsage) })
+
+export type ProviderUsage = typeof ProviderUsage.Type
+
 export const PreviousWorktree = Schema.Struct({
   path: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
@@ -407,6 +420,7 @@ export const WorkspaceRpc = RpcGroup.make(
     error: WorkspaceError,
   }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
+  Rpc.make('GetProviderUsage', { success: ProviderUsage, error: WorkspaceError }),
   Rpc.make('BrowseFolders', {
     payload: { path: Schema.String.check(Schema.isMaxLength(1024)) },
     success: Schema.Array(ProjectFolder),

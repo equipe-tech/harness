@@ -98,6 +98,28 @@ const threads = [
   })),
 ]
 
+const previewAccounts = [
+  { provider: 'Claude' as const, id: 'preview-studio', label: 'studio@equipe.tech' },
+  { provider: 'Codex' as const, id: 'preview-work', label: 'nothing@serra.com.br' },
+  { provider: 'Codex' as const, id: 'preview-personal', label: 'nothing@gmail.com' },
+]
+
+const previewWindow = (window: number | string, usedPercent: number, resetsIn: number) => ({
+  usedPercent,
+  window,
+  resetsAt: previewTime + resetsIn,
+  observedAt: previewTime,
+})
+
+const previewUsage = new Map([
+  [
+    'preview-studio',
+    [previewWindow('five_hour', 100, 2 * hour), previewWindow('seven_day', 91, 60 * hour)],
+  ],
+  ['preview-work', [previewWindow(300, 42, 3 * hour), previewWindow(10_080, 61, 90 * hour)]],
+  ['preview-personal', [previewWindow(300, 8, 4 * hour), previewWindow(10_080, 23, 130 * hour)]],
+])
+
 const previewQuota = {
   usedPercent: 61,
   window: 10_080,
@@ -184,6 +206,13 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
       quota: undefined,
     }),
   MarkThreadRead: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+  GetUsage: () =>
+    Effect.succeed({
+      accounts: previewAccounts.map((account) => ({
+        ...account,
+        windows: previewUsage.get(account.id) ?? [],
+      })),
+    }),
   readWorkspace: () => Effect.succeed({ threads, preview: true }),
   readThread,
   GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
@@ -226,10 +255,7 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
   newChat: Effect.succeed({
     host: 'nothing',
     projects: previewProjects,
-    accounts: [
-      { provider: 'Codex' as const, id: 'preview-work', label: 'nothing@serra.com.br' },
-      { provider: 'Codex' as const, id: 'preview-personal', label: 'nothing@gmail.com' },
-    ],
+    accounts: previewAccounts,
     models: [
       {
         id: 'claude-opus-5-5',

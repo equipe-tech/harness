@@ -21,6 +21,25 @@ export const quotaWindowLabel = (window: Quota['window']) =>
     ? minuteWindow(window)
     : (namedWindows.get(window) ?? window.replaceAll('_', ' '))
 
+const windowUnits = new Map([
+  ['m', 'minute'],
+  ['h', 'hour'],
+  ['d', 'day'],
+])
+
+export const quotaWindowName = (window: Quota['window']) => {
+  const label = quotaWindowLabel(window)
+  const [, amount, unit = '', rest = ''] = /^(\d+)([mhd])(.*)$/u.exec(label) ?? []
+  const name = windowUnits.get(unit)
+
+  return amount === undefined || name === undefined
+    ? `${label} window`
+    : `${amount}-${name}${rest} window`
+}
+
+export const limitReached = (windows: ReadonlyArray<Quota>) =>
+  windows.some(({ usedPercent }) => usedPercent >= 100)
+
 const day = 24 * 60 * 60 * 1000
 
 const clockTime = new Intl.DateTimeFormat(undefined, {
