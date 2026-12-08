@@ -46,6 +46,7 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
   cancelledRailResize,
@@ -78,16 +79,12 @@ import {
   startedResize,
 } from './workspace/worker-panel.ts'
 
-export class RememberThread extends Command.Service<RememberThread>()('workspace/RememberThread', {
-  args: { id: ThreadId },
-  success: Schema.Void,
-}) {}
-
 export const AppNoDeps = Html.component({
   name: 'App',
   props: Schema.Struct({
     selected: Schema.NullOr(ThreadId),
     initialPreferences: Schema.optionalKey(Preferences),
+    initialBackground: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
   model: AppModel,
   message: AppMessage,
@@ -114,6 +111,7 @@ export const AppNoDeps = Html.component({
     settings: null,
     preferences: $.props.initialPreferences ?? defaultPreferences,
     alertsSince: null,
+    backgroundImage: $.props.initialBackground ?? null,
   }),
   update: {
     PickedThread: ($, { id }) =>
@@ -416,6 +414,7 @@ export const AppNoDeps = Html.component({
     ChangedPreferences: ($, { preferences }) =>
       $.evolve({ preferences }).run(...savedPreferences($.model.preferences, preferences)),
     NoticedThreadAlert: ($, { alert }) => $.run(announcedAlert(alert, $.model.preferences)),
+    ChangedBackgroundImage: ($, { url }) => $.evolve({ backgroundImage: url }),
     ReleasedPointer: ($, { pointer }) =>
       $.evolve({
         workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? endedResize(panel) : panel),

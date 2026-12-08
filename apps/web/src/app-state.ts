@@ -75,6 +75,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedSettings: {},
   ChangedPreferences: { preferences: Preferences },
   NoticedThreadAlert: { alert: ThreadAlert },
+  ChangedBackgroundImage: { url: Schema.NullOr(Schema.String) },
 })
 
 export const Stop = Schema.Struct({
@@ -106,6 +107,7 @@ export const AppModel = Schema.Struct({
   settings: Schema.NullOr(SettingsArea),
   preferences: Preferences,
   alertsSince: Schema.NullOr(Schema.Number),
+  backgroundImage: Schema.NullOr(Schema.String),
 })
 
 export type AppModel = typeof AppModel.Type

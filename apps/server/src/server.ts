@@ -27,7 +27,7 @@ const web = new URL('../../web/', import.meta.url)
 const headers = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 }
@@ -63,6 +63,7 @@ const pages = (preview: boolean, client: typeof browserClient) =>
     HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),
     HttpRouter.add('GET', '/geist.woff2', fileResponse('assets/geist.woff2')),
     HttpRouter.add('GET', '/geist-mono.woff2', fileResponse('assets/geist-mono.woff2')),
+    HttpRouter.add('GET', '/grain.svg', fileResponse('assets/grain.svg')),
   )
 
 const requestGuard = (url: URL, expected: string | undefined) =>

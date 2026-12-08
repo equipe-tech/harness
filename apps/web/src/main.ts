@@ -8,8 +8,10 @@ import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
 import { accessToken, bindAccess, lockAccess } from './Access.ts'
-import { App, RememberThread } from './App.ts'
+import { App } from './App.ts'
+import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const rememberThread = RememberThread.toLayer(({ id }) =>
@@ -66,10 +68,15 @@ if (container) {
 
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
+    const initialBackground = yield* loadBackgroundImage
 
     applyTheme(document.documentElement, initialPreferences.theme)
 
-    return yield* BrowserHost.mount(App, { selected, initialPreferences }, container).pipe(
+    return yield* BrowserHost.mount(
+      App,
+      { selected, initialPreferences, initialBackground },
+      container,
+    ).pipe(
       Layer.provide([
         http,
         rememberThread,

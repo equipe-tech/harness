@@ -13,7 +13,8 @@ import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
-import { App, RememberThread } from './App.ts'
+import { App } from './App.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { ThreadWatch, WorkspaceWatch } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
