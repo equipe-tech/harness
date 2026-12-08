@@ -8,7 +8,7 @@ import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialLock } from './credential-lock.ts'
 import { ChatGptAccountId, CredentialStore } from './credential-store.ts'
 
-export const jwt = (account: string, issue: string) => {
+const jwt = (account: string, issue: string) => {
   const payload = Base64Url.encode(
     JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: account }, issue }),
   )

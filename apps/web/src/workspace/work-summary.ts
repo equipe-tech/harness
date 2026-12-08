@@ -8,7 +8,7 @@ type Retry = Extract<WorkStep, { _tag: 'Retry' }>
 
 type Counted = Exclude<Tool['kind'], 'CommandSession'> | Exclude<WorkStep['_tag'], 'Tool'>
 
-export const elapsedText = (milliseconds: number) => {
+const elapsedText = (milliseconds: number) => {
   const total = Math.max(0, Math.floor(milliseconds / 1000))
   const seconds = total % 60
   const minutes = Math.floor(total / 60) % 60
@@ -64,7 +64,7 @@ const stopWords: Record<Tool['status'], string | undefined> = {
   Interrupted: 'interrupted',
 }
 
-export const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => {
+const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => {
   const done = new Map<string, number>()
   const stopped = new Map<string, number>()
 

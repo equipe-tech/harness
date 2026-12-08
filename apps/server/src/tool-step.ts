@@ -13,7 +13,7 @@ export const clipTarget = (text: string) => {
   return line.length > targetLimit ? `${line.slice(0, targetLimit - 1)}…` : line
 }
 
-export type ToolDescription = Pick<ToolStep, 'kind' | 'target'> & Pick<Partial<ToolStep>, 'changes'>
+type ToolDescription = Pick<ToolStep, 'kind' | 'target'> & Pick<Partial<ToolStep>, 'changes'>
 
 const decodeFields = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 

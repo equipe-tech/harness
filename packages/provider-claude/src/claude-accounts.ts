@@ -120,7 +120,7 @@ export const runClaudeAuth = Effect.fnUntraced(function* (
   return yield* child.exitCode
 }, Effect.scoped)
 
-export const accountDirectories = (fs: FileSystem.FileSystem, root: string) =>
+const accountDirectories = (fs: FileSystem.FileSystem, root: string) =>
   fs.readDirectory(root).pipe(
     Effect.map((names) => names.filter((name) => !name.startsWith('.')).toSorted()),
     Effect.flatMap((names) =>

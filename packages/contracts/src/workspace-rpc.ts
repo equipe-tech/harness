@@ -304,7 +304,7 @@ export const NewChat = Schema.Struct({
 
 export type NewChat = typeof NewChat.Type
 
-export const PreviousWorktree = Schema.Struct({
+const PreviousWorktree = Schema.Struct({
   path: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
   branch: Schema.NullOr(Schema.String),

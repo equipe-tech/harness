@@ -13,7 +13,7 @@ const ReclaimedWorktree = Schema.Struct({
   head: Schema.NonEmptyString,
 })
 
-export type ReclaimedWorktree = typeof ReclaimedWorktree.Type
+type ReclaimedWorktree = typeof ReclaimedWorktree.Type
 
 const ProjectWorktree = Schema.Struct({
   project: Schema.NonEmptyString,

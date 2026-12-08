@@ -4,7 +4,7 @@ type Timeline = ThreadDetail['timeline']
 
 type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
-export type TurnPreview = {
+type TurnPreview = {
   readonly sequence: number
   readonly prompt: string
   readonly reply: string | null

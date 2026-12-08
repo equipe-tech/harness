@@ -15,7 +15,7 @@ import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { toolDefinition } from './tool-registry.ts'
 
-export const defaultTaskLimit = 8
+const defaultTaskLimit = 8
 
 export class TaskDelegation extends Context.Service<
   TaskDelegation,

@@ -8,17 +8,18 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider, ModelSettings, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
-import { modelHistory } from '@harness/agent-loop/thread-projections'
+import { contextMessages, modelContext } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { makeApplyPatch } from '@harness/tools/apply-patch'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
-import { read } from '@harness/tools/read'
-import { makeSearchTools } from '@harness/tools/search-tools'
 import { Effect, Layer, Stream } from 'effect'
 import type { Schema } from 'effect'
+
+import { makeApplyPatch } from './apply-patch.ts'
+import { read } from './read.ts'
+import { makeSearchTools } from './search-tools.ts'
 
 const call = (name: string, id: string, args: Schema.Json): ProviderEvent => ({
   _tag: 'ItemClosed',
@@ -142,7 +143,7 @@ test('reads and patches a thread file and replays both committed tool results', 
         )
 
         return {
-          committed: modelHistory(events),
+          committed: contextMessages(modelContext(events)),
           nested: events.flatMap((event) =>
             event._tag === 'ToolCallFinished' && event.nested
               ? [{ name: names.get(event.toolCallId), outcome: event.outcome }]

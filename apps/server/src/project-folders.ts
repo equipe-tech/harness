@@ -37,7 +37,7 @@ export const projectChoice = (path: string): ProjectChoice => ({
   name: basename(path) || path,
 })
 
-export const modelChoice = (model: ModelCapability): ModelChoice => ({
+const modelChoice = (model: ModelCapability): ModelChoice => ({
   id: model.id,
   name: model.name,
   provider: model.provider,
@@ -47,7 +47,7 @@ export const modelChoice = (model: ModelCapability): ModelChoice => ({
   contextWindow: model.contextWindow,
 })
 
-export const expandPath = (input: string) => {
+const expandPath = (input: string) => {
   const home = homedir()
 
   if (input === '~' || input.startsWith('~/')) {

@@ -20,7 +20,7 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-import { projectTimeline } from './timeline.ts'
+import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const runId = RunId.make('color-run')
@@ -232,7 +232,7 @@ test('keeps a skipped question in its place in the timeline answer', () => {
     recordedAt: null,
   }))
 
-  expect(projectTimeline(history).at(-1)).toEqual({
+  expect(projectWork(history).timeline.at(-1)).toEqual({
     _tag: 'Answer',
     sequence: history.length,
     questions: ['Which color?', 'Which sizes?', 'What should it be called?'],
@@ -400,7 +400,7 @@ test('shows the question and the typed answer of the user in the timeline', () =
     recordedAt: (index + 1) * 100,
   }))
 
-  expect(projectTimeline(history)).toEqual([
+  expect(projectWork(history).timeline).toEqual([
     { _tag: 'Message', sequence: 2, role: 'User', text: 'Ask me for a color.', sentAt: 200 },
     {
       _tag: 'Work',

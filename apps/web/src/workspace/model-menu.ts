@@ -15,7 +15,7 @@ const speedNames = new Map([
 
 type ChipModel = Omit<ModelSummary, 'name'> & { readonly name?: string | undefined }
 
-export const modelChip = <M>(h: Html.H<M>, model: ChipModel) => [
+const modelChip = <M>(h: Html.H<M>, model: ChipModel) => [
   providerIcon(h, model.provider),
   h.span.class('truncate').children(model.name ?? model.model),
   h.span.class('muted').children(`\u00b7 ${model.thinking}`),
@@ -207,7 +207,7 @@ const modelDetails = <M>(
     )
 }
 
-export type ModelMenu<M> = {
+type ModelMenu<M> = {
   readonly key: string
   readonly models: ReadonlyArray<ModelChoice>
   readonly accounts: ReadonlyArray<AccountChoice>

@@ -20,7 +20,7 @@ export const waitedCell = ({
     ? Option.map(decodeWaitArguments(input), ({ cell_id }) => cell_id)
     : Option.none<string>()
 
-export type CellHandle = {
+type CellHandle = {
   readonly owner: string
   readonly runId: RunId
   readonly ended: boolean

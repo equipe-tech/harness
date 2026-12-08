@@ -6,7 +6,7 @@ import { scrollToTurn } from './Conversation.ts'
 
 const Jump = Schema.Struct({ turn: Schema.Number, count: Schema.Number })
 
-export const TurnNavigatorProps = Schema.Struct({
+const TurnNavigatorProps = Schema.Struct({
   turns: Schema.Array(
     Schema.Struct({
       sequence: Schema.Number,
@@ -16,12 +16,12 @@ export const TurnNavigatorProps = Schema.Struct({
   ),
 })
 
-export const TurnNavigatorModel = Schema.Struct({
+const TurnNavigatorModel = Schema.Struct({
   active: Schema.NullOr(Schema.Number),
   jump: Schema.NullOr(Jump),
 })
 
-export const TurnNavigatorMessage = UiSchema.TaggedEnum({
+const TurnNavigatorMessage = UiSchema.TaggedEnum({
   ReachedTurn: { turn: Schema.Number },
   ClickedTurn: { turn: Schema.Number },
 })

@@ -29,7 +29,7 @@ interface CredentialStoreService {
   readonly setDefault: (accountId: ChatGptAccountId) => Effect.Effect<boolean, StoreUnavailable>
 }
 
-export interface SecretVault {
+interface SecretVault {
   readonly get: (name: string) => Effect.Effect<Redacted.Redacted<string> | null, StoreUnavailable>
   readonly set: (
     name: string,

@@ -17,7 +17,7 @@ export type FileOperations = (call: {
   readonly nested: boolean
 }) => ReadonlyArray<FileOperation>
 
-export type StoredExcerpts = {
+type StoredExcerpts = {
   readonly excerpts: ReadonlyArray<SummaryExcerpt>
   readonly dropped: number
 }

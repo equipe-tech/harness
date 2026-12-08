@@ -36,7 +36,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-import { projectTimeline } from './timeline.ts'
+import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const task = 'Summarize the README.'
@@ -178,7 +178,7 @@ test('shows a pending task as a started delegate call with its task text', () =>
     recordedAt: (index + 1) * 100,
   }))
 
-  expect(projectTimeline(history)).toEqual([
+  expect(projectWork(history).timeline).toEqual([
     { _tag: 'Message', sequence: 2, role: 'User', text: 'Read the docs.', sentAt: 200 },
     {
       _tag: 'Work',
@@ -1042,7 +1042,7 @@ test('shows a worker question and the pending message that answers it', () => {
     recordedAt: (index + 1) * 100,
   }))
 
-  expect(projectTimeline(history).at(-1)).toMatchObject({
+  expect(projectWork(history).timeline.at(-1)).toMatchObject({
     _tag: 'Work',
     open: true,
     steps: [

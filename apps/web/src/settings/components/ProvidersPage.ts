@@ -23,7 +23,7 @@ type Provider = ThreadSummary['provider']
 
 const providers = ThreadSummary.fields.provider.literals
 
-export const ProvidersPageMessage = UiSchema.TaggedEnum({
+const ProvidersPageMessage = UiSchema.TaggedEnum({
   ClickedAddAccount: { provider: ProviderName },
   SignInProgressed: { event: AccountSignIn },
   FailedSignIn: {},
@@ -190,7 +190,7 @@ const opened = (provider: ProviderName) => ({
   failed: false,
 })
 
-export const ProvidersPageNoDeps = Html.component({
+const ProvidersPageNoDeps = Html.component({
   name: 'ProvidersPage',
   props: Schema.Struct({ now: Schema.NullOr(Schema.Number), live: Schema.Boolean }),
   model: ProvidersPageModel,

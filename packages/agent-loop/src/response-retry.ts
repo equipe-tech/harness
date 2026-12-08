@@ -11,7 +11,7 @@ const longestRequestedWait = Duration.seconds(60)
 
 const isRetried = Schema.is(RetriedFailure)
 
-export type PlannedRetry = {
+type PlannedRetry = {
   readonly attempt: number
   readonly reason: RetriedFailure
   readonly wait: Duration.Duration

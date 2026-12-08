@@ -12,7 +12,7 @@ import {
 } from './cli-protocol.ts'
 import type { ControlRequest, RpcId } from './cli-protocol.ts'
 
-export const mcpServer = 'custom-tools'
+const mcpServer = 'custom-tools'
 export const mcpPrefix = `mcp__${mcpServer}__`
 
 export const mcpConfig = JSON.stringify({

@@ -17,7 +17,7 @@ import githubDark from 'shiki/themes/github-dark.mjs'
 
 import { boundedMemo } from './bounded-memo.ts'
 
-export type CodeToken = { readonly text: string; readonly syntax: string | undefined }
+type CodeToken = { readonly text: string; readonly syntax: string | undefined }
 
 const theme = 'github-dark'
 

@@ -18,7 +18,7 @@ const Manifest = Schema.Struct({
   repos: Schema.NonEmptyArray(Repo),
 })
 
-export type AgentRepo = typeof Repo.Type
+type AgentRepo = typeof Repo.Type
 
 export type AgentReposManifest = typeof Manifest.Type
 
@@ -40,7 +40,7 @@ const gitOrFail = (args: ReadonlyArray<string>, cwd: string, name: string) => {
   return result.out
 }
 
-export const resolveReposDir = (root: string, reposDir: string) => {
+const resolveReposDir = (root: string, reposDir: string) => {
   const resolved = resolve(root, reposDir)
   const fromRoot = relative(resolve(root), resolved)
 

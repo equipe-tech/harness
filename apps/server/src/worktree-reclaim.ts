@@ -18,7 +18,7 @@ import type { WorktreeInspection } from './git-checkout.ts'
 export const worktreeRoot = (project: string) =>
   join(homedir(), '.harness', 'worktrees', basename(project) || 'project')
 
-export class WorktreeRestoreError extends Data.TaggedError('WorktreeRestoreError')<{
+class WorktreeRestoreError extends Data.TaggedError('WorktreeRestoreError')<{
   readonly path: string
   readonly cause: unknown
 }> {}

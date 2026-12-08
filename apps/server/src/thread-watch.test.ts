@@ -9,7 +9,7 @@ import { TestClock } from 'effect/testing'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeThreadOutputs, unseenTextEvents } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
-import { projectTimeline } from './timeline.ts'
+import { projectWork } from './timeline.ts'
 
 const id = ThreadId.make('thread')
 const runId = RunId.make('run')
@@ -65,7 +65,7 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
       provider: 'Codex',
       status: 'Running',
       lastActivityAt: null,
-      timeline: projectTimeline(events),
+      timeline: projectWork(events).timeline,
       model: 'fixture',
       thinking: 'low',
       speed: 'standard',

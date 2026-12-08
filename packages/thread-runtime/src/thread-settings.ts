@@ -12,7 +12,7 @@ type AccountSettings = ThreadSettings & { readonly account: string | null }
 
 type AccountUpdate = ThreadSettings & { readonly account?: string | null | undefined }
 
-export const sameThreadSettings = (current: ThreadSettings, next: ThreadSettings) =>
+const sameThreadSettings = (current: ThreadSettings, next: ThreadSettings) =>
   current.model === next.model && current.thinking === next.thinking && current.speed === next.speed
 
 export const sameAccountSettings = (current: AccountSettings, next: AccountSettings) =>

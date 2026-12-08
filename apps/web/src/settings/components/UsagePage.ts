@@ -59,7 +59,7 @@ const accountSection = <M>(h: Html.H<M>, account: AccountUsage, now: number | nu
 
 const queries = { usage: { query: GetProviderUsage, args: () => ({}) } }
 
-export const UsagePageNoDeps = Html.component({
+const UsagePageNoDeps = Html.component({
   name: 'UsagePage',
   props: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
   model: Schema.Struct({}),

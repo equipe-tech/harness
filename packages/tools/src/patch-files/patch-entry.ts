@@ -16,15 +16,15 @@ export type FileMetadata = Identity & {
 
 export type Missing = { readonly kind: 'missing' }
 
-export type Directory = { readonly kind: 'directory'; readonly identity: Identity }
+type Directory = { readonly kind: 'directory'; readonly identity: Identity }
 
-export type LinkEntry = {
+type LinkEntry = {
   readonly kind: 'link'
   readonly identity: Identity
   readonly target: string
 }
 
-export type FileEntry = { readonly kind: 'file'; readonly identity: FileMetadata }
+type FileEntry = { readonly kind: 'file'; readonly identity: FileMetadata }
 
 export type DiskEntry = Missing | Directory | LinkEntry | FileEntry | { readonly kind: 'special' }
 
@@ -53,7 +53,7 @@ export const sameIdentity = (left: Identity, right: Identity) =>
 
 export const fileKey = ({ dev, ino }: Identity) => `inode:${dev}:${ino}`
 
-export const fileMetadata = ({ dev, ino, mode, uid, gid, size, mtimeMs }: Stats): FileMetadata => ({
+const fileMetadata = ({ dev, ino, mode, uid, gid, size, mtimeMs }: Stats): FileMetadata => ({
   dev,
   ino,
   mode: mode & 0o777,

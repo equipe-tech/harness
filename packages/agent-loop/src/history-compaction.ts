@@ -18,7 +18,7 @@ import {
 import type { HistoryEntry, ModelMessage } from './thread-projections.ts'
 import type { ToolDefinition } from './tool-registry.ts'
 
-export type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
+type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
 
 type CompactionInput = {
   readonly events: ReadonlyArray<ThreadEvent>

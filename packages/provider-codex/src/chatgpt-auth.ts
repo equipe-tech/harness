@@ -29,13 +29,13 @@ type Rotation = {
   readonly credential: ChatGptCredential
 }
 
-export type ChatGptSignInState = { readonly _tag: 'SignedOut' } | SignedIn
+type ChatGptSignInState = { readonly _tag: 'SignedOut' } | SignedIn
 
 export type ChatGptSignInPrompt =
   | { readonly _tag: 'Browser'; readonly url: string }
   | { readonly _tag: 'Device'; readonly url: string; readonly userCode: Redacted.Redacted<string> }
 
-export interface ChatGptSignIn {
+interface ChatGptSignIn {
   readonly method: ChatGptSignInPrompt['_tag']
   readonly onPrompt: (prompt: ChatGptSignInPrompt) => Effect.Effect<void>
 }

@@ -83,7 +83,7 @@ export type OpenTask = {
   readonly pending: WorkerCall | undefined
 }
 
-export type ClosedTask = OpenTask & { readonly closedAt: number }
+type ClosedTask = OpenTask & { readonly closedAt: number }
 
 type TaskEvent = Extract<
   ThreadEvent,

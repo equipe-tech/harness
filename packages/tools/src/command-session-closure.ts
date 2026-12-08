@@ -5,7 +5,7 @@ import { Effect } from 'effect'
 
 import { CommandSessions } from './command-sessions.ts'
 
-export const openCommandSessions = (events: ReadonlyArray<ThreadEvent>) => {
+const openCommandSessions = (events: ReadonlyArray<ThreadEvent>) => {
   const open = new Map<number, RunId>()
 
   for (const event of events) {

@@ -70,10 +70,12 @@
     "packages/provider-claude": {
       "name": "@harness/provider-claude",
       "dependencies": {
-        "@effect/platform-bun": "catalog:",
         "@harness/agent-loop": "workspace:*",
         "@harness/contracts": "workspace:*",
         "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
       },
     },
     "packages/provider-codex": {

@@ -13,11 +13,11 @@ import { attachmentDraftFields, attachmentFailureCopy, SelectedFiles } from './a
 import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
 
-export const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
+const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
 
-export type Menu = typeof Menu.Type
+type Menu = typeof Menu.Type
 
-export const Reason = WorkspaceError.fields.reason
+const Reason = WorkspaceError.fields.reason
 
 export const NewChatMessage = UiSchema.TaggedEnum({
   EditedDraft: { text: Schema.String },

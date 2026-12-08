@@ -16,12 +16,12 @@ export const QuestionField = Schema.Literals([
 
 export type QuestionField = typeof QuestionField.Type
 
-export const QuestionOption = Schema.Struct({
+const QuestionOption = Schema.Struct({
   label: questionText,
   description: Schema.optionalKey(questionText),
 })
 
-export type QuestionOption = typeof QuestionOption.Type
+type QuestionOption = typeof QuestionOption.Type
 
 export const Question = Schema.Struct({
   header: Schema.optionalKey(questionText.check(Schema.isMaxLength(headerLength))),
