@@ -229,7 +229,7 @@ const uploaded = (name: string, hex: string) => ({
 })
 
 test('attaches pasted images up to the limit of four and names the first rejected file', () => {
-  const kept = ['1.png', '2.png', '3.png', '4.png'].map(png)
+  const kept = [png('1.png'), png('2.png'), new File(['image'], '3.png'), png('4.png')]
   const extra = png('5.png')
   const note = new File(['note'], 'note.txt', { type: 'text/plain' })
   const add = HtmlLocator.label('Add attachment')

@@ -152,6 +152,7 @@ const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
     .children(
       icon(h, 'plus'),
       h.input
+        .key(controls?.images.map(({ key }) => key).join(' ') ?? '')
         .class('attachment-input')
         .attrs({
           type: 'file',

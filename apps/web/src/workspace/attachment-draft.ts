@@ -7,7 +7,7 @@ import {
   InputAttachment,
 } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Array, Equivalence, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
 type Reason = WorkspaceError['reason']
@@ -79,7 +79,7 @@ export const limitNotice = (draft: Pick<AttachmentDraft, 'images'>) =>
   isFull(draft) ? attachmentFailureCopy.TooManyAttachments : undefined
 
 const rejection = (file: File, count: number): AttachmentRejection | undefined => {
-  if (!Schema.is(ImageMediaType)(file.type)) {
+  if (file.type !== '' && !Schema.is(ImageMediaType)(file.type)) {
     return 'InvalidAttachmentType'
   }
 
@@ -131,18 +131,27 @@ export const uploadedImage = <D extends AttachmentDraft>(
     return draft
   }
 
-  const duplicate = attachmentIds(draft).includes(attachment.id)
+  const images = Array.dedupeWith(
+    draft.images.map((image) =>
+      image.key === key ? DraftImage.Uploaded({ key, file: image.file, attachment }) : image,
+    ),
+    (first, second) =>
+      first.key === second.key ||
+      (first._tag === 'Uploaded' &&
+        second._tag === 'Uploaded' &&
+        first.attachment.id === second.attachment.id),
+  )
 
   return {
     ...draft,
-    images: duplicate
-      ? draft.images.filter((image) => image.key !== key)
-      : draft.images.map((image) =>
-          image.key === key ? DraftImage.Uploaded({ key, file: image.file, attachment }) : image,
-        ),
-    inputId: duplicate ? draft.inputId : null,
+    images,
+    inputId: sameAttachments(attachmentIds(draft), attachmentIds({ images }))
+      ? draft.inputId
+      : null,
   }
 }
+
+const sameAttachments = Array.makeEquivalence(Equivalence.String)
 
 export const failedImage = <D extends AttachmentDraft>(
   draft: D,
