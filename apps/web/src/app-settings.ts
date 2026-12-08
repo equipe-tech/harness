@@ -18,8 +18,13 @@ import { UsagePage } from './settings/components/UsagePage.ts'
 import { ApplyTheme, SavePreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
-import { AnnounceThread, threadAlertKey, threadAlerts } from './settings/thread-alerts.ts'
-import type { ThreadAlert } from './settings/thread-alerts.ts'
+import {
+  AnnounceThread,
+  observedThreads,
+  observedThreadsKey,
+  threadAlerts,
+} from './settings/thread-alerts.ts'
+import type { ObservedThread } from './settings/thread-alerts.ts'
 import { isArchived, isWorker } from './workspace/components/Sidebar.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 
@@ -41,28 +46,43 @@ export const openedSettings = {
 } as const
 
 export const savedPreferences = (previous: Preferences, next: Preferences) => [
-  SavePreferences.make(next).pipe(Command.asNoop),
+  SavePreferences.make(next).pipe(
+    Command.match({
+      onSuccess: () => AppMessage.SettledPreferences({ saved: true }),
+      onFailure: () => AppMessage.SettledPreferences({ saved: false }),
+    }),
+  ),
   ...(next.theme === previous.theme
     ? []
     : [ApplyTheme.make({ theme: next.theme }).pipe(Command.asNoop)]),
 ]
 
-export const announcedAlert = (alert: ThreadAlert, preferences: Preferences) =>
-  AnnounceThread.make({
-    alert,
-    notify: preferences.systemNotifications,
-    sound: preferences.completionSound,
-  }).pipe(Command.asNoop)
+export const alertCommands = (
+  { threadStatuses, preferences }: AppModel,
+  threads: ReadonlyArray<ObservedThread>,
+  preview: boolean,
+) =>
+  threadAlerts(threads, threadStatuses, preview, preferences).map((alert) =>
+    AnnounceThread.make({
+      alert,
+      notify: preferences.systemNotifications,
+      sound: preferences.completionSound,
+    }).pipe(Command.asNoop),
+  )
 
-export const threadAlertSubscriptions = (workspace: WorkspaceResult, state: AppModel) =>
-  AsyncResult.isSuccess(workspace)
-    ? threadAlerts(workspace.value, state.alertsSince, state.preferences).map((alert) =>
-        Subscription.make(
-          threadAlertKey(alert),
-          Stream.make(AppMessage.NoticedThreadAlert({ alert })),
-        ),
-      )
-    : []
+export const threadStatusSubscription = (workspace: WorkspaceResult) => {
+  if (!AsyncResult.isSuccess(workspace)) {
+    return false
+  }
+
+  const { preview } = workspace.value
+  const threads = observedThreads(workspace.value)
+
+  return Subscription.make(
+    `${observedThreadsKey(threads)}-${preview}`,
+    Stream.make(AppMessage.ObservedThreads({ threads, preview })),
+  )
+}
 
 export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
   settingsMenu(h, area, state.panelOpen, {
@@ -87,7 +107,7 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
         props: { preferences: state.preferences, image: state.backgroundImage },
         onEmit: {
           RequestedPreferences: ({ preferences }) => changedPreferences(preferences),
-          ChangedImage: ({ url }) => AppMessage.ChangedBackgroundImage({ url }),
+          ChangedImage: ({ image }) => AppMessage.ChangedBackgroundImage({ image }),
         },
       })
     case 'Notifications':
@@ -149,5 +169,21 @@ export const settingsSheet = (
         .on('click', AppMessage.ToggledSidebar())
         .children(icon(h, 'panel')),
     ),
+    !state.preferencesSaved &&
+      h.div
+        .class('settings-notice settings-save-notice')
+        .attr('role', 'alert')
+        .children(
+          h.div
+            .class('settings-row-text')
+            .children(
+              h.span
+                .class('settings-row-title settings-strong')
+                .children('Your settings were not saved'),
+              h.span
+                .class('settings-row-detail')
+                .children('This browser could not store them. They reset when you reload.'),
+            ),
+        ),
     settingsPage(h, area, workspace, state),
   )

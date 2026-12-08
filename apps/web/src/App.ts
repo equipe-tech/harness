@@ -15,17 +15,18 @@ import {
   workspaceQueries,
 } from './app-queries.ts'
 import {
-  announcedAlert,
+  alertCommands,
   openedSettings,
   savedPreferences,
   settingsLayer,
-  threadAlertSubscriptions,
+  threadStatusSubscription,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
-import { AppMessage, AppModel, idleStop } from './app-state.ts'
+import { AppMessage, AppModel, idleStop, initialModel } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences, Preferences } from './settings/preferences.ts'
+import { threadStatuses } from './settings/thread-alerts.ts'
 import { uploadedImages } from './workspace/attachment-draft.ts'
 import {
   CancelThreadRun,
@@ -53,7 +54,6 @@ import {
   endedRailResize,
   movedRailResize,
   nudgedRail,
-  openRail,
   shownRail,
   startedRailResize,
   toggledRail,
@@ -69,7 +69,6 @@ import { ownsDrag } from './workspace/width-drag.ts'
 import {
   cancelledResize,
   closedPanel,
-  closedWorkerPanel,
   endedResize,
   movedResize,
   nudgedWidth,
@@ -84,35 +83,17 @@ export const AppNoDeps = Html.component({
   props: Schema.Struct({
     selected: Schema.NullOr(ThreadId),
     initialPreferences: Schema.optionalKey(Preferences),
-    initialBackground: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    initialBackground: Schema.optionalKey(Schema.NullOr(Schema.instanceOf(Blob))),
   }),
   model: AppModel,
   message: AppMessage,
   queries: workspaceQueries,
 }).make({
-  init: ($) => ({
-    view: 'Threads',
-    sidebarNow: null,
-    selected: null,
-    created: null,
-    collapsed: [],
-    search: null,
-    panelOpen: false,
-    composing: false,
-    drafts: {},
-    stops: {},
-    settingsSaves: {},
-    archives: {},
-    threadOptions: false,
-    deletion: null,
-    workerPanel: closedWorkerPanel,
-    overlaidPanel: false,
-    rail: openRail,
-    settings: null,
-    preferences: $.props.initialPreferences ?? defaultPreferences,
-    alertsSince: null,
-    backgroundImage: $.props.initialBackground ?? null,
-  }),
+  init: ($) =>
+    initialModel(
+      $.props.initialPreferences ?? defaultPreferences,
+      $.props.initialBackground ?? null,
+    ),
   update: {
     PickedThread: ($, { id }) =>
       $.evolve({
@@ -139,8 +120,7 @@ export const AppNoDeps = Html.component({
     ListedCreatedThread: ($, { id }) =>
       $.evolve({ created: (created) => (created === id ? null : created) }),
     SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
-    UpdatedSidebarTime: ($, { now }) =>
-      $.evolve({ sidebarNow: now, alertsSince: (since) => since ?? now }),
+    UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
     ToggledProject: ($, { project }) =>
       $.evolve({
         collapsed: (current) =>
@@ -316,8 +296,7 @@ export const AppNoDeps = Html.component({
       }),
     FailedArchiveChange: ($, { id, reason }) =>
       $.evolve({
-        selected: id,
-        composing: false,
+        ...($.model.settings === null && { selected: id, composing: false }),
         archives: (archives) => changedArchive(archives, id, { sending: false, error: reason }),
       }),
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
@@ -413,8 +392,12 @@ export const AppNoDeps = Html.component({
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedPreferences: ($, { preferences }) =>
       $.evolve({ preferences }).run(...savedPreferences($.model.preferences, preferences)),
-    NoticedThreadAlert: ($, { alert }) => $.run(announcedAlert(alert, $.model.preferences)),
-    ChangedBackgroundImage: ($, { url }) => $.evolve({ backgroundImage: url }),
+    SettledPreferences: ($, { saved }) => $.evolve({ preferencesSaved: saved }),
+    ObservedThreads: ($, { threads, preview }) =>
+      $.evolve({ threadStatuses: threadStatuses(threads) }).run(
+        ...alertCommands($.model, threads, preview),
+      ),
+    ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
     ReleasedPointer: ($, { pointer }) =>
       $.evolve({
         workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? endedResize(panel) : panel),
@@ -438,7 +421,7 @@ export const AppNoDeps = Html.component({
         `listed-${model.created}`,
         Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
       ),
-    ...threadAlertSubscriptions(queries.workspace, model),
+    threadStatusSubscription(queries.workspace),
     HtmlSubscription.shortcuts([
       { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
       { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat() },

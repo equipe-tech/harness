@@ -59,7 +59,10 @@ export const content = (
 ) => {
   const settings = settingsArea(workspace, state)
 
-  return settings === null
-    ? sheet(h, workspace, thread, state).attr('hidden', maximized ? '' : undefined)
-    : settingsSheet(h, settings, workspace, state)
+  return [
+    sheet(h, workspace, thread, state)
+      .key('sheet')
+      .attr('hidden', maximized || settings !== null ? '' : undefined),
+    settings !== null && settingsSheet(h, settings, workspace, state).key('settings'),
+  ]
 }

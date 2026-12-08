@@ -1,5 +1,3 @@
-import { join } from 'node:path'
-
 import { BunRuntime, BunServices } from '@effect/platform-bun'
 import { matchAccount } from '@harness/agent-loop/model-provider'
 import { Console, Effect, FileSystem, Option } from 'effect'
@@ -9,6 +7,7 @@ import {
   accountEnvironment,
   defaultAccountsDirectory,
   makeClaudeAccounts,
+  pendingAccountDirectory,
   readAccount,
 } from '../src/claude-accounts.ts'
 import type { ClaudeAccount } from '../src/claude-accounts.ts'
@@ -24,8 +23,12 @@ const command: ClaudeLaunch = {
 
 const usage = 'Usage: bun packages/provider-claude/scripts/accounts.ts list|add|remove <account>'
 
-const describe = (account: ClaudeAccount) =>
-  `${account.label} (${account.id})${account.directory === undefined ? ', default' : ''}`
+const describe = (account: ClaudeAccount, isDefault = false) =>
+  [
+    `${account.label} (${account.id})`,
+    ...(isDefault ? ['default'] : []),
+    ...(account.directory === undefined ? ['claude CLI'] : []),
+  ].join(', ')
 
 const runClaude = (args: ReadonlyArray<string>, directory: string) =>
   Effect.promise(
@@ -47,7 +50,7 @@ const list = (accounts: Accounts) =>
     Console.log(
       listed.length === 0
         ? 'No Claude account is signed in.'
-        : listed.map((account) => describe(account)).join('\n'),
+        : listed.map((account, index) => describe(account, index === 0)).join('\n'),
     ),
   )
 
@@ -55,35 +58,29 @@ const add = (accounts: Accounts) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const pending = pendingAccountDirectory(defaultAccountsDirectory)
 
-    yield* fs.makeDirectory(defaultAccountsDirectory, { recursive: true, mode: 0o700 })
+    yield* fs.makeDirectory(pending, { recursive: true, mode: 0o700 })
 
-    const directory = join(
-      defaultAccountsDirectory,
-      `${Date.now().toString().padStart(15, '0')}-${crypto.randomUUID().slice(0, 8)}`,
-    )
+    const connected = Effect.gen(function* () {
+      yield* runClaude(['auth', 'login', '--claudeai'], pending)
 
-    yield* fs.makeDirectory(directory, { mode: 0o700 })
+      const added = yield* readAccount(spawner, command, pending)
 
-    yield* runClaude(['auth', 'login', '--claudeai'], directory)
+      if (Option.isNone(added)) {
+        return yield* Console.error('The Claude sign-in did not complete.')
+      }
 
-    const added = yield* readAccount(spawner, command, directory)
+      const { account, existing } = yield* accounts.retain(pending, added.value)
 
-    const others = (yield* accounts.all).filter((account) => account.directory !== directory)
+      return yield* Console.log(
+        existing
+          ? `Claude account ${describe(account)} is already connected.`
+          : `Connected Claude account ${describe(account)}.`,
+      )
+    })
 
-    const duplicate = Option.flatMap(added, ({ id }) =>
-      Option.fromUndefinedOr(others.find((account) => account.id === id)),
-    )
-
-    if (Option.isNone(added) || Option.isSome(duplicate)) {
-      yield* fs.remove(directory, { recursive: true })
-
-      return yield* Option.isSome(duplicate)
-        ? Console.log(`Claude account ${describe(duplicate.value)} is already connected.`)
-        : Console.error('The Claude sign-in did not complete.')
-    }
-
-    return yield* Console.log(`Connected Claude account ${describe(added.value)}.`)
+    yield* connected.pipe(Effect.ensuring(accounts.abandon(pending)))
   })
 
 const failWith = (message: string) =>
@@ -93,7 +90,6 @@ const failWith = (message: string) =>
 
 const remove = (accounts: Accounts, target: string) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
     const match = matchAccount(yield* accounts.list, target)
 
     if (match._tag === 'Missing') {
@@ -108,27 +104,10 @@ const remove = (accounts: Accounts, target: string) =>
 
     const found = match.account
 
-    const directories = (yield* accounts.all).flatMap(({ id, directory }) =>
-      id === found.id && directory !== undefined ? [directory] : [],
+    return yield* accounts.signOut(found.id).pipe(
+      Effect.andThen(Console.log(`Removed Claude account ${describe(found)}.`)),
+      Effect.catch((error) => failWith(error.message)),
     )
-
-    if (directories.length === 0) {
-      return yield* failWith(
-        'The default Claude account follows the claude CLI sign-in. Run `claude auth logout` to remove it.',
-      )
-    }
-
-    for (const directory of directories) {
-      if ((yield* runClaude(['auth', 'logout'], directory)) !== 0) {
-        return yield* failWith(
-          `Could not sign out of Claude account ${describe(found)} in ${directory}. The directory stays in place. Run the command again.`,
-        )
-      }
-
-      yield* fs.remove(directory, { recursive: true })
-    }
-
-    return yield* Console.log(`Removed Claude account ${describe(found)}.`)
   })
 
 const showUsage = Effect.sync(() => {

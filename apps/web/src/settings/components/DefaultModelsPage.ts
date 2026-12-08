@@ -15,7 +15,13 @@ import { modelMenu } from '../../workspace/model-menu.ts'
 import { chosenModel, modelSummary } from '../../workspace/model-settings.ts'
 import type { ModelSettings } from '../../workspace/model-settings.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { missingModels, movedModel, preferredNewChat } from '../model-preferences.ts'
+import {
+  addedModel,
+  missingModels,
+  movedModel,
+  preferredNewChat,
+  removedModel,
+} from '../model-preferences.ts'
 import type { ModelPreferences } from '../model-preferences.ts'
 import { Preferences } from '../preferences.ts'
 
@@ -92,8 +98,11 @@ const defaultSection = (
             disabled: false,
             side: 'bottom',
             align: 'end',
-            picked: ({ model, thinking, speed }: ModelSettings) =>
-              DefaultModelsPageMessage.PickedDefault({ model, thinking, speed }),
+            picked: (settings: ModelSettings) => {
+              const { model, thinking, speed } = chosenModel(preferred.models, preferred, settings)
+
+              return DefaultModelsPageMessage.PickedDefault({ model, thinking, speed })
+            },
             requestedOpen: () => DefaultModelsPageMessage.ChangedMenu({ open: true }),
             requestedClose: () => DefaultModelsPageMessage.ChangedMenu({ open: false }),
             editedSearch: (text) => DefaultModelsPageMessage.EditedSearch({ text }),
@@ -202,18 +211,27 @@ export const DefaultModelsPageNoDeps = Html.component({
     EditedSearch: ($, { text }) => $.evolve({ search: text }),
     PickedDefault: ($, picked) => $.emit(withModels($.props.preferences, { default: picked })),
     Reordered: ($, { ids, from, to }) =>
-      $.emit(withModels($.props.preferences, { picker: movedModel(ids, from, to) })),
+      $.emit(
+        withModels($.props.preferences, {
+          picker: movedModel($.props.preferences.models.picker, ids, from, to),
+        }),
+      ),
     Removed: ($, { ids, id }) => {
       const current = $.props.preferences.models.default
 
       return $.emit(
         withModels($.props.preferences, {
-          picker: ids.filter((entry) => entry !== id),
+          picker: removedModel($.props.preferences.models.picker, ids, id),
           default: current?.model === id ? null : current,
         }),
       )
     },
-    Added: ($, { ids, id }) => $.emit(withModels($.props.preferences, { picker: [...ids, id] })),
+    Added: ($, { ids, id }) =>
+      $.emit(
+        withModels($.props.preferences, {
+          picker: addedModel($.props.preferences.models.picker, ids, id),
+        }),
+      ),
   },
   view: (h, model) => {
     const { newChat } = h.queries

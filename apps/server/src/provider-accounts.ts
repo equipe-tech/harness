@@ -6,8 +6,13 @@ import { Context, Effect, Layer, Queue, Stream } from 'effect'
 
 type Provider = AccountTarget['provider']
 
+const changeFailures: Partial<Record<ProviderError['reason'], WorkspaceError['reason']>> = {
+  SignedOut: 'NotFound',
+  InvalidRequest: 'InvalidAccount',
+}
+
 const changeFailed = (error: ProviderError) =>
-  new WorkspaceError({ reason: error.reason === 'SignedOut' ? 'NotFound' : 'Unavailable' })
+  new WorkspaceError({ reason: changeFailures[error.reason] ?? 'Unavailable' })
 
 export class ProviderAccounts extends Context.Service<
   ProviderAccounts,

@@ -64,3 +64,23 @@ test('opens the created chat after a model pick while the chat is created', () =
 
   expect(story.model).toMatchObject({ sending: false, settings: null })
 })
+
+test('creates the chat at the saved Fast speed when the server default is Standard', () => {
+  const story = Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: { picker: null, default: { model: 'sol', thinking: 'low', speed: 'fast' } },
+  })
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+
+  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
+
+  story.expectExact(CreateThread)
+
+  expect(story.pending.map(({ command }) => command.args)).toMatchObject([
+    { model: 'sol', thinking: 'low', speed: 'fast' },
+  ])
+})
