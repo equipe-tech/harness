@@ -371,11 +371,16 @@ export const attachChipField = <T>(
 
     held = undefined
 
-    commitRead({ typedAt: event.timeStamp })
+    const base = value
+    const { range, insert } = editBetween(base, surface.read())
 
     if (waiting !== undefined) {
       adopt(waiting.value, waiting.wasReadOnly)
     }
+
+    const rebased = mappedSelection(base, value, { ...range, direction: 'none' })
+
+    commit(rebased, insert, { typedAt: event.timeStamp })
   }
 
   const listening = new AbortController()
