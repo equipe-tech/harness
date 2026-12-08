@@ -8,6 +8,7 @@ import { icon } from '#components/Icon'
 
 import { playCompletionSound } from '../completion-sound.ts'
 import { CompletionSound, Preferences } from '../preferences.ts'
+import { settingsSelect } from './SettingsSelect.ts'
 
 export const NotificationAccess = Schema.Literals(['Granted', 'Default', 'Denied', 'Unsupported'])
 
@@ -217,56 +218,14 @@ export const NotificationsPageNoDeps = Html.component({
               .disabled(preferences.completionSound === 'None')
               .on('click', NotificationsPageMessage.ClickedPlaySound())
               .children(icon(h, 'play')),
-            SoundSelect(h, {
+            settingsSelect(h, SoundSelect, {
               key: 'completion-sound',
-              props: {
-                open: model.soundMenu,
-                value: preferences.completionSound,
-                items: sounds,
-                id: 'completion-sound-select',
-                side: 'bottom',
-                align: 'end',
-                sideOffset: 6,
-              },
-              onEmit: {
-                Picked: ({ value }) =>
-                  typeof value === 'string'
-                    ? NotificationsPageMessage.PickedSound({ sound: value })
-                    : undefined,
-                RequestedOpen: () => NotificationsPageMessage.ChangedSoundMenu({ open: true }),
-                RequestedClose: () => NotificationsPageMessage.ChangedSoundMenu({ open: false }),
-                Settled: () => undefined,
-              },
-              view: (select) =>
-                h.div.class('settings-select').children(
-                  select
-                    .trigger(
-                      h.button
-                        .class('settings-select-trigger')
-                        .attrs({ type: 'button', 'aria-labelledby': 'completion-sound' }),
-                    )
-                    .children(
-                      select.value(h.span.class('truncate')),
-                      h.span.class('selector-chevron').children(icon(h, 'chevronDown')),
-                    ),
-                  select.positioner(h.div.class('menu-positioner')).children(
-                    select.popup(h.div.class('menu settings-select-menu')).children(
-                      sounds.map(({ value, label }) =>
-                        select
-                          .item({ element: h.div.key(value).class('menu-item'), value })
-                          .children(
-                            select.itemText(h.div.class('truncate')).children(label),
-                            select
-                              .itemIndicator({
-                                element: h.span.class('menu-check'),
-                                value,
-                              })
-                              ?.children(icon(h, 'check')),
-                          ),
-                      ),
-                    ),
-                  ),
-                ),
+              labelledBy: 'completion-sound',
+              open: model.soundMenu,
+              value: preferences.completionSound,
+              items: sounds,
+              picked: (sound) => NotificationsPageMessage.PickedSound({ sound }),
+              changedOpen: (open) => NotificationsPageMessage.ChangedSoundMenu({ open }),
             }),
           ),
         ),

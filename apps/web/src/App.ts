@@ -83,12 +83,17 @@ export const AppNoDeps = Html.component({
   props: Schema.Struct({
     selected: Schema.NullOr(ThreadId),
     initialPreferences: Schema.optionalKey(Preferences),
+    initialBackground: Schema.optionalKey(Schema.NullOr(Schema.instanceOf(Blob))),
   }),
   model: AppModel,
   message: AppMessage,
   queries: workspaceQueries,
 }).make({
-  init: ($) => initialModel($.props.initialPreferences ?? defaultPreferences),
+  init: ($) =>
+    initialModel(
+      $.props.initialPreferences ?? defaultPreferences,
+      $.props.initialBackground ?? null,
+    ),
   update: {
     PickedThread: ($, { id }) =>
       $.evolve({
@@ -391,6 +396,7 @@ export const AppNoDeps = Html.component({
       $.evolve({ threadStatuses: threadStatuses(threads) }).run(
         ...alertCommands($.model, threads, preview),
       ),
+    ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
     ReleasedPointer: ($, { pointer }) =>
       $.evolve({
         workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? endedResize(panel) : panel),

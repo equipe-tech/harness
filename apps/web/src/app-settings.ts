@@ -7,7 +7,7 @@ import { icon } from '#components/Icon'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { appearancePage } from './settings/components/AppearancePage.ts'
+import { AppearancePage } from './settings/components/AppearancePage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
@@ -93,9 +93,13 @@ const archivedThreads = (workspace: WorkspaceResult) =>
 const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, state: AppModel) => {
   switch (area) {
     case 'Appearance':
-      return appearancePage(h, state.preferences.theme, (theme) =>
-        changedPreferences({ ...state.preferences, theme }),
-      )
+      return AppearancePage(h, {
+        props: { preferences: state.preferences, image: state.backgroundImage },
+        onEmit: {
+          RequestedPreferences: ({ preferences }) => changedPreferences(preferences),
+          ChangedImage: ({ image }) => AppMessage.ChangedBackgroundImage({ image }),
+        },
+      })
     case 'Notifications':
       return NotificationsPage(h, {
         props: { preferences: state.preferences },

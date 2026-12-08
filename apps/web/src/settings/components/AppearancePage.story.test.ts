@@ -1,0 +1,62 @@
+import { expect, test } from 'bun:test'
+
+import { Story } from 'effect/ui/testing'
+
+import { defaultBackground } from '../background.ts'
+import type { Preferences } from '../preferences.ts'
+import {
+  AppearancePageEvents,
+  AppearancePageMessage,
+  AppearancePageNoDeps,
+} from './AppearancePage.ts'
+
+const preferences: Preferences = {
+  theme: 'Dark',
+  systemNotifications: false,
+  completionSound: 'None',
+  background: { ...defaultBackground, zoom: 180, focusX: 20, focusY: 70 },
+}
+
+const image = new Blob(['saved'], { type: 'image/jpeg' })
+
+const savedFraming = { zoom: 180, focusX: 20, focusY: 70 }
+
+test('discards an edited crop on Cancel and reopens it at the saved framing', () => {
+  const story = Story.start(AppearancePageNoDeps, { preferences, image })
+
+  story
+    .send(AppearancePageMessage.OpenedCrop())
+    .send(AppearancePageMessage.MovedFraming({ key: 'zoom', value: 260 }))
+    .send(AppearancePageMessage.MovedFraming({ key: 'focusX', value: 90 }))
+    .send(AppearancePageMessage.ClosedCrop())
+    .expectNone()
+
+  expect(story.model.crop).toBeNull()
+
+  story.send(AppearancePageMessage.OpenedCrop())
+
+  expect(story.model.crop).toEqual(savedFraming)
+})
+
+test('closes the crop draft when a replacement image is saved', () => {
+  const replacement = new Blob(['replacement'], { type: 'image/jpeg' })
+  const story = Story.start(AppearancePageNoDeps, { preferences, image })
+
+  story
+    .send(AppearancePageMessage.OpenedCrop())
+    .send(AppearancePageMessage.MovedFraming({ key: 'focusY', value: 10 }))
+    .send(AppearancePageMessage.SavedImage({ image: replacement }))
+    .emitted(
+      AppearancePageEvents.ChangedImage({ image: replacement }),
+      AppearancePageEvents.RequestedPreferences({
+        preferences: {
+          ...preferences,
+          background: { ...preferences.background, zoom: 100, focusX: 50, focusY: 50 },
+        },
+      }),
+    )
+
+  expect(story.model.crop).toBeNull()
+
+  story.send(AppearancePageMessage.AppliedCrop()).expectNone()
+})

@@ -1,11 +1,104 @@
-import type { Html } from 'effect/ui/html'
-import { makeRadioGroup } from 'effect/ui/kit'
+import { Layer, Schema } from 'effect'
+import { Command, Component, Mount, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { Dialog, makeRadioGroup, makeSelect } from 'effect/ui/kit'
 
-import { Theme } from '../preferences.ts'
+import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
+import type { IconName } from '#components/Icon'
+import { styleVariables } from '#components/StyleVariables'
+
+import {
+  BackgroundImageFailure,
+  RemoveBackgroundImage,
+  SaveBackgroundImage,
+} from '../background-image.ts'
+import {
+  BackgroundEffect,
+  backgroundFraming,
+  backgroundFramingOrder,
+  backgroundLevelOrder,
+  backgroundLevels,
+  defaultBackground,
+} from '../background.ts'
+import type { Background, BackgroundFraming, BackgroundLevel } from '../background.ts'
+import { Preferences, Theme } from '../preferences.ts'
+import { backdrop, paintBackdrop } from './Backdrop.ts'
+import { settingsSelect } from './SettingsSelect.ts'
+import { MeasureSheetRatio } from './SheetRatio.ts'
 
 const ThemeGroup = makeRadioGroup({ value: Theme })
 
-const themeWindow = <M>(h: Html.H<M>) =>
+const EffectSelect = makeSelect({ value: BackgroundEffect })
+
+const RangeFill = styleVariables('RangeFill')
+
+const CropRatio = styleVariables('CropRatio')
+
+const effects = BackgroundEffect.literals.map((value) => ({ value, label: value }))
+
+const Framing = Schema.Struct({
+  zoom: Schema.Number,
+  focusX: Schema.Number,
+  focusY: Schema.Number,
+})
+
+type Framing = typeof Framing.Type
+
+const Level = Schema.Literals([
+  'brightness',
+  'blur',
+  'imageOpacity',
+  'bottomFade',
+  'overlayOpacity',
+  'inputOpacity',
+])
+
+const FramingKey = Schema.Literals(['zoom', 'focusX', 'focusY'])
+
+const Files = Schema.Array(Schema.instanceOf(File))
+
+export const AppearancePageEvents = UiSchema.TaggedEnum({
+  RequestedPreferences: { preferences: Preferences },
+  ChangedImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
+})
+
+export const AppearancePageMessage = UiSchema.TaggedEnum({
+  PickedTheme: { theme: Theme },
+  ChoseImage: { files: Files },
+  SavedImage: { image: Schema.instanceOf(Blob) },
+  FailedImage: { reason: BackgroundImageFailure },
+  ClickedRemoveImage: {},
+  ChangedEffectMenu: { open: Schema.Boolean },
+  PickedEffect: { effect: BackgroundEffect },
+  MovedLevel: { level: Level, value: Schema.Number },
+  ClickedReset: {},
+  OpenedCrop: {},
+  MovedFraming: { key: FramingKey, value: Schema.Number },
+  ClosedCrop: {},
+  AppliedCrop: {},
+  MeasuredSheet: { ratio: Schema.Number },
+})
+
+export const AppearancePageModel = Schema.Struct({
+  effectMenu: Schema.Boolean,
+  reading: Schema.Boolean,
+  failure: Schema.NullOr(BackgroundImageFailure),
+  crop: Schema.NullOr(Framing),
+  sheetRatio: Schema.Number,
+})
+
+type AppearancePageMessage = typeof AppearancePageMessage.Type
+
+type H = Html.H<AppearancePageMessage>
+
+const failureText: Record<BackgroundImageFailure, string> = {
+  Unreadable: 'Could not read that image. Choose a PNG, JPEG, WebP, or GIF file.',
+  TooLarge: 'That image is too large. Choose one under 32 MB and 40 megapixels.',
+  Unstorable: 'The browser could not store that image. Choose a smaller one.',
+}
+
+const themeWindow = (h: H) =>
   h.span
     .class('theme-window')
     .children(
@@ -15,7 +108,7 @@ const themeWindow = <M>(h: Html.H<M>) =>
       h.span.class('theme-window-line'),
     )
 
-const themePreview = <M>(h: Html.H<M>, theme: Theme) =>
+const themePreview = (h: H, theme: Theme) =>
   theme === 'System'
     ? h.span
         .class('theme-preview theme-preview-system')
@@ -25,35 +118,349 @@ const themePreview = <M>(h: Html.H<M>, theme: Theme) =>
         )
     : h.span.class(`theme-preview theme-${theme.toLowerCase()}`).children(themeWindow(h))
 
-export const appearancePage = <M>(h: Html.H<M>, theme: Theme, picked: (theme: Theme) => M) =>
-  h.div.class('settings-page').children(
-    h.h1.class('settings-title').children('Appearance'),
-    h.section
-      .class('settings-section')
-      .attr('aria-labelledby', 'settings-theme')
-      .children(
-        h.h2.class('settings-section-title').attr('id', 'settings-theme').children('Theme'),
-        h.div.class('settings-rows').children(
-          ThemeGroup(h, {
-            props: { value: theme, items: Theme.literals.map((value) => ({ value })) },
-            onEmit: { Picked: ({ value }) => picked(value) },
-            view: (group) =>
-              group
-                .root(h.div.class('settings-row theme-options').attr('aria-label', 'Theme'))
-                .children(
-                  ...Theme.literals.map((value) =>
-                    group
-                      .radio({
-                        element: h.button.key(value).class('theme-option').attr('type', 'button'),
-                        value,
-                      })
-                      .children(
-                        h.span.class('theme-frame').children(themePreview(h, value)),
-                        h.span.class('theme-label').children(value),
-                      ),
-                  ),
+const themeSection = (h: H, theme: Theme) =>
+  h.section
+    .class('settings-section')
+    .attr('aria-labelledby', 'settings-theme')
+    .children(
+      h.h2.class('settings-section-title').attr('id', 'settings-theme').children('Theme'),
+      h.div.class('settings-rows').children(
+        ThemeGroup(h, {
+          props: { value: theme, items: Theme.literals.map((value) => ({ value })) },
+          onEmit: { Picked: ({ value }) => AppearancePageMessage.PickedTheme({ theme: value }) },
+          view: (group) =>
+            group
+              .root(h.div.class('settings-row theme-options').attr('aria-label', 'Theme'))
+              .children(
+                ...Theme.literals.map((value) =>
+                  group
+                    .radio({
+                      element: h.button.key(value).class('theme-option').attr('type', 'button'),
+                      value,
+                    })
+                    .children(
+                      h.span.class('theme-frame').children(themePreview(h, value)),
+                      h.span.class('theme-label').children(value),
+                    ),
                 ),
-          }),
+              ),
+        }),
+      ),
+    )
+
+type Range = {
+  readonly label: string
+  readonly min: number
+  readonly max: number
+  readonly unit: string
+}
+
+const rangeRow = (
+  h: H,
+  id: string,
+  range: Range,
+  value: number,
+  moved: (value: number) => AppearancePageMessage,
+) =>
+  h.div
+    .key(id)
+    .class('settings-row')
+    .children(
+      h.label.class('settings-row-title').attr('for', id).children(range.label),
+      h.div.class('settings-row-control').children(
+        h.input
+          .class('range')
+          .attrs({
+            id,
+            type: 'range',
+            min: `${range.min}`,
+            max: `${range.max}`,
+            step: '1',
+          })
+          .value(`${value}`)
+          .onMount(
+            RangeFill({
+              variables: {
+                '--range-fill': `${((value - range.min) / (range.max - range.min)) * 100}%`,
+              },
+            }),
+          )
+          .on('input', (event) => moved(Number(event.value))),
+        h.output.class('range-value').attr('for', id).children(`${value}${range.unit}`),
+      ),
+    )
+
+const imageInput = (h: H, label: string, glyph: IconName) =>
+  h.label
+    .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+    .attr('title', label)
+    .children(
+      icon(h, glyph),
+      h.span.class('visually-hidden').children(label),
+      h.input
+        .attrs({ type: 'file', accept: 'image/*' })
+        .class('visually-hidden')
+        .value('')
+        .on('change', ({ files }) => AppearancePageMessage.ChoseImage({ files })),
+    )
+
+const imageRow = (h: H, image: Blob | null, reading: boolean) =>
+  h.div.class('settings-row').children(
+    h.span.class('settings-row-title').children('Dashboard background'),
+    h.div.class('settings-row-control background-actions').children(
+      image !== null &&
+        h.span
+          .class('background-thumbnail')
+          .onMount(paintBackdrop(defaultBackground, image))
+          .attr('aria-hidden', 'true'),
+      image !== null &&
+        h.button
+          .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+          .attrs({ type: 'button', 'aria-label': 'Crop background', title: 'Crop background' })
+          .on('click', AppearancePageMessage.OpenedCrop())
+          .children(icon(h, 'crop')),
+      imageInput(
+        h,
+        image === null ? 'Choose background' : 'Change background',
+        image === null ? 'plus' : 'imageEdit',
+      ),
+      image !== null &&
+        h.button
+          .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+          .attrs({
+            type: 'button',
+            'aria-label': 'Remove background',
+            title: 'Remove background',
+          })
+          .disabled(reading)
+          .on('click', AppearancePageMessage.ClickedRemoveImage())
+          .children(icon(h, 'trash')),
+    ),
+  )
+
+const previewComposer = (h: H) =>
+  h.div
+    .class('backdrop-preview-composer composer')
+    .children(
+      h.div
+        .class('backdrop-preview-field composer-raised')
+        .children(
+          h.span.class('backdrop-preview-placeholder').children('Ask anything'),
+          h.div
+            .class('backdrop-preview-bar')
+            .children(
+              icon(h, 'plus'),
+              h.span.class('backdrop-preview-send').children(icon(h, 'send')),
+            ),
+        ),
+    )
+
+const previewRow = (h: H, background: Background, image: Blob) =>
+  h.div.class('settings-row backdrop-preview-row').children(
+    h.div
+      .class('backdrop-preview')
+      .attrs({ 'aria-hidden': 'true', 'data-backdrop': '' })
+      .onMount(paintBackdrop(background, image))
+      .children(backdrop(h, background, image), previewComposer(h)),
+  )
+
+const cropped = (crop: Framing): Background => ({ ...defaultBackground, bottomFade: 0, ...crop })
+
+const cropDialog = (h: H, image: Blob | null, crop: Framing | null, ratio: number) =>
+  Dialog(h, {
+    key: 'background-crop',
+    props: { open: crop !== null && image !== null },
+    onEmit: {
+      RequestedOpen: () => undefined,
+      RequestedClose: () => AppearancePageMessage.ClosedCrop(),
+      Settled: () => undefined,
+    },
+    view: (dialog) =>
+      h.div.class('dialog-host').children(
+        dialog.portal(h.div)?.children(
+          dialog.backdrop(h.div.class('dialog-backdrop')),
+          dialog.viewport(h.div.class('dialog-viewport')).children(
+            dialog.popup(h.div.class('dialog crop-dialog')).children(
+              h.div
+                .class('dialog-header')
+                .children(dialog.title(h.h2.class('dialog-title')).children('Crop background')),
+              crop !== null &&
+                image !== null &&
+                h.div.class('dialog-body crop-body').children(
+                  h.div
+                    .class('crop-stage')
+                    .onMount(CropRatio({ variables: { '--crop-ratio': `${ratio}` } }))
+                    .children(
+                      h.div
+                        .class('crop-frame')
+                        .attr('data-backdrop', '')
+                        .onMount(paintBackdrop(cropped(crop), image))
+                        .children(backdrop(h, cropped(crop), image)),
+                    ),
+                  h.div
+                    .class('settings-rows')
+                    .children(
+                      ...backgroundFramingOrder.map((key: BackgroundFraming) =>
+                        rangeRow(h, `crop-${key}`, backgroundFraming[key], crop[key], (value) =>
+                          AppearancePageMessage.MovedFraming({ key, value }),
+                        ),
+                      ),
+                    ),
+                ),
+              h.div.class('dialog-footer').children(
+                h.div.class('dialog-status'),
+                h.div.class('dialog-actions').children(
+                  dialog
+                    .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
+                    .children('Cancel'),
+                  h.button
+                    .class(buttonClass({ variant: 'primary' }))
+                    .attr('type', 'button')
+                    .on('click', AppearancePageMessage.AppliedCrop())
+                    .children('Apply'),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
-  )
+  })
+
+const withBackground = (preferences: Preferences, change: Partial<Background>) =>
+  AppearancePageEvents.RequestedPreferences({
+    preferences: { ...preferences, background: { ...preferences.background, ...change } },
+  })
+
+const framingOf = ({ zoom, focusX, focusY }: Background): Framing => ({ zoom, focusX, focusY })
+
+export const AppearancePageNoDeps = Html.component({
+  name: 'AppearancePage',
+  props: Schema.Struct({
+    preferences: Preferences,
+    image: Schema.NullOr(Schema.instanceOf(Blob)),
+  }),
+  model: AppearancePageModel,
+  message: AppearancePageMessage,
+  events: AppearancePageEvents,
+}).make({
+  init: () => ({
+    effectMenu: false,
+    reading: false,
+    failure: null,
+    crop: null,
+    sheetRatio: 16 / 9,
+  }),
+  update: {
+    PickedTheme: ($, { theme }) =>
+      $.emit(
+        AppearancePageEvents.RequestedPreferences({
+          preferences: { ...$.props.preferences, theme },
+        }),
+      ),
+    ChoseImage: ($, { files: [file] }) =>
+      file === undefined
+        ? $.model
+        : $.evolve({ reading: true, failure: null }).run(
+            SaveBackgroundImage.make({ file }).pipe(
+              Command.match({
+                onSuccess: (image) => AppearancePageMessage.SavedImage({ image }),
+                onFailure: (reason) => AppearancePageMessage.FailedImage({ reason }),
+              }),
+            ),
+          ),
+    SavedImage: ($, { image }) =>
+      $.evolve({ reading: false, crop: null })
+        .emit(AppearancePageEvents.ChangedImage({ image }))
+        .emit(withBackground($.props.preferences, framingOf(defaultBackground))),
+    FailedImage: ($, { reason }) => $.evolve({ reading: false, failure: reason }),
+    ClickedRemoveImage: ($) =>
+      $.evolve({ failure: null, crop: null })
+        .emit(AppearancePageEvents.ChangedImage({ image: null }))
+        .run(RemoveBackgroundImage.make().pipe(Command.asNoop)),
+    ChangedEffectMenu: ($, { open }) => $.evolve({ effectMenu: open }),
+    PickedEffect: ($, { effect }) =>
+      $.evolve({ effectMenu: false }).emit(withBackground($.props.preferences, { effect })),
+    MovedLevel: ($, { level, value }) =>
+      $.emit(withBackground($.props.preferences, { [level]: value })),
+    ClickedReset: ($) => $.emit(withBackground($.props.preferences, defaultBackground)),
+    OpenedCrop: ($) => $.evolve({ crop: framingOf($.props.preferences.background) }),
+    MovedFraming: ($, { key, value }) =>
+      $.evolve({ crop: (crop) => (crop === null ? crop : { ...crop, [key]: value }) }),
+    ClosedCrop: ($) => $.evolve({ crop: null }),
+    AppliedCrop: ($) =>
+      $.model.crop === null
+        ? $.model
+        : $.evolve({ crop: null }).emit(withBackground($.props.preferences, $.model.crop)),
+    MeasuredSheet: ($, { ratio }) => $.evolve({ sheetRatio: ratio }),
+  },
+  view: (h, model) => {
+    const { preferences, image } = h.props
+    const { background } = preferences
+
+    return h.div
+      .class('settings-page')
+      .onMount(
+        MeasureSheetRatio().pipe(
+          Mount.map((ratio) => AppearancePageMessage.MeasuredSheet({ ratio })),
+        ),
+      )
+      .children(
+        h.h1.class('settings-title').children('Appearance'),
+        themeSection(h, preferences.theme),
+        h.section
+          .class('settings-section')
+          .attr('aria-labelledby', 'settings-background')
+          .children(
+            h.h2
+              .class('settings-section-title')
+              .attr('id', 'settings-background')
+              .children('Background'),
+            h.div.class('settings-rows').children(
+              imageRow(h, image, model.reading),
+              model.failure !== null &&
+                h.p
+                  .class('settings-row settings-row-error')
+                  .attr('role', 'alert')
+                  .children(failureText[model.failure]),
+              h.div.class('settings-row').children(
+                h.span
+                  .class('settings-row-title')
+                  .attr('id', 'background-effect')
+                  .children('Background effect'),
+                settingsSelect(h, EffectSelect, {
+                  key: 'background-effect',
+                  labelledBy: 'background-effect',
+                  open: model.effectMenu,
+                  value: background.effect,
+                  items: effects,
+                  picked: (effect) => AppearancePageMessage.PickedEffect({ effect }),
+                  changedOpen: (open) => AppearancePageMessage.ChangedEffectMenu({ open }),
+                }),
+              ),
+              image !== null && previewRow(h, background, image),
+              ...backgroundLevelOrder.map((level: BackgroundLevel) =>
+                rangeRow(
+                  h,
+                  `background-${level}`,
+                  backgroundLevels[level],
+                  background[level],
+                  (value) => AppearancePageMessage.MovedLevel({ level, value }),
+                ),
+              ),
+              h.div.class('settings-row settings-row-end').children(
+                h.button
+                  .class(buttonClass({ variant: 'ghost', size: 'sm' }))
+                  .attr('type', 'button')
+                  .on('click', AppearancePageMessage.ClickedReset())
+                  .children('Reset to defaults'),
+              ),
+            ),
+          ),
+        cropDialog(h, image, model.crop, model.sheetRatio),
+      )
+  },
+})
+
+export const AppearancePage = AppearancePageNoDeps.pipe(
+  Component.provide(Layer.mergeAll(SaveBackgroundImage.layer, RemoveBackgroundImage.layer)),
+)

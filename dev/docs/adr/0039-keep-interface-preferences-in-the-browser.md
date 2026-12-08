@@ -14,11 +14,12 @@ The server policy allows scripts and styles only from the same origin, so the th
 
 The web app keeps interface preferences in browser storage under one key. The server stores no interface preference.
 
-1. `Preferences` holds the theme (`System`, `Light`, or `Dark`), the system notification switch, and the completion sound (`None`, `Chime`, or `Ping`).
-2. The browser entry reads the preferences before it mounts the app and sets `data-theme` on the document root. A missing or invalid entry yields the defaults: Dark, no notifications, and no sound.
-3. A change saves the whole record and applies a new theme at once.
-4. The app announces a coordinator that reaches `Done`, `Failed`, or `Waiting` after the first clock tick of the page. It announces each status change of a thread once. Preview never announces a thread.
-5. A system notification appears only when the browser grants the permission and the page is out of view. The switch shows off while the browser blocks notifications, and the page offers the browser prompt.
+1. `Preferences` holds the theme (`System`, `Light`, or `Dark`), the system notification switch, the completion sound (`None`, `Chime`, or `Ping`), and the New chat background settings. A stored record without background settings decodes with the default background.
+2. The background image lives under its own storage key as a JPEG data URL, at most 2560 pixels on its longest edge. The app shows it through an object URL. The server policy adds `img-src 'self' blob:` and still loads no remote image.
+3. The browser entry reads the preferences and the background image before it mounts the app and sets `data-theme` on the document root. A missing or invalid entry yields the defaults: Dark, no notifications, and no sound.
+4. A change saves the whole record and applies a new theme at once.
+5. The app announces a coordinator that reaches `Done`, `Failed`, or `Waiting` after the first clock tick of the page. It announces each status change of a thread once. Preview never announces a thread.
+6. A system notification appears only when the browser grants the permission and the page is out of view. The switch shows off while the browser blocks notifications, and the page offers the browser prompt.
 
 ## Invariants
 
@@ -33,11 +34,11 @@ The web app keeps interface preferences in browser storage under one key. The se
 
 ## Consequences
 
-Each browser and profile keeps its own preferences. Clearing site data restores the defaults.
+Each browser and profile keeps its own preferences. Clearing site data restores the defaults. A background image that the browser storage quota cannot hold fails with a message, and the previous image stays.
 
 A closed page never announces a thread, because the browser announces only while the app runs.
 
 ## References
 
-- [Preferences](../../../apps/web/src/settings/preferences.ts) and [thread alerts](../../../apps/web/src/settings/thread-alerts.ts).
+- [Preferences](../../../apps/web/src/settings/preferences.ts), [background image](../../../apps/web/src/settings/background-image.ts), and [thread alerts](../../../apps/web/src/settings/thread-alerts.ts).
 - [ADR-0037](0037-archive-threads-and-reclaim-their-worktrees.md) and [ADR-0038](0038-delete-threads-permanently.md) for the Threads area.

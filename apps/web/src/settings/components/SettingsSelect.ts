@@ -1,0 +1,70 @@
+import type { Html } from 'effect/ui/html'
+import type { makeSelect } from 'effect/ui/kit'
+
+import { icon } from '#components/Icon'
+
+type Select<V extends string> = ReturnType<typeof makeSelect<V>>
+
+type SelectOptions<V extends string, M> = {
+  readonly key: string
+  readonly labelledBy: string
+  readonly open: boolean
+  readonly value: V
+  readonly items: ReadonlyArray<{ readonly value: V; readonly label: string }>
+  readonly picked: (value: V) => M
+  readonly changedOpen: (open: boolean) => M
+}
+
+export const settingsSelect = <V extends string, M>(
+  h: Html.H<M>,
+  select: Select<V>,
+  { key, labelledBy, open, value, items, picked, changedOpen }: SelectOptions<V, M>,
+) =>
+  select(h, {
+    key,
+    props: {
+      open,
+      value,
+      items,
+      id: `${key}-select`,
+      side: 'bottom',
+      align: 'end',
+      sideOffset: 6,
+    },
+    onEmit: {
+      Picked: (event) => (typeof event.value === 'string' ? picked(event.value) : undefined),
+      RequestedOpen: () => changedOpen(true),
+      RequestedClose: () => changedOpen(false),
+      Settled: () => undefined,
+    },
+    view: (parts) =>
+      h.div.class('settings-select').children(
+        parts
+          .trigger(
+            h.button
+              .class('settings-select-trigger')
+              .attrs({ type: 'button', 'aria-labelledby': labelledBy }),
+          )
+          .children(
+            parts.value(h.span.class('truncate')),
+            h.span.class('selector-chevron').children(icon(h, 'chevronDown')),
+          ),
+        parts.positioner(h.div.class('menu-positioner')).children(
+          parts.popup(h.div.class('menu settings-select-menu')).children(
+            items.map((item) =>
+              parts
+                .item({
+                  element: h.div.key(item.value).class('menu-item'),
+                  value: item.value,
+                })
+                .children(
+                  parts.itemText(h.div.class('truncate')).children(item.label),
+                  parts
+                    .itemIndicator({ element: h.span.class('menu-check'), value: item.value })
+                    ?.children(icon(h, 'check')),
+                ),
+            ),
+          ),
+        ),
+      ),
+  })

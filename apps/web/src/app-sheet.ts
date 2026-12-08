@@ -12,6 +12,7 @@ import { icon } from '#components/Icon'
 
 import { AppMessage, idleStop } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
+import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import { composer } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
@@ -262,18 +263,27 @@ const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, stat
   return workspaceNotice(h, workspace, thread, state.selected)
 }
 
+const homeSheet = (h: H, state: AppModel, project: string | null) => {
+  const { background } = state.preferences
+  const image = state.backgroundImage
+  const home = h.main.class('sheet sheet-home')
+
+  return (
+    image === null ? home : home.attr('data-backdrop', '').onMount(paintBackdrop(background, image))
+  ).children(
+    backdrop(h, background, image),
+    sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
+    newChat(h, project),
+  )
+}
+
 export const sheet = (h: H, workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
   const summary = AsyncResult.isSuccess(workspace)
     ? workspace.value.threads.find(({ id }) => id === state.selected)
     : undefined
 
   if (isComposing(workspace, state.composing, state.selected)) {
-    return h.main
-      .class('sheet sheet-home')
-      .children(
-        sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-        newChat(h, summary?.project ?? null),
-      )
+    return homeSheet(h, state, summary?.project ?? null)
   }
 
   const detail = openThread(thread, state.selected)
