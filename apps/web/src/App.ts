@@ -144,11 +144,12 @@ export const AppNoDeps = Html.component({
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
     EditedDraft: ($, { id, message }) => {
-      const { draft, uploads } = editedChips($.model.drafts[id] ?? blankDraft, message)
+      const { draft, uploads, attempted } = editedChips($.model.drafts[id] ?? blankDraft, message)
 
-      return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: draft }) }).run(
-        ...uploadImages(id, uploads),
-      )
+      return $.evolve({
+        drafts: (drafts) => ({ ...drafts, [id]: draft }),
+        archives: (archives) => (attempted ? withoutArchiveError(archives, id) : archives),
+      }).run(...uploadImages(id, uploads))
     },
     AddedImages: ($, { id, images }) => {
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)

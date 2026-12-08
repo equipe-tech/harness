@@ -47,9 +47,11 @@ export const editedChips = <D extends ChipDraft>(draft: D, message: MessageDraft
     uploads.length === 0 &&
     withoutChips(insert, () => true).text.trim() === ''
 
+  const attempted = arrived.length > 0
+
   return onlyRejected
-    ? { draft: { ...draft, uploadErrors: added.uploadErrors }, uploads }
-    : { draft: withChipsOfImages(added), uploads }
+    ? { draft: { ...draft, uploadErrors: added.uploadErrors }, uploads, attempted }
+    : { draft: withChipsOfImages(added), uploads, attempted }
 }
 
 export const uploadedChipImage = <D extends ChipDraft>(
