@@ -146,3 +146,15 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
 
     return Option.some({ inputId: prior.inputId, resumesAnswer })
   })
+
+export const acceptedInput = (database: string, request: SubmitThreadInput) =>
+  storedThread(database, request.id).pipe(
+    Effect.flatMap((found) =>
+      Option.isSome(found) && found.value.coordinator !== null
+        ? Effect.fail(new WorkspaceError({ reason: 'WorkerThread' }))
+        : savedReceipt(database, request),
+    ),
+    Effect.map(
+      Option.flatMap((saved) => (saved.resumesAnswer ? Option.none() : Option.some(saved.inputId))),
+    ),
+  )

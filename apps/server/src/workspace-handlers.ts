@@ -1,6 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 
 import { ProjectFolders } from './project-folders.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -35,9 +35,16 @@ export const workspaceHandlers = (live: boolean) =>
           UploadAttachment: execution.uploadAttachment,
           GetThreadAttachment: ({ id, attachmentId }) => execution.getAttachment(id, attachmentId),
           SubmitThreadInput: (request) =>
-            archive
-              .reopen(request.id)
-              .pipe(Effect.andThen(execution.submit(request)), Effect.tap(changed(request.id))),
+            execution.acceptedInput(request).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onSome: Effect.succeed,
+                  onNone: () =>
+                    archive.reopen(request.id).pipe(Effect.andThen(execution.submit(request))),
+                }),
+              ),
+              Effect.tap(changed(request.id)),
+            ),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           CancelThreadInput: ({ id, inputId }) =>

@@ -6,7 +6,7 @@ import { InputId, ThreadId as ThreadIds } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem, Layer, Option, Stream } from 'effect'
+import { Context, Effect, FileSystem, Layer, Option, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import {
@@ -14,7 +14,10 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { access, watch, workspaceClient } from './attachments.fixture.ts'
 import { branchExists, git, readCheckout } from './git-checkout.ts'
+import { localProjectFolders } from './project-folders.ts'
+import { serveWorkspace } from './server.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
@@ -241,32 +244,118 @@ test('archiving refuses a thread whose failed run stays open', async () => {
   expect(observed.archivedAt).toBeUndefined()
 })
 
-test('sending input to an archived thread unarchives it and restores its worktree', async () => {
+const servedScenario = <A, E>(
+  use: (fixture: {
+    readonly rpc: Effect.Success<ReturnType<typeof workspaceClient>>
+    readonly url: URL
+    readonly project: string
+    readonly root: string
+  }) => Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-archive-rpc-' })
+    const project = yield* gitProject(fs, 'harness-repo-')
+    const root = join(directory, 'worktrees')
+    const database = join(directory, 'threads.sqlite')
+    const provider = scriptedProvider([answered, answered])
+    const catalogContext = yield* Layer.build(threadCatalogLayer(database))
+    const catalog = Layer.succeedContext(catalogContext)
+
+    yield* Context.get(catalogContext, ThreadCatalog).addProject(project)
+
+    const reclaim = Layer.succeedContext(
+      yield* Layer.build(
+        worktreeReclaimLayer(() => root).pipe(Layer.provide([catalog, BunServices.layer])),
+      ),
+    )
+
+    const commands = Layer.mergeAll(catalog, reclaim, BunServices.layer)
+
+    const { url } = yield* serveWorkspace({
+      port: 0,
+      token: access,
+      workspace: localWorkspace(database),
+      folders: localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer])),
+      execution: threadExecutionLayer(database, () => provider.layer, catalog).pipe(
+        Layer.provide(BunServices.layer),
+      ),
+      creation: threadCreationLayer(
+        () => provider.layer,
+        () => root,
+      ).pipe(Layer.provide(commands)),
+      archive: threadArchiveLayer(database).pipe(Layer.provide(commands)),
+      deletion: threadDeletionLayer(database).pipe(Layer.provide(commands)),
+    })
+
+    return yield* use({ rpc: yield* workspaceClient(url), url, project, root })
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
+
+const settled = (url: URL, id: ThreadId) =>
+  watch(url, id).pipe(
+    Stream.filter(({ status }) => status === 'Done'),
+    Stream.runHead,
+  )
+
+test('a reply over SubmitThreadInput reopens an archived thread, and a retry of saved input does not', async () => {
   const observed = await Effect.runPromise(
-    archiveScenario([answered, answered], ({ create }) =>
+    servedScenario(({ rpc, url, project, root }) =>
       Effect.gen(function* () {
-        const archive = yield* ThreadArchive
-        const execution = yield* ThreadExecution
-        const reader = yield* WorkspaceReader
-        const id = yield* create('Resume later', { _tag: 'NewWorktree', base: 'main' })
-        const cwd = yield* cwdOf(id)
+        const fs = yield* FileSystem.FileSystem
+        const first = InputId.make('first')
+        const cwd = join(root, 'resume-later')
 
-        yield* archive.archive(id)
+        const id = yield* rpc.CreateThread({
+          inputId: first,
+          text: 'Resume later',
+          project,
+          checkout: { _tag: 'NewWorktree', base: 'main' },
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        })
 
-        yield* archive.reopen(id)
+        yield* settled(url, id)
 
-        yield* execution.submit({ id, inputId: InputId.make('resume'), text: 'Continue.' })
+        const archived = yield* rpc.ArchiveThread({ id })
+        const retried = yield* rpc.SubmitThreadInput({ id, inputId: first, text: 'Resume later' })
+
+        const afterRetry = {
+          archivedAt: (yield* rpc.GetThread({ id })).archivedAt,
+          checkout: yield* fs.exists(cwd),
+        }
+
+        const replied = yield* rpc.SubmitThreadInput({
+          id,
+          inputId: InputId.make('reply'),
+          text: 'Continue.',
+        })
 
         const restored = yield* readCheckout(cwd)
-        const listed = yield* reader.readWorkspace()
+        const reopened = (yield* rpc.GetThread({ id })).archivedAt
 
-        return { restored, archivedAt: listed.threads[0]?.archivedAt }
+        yield* watch(url, id).pipe(
+          Stream.filter(
+            ({ status, timeline }) =>
+              status === 'Done' &&
+              timeline.filter((entry) => entry._tag === 'Message' && entry.role === 'Assistant')
+                .length === 2,
+          ),
+          Stream.runHead,
+        )
+
+        return { cwd, archived, retried, afterRetry, replied, restored, reopened }
       }),
     ),
   )
 
+  expect(observed.archived).toEqual({ _tag: 'Removed', path: observed.cwd })
+  expect(observed.retried).toBe(InputId.make('first'))
+  expect(observed.afterRetry.archivedAt).toBeNumber()
+  expect(observed.afterRetry.checkout).toBe(false)
+  expect(observed.replied).toBe(InputId.make('reply'))
   expect(observed.restored).toEqual({ git: true, branch: 'harness/resume-later' })
-  expect(observed.archivedAt).toBeUndefined()
+  expect(observed.reopened).toBeUndefined()
 })
 
 test('keeps a thread archived when Git cannot restore its worktree', async () => {

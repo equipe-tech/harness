@@ -59,7 +59,7 @@ export const selection = { model: 'fixture-vision', thinking: 'off', speed: 'sta
 export const upload = { ...imageUpload, bytes: new Uint8Array(imageUpload.bytes) }
 export const access = Redacted.make('attachment-rpc-fixture')
 
-const client = Effect.fnUntraced(function* (url: URL) {
+export const workspaceClient = Effect.fnUntraced(function* (url: URL) {
   const http = Layer.effect(
     HttpClient.HttpClient,
     Effect.map(
@@ -183,7 +183,7 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     ),
   })
 
-  const rpc = yield* client(url)
+  const rpc = yield* workspaceClient(url)
 
   return {
     fs,

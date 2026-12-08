@@ -128,7 +128,7 @@ The thread store records the Effect clock's epoch milliseconds on each event app
 
 ### A thread archive
 
-`ArchiveThread` archives a coordinator with all of its workers and refuses a worker thread. The catalog records the archive time under the per-thread lock and refuses an open run in any of those threads. The server then closes their command sessions. Client input to an archived coordinator unarchives it before the server submits the input.
+`ArchiveThread` archives a coordinator with all of its workers and refuses a worker thread. The catalog records the archive time under the per-thread lock and refuses an open run in any of those threads. The server then closes their command sessions. Client input to an archived coordinator unarchives it before the server submits the input. A retry of accepted input returns its saved receipt without unarchive.
 
 The server removes the worktree of the thread when every thread that uses it is archived. It removes only a linked worktree under the worktree root of the project that has no tracked change, no untracked file, and no commit outside a branch, remote branch, or tag. The real path must match the path under the real worktree root. One server lock serializes removal, restore, deletion, and thread creation on a worktree, and a reclaimed path stays reserved for its thread. Ignored files do not hold the worktree. The catalog records the branch and commit before `git worktree remove`, and the branch stays. The response reports whether the worktree was removed or kept, and why. At startup, the server retries the removal for each worktree whose threads are all archived.
 
