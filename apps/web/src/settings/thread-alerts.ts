@@ -51,7 +51,7 @@ export const threadAlertKey = ({ id, status, at }: ThreadAlert) => `alert-${id}-
 const pageInView = () => document.visibilityState === 'visible' && document.hasFocus()
 
 const showNotification = ({ id, status }: ThreadAlert) =>
-  Effect.sync(() => {
+  Effect.try(() => {
     if (
       typeof Notification === 'undefined' ||
       Notification.permission !== 'granted' ||
@@ -67,7 +67,7 @@ const showNotification = ({ id, status }: ThreadAlert) =>
 
       notification.close()
     }
-  })
+  }).pipe(Effect.ignore)
 
 export class AnnounceThread extends Command.Service<AnnounceThread>()('settings/AnnounceThread', {
   args: { alert: ThreadAlert, notify: Schema.Boolean, sound: CompletionSound },
