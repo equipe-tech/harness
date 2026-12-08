@@ -291,14 +291,21 @@ export const attachChipField = <T>(
     }
   }
 
-  const dropOffset = (event: DragEvent) => {
-    const position = document.caretPositionFromPoint(event.clientX, event.clientY)
+  const pointOffset = (x: number, y: number) => {
+    if (typeof document.caretPositionFromPoint === 'function') {
+      const position = document.caretPositionFromPoint(x, y)
 
-    const offset =
-      position === null ? undefined : surface.offsetOf(position.offsetNode, position.offset)
+      return position === null ? undefined : surface.offsetOf(position.offsetNode, position.offset)
+    }
 
-    return caretAt(offset ?? value.text.length)
+    const range =
+      typeof document.caretRangeFromPoint === 'function' ? document.caretRangeFromPoint(x, y) : null
+
+    return range === null ? undefined : surface.offsetOf(range.startContainer, range.startOffset)
   }
+
+  const dropOffset = (event: DragEvent) =>
+    caretAt(pointOffset(event.clientX, event.clientY) ?? value.text.length)
 
   const onDrop = (event: DragEvent) => {
     event.preventDefault()
