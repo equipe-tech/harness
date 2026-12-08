@@ -22,11 +22,15 @@ import {
   limitNotice,
   pickedImages,
   removedImage,
-  uploadedImage,
   uploadFailureText,
 } from '../attachment-draft.ts'
 import type { PickedImage } from '../attachment-draft.ts'
-import { editedChips, submittedMentions, withChipsOfImages } from '../image-chips.ts'
+import {
+  editedChips,
+  submittedMentions,
+  uploadedChipImage,
+  withChipsOfImages,
+} from '../image-chips.ts'
 import { emptyMessage } from '../message-draft.ts'
 import { branchMenu, machineMenu, modelChoiceMenu, projectMenu } from '../new-chat-menus.ts'
 import {
@@ -350,7 +354,8 @@ export const NewChatNoDeps = NewChatDef.make({
 
       return $.evolve({ ...draft, draggingFiles: false }).run(...uploadImages(uploads))
     },
-    UploadedImage: ($, { key, attachment }) => $.evolve(uploadedImage($.model, key, attachment)),
+    UploadedImage: ($, { key, attachment }) =>
+      $.evolve(uploadedChipImage($.model, key, attachment)),
     FailedImage: ($, { key, reason }) =>
       $.evolve(withChipsOfImages(failedImage($.model, key, reason))),
     RemovedImage: ($, { key }) => $.evolve(withChipsOfImages(removedImage($.model, key))),

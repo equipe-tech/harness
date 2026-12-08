@@ -1,10 +1,12 @@
+import type { InputAttachment } from '@harness/contracts/input-attachment'
 import { mentionsFit } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 
-import { addedImages, removedImage } from './attachment-draft.ts'
-import type { DraftImage, PickedImage } from './attachment-draft.ts'
+import { addedImages, removedImage, uploadedImage } from './attachment-draft.ts'
+import type { DraftImage, ImageKey, PickedImage } from './attachment-draft.ts'
 import { editBetween, withoutChips } from './chip-text.ts'
+import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 
 type ChipDraft = {
@@ -48,6 +50,34 @@ export const editedChips = <D extends ChipDraft>(draft: D, message: MessageDraft
   return onlyRejected
     ? { draft: { ...draft, uploadErrors: added.uploadErrors }, uploads }
     : { draft: withChipsOfImages(added), uploads }
+}
+
+export const uploadedChipImage = <D extends ChipDraft>(
+  draft: D,
+  key: ImageKey,
+  attachment: InputAttachment,
+): D => {
+  const uploaded = uploadedImage(draft, key, attachment)
+
+  const kept = uploaded.images.find(
+    (image) => image._tag === 'Uploaded' && image.attachment.id === attachment.id,
+  )
+
+  if (
+    kept === undefined ||
+    kept.key === key ||
+    !uploaded.message.mentions.some((chip) => chip.target.key === key)
+  ) {
+    return uploaded
+  }
+
+  const target = ChipTarget.Image({ key: kept.key, file: kept.file })
+
+  const mentions = uploaded.message.mentions.map((chip) =>
+    chip.target.key === key ? { ...chip, target } : chip,
+  )
+
+  return { ...uploaded, message: { ...uploaded.message, mentions } }
 }
 
 export const submittedMentions = (draft: Pick<ChipDraft, 'message' | 'images'>) => {

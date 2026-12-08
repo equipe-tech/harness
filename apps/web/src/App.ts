@@ -32,7 +32,6 @@ import {
   attachmentIds,
   failedImage,
   removedImage,
-  uploadedImage,
 } from './workspace/attachment-draft.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
@@ -50,7 +49,12 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
-import { editedChips, submittedMentions, withChipsOfImages } from './workspace/image-chips.ts'
+import {
+  editedChips,
+  submittedMentions,
+  uploadedChipImage,
+  withChipsOfImages,
+} from './workspace/image-chips.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
@@ -168,7 +172,7 @@ export const AppNoDeps = Html.component({
     UploadedImage: ($, { id, key, attachment }) =>
       $.evolve({
         drafts: (drafts) =>
-          updateDraft(drafts, id, (draft) => uploadedImage(draft, key, attachment)),
+          updateDraft(drafts, id, (draft) => uploadedChipImage(draft, key, attachment)),
       }),
     FailedImage: ($, { id, key, reason }) =>
       $.evolve({
