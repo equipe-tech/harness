@@ -33,6 +33,7 @@ import {
 } from './workspace/components/ThreadArchive.ts'
 import {
   DeleteThread,
+  deletedThread,
   deletionDialog,
   GetThreadDeletion,
   openedDeletion,
@@ -330,26 +331,41 @@ export const AppNoDeps = Html.component({
       const { id } = prompt
 
       return $.evolve({ deletion: { ...prompt, sending: true, error: null } }).run(
-        DeleteThread.make({ id }).pipe(
+        DeleteThread.make({ id, confirmed: prompt.impact }).pipe(
           Command.match({
-            onSuccess: () => AppMessage.DeletedThread({ id }),
+            onSuccess: (worktree) => AppMessage.DeletedThread({ id, worktree }),
             onFailure: ({ reason }) => AppMessage.FailedDelete({ id, reason }),
           }),
         ),
       )
     },
-    DeletedThread: ($, { id }) =>
+    DeletedThread: ($, { id, worktree }) =>
       $.evolve({
-        deletion: (prompt) => (prompt?.id === id ? null : prompt),
+        deletion: (prompt) => deletedThread(prompt, id, worktree),
         selected: (selected) => (selected === id ? null : selected),
         drafts: ({ [id]: _draft, ...drafts }) => drafts,
         archives: ({ [id]: _archive, ...archives }) => archives,
       }),
-    FailedDelete: ($, { id, reason }) =>
-      $.evolve({
+    FailedDelete: ($, { id, reason }) => {
+      const failed = $.evolve({
         deletion: (prompt) =>
           prompt?.id === id ? { ...prompt, sending: false, error: reason } : prompt,
-      }),
+      })
+
+      return reason === 'DeletionChanged' && $.model.deletion?.id === id
+        ? $.evolve({
+            deletion: (prompt) =>
+              prompt && { ...prompt, sending: false, error: reason, impact: null },
+          }).run(
+            GetThreadDeletion.make({ id }).pipe(
+              Command.match({
+                onSuccess: (impact) => AppMessage.LoadedDeletion({ id, impact }),
+                onFailure: (error) => AppMessage.FailedDelete({ id, reason: error.reason }),
+              }),
+            ),
+          )
+        : failed
+    },
     ClosedDeletion: ($) =>
       $.model.deletion?.sending === true ? $.model : $.evolve({ deletion: null }),
     ToggledWorkerTray: ($) =>

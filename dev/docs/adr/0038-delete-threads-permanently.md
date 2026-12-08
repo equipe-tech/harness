@@ -10,18 +10,22 @@ Archive sets a thread aside and keeps its history ([ADR-0037](0037-archive-threa
 
 ## Decision
 
-`DeleteThread` removes a coordinator, its workers, and their thread histories permanently. It also removes the worktree of the coordinator, including uncommitted changes, when no other thread uses it.
+`DeleteThread` removes a coordinator, its workers, and their thread histories permanently. It also removes the worktree of the coordinator, including the uncommitted changes that the user confirmed, when no other thread uses it.
 
 1. `DeleteThread` refuses a worker thread with `WorkerThread`. A coordinator is deleted with all of its workers.
-2. The catalog deletes the thread events and the catalog rows of the coordinator and its workers in one transaction. The transaction refuses an open run in any of those threads with `OpenRun`. The server holds the thread lock for this write, as for an archive.
-3. After the write, the server closes the command sessions of the deleted threads.
-4. The server removes the worktree only if all of these conditions hold:
+2. `GetThreadDeletion` reports the number of workers and the worktree before the deletion. The worktree state is `Removable`, `Shared`, or `Unavailable`. A removable worktree lists every loss: `UncommittedChanges`, `UnreachableCommits`, or both. The browser asks for confirmation with this report and names the work that the deletion discards.
+3. `DeleteThread` carries the report that the user confirmed. Under the worktree lock of [ADR-0037](0037-archive-threads-and-reclaim-their-worktrees.md), the server computes the report again. A different report returns `DeletionChanged` and deletes nothing, and the browser shows the new report.
+4. The catalog deletes the thread events and the catalog rows of the coordinator and its workers in one transaction. The transaction refuses an open run in any of those threads with `OpenRun`. The server holds the thread lock for this write, as for an archive.
+5. For a removable worktree, the same transaction saves a pending discard with the path, the project, and the confirmed losses. After the write, the server closes the command sessions of the deleted threads.
+6. The server removes the worktree only if all of these conditions hold:
    - The thread has a project, and its working directory lies under the worktree root of that project.
+   - The real path of the directory is the same path under the real worktree root.
    - No remaining thread, archived or active, uses the directory.
-   - Git lists the directory as a linked worktree of the project.
-5. The server runs `git worktree remove --force`, which discards tracked changes and untracked files. The branch stays. A missing worktree only drops its reclaim record.
-6. `DeleteThread` returns the worktree outcome: `None`, `Removed`, or `Kept` with `Shared` or `Unavailable`.
-7. `GetThreadDeletion` reports the number of workers and the state of the worktree before the deletion: `Clean`, `UncommittedChanges`, `UnreachableCommits`, `Shared`, or `Unavailable`. The browser asks for confirmation with this report and names the work that the deletion discards.
+   - Git lists the real path as a linked worktree of the project.
+   - The worktree has no loss outside the confirmed losses.
+7. The server runs `git worktree remove`, with `--force` only for confirmed uncommitted changes. The branch stays. The server then drops the pending discard. A missing worktree only drops its reclaim record.
+8. At startup, the server finishes each pending discard with the same conditions. A stop between the catalog write and the removal therefore does not leave the worktree on disk.
+9. `DeleteThread` returns the worktree outcome: `None`, `Removed`, or `Kept` with a reason. When the server keeps a worktree that the dialog promised to remove, the dialog states the reason.
 
 ## Alternatives considered
 

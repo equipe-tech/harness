@@ -6,6 +6,7 @@
     "./run-observation": "./src/run-observation.ts",
     "./thread-runtime": "./src/thread-runtime.ts",
     "./thread-settings": "./src/thread-settings.ts",
+    "./thread-deletions": "./src/thread-deletions.ts",
     "./provider-runtime": "./src/provider-runtime.ts",
     "./project-prompt": "./src/project-prompt.ts"
   },

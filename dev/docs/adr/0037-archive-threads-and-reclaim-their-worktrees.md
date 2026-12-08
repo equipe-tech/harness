@@ -19,15 +19,18 @@ The thread catalog records an archive time for each thread. Archiving a thread r
 3. After the write, the server closes the command sessions of the coordinator and its workers. The next run after unarchive records them as lost ([ADR-0030](0030-record-command-session-closure-in-thread-history.md)).
 4. The server removes the worktree only if all of these conditions hold:
    - The thread has a project, and its working directory lies under the worktree root of that project.
+   - The real path of the directory is the same path under the real worktree root. A symlink to another checkout therefore holds the worktree.
    - Every thread that uses the directory is archived.
-   - Git lists the directory as a linked worktree of the project.
-   - `git status --porcelain` reports no tracked change and no untracked file. Ignored files do not count.
+   - Git lists the real path as a linked worktree of the project.
+   - `git status --porcelain --untracked-files=all` reports no tracked change and no untracked file. A Git setting that hides untracked files does not apply. Ignored files do not count.
    - The checkout is on a branch, or a branch, remote branch, or tag contains its detached commit.
 5. Before removal, the catalog records the path, project, branch, and commit in `reclaimed_worktrees`. The server then runs `git worktree remove` without `--force` and keeps the branch. If Git refuses, the server deletes the record and keeps the worktree.
 6. `ArchiveThread` returns the outcome: `None`, `Removed`, or `Kept` with the reason `Shared`, `UncommittedChanges`, `UnreachableCommits`, or `Unavailable`.
-7. `UnarchiveThread` recreates a missing worktree from its record before it clears the archive time. It checks out the recorded branch, or the recorded commit when the branch no longer exists. A failed restore returns `Unavailable` and leaves the thread archived.
+7. `UnarchiveThread` recreates a missing worktree from its record before it clears the archive time. It checks out the recorded branch, or the recorded commit when the branch no longer exists. A directory at the path must be a linked worktree of the same project. A failed restore or a foreign directory returns `Unavailable` and leaves the thread archived.
 8. Client input to an archived coordinator unarchives it first, as `UnarchiveThread` does, and then submits the input. The loop still refuses input with `Archived` when the catalog shows an archive time under the thread lock.
 9. At startup, the server retries the removal for each worktree whose threads are all archived. A worktree that a user cleaned after its archive therefore leaves disk on the next start.
+10. One server lock serializes worktree changes. Removal, restore with the catalog unarchive, thread deletion, and thread creation on a worktree each hold it. A thread therefore cannot start on a worktree between the idle check and the removal.
+11. A recorded path stays reserved. A new worktree skips a path with a reclaim record or a thread, and the New Chat list omits reclaimed worktrees. Thread creation refuses a worktree choice that is no longer a linked worktree of the project with `NotFound`.
 
 ## Contract
 
@@ -49,8 +52,6 @@ The thread catalog records an archive time for each thread. Archiving a thread r
 Archive frees the checkout and its ignored files at once. Ignored files that the user needs, such as a local `.env`, are lost with the worktree. Unarchive recreates a clean checkout of the branch, without the ignored files.
 
 A thread on the main checkout of its project has no worktree to remove. A thread that shares its worktree with an active thread keeps the worktree until the last thread is archived.
-
-A thread created on a worktree path between the idle check and the removal can lose its directory. The window is the duration of a few Git commands.
 
 The branch remains. Branch deletion and attachment garbage collection are outside this decision.
 

@@ -119,7 +119,9 @@ const serve = Effect.fnUntraced(function* (database: string) {
     execution: threadExecutionLayer(database, liveProviders, catalog).pipe(
       Layer.provide(BunServices.layer),
     ),
-    creation: threadCreationLayer(liveProviders).pipe(Layer.provide([catalog, BunServices.layer])),
+    creation: threadCreationLayer(liveProviders).pipe(
+      Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
+    ),
     archive,
     deletion,
     socket,

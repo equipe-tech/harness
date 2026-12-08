@@ -46,7 +46,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedDelete: { id: ThreadId },
   LoadedDeletion: { id: ThreadId, impact: ThreadDeletion },
   ConfirmedDelete: {},
-  DeletedThread: { id: ThreadId },
+  DeletedThread: { id: ThreadId, worktree: WorktreeOutcome },
   FailedDelete: { id: ThreadId, reason: WorkspaceError.fields.reason },
   ClosedDeletion: {},
   ToggledWorkerTray: {},

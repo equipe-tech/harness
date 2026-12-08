@@ -35,6 +35,14 @@ export const migrateThreadArchives = (sql: SqlClient.SqlClient, archivedColumn: 
       ) WITHOUT ROWID
     `
 
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS discarded_worktrees (
+        path TEXT PRIMARY KEY NOT NULL,
+        project TEXT NOT NULL,
+        losses TEXT NOT NULL
+      ) WITHOUT ROWID
+    `
+
     if (!archivedColumn) {
       yield* sql`ALTER TABLE threads ADD COLUMN archived_at INTEGER`
     }

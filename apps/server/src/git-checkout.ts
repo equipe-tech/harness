@@ -100,6 +100,7 @@ export const addWorktree = (options: {
   readonly base: string
   readonly root: string
   readonly slug: string
+  readonly reserved: (path: string) => Effect.Effect<boolean>
 }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -109,7 +110,11 @@ export const addWorktree = (options: {
       const branch = `harness/${name}`
       const path = join(options.root, name)
 
-      if ((yield* branchExists(options.project, branch)) || (yield* fs.exists(path))) {
+      if (
+        (yield* branchExists(options.project, branch)) ||
+        (yield* fs.exists(path)) ||
+        (yield* options.reserved(path))
+      ) {
         continue
       }
 
@@ -125,11 +130,16 @@ export const addWorktree = (options: {
     )
   })
 
-export type WorktreeHold = 'UncommittedChanges' | 'UnreachableCommits' | 'Unavailable'
+export type WorktreeLoss = 'UncommittedChanges' | 'UnreachableCommits'
 
 export type WorktreeInspection =
-  | { readonly _tag: 'Removable'; readonly branch: string | null; readonly head: string }
-  | { readonly _tag: 'Held'; readonly reason: WorktreeHold }
+  | {
+      readonly _tag: 'Inspected'
+      readonly branch: string | null
+      readonly head: string
+      readonly losses: ReadonlyArray<WorktreeLoss>
+    }
+  | { readonly _tag: 'Unavailable' }
 
 const linkedWorktrees = (project: string) =>
   git(project, ['worktree', 'list', '--porcelain']).pipe(
@@ -141,64 +151,51 @@ const linkedWorktrees = (project: string) =>
     ),
   )
 
+export const isLinkedWorktree = (project: string, path: string) =>
+  linkedWorktrees(project).pipe(
+    Effect.map((linked) => linked.includes(path)),
+    Effect.orElseSucceed(() => false),
+  )
+
 const currentBranch = (directory: string) =>
   git(directory, ['symbolic-ref', '--quiet', '--short', 'HEAD']).pipe(
     Effect.map((branch): string | null => branch || null),
     Effect.orElseSucceed(() => null),
   )
 
+const unreachable = (project: string, head: string) =>
+  git(project, [
+    'for-each-ref',
+    '--contains',
+    head,
+    '--count=1',
+    '--format=%(refname)',
+    'refs/heads',
+    'refs/remotes',
+    'refs/tags',
+  ]).pipe(Effect.map((holders) => holders.length === 0))
+
 export const inspectWorktree = (project: string, path: string) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const real = yield* fs.realPath(path)
-
-    if (!(yield* linkedWorktrees(project)).includes(real)) {
-      return { _tag: 'Held', reason: 'Unavailable' } as const
+    if (!(yield* isLinkedWorktree(project, path))) {
+      return { _tag: 'Unavailable' } as const
     }
 
-    if ((yield* git(real, ['status', '--porcelain'])).length > 0) {
-      return { _tag: 'Held', reason: 'UncommittedChanges' } as const
-    }
+    const status = yield* git(path, ['status', '--porcelain', '--untracked-files=all'])
+    const branch = yield* currentBranch(path)
+    const head = yield* git(path, ['rev-parse', '--verify', 'HEAD'])
+    const lost = branch === null && (yield* unreachable(project, head))
 
-    const branch = yield* currentBranch(real)
-    const head = yield* git(real, ['rev-parse', '--verify', 'HEAD'])
+    const losses = [
+      ...(status.length > 0 ? ['UncommittedChanges' as const] : []),
+      ...(lost ? ['UnreachableCommits' as const] : []),
+    ]
 
-    if (branch === null) {
-      const holders = yield* git(project, [
-        'for-each-ref',
-        '--contains',
-        head,
-        '--count=1',
-        '--format=%(refname)',
-        'refs/heads',
-        'refs/remotes',
-        'refs/tags',
-      ])
+    return { _tag: 'Inspected', branch, head, losses } as const
+  }).pipe(Effect.orElseSucceed((): WorktreeInspection => ({ _tag: 'Unavailable' })))
 
-      if (holders.length === 0) {
-        return { _tag: 'Held', reason: 'UnreachableCommits' } as const
-      }
-    }
-
-    return { _tag: 'Removable', branch, head } as const
-  }).pipe(Effect.orElseSucceed((): WorktreeInspection => ({ _tag: 'Held', reason: 'Unavailable' })))
-
-export const removeWorktree = (project: string, path: string) =>
-  git(project, ['worktree', 'remove', path]).pipe(Effect.asVoid)
-
-export const discardWorktree = (project: string, path: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const real = yield* fs.realPath(path)
-
-    if (!(yield* linkedWorktrees(project)).includes(real)) {
-      return false
-    }
-
-    yield* git(project, ['worktree', 'remove', '--force', real])
-
-    return true
-  })
+export const removeWorktree = (project: string, path: string, force: boolean) =>
+  git(project, ['worktree', 'remove', ...(force ? ['--force'] : []), path]).pipe(Effect.asVoid)
 
 export const restoreWorktree = (options: {
   readonly project: string

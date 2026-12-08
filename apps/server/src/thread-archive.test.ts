@@ -7,6 +7,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Layer, Option, Stream } from 'effect'
+import type { Scope } from 'effect'
 
 import {
   assistantText,
@@ -26,13 +27,33 @@ const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com
 
 const answered = () => Stream.make(assistantText('Done.'), responseEnded())
 
+const gitProject = (fs: FileSystem.FileSystem, prefix: string) =>
+  Effect.gen(function* () {
+    const project = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix }))
+
+    yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+    yield* fs.writeFileString(join(project, '.gitignore'), 'node_modules/\n')
+
+    yield* git(project, ['add', '.gitignore'])
+
+    yield* git(project, [...commit, '--quiet', '--message', 'Ignore dependencies'])
+
+    return project
+  })
+
 const archiveScenario = <A, E>(
   scripts: Parameters<typeof scriptedProvider>[0],
   use: (fixture: {
     readonly project: string
+    readonly other: string
     readonly root: string
     readonly database: string
-    readonly create: (text: string, checkout: Checkout) => Effect.Effect<ThreadId, unknown>
+    readonly create: (
+      text: string,
+      checkout: Checkout,
+      project?: string,
+    ) => Effect.Effect<ThreadId, unknown>
   }) => Effect.Effect<
     A,
     E,
@@ -43,24 +64,16 @@ const archiveScenario = <A, E>(
     | WorkspaceReader
     | WorktreeReclaim
     | FileSystem.FileSystem
+    | Scope.Scope
   >,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-archive-' })
-    const repository = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-repo-' })
-    const project = yield* fs.realPath(repository)
+    const project = yield* gitProject(fs, 'harness-repo-')
+    const other = yield* gitProject(fs, 'harness-other-repo-')
     const root = join(directory, 'worktrees')
     const database = join(directory, 'threads.sqlite')
-
-    yield* git(project, ['init', '--quiet', '--initial-branch=main'])
-
-    yield* fs.writeFileString(join(project, '.gitignore'), 'node_modules/\n')
-
-    yield* git(project, ['add', '.gitignore'])
-
-    yield* git(project, [...commit, '--quiet', '--message', 'Ignore dependencies'])
-
     const provider = scriptedProvider(scripts)
     const catalog = threadCatalogLayer(database)
 
@@ -85,15 +98,18 @@ const archiveScenario = <A, E>(
     return yield* Effect.gen(function* () {
       const creation = yield* ThreadCreation
       const threads = yield* ThreadExecution
+      const catalogService = yield* ThreadCatalog
 
-      yield* (yield* ThreadCatalog).addProject(project)
+      yield* catalogService.addProject(project)
 
-      const create = (text: string, checkout: Checkout) =>
+      yield* catalogService.addProject(other)
+
+      const create = (text: string, checkout: Checkout, target = project) =>
         Effect.gen(function* () {
           const id = yield* creation.create({
             inputId: InputId.make(`input-${text}`),
             text,
-            project,
+            project: target,
             checkout,
             model: 'stub',
             thinking: 'low',
@@ -105,7 +121,7 @@ const archiveScenario = <A, E>(
           return id
         })
 
-      return yield* use({ project, root, database, create })
+      return yield* use({ project, other, root, database, create })
     }).pipe(Effect.provide(services))
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
@@ -168,6 +184,8 @@ test('archiving keeps a worktree that another thread uses or that holds unsaved 
         const cwd = yield* cwdOf(first)
         const second = yield* create('Second pass', { _tag: 'Worktree', path: cwd })
         const shared = yield* archive.archive(first)
+
+        yield* git(project, ['config', 'status.showUntrackedFiles', 'no'])
 
         yield* fs.writeFileString(join(cwd, 'draft.txt'), 'Unsaved.\n')
 
@@ -251,12 +269,87 @@ test('sending input to an archived thread unarchives it and restores its worktre
   expect(observed.archivedAt).toBeUndefined()
 })
 
+test('keeps a thread archived when Git cannot restore its worktree', async () => {
+  const observed = await Effect.runPromise(
+    archiveScenario([answered], ({ project, create }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const archive = yield* ThreadArchive
+        const reader = yield* WorkspaceReader
+        const id = yield* create('Busy branch', { _tag: 'NewWorktree', base: 'main' })
+        const elsewhere = join(yield* fs.makeTempDirectoryScoped(), 'elsewhere')
+        const outcome = yield* archive.archive(id)
+
+        yield* git(project, ['worktree', 'add', '--quiet', elsewhere, 'harness/busy-branch'])
+
+        const refused = yield* archive.unarchive(id).pipe(Effect.flip)
+        const listed = yield* reader.readWorkspace()
+
+        return { outcome, refused, archivedAt: listed.threads[0]?.archivedAt }
+      }),
+    ),
+  )
+
+  expect(observed.outcome).toMatchObject({ _tag: 'Removed' })
+  expect(observed.refused).toMatchObject({ _tag: 'WorkspaceError', reason: 'Unavailable' })
+  expect(observed.archivedAt).toBeNumber()
+})
+
+test('protects a reclaimed worktree path from new threads and foreign checkouts', async () => {
+  const observed = await Effect.runPromise(
+    archiveScenario([answered, answered], ({ other, root, create }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const archive = yield* ThreadArchive
+        const reader = yield* WorkspaceReader
+        const first = yield* create('Fix the login form', { _tag: 'NewWorktree', base: 'main' })
+        const cwd = yield* cwdOf(first)
+
+        yield* archive.archive(first)
+
+        const stale = yield* create('Reuse it', { _tag: 'Worktree', path: cwd }).pipe(Effect.flip)
+
+        const foreign = yield* create(
+          'Fix the login form!',
+          { _tag: 'NewWorktree', base: 'main' },
+          other,
+        )
+
+        yield* fs.makeDirectory(cwd)
+
+        const occupied = yield* archive.unarchive(first).pipe(Effect.flip)
+
+        yield* fs.remove(cwd, { recursive: true })
+
+        yield* archive.unarchive(first)
+
+        return {
+          cwd,
+          stale,
+          foreign: yield* cwdOf(foreign),
+          occupied,
+          restored: yield* readCheckout(cwd),
+          threads: (yield* reader.readWorkspace()).threads.length,
+          expected: join(root, 'fix-the-login-form-2'),
+        }
+      }),
+    ),
+  )
+
+  expect(observed.stale).toMatchObject({ _tag: 'WorkspaceError', reason: 'NotFound' })
+  expect(observed.foreign).toBe(observed.expected)
+  expect(observed.occupied).toMatchObject({ _tag: 'WorkspaceError', reason: 'Unavailable' })
+  expect(observed.restored).toEqual({ git: true, branch: 'harness/fix-the-login-form' })
+  expect(observed.threads).toBe(2)
+})
+
 test('deleting a coordinator erases its workers and history and forces out its last worktree user', async () => {
   const observed = await Effect.runPromise(
     archiveScenario([answered, answered], ({ project, database, create }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const catalog = yield* ThreadCatalog
+        const archive = yield* ThreadArchive
         const deletion = yield* ThreadDeletion
         const reader = yield* WorkspaceReader
         const first = yield* create('Shared work', { _tag: 'NewWorktree', base: 'main' })
@@ -266,13 +359,19 @@ test('deleting a coordinator erases its workers and history and forces out its l
 
         yield* catalog.prepareWorker(worker, second)
 
-        const sharedImpact = yield* deletion.impact(first)
-        const shared = yield* deletion.remove(first)
+        yield* git(cwd, ['switch', '--quiet', '--detach'])
+
+        yield* git(cwd, [...commit, '--quiet', '--allow-empty', '--message', 'Detached work'])
 
         yield* fs.writeFileString(join(cwd, 'draft.txt'), 'Unsaved.\n')
 
+        yield* archive.archive(second)
+
+        const sharedImpact = yield* deletion.impact(first)
+        const shared = yield* deletion.remove(first, sharedImpact)
+        const draftKept = yield* fs.readFileString(join(cwd, 'draft.txt'))
         const dirtyImpact = yield* deletion.impact(second)
-        const removed = yield* deletion.remove(second)
+        const removed = yield* deletion.remove(second, dirtyImpact)
         const listed = yield* reader.readWorkspace()
         const history = yield* reader.GetThread({ id: second }).pipe(Effect.flip)
         const events = yield* savedEvents(database, second)
@@ -281,6 +380,7 @@ test('deleting a coordinator erases its workers and history and forces out its l
           cwd,
           sharedImpact,
           shared,
+          draftKept,
           dirtyImpact,
           removed,
           gone: !(yield* fs.exists(cwd)),
@@ -296,14 +396,19 @@ test('deleting a coordinator erases its workers and history and forces out its l
 
   expect(observed.sharedImpact).toEqual({
     workers: 0,
-    worktree: { path: observed.cwd, state: 'Shared' },
+    worktree: { path: observed.cwd, state: 'Shared', losses: [] },
   })
 
   expect(observed.shared).toEqual({ _tag: 'Kept', path: observed.cwd, reason: 'Shared' })
+  expect(observed.draftKept).toBe('Unsaved.\n')
 
   expect(observed.dirtyImpact).toEqual({
     workers: 1,
-    worktree: { path: observed.cwd, state: 'UncommittedChanges' },
+    worktree: {
+      path: observed.cwd,
+      state: 'Removable',
+      losses: ['UncommittedChanges', 'UnreachableCommits'],
+    },
   })
 
   expect(observed.removed).toEqual({ _tag: 'Removed', path: observed.cwd })
@@ -315,6 +420,118 @@ test('deleting a coordinator erases its workers and history and forces out its l
   expect(observed.events).toBe(0)
 })
 
+test('deleting asks again when the worktree gains work after the user confirmed', async () => {
+  const observed = await Effect.runPromise(
+    archiveScenario([answered], ({ create }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const deletion = yield* ThreadDeletion
+        const reader = yield* WorkspaceReader
+        const id = yield* create('Late edit', { _tag: 'NewWorktree', base: 'main' })
+        const cwd = yield* cwdOf(id)
+        const confirmed = yield* deletion.impact(id)
+
+        yield* fs.writeFileString(join(cwd, 'late.txt'), 'Written after the dialog.\n')
+
+        const refused = yield* deletion.remove(id, confirmed).pipe(Effect.flip)
+        const listed = yield* reader.readWorkspace()
+
+        return {
+          confirmed,
+          refused,
+          listed: listed.threads.length,
+          late: yield* fs.readFileString(join(cwd, 'late.txt')),
+        }
+      }),
+    ),
+  )
+
+  expect(observed.confirmed.worktree).toMatchObject({ state: 'Removable', losses: [] })
+  expect(observed.refused).toMatchObject({ _tag: 'WorkspaceError', reason: 'DeletionChanged' })
+  expect(observed.listed).toBe(1)
+  expect(observed.late).toBe('Written after the dialog.\n')
+})
+
+test('deleting keeps a linked checkout that a worktree path reaches through a symlink', async () => {
+  const observed = await Effect.runPromise(
+    archiveScenario([], ({ project, root }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const catalog = yield* ThreadCatalog
+        const deletion = yield* ThreadDeletion
+        const outside = join(yield* fs.makeTempDirectoryScoped(), 'outside')
+
+        yield* git(project, ['worktree', 'add', '--quiet', '-b', 'outside', outside, 'main'])
+
+        yield* fs.writeFileString(join(outside, 'kept.txt'), 'Outside work.\n')
+
+        yield* fs.makeDirectory(root, { recursive: true })
+
+        const link = join(root, 'linked')
+
+        yield* fs.symlink(outside, link)
+
+        const id = yield* catalog.create({
+          cwd: link,
+          project,
+          systemPrompt: '',
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        })
+
+        const impact = yield* deletion.impact(id)
+        const outcome = yield* deletion.remove(id, impact)
+
+        return { link, impact, outcome, kept: yield* fs.readFileString(join(outside, 'kept.txt')) }
+      }),
+    ),
+  )
+
+  expect(observed.impact.worktree).toEqual({
+    path: observed.link,
+    state: 'Unavailable',
+    losses: [],
+  })
+
+  expect(observed.outcome).toEqual({ _tag: 'Kept', path: observed.link, reason: 'Unavailable' })
+  expect(observed.kept).toBe('Outside work.\n')
+})
+
+test('finishes at startup a worktree removal that a deletion saved, within the confirmed scope', async () => {
+  const observed = await Effect.runPromise(
+    archiveScenario([answered, answered], ({ project, create }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const catalog = yield* ThreadCatalog
+        const reclaim = yield* WorktreeReclaim
+        const clean = yield* create('Clean work', { _tag: 'NewWorktree', base: 'main' })
+        const dirty = yield* create('Dirty work', { _tag: 'NewWorktree', base: 'main' })
+        const cleanCwd = yield* cwdOf(clean)
+        const dirtyCwd = yield* cwdOf(dirty)
+
+        yield* catalog.deletions.remove(clean, { path: cleanCwd, project, losses: [] })
+
+        yield* catalog.deletions.remove(dirty, { path: dirtyCwd, project, losses: [] })
+
+        yield* fs.writeFileString(join(dirtyCwd, 'late.txt'), 'Unconfirmed.\n')
+
+        yield* reclaim.reclaimIdle
+
+        return {
+          cleanGone: !(yield* fs.exists(cleanCwd)),
+          dirtyKept: yield* fs.readFileString(join(dirtyCwd, 'late.txt')),
+          pending: yield* catalog.deletions.pendingDiscards,
+        }
+      }),
+    ),
+  )
+
+  expect(observed.cleanGone).toBe(true)
+  expect(observed.dirtyKept).toBe('Unconfirmed.\n')
+  expect(observed.pending).toEqual([])
+})
+
 test('deleting refuses a thread whose run stays open and keeps its history', async () => {
   const observed = await Effect.runPromise(
     archiveScenario([], ({ create }) =>
@@ -322,7 +539,7 @@ test('deleting refuses a thread whose run stays open and keeps its history', asy
         const deletion = yield* ThreadDeletion
         const reader = yield* WorkspaceReader
         const id = yield* create('Failing work', { _tag: 'Current' })
-        const refused = yield* deletion.remove(id).pipe(Effect.flip)
+        const refused = yield* deletion.remove(id, { workers: 0, worktree: null }).pipe(Effect.flip)
         const listed = yield* reader.readWorkspace()
 
         return { refused, listed: listed.threads.length }

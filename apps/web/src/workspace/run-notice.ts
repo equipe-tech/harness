@@ -19,6 +19,7 @@ const draftError: Record<Reason, string> = {
   WorkerThread: 'A worker takes messages only from its coordinator.',
   Archived: 'This thread was archived while the message was sent. Send it again.',
   OpenRun: 'This thread has an open run.',
+  DeletionChanged: 'Could not send the message. Try again.',
 }
 
 const stopError: Record<Reason, string> = {
@@ -35,6 +36,7 @@ const stopError: Record<Reason, string> = {
   WorkerThread: 'Could not stop the run. Try again.',
   Archived: 'Could not stop the run. Try again.',
   OpenRun: 'Could not stop the run. Try again.',
+  DeletionChanged: 'Could not stop the run. Try again.',
 }
 
 export const runNotice = (

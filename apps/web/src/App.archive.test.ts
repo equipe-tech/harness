@@ -3,8 +3,9 @@ import { test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Menu, MenuEvents } from 'effect/ui/kit'
+import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { InsetTimeline } from './app-sheet.ts'
@@ -121,36 +122,98 @@ test('archives a sidebar row in place and opens the thread when the server refus
     .toHaveText('Stop the run before you archive this thread.')
 })
 
-test('warns before deleting a worktree with uncommitted changes and leaves the thread on success', () => {
-  const dialog = HtmlLocator.role('alertdialog', { name: 'Delete this thread?' })
-  const confirm = Locator.inside(dialog, HtmlLocator.role('button', { name: 'Delete thread' }))
+const deletionDialog = HtmlLocator.role('alertdialog', { name: 'Delete this thread?' })
+const deleteButton = HtmlLocator.role('button', { name: 'Delete thread' })
+const confirmDelete = Locator.inside(deletionDialog, deleteButton)
+const worktreePath = '/work/worktrees/fix-the-composer'
+const noop = Component.noop
 
+const issued = <A, E, R>(command: Command.Unmatched<A, E, R, 'Effect'>) =>
+  command.pipe(Command.match({ onSuccess: () => noop, onFailure: () => noop }))
+
+const openDeletion = () =>
   scene(id)
     .childEmit(Menu, 'thread-options', openOptions)
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'delete' }))
-    .expectExact(GetThreadDeletion)
-    .expect(confirm)
+    .expectExact(issued(GetThreadDeletion.make({ id })))
+
+test('warns about every loss, asks again when the impact changes, and leaves the thread on success', () => {
+  const both = {
+    workers: 2,
+    worktree: {
+      path: worktreePath,
+      state: 'Removable' as const,
+      losses: ['UncommittedChanges' as const, 'UnreachableCommits' as const],
+    },
+  }
+
+  const dirty = {
+    ...both,
+    worktree: { ...both.worktree, losses: ['UncommittedChanges' as const] },
+  }
+
+  openDeletion()
+    .expect(confirmDelete)
     .toBeDisabled(true)
-    .resolve(GetThreadDeletion, {
-      workers: 2,
-      worktree: { path: '/work/worktrees/fix-the-composer', state: 'UncommittedChanges' },
-    })
+    .resolve(GetThreadDeletion, both)
     .expect(Locator.text("Its messages, runs, and 2 workers go with it. This can't be undone."))
     .toExist()
+    .expect(
+      Locator.text(
+        'Harness removes the worktree with its uncommitted changes and commits that no branch holds.',
+      ),
+    )
+    .toExist()
+    .click(confirmDelete)
+    .expectExact(issued(DeleteThread.make({ id, confirmed: both })))
+    .fail(DeleteThread, new WorkspaceError({ reason: 'DeletionChanged' }))
+    .expectExact(issued(GetThreadDeletion.make({ id })))
+    .expect(Locator.inside(deletionDialog, HtmlLocator.role('alert')))
+    .toHaveText('This thread changed. Review what goes with it and confirm again.')
+    .expect(confirmDelete)
+    .toBeDisabled(true)
+    .resolve(GetThreadDeletion, dirty)
     .expect(
       Locator.text(
         'Harness removes the worktree with its uncommitted changes and keeps its branch.',
       ),
     )
     .toExist()
-    .click(confirm)
-    .expectExact(DeleteThread)
+    .click(confirmDelete)
+    .expectExact(issued(DeleteThread.make({ id, confirmed: dirty })))
     .fail(DeleteThread, new WorkspaceError({ reason: 'OpenRun' }))
-    .expect(Locator.inside(dialog, HtmlLocator.role('alert')))
+    .expect(Locator.inside(deletionDialog, HtmlLocator.role('alert')))
     .toHaveText('Stop the run before you delete this thread.')
-    .click(confirm)
-    .expectExact(DeleteThread)
-    .resolve(DeleteThread, { _tag: 'Removed', path: '/work/worktrees/fix-the-composer' })
-    .expect(dialog)
+    .click(confirmDelete)
+    .expectExact(issued(DeleteThread.make({ id, confirmed: dirty })))
+    .resolve(DeleteThread, { _tag: 'Removed', path: worktreePath })
+    .expect(deletionDialog)
+    .toBeAbsent()
+})
+
+test('tells the user when deletion keeps a worktree that the dialog said it would remove', () => {
+  const clean = {
+    workers: 0,
+    worktree: { path: worktreePath, state: 'Removable' as const, losses: [] },
+  }
+
+  const kept = HtmlLocator.role('alertdialog', { name: 'Thread deleted' })
+
+  openDeletion()
+    .resolve(GetThreadDeletion, clean)
+    .click(confirmDelete)
+    .expectExact(issued(DeleteThread.make({ id, confirmed: clean })))
+    .resolve(DeleteThread, { _tag: 'Kept', path: worktreePath, reason: 'Shared' })
+    .expect(
+      Locator.inside(
+        kept,
+        Locator.text('Harness kept the worktree because another thread started to use it.'),
+      ),
+    )
+    .toExist()
+    .expect(Locator.inside(kept, HtmlLocator.role('button', { name: 'Close' })))
+    .toExist()
+    .childEmit(Dialog, 'thread-deletion', DialogEvents.RequestedClose({ reason: 'close-press' }))
+    .expect(kept)
     .toBeAbsent()
 })

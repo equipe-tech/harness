@@ -110,9 +110,9 @@ export const threadArchiveLayer = (database: string) =>
             return
           }
 
-          yield* worktrees.restore(thread).pipe(Effect.mapError(unavailable))
-
-          yield* catalog.archives.unarchive(id).pipe(Effect.mapError(unavailable))
+          yield* worktrees
+            .restore(thread, catalog.archives.unarchive(id))
+            .pipe(Effect.mapError(unavailable))
         })
 
       const reopen = (id: ThreadId) =>

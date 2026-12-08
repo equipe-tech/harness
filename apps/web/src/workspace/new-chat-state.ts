@@ -70,6 +70,7 @@ export const failureCopy = {
   WorkerThread: 'A worker takes messages only from its coordinator.',
   Archived: 'This thread is archived.',
   OpenRun: 'This thread has an open run.',
+  DeletionChanged: 'Could not start the thread. Try again.',
 }
 
 export const isPath = (text: string) => text.startsWith('~') || text.startsWith('/')

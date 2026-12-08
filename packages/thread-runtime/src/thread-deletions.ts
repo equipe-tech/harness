@@ -1,5 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { WorktreeLoss } from '@harness/contracts/workspace-rpc'
+import { Effect, Schema } from 'effect'
+import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
 import { ThreadCatalogError } from './thread-catalog-error.ts'
@@ -9,8 +11,28 @@ const onFindError = (cause: unknown) => new ThreadCatalogError({ operation: 'fin
 
 const onUpdateError = (cause: unknown) => new ThreadCatalogError({ operation: 'update', cause })
 
+const PendingDiscard = Schema.Struct({
+  path: Schema.NonEmptyString,
+  project: Schema.NonEmptyString,
+  losses: Schema.Array(WorktreeLoss),
+})
+
+export type PendingDiscard = typeof PendingDiscard.Type
+
+const SavedDiscard = Schema.Struct({
+  path: Schema.NonEmptyString,
+  project: Schema.NonEmptyString,
+  losses: Schema.fromJsonString(Schema.Array(WorktreeLoss)),
+})
+
 export const storedThreadDeletions = (sql: SqlClient.SqlClient) => {
   const { ensureEditable } = storedThreadSettings(sql)
+
+  const pendingDiscards = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: SavedDiscard,
+    execute: () => sql`SELECT path, project, losses FROM discarded_worktrees ORDER BY path`,
+  })
 
   const members = (id: ThreadId) =>
     sql<{ readonly id: ThreadId }>`
@@ -22,7 +44,7 @@ export const storedThreadDeletions = (sql: SqlClient.SqlClient) => {
   )
 
   return {
-    remove: (id: ThreadId) =>
+    remove: (id: ThreadId, discard: PendingDiscard | null) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
@@ -35,6 +57,15 @@ export const storedThreadDeletions = (sql: SqlClient.SqlClient) => {
             }
 
             yield* sql`DELETE FROM threads WHERE id = ${id} OR coordinator = ${id}`
+
+            if (discard !== null) {
+              yield* sql`
+                INSERT INTO discarded_worktrees (path, project, losses)
+                VALUES (${discard.path}, ${discard.project}, ${JSON.stringify(discard.losses)})
+                ON CONFLICT (path) DO UPDATE SET project = excluded.project,
+                  losses = excluded.losses
+              `
+            }
 
             return removed
           }),
@@ -55,6 +86,12 @@ export const storedThreadDeletions = (sql: SqlClient.SqlClient) => {
         Effect.mapError(onFindError),
       ),
     withWorkers: (id: ThreadId) => members(id).pipe(Effect.mapError(onFindError)),
+    pendingDiscards: pendingDiscards(undefined).pipe(Effect.mapError(onFindError)),
+    forgetDiscard: (path: string) =>
+      sql`DELETE FROM discarded_worktrees WHERE path = ${path}`.pipe(
+        Effect.asVoid,
+        Effect.mapError(onUpdateError),
+      ),
   }
 }
 

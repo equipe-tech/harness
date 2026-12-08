@@ -158,8 +158,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     SELECT 1
     WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at')) = 6
       AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
-      AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'projects')
-      AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'reclaimed_worktrees')
+      AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees')) = 3
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
   `.pipe(Effect.map((rows) => rows.length > 0))
 
@@ -284,6 +283,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     worktrees: (project) =>
       sql<{ readonly cwd: string }>`
         SELECT cwd FROM threads WHERE project = ${project} AND cwd <> ${project}
+          AND cwd NOT IN (SELECT path FROM reclaimed_worktrees)
         GROUP BY cwd ORDER BY cwd
       `.pipe(
         Effect.map((rows) => rows.map(({ cwd }) => cwd)),

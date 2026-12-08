@@ -175,6 +175,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   WorkerThread: 'A worker thread takes input only from its coordinator.',
   Archived: 'The thread was archived while the message was sent. Send it again.',
   OpenRun: 'The thread has an open run.',
+  DeletionChanged: 'The thread changed after the deletion was confirmed.',
 }
 
 export const workspaceErrorMessage = ({ reason }: Pick<WorkspaceError, 'reason'>) => reasons[reason]

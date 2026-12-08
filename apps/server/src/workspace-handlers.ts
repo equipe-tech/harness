@@ -54,7 +54,8 @@ export const workspaceHandlers = (live: boolean) =>
           ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.tap(changed(id))),
           UnarchiveThread: ({ id }) => archive.unarchive(id).pipe(Effect.tap(changed(id))),
           GetThreadDeletion: ({ id }) => deletion.impact(id),
-          DeleteThread: ({ id }) => deletion.remove(id).pipe(Effect.tap(changed(id))),
+          DeleteThread: ({ id, confirmed }) =>
+            deletion.remove(id, confirmed).pipe(Effect.tap(changed(id))),
         }
       }),
     ),

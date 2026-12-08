@@ -74,6 +74,8 @@ export const threadChangeFailureText = (
   switch (reason) {
     case 'OpenRun':
       return `Stop the run before you ${change} this thread.`
+    case 'DeletionChanged':
+      return 'This thread changed. Review what goes with it and confirm again.'
     case 'Busy':
       return 'This thread is busy. Try again in a moment.'
     case 'Unauthorized':

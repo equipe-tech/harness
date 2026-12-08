@@ -187,6 +187,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'WorkerThread',
     'Archived',
     'OpenRun',
+    'DeletionChanged',
   ]),
 }) {}
 
@@ -201,18 +202,15 @@ export const WorktreeOutcome = Schema.TaggedUnion({
 
 export type WorktreeOutcome = typeof WorktreeOutcome.Type
 
+export const WorktreeLoss = Schema.Literals(['UncommittedChanges', 'UnreachableCommits'])
+
 export const ThreadDeletion = Schema.Struct({
   workers: Schema.Natural,
   worktree: Schema.NullOr(
     Schema.Struct({
       path: Schema.NonEmptyString,
-      state: Schema.Literals([
-        'Clean',
-        'UncommittedChanges',
-        'UnreachableCommits',
-        'Shared',
-        'Unavailable',
-      ]),
+      state: Schema.Literals(['Removable', 'Shared', 'Unavailable']),
+      losses: Schema.Array(WorktreeLoss),
     }),
   ),
 })
@@ -444,7 +442,7 @@ export const WorkspaceRpc = RpcGroup.make(
     error: WorkspaceError,
   }),
   Rpc.make('DeleteThread', {
-    payload: { id: ThreadId },
+    payload: { id: ThreadId, confirmed: ThreadDeletion },
     success: WorktreeOutcome,
     error: WorkspaceError,
   }),

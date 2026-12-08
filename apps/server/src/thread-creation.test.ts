@@ -16,6 +16,7 @@ import { localProjectFolders, ProjectFolders } from './project-folders.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
@@ -48,7 +49,14 @@ const scenario = Effect.gen(function* () {
     threadCreationLayer(
       () => provider.layer,
       () => root,
-    ).pipe(Layer.provide([catalog, execution, BunServices.layer])),
+    ).pipe(
+      Layer.provide([
+        catalog,
+        execution,
+        worktreeReclaimLayer(() => root).pipe(Layer.provide([catalog, BunServices.layer])),
+        BunServices.layer,
+      ]),
+    ),
     localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer])),
     catalog,
     localWorkspace(database),
