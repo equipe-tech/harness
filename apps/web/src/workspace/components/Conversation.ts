@@ -13,6 +13,7 @@ import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
 import { answerCard } from './AnswerCard.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
+import { SentImages } from './SentImages.ts'
 import { workBlock } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
@@ -74,6 +75,8 @@ const isActive = ({ status }: ThreadDetail) => status === 'Running' || status ==
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
+type Message = Extract<TimelineEntry, { _tag: 'Message' }>
+
 const answeredInPlace = (step: Work['steps'][number]) =>
   step._tag === 'Tool' &&
   step.kind === 'Question' &&
@@ -84,6 +87,27 @@ const workView = <M>(h: Html.H<M>, thread: ThreadDetail, work: Work) => {
   const steps = worker ? work.steps : work.steps.filter((step) => !answeredInPlace(step))
 
   return steps.length > 0 && workBlock(h, { ...work, steps }, isActive(thread), worker)
+}
+
+const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) => {
+  const bubble = h.p.class('message message-user').children(entry.text)
+  const attachments = entry.attachments ?? []
+
+  if (attachments.length === 0) {
+    return bubble.key(String(entry.sequence)).attrs({ 'aria-label': entry.role })
+  }
+
+  return h.div
+    .key(String(entry.sequence))
+    .class('message-sent')
+    .attrs({ role: 'group', 'aria-label': entry.role })
+    .children(
+      SentImages(h, {
+        key: `sent-images-${thread.id}-${entry.sequence}`,
+        props: { thread: thread.id, attachments },
+      }),
+      entry.text.trim().length > 0 && bubble,
+    )
 }
 
 const entryView = <M>(h: Html.H<M>, thread: ThreadDetail, entry: TimelineEntry) => {
@@ -109,14 +133,7 @@ const entryView = <M>(h: Html.H<M>, thread: ThreadDetail, entry: TimelineEntry) 
             .key(String(entry.sequence))
             .class('message message-assistant')
             .attrs({ 'aria-label': entry.role })
-        : h.p
-            .key(String(entry.sequence))
-            .class('message message-user')
-            .attrs({ 'aria-label': entry.role })
-            .children(
-              entry.text,
-              entry.attachments?.map(({ name }) => `\n${name}`),
-            )
+        : userMessage(h, thread, entry)
   }
 }
 

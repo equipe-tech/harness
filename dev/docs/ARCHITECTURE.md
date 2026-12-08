@@ -146,7 +146,7 @@ Appearance chooses the System, Light, or Dark theme and the New chat background:
 
 ### Input attachments
 
-The server keeps a private attachment store next to the thread database. The store publishes bytes by SHA-256 and registers an attachment ID derived from the name and digest. The thread history carries metadata, not bytes. The server checks that the requested thread references an attachment before returning its bytes. One projection selects inline images for the providers and context estimate. When a provider rejects an image before output, the loop records a withholding mark and repeats the request once. Later requests name the withheld files without reading them. See [ADR-0028](adr/0028-store-input-attachments-by-content.md).
+The server keeps a private attachment store next to the thread database. The store publishes bytes by SHA-256 and registers an attachment ID derived from the name and digest. The thread history carries metadata, not bytes. The workspace reader serves `GetThreadAttachment` and checks that the requested thread references an attachment before returning its bytes, so the read-only preview serves sample images too. The browser shows the images of a user message as a strip above its bubble and keeps each fetched image for the rest of the session. One projection selects inline images for the providers and context estimate. When a provider rejects an image before output, the loop records a withholding mark and repeats the request once. Later requests name the withheld files without reading them. See [ADR-0028](adr/0028-store-input-attachments-by-content.md).
 
 ### Provider meters
 

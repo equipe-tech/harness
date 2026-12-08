@@ -525,6 +525,38 @@ test('opens the conversation at its start time and follows each new user turn', 
     .toExist()
 })
 
+test('shows sent images outside the bubble and leaves out the bubble of an image-only message', () => {
+  const bubble = Locator.className('message-user')
+
+  scene({
+    ...thread,
+    timeline: [
+      {
+        _tag: 'Message',
+        sequence: 2,
+        role: 'User',
+        text: 'Here is the reopen screen.',
+        sentAt: null,
+        attachments: [imageAttachment],
+      },
+      {
+        _tag: 'Message',
+        sequence: 4,
+        role: 'User',
+        text: ' ',
+        sentAt: null,
+        attachments: [imageAttachment],
+      },
+    ],
+  })
+    .expect(HtmlLocator.role('group', { name: 'User' }))
+    .toHaveCount(2)
+    .expect(bubble)
+    .toHaveCount(1)
+    .expect(bubble)
+    .toHaveText('Here is the reopen screen.')
+})
+
 test('renders an assistant message as Markdown and keeps unsupported syntax as text', () => {
   const text = [
     '## Progress restored',
