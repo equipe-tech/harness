@@ -62,6 +62,8 @@ test('enlarges the sent image that the user clicks once the browser loads it', a
 
     yield* play.fire(thumbnail(second.name), 'load')
 
+    yield* play.expect(enlarge(imageAttachment.name)).toBeDisabled()
+
     yield* play.expect(dialog).toHaveCount(0)
 
     yield* play.click(enlarge(second.name))
