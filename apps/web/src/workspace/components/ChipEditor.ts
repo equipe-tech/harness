@@ -41,6 +41,7 @@ const chipFace = (document: Document, target: ChipTarget, label: string) =>
       mark: providerIconElement(document, provider),
       name: label.slice(1),
     }),
+    Skill: ({ name }) => ({ mark: iconElement(document, 'package'), name }),
   })
 
 const chipNodes = (document: Document): ChipNodes<ChipTarget> => ({

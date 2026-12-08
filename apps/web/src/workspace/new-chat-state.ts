@@ -22,12 +22,14 @@ import { openDrawer } from './components/ComposerDrawer.ts'
 import { CommandName, commandRows } from './composer-commands.ts'
 import type { ComposerCommand } from './composer-commands.ts'
 import { Caret, closedTrigger, Trigger } from './composer-trigger.ts'
-import { fileDrawer, fileQuery } from './file-mentions.ts'
+import { fileChip, fileDrawer, fileQuery } from './file-mentions.ts'
 import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
-import { MessageDraft } from './message-draft.ts'
+import { ChipTarget, MessageDraft } from './message-draft.ts'
 import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
+import { listsSkills, slashDrawer } from './skill-mentions.ts'
+import type { SkillList } from './skill-mentions.ts'
 
 const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
 
@@ -41,7 +43,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   HighlightedDrawerRow: { row: Schema.Int },
   ClosedDrawer: {},
   RanCommand: { name: CommandName },
-  PickedFile: { path: Schema.NonEmptyString },
+  PickedMention: { label: Schema.NonEmptyString, target: ChipTarget },
   AddedImages: { images: PickedImages },
   UploadedImage: { key: ImageKey, attachment: InputAttachment },
   FailedImage: { key: ImageKey, reason: Reason },
@@ -147,16 +149,12 @@ export const checkoutChoice = (
   return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
 }
 
-export const newChatFileSearch = (
-  model: NewChatModel,
-  loaded: {
-    readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
-    readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
-  },
-  initial: string | null,
-) => {
-  const query = fileQuery(model)
+type NewChatLoaded = {
+  readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
+  readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
+}
 
+const newChatScope = (model: NewChatModel, loaded: NewChatLoaded, initial: string | null) => {
   const project = AsyncResult.isSuccess(loaded.newChat)
     ? chosenProject(loaded.newChat.value, model, initial)
     : undefined
@@ -166,9 +164,30 @@ export const newChatFileSearch = (
     model,
   )
 
-  return query === undefined || project === undefined || checkout === undefined
+  return project === undefined || checkout === undefined
     ? undefined
-    : { scope: { _tag: 'NewChat' as const, project, checkout }, query }
+    : { _tag: 'NewChat' as const, project, checkout }
+}
+
+export const newChatFileSearch = (
+  model: NewChatModel,
+  loaded: NewChatLoaded,
+  initial: string | null,
+) => {
+  const query = fileQuery(model)
+  const scope = query === undefined ? undefined : newChatScope(model, loaded, initial)
+
+  return query === undefined || scope === undefined ? undefined : { scope, query }
+}
+
+export const newChatSkillList = (
+  model: NewChatModel,
+  loaded: NewChatLoaded,
+  initial: string | null,
+) => {
+  const scope = listsSkills(model) ? newChatScope(model, loaded, initial) : undefined
+
+  return scope === undefined ? undefined : { scope }
 }
 
 export const closedMenu = { open: null, search: '' }
@@ -237,22 +256,18 @@ export const newChatCommands: ReadonlyArray<
   },
 ]
 
-export const newChatDrawer = (model: NewChatModel, files: FileSearch) =>
+export const newChatDrawer = (model: NewChatModel, files: FileSearch, skills: SkillList) =>
   openDrawer<NewChatMessage>(
     model.sending ? closedTrigger : model.trigger,
     {
-      '/': (query) => ({
-        groups: [
-          {
-            label: 'Commands',
-            rows: commandRows(newChatCommands, model, query, (name) =>
-              NewChatMessage.RanCommand({ name }),
-            ),
-          },
-        ],
-        empty: 'No matching command',
-      }),
-      '@': () => fileDrawer(files, (path) => NewChatMessage.PickedFile({ path })),
+      '/': (query) =>
+        slashDrawer<NewChatMessage>(
+          commandRows(newChatCommands, model, query, (name) => NewChatMessage.RanCommand({ name })),
+          skills,
+          query,
+          NewChatMessage.PickedMention,
+        ),
+      '@': () => fileDrawer(files, (path) => NewChatMessage.PickedMention(fileChip(path))),
     },
     {
       highlighted: (row) => NewChatMessage.HighlightedDrawerRow({ row }),

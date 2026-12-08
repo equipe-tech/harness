@@ -31,6 +31,7 @@ import {
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
+import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
@@ -413,7 +414,12 @@ export const AppNoDeps = AppDef.make({
         navigation(h, { workspace, thread }, state),
         model.panelOpen && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
-        content(h, { workspace, thread, files: h.queries.files }, state, maximized),
+        content(
+          h,
+          { workspace, thread, files: h.queries.files, skills: h.queries.skills },
+          state,
+          maximized,
+        ),
         dock,
         deletionDialog(h, model.deletion, deletionThread(workspace, model.deletion), {
           closed: AppMessage.ClosedDeletion(),
@@ -431,6 +437,7 @@ export const App = AppNoDeps.pipe(
       WatchWorkspace.layer,
       GetThread.layer,
       SearchFiles.layer,
+      ListSkills.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
       UploadImage.layer,

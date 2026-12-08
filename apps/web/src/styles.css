@@ -1747,6 +1747,9 @@ textarea:focus-visible {
 .composer-drawer[data-trigger='@'] .composer-drawer-name {
   min-width: calc(var(--space-20) * 2 + var(--space-2));
 }
+.composer-drawer[data-trigger='/'] .icon + .composer-drawer-name {
+  min-width: calc(var(--space-20) - var(--control-icon));
+}
 .composer-drawer-name {
   flex: 0 1 auto;
   min-width: calc(var(--space-20) + var(--space-2));
@@ -1754,6 +1757,12 @@ textarea:focus-visible {
   font-family: var(--type-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.composer-drawer-aside {
+  flex: none;
+  color: var(--ink-text-faint);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
 }
 .composer-drawer-empty {
   flex-direction: row;

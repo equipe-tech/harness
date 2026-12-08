@@ -114,7 +114,7 @@ const userText = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry
           File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path)),
           Worker: ({ thread: worker }) =>
             mentionChip(h, workerIcon(h, workers, worker), part.label.slice(1)),
-          Skill: () => mentionChip(h, icon(h, 'fileCode'), part.label),
+          Skill: ({ name }) => mentionChip(h, icon(h, 'package'), name),
         }),
   )
 

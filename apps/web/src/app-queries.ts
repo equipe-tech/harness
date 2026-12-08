@@ -5,10 +5,12 @@ import { AsyncResult } from 'effect/reactivity'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
+import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { isArchived, isWorker } from './workspace/components/Sidebar.ts'
 import { fileQuery } from './workspace/file-mentions.ts'
+import { listsSkills } from './workspace/skill-mentions.ts'
 import { shownWorker } from './workspace/worker-panel.ts'
 
 const listed = (workspace: Workspace, id: ThreadId | null) =>
@@ -107,6 +109,31 @@ export const workspaceQueries = {
       }
     }) => threadFileSearch(model, queries.thread),
   },
+  skills: {
+    query: ListSkills,
+    dropPrevious: true as const,
+    args: ({
+      model,
+      queries,
+    }: {
+      readonly model: AppModel
+      readonly queries: {
+        readonly thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
+      }
+    }) => threadSkillList(model, queries.thread),
+  },
+}
+
+export const threadSkillList = (
+  model: Pick<AppModel, 'drafts'>,
+  thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
+) => {
+  const id = shownThread(thread)
+  const draft = id === null ? undefined : model.drafts[id]
+
+  return id !== null && draft !== undefined && listsSkills(draft)
+    ? { scope: { _tag: 'Thread' as const, id } }
+    : undefined
 }
 
 const threadFileSearch = (

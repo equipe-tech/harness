@@ -116,3 +116,16 @@ test('sends a file chip as a file mention and leaves the images to the image chi
     { start: 5, end: 18, target: { _tag: 'File', path: 'src/quote.ts' } },
   ])
 })
+
+test('sends a skill chip by name and source without a path', () => {
+  const message = {
+    text: 'Run /testing now',
+    mentions: [
+      { start: 4, end: 12, target: ChipTarget.Skill({ name: 'testing', source: 'Project' }) },
+    ],
+  }
+
+  expect(submittedMentions({ ...blankDraft, message })).toEqual([
+    { start: 4, end: 12, target: { _tag: 'Skill', name: 'testing', source: 'Project' } },
+  ])
+})

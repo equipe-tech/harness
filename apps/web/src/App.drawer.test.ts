@@ -73,6 +73,7 @@ const emptied = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages
 test('opens Commands on a slash, moves with the arrows, and runs the active row on Enter', () => {
   const view = scene({ ...thread, status: 'Running', runId })
     .mounted(ChipEditor, edited('/'))
+    .loaded('skills', [])
     .expect(rows)
     .toHaveCount(2)
     .expect(active)
@@ -104,6 +105,7 @@ test('opens Commands on a slash, moves with the arrows, and runs the active row 
 test('filters the rows, shows one line when nothing matches, and sends that text on Enter', () => {
   const view = scene(thread)
     .mounted(ChipEditor, edited('Then /AR'))
+    .loaded('skills', [])
     .expect(rows)
     .toHaveCount(1)
     .expect(active)
@@ -111,7 +113,7 @@ test('filters the rows, shows one line when nothing matches, and sends that text
     .mounted(ChipEditor, edited('Then /depl'))
     .expect(commands)
     .toBeAbsent()
-    .expect(Locator.text('No matching command'))
+    .expect(Locator.text('No matching command or skill'))
     .toExist()
     .keydown(draft, 'Enter')
     .expectExact(SendThreadInput)
@@ -122,6 +124,7 @@ test('filters the rows, shows one line when nothing matches, and sends that text
 test('runs the active row on Tab and any row on a click that keeps the focus in the field', () => {
   const tabbed = scene(thread)
     .mounted(ChipEditor, edited('Fix it /'))
+    .loaded('skills', [])
     .keydown(draft, 'ArrowDown')
     .keydown(draft, 'Tab')
     .fire(draft, 'keyup', release('Tab'))
@@ -131,6 +134,7 @@ test('runs the active row on Tab and any row on a click that keeps the focus in 
 
   const clicked = scene({ ...thread, status: 'Running', runId })
     .mounted(ChipEditor, edited('/'))
+    .loaded('skills', [])
     .fire(row('/new'), 'mousedown')
 
   expect(clicked.defaultPrevented).toBe(true)
@@ -148,6 +152,7 @@ test('stays closed inside a word, and closes on Escape until the caret leaves th
     .expect(commands)
     .toBeAbsent()
     .mounted(ChipEditor, edited('Fix /mo'))
+    .loaded('skills', [])
     .expect(commands)
     .toExist()
     .keydown(draft, 'Escape')
@@ -180,6 +185,7 @@ test('opens the model menu of the thread and removes the typed command', () => {
         caret: { start: 7, end: 7 },
       }),
     )
+    .loaded('skills', [])
     .send(AppMessage.RanCommand({ id, name: 'model' }))
 
   expect([story.model.modelMenu, story.model.drafts[id]?.message.text]).toEqual([id, 'Use '])
@@ -400,4 +406,107 @@ test('shows a sent worker mention as a chip with the provider icon and the worke
     .toHaveText(`Ask ${workerTitle} to rerun`)
     .expect(Locator.inside(HtmlLocator.role('paragraph'), Locator.className('provider-codex')))
     .toExist()
+})
+
+const skills = [
+  { name: 'testing', description: 'Choose test layers', source: 'Project' as const },
+  { name: 'unslop', description: 'Cut AI tells from any writing', source: 'Personal' as const },
+]
+
+const testingLabel = '/testing'
+
+const withTestingChip = (before: string) => ({
+  text: `${before}${testingLabel} `,
+  mentions: [
+    {
+      start: before.length,
+      end: before.length + testingLabel.length,
+      target: ChipTarget.Skill({ name: 'testing', source: 'Project' }),
+    },
+  ],
+})
+
+test('lists the skills of the thread after Commands, filters both, and picks the active skill', () => {
+  const view = scene({ ...thread, status: 'Running', runId })
+    .mounted(ChipEditor, edited('Run /'))
+    .loaded('skills', skills)
+
+  expect(view.queryInfo.find(({ name }) => name === 'skills')?.args).toEqual({
+    scope: { _tag: 'Thread', id },
+  })
+
+  view
+    .expect(HtmlLocator.role('listbox', { name: 'Commands, Skills' }))
+    .toExist()
+    .expect(rows)
+    .toHaveCount(4)
+    .expect(Locator.and(rows, Locator.text('/testingChoose test layersProject')))
+    .toExist()
+    .expect(Locator.and(rows, Locator.text('/unslopCut AI tells from any writingPersonal')))
+    .toExist()
+    .mounted(ChipEditor, edited('Run /st'))
+    .expect(rows)
+    .toHaveCount(2)
+    .expect(active)
+    .toHaveText(/^\/stop/)
+    .keydown(draft, 'ArrowDown')
+    .expect(active)
+    .toHaveText(/^\/testing/)
+    .keydown(draft, 'Enter')
+    .fire(draft, 'keyup', release('Enter'))
+    .expectMount(
+      ChipEditor({ value: withTestingChip('Run '), readOnly: false, acceptsImages: false }),
+    )
+    .expect(HtmlLocator.role('listbox'))
+    .toBeAbsent()
+})
+
+test('picks a skill by click and shows a sent skill mention as a chip with its name', () => {
+  const sent = scene(thread)
+    .mounted(ChipEditor, edited('/'))
+    .loaded('skills', skills)
+    .click(row('/testing'))
+    .expectMount(ChipEditor({ value: withTestingChip(''), readOnly: false, acceptsImages: false }))
+    .keydown(draft, 'Enter')
+    .expectExact(SendThreadInput)
+
+  expect(sent.pending.at(-1)?.command.args).toMatchObject({
+    id,
+    text: `${testingLabel} `,
+    mentions: [
+      {
+        start: 0,
+        end: testingLabel.length,
+        target: { _tag: 'Skill', name: 'testing', source: 'Project' },
+      },
+    ],
+  })
+
+  scene({
+    ...thread,
+    sequence: 1,
+    timeline: [
+      {
+        _tag: 'Message',
+        sequence: 1,
+        role: 'User',
+        text: `Run ${testingLabel} now`,
+        mentions: [
+          {
+            start: 4,
+            end: 4 + testingLabel.length,
+            target: {
+              _tag: 'Skill',
+              name: 'testing',
+              source: 'Project',
+              path: '/work/harness/.agents/skills/testing/SKILL.md',
+            },
+          },
+        ],
+        sentAt: null,
+      },
+    ],
+  })
+    .expect(HtmlLocator.role('paragraph'))
+    .toHaveText('Run testing now')
 })

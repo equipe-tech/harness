@@ -1,4 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { SkillSource } from '@harness/contracts/mention'
 import { ProviderName } from '@harness/contracts/provider-account'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
@@ -9,6 +10,7 @@ export const ChipTarget = UiSchema.TaggedEnum({
   Image: PickedImage.fields,
   File: { path: Schema.NonEmptyString },
   Worker: { thread: ThreadId, provider: ProviderName },
+  Skill: { name: Schema.NonEmptyString, source: SkillSource },
 })
 
 export type ChipTarget = typeof ChipTarget.Type

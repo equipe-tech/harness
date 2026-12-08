@@ -1,5 +1,5 @@
 import { mentionsFit } from '@harness/contracts/mention'
-import type { Mention } from '@harness/contracts/mention'
+import type { SubmittedMention } from '@harness/contracts/mention'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 
 import { addedImages, removedImage } from './attachment-draft.ts'
@@ -57,27 +57,26 @@ export const submittedMentions = (draft: Pick<ChipDraft, 'message' | 'images'>) 
     ),
   )
 
-  return draft.message.mentions.flatMap(({ start, end, target }): ReadonlyArray<Mention> => {
-    if (target._tag === 'File') {
-      const mention: Mention = { start, end, target: { _tag: 'File', path: target.path } }
+  return draft.message.mentions.flatMap(
+    ({ start, end, target }): ReadonlyArray<SubmittedMention> => {
+      const attachment = isImage(target) ? uploaded.get(target.key) : undefined
 
-      return mentionsFit(text, [mention], []) ? [mention] : []
-    }
+      const submitted: SubmittedMention['target'] | undefined = ChipTarget.match(target, {
+        Image: () => attachment && { _tag: 'Image' as const, attachmentId: attachment.id },
+        File: ({ path }) => ({ _tag: 'File' as const, path }),
+        Worker: ({ thread }) => ({ _tag: 'Worker' as const, thread }),
+        Skill: ({ name, source }) => ({ _tag: 'Skill' as const, name, source }),
+      })
 
-    if (target._tag === 'Worker') {
-      const mention: Mention = { start, end, target: { _tag: 'Worker', thread: target.thread } }
+      if (submitted === undefined) {
+        return []
+      }
 
-      return mentionsFit(text, [mention], []) ? [mention] : []
-    }
+      const mention = { start, end, target: submitted }
 
-    const attachment = uploaded.get(target.key)
-
-    if (attachment === undefined) {
-      return []
-    }
-
-    const mention: Mention = { start, end, target: { _tag: 'Image', attachmentId: attachment.id } }
-
-    return mentionsFit(text, [mention], [attachment]) ? [mention] : []
-  })
+      return mentionsFit(text, [mention], attachment === undefined ? [] : [attachment])
+        ? [mention]
+        : []
+    },
+  )
 }
