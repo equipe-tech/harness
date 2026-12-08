@@ -8,7 +8,7 @@ import { Effect, FileSystem, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
-import { QuotaLedger, readQuota } from './quota-ledger.ts'
+import { QuotaLedger, readQuota, readQuotaWindows } from './quota-ledger.ts'
 
 const first = { provider: 'fixture', account: 'first' }
 const second = { provider: 'fixture', account: 'second' }
@@ -140,4 +140,38 @@ test('reports an account at its limit for one provider only until that window re
     { codex: [], claude: ['shared'] },
     { codex: [], claude: [] },
   ])
+})
+
+test('lists an account quota window until its exact reset time', async () => {
+  const reads = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
+    const { observe } = yield* Effect.provide(QuotaLedger, ledger)
+
+    yield* observe({ ...first, window: 300, usedPercent: 100, resetsAt: 5000, observedAt: 10 })
+
+    return yield* Effect.gen(function* () {
+      const read = readQuotaWindows(yield* SqlClient.SqlClient)
+
+      yield* TestClock.setTime(4999)
+
+      const before = yield* read(first)
+
+      yield* TestClock.setTime(5000)
+
+      const atReset = yield* read(first)
+
+      return { before, atReset }
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, readonly: true })))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+    Effect.runPromise,
+  )
+
+  expect(reads).toEqual({
+    before: [{ window: 300, usedPercent: 100, resetsAt: 5000, observedAt: 10 }],
+    atReset: [],
+  })
 })

@@ -1,5 +1,5 @@
 import { Layer, Schema } from 'effect'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Dialog, makeRadioGroup, makeSelect } from 'effect/ui/kit'
 
@@ -25,12 +25,15 @@ import type { Background, BackgroundFraming, BackgroundLevel } from '../backgrou
 import { Preferences, Theme } from '../preferences.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
 import { settingsSelect } from './SettingsSelect.ts'
+import { MeasureSheetRatio } from './SheetRatio.ts'
 
 const ThemeGroup = makeRadioGroup({ value: Theme })
 
 const EffectSelect = makeSelect({ value: BackgroundEffect })
 
 const RangeFill = styleVariables('RangeFill')
+
+const CropRatio = styleVariables('CropRatio')
 
 const effects = BackgroundEffect.literals.map((value) => ({ value, label: value }))
 
@@ -57,13 +60,13 @@ const Files = Schema.Array(Schema.instanceOf(File))
 
 export const AppearancePageEvents = UiSchema.TaggedEnum({
   RequestedPreferences: { preferences: Preferences },
-  ChangedImage: { url: Schema.NullOr(Schema.String) },
+  ChangedImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
 })
 
 export const AppearancePageMessage = UiSchema.TaggedEnum({
   PickedTheme: { theme: Theme },
   ChoseImage: { files: Files },
-  SavedImage: { url: Schema.String },
+  SavedImage: { image: Schema.instanceOf(Blob) },
   FailedImage: { reason: BackgroundImageFailure },
   ClickedRemoveImage: {},
   ChangedEffectMenu: { open: Schema.Boolean },
@@ -74,6 +77,7 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
   MovedFraming: { key: FramingKey, value: Schema.Number },
   ClosedCrop: {},
   AppliedCrop: {},
+  MeasuredSheet: { ratio: Schema.Number },
 })
 
 export const AppearancePageModel = Schema.Struct({
@@ -81,6 +85,7 @@ export const AppearancePageModel = Schema.Struct({
   reading: Schema.Boolean,
   failure: Schema.NullOr(BackgroundImageFailure),
   crop: Schema.NullOr(Framing),
+  sheetRatio: Schema.Number,
 })
 
 type AppearancePageMessage = typeof AppearancePageMessage.Type
@@ -89,7 +94,8 @@ type H = Html.H<AppearancePageMessage>
 
 const failureText: Record<BackgroundImageFailure, string> = {
   Unreadable: 'Could not read that image. Choose a PNG, JPEG, WebP, or GIF file.',
-  TooLarge: 'The browser could not store that image. Choose a smaller one.',
+  TooLarge: 'That image is too large. Choose one under 32 MB and 40 megapixels.',
+  Unstorable: 'The browser could not store that image. Choose a smaller one.',
 }
 
 const themeWindow = (h: H) =>
@@ -198,7 +204,7 @@ const imageInput = (h: H, label: string, glyph: IconName) =>
         .on('change', ({ files }) => AppearancePageMessage.ChoseImage({ files })),
     )
 
-const imageRow = (h: H, image: string | null, reading: boolean) =>
+const imageRow = (h: H, image: Blob | null, reading: boolean) =>
   h.div.class('settings-row').children(
     h.span.class('settings-row-title').children('Dashboard background'),
     h.div.class('settings-row-control background-actions').children(
@@ -234,15 +240,22 @@ const imageRow = (h: H, image: string | null, reading: boolean) =>
 
 const previewComposer = (h: H) =>
   h.div
-    .class('backdrop-preview-composer composer composer-raised')
+    .class('backdrop-preview-composer composer')
     .children(
-      h.span.class('backdrop-preview-placeholder').children('Ask anything'),
       h.div
-        .class('backdrop-preview-bar')
-        .children(icon(h, 'plus'), h.span.class('backdrop-preview-send').children(icon(h, 'send'))),
+        .class('backdrop-preview-field composer-raised')
+        .children(
+          h.span.class('backdrop-preview-placeholder').children('Ask anything'),
+          h.div
+            .class('backdrop-preview-bar')
+            .children(
+              icon(h, 'plus'),
+              h.span.class('backdrop-preview-send').children(icon(h, 'send')),
+            ),
+        ),
     )
 
-const previewRow = (h: H, background: Background, image: string) =>
+const previewRow = (h: H, background: Background, image: Blob) =>
   h.div.class('settings-row backdrop-preview-row').children(
     h.div
       .class('backdrop-preview')
@@ -253,7 +266,7 @@ const previewRow = (h: H, background: Background, image: string) =>
 
 const cropped = (crop: Framing): Background => ({ ...defaultBackground, bottomFade: 0, ...crop })
 
-const cropDialog = (h: H, image: string | null, crop: Framing | null) =>
+const cropDialog = (h: H, image: Blob | null, crop: Framing | null, ratio: number) =>
   Dialog(h, {
     key: 'background-crop',
     props: { open: crop !== null && image !== null },
@@ -275,10 +288,15 @@ const cropDialog = (h: H, image: string | null, crop: Framing | null) =>
                 image !== null &&
                 h.div.class('dialog-body crop-body').children(
                   h.div
-                    .class('crop-frame')
-                    .attr('data-backdrop', '')
-                    .onMount(paintBackdrop(cropped(crop), image))
-                    .children(backdrop(h, cropped(crop), image)),
+                    .class('crop-stage')
+                    .onMount(CropRatio({ variables: { '--crop-ratio': `${ratio}` } }))
+                    .children(
+                      h.div
+                        .class('crop-frame')
+                        .attr('data-backdrop', '')
+                        .onMount(paintBackdrop(cropped(crop), image))
+                        .children(backdrop(h, cropped(crop), image)),
+                    ),
                   h.div
                     .class('settings-rows')
                     .children(
@@ -317,12 +335,21 @@ const framingOf = ({ zoom, focusX, focusY }: Background): Framing => ({ zoom, fo
 
 export const AppearancePageNoDeps = Html.component({
   name: 'AppearancePage',
-  props: Schema.Struct({ preferences: Preferences, image: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({
+    preferences: Preferences,
+    image: Schema.NullOr(Schema.instanceOf(Blob)),
+  }),
   model: AppearancePageModel,
   message: AppearancePageMessage,
   events: AppearancePageEvents,
 }).make({
-  init: () => ({ effectMenu: false, reading: false, failure: null, crop: null }),
+  init: () => ({
+    effectMenu: false,
+    reading: false,
+    failure: null,
+    crop: null,
+    sheetRatio: 16 / 9,
+  }),
   update: {
     PickedTheme: ($, { theme }) =>
       $.emit(
@@ -336,32 +363,26 @@ export const AppearancePageNoDeps = Html.component({
         : $.evolve({ reading: true, failure: null }).run(
             SaveBackgroundImage.make({ file }).pipe(
               Command.match({
-                onSuccess: (url) => AppearancePageMessage.SavedImage({ url }),
+                onSuccess: (image) => AppearancePageMessage.SavedImage({ image }),
                 onFailure: (reason) => AppearancePageMessage.FailedImage({ reason }),
               }),
             ),
           ),
-    SavedImage: ($, { url }) =>
-      $.evolve({ reading: false })
-        .emit(AppearancePageEvents.ChangedImage({ url }))
+    SavedImage: ($, { image }) =>
+      $.evolve({ reading: false, crop: null })
+        .emit(AppearancePageEvents.ChangedImage({ image }))
         .emit(withBackground($.props.preferences, framingOf(defaultBackground))),
     FailedImage: ($, { reason }) => $.evolve({ reading: false, failure: reason }),
     ClickedRemoveImage: ($) =>
-      $.evolve({ failure: null })
-        .emit(AppearancePageEvents.ChangedImage({ url: null }))
+      $.evolve({ failure: null, crop: null })
+        .emit(AppearancePageEvents.ChangedImage({ image: null }))
         .run(RemoveBackgroundImage.make().pipe(Command.asNoop)),
     ChangedEffectMenu: ($, { open }) => $.evolve({ effectMenu: open }),
     PickedEffect: ($, { effect }) =>
       $.evolve({ effectMenu: false }).emit(withBackground($.props.preferences, { effect })),
     MovedLevel: ($, { level, value }) =>
       $.emit(withBackground($.props.preferences, { [level]: value })),
-    ClickedReset: ($) =>
-      $.emit(
-        withBackground($.props.preferences, {
-          ...defaultBackground,
-          ...framingOf($.props.preferences.background),
-        }),
-      ),
+    ClickedReset: ($) => $.emit(withBackground($.props.preferences, defaultBackground)),
     OpenedCrop: ($) => $.evolve({ crop: framingOf($.props.preferences.background) }),
     MovedFraming: ($, { key, value }) =>
       $.evolve({ crop: (crop) => (crop === null ? crop : { ...crop, [key]: value }) }),
@@ -370,65 +391,73 @@ export const AppearancePageNoDeps = Html.component({
       $.model.crop === null
         ? $.model
         : $.evolve({ crop: null }).emit(withBackground($.props.preferences, $.model.crop)),
+    MeasuredSheet: ($, { ratio }) => $.evolve({ sheetRatio: ratio }),
   },
   view: (h, model) => {
     const { preferences, image } = h.props
     const { background } = preferences
 
-    return h.div.class('settings-page').children(
-      h.h1.class('settings-title').children('Appearance'),
-      themeSection(h, preferences.theme),
-      h.section
-        .class('settings-section')
-        .attr('aria-labelledby', 'settings-background')
-        .children(
-          h.h2
-            .class('settings-section-title')
-            .attr('id', 'settings-background')
-            .children('Background'),
-          h.div.class('settings-rows').children(
-            imageRow(h, image, model.reading),
-            model.failure !== null &&
-              h.p
-                .class('settings-row settings-row-error')
-                .attr('role', 'alert')
-                .children(failureText[model.failure]),
-            h.div.class('settings-row').children(
-              h.span
-                .class('settings-row-title')
-                .attr('id', 'background-effect')
-                .children('Background effect'),
-              settingsSelect(h, EffectSelect, {
-                key: 'background-effect',
-                labelledBy: 'background-effect',
-                open: model.effectMenu,
-                value: background.effect,
-                items: effects,
-                picked: (effect) => AppearancePageMessage.PickedEffect({ effect }),
-                changedOpen: (open) => AppearancePageMessage.ChangedEffectMenu({ open }),
-              }),
-            ),
-            image !== null && previewRow(h, background, image),
-            ...backgroundLevelOrder.map((level: BackgroundLevel) =>
-              rangeRow(
-                h,
-                `background-${level}`,
-                backgroundLevels[level],
-                background[level],
-                (value) => AppearancePageMessage.MovedLevel({ level, value }),
+    return h.div
+      .class('settings-page')
+      .onMount(
+        MeasureSheetRatio().pipe(
+          Mount.map((ratio) => AppearancePageMessage.MeasuredSheet({ ratio })),
+        ),
+      )
+      .children(
+        h.h1.class('settings-title').children('Appearance'),
+        themeSection(h, preferences.theme),
+        h.section
+          .class('settings-section')
+          .attr('aria-labelledby', 'settings-background')
+          .children(
+            h.h2
+              .class('settings-section-title')
+              .attr('id', 'settings-background')
+              .children('Background'),
+            h.div.class('settings-rows').children(
+              imageRow(h, image, model.reading),
+              model.failure !== null &&
+                h.p
+                  .class('settings-row settings-row-error')
+                  .attr('role', 'alert')
+                  .children(failureText[model.failure]),
+              h.div.class('settings-row').children(
+                h.span
+                  .class('settings-row-title')
+                  .attr('id', 'background-effect')
+                  .children('Background effect'),
+                settingsSelect(h, EffectSelect, {
+                  key: 'background-effect',
+                  labelledBy: 'background-effect',
+                  open: model.effectMenu,
+                  value: background.effect,
+                  items: effects,
+                  picked: (effect) => AppearancePageMessage.PickedEffect({ effect }),
+                  changedOpen: (open) => AppearancePageMessage.ChangedEffectMenu({ open }),
+                }),
+              ),
+              image !== null && previewRow(h, background, image),
+              ...backgroundLevelOrder.map((level: BackgroundLevel) =>
+                rangeRow(
+                  h,
+                  `background-${level}`,
+                  backgroundLevels[level],
+                  background[level],
+                  (value) => AppearancePageMessage.MovedLevel({ level, value }),
+                ),
+              ),
+              h.div.class('settings-row settings-row-end').children(
+                h.button
+                  .class(buttonClass({ variant: 'ghost', size: 'sm' }))
+                  .attr('type', 'button')
+                  .on('click', AppearancePageMessage.ClickedReset())
+                  .children('Reset to defaults'),
               ),
             ),
-            h.div.class('settings-row settings-row-end').children(
-              h.button
-                .class(buttonClass({ variant: 'ghost', size: 'sm' }))
-                .attr('type', 'button')
-                .on('click', AppearancePageMessage.ClickedReset())
-                .children('Reset to defaults'),
-            ),
           ),
-        ),
-      cropDialog(h, image, model.crop),
-    )
+        cropDialog(h, image, model.crop, model.sheetRatio),
+      )
   },
 })
 

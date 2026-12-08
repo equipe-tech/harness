@@ -349,6 +349,34 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('keeps the New chat draft while Settings is open', async () => {
+  const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
+
+    yield* play.type(draft, 'Plan the release')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Settings' }))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Close Settings' }))
+
+    yield* play.expect(draft).toHaveValue('Plan the release')
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 const workerId = ThreadId.make('mounted-worker')
 const workerNote = 'Reading src/api.'
 const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })

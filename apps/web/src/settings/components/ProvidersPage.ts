@@ -13,7 +13,7 @@ import { icon, providerIcon } from '#components/Icon'
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { AddAccount, MakeDefaultAccount, SignOutAccount } from '../provider-accounts.ts'
-import { limitReached } from '../quota-window.ts'
+import { currentWindows, limitReached } from '../quota-window.ts'
 import { accountMenu } from './AccountMenu.ts'
 import type { AccountAction } from './AccountMenu.ts'
 import { compactQuota } from './QuotaMeter.ts'
@@ -58,29 +58,35 @@ type View = {
 
 const accountKey = ({ provider, id }: Pick<AccountUsage, 'provider' | 'id'>) => `${provider}:${id}`
 
-const accountRow = (h: Html.H<Message>, account: AccountUsage, index: number, view: View) =>
-  h.li
+const accountRow = (
+  h: Html.H<Message>,
+  account: AccountUsage,
+  index: number | null,
+  view: View,
+) => {
+  const windows = currentWindows(account.windows, view.now)
+  const title = index === null ? 'Unlisted account' : account.label
+
+  return h.li
     .key(account.id)
     .class('settings-row account-row')
     .children(
       h.div
         .class('account-identity')
         .children(
-          h.span.class('settings-row-title settings-strong truncate').children(account.label),
+          h.span.class('settings-row-title settings-strong truncate').children(title),
           index === 0 && h.span.class(badgeClass({ size: 'sm' })).children('Default'),
-          limitReached(account.windows) &&
+          limitReached(windows) &&
             h.span
               .class(badgeClass({ size: 'sm', variant: 'destructive' }))
               .children('Limit reached'),
         ),
-      account.windows.length > 0 &&
+      windows.length > 0 &&
         h.div
           .class('account-quota')
-          .children(
-            account.windows.map((quota) => compactQuota(h, quota, view.now, account.label)),
-          ),
+          .children(windows.map((quota) => compactQuota(h, quota, view.now, title))),
       view.live &&
-        account.id !== '' &&
+        index !== null &&
         accountMenu(h, {
           id: `account-menu-${account.provider.toLowerCase()}-${index}`,
           label: account.label,
@@ -97,6 +103,7 @@ const accountRow = (h: Html.H<Message>, account: AccountUsage, index: number, vi
             }),
         }),
     )
+}
 
 const addAccountButton = (h: Html.H<Message>, provider: Provider, primary: boolean) =>
   h.button
@@ -112,6 +119,8 @@ const providerSection = (
   view: View,
 ) => {
   const accounts = usage.accounts.filter((account) => account.provider === provider)
+  const listed = accounts.filter(({ id }) => id !== '')
+  const unlisted = accounts.filter(({ id }) => id === '')
   const heading = `provider-${provider.toLowerCase()}`
 
   return h.section
@@ -126,22 +135,20 @@ const providerSection = (
             .class('settings-section-title provider-title')
             .attr('id', heading)
             .children(providerIcon(h, provider), provider),
-          view.live && accounts.length > 0 && addAccountButton(h, provider, false),
+          view.live && listed.length > 0 && addAccountButton(h, provider, false),
         ),
-      accounts.length > 0
-        ? h.ul
-            .class('settings-rows')
-            .children(accounts.map((account, index) => accountRow(h, account, index, view)))
-        : h.div
-            .class('settings-rows')
-            .children(
-              h.div
-                .class('settings-row settings-row-empty')
-                .children(
-                  h.p.children('No accounts yet'),
-                  view.live && addAccountButton(h, provider, true),
-                ),
-            ),
+      h.ul.class('settings-rows').children(
+        listed.length > 0
+          ? listed.map((account, index) => accountRow(h, account, index, view))
+          : h.li
+              .key('empty')
+              .class('settings-row settings-row-empty')
+              .children(
+                h.p.children('No accounts yet'),
+                view.live && addAccountButton(h, provider, true),
+              ),
+        unlisted.map((account) => accountRow(h, account, null, view)),
+      ),
     )
 }
 

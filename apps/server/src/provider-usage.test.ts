@@ -5,6 +5,7 @@ import { BunServices } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { Effect, FileSystem, Layer } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { providerUsage } from './provider-usage.ts'
 
@@ -59,5 +60,61 @@ test('lists every connected account with its unexpired quota windows', async () 
         windows: [{ window: 300, usedPercent: 100, resetsAt: later, observedAt: 1 }],
       },
     ],
+  })
+})
+
+const withLedger = <A, E>(
+  run: (
+    filename: string,
+    observe: (provider: string, account: string) => Effect.Effect<void, unknown>,
+  ) => Effect.Effect<A, E, SqlClient.SqlClient>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
+    const quota = yield* QuotaLedger.pipe(Effect.provide(Layer.succeedContext(ledger)))
+
+    return yield* run(filename, (provider, account) =>
+      quota.observe({
+        provider,
+        account,
+        window: 300,
+        usedPercent: 100,
+        resetsAt: later,
+        observedAt: 1,
+      }),
+    ).pipe(Effect.provide(SqliteClient.layer({ filename })))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+test('lists only the connected Claude account when anonymous Claude usage exists', async () => {
+  const usage = await withLedger((_filename, observe) =>
+    observe('Claude', '').pipe(
+      Effect.andThen(providerUsage([{ provider: 'Claude', id: 'studio', label: 'Studio' }])),
+    ),
+  )
+
+  expect(usage).toEqual({
+    accounts: [{ provider: 'Claude', id: 'studio', label: 'Studio', windows: [] }],
+  })
+})
+
+test('keeps connected accounts and marks their quota unavailable when the ledger cannot be read', async () => {
+  const usage = await withLedger((_filename, observe) =>
+    Effect.gen(function* () {
+      yield* observe('Codex', 'work')
+
+      const sql = yield* SqlClient.SqlClient
+
+      yield* sql`DROP TABLE provider_quota`
+
+      yield* sql`CREATE TABLE provider_quota (provider TEXT)`
+
+      return yield* providerUsage([{ provider: 'Codex', id: 'work', label: 'work@example.com' }])
+    }),
+  )
+
+  expect(usage).toEqual({
+    accounts: [{ provider: 'Codex', id: 'work', label: 'work@example.com', windows: null }],
   })
 })
