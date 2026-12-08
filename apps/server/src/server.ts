@@ -16,6 +16,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import { GitHubConnection } from './github-connection.ts'
+import { MentionSources } from './mention-sources.ts'
 import type { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -113,6 +114,7 @@ type ServeOptions = {
   readonly token?: Redacted.Redacted<string>
   readonly workspace: Layer.Layer<WorkspaceReader>
   readonly folders: Layer.Layer<ProjectFolders>
+  readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
   readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
   readonly archive?: Layer.Layer<ThreadArchive, never, ThreadExecution>
@@ -175,7 +177,11 @@ export const serveWorkspace = (options: ServeOptions) =>
     const runtime = workspaceHandlers(live).pipe(
       Layer.provide([creation, archive, deletion, accounts, github]),
       Layer.provideMerge(execution),
-      Layer.provide([options.workspace, options.folders]),
+      Layer.provide([
+        options.workspace,
+        options.folders,
+        options.sources ?? MentionSources.unavailable,
+      ]),
     )
 
     const rpc = Layer.mergeAll(

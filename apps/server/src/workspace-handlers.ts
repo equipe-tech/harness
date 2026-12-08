@@ -3,6 +3,7 @@ import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contrac
 import { Effect, Layer, Option } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
+import { MentionSources } from './mention-sources.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -25,6 +26,7 @@ export const workspaceHandlers = (live: boolean) =>
         const deletion = yield* ThreadDeletion
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
+        const sources = yield* MentionSources
 
         const changed = (id: ThreadId) =>
           Effect.sync(() => execution.changes.publish(id, 'Durable'))
@@ -65,6 +67,7 @@ export const workspaceHandlers = (live: boolean) =>
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: ({ path }) => folders.add(path),
           GetProjectCheckout: ({ project }) => folders.checkout(project),
+          SearchFiles: sources.searchFiles,
           CreateThread: (request) => creation.create(request).pipe(Effect.tap(changed)),
           ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.tap(changed(id))),
           UnarchiveThread: ({ id }) => archive.unarchive(id).pipe(Effect.tap(changed(id))),

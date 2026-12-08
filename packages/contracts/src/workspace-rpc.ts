@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
+import { Checkout } from './checkout.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
@@ -12,6 +13,7 @@ import {
   AttachmentUpload,
   InputAttachment,
 } from './input-attachment.ts'
+import { SearchFiles } from './mention-sources.ts'
 import { Mention } from './mention.ts'
 import {
   AccountChoice,
@@ -339,15 +341,6 @@ export const ProjectCheckout = Schema.Struct({
 
 export type ProjectCheckout = typeof ProjectCheckout.Type
 
-export const Checkout = Schema.TaggedUnion({
-  Current: {},
-  Branch: { branch: Schema.NonEmptyString },
-  NewWorktree: { base: Schema.NonEmptyString },
-  Worktree: { path: Schema.NonEmptyString },
-})
-
-export type Checkout = typeof Checkout.Type
-
 export const CreateThread = Schema.Struct({
   inputId: SubmitThreadInput.fields.inputId,
   text: SubmitThreadInput.fields.text,
@@ -362,6 +355,8 @@ export const CreateThread = Schema.Struct({
 }).check(inputContent)
 
 export type CreateThread = typeof CreateThread.Type
+
+export { Checkout } from './checkout.ts'
 
 export const ThreadOutput = Schema.TaggedUnion({
   EventAppended: { event: ThreadEvent },
@@ -445,6 +440,11 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetProjectCheckout', {
     payload: { project: Schema.NonEmptyString },
     success: ProjectCheckout,
+    error: WorkspaceError,
+  }),
+  Rpc.make('SearchFiles', {
+    payload: SearchFiles,
+    success: Schema.Array(Schema.NonEmptyString),
     error: WorkspaceError,
   }),
   Rpc.make('CreateThread', {

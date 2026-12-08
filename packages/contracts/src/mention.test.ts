@@ -50,6 +50,28 @@ test('rejects a range that splits a surrogate pair even when the label matches',
   expect(mentionsFit(`${highHalf.name}x`, [image(0, 9, highHalf.id)], [highHalf])).toBe(true)
 })
 
+const file = (start: number, end: number, path: string): Mention => ({
+  start,
+  end,
+  target: { _tag: 'File', path },
+})
+
+test('accepts a file range whose text is @ plus the relative path', () => {
+  const fileText = 'Fix @src/quote..draft.ts now'
+
+  expect(mentionsFit(fileText, [file(4, 24, 'src/quote..draft.ts')], [])).toBe(true)
+})
+
+test.each([
+  ['a path without the @', 'src/a.ts', 'src/a.ts'],
+  ['an absolute path', '@/etc/hosts', '/etc/hosts'],
+  ['a parent segment', '@src/../a.ts', 'src/../a.ts'],
+  ['a leading parent segment', '@../a.ts', '../a.ts'],
+  ['a label for another path', '@src/b.ts', 'src/a.ts'],
+] as const)('rejects a file mention with %s', (_, label, path) => {
+  expect(mentionsFit(label, [file(0, label.length, path)], [])).toBe(false)
+})
+
 test('reads input saved before mentions existed with no mentions', () => {
   const queued = Schema.decodeUnknownSync(ThreadEvent)({
     _tag: 'InputQueued',

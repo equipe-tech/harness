@@ -26,6 +26,7 @@ import {
   responseEnded,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { imageUpload } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { mentionSourcesLayer } from './mention-sources.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
 import { threadCreationLayer } from './thread-creation.ts'
@@ -166,6 +167,8 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
           )),
     })
 
+  const reclaim = worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer]))
+
   const { url } = yield* serveWorkspace({
     port: 0,
     token: access,
@@ -175,12 +178,9 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
       Layer.provide(BunServices.layer),
     ),
     creation: threadCreationLayer(providers).pipe(
-      Layer.provide([
-        catalog,
-        worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer])),
-        BunServices.layer,
-      ]),
+      Layer.provide([catalog, reclaim, BunServices.layer]),
     ),
+    sources: mentionSourcesLayer.pipe(Layer.provide([catalog, reclaim, BunServices.layer])),
   })
 
   const rpc = yield* workspaceClient(url)

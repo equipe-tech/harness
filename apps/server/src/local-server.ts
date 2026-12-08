@@ -20,6 +20,7 @@ import {
 import { Config, Console, Context, Data, Effect, FileSystem, Layer, Redacted, Schema } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
+import { mentionSourcesLayer } from './mention-sources.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { serveWorkspace } from './server.ts'
@@ -117,6 +118,9 @@ const serve = Effect.fnUntraced(function* (database: string) {
     workspace: localWorkspace(database, catalog, { models, tools, accounts }),
     folders: localProjectFolders(models, accounts).pipe(
       Layer.provide([catalog, BunServices.layer]),
+    ),
+    sources: mentionSourcesLayer.pipe(
+      Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     execution: threadExecutionLayer(database, liveProviders, catalog).pipe(
       Layer.provide(BunServices.layer),

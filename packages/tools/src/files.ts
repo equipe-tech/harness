@@ -7,11 +7,12 @@ import { Effect, Schema, Stream } from 'effect'
 
 import {
   formatRipgrepPath,
+  makeRipgrep,
   resultLimitArgument,
   ripgrepGlobFlags,
   ripgrepPathArgument,
 } from './ripgrep.ts'
-import type { Ripgrep } from './ripgrep.ts'
+import type { Ripgrep, RipgrepTarget } from './ripgrep.ts'
 
 const filesArguments = Schema.Struct({
   query: Schema.optionalKey(
@@ -170,7 +171,62 @@ const renderPaths = (paths: ReadonlyArray<RankedPath>, total: number) => {
   return rows.join('\n') || 'No matching files found.'
 }
 
-export const makeFiles = ({ resolveTarget, run }: Ripgrep): Tool =>
+const rankFiles = (
+  { run }: Ripgrep,
+  target: RipgrepTarget,
+  flags: ReadonlyArray<string>,
+  query: string | undefined,
+  limit: number,
+) =>
+  Effect.gen(function* () {
+    const paths: Array<RankedPath> = []
+    let total = 0
+
+    yield* run(target, ['--files', '--null', ...flags], (stdout) =>
+      stdout.pipe(
+        Stream.mapAccum(() => '', splitPaths),
+        Stream.grouped(32),
+        Stream.runForEach((batch) =>
+          Effect.gen(function* () {
+            yield* Effect.yieldNow
+
+            for (const file of batch) {
+              const candidate = rankFile(target.display(file), query)
+
+              if (Number.isFinite(candidate.rank)) {
+                total += 1
+
+                insertCandidate(paths, limit, candidate)
+              }
+            }
+          }),
+        ),
+      ),
+    )
+
+    return { paths, total }
+  })
+
+export const makeFileSearch = Effect.map(
+  makeRipgrep,
+  (ripgrep) => (directory: string, query: string, limit: number) =>
+    Effect.gen(function* () {
+      const normalized = normalizeQuery(query)
+      const target = yield* ripgrep.resolveTarget(directory)
+
+      const { paths } = yield* rankFiles(
+        ripgrep,
+        target,
+        [],
+        normalized === '' ? undefined : normalized,
+        limit,
+      )
+
+      return paths.map(({ path }) => path)
+    }),
+)
+
+export const makeFiles = (ripgrep: Ripgrep): Tool =>
   defineTool({
     name: 'files',
     description: 'Find files by name, partial path, or glob. Name queries allow typos.',
@@ -186,30 +242,14 @@ export const makeFiles = ({ resolveTarget, run }: Ripgrep): Tool =>
           })
         }
 
-        const target = yield* resolveTarget(workingDirectory, path)
-        const paths: Array<RankedPath> = []
-        let total = 0
+        const target = yield* ripgrep.resolveTarget(workingDirectory, path)
 
-        yield* run(target, ['--files', '--null', ...ripgrepGlobFlags(glob)], (stdout) =>
-          stdout.pipe(
-            Stream.mapAccum(() => '', splitPaths),
-            Stream.grouped(32),
-            Stream.runForEach((batch) =>
-              Effect.gen(function* () {
-                yield* Effect.yieldNow
-
-                for (const file of batch) {
-                  const candidate = rankFile(target.display(file), normalizedQuery)
-
-                  if (Number.isFinite(candidate.rank)) {
-                    total += 1
-
-                    insertCandidate(paths, limit, candidate)
-                  }
-                }
-              }),
-            ),
-          ),
+        const { paths, total } = yield* rankFiles(
+          ripgrep,
+          target,
+          ripgrepGlobFlags(glob),
+          normalizedQuery,
+          limit,
         )
 
         return renderPaths(paths, total)
