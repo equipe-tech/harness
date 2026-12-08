@@ -1,4 +1,4 @@
-export type EditKind = 'Typing' | 'Other'
+export type EditKind = 'Other' | { readonly typedAt: number }
 
 export type EditHistory<S> = {
   readonly undo: ReadonlyArray<S>
@@ -12,21 +12,14 @@ const depth = 200
 
 export const emptyHistory: EditHistory<never> = { undo: [], redo: [], typedAt: null }
 
-export const recorded = <S>(
-  history: EditHistory<S>,
-  before: S,
-  kind: EditKind,
-  at: number,
-): EditHistory<S> => {
-  if (kind === 'Typing' && history.typedAt !== null && at - history.typedAt < typingPause) {
-    return { ...history, typedAt: at }
+export const recorded = <S>(history: EditHistory<S>, before: S, kind: EditKind): EditHistory<S> => {
+  const typedAt = kind === 'Other' ? null : kind.typedAt
+
+  if (typedAt !== null && history.typedAt !== null && typedAt - history.typedAt < typingPause) {
+    return { ...history, typedAt }
   }
 
-  return {
-    undo: [...history.undo, before].slice(-depth),
-    redo: [],
-    typedAt: kind === 'Typing' ? at : null,
-  }
+  return { undo: [...history.undo, before].slice(-depth), redo: [], typedAt }
 }
 
 type Step<S> = { readonly history: EditHistory<S>; readonly state: S }

@@ -12,7 +12,7 @@ test('undoes a burst of typing as one step and a pause as another', () => {
   ]
 
   const history = typed.reduce<EditHistory<string>>(
-    (current, [before, at]) => recorded(current, before, 'Typing', at),
+    (current, [before, typedAt]) => recorded(current, before, { typedAt }),
     emptyHistory,
   )
 
@@ -21,10 +21,10 @@ test('undoes a burst of typing as one step and a pause as another', () => {
 })
 
 test('keeps each other edit as its own step and drops the redo after a new edit', () => {
-  const history = recorded(recorded(emptyHistory, 'one', 'Other', 0), 'two', 'Other', 1)
+  const history = recorded(recorded(emptyHistory, 'one', 'Other'), 'two', 'Other')
   const back = undone(history, 'three')!
 
   expect(back.state).toBe('two')
   expect(redone(back.history, back.state)?.state).toBe('three')
-  expect(redone(recorded(back.history, 'two', 'Other', 2), 'four')).toBeUndefined()
+  expect(redone(recorded(back.history, 'two', 'Other'), 'four')).toBeUndefined()
 })

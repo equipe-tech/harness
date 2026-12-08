@@ -112,7 +112,7 @@ export const attachChipField = <T>(
       return
     }
 
-    history = recorded(history, { value, selection }, kind, Date.now())
+    history = recorded(history, { value, selection }, kind)
 
     show({ value: edited.value, selection: caretAt(edited.caret) })
 
@@ -167,7 +167,7 @@ export const attachChipField = <T>(
     if (event.inputType === 'insertReplacementText') {
       commit(targetRange(event) ?? at, plain(text), 'Other')
     } else if (event.inputType === 'insertText') {
-      commit(at, plain(text), 'Typing')
+      commit(at, plain(text), { typedAt: event.timeStamp })
     } else if (lineBreaks.has(event.inputType)) {
       commit(at, plain('\n'), 'Other')
     }
@@ -337,7 +337,7 @@ export const attachChipField = <T>(
     if (wasReadOnly) {
       history = emptyHistory
     } else if (sent.length === 0) {
-      history = recorded(history, { value, selection }, 'Other', Date.now())
+      history = recorded(history, { value, selection }, 'Other')
     }
 
     sent = []
@@ -345,14 +345,14 @@ export const attachChipField = <T>(
     show({ value: next, selection: mappedSelection(value, next, selection) })
   }
 
-  const onCompositionEnd = () => {
+  const onCompositionEnd = (event: CompositionEvent) => {
     const waiting = held
 
     composing = false
 
     held = undefined
 
-    commitRead('Typing')
+    commitRead({ typedAt: event.timeStamp })
 
     if (waiting !== undefined) {
       adopt(waiting.value, waiting.wasReadOnly)
