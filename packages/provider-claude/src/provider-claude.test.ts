@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Layer, Result, Stream } from 'effect'
+import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Layer, Option, Result, Stream } from 'effect'
 import type { Schema } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
@@ -829,4 +829,82 @@ describe('history with tool results without structured import', () => {
         'Claude Code 2.1.265 cannot import a history with tool results. Update Claude Code to 2.1.292 or later.',
     })
   })
+})
+
+test('lists Claude accounts per configuration directory and launches a bound request in its directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-claude-accounts-'))
+
+  const second = join(root, '0002-second')
+
+  try {
+    await Bun.write(join(second, 'stub-email'), 'second@example.com')
+
+    await Bun.write(join(root, '0003-duplicate', 'stub-email'), 'FIRST@example.com')
+
+    const observed = await withStubLog((log) =>
+      run(
+        Effect.gen(function* () {
+          const provider = yield* ModelProvider
+          const accounts = yield* provider.accounts?.() ?? Effect.succeed([])
+          const bound = accounts.find(({ label }) => label === 'second@example.com')
+
+          const events = yield* readEvents(
+            request([user('follow-up')], { account: Option.some(bound?.id ?? '') }),
+          )
+
+          const missing = yield* readEvents(
+            request([user('follow-up')], { account: Option.some('removed-account') }),
+          ).pipe(Effect.flip)
+
+          const unbound = yield* readEvents(
+            request([user('follow-up')], { threadId: ThreadId.make('unbound-thread') }),
+          )
+
+          yield* Effect.promise(() => Bun.write(join(second, 'stub-email'), 'third@example.com'))
+
+          const replaced = yield* readEvents(
+            request([user('follow-up')], { account: Option.some(bound?.id ?? '') }),
+          ).pipe(Effect.flip)
+
+          return { accounts, bound, events, missing, unbound, replaced }
+        }).pipe(Effect.provide(TestClock.layer())),
+        stubLayer({
+          accountsDirectory: root,
+          env: { STUB_LOG: log, STUB_QUOTA: 'limits', STUB_DEFAULT_EMAIL: 'first@example.com' },
+        }),
+      ),
+    )
+
+    expect(observed.output.accounts.map(({ label }) => label)).toEqual([
+      'first@example.com',
+      'second@example.com',
+    ])
+
+    expect(observed.log).toContain(`"configDirectory":"${second}"`)
+
+    expect(
+      observed.output.events.flatMap((event) =>
+        event._tag === 'QuotaObserved' ? [event.observation.account] : [],
+      ),
+    ).toEqual([observed.output.bound?.id, observed.output.bound?.id, observed.output.bound?.id])
+
+    const defaultAccount = observed.output.accounts[0]?.id
+
+    expect(
+      observed.output.unbound.flatMap((event) =>
+        event._tag === 'AccountBound'
+          ? [event.account]
+          : event._tag === 'QuotaObserved'
+            ? [event.observation.account]
+            : [],
+      ),
+    ).toEqual([defaultAccount, defaultAccount, defaultAccount, defaultAccount])
+
+    expect(observed.output.unbound[0]?._tag).toBe('AccountBound')
+    expect(observed.output.missing).toMatchObject({ reason: 'AccountChanged' })
+    expect(observed.output.replaced).toMatchObject({ reason: 'AccountChanged' })
+    expect(observed.log.match(/"launch":/g)).toHaveLength(2)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

@@ -3,8 +3,10 @@ import { expect, test } from 'bun:test'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Option, Stream } from 'effect'
 
-import { ModelProvider, modelRouterLayer } from './model-provider.ts'
-import type { ModelRequest, ProviderEvent } from './model-provider.ts'
+import { matchAccount, ModelProvider, modelRouterLayer } from './model-provider.ts'
+import type { ModelRequest, ProviderAccount, ProviderEvent } from './model-provider.ts'
+
+type ModelProviderAccounts = Effect.Effect<ReadonlyArray<ProviderAccount>>
 
 const request: ModelRequest = {
   threadId: ThreadId.make('routing'),
@@ -110,4 +112,62 @@ test('rejects an unsupported speed before reaching a provider', async () => {
   })
 
   expect(calls).toEqual([])
+})
+
+const accountProvider = (id: string, accounts: ModelProviderAccounts) =>
+  Layer.succeed(ModelProvider, {
+    models: [
+      {
+        id,
+        name: id,
+        thinkingLevels: ['low'],
+        speeds: ['standard'],
+        provider: 'Codex',
+        imageInput: false,
+        contextWindow: 1024,
+      },
+    ],
+    stream: () => Stream.empty,
+    accounts: () => accounts,
+  })
+
+test('lists the accounts of the provider that serves a model without waiting for the others', async () => {
+  const listed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const router = yield* ModelProvider
+
+      return yield* router.accounts?.('fast-model') ?? Effect.succeed([])
+    }).pipe(
+      Effect.provide(
+        modelRouterLayer([
+          accountProvider('slow-model', Effect.never),
+          accountProvider(
+            'fast-model',
+            Effect.succeed([{ provider: 'Codex', id: 'fast-account', label: 'fast@example.com' }]),
+          ),
+        ]),
+      ),
+      Effect.timeout('1 second'),
+    ),
+  )
+
+  expect(listed).toEqual([{ provider: 'Codex', id: 'fast-account', label: 'fast@example.com' }])
+})
+
+test('matches an account by its exact key or by one label and reports a shared label', () => {
+  const first = { id: 'org-a', label: 'me@example.com' }
+  const second = { id: 'org-b', label: 'ME@example.com' }
+  const solo = { id: 'solo', label: 'solo@example.com' }
+  const accounts = [first, second, solo]
+
+  expect(
+    ['org-b', ' Solo@Example.com ', 'me@example.com', 'nobody@example.com'].map((reference) =>
+      matchAccount(accounts, reference),
+    ),
+  ).toEqual([
+    { _tag: 'Found', account: second },
+    { _tag: 'Found', account: solo },
+    { _tag: 'Ambiguous', accounts: [first, second] },
+    { _tag: 'Missing' },
+  ])
 })

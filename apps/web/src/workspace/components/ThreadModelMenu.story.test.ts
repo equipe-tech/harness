@@ -48,6 +48,10 @@ const choices: NewChat = {
       contextWindow: 1_000_000,
     },
   ],
+  accounts: [
+    { provider: 'Codex', id: 'work', label: 'work@example.com' },
+    { provider: 'Codex', id: 'personal', label: 'personal@example.com' },
+  ],
   model: 'sol',
   thinking: 'low',
   speed: 'standard',
@@ -89,10 +93,14 @@ const saved = ThreadModelMenuEvents.ChangedSave({ saving: false, failure: null }
 
 const saving = ThreadModelMenuEvents.ChangedSave({ saving: true, failure: null })
 
-const pick = (settings: { model: string; thinking: string; speed: string }) =>
-  ThreadModelMenuMessage.PickedModelSettings({ settings })
+const pick = (settings: {
+  model: string
+  thinking: string
+  speed: string
+  account?: string | null
+}) => ThreadModelMenuMessage.PickedModelSettings({ settings })
 
-const start = (initial: typeof props) =>
+const start = (initial: typeof props & { readonly account?: string }) =>
   Story.start(ThreadModelMenuNoDeps, initial).emitted(saved).loaded('choices', choices)
 
 test('shows a picked model on the thread and its sidebar row while the change is saved', () => {
@@ -143,6 +151,7 @@ test('saves only the thread settings that the pick changes', () => {
       model: 'astra',
       thinking: 'high',
       speed: 'fast',
+      account: null,
       changed: ['model', 'speed'],
     },
   ])
@@ -166,6 +175,53 @@ test('reports the failure of the latest pick only, until its save ends', () => {
   story
     .fail(ChangeThreadSettings, new ThreadSettingsError({ reason: 'OpenRun' }))
     .emitted(ThreadModelMenuEvents.ChangedSave({ saving: false, failure: 'OpenRun' }))
+})
+
+test('saves a picked account and clears it when the model moves to another provider', () => {
+  const story = start({ ...props, account: 'work' })
+
+  story.send(pick({ model: 'sol', thinking: 'high', speed: 'ultrafast', account: 'personal' }))
+
+  story.emitted(saving)
+
+  story.send(pick({ model: 'opus', thinking: 'high', speed: 'standard', account: 'work' }))
+
+  story.emitted(saving)
+
+  expect(story.pending.map(({ command }) => command.args)).toEqual([
+    {
+      id,
+      provider: 'Codex',
+      imageInput: false,
+      model: 'sol',
+      thinking: 'high',
+      speed: 'ultrafast',
+      account: 'personal',
+      changed: ['account'],
+    },
+    {
+      id,
+      provider: 'Claude',
+      imageInput: true,
+      model: 'opus',
+      thinking: 'high',
+      speed: 'standard',
+      account: null,
+      changed: ['model', 'speed', 'account'],
+    },
+  ])
+})
+
+test('keeps a saved account that discovery omits when the pick changes another setting', () => {
+  const story = start({ ...props, account: 'removed' })
+
+  story.send(pick({ model: 'sol', thinking: 'low', speed: 'ultrafast', account: null }))
+
+  story.emitted(saving)
+
+  expect(story.pending.map(({ command }) => command.args)).toEqual([
+    expect.objectContaining({ thinking: 'low', changed: ['thinking'] }),
+  ])
 })
 
 test('sends no change while the thread has an open run', () => {

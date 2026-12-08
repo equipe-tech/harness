@@ -8,18 +8,19 @@ import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialLock } from './credential-lock.ts'
 import { ChatGptAccountId, CredentialStore } from './credential-store.ts'
 
-const jwt = (account: string) => {
+export const jwt = (account: string, issue: string) => {
   const payload = Base64Url.encode(
-    JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: account } }),
+    JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: account }, issue }),
   )
 
   return `eyJhbGciOiJSUzI1NiJ9.${payload}.test-signature`
 }
 
 export const accountId = ChatGptAccountId.make('acct-test')
-export const oldAccountId = ChatGptAccountId.make('acct-before')
-export const accessToken = jwt(accountId)
-export const oldAccess = jwt(oldAccountId)
+export const otherAccountId = ChatGptAccountId.make('acct-other')
+export const accessToken = jwt(accountId, 'renewed')
+export const oldAccess = jwt(accountId, 'saved')
+export const otherAccess = jwt(otherAccountId, 'other')
 export const oldRefresh = 'old-refresh-fixture'
 export const nextRefresh = 'rotated-refresh-fixture'
 
@@ -28,7 +29,7 @@ export const entry = Redacted.make(
     _tag: 'ChatGptCredential',
     accessToken: oldAccess,
     refreshToken: oldRefresh,
-    accountId: oldAccountId,
+    accountId,
     expiresAt: 120_000,
   }),
 )

@@ -369,6 +369,7 @@ test('lists saved threads before the event table exists', async () => {
     model: 'gpt-6.2-sol',
     thinking: 'high',
     speed: 'standard',
+    account: null,
     quota: undefined,
   })
 })

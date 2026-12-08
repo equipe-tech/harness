@@ -1,7 +1,7 @@
 import { homedir, hostname } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
-import type { ModelCapability } from '@harness/agent-loop/model-provider'
+import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   ModelChoice,
@@ -65,7 +65,10 @@ const browseTarget = (input: string) => {
     : { directory: dirname(expanded), prefix: basename(expanded) }
 }
 
-export const localProjectFolders = (models: ReadonlyArray<ModelCapability>) =>
+export const localProjectFolders = (
+  models: ReadonlyArray<ModelCapability>,
+  accounts: Effect.Effect<ReadonlyArray<ProviderAccount>> = Effect.succeed([]),
+) =>
   Layer.effect(
     ProjectFolders,
     Effect.gen(function* () {
@@ -118,14 +121,17 @@ export const localProjectFolders = (models: ReadonlyArray<ModelCapability>) =>
         Effect.provideService(effect, FileSystem.FileSystem, fs)
 
       return ProjectFolders.of({
-        newChat: Effect.map(projects, (paths) => ({
-          host: machineName(),
-          projects: paths.map(projectChoice),
-          models: models.flatMap((model) => (model.retired ? [] : [modelChoice(model)])),
-          model: newThreadDefaults.model,
-          thinking: newThreadDefaults.thinking,
-          speed: newThreadDefaults.speed,
-        })),
+        newChat: Effect.all({ paths: projects, connected: accounts }).pipe(
+          Effect.map(({ paths, connected }) => ({
+            host: machineName(),
+            projects: paths.map(projectChoice),
+            models: models.flatMap((model) => (model.retired ? [] : [modelChoice(model)])),
+            accounts: connected.map(({ provider, id, label }) => ({ provider, id, label })),
+            model: newThreadDefaults.model,
+            thinking: newThreadDefaults.thinking,
+            speed: newThreadDefaults.speed,
+          })),
+        ),
         browse: (input) => local(browse(input)),
         add: (input) =>
           Effect.gen(function* () {

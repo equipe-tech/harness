@@ -63,6 +63,7 @@ export const failureCopy = {
   Unauthorized: 'Unlock Harness again to start a chat.',
   Busy: 'This thread is already running.',
   InvalidSettings: 'The model, branch, or project folder is unavailable.',
+  InvalidAccount: 'This account is no longer connected. Choose another account.',
   InvalidInput: 'This message or folder could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
@@ -140,7 +141,7 @@ export const menuEvents = (
 })
 
 export const newChatModel = (data: NewChatData, model: NewChatModel) =>
-  chosenModel(data.models, data, model.settings)
+  chosenModel(data.models, data, model.settings, data.accounts)
 
 export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
   const summary = modelSummary(chosen, 'Codex')

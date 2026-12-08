@@ -3,7 +3,11 @@ import { ThreadSettingsError, WorkspaceError } from '@harness/contracts/workspac
 import type { UpdateThreadSettings } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import type { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { resolveModelSettings, sameThreadSettings } from '@harness/thread-runtime/thread-settings'
+import {
+  resolveModelSettings,
+  resolveThreadAccount,
+  sameAccountSettings,
+} from '@harness/thread-runtime/thread-settings'
 import { Effect, FileSystem, Layer, Option } from 'effect'
 
 const invalidSelectionReasons = {
@@ -21,7 +25,7 @@ export const threadSettingsUpdate =
     catalogLayer: ReturnType<typeof threadCatalogLayer>,
     fs: FileSystem.FileSystem,
   ) =>
-  ({ id, ...changes }: UpdateThreadSettings) =>
+  ({ id, account: requestedAccount, ...changes }: UpdateThreadSettings) =>
     Effect.gen(function* () {
       const catalog = yield* ThreadCatalog
 
@@ -29,19 +33,20 @@ export const threadSettingsUpdate =
         catalog.find(id),
         Option.match({
           onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-          onSome: ({ cwd, model, thinking, speed, coordinator }) =>
+          onSome: ({ cwd, model, thinking, speed, account, coordinator }) =>
             Effect.succeed({
               cwd,
               coordinator,
-              saved: { model, thinking, speed },
+              saved: { model, thinking, speed, account },
               selection: { model, thinking, speed, ...changes },
+              account: requestedAccount === undefined ? account : requestedAccount,
             }),
         }),
       )
 
-      const { cwd, coordinator, saved, selection } = yield* requested
+      const { cwd, coordinator, saved, selection, account } = yield* requested
 
-      if (sameThreadSettings(saved, selection)) {
+      if (sameAccountSettings(saved, { ...selection, account })) {
         return
       }
 
@@ -67,7 +72,13 @@ export const threadSettingsUpdate =
             Effect.provideContext(provider),
           )
 
-          yield* catalog.updateSettings(id, chosen)
+          const chosenAccount = yield* resolveThreadAccount(
+            chosen.model,
+            current.account,
+            requestedAccount === undefined ? current.saved.model : undefined,
+          ).pipe(Effect.provideContext(provider))
+
+          yield* catalog.updateSettings(id, { ...chosen, account: chosenAccount })
         }).pipe(Effect.scoped),
       ).pipe(
         Effect.catchTag('ThreadLockError', ({ reason }) =>
@@ -89,6 +100,8 @@ export const threadSettingsUpdate =
             return new ThreadSettingsError({ reason: 'OpenRun' })
           case 'InvalidModelSelection':
             return new ThreadSettingsError({ reason: invalidSelectionReasons[error.field] })
+          case 'InvalidAccountSelection':
+            return new ThreadSettingsError({ reason: 'InvalidAccount' })
           default:
             return unavailable()
         }

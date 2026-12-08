@@ -15,6 +15,7 @@ import { QuotaLedger } from './quota-ledger.ts'
 import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { retriesAfter } from './response-retry.ts'
+import { makeAccountChoice } from './run-account.ts'
 import { claimInput, recordRunCancellation, recoverRun, withdrawInput } from './run-cancellation.ts'
 import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
@@ -96,12 +97,15 @@ export class AgentLoop extends Context.Service<
           onSome: (tool) => tool.fileOperations(input, inCell),
         })
 
+      const accounts = makeAccountChoice(provider, quota, model, settings.preferredAccount)
+
       const prepareRequest = makeModelRequest(
         store,
         settings,
         model,
         fileOperations,
         attachments?.read,
+        accounts,
       )
 
       const imageInput = Option.exists(model, (capability) => capability.imageInput)
@@ -250,7 +254,7 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
-        const recoverOrFail = recoverResponse(store, threadId, openResponse, failRun)
+        const recoverOrFail = recoverResponse(store, threadId, openResponse, failRun, accounts)
 
         const advance = (
           phase: Streaming,

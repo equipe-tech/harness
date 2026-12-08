@@ -337,6 +337,7 @@ const liveComposer = <M>(
             model: thread.model,
             thinking: thread.thinking,
             speed: thread.speed,
+            ...(thread.account && { account: thread.account }),
             editable: thread.runId === undefined && thread.status !== 'Running',
           },
           onEmit: { ChangedSave: controls.changedSettingsSave },

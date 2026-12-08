@@ -23,7 +23,7 @@ export const SettingsFailure = Schema.Union([
 
 export type SettingsFailure = typeof SettingsFailure.Type
 
-const SettingsField = Schema.Literals(['model', 'thinking', 'speed'])
+const SettingsField = Schema.Literals(['model', 'thinking', 'speed', 'account'])
 
 export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>()(
   'workspace/ChangeThreadSettings',
@@ -38,14 +38,15 @@ export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>(
     error: Schema.Union([WorkspaceError, ThreadSettingsError]),
     mode: 'queue',
     group: ['id'],
-    optimistic: ({ id, provider, imageInput, model, thinking, speed }) => [
-      GetThread.patch({ id, preview: false }, (thread) => ({
+    optimistic: ({ id, provider, imageInput, model, thinking, speed, account }) => [
+      GetThread.patch({ id, preview: false }, ({ account: _saved, ...thread }) => ({
         ...thread,
         provider,
         imageInput,
         model,
         thinking,
         speed,
+        ...(account && { account }),
       })),
       WatchWorkspace.patch({}, (workspace) => ({
         ...workspace,
@@ -67,6 +68,7 @@ export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>(
             ...(changed.includes('model') && { model: settings.model }),
             ...(changed.includes('thinking') && { thinking: settings.thinking }),
             ...(changed.includes('speed') && { speed: settings.speed }),
+            ...(changed.includes('account') && { account: settings.account ?? null }),
           })
           .pipe(
             Effect.mapError((error) =>
@@ -82,6 +84,7 @@ const failureCopy = new Map<SettingsFailure, string>([
   ['InvalidModel', 'This model is not available.'],
   ['InvalidThinking', 'This thinking level is not available for the model.'],
   ['InvalidSpeed', 'This speed is not available for the model.'],
+  ['InvalidAccount', 'This account is no longer connected.'],
   ['InvalidSettings', 'This thread folder is no longer available.'],
   ['NotFound', 'This thread is no longer available.'],
   ['Busy', 'This thread is busy. Try again.'],
@@ -138,8 +141,16 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
     return $.model
   }
 
-  const { choice, ...next } = chosenModel(choices.value.models, $.props, settings)
-  const changed = SettingsField.literals.filter((field) => next[field] !== $.props[field])
+  const { choice, ...next } = chosenModel(
+    choices.value.models,
+    $.props,
+    settings,
+    choices.value.accounts,
+  )
+
+  const shown = chosenModel(choices.value.models, $.props, null, choices.value.accounts)
+  const saved = { ...$.props, account: shown.account }
+  const changed = SettingsField.literals.filter((field) => next[field] !== saved[field])
 
   if (choice === undefined || changed.length === 0) {
     return $.model
@@ -192,11 +203,12 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
       return modelLabel(h, h.props)
     }
 
-    const chosen = chosenModel(choices.value.models, h.props, null)
+    const chosen = chosenModel(choices.value.models, h.props, null, choices.value.accounts)
 
     return modelMenu(h, {
       key: 'model',
       models: choices.value.models,
+      accounts: choices.value.accounts,
       chosen,
       summary: modelSummary(chosen, h.props.provider),
       open: model.open && h.props.editable,

@@ -50,6 +50,8 @@ harness "Read the project instructions and explain how to run the tests."
 
 For Claude, sign in to Claude Code, keep `claude` on `PATH` for the server, and pass `--model claude-opus-5-5`. Models work through code mode. Tools run with your local permissions, without approvals or an OS sandbox. They use the environment of the terminal that started the server.
 
+To connect more accounts, run the Codex sign-in again or `bun packages/provider-claude/scripts/accounts.ts add`. The [Codex provider](../../packages/provider-codex/README.md#sign-in-for-development) and [Claude provider](../../packages/provider-claude/README.md#accounts) guides list the account commands. Pass `--account` with an account email to run a thread on that account, or `--account auto` to let Harness choose. When an account reaches its usage limit, the run continues on another account of the same provider.
+
 Harness writes assistant text to stdout and run status, errors, and the summary to stderr.
 
 The summary counts completed model responses. Use the resume command printed at the end of the run:

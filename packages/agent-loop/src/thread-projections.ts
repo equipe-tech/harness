@@ -434,12 +434,11 @@ export const activeRun = (events: ReadonlyArray<ThreadEvent>): Option.Option<Run
 export const runAccount = (
   events: ReadonlyArray<ThreadEvent>,
   runId: RunId,
-): Option.Option<string> =>
-  Option.fromUndefinedOr(
-    events.find(
-      (event): event is Extract<ThreadEvent, { _tag: 'ProviderAccountBound' }> =>
-        event._tag === 'ProviderAccountBound' && event.runId === runId,
-    )?.account,
+): Option.Option<string> => Option.fromUndefinedOr(runBindings(events, runId).at(-1))
+
+export const runBindings = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+  events.flatMap((event) =>
+    event._tag === 'ProviderAccountBound' && event.runId === runId ? [event.account] : [],
   )
 
 export const requiredAccount = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {

@@ -311,6 +311,7 @@ test('drops the saved tool mode and creates threads in a catalog saved before co
     model: 'test',
     thinking: 'low',
     speed: 'standard',
+    account: null,
     coordinator: null,
   })
 

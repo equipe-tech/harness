@@ -4,11 +4,22 @@ import {
   ProviderError,
   readRequestImages,
 } from '@harness/agent-loop/model-provider'
-import type { ModelRequest, RequestImages } from '@harness/agent-loop/model-provider'
+import type { ModelRequest, ProviderEvent, RequestImages } from '@harness/agent-loop/model-provider'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Clock, ConfigProvider, Duration, Effect, Exit, FileSystem, Layer, Stream } from 'effect'
+import {
+  Clock,
+  ConfigProvider,
+  Duration,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Stream,
+} from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
+import { defaultAccountsDirectory, makeClaudeAccounts, readAccount } from './claude-accounts.ts'
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
@@ -24,7 +35,17 @@ import { acknowledge, launchSignature, planRequest } from './session-plan.ts'
 import type { ClaudeSession, RequestPlan } from './session-plan.ts'
 import { makeExchange } from './tool-exchange.ts'
 
-export type ClaudeOptions = Partial<ClaudeCommand> & { readonly allowUsageCredits?: boolean }
+export type ClaudeOptions = Partial<ClaudeCommand> & {
+  readonly allowUsageCredits?: boolean
+  readonly accountsDirectory?: string
+}
+
+const accountChanged = () =>
+  new ProviderError({
+    reason: 'AccountChanged',
+    message:
+      'The Claude account of this run is no longer signed in. Submit new input to continue with another account.',
+  })
 
 const resume = Effect.fnUntraced(function* (
   session: Parked,
@@ -72,6 +93,13 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : 0)),
   )
 
+  const accounts = yield* makeClaudeAccounts(
+    spawner,
+    fs,
+    command,
+    options.accountsDirectory ?? defaultAccountsDirectory,
+  )
+
   const sessions = makeSessionCache(owner, yield* Clock.Clock)
   const billingFailures = new Map<ThreadId, ProviderError>()
   const allowUsageCredits = options.allowUsageCredits ?? false
@@ -112,8 +140,41 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       return Effect.fail(error)
     })
 
+  const launchFor = (directory: string | undefined, bound = Option.none<string>()) => ({
+    bound,
+    directory,
+    launchCommand:
+      directory === undefined
+        ? command
+        : { ...command, env: { ...command.env, CLAUDE_CONFIG_DIR: directory } },
+  })
+
+  const accountLaunch = (request: ModelRequest) =>
+    Option.match(request.account, {
+      onNone: () =>
+        readAccount(spawner, command, undefined).pipe(
+          Effect.map((found) =>
+            launchFor(
+              undefined,
+              Option.map(found, ({ id }) => id),
+            ),
+          ),
+        ),
+      onSome: (id) =>
+        accounts
+          .find(id)
+          .pipe(
+            Effect.flatMap((account) =>
+              account
+                ? Effect.succeed(launchFor(account.directory))
+                : Effect.fail(accountChanged()),
+            ),
+          ),
+    })
+
   const serve = Effect.fnUntraced(function* (request: ModelRequest) {
     const { threadId } = request
+    const { bound, directory, launchCommand } = yield* accountLaunch(request)
 
     yield* acquire(threadId)
 
@@ -143,7 +204,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     const checkRunBilling = checkBilling(threadId)
 
     const installed = yield* version
-    const signature = launchSignature(request, command.cwd)
+    const signature = launchSignature(request, command.cwd, directory)
 
     const state: ClaudeSession =
       parked && (yield* parked.process.isRunning) ? parked.state : { _tag: 'Retired' }
@@ -160,7 +221,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     )
 
     const launch = Effect.fnUntraced(function* () {
-      const child = yield* startProcess(spawner, fs, owner, command, request, (message) => {
+      const child = yield* startProcess(spawner, fs, owner, launchCommand, request, (message) => {
         const error = billingError(message, allowUsageCredits)
 
         if (error) {
@@ -258,7 +319,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
           Effect.uninterruptible,
         )
 
-    return streamEpisode(
+    const episode = streamEpisode(
       child,
       exchange,
       continuing?.parked.held,
@@ -266,10 +327,34 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       park,
       hasRequestImages(request.messages),
     )
+
+    const scoped = (account: string) =>
+      Stream.map(episode, (event) =>
+        event._tag === 'QuotaObserved'
+          ? { ...event, observation: { ...event.observation, account } }
+          : event,
+      )
+
+    return Option.match(request.account, {
+      onSome: scoped,
+      onNone: () =>
+        Option.match(bound, {
+          onNone: () => episode,
+          onSome: (account) =>
+            Stream.concat(
+              Stream.succeed<ProviderEvent>({ _tag: 'AccountBound', account }),
+              scoped(account),
+            ),
+        }),
+    })
   })
 
   return ModelProvider.of({
     models: claudeModels,
+    accounts: () =>
+      Effect.map(accounts.list, (list) =>
+        list.map(({ provider, id, label }) => ({ provider, id, label })),
+      ),
     stream: (request) => Stream.unwrap(serve(request)),
     releaseSession: ({ threadId }) =>
       Effect.gen(function* () {

@@ -14,6 +14,22 @@ The provider sets a one-hour prompt cache TTL for the CLI and the imported histo
 
 The CLI has 30 seconds to resolve the alias and 30 seconds to confirm each held history frame. If either wait expires without the expected reply, the provider retires the process and reports `InactivityTimeout`. The agent loop can retry with a fresh process and the same structured history. If the CLI exits while the provider waits for a reply, the provider reports `TransportFailed` instead.
 
+## Accounts
+
+The provider uses one CLI configuration directory per Claude account. The default directory of the CLI is the first account. Each added account has a directory under `~/.harness/claude-accounts/`. Pass `accountsDirectory` to `claudeLayer` to use another parent directory.
+
+`accounts` runs `claude auth status --json` in each directory and caches the result for 30 seconds. The key of an account is a hash of the organization ID and the email, and the label is the email. A request that carries an account launches the CLI with `CLAUDE_CONFIG_DIR` set to the directory of that account. If no directory reports that account, the provider fails with `AccountChanged` before it launches the CLI. A process that serves another account never continues a parked process, so the replacement imports the committed history.
+
+Manage the accounts from the repository root:
+
+```sh
+bun packages/provider-claude/scripts/accounts.ts list
+bun packages/provider-claude/scripts/accounts.ts add
+bun packages/provider-claude/scripts/accounts.ts remove <email or key>
+```
+
+`add` creates a configuration directory and runs `claude auth login --claudeai` in it. Sign in with another account than the existing ones. `remove` signs the CLI out of the directory of that account and deletes the directory. The default account follows the CLI sign-in. Run `claude auth logout` to remove it.
+
 ## Tool exchange
 
 The agent loop starts a tool when its block closes. The CLI asks for each result through an in-band MCP `tools/call`, one request at a time.

@@ -162,6 +162,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   Unauthorized: 'The Harness server rejected the access token.',
   Busy: 'The thread is busy with another run.',
   InvalidSettings: 'The Harness server rejected the thread settings.',
+  InvalidAccount: 'The account is no longer connected to the provider of the model.',
   InvalidInput: 'The Harness server rejected the input.',
   InvalidAttachmentType: 'Attach a PNG, JPEG, GIF, or WebP image.',
   AttachmentTooLarge: 'An image exceeds the 5 MiB attachment limit.',

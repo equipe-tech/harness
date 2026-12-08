@@ -1,9 +1,10 @@
-import type { ModelChoice } from '@harness/contracts/workspace-rpc'
+import type { AccountChoice, ModelChoice } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
-import { Combobox, Switch } from 'effect/ui/kit'
+import { Combobox, RadioGroup, Switch } from 'effect/ui/kit'
 
 import { icon, providerIcon } from '#components/Icon'
 
+import { providerAccounts } from './model-settings.ts'
 import type { ChosenModel, ModelSettings, ModelSummary } from './model-settings.ts'
 
 const speedNames = new Map([
@@ -55,7 +56,13 @@ type Picked<M> = (change: Partial<ModelSettings>) => M
 const changed =
   <M>(chosen: ChosenModel, picked: (settings: ModelSettings) => M): Picked<M> =>
   (change) =>
-    picked({ model: chosen.model, thinking: chosen.thinking, speed: chosen.speed, ...change })
+    picked({
+      model: chosen.model,
+      thinking: chosen.thinking,
+      speed: chosen.speed,
+      account: chosen.account,
+      ...change,
+    })
 
 const modelFact = <M>(h: Html.H<M>, label: string, value: string) =>
   h.div.class('model-fact').children(h.dt(label), h.dd(value))
@@ -120,8 +127,59 @@ const speedSwitch = <M>(
         ),
   })
 
-const modelDetails = <M>(h: Html.H<M>, chosen: ChosenModel, choice: ModelChoice, pick: Picked<M>) =>
-  h.div
+const automaticAccount = 'automatic'
+
+const accountControl = <M>(
+  h: Html.H<M>,
+  chosen: ChosenModel,
+  accounts: ReadonlyArray<AccountChoice>,
+  pick: Picked<M>,
+) => {
+  const options = [
+    { value: automaticAccount, label: 'Automatic' },
+    ...accounts.map(({ id, label }) => ({ value: id, label })),
+  ]
+
+  return RadioGroup(h, {
+    props: {
+      value: chosen.account ?? automaticAccount,
+      items: options.map(({ value }) => ({ value })),
+    },
+    onEmit: {
+      Picked: ({ value }) => pick({ account: value === automaticAccount ? null : value }),
+    },
+    view: (group) =>
+      h.div.class('model-account').children(
+        h.span.class('muted').children('Account'),
+        group.root(h.div.class('model-account-options').attr('aria-label', 'Account')).children(
+          ...options.map(({ value, label }) =>
+            group
+              .radio({
+                element: h.button.key(value).class('menu-item').attr('type', 'button'),
+                value,
+              })
+              .children(
+                h.span.class('truncate').children(label),
+                group
+                  .indicator({ element: h.span.class('menu-check'), value })
+                  ?.children(icon(h, 'check')),
+              ),
+          ),
+        ),
+      ),
+  })
+}
+
+const modelDetails = <M>(
+  h: Html.H<M>,
+  chosen: ChosenModel,
+  choice: ModelChoice,
+  accounts: ReadonlyArray<AccountChoice>,
+  pick: Picked<M>,
+) => {
+  const connected = providerAccounts(accounts, choice.provider)
+
+  return h.div
     .class('menu model-details')
     .children(
       h.div
@@ -143,11 +201,15 @@ const modelDetails = <M>(h: Html.H<M>, chosen: ChosenModel, choice: ModelChoice,
       ...speedOptions.flatMap((option) =>
         choice.speeds.includes(option.speed) ? [speedSwitch(h, chosen, option, pick)] : [],
       ),
+      connected.length > 1 && h.div.class('menu-divider'),
+      connected.length > 1 && accountControl(h, chosen, connected, pick),
     )
+}
 
 export type ModelMenu<M> = {
   readonly key: string
   readonly models: ReadonlyArray<ModelChoice>
+  readonly accounts: ReadonlyArray<AccountChoice>
   readonly chosen: ChosenModel
   readonly summary: ModelSummary
   readonly open: boolean
@@ -244,7 +306,7 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
                 ),
               ),
             ),
-            chosen.choice && modelDetails(h, chosen, chosen.choice, pick),
+            chosen.choice && modelDetails(h, chosen, chosen.choice, menu.accounts, pick),
           ),
         ),
       ),

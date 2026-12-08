@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 import { BunServices } from '@effect/platform-bun'
-import { selectModelSettings } from '@harness/agent-loop/model-provider'
+import { matchAccount, selectModelSettings } from '@harness/agent-loop/model-provider'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ModelChoice, ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { AccountChoice, ModelChoice, ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Option, Schema } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 
@@ -19,6 +19,7 @@ import type { ThreadSession } from './thread-session.ts'
 type SettingsFlags = { readonly [K in keyof ThreadSettings]: Option.Option<ThreadSettings[K]> }
 
 type ThreadArguments = SettingsFlags & {
+  readonly account: Option.Option<string>
   readonly prompt: Option.Option<string>
   readonly thread: Option.Option<string>
   readonly attach: ReadonlyArray<string>
@@ -34,6 +35,51 @@ const parameters = {
   model: Flag.String('model').pipe(Flag.optional, Flag.withDescription('Model ID.')),
   thinking: Flag.String('thinking').pipe(Flag.optional, Flag.withDescription('Thinking level.')),
   speed: Flag.String('speed').pipe(Flag.optional, Flag.withDescription('Model speed.')),
+  account: Flag.String('account').pipe(
+    Flag.optional,
+    Flag.withDescription('Provider account email or ID, or auto to let Harness choose.'),
+  ),
+}
+
+const automaticAccount = 'auto'
+
+const selectAccount = (
+  accounts: ReadonlyArray<AccountChoice>,
+  models: ReadonlyArray<ModelChoice>,
+  model: string,
+  flag: Option.Option<string>,
+): Effect.Effect<string | null | undefined, CommandError> => {
+  if (Option.isNone(flag)) {
+    return Effect.succeed(undefined)
+  }
+
+  const wanted = flag.value.trim()
+
+  if (wanted.toLowerCase() === automaticAccount) {
+    return Effect.succeed(null)
+  }
+
+  const provider = models.find(({ id }) => id === model)?.provider
+  const connected = accounts.filter((account) => account.provider === provider)
+
+  const match = matchAccount(connected, wanted)
+
+  switch (match._tag) {
+    case 'Found':
+      return Effect.succeed(match.account.id)
+    case 'Ambiguous':
+      return Effect.fail(
+        new CommandError({
+          message: `--account ${JSON.stringify(wanted)} matches several accounts. Pass one of these IDs: ${match.accounts.map(({ id }) => id).join(', ')}.`,
+        }),
+      )
+    case 'Missing':
+      return Effect.fail(
+        new CommandError({
+          message: `Invalid --account ${JSON.stringify(wanted)}. Valid values: ${[automaticAccount, ...new Set(connected.map(({ label }) => label))].join(', ')}.`,
+        }),
+      )
+  }
 }
 
 const selectSettings = (
@@ -83,12 +129,14 @@ const createThread = Effect.fnUntraced(function* (args: ThreadArguments, text: s
   const server = yield* ServerClient
   const chat = yield* server.GetNewChat()
   const { imageInput, ...settings } = yield* selectSettings(chat.models, chat, args)
+  const account = yield* selectAccount(chat.accounts, chat.models, settings.model, args.account)
   const attachmentIds = yield* uploadPaths(args.attach, imageInput)
   const project = yield* server.AddProject({ path: process.cwd() })
   const inputId = InputId.make(crypto.randomUUID())
 
   const id = yield* server.CreateThread({
     ...settings,
+    ...(account && { account }),
     inputId,
     text,
     attachmentIds,
@@ -105,18 +153,23 @@ const namedSettings = ({ model, thinking, speed }: SettingsFlags) => ({
   ...Option.match(speed, { onNone: () => ({}), onSome: (value) => ({ speed: value }) }),
 })
 
-const requestSettings = Effect.fnUntraced(function* (detail: ThreadDetail, flags: SettingsFlags) {
-  if (!changesSettings(flags)) {
+const requestSettings = Effect.fnUntraced(function* (detail: ThreadDetail, flags: ThreadArguments) {
+  if (!changesSettings(flags) && Option.isNone(flags.account)) {
     return { imageInput: detail.imageInput === true, save: Effect.void }
   }
 
   const server = yield* ServerClient
-  const { models } = yield* server.GetNewChat()
-  const { imageInput } = yield* selectSettings(models, detail, flags)
+  const { models, accounts } = yield* server.GetNewChat()
+  const { imageInput, model } = yield* selectSettings(models, detail, flags)
+  const account = yield* selectAccount(accounts, models, model, flags.account)
 
   return {
     imageInput,
-    save: server.UpdateThreadSettings({ id: detail.id, ...namedSettings(flags) }),
+    save: server.UpdateThreadSettings({
+      id: detail.id,
+      ...namedSettings(flags),
+      ...(account !== undefined && { account }),
+    }),
   }
 })
 
@@ -225,8 +278,10 @@ const run = Command.make('harness', parameters, (args) =>
         Effect.sync(() =>
           reportError(
             reason === 'OpenRun'
-              ? 'Cannot change --model, --thinking, or --speed while the thread has an open run.'
-              : workspaceErrorMessage({ reason: 'InvalidSettings' }),
+              ? 'Cannot change --model, --thinking, --speed, or --account while the thread has an open run.'
+              : reason === 'InvalidAccount'
+                ? 'The --account is no longer connected to the provider of the model.'
+                : workspaceErrorMessage({ reason: 'InvalidSettings' }),
           ),
         ),
       UntrustedServerFile: ({ path }) =>

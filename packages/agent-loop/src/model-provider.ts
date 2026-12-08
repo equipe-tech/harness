@@ -41,9 +41,44 @@ type ModelConfiguration = {
   readonly systemPrompt: string
 }
 
-export class ModelSettings extends Context.Service<ModelSettings, ModelConfiguration>()(
-  '@harness/agent-loop/ModelSettings',
-) {}
+export class ModelSettings extends Context.Service<
+  ModelSettings,
+  ModelConfiguration & { readonly preferredAccount?: string | undefined }
+>()('@harness/agent-loop/ModelSettings') {}
+
+export type ProviderAccount = {
+  readonly provider: ModelCapability['provider']
+  readonly id: string
+  readonly label: string
+}
+
+export type AccountMatch<A> =
+  | { readonly _tag: 'Found'; readonly account: A }
+  | { readonly _tag: 'Ambiguous'; readonly accounts: ReadonlyArray<A> }
+  | { readonly _tag: 'Missing' }
+
+export const matchAccount = <A extends Pick<ProviderAccount, 'id' | 'label'>>(
+  accounts: ReadonlyArray<A>,
+  reference: string,
+): AccountMatch<A> => {
+  const exact = accounts.find(({ id }) => id === reference)
+
+  if (exact !== undefined) {
+    return { _tag: 'Found', account: exact }
+  }
+
+  const wanted = reference.trim().toLowerCase()
+  const labeled = accounts.filter(({ label }) => label.toLowerCase() === wanted)
+  const [only, ...others] = labeled
+
+  if (only === undefined) {
+    return { _tag: 'Missing' }
+  }
+
+  return others.length === 0
+    ? { _tag: 'Found', account: only }
+    : { _tag: 'Ambiguous', accounts: labeled }
+}
 
 export type ModelRequest = ModelConfiguration & {
   readonly threadId: ThreadId
@@ -81,6 +116,9 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
 interface ModelProviderService {
   readonly models: ReadonlyArray<ModelCapability>
   readonly stream: (request: ModelRequest) => Stream.Stream<ProviderEvent, ProviderError>
+  readonly accounts?: (
+    model?: string,
+  ) => Effect.Effect<ReadonlyArray<ProviderAccount>, ProviderError>
   readonly releaseSession?: (
     request: Pick<ModelRequest, 'threadId' | 'model'>,
   ) => Effect.Effect<void, ProviderError>
@@ -170,8 +208,19 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
     }
   }
 
+  const listAccounts = (provider: ModelProviderService | undefined) =>
+    (provider?.accounts?.() ?? Effect.succeed([])).pipe(
+      Effect.catch((error) =>
+        Effect.as(Effect.logWarning(`Could not list provider accounts: ${error.message}`), []),
+      ),
+    )
+
+  const combined = Effect.forEach(providers, listAccounts).pipe(Effect.map((lists) => lists.flat()))
+
   return ModelProvider.of({
     models: Array.from(routes.values(), ({ model }) => model),
+    accounts: (model) =>
+      model === undefined ? combined : listAccounts(routes.get(model)?.provider),
     releaseSession: (request) =>
       routes.get(request.model)?.provider.releaseSession?.(request) ?? Effect.void,
     stream: (request) => {

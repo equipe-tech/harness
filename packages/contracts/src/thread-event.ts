@@ -162,7 +162,11 @@ export const ThreadEventData = Schema.Union([
   }),
   Schema.TaggedStruct('TaskAsked', { runId: RunId, toolCallId: ToolCallId, questions: Questions }),
   Schema.TaggedStruct('TaskFinished', { runId: RunId, toolCallId: ToolCallId }),
-  Schema.TaggedStruct('ProviderAccountBound', { runId: RunId, account: Schema.NonEmptyString }),
+  Schema.TaggedStruct('ProviderAccountBound', {
+    runId: RunId,
+    account: Schema.NonEmptyString,
+    fallbackFrom: Schema.optionalKey(Schema.NonEmptyString),
+  }),
   Schema.TaggedStruct('ProviderAccountChanged', { runId: RunId }),
   Schema.TaggedStruct('HistoryCompacted', {
     runId: RunId,

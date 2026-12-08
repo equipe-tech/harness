@@ -13,6 +13,7 @@ import type {
   ProviderError,
 } from './model-provider.ts'
 import { projectRequestAttachments, withheldThrough } from './request-attachments.ts'
+import type { AccountChoice } from './run-account.ts'
 import {
   contextMessages,
   modelContext,
@@ -29,6 +30,7 @@ export const makeModelRequest = (
   model: Option.Option<ModelCapability>,
   fileOperations: FileOperations,
   readAttachment: ReadAttachment | undefined,
+  accounts: AccountChoice,
 ) =>
   Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -61,13 +63,13 @@ export const makeModelRequest = (
       return yield* overflow
     }
 
-    const required = requiredAccount(planned, runId)
+    const account = Option.isSome(runAccount(history, runId))
+      ? undefined
+      : (requiredAccount(planned, runId) ?? (yield* accounts.initial))
 
     const accepted = yield* store.appendBatch(threadId, [
       ...input.map(({ inputId }) => ({ _tag: 'InputAccepted', inputId, runId }) as const),
-      ...(required !== undefined && Option.isNone(runAccount(history, runId))
-        ? [{ _tag: 'ProviderAccountBound', runId, account: required } as const]
-        : []),
+      ...(account === undefined ? [] : [{ _tag: 'ProviderAccountBound', runId, account } as const]),
     ])
 
     const events = [...history, ...accepted]
@@ -84,8 +86,10 @@ export const makeModelRequest = (
       ),
     )
 
+    const { preferredAccount: _preferred, ...configuration } = settings
+
     return {
-      ...settings,
+      ...configuration,
       threadId,
       runId,
       responseId: ResponseId.make(crypto.randomUUID()),

@@ -5,7 +5,14 @@ import { Agent, request } from 'node:http'
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Redacted } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { authLayer, form, run, tokenResponse, unexpected } from './chatgpt-auth.fixture.ts'
+import {
+  accountId,
+  authLayer,
+  form,
+  run,
+  tokenResponse,
+  unexpected,
+} from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { CredentialStore, StoreUnavailable } from './credential-store.ts'
 
@@ -107,7 +114,7 @@ test('exchanges the advertised browser redirect with PKCE and signs in again on 
           again,
           secondResult,
           requests,
-          saved: yield* store.get,
+          saved: yield* store.get(accountId),
           port,
         }
       }).pipe(Effect.provide(layer))
@@ -226,7 +233,7 @@ test('does not let a pending browser sign-in undo sign-out', async () => {
       const auth = yield* ChatGptAuth
       const pending = yield* startSignIn(auth)
 
-      yield* auth.signOut
+      yield* auth.signOut()
 
       const response = yield* get(pending.callback, { code: 'signed-out' })
       const failure = Exit.findErrorOption(yield* Fiber.join(pending.attempt))
@@ -251,7 +258,7 @@ const failingDelete = Layer.effect(
 
     return CredentialStore.of({
       ...store,
-      delete: Effect.fail(new StoreUnavailable({ reason: 'Delete' })),
+      clear: Effect.fail(new StoreUnavailable({ reason: 'Delete' })),
     })
   }),
 ).pipe(Layer.provide(CredentialStore.layerMemory()))
@@ -261,7 +268,7 @@ test('supersedes a pending browser sign-in even when the sign-out delete fails',
     Effect.gen(function* () {
       const auth = yield* ChatGptAuth
       const pending = yield* startSignIn(auth)
-      const signOut = yield* Effect.flip(auth.signOut)
+      const signOut = yield* Effect.flip(auth.signOut())
 
       yield* get(pending.callback, { code: 'signed-out' })
 
