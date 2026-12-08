@@ -2,16 +2,15 @@ import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
-import { InsetTimeline } from './app-sheet.ts'
+import { threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps, RailWidth } from './App.ts'
+import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
-import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 
@@ -49,13 +48,7 @@ const workspace: Workspace = {
   preview: false,
 }
 
-const scene = (detail: ThreadDetail) =>
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .loaded('thread', detail)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
+const scene = threadScene(workspace)
 
 const edited = (text: string, caret = text.length): FieldChange => ({
   _tag: 'Edited',

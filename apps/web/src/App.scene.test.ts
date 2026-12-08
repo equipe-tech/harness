@@ -8,7 +8,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { InsetTimeline } from './app-sheet.ts'
+import { threadScene } from './app-scene.test-utils.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
@@ -55,13 +55,7 @@ const workspace: Workspace = {
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 
-const scene = (detail: ThreadDetail) =>
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .loaded('thread', detail)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
+const scene = threadScene(workspace)
 
 const titleStatus = Locator.and(HtmlLocator.role('status'), Locator.className('title-status'))
 
