@@ -158,6 +158,44 @@ test('creates the chat from an image without text', () => {
   ])
 })
 
+const failedCreate = (
+  story: ReturnType<typeof Story.start<typeof NewChatNoDeps>>,
+  newInputId: string,
+) => {
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make(newInputId) }))
+
+  story.expectExact(CreateThread)
+
+  const args = story.pending.at(-1)?.command.args
+
+  story.fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+
+  return args
+}
+
+test('creates the chat with the exact text and a fresh input ID when only its spaces change', () => {
+  const story = Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+
+  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+
+  const sent = failedCreate(story, 'first')
+
+  story.send(NewChatMessage.EditedDraft({ text: '  Hello\n' }))
+
+  const padded = failedCreate(story, 'second')
+
+  expect([sent, padded]).toMatchObject([
+    { inputId: 'first', text: 'Hello' },
+    { inputId: 'second', text: '  Hello\n' },
+  ])
+})
+
 test('creates the chat with a fresh input ID after the project changes', () => {
   const story = Story.start(NewChatNoDeps, {
     project: null,
@@ -167,17 +205,7 @@ test('creates the chat with a fresh input ID after the project changes', () => {
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
 
-  const create = (newInputId: string) => {
-    story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make(newInputId) }))
-
-    story.expectExact(CreateThread)
-
-    const args = story.pending.at(-1)?.command.args
-
-    story.fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
-
-    return args
-  }
+  const create = (newInputId: string) => failedCreate(story, newInputId)
 
   story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
 

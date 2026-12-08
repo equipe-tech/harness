@@ -52,7 +52,7 @@ test('reuses the unconfirmed input ID until the sent text changes', () => {
   expect([sent, retried, padded, changed]).toEqual([
     { id, inputId: first, text },
     { id, inputId: first, text },
-    { id, inputId: first, text },
+    { id, inputId: InputId.make('third-input'), text: `  ${text} ` },
     { id, inputId: InputId.make('fourth-input'), text: 'A different message.' },
   ])
 })

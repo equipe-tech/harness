@@ -189,7 +189,6 @@ const pickedCheckout = NewChatDef.update('PickedCheckout', ($, { value }) => {
 })
 
 const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
-  const text = $.model.text.trim()
   const data = $.queries.newChat
   const loaded = $.queries.checkout
 
@@ -211,7 +210,7 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const input = retriedCreate($.model.submitted, {
     inputId: newInputId,
-    text,
+    text: $.model.text,
     ...($.model.images.length > 0 && { attachmentIds: attachmentIds($.model) }),
     project,
     checkout,
