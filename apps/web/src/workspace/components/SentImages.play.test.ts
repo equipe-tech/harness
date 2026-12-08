@@ -10,7 +10,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { GetThreadAttachment } from '../../queries/GetThreadAttachment.ts'
-import { PreviewImage } from './Composer.ts'
+import { PreviewImage } from './PreviewImage.ts'
 import { SentImageMentionNoDeps, SentImagesNoDeps } from './SentImages.ts'
 
 const thread = ThreadId.make('thread-images')

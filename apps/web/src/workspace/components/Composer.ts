@@ -11,7 +11,7 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
-import { Command, Mount } from 'effect/ui'
+import { Command } from 'effect/ui'
 import type { View } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
 import type { Html } from 'effect/ui/html'
@@ -24,6 +24,7 @@ import { hasSendableContent, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, ImageKey } from '../attachment-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { PreviewImage } from './PreviewImage.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 import type { SettingsFailure } from './ThreadModelMenu.ts'
 
@@ -80,19 +81,6 @@ export class UploadImage extends Command.Service<UploadImage>()('workspace/Uploa
     }),
   )
 }
-
-export const PreviewImage = Mount.make(
-  'PreviewImage',
-  { args: { file: Schema.instanceOf(Blob) } },
-  (image: HTMLImageElement, { file }) =>
-    Effect.callback<never>(() => {
-      const url = URL.createObjectURL(file)
-
-      image.src = url
-
-      return Effect.sync(() => URL.revokeObjectURL(url))
-    }),
-)
 
 type IconName = Parameters<typeof icon>[1]
 

@@ -4,7 +4,7 @@ import type { Html } from 'effect/ui/html'
 
 import { badgeClass } from '#components/Badge'
 
-import { PreviewImage } from './Composer.ts'
+import { PreviewImage } from './PreviewImage.ts'
 
 type MentionPart = string | { readonly mention: Mention; readonly label: string }
 

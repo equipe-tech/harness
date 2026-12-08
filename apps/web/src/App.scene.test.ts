@@ -10,13 +10,9 @@ import { Locator } from 'effect/ui/testing'
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
-import {
-  CancelThreadRun,
-  PreviewImage,
-  SendThreadInput,
-  UploadImage,
-} from './workspace/components/Composer.ts'
+import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { PreviewImage } from './workspace/components/PreviewImage.ts'
 import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
 
 const id = ThreadId.make('thread-scene')
