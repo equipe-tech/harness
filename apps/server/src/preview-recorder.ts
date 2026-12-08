@@ -231,4 +231,5 @@ export type PreviewCase = Pick<ThreadSummary, 'title' | 'status'> & {
   readonly events: ReadonlyArray<ThreadEvent>
   readonly detail?: Partial<ThreadDetail>
   readonly coordinator?: string
+  readonly project?: string
 }
