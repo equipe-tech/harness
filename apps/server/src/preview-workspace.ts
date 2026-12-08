@@ -8,7 +8,9 @@ import { Effect, Layer } from 'effect'
 import { GitHubConnection } from './github-connection.ts'
 import { previewCases, previewDossier } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
+import { previewImageBytes } from './preview-images.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
+import { queuedAttachment } from './thread-attachments.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { WorkspaceReader } from './workspace.ts'
 
@@ -193,6 +195,9 @@ const readThread = (id: ThreadId) => {
     : Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
 }
 
+const previewEvents = (id: ThreadId) =>
+  id === dossier.id ? dossierEvents : (cases.find((entry) => entry.id === id)?.events ?? [])
+
 export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   GetQuotas: () => Effect.succeed({ Codex: previewQuota }),
   revision: () =>
@@ -218,6 +223,13 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   readWorkspace: () => Effect.succeed({ threads, preview: true }),
   readThread,
   GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
+  GetThreadAttachment: ({ id, attachmentId }) => {
+    const attachment = queuedAttachment(previewEvents(id), attachmentId)
+
+    return attachment === undefined
+      ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
+      : Effect.succeed({ attachment, bytes: previewImageBytes })
+  },
 })
 
 const previewProjects = ['serra-corretora', 'vetor-jurimetria', 'atlas-api'].map(projectChoice)
