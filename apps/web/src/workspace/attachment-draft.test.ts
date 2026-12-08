@@ -1,10 +1,17 @@
 import { expect, test } from 'bun:test'
 
-import { InputId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 
 import { imageAttachment } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
-import { addedImages, attachmentIds, ImageKey, uploadedImage } from './attachment-draft.ts'
+import {
+  addedImages,
+  attachmentIds,
+  failedImage,
+  ImageKey,
+  removedImage,
+  uploadedImage,
+  uploadFailureText,
+} from './attachment-draft.ts'
 import { blankDraft } from './thread-draft.ts'
 
 const attachment = (name: string, hex: string) => ({
@@ -25,12 +32,10 @@ test('keeps the first slot of an image added twice, whichever upload finishes fi
   const added = addedImages(blankDraft, [picked('a'), picked('b'), picked('again')]).draft
   const withSecond = uploadedImage(added, ImageKey.make('b'), second)
   const withDuplicate = uploadedImage(withSecond, ImageKey.make('again'), first)
-  const receipted = { ...withDuplicate, inputId: InputId.make('sent') }
-  const ready = uploadedImage(receipted, ImageKey.make('a'), first)
+  const ready = uploadedImage(withDuplicate, ImageKey.make('a'), first)
 
   expect(ready.images.map(({ key }) => key)).toEqual([ImageKey.make('a'), ImageKey.make('b')])
   expect(attachmentIds(ready)).toEqual([first.id, second.id])
-  expect(ready.inputId).toBeNull()
 })
 
 test('rejects only the image above 5 MiB and uploads the image at exactly 5 MiB', () => {
@@ -41,5 +46,43 @@ test('rejects only the image above 5 MiB and uploads the image at exactly 5 MiB'
 
   expect(uploads.map(({ key }) => key)).toEqual([ImageKey.make('limit')])
   expect(draft.images.map(({ key }) => key)).toEqual([ImageKey.make('limit')])
-  expect(draft.uploadError).toBe('AttachmentTooLarge')
+  expect(draft.uploadErrors).toEqual(['AttachmentTooLarge'])
+})
+
+test('keeps a rejection and an upload failure on screen until the next add', () => {
+  const note = {
+    key: ImageKey.make('note'),
+    file: new File(['note'], 'note.txt', { type: 'text/plain' }),
+  }
+
+  const added = addedImages(blankDraft, [picked('kept'), note, picked('failed'), picked('pending')])
+  const kept = uploadedImage(added.draft, ImageKey.make('kept'), attachment('kept.png', 'a'))
+  const failed = failedImage(kept, ImageKey.make('failed'), 'Unavailable')
+  const removed = removedImage(failed, ImageKey.make('kept'))
+  const finished = uploadedImage(removed, ImageKey.make('pending'), attachment('pending.png', 'b'))
+
+  expect(uploadFailureText(finished.uploadErrors)).toBe(
+    'Attach a PNG, JPEG, GIF, or WebP image. Could not upload the images. Select them again to retry.',
+  )
+
+  expect(addedImages(finished, [picked('next')]).draft.uploadErrors).toEqual([])
+})
+
+const upload = (draft: typeof blankDraft, key: string, hex: string) =>
+  uploadedImage(
+    addedImages(draft, [picked(key)]).draft,
+    ImageKey.make(key),
+    attachment(`${hex}.png`, hex),
+  )
+
+test('keeps a send failure until an upload changes the attachments', () => {
+  const failed = {
+    ...upload(blankDraft, 'a', 'a'),
+    error: 'Unavailable' as const,
+  }
+
+  const duplicate = upload(failed, 'again', 'a')
+  const changed = upload(duplicate, 'b', 'b')
+
+  expect([duplicate.error, changed.error]).toEqual(['Unavailable', null])
 })

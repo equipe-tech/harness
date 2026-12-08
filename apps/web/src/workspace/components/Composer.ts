@@ -140,7 +140,7 @@ export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
 
 export type ImageControls<M> = {
   readonly images: ReadonlyArray<DraftImage>
-  readonly uploadError: WorkspaceError['reason'] | null
+  readonly uploadErrors: ReadonlyArray<WorkspaceError['reason']>
   readonly sending: boolean
   readonly accepting: boolean
   readonly add: (files: ReadonlyArray<File>) => M
@@ -150,7 +150,7 @@ export type ImageControls<M> = {
 const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
   controls === undefined
     ? ''
-    : [...controls.images.map(({ key }) => key), controls.uploadError ?? ''].join(' ')
+    : [...controls.images.map(({ key }) => key), ...controls.uploadErrors].join(' ')
 
 const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
   h.label
@@ -227,7 +227,7 @@ export const imageDropArea = <M, R, Node extends HTMLElement, Tag extends 'main'
   return {
     area: listening
       .dropTarget({ accepts: ['Files'], dropEffect: 'copy' })
-      .on('drop', ({ files }) => (files.length === 0 ? undefined : images.add(files)))
+      .on('drop', ({ files }) => images.add(files))
       .on('dragenter', () => drop.draggedIn),
     overlay: drop.dragging && imageDropOverlay(h),
   }

@@ -60,7 +60,13 @@ import {
   startedRailResize,
   toggledRail,
 } from './workspace/sidebar-rail.ts'
-import { blankDraft, draftBlocked, editedText, updateDraft } from './workspace/thread-draft.ts'
+import {
+  blankDraft,
+  draftBlocked,
+  editedText,
+  retriedThreadInput,
+  updateDraft,
+} from './workspace/thread-draft.ts'
 import { ownsDrag } from './workspace/width-drag.ts'
 import {
   cancelledResize,
@@ -139,6 +145,7 @@ export const AppNoDeps = Html.component({
 
       return $.evolve({
         drafts: (drafts) => ({ ...drafts, [id]: draft }),
+        draggingFiles: false,
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(
         ...uploads.map(({ key, file }) =>
@@ -175,26 +182,28 @@ export const AppNoDeps = Html.component({
         return $.model
       }
 
-      const inputId = draft.inputId ?? newInputId
+      const input = retriedThreadInput(draft.submitted, {
+        id,
+        inputId: newInputId,
+        text: draft.text.trim(),
+        ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
+      })
+
+      const { inputId } = input
 
       return $.evolve({
         drafts: (drafts) =>
           updateDraft(drafts, id, () => ({
             ...draft,
-            inputId,
+            submitted: input,
             sending: true,
             error: null,
-            uploadError: null,
+            uploadErrors: [],
           })),
         stops: (stops) => ({ ...stops, [id]: idleStop }),
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(
-        SendThreadInput.make({
-          id,
-          inputId,
-          text: draft.text.trim(),
-          ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
-        }).pipe(
+        SendThreadInput.make(input).pipe(
           Command.match({
             onSuccess: () => AppMessage.AcceptedDraft({ id, inputId }),
             onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
@@ -205,14 +214,14 @@ export const AppNoDeps = Html.component({
     AcceptedDraft: ($, { id, inputId }) =>
       $.evolve({
         drafts: (drafts) =>
-          drafts[id]?.inputId === inputId ? { ...drafts, [id]: blankDraft } : drafts,
+          drafts[id]?.submitted?.inputId === inputId ? { ...drafts, [id]: blankDraft } : drafts,
       }),
     RejectedDraft: ($, { id, inputId, reason }) =>
       $.evolve({
         drafts: (drafts) => {
           const draft = drafts[id]
 
-          return draft?.inputId === inputId
+          return draft?.submitted?.inputId === inputId
             ? { ...drafts, [id]: { ...draft, sending: false, error: reason } }
             : drafts
         },

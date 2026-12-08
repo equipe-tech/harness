@@ -44,7 +44,7 @@ export const runNotice = (
   thread: Pick<ThreadDetail, 'status' | 'runId' | 'failure'>,
   draft: {
     readonly error: Reason | null
-    readonly uploadError: Reason | null
+    readonly uploadErrors: ReadonlyArray<Reason>
     readonly images: ReadonlyArray<DraftImage>
   },
   stop: { readonly runId: RunId | null; readonly error: Reason | null },
@@ -53,8 +53,10 @@ export const runNotice = (
     return stopError[stop.error]
   }
 
-  if (draft.uploadError !== null) {
-    return uploadFailureText(draft.uploadError)
+  const uploadFailure = uploadFailureText(draft.uploadErrors)
+
+  if (uploadFailure !== undefined) {
+    return uploadFailure
   }
 
   if (draft.error !== null) {

@@ -228,7 +228,7 @@ const uploaded = (name: string, hex: string) => ({
   name,
 })
 
-test('attaches pasted images up to the limit of four and names the first rejected file', () => {
+test('attaches pasted images up to the limit of four and names each rejection', () => {
   const kept = [png('1.png'), png('2.png'), new File(['image'], '3.png'), png('4.png')]
   const extra = png('5.png')
   const note = new File(['note'], 'note.txt', { type: 'text/plain' })
@@ -243,7 +243,9 @@ test('attaches pasted images up to the limit of four and names the first rejecte
 
   view
     .expect(HtmlLocator.role('alert'))
-    .toHaveText('Attach a PNG, JPEG, GIF, or WebP image.')
+    .toHaveText(
+      'Attach a PNG, JPEG, GIF, or WebP image. Remove an attachment before adding more images.',
+    )
     .expect(HtmlLocator.role('img', { name: '5.png' }))
     .toBeAbsent()
 
@@ -254,7 +256,9 @@ test('attaches pasted images up to the limit of four and names the first rejecte
     .toBeDisabled()
     .click(HtmlLocator.role('button', { name: 'Remove 1.png' }))
     .expect(HtmlLocator.role('alert'))
-    .toHaveCount(0)
+    .toHaveText('Attach a PNG, JPEG, GIF, or WebP image.')
+    .expect(add)
+    .toBeDisabled(false)
     .fire(draft, 'paste', { text: '', files: [extra] })
     .expectMount(PreviewImage({ file: extra }))
     .resolve(UploadImage, uploaded(extra.name, '9'))
@@ -281,6 +285,8 @@ test('drops an image anywhere over the open thread and removes it once uploaded'
     .expect(Locator.text('Drop images to attach'))
     .toExist()
     .drop(title, { files: [image] })
+    .expect(Locator.text('Drop images to attach'))
+    .toBeAbsent()
     .expectMount(PreviewImage({ file: image }))
     .expectExact(UploadImage)
     .expect(remove)
@@ -291,9 +297,6 @@ test('drops an image anywhere over the open thread and removes it once uploaded'
     .expectExact(UploadImage, UploadImage)
     .resolve(UploadImage, imageAttachment)
     .resolve(UploadImage, uploaded(pasted.name, 'c'))
-    .fire(title, 'dragleave')
-    .expect(Locator.text('Drop images to attach'))
-    .toBeAbsent()
     .click(remove)
     .expect(HtmlLocator.role('img', { name: 'shot.png' }))
     .toBeAbsent()

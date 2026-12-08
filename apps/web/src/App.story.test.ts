@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
@@ -79,6 +80,59 @@ test('keeps the receipt ID when an upload adds no new attachment', () => {
 
   expect(sent).toEqual({ id, inputId: first, text, attachmentIds: [imageAttachment.id] })
   expect(retried).toEqual(sent)
+})
+
+const imageFile = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
+
+const addImage = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>, key: string) =>
+  story.send(AppMessage.AddedImages({ id, images: [{ key: ImageKey.make(key), file: imageFile }] }))
+
+test('reuses the input ID when a replacement upload restores the sent attachments', () => {
+  const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
+
+  story.send(AppMessage.EditedDraft({ id, text }))
+
+  addImage(story, 'first').resolve(UploadImage, imageAttachment)
+
+  const sent = submit(story, first)
+
+  story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+
+  addImage(story, 'again').keepPending(UploadImage)
+
+  story.send(AppMessage.RemovedImage({ id, key: ImageKey.make('first') }))
+
+  story.resolve(UploadImage, imageAttachment)
+
+  expect(submit(story, 'second-input')).toEqual(sent)
+})
+
+test('takes a fresh input ID after an image of the sent message is removed', () => {
+  const second = { ...imageAttachment, id: AttachmentId.make('b'.repeat(64)) }
+  const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
+
+  story.send(AppMessage.EditedDraft({ id, text }))
+
+  addImage(story, 'first').resolve(UploadImage, imageAttachment)
+
+  addImage(story, 'second').resolve(UploadImage, second)
+
+  submit(story, first)
+
+  story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+
+  addImage(story, 'third').keepPending(UploadImage)
+
+  story.send(AppMessage.RemovedImage({ id, key: ImageKey.make('second') }))
+
+  story.fail(UploadImage, new WorkspaceError({ reason: 'Unavailable' }))
+
+  expect(submit(story, 'second-input')).toEqual({
+    id,
+    inputId: InputId.make('second-input'),
+    text,
+    attachmentIds: [imageAttachment.id],
+  })
 })
 
 test('sends a reply only after the thread model change is saved', () => {

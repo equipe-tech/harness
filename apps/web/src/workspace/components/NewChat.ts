@@ -36,6 +36,7 @@ import {
   isPath,
   modelSettings,
   newChatModel,
+  retriedCreate,
   sendBlocked,
 } from '../new-chat-state.ts'
 import { ProjectsTag } from '../projects-tag.ts'
@@ -187,7 +188,7 @@ const pickedCheckout = NewChatDef.update('PickedCheckout', ($, { value }) => {
   return $.evolve(closedMenu)
 })
 
-const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
+const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   const text = $.model.text.trim()
   const data = $.queries.newChat
   const loaded = $.queries.checkout
@@ -203,25 +204,27 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
     return $.model
   }
 
-  const inputId = $.model.inputId ?? newInputId
-
   const { model, thinking, speed, account } = newChatModel(
     preferredNewChat(data.value, $.props.models),
     $.model,
   )
 
-  return $.evolve({ inputId, sending: true, error: null, uploadError: null }).run(
-    CreateThread.make({
-      inputId,
-      text,
-      ...($.model.images.length > 0 && { attachmentIds: attachmentIds($.model) }),
-      project,
-      checkout,
-      model,
-      thinking,
-      speed,
-      ...(account !== null && { account }),
-    }).pipe(
+  const input = retriedCreate($.model.submitted, {
+    inputId: newInputId,
+    text,
+    ...($.model.images.length > 0 && { attachmentIds: attachmentIds($.model) }),
+    project,
+    checkout,
+    model,
+    thinking,
+    speed,
+    ...(account !== null && { account }),
+  })
+
+  const { inputId } = input
+
+  return $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] }).run(
+    CreateThread.make(input).pipe(
       Command.match({
         onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
         onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
@@ -234,7 +237,7 @@ const submit = () =>
   NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) })
 
 const composerNotice = (model: NewChatModel) =>
-  uploadFailureText(model.uploadError) ??
+  uploadFailureText(model.uploadErrors) ??
   (model.error === null ? undefined : failureCopy[model.error]) ??
   limitNotice(model)
 
@@ -247,7 +250,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
 
   const images: ImageControls<typeof NewChatMessage.Type> = {
     images: model.images,
-    uploadError: model.uploadError,
+    uploadErrors: model.uploadErrors,
     sending: model.sending,
     accepting: h.props.live && settings.imageInput && !model.sending,
     add: (files) => NewChatMessage.AddedImages({ images: pickedImages(files) }),
@@ -305,7 +308,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
 export const NewChatNoDeps = NewChatDef.make({
   init: () => ({
     text: '',
-    inputId: null,
+    submitted: null,
     sending: false,
     ...emptyAttachments,
     error: null,
@@ -320,11 +323,11 @@ export const NewChatNoDeps = NewChatDef.make({
     settings: null,
   }),
   update: {
-    EditedDraft: ($, { text }) => $.evolve({ text, inputId: null, error: null }),
+    EditedDraft: ($, { text }) => $.evolve({ text, error: null }),
     AddedImages: ($, { images }) => {
       const { draft, uploads } = addedImages($.model, images)
 
-      return $.evolve(draft).run(
+      return $.evolve({ ...draft, draggingFiles: false }).run(
         ...uploads.map(({ key, file }) =>
           UploadImage.make({ file }).pipe(
             Command.match({
@@ -340,15 +343,17 @@ export const NewChatNoDeps = NewChatDef.make({
     RemovedImage: ($, { key }) => $.evolve(removedImage($.model, key)),
     DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
     DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
-    SubmittedDraft: submitted,
+    SubmittedDraft: submittedDraft,
     SucceededCreate: ($, { id, inputId }) =>
-      $.model.inputId === inputId
-        ? $.evolve({ text: '', inputId: null, sending: false, ...emptyAttachments }).emit(
+      $.model.submitted?.inputId === inputId
+        ? $.evolve({ text: '', submitted: null, sending: false, ...emptyAttachments }).emit(
             NewChatEvents.Created({ id }),
           )
         : $.model,
     FailedCreate: ($, { inputId, reason }) =>
-      $.model.inputId === inputId ? $.evolve({ sending: false, error: reason }) : $.model,
+      $.model.submitted?.inputId === inputId
+        ? $.evolve({ sending: false, error: reason })
+        : $.model,
     RequestedOpenMenu: ($, { menu }) => $.evolve({ open: menu, search: '' }),
     RequestedCloseMenu: ($, { menu }) => ($.model.open === menu ? $.evolve(closedMenu) : $.model),
     EditedMenuSearch: ($, { menu, text }) =>
@@ -365,7 +370,7 @@ export const NewChatNoDeps = NewChatDef.make({
     FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
     PickedCheckout: pickedCheckout,
     PickedModelSettings: ($, { settings }) =>
-      $.model.sending ? $.model : $.evolve({ settings, inputId: null, error: null }),
+      $.model.sending ? $.model : $.evolve({ settings, error: null }),
   },
   view: (h, model) => {
     const { newChat } = h.queries

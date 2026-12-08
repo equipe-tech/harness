@@ -234,7 +234,7 @@ const imageControls = (
 
   return {
     images: draft.images,
-    uploadError: draft.uploadError,
+    uploadErrors: draft.uploadErrors,
     sending: draft.sending,
     accepting:
       thread.imageInput === true &&

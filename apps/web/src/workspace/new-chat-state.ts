@@ -1,6 +1,6 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
-import { ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   Checkout,
   NewChat as NewChatData,
@@ -16,6 +16,7 @@ import {
   isUploading,
   PickedImages,
 } from './attachment-draft.ts'
+import { inputRetry } from './input-retry.ts'
 import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
 
@@ -48,7 +49,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
 
 export const NewChatModel = Schema.Struct({
   text: Schema.String,
-  inputId: Schema.NullOr(InputId),
+  submitted: Schema.NullOr(CreateThread),
   sending: Schema.Boolean,
   ...attachmentDraftFields,
   error: Schema.NullOr(Reason),
@@ -165,6 +166,8 @@ export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
     ...(quota && { meters: { quota } }),
   }
 }
+
+export const retriedCreate = inputRetry(CreateThread)
 
 export const sendBlocked = (model: NewChatModel, available: boolean) =>
   !available || model.sending || isUploading(model) || model.text.trim().length === 0
