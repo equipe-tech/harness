@@ -341,6 +341,8 @@ test('reads the same run status when a failed end commits during a detail read',
 })
 
 test('reads a sent image only through its thread and leaves the saved database unchanged', async () => {
+  const damagedId = ThreadId.make('damaged-images')
+
   const result = await Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-sent-image-' })
@@ -373,6 +375,18 @@ test('reads a sent image only through its thread and leaves the saved database u
           delivery: 'FollowUp',
         }),
       ])
+
+      db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
+        damagedId,
+        1,
+        JSON.stringify({
+          _tag: 'InputQueued',
+          attachments: { only: imageAttachment },
+          inputId: 'damaged',
+          text: 'Here is the reopen screen.',
+          delivery: 'FollowUp',
+        }),
+      ])
     }
 
     yield* fs.makeDirectory(images, { mode: 0o700 })
@@ -384,6 +398,9 @@ test('reads a sent image only through its thread and leaves the saved database u
 
     return {
       read: yield* reader.GetThreadAttachment({ id, attachmentId: imageAttachment.id }),
+      damagedEvent: yield* reader
+        .GetThreadAttachment({ id: damagedId, attachmentId: imageAttachment.id })
+        .pipe(Effect.flip),
       otherThread: yield* reader
         .GetThreadAttachment({ id: pendingId, attachmentId: imageAttachment.id })
         .pipe(Effect.flip),
@@ -397,6 +414,7 @@ test('reads a sent image only through its thread and leaves the saved database u
     bytes: new Uint8Array(imageUpload.bytes),
   })
 
+  expect(result.damagedEvent.reason).toBe('Unavailable')
   expect(result.otherThread.reason).toBe('NotFound')
   expect(result.after).toEqual(result.saved)
 })
