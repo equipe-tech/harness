@@ -11,7 +11,7 @@ import type { ComposerCommand } from './workspace/composer-commands.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 
-export type ThreadCommandContext = {
+type ThreadCommandContext = {
   readonly thread: ThreadDetail
   readonly stop: typeof Stop.Type
   readonly archive: ArchiveChange

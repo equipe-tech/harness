@@ -9,17 +9,17 @@ export type DrawerRow<M> = {
   readonly picked: M
 }
 
-export type DrawerGroup<M> = {
+type DrawerGroup<M> = {
   readonly label: string
   readonly rows: ReadonlyArray<DrawerRow<M>>
 }
 
-export type DrawerContent<M> = {
+type DrawerContent<M> = {
   readonly groups: ReadonlyArray<DrawerGroup<M>>
   readonly empty: string
 }
 
-export type DrawerTable<M> = Readonly<Record<TriggerCharacter, (query: string) => DrawerContent<M>>>
+type DrawerTable<M> = Readonly<Record<TriggerCharacter, (query: string) => DrawerContent<M>>>
 
 type DrawerMessages<M> = {
   readonly highlighted: (row: number) => M
@@ -28,7 +28,7 @@ type DrawerMessages<M> = {
 
 export type Drawer<M> = DrawerContent<M> & DrawerMessages<M> & { readonly active: number }
 
-export type KeyPress = { readonly key: string; readonly shift: boolean }
+type KeyPress = { readonly key: string; readonly shift: boolean }
 
 export type FieldDrawer<M> = {
   readonly list: string

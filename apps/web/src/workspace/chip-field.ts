@@ -15,7 +15,7 @@ import type { EditHistory, EditKind } from './edit-history.ts'
 
 type FieldFlags = { readonly readOnly: boolean; readonly acceptsFiles: boolean }
 
-export type FieldCaret = TextRange | null
+type FieldCaret = TextRange | null
 
 type FieldOptions<T> = {
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
