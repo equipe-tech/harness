@@ -19,6 +19,7 @@ import {
 } from '@harness/thread-runtime/thread-runtime'
 import { Config, Console, Context, Data, Effect, FileSystem, Layer, Redacted, Schema } from 'effect'
 
+import { GitHubConnection } from './github-connection.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { serveWorkspace } from './server.ts'
@@ -126,6 +127,7 @@ const serve = Effect.fnUntraced(function* (database: string) {
     archive,
     deletion,
     accounts: ProviderAccounts.fromControls(provider.accountControls ?? []),
+    github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),
     socket,
   })
 

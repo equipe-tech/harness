@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./github-connection": "./src/github-connection.ts",
     "./ids": "./src/ids.ts",
     "./input-attachment": "./src/input-attachment.ts",
     "./provider-account": "./src/provider-account.ts",

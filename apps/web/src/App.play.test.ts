@@ -17,6 +17,7 @@ import { App } from './App.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import {
   AccountSignInStream,
+  GitHubSignInStream,
   ThreadWatch,
   WorkspaceWatch,
 } from './workspace/services/WorkspaceClient.ts'
@@ -137,6 +138,7 @@ const app = (
         Layer.succeed(ThreadWatch, watchThread),
         Layer.succeed(WorkspaceWatch, workspace),
         Layer.succeed(AccountSignInStream, () => Stream.never),
+        Layer.succeed(GitHubSignInStream, Stream.never),
         RememberThread.toLayer(() => Effect.void),
         store,
       ),

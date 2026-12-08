@@ -1,9 +1,11 @@
+import { GitHubStatus } from '@harness/contracts/github-connection'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { legacyQuestion } from '@harness/contracts/question'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 
+import { GitHubConnection } from './github-connection.ts'
 import { previewCases, previewDossier } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
@@ -323,3 +325,7 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
       worktrees: project === 'serra-corretora' ? previewWorktrees : [],
     }),
 })
+
+export const previewGitHub = GitHubConnection.readOnly(
+  GitHubStatus.cases.SignedIn.make({ login: 'octocat', ready: true }),
+)

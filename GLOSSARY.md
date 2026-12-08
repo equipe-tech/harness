@@ -44,6 +44,10 @@ _Avoid_: Subcall, inner call
 An account at a provider, such as a ChatGPT account, that is connected to Harness and can serve a run. A provider can have several. The first is the default. A run keeps its account until the account reaches its usage limit, and then moves to another account of the same provider.
 _Avoid_: User, login, profile
 
+**Connection**:
+A login to an outside service that agent commands use as the user, such as the GitHub CLI login. It is not a provider account and serves no model request.
+_Avoid_: Integration, provider account
+
 **Quota window**:
 A time period over which a provider account can spend a share of its subscription allowance. The provider reports how much of that allowance is used and when it resets.
 

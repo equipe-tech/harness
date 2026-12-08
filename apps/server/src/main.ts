@@ -2,7 +2,7 @@ import { BunRuntime, BunServices } from '@effect/platform-bun'
 import { Console, Effect } from 'effect'
 
 import { runLocalServer, serverPort } from './local-server.ts'
-import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
+import { previewGitHub, previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
 
 const preview = Effect.gen(function* () {
@@ -10,6 +10,7 @@ const preview = Effect.gen(function* () {
     port: yield* serverPort,
     workspace: previewWorkspace,
     folders: previewProjectFolders,
+    github: previewGitHub,
   })
 
   yield* Console.log(`Harness preview: ${server.url}`)
