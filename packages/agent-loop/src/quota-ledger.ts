@@ -103,3 +103,23 @@ export const readQuota = (sql: SqlClient.SqlClient) => {
       Effect.map(Option.getOrUndefined),
     )
 }
+
+export const readQuotaWindows = (sql: SqlClient.SqlClient) => {
+  const find = SqlSchema.findAll({
+    Request: Schema.Struct({
+      provider: Schema.NonEmptyString,
+      account: Schema.String,
+      now: Schema.Number,
+    }),
+    Result: Quota,
+    execute: ({ provider, account, now }) => sql`
+      SELECT used_percent AS usedPercent, window, resets_at AS resetsAt, observed_at AS observedAt
+      FROM provider_quota
+      WHERE provider = ${provider} AND account = ${account} AND resets_at > ${now}
+      ORDER BY window
+    `,
+  })
+
+  return ({ provider, account = '' }: QuotaAccount) =>
+    Clock.currentTimeMillis.pipe(Effect.flatMap((now) => find({ provider, account, now })))
+}

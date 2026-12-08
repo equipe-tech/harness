@@ -1,6 +1,12 @@
 import { Schema } from 'effect'
 
-export const SettingsArea = Schema.Literals(['Appearance', 'Notifications', 'Providers', 'Threads'])
+export const SettingsArea = Schema.Literals([
+  'Appearance',
+  'Notifications',
+  'Providers',
+  'Threads',
+  'Usage',
+])
 
 export type SettingsArea = typeof SettingsArea.Type
 
@@ -10,5 +16,5 @@ export const settingsGroups: ReadonlyArray<{
 }> = [
   { label: 'You', areas: ['Appearance', 'Notifications'] },
   { label: 'Agents', areas: ['Providers'] },
-  { label: 'Workspace', areas: ['Threads'] },
+  { label: 'Workspace', areas: ['Threads', 'Usage'] },
 ]

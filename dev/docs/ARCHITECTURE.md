@@ -140,9 +140,9 @@ The Thread options menu offers Delete. The browser reads `GetThreadDeletion` and
 
 ### Settings
 
-The Settings button at the foot of the sidebar replaces the sidebar with the Settings menu and the thread sheet with the chosen area. The menu groups Appearance and Notifications under You, Providers under Agents, and Threads under Workspace. Opening a thread, starting a chat, or opening search closes Settings.
+The Settings button at the foot of the sidebar replaces the sidebar with the Settings menu and the thread sheet with the chosen area. The menu groups Appearance and Notifications under You, Providers under Agents, and Threads and Usage under Workspace. Opening a thread, starting a chat, or opening search closes Settings.
 
-Appearance chooses the System, Light, or Dark theme and the New chat background: an image, an effect, its framing, and six levels. Notifications enables system notifications and a completion sound for a coordinator that finishes, fails, or waits for an answer after the page loads. Preview never announces a thread. Providers lists the connected accounts from `GetNewChat` and the provider quota. Threads lists archived coordinators and unarchives or deletes them through the thread archive and deletion flows. The browser keeps the theme, background, notification, and sound preferences in its storage. It scales a chosen background image to at most 2560 pixels on its longest edge, stores it as JPEG, and shows it through an object URL, so the server policy allows `blob:` images and no remote image. See [ADR-0039](adr/0039-keep-interface-preferences-in-the-browser.md).
+Appearance chooses the System, Light, or Dark theme and the New chat background: an image, an effect, its framing, and six levels. Notifications enables system notifications and a completion sound for a coordinator that finishes, fails, or waits for an answer after the page loads. Preview never announces a thread. Providers lists the connected accounts of each provider with their quota windows, and Usage shows every window of each account, both from `GetProviderUsage`. Threads lists archived coordinators and unarchives or deletes them through the thread archive and deletion flows. The browser keeps the theme, background, notification, and sound preferences in its storage. It scales a chosen background image to at most 2560 pixels on its longest edge, stores it as JPEG, and shows it through an object URL, so the server policy allows `blob:` images and no remote image. See [ADR-0039](adr/0039-keep-interface-preferences-in-the-browser.md).
 
 ### Input attachments
 
@@ -152,7 +152,9 @@ The server keeps a private attachment store next to the thread database. The sto
 
 The providers validate and normalize quota reports independently of model token usage. They include an account key when they know it. The agent loop passes observations to a quota ledger in the thread database without interpreting the keys. Quota does not enter the event history. The ledger keeps the newest observation per quota window and provider account.
 
-`GetThread` and the `Detail` frames of `WatchThread` report the most-used unexpired window for the thread's provider account, with the time the provider observed it. `GetNewChat` and threads without an account binding use the provider's current account, or its anonymous slot if the provider does not report account identity. The thread detail also uses the compaction estimate to report context utilization after the first completed response. See [ADR-0026](adr/0026-project-meters-from-quota-observations-and-history.md).
+`GetThread` and the `Detail` frames of `WatchThread` report the most-used unexpired window for the thread's provider account, with the time the provider observed it. `GetNewChat` and threads without an account binding use the provider's current account, or its anonymous slot if the provider does not report account identity. The thread detail also uses the compaction estimate to report context utilization after the first completed response.
+
+`GetProviderUsage` lists each connected account with every unexpired quota window in the ledger, in window order. A Claude provider that lists no account adds its anonymous slot when the slot holds a window. An account without an observation has no windows. See [ADR-0026](adr/0026-project-meters-from-quota-observations-and-history.md).
 
 ### A user question
 

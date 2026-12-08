@@ -54,6 +54,7 @@ export const workspaceHandlers = (live: boolean) =>
               data: folders.newChat,
               quotas: reader.GetQuotas().pipe(Effect.orElseSucceed(() => ({}))),
             }).pipe(Effect.map(({ data, quotas }) => ({ ...data, quotas }))),
+          GetProviderUsage: () => reader.GetUsage(),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: ({ path }) => folders.add(path),
           GetProjectCheckout: ({ project }) => folders.checkout(project),
