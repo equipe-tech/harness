@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test'
 import { Effect } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
-import { defaultBackground } from './background.ts'
 import { loadPreferences } from './preferences.ts'
 
 const stored = (value: string) =>
@@ -24,6 +23,17 @@ test('keeps the saved theme and sound of a record saved before background settin
     theme: 'Light',
     systemNotifications: true,
     completionSound: 'Ping',
-    background: defaultBackground,
+    background: {
+      effect: 'None',
+      brightness: 100,
+      blur: 0,
+      imageOpacity: 100,
+      bottomFade: 100,
+      overlayOpacity: 0,
+      inputOpacity: 100,
+      zoom: 100,
+      focusX: 50,
+      focusY: 50,
+    },
   })
 })
