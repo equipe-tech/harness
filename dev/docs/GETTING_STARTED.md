@@ -60,7 +60,7 @@ The summary counts completed model responses. Use the resume command printed at 
 harness --thread THREAD_ID "Now run the tests."
 ```
 
-Harness uses the original working directory even if you resume from another directory. It keeps the thread's model, thinking level, and speed unless you pass a flag to change them. You cannot change those settings while a run is open. Omit the prompt to recover an open run, process pending input, or follow a run that the server already runs.
+Harness uses the original working directory even if you resume from another directory. It keeps the thread's model, thinking level, and speed unless you pass a flag to change them. You cannot change those settings while a run is open. Omit the prompt and `--attach` to recover an open run, process pending input, or follow a run that the server already runs. With `--attach` and no prompt, Harness sends the images without text.
 
 Press Ctrl-C once to cancel the run. Press Ctrl-C again to exit without waiting for the server. A run that you do not cancel continues on the server after the CLI exits. A prompt can have at most 10,000 characters.
 
