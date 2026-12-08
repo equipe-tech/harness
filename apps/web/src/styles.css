@@ -2736,6 +2736,21 @@ textarea:focus-visible {
   flex-direction: column;
   gap: var(--space-1-5);
 }
+.account-menu {
+  display: flex;
+  flex: none;
+  margin-inline-end: calc(var(--space-2) * -1);
+}
+.settings-error {
+  color: var(--control-destructive-ink);
+}
+.menu.account-menu-popup {
+  width: min(200px, calc(100vw - 2 * var(--space-2)));
+}
+.sign-in-link {
+  align-self: flex-start;
+  text-decoration: none;
+}
 .quota-line {
   display: flex;
   align-items: center;

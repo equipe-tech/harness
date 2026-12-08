@@ -142,7 +142,7 @@ The Thread options menu offers Delete. The browser reads `GetThreadDeletion` and
 
 The Settings button at the foot of the sidebar replaces the sidebar with the Settings menu and the thread sheet with the chosen area. The menu groups Appearance and Notifications under You, Providers under Agents, and Threads and Usage under Workspace. Opening a thread, starting a chat, or opening search closes Settings.
 
-Appearance chooses the System, Light, or Dark theme and the New chat background: an image, an effect, its framing, and six levels. Notifications enables system notifications and a completion sound for a coordinator that finishes, fails, or waits for an answer after the page loads. Preview never announces a thread. Providers lists the connected accounts of each provider with their quota windows, and Usage shows every window of each account, both from `GetProviderUsage`. Threads lists archived coordinators and unarchives or deletes them through the thread archive and deletion flows. The browser keeps the theme, background, notification, and sound preferences in its storage. It scales a chosen background image to at most 2560 pixels on its longest edge, stores it as JPEG, and shows it through an object URL, so the server policy allows `blob:` images and no remote image. See [ADR-0039](adr/0039-keep-interface-preferences-in-the-browser.md).
+Appearance chooses the System, Light, or Dark theme and the New chat background: an image, an effect, its framing, and six levels. Notifications enables system notifications and a completion sound for a coordinator that finishes, fails, or waits for an answer after the page loads. Preview never announces a thread. Providers lists the connected accounts of each provider with their quota windows, and Usage shows every window of each account, both from `GetProviderUsage`. Outside preview, Providers also adds an account, makes an account the default, and signs an account out. Threads lists archived coordinators and unarchives or deletes them through the thread archive and deletion flows. The browser keeps the theme, background, notification, and sound preferences in its storage. It scales a chosen background image to at most 2560 pixels on its longest edge, stores it as JPEG, and shows it through an object URL, so the server policy allows `blob:` images and no remote image. See [ADR-0039](adr/0039-keep-interface-preferences-in-the-browser.md).
 
 ### Input attachments
 
@@ -155,6 +155,16 @@ The providers validate and normalize quota reports independently of model token 
 `GetThread` and the `Detail` frames of `WatchThread` report the most-used unexpired window for the thread's provider account, with the time the provider observed it. `GetNewChat` and threads without an account binding use the provider's current account, or its anonymous slot if the provider does not report account identity. The thread detail also uses the compaction estimate to report context utilization after the first completed response.
 
 `GetProviderUsage` lists each connected account with every unexpired quota window in the ledger, in window order. A Claude provider that lists no account adds its anonymous slot when the slot holds a window. An account without an observation has no windows. See [ADR-0026](adr/0026-project-meters-from-quota-observations-and-history.md).
+
+### Provider accounts
+
+Each provider exposes an account control next to its account list. The server routes `AddAccount`, `MakeDefaultAccount`, and `SignOutAccount` to the control of the named provider. A preview server rejects them as read-only.
+
+`AddAccount` is a stream on the live socket. It sends a `Prompted` element with the sign-in page, then a `SignedIn` element with the new account. When the browser closes the sign-in dialog, the stream ends and the provider stops the sign-in.
+
+- Codex runs the browser sign-in of its auth service. Make default and sign out change the ordered list in the OS credential store.
+- Claude runs `claude auth login` with a new configuration directory under `~/.harness/claude-accounts`. A failed or cancelled sign-in removes that directory. A duplicate account keeps the older directory.
+- Claude keeps the default account key in `.default` in that root and lists that account first. Sign out runs `claude auth logout` for the directory of the account and removes an added directory.
 
 ### A user question
 

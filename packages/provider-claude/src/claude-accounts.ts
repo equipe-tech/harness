@@ -13,6 +13,8 @@ import type { ClaudeLaunch } from './claude-process.ts'
 
 export const defaultAccountsDirectory = join(homedir(), '.harness', 'claude-accounts')
 
+export const defaultAccountFile = (root: string) => join(root, '.default')
+
 export type ClaudeAccount = ProviderAccount & {
   readonly provider: 'Claude'
   readonly directory: string | undefined
@@ -136,7 +138,17 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     return accounts
   })
 
-  const load = (fresh: boolean) =>
+  const defaultFirst = (list: ReadonlyArray<ClaudeAccount>) =>
+    fs.readFileString(defaultAccountFile(root)).pipe(
+      Effect.map((saved) => {
+        const chosen = list.find(({ id }) => id === saved.trim())
+
+        return chosen === undefined ? list : [chosen, ...list.filter((entry) => entry !== chosen)]
+      }),
+      Effect.orElseSucceed(() => list),
+    )
+
+  const cachedList = (fresh: boolean) =>
     permits.withPermit(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -152,6 +164,8 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
         return accounts
       }),
     )
+
+  const load = (fresh: boolean) => Effect.flatMap(cachedList(fresh), defaultFirst)
 
   const signedInAs = (account: ClaudeAccount) =>
     readAccount(spawner, command, account.directory).pipe(
@@ -170,5 +184,5 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       return (yield* load(true)).find((account) => account.id === id)
     })
 
-  return { list: load(false), all: readAll, find }
+  return { list: load(false), fresh: load(true), all: readAll, find }
 })

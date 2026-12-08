@@ -4,16 +4,22 @@ import {
   ProviderError,
   readRequestImages,
 } from '@harness/agent-loop/model-provider'
-import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type {
+  ModelRequest,
+  ProviderAccountControl,
+  ProviderEvent,
+} from '@harness/agent-loop/model-provider'
 import { roundQuotaPercent } from '@harness/contracts/provider-quota'
-import { Clock, Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
+import { Clock, Data, Duration, Effect, Layer, Option, Redacted, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import type { HttpClientResponse } from 'effect/http'
 
+import type { SignedOut, SignInFailed } from './chatgpt-auth-error.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import type { ChatGptAccess } from './chatgpt-auth.ts'
 import { codexModels } from './codex-models.ts'
 import { ChatGptAccountId } from './credential-store.ts'
+import type { StoreUnavailable } from './credential-store.ts'
 import { ErrorBody, responsesFailure, responsesHttpFailure } from './responses-errors.ts'
 import { responsesRequest } from './responses-request.ts'
 import { responsesStream } from './responses-stream.ts'
@@ -24,6 +30,15 @@ const httpDeadline = '30 seconds'
 class Unauthorized extends Data.TaggedError('Unauthorized')<{
   readonly response: HttpClientResponse.HttpClientResponse
 }> {}
+
+const accountError = (error: SignInFailed | SignedOut | StoreUnavailable) =>
+  new ProviderError({
+    reason: error._tag === 'SignedOut' ? 'SignedOut' : 'ProviderUnavailable',
+    message:
+      error._tag === 'SignInFailed'
+        ? `Could not sign in to ChatGPT (${error.reason}).`
+        : `Could not change the ChatGPT accounts (${error.reason}).`,
+  })
 
 const accountChanged = () =>
   new ProviderError({
@@ -166,8 +181,36 @@ const makeProvider = Effect.gen(function* () {
     return Stream.concat(quota, output)
   })
 
+  const accountControl: ProviderAccountControl = {
+    provider: 'Codex',
+    signIn: (onPrompt) =>
+      auth
+        .signIn({
+          method: 'Browser',
+          onPrompt: (prompt) =>
+            onPrompt(
+              prompt._tag === 'Browser'
+                ? { url: prompt.url }
+                : { url: prompt.url, code: Redacted.value(prompt.userCode) },
+            ),
+        })
+        .pipe(
+          Effect.map(({ accountId, email }) => ({
+            provider: 'Codex' as const,
+            id: accountId,
+            label: email ?? accountId,
+          })),
+          Effect.mapError(accountError),
+        ),
+    setDefault: (account) =>
+      auth.setDefault(ChatGptAccountId.make(account)).pipe(Effect.mapError(accountError)),
+    signOut: (account) =>
+      auth.signOut(ChatGptAccountId.make(account)).pipe(Effect.mapError(accountError)),
+  }
+
   return ModelProvider.of({
     models: codexModels,
+    accountControls: [accountControl],
     accounts: () =>
       auth.accounts.pipe(
         Effect.map((accounts) =>

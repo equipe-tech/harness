@@ -15,6 +15,29 @@ if (process.argv.includes('--version')) {
   process.exit(0)
 }
 
+if (process.argv.includes('auth') && process.argv.includes('login')) {
+  await Bun.write(
+    Bun.stdout,
+    'If the browser did not open, visit:\nhttps://claude.ai/oauth/authorize?stub=1\n',
+  )
+
+  const email = process.env.STUB_LOGIN_EMAIL ?? ''
+
+  if (email !== '') {
+    await Bun.write(`${process.env.CLAUDE_CONFIG_DIR}/stub-email`, email)
+  }
+
+  process.exit(email === '' ? 1 : 0)
+}
+
+if (process.argv.includes('auth') && process.argv.includes('logout')) {
+  if (process.env.CLAUDE_CONFIG_DIR) {
+    await Bun.write(`${process.env.CLAUDE_CONFIG_DIR}/stub-email`, '')
+  }
+
+  process.exit(0)
+}
+
 if (process.argv.includes('auth') && process.argv.includes('status')) {
   const directory = process.env.CLAUDE_CONFIG_DIR
 

@@ -11,6 +11,13 @@ import {
   AttachmentUpload,
   InputAttachment,
 } from './input-attachment.ts'
+import {
+  AccountChoice,
+  AccountSignIn,
+  AccountTarget,
+  ProviderName,
+  ProviderUsage,
+} from './provider-account.ts'
 import { MeterPercent, Quota } from './provider-quota.ts'
 import { QuestionReply, Questions } from './question.ts'
 import {
@@ -44,7 +51,7 @@ export const ThreadSummary = Schema.Struct({
   project: Schema.NonEmptyString,
   projectName: Schema.NonEmptyString,
   title: Schema.NonEmptyString,
-  provider: Schema.Literals(['Claude', 'Codex']),
+  provider: ProviderName,
   status: ThreadStatus,
   lastActivityAt: RecordedAt,
   coordinator: Schema.optionalKey(ThreadId),
@@ -283,14 +290,6 @@ export const ModelChoice = Schema.Struct({
 
 export type ModelChoice = typeof ModelChoice.Type
 
-export const AccountChoice = Schema.Struct({
-  provider: ThreadSummary.fields.provider,
-  id: Schema.NonEmptyString,
-  label: Schema.NonEmptyString,
-})
-
-export type AccountChoice = typeof AccountChoice.Type
-
 export const NewChat = Schema.Struct({
   quotas: Schema.Struct({ Claude: Schema.optionalKey(Quota), Codex: Schema.optionalKey(Quota) }),
   host: Schema.NonEmptyString,
@@ -303,19 +302,6 @@ export const NewChat = Schema.Struct({
 })
 
 export type NewChat = typeof NewChat.Type
-
-export const AccountUsage = Schema.Struct({
-  provider: ThreadSummary.fields.provider,
-  id: Schema.String,
-  label: Schema.NonEmptyString,
-  windows: Schema.Array(Quota),
-})
-
-export type AccountUsage = typeof AccountUsage.Type
-
-export const ProviderUsage = Schema.Struct({ accounts: Schema.Array(AccountUsage) })
-
-export type ProviderUsage = typeof ProviderUsage.Type
 
 export const PreviousWorktree = Schema.Struct({
   path: Schema.NonEmptyString,
@@ -421,6 +407,8 @@ export const WorkspaceRpc = RpcGroup.make(
   }),
   Rpc.make('GetNewChat', { success: NewChat, error: WorkspaceError }),
   Rpc.make('GetProviderUsage', { success: ProviderUsage, error: WorkspaceError }),
+  Rpc.make('MakeDefaultAccount', { payload: AccountTarget, error: WorkspaceError }),
+  Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('BrowseFolders', {
     payload: { path: Schema.String.check(Schema.isMaxLength(1024)) },
     success: Schema.Array(ProjectFolder),
@@ -473,6 +461,12 @@ export const WorkspaceLiveRpc = RpcGroup.make(
   Rpc.make('FollowThread', {
     payload: FollowThread,
     success: ThreadOutput,
+    error: WorkspaceError,
+    stream: true,
+  }),
+  Rpc.make('AddAccount', {
+    payload: { provider: ProviderName },
+    success: AccountSignIn,
     error: WorkspaceError,
     stream: true,
   }),

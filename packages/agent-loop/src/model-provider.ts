@@ -52,6 +52,20 @@ export type ProviderAccount = {
   readonly label: string
 }
 
+export type AccountSignInPrompt = {
+  readonly url: string
+  readonly code?: string | undefined
+}
+
+export interface ProviderAccountControl {
+  readonly provider: ModelCapability['provider']
+  readonly signIn: (
+    onPrompt: (prompt: AccountSignInPrompt) => Effect.Effect<void>,
+  ) => Effect.Effect<ProviderAccount, ProviderError>
+  readonly setDefault: (account: string) => Effect.Effect<void, ProviderError>
+  readonly signOut: (account: string) => Effect.Effect<void, ProviderError>
+}
+
 export type AccountMatch<A> =
   | { readonly _tag: 'Found'; readonly account: A }
   | { readonly _tag: 'Ambiguous'; readonly accounts: ReadonlyArray<A> }
@@ -122,6 +136,7 @@ interface ModelProviderService {
   readonly releaseSession?: (
     request: Pick<ModelRequest, 'threadId' | 'model'>,
   ) => Effect.Effect<void, ProviderError>
+  readonly accountControls?: ReadonlyArray<ProviderAccountControl>
 }
 
 export class ModelProvider extends Context.Service<ModelProvider, ModelProviderService>()(
@@ -221,6 +236,7 @@ const routeModels = Effect.fnUntraced(function* (providers: ReadonlyArray<ModelP
     models: Array.from(routes.values(), ({ model }) => model),
     accounts: (model) =>
       model === undefined ? combined : listAccounts(routes.get(model)?.provider),
+    accountControls: providers.flatMap((provider) => provider.accountControls ?? []),
     releaseSession: (request) =>
       routes.get(request.model)?.provider.releaseSession?.(request) ?? Effect.void,
     stream: (request) => {
