@@ -30,7 +30,7 @@ import { threadExecutionLayer } from './thread-execution.ts'
 import { localWorkspace } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
-export class ServerOwnershipError extends Data.TaggedError('ServerOwnershipError')<{
+class ServerOwnershipError extends Data.TaggedError('ServerOwnershipError')<{
   readonly database: string
   readonly reason: 'Owned' | 'Unavailable'
 }> {

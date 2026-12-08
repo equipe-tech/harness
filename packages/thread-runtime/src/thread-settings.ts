@@ -31,7 +31,7 @@ export const resolveStoredModelSettings = (selection: ThreadSettings) =>
 
 export class ThreadSettingsOpenRun extends Data.TaggedError('ThreadSettingsOpenRun') {}
 
-export class InvalidAccountSelection extends Data.TaggedError('InvalidAccountSelection')<{
+class InvalidAccountSelection extends Data.TaggedError('InvalidAccountSelection')<{
   readonly account: string
 }> {}
 

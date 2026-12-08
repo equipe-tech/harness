@@ -16,8 +16,6 @@ import { CredentialLock } from './credential-lock.ts'
 import { CredentialStore } from './credential-store.ts'
 import type { ChatGptAccountId, ChatGptCredential, StoreUnavailable } from './credential-store.ts'
 
-export { RefreshFailed, SignedOut, SignInFailed } from './chatgpt-auth-error.ts'
-
 export type ChatGptAccess = Pick<ChatGptCredential, 'accessToken' | 'accountId'>
 
 export type SignedIn = Pick<ChatGptCredential, 'accountId' | 'expiresAt' | 'email'> & {

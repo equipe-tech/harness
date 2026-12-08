@@ -14,7 +14,7 @@ export type FileMetadata = Identity & {
   readonly mtimeMs: number
 }
 
-export type Missing = { readonly kind: 'missing' }
+type Missing = { readonly kind: 'missing' }
 
 type Directory = { readonly kind: 'directory'; readonly identity: Identity }
 
