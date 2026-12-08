@@ -2783,6 +2783,7 @@ textarea:focus-visible {
 }
 
 .theme-options {
+  flex-wrap: wrap;
   justify-content: flex-start;
   align-items: flex-start;
   padding: var(--space-4);
