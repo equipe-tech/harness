@@ -124,3 +124,102 @@ export const addWorktree = (options: {
       new GitFailure({ args: ['worktree', 'add'], output: 'No free worktree name' }),
     )
   })
+
+export type WorktreeHold = 'UncommittedChanges' | 'UnreachableCommits' | 'Unavailable'
+
+export type WorktreeInspection =
+  | { readonly _tag: 'Removable'; readonly branch: string | null; readonly head: string }
+  | { readonly _tag: 'Held'; readonly reason: WorktreeHold }
+
+const linkedWorktrees = (project: string) =>
+  git(project, ['worktree', 'list', '--porcelain']).pipe(
+    Effect.map((output) =>
+      output
+        .split('\n')
+        .flatMap((line) => (line.startsWith('worktree ') ? [line.slice('worktree '.length)] : []))
+        .slice(1),
+    ),
+  )
+
+const currentBranch = (directory: string) =>
+  git(directory, ['symbolic-ref', '--quiet', '--short', 'HEAD']).pipe(
+    Effect.map((branch): string | null => branch || null),
+    Effect.orElseSucceed(() => null),
+  )
+
+export const inspectWorktree = (project: string, path: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const real = yield* fs.realPath(path)
+
+    if (!(yield* linkedWorktrees(project)).includes(real)) {
+      return { _tag: 'Held', reason: 'Unavailable' } as const
+    }
+
+    if ((yield* git(real, ['status', '--porcelain'])).length > 0) {
+      return { _tag: 'Held', reason: 'UncommittedChanges' } as const
+    }
+
+    const branch = yield* currentBranch(real)
+    const head = yield* git(real, ['rev-parse', '--verify', 'HEAD'])
+
+    if (branch === null) {
+      const holders = yield* git(project, [
+        'for-each-ref',
+        '--contains',
+        head,
+        '--count=1',
+        '--format=%(refname)',
+        'refs/heads',
+        'refs/remotes',
+        'refs/tags',
+      ])
+
+      if (holders.length === 0) {
+        return { _tag: 'Held', reason: 'UnreachableCommits' } as const
+      }
+    }
+
+    return { _tag: 'Removable', branch, head } as const
+  }).pipe(Effect.orElseSucceed((): WorktreeInspection => ({ _tag: 'Held', reason: 'Unavailable' })))
+
+export const removeWorktree = (project: string, path: string) =>
+  git(project, ['worktree', 'remove', path]).pipe(Effect.asVoid)
+
+export const discardWorktree = (project: string, path: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const real = yield* fs.realPath(path)
+
+    if (!(yield* linkedWorktrees(project)).includes(real)) {
+      return false
+    }
+
+    yield* git(project, ['worktree', 'remove', '--force', real])
+
+    return true
+  })
+
+export const restoreWorktree = (options: {
+  readonly project: string
+  readonly path: string
+  readonly branch: string | null
+  readonly head: string
+}) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+
+    yield* fs.makeDirectory(dirname(options.path), { recursive: true })
+
+    const branch =
+      options.branch !== null && (yield* branchExists(options.project, options.branch))
+        ? options.branch
+        : null
+
+    yield* git(
+      options.project,
+      branch === null
+        ? ['worktree', 'add', '--detach', options.path, options.head]
+        : ['worktree', 'add', options.path, branch],
+    )
+  })

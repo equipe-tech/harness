@@ -23,6 +23,11 @@ import { Context, Data, Effect, FileSystem, Layer, Option, Schema } from 'effect
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
+import { migrateThreadArchives, storedThreadArchives } from './thread-archives.ts'
+import type { ThreadArchives } from './thread-archives.ts'
+import { ThreadCatalogError } from './thread-catalog-error.ts'
+import { storedThreadDeletions } from './thread-deletions.ts'
+import type { ThreadDeletions } from './thread-deletions.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 import type { ThreadSettingsOpenRun } from './thread-settings.ts'
@@ -39,14 +44,11 @@ export type StoredThread = typeof StoredThread.Type
 const SavedThread = Schema.Struct({
   ...StoredThread.fields,
   coordinator: Schema.NullOr(ThreadId),
+  project: Schema.NullOr(Schema.NonEmptyString),
+  archivedAt: Schema.NullOr(Schema.Natural),
 })
 
 export type SavedThread = typeof SavedThread.Type
-
-class ThreadCatalogError extends Data.TaggedError('ThreadCatalogError')<{
-  readonly operation: 'open' | 'create' | 'find' | 'update'
-  readonly cause: unknown
-}> {}
 
 const onUpdateError = (cause: unknown) => new ThreadCatalogError({ operation: 'update', cause })
 
@@ -90,6 +92,8 @@ export class ThreadCatalog extends Context.Service<
       id: ThreadId,
       settings: ThreadSettings & { readonly account?: string | null | undefined },
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
+    readonly archives: ThreadArchives
+    readonly deletions: ThreadDeletions
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
 
@@ -98,7 +102,8 @@ const findStoredThread = (sql: SqlClient.SqlClient) =>
     Request: ThreadId,
     Result: SavedThread,
     execute: (id) => sql`
-    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, account, coordinator
+    SELECT cwd, system_prompt AS systemPrompt, model, thinking, speed, account, coordinator,
+      project, archived_at AS archivedAt
     FROM threads WHERE id = ${id}
   `,
   })
@@ -151,9 +156,10 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   const schemaReady = sql`
     SELECT 1
-    WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account')) = 5
+    WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at')) = 6
       AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'projects')
+      AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'reclaimed_worktrees')
       AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
   `.pipe(Effect.map((rows) => rows.length > 0))
 
@@ -202,6 +208,8 @@ const makeThreadCatalog = Effect.gen(function* () {
         if (!named('account')) {
           yield* sql`ALTER TABLE threads ADD COLUMN account TEXT`
         }
+
+        yield* migrateThreadArchives(sql, named('archived_at'))
 
         if (named('tool_mode')) {
           yield* sql`ALTER TABLE threads DROP COLUMN tool_mode`
@@ -295,6 +303,8 @@ const makeThreadCatalog = Effect.gen(function* () {
     ensureSettingsEditable: (id) =>
       settings.ensureEditable(id).pipe(Effect.mapError(onSettingsError)),
     updateSettings: (id, next) => settings.update(id, next).pipe(Effect.mapError(onSettingsError)),
+    archives: storedThreadArchives(sql),
+    deletions: storedThreadDeletions(sql),
   })
 })
 

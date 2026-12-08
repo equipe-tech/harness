@@ -1,0 +1,103 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
+
+import { isComposing } from './app-sheet.ts'
+import type { AppModel } from './app-state.ts'
+import { GetThread } from './queries/GetThread.ts'
+import { WatchWorkspace } from './queries/WatchWorkspace.ts'
+import { isArchived, isWorker } from './workspace/components/Sidebar.ts'
+import { shownWorker } from './workspace/worker-panel.ts'
+
+export const selectedId = (
+  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
+  selected: ThreadId | null,
+  initial: ThreadId | null,
+) =>
+  AsyncResult.isSuccess(workspace)
+    ? (selected ??
+      workspace.value.threads.find(({ id }) => id === initial)?.id ??
+      workspace.value.threads.find((thread) => !isWorker(thread) && !isArchived(thread))?.id)
+    : undefined
+
+export const deletionTitle = (
+  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
+  prompt: AppModel['deletion'],
+) =>
+  (AsyncResult.isSuccess(workspace) &&
+    workspace.value.threads.find(({ id }) => id === prompt?.id)?.title) ||
+  'this thread'
+
+export const shownThread = (thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>) =>
+  AsyncResult.isSuccess(thread) ? thread.value.id : null
+
+export const workspaceQueries = {
+  workspace: { query: WatchWorkspace, args: () => ({}) },
+  thread: {
+    query: GetThread,
+    dropPrevious: true as const,
+    args: ({
+      model,
+      props,
+      queries,
+    }: {
+      readonly model: AppModel
+      readonly props: { readonly selected: ThreadId | null }
+      readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
+    }) => {
+      const id = selectedId(queries.workspace, model.selected, props.selected)
+
+      return id !== undefined &&
+        AsyncResult.isSuccess(queries.workspace) &&
+        !isComposing(queries.workspace, model.composing, id)
+        ? { id, preview: queries.workspace.value.preview }
+        : undefined
+    },
+  },
+  worker: {
+    query: GetThread,
+    dropPrevious: true as const,
+    args: ({
+      model,
+      props,
+      queries,
+    }: {
+      readonly model: AppModel
+      readonly props: { readonly selected: ThreadId | null }
+      readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
+    }) => {
+      const id = shownWorker(model.workerPanel)
+      const workspace = queries.workspace
+
+      if (id === null || !AsyncResult.isSuccess(workspace)) {
+        return undefined
+      }
+
+      const coordinator = selectedId(workspace, model.selected, props.selected)
+      const worker = workspace.value.threads.find((thread) => thread.id === id)
+
+      return worker?.coordinator !== undefined && worker.coordinator === coordinator
+        ? { id, preview: workspace.value.preview }
+        : undefined
+    },
+  },
+}
+
+export const liveSidebar = (
+  workspace: Workspace,
+  thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
+  selected: ThreadId | null,
+): Workspace => {
+  if (!AsyncResult.isSuccess(thread) || thread.value.id !== selected) {
+    return workspace
+  }
+
+  const { id, status, lastActivityAt } = thread.value
+
+  return {
+    ...workspace,
+    threads: workspace.threads.map((entry) =>
+      entry.id === id ? { ...entry, status, lastActivityAt } : entry,
+    ),
+  }
+}

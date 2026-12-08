@@ -66,6 +66,18 @@ _Avoid_: Repository, workspace
 **Worktree**:
 A separate Git checkout of a project that one or more threads use instead of the main checkout.
 
+**Archived thread**:
+A thread set aside from the sidebar that does not run. Its history stays complete. A new message unarchives it.
+_Avoid_: Deleted thread, settled thread
+
+**Thread deletion**:
+The permanent removal of a coordinator, its workers, their histories, and the worktree that no other thread uses.
+_Avoid_: Archive, purge
+
+**Worktree reclaim**:
+The removal of a worktree after every thread that uses it is archived. The branch stays, and unarchive recreates the checkout.
+_Avoid_: Worktree cleanup, garbage collection
+
 **Thread**:
 The durable conversation and work history of one agent in a project. It is the only record of that conversation.
 _Avoid_: Chat, session, conversation

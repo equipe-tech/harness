@@ -1,15 +1,20 @@
 import { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
-import { resizer } from '#components/Resizer'
 import { styleLength } from '#components/StyleLength'
 
-import { isComposing, openThread, sheet, workerActions } from './app-sheet.ts'
-import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import {
+  deletionTitle,
+  liveSidebar,
+  selectedId,
+  shownThread,
+  workspaceQueries,
+} from './app-queries.ts'
+import { isComposing, sheet } from './app-sheet.ts'
+import { railResizer, shellClass, workerDock } from './app-shell.ts'
 import { AppMessage, AppModel, idleStop } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
@@ -19,8 +24,19 @@ import {
   SendThreadInput,
   UploadAttachments,
 } from './workspace/components/Composer.ts'
-import { isWorker, sidebar, sidebarTime } from './workspace/components/Sidebar.ts'
-import { workerPanel } from './workspace/components/Workers.ts'
+import { sidebar, sidebarTime } from './workspace/components/Sidebar.ts'
+import type { SidebarView } from './workspace/components/Sidebar.ts'
+import {
+  ArchiveThread,
+  changedArchive,
+  UnarchiveThread,
+} from './workspace/components/ThreadArchive.ts'
+import {
+  DeleteThread,
+  deletionDialog,
+  GetThreadDeletion,
+  openedDeletion,
+} from './workspace/components/ThreadDeletion.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
   cancelledRailResize,
@@ -28,12 +44,10 @@ import {
   movedRailResize,
   nudgedRail,
   openRail,
-  railLimits,
   shownRail,
   startedRailResize,
   toggledRail,
 } from './workspace/sidebar-rail.ts'
-import type { SidebarRail } from './workspace/sidebar-rail.ts'
 import {
   blankDraft,
   draftBlocked,
@@ -52,9 +66,7 @@ import {
   openedOverview,
   openedWorker,
   overlaidPanelQuery,
-  shownWorker,
   startedResize,
-  workersOf,
 } from './workspace/worker-panel.ts'
 
 export class RememberThread extends Command.Service<RememberThread>()('workspace/RememberThread', {
@@ -62,87 +74,17 @@ export class RememberThread extends Command.Service<RememberThread>()('workspace
   success: Schema.Void,
 }) {}
 
-const selectedId = (
-  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  selected: ThreadId | null,
-  initial: ThreadId | null,
-) =>
-  AsyncResult.isSuccess(workspace)
-    ? (selected ??
-      workspace.value.threads.find(({ id }) => id === initial)?.id ??
-      workspace.value.threads.find((thread) => !isWorker(thread))?.id)
-    : undefined
-
-const workspaceQueries = {
-  workspace: { query: WatchWorkspace, args: () => ({}) },
-  thread: {
-    query: GetThread,
-    dropPrevious: true as const,
-    args: ({
-      model,
-      props,
-      queries,
-    }: {
-      readonly model: AppModel
-      readonly props: { readonly selected: ThreadId | null }
-      readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
-    }) => {
-      const id = selectedId(queries.workspace, model.selected, props.selected)
-
-      return id !== undefined &&
-        AsyncResult.isSuccess(queries.workspace) &&
-        !isComposing(queries.workspace, model.composing, id)
-        ? { id, preview: queries.workspace.value.preview }
-        : undefined
-    },
-  },
-  worker: {
-    query: GetThread,
-    dropPrevious: true as const,
-    args: ({
-      model,
-      props,
-      queries,
-    }: {
-      readonly model: AppModel
-      readonly props: { readonly selected: ThreadId | null }
-      readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
-    }) => {
-      const id = shownWorker(model.workerPanel)
-      const workspace = queries.workspace
-
-      if (id === null || !AsyncResult.isSuccess(workspace)) {
-        return undefined
-      }
-
-      const coordinator = selectedId(workspace, model.selected, props.selected)
-      const worker = workspace.value.threads.find((thread) => thread.id === id)
-
-      return worker?.coordinator !== undefined && worker.coordinator === coordinator
-        ? { id, preview: workspace.value.preview }
-        : undefined
-    },
-  },
-}
-
-const liveSidebar = (
-  workspace: Workspace,
-  thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
-  selected: ThreadId | null,
-): Workspace => {
-  if (!AsyncResult.isSuccess(thread) || thread.value.id !== selected) {
-    return workspace
-  }
-
-  const { id, status, lastActivityAt } = thread.value
-
-  return {
-    ...workspace,
-    threads: workspace.threads.map((entry) =>
-      entry.id === id ? { ...entry, status, lastActivityAt } : entry,
-    ),
-  }
-}
+const sidebarActions = (preview: boolean) => ({
+  pickedThread: (id: ThreadId) => AppMessage.PickedThread({ id }),
+  switchedView: (view: SidebarView) => AppMessage.SwitchedView({ view }),
+  toggledProject: (project: string) => AppMessage.ToggledProject({ project }),
+  changedSearch: (text: string) => AppMessage.ChangedSearch({ text }),
+  toggledSearch: AppMessage.ToggledSearch(),
+  closedSidebar: AppMessage.ClosedSidebar(),
+  startedChat: !preview && AppMessage.StartedChat(),
+  archivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedArchive({ id })),
+  unarchivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedUnarchive({ id })),
+})
 
 export const AppNoDeps = Html.component({
   name: 'App',
@@ -162,6 +104,9 @@ export const AppNoDeps = Html.component({
     drafts: {},
     stops: {},
     settingsSaves: {},
+    archives: {},
+    threadOptions: false,
+    deletion: null,
     workerPanel: closedWorkerPanel,
     overlaidPanel: false,
     rail: openRail,
@@ -172,6 +117,7 @@ export const AppNoDeps = Html.component({
         selected: id,
         panelOpen: false,
         composing: false,
+        threadOptions: false,
         workerPanel: closedPanel,
       }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
     StartedChat: ($) =>
@@ -314,6 +260,98 @@ export const AppNoDeps = Html.component({
       }),
     ChangedSettingsSave: ($, { id, saving, failure }) =>
       $.evolve({ settingsSaves: (saves) => ({ ...saves, [id]: { saving, failure } }) }),
+    RequestedArchive: ($, { id }) =>
+      $.model.archives[id]?.sending === true
+        ? $.evolve({ threadOptions: false })
+        : $.evolve({
+            selected: (selected) => selected ?? shownThread($.queries.thread),
+            threadOptions: false,
+            archives: (archives) =>
+              changedArchive(archives, id, { sending: true, worktree: null, error: null }),
+          }).run(
+            ArchiveThread.make({ id }).pipe(
+              Command.match({
+                onSuccess: (worktree) => AppMessage.ArchivedThread({ id, worktree }),
+                onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
+              }),
+            ),
+          ),
+    ArchivedThread: ($, { id, worktree }) =>
+      $.evolve({
+        archives: (archives) => changedArchive(archives, id, { sending: false, worktree }),
+      }),
+    RequestedUnarchive: ($, { id }) =>
+      $.model.archives[id]?.sending === true
+        ? $.evolve({ threadOptions: false })
+        : $.evolve({
+            threadOptions: false,
+            archives: (archives) => changedArchive(archives, id, { sending: true, error: null }),
+          }).run(
+            UnarchiveThread.make({ id }).pipe(
+              Command.match({
+                onSuccess: () => AppMessage.UnarchivedThread({ id }),
+                onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
+              }),
+            ),
+          ),
+    UnarchivedThread: ($, { id }) =>
+      $.evolve({
+        archives: (archives) => changedArchive(archives, id, { sending: false, worktree: null }),
+      }),
+    FailedArchiveChange: ($, { id, reason }) =>
+      $.evolve({
+        selected: id,
+        composing: false,
+        archives: (archives) => changedArchive(archives, id, { sending: false, error: reason }),
+      }),
+    ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
+    RequestedDelete: ($, { id }) =>
+      $.model.deletion !== null
+        ? $.evolve({ threadOptions: false })
+        : $.evolve({ threadOptions: false, deletion: openedDeletion(id) }).run(
+            GetThreadDeletion.make({ id }).pipe(
+              Command.match({
+                onSuccess: (impact) => AppMessage.LoadedDeletion({ id, impact }),
+                onFailure: ({ reason }) => AppMessage.FailedDelete({ id, reason }),
+              }),
+            ),
+          ),
+    LoadedDeletion: ($, { id, impact }) =>
+      $.model.deletion?.id === id
+        ? $.evolve({ deletion: (prompt) => prompt && { ...prompt, impact } })
+        : $.model,
+    ConfirmedDelete: ($) => {
+      const prompt = $.model.deletion
+
+      if (prompt === null || prompt.impact === null || prompt.sending) {
+        return $.model
+      }
+
+      const { id } = prompt
+
+      return $.evolve({ deletion: { ...prompt, sending: true, error: null } }).run(
+        DeleteThread.make({ id }).pipe(
+          Command.match({
+            onSuccess: () => AppMessage.DeletedThread({ id }),
+            onFailure: ({ reason }) => AppMessage.FailedDelete({ id, reason }),
+          }),
+        ),
+      )
+    },
+    DeletedThread: ($, { id }) =>
+      $.evolve({
+        deletion: (prompt) => (prompt?.id === id ? null : prompt),
+        selected: (selected) => (selected === id ? null : selected),
+        drafts: ({ [id]: _draft, ...drafts }) => drafts,
+        archives: ({ [id]: _archive, ...archives }) => archives,
+      }),
+    FailedDelete: ($, { id, reason }) =>
+      $.evolve({
+        deletion: (prompt) =>
+          prompt?.id === id ? { ...prompt, sending: false, error: reason } : prompt,
+      }),
+    ClosedDeletion: ($) =>
+      $.model.deletion?.sending === true ? $.model : $.evolve({ deletion: null }),
     ToggledWorkerTray: ($) =>
       $.evolve({ workerPanel: (panel) => ({ ...panel, tray: !panel.tray }) }),
     OpenedWorker: ($, { id }) => $.evolve({ workerPanel: (panel) => openedWorker(panel, id) }),
@@ -391,15 +429,7 @@ export const AppNoDeps = Html.component({
             isComposing(workspace, state.composing, state.selected)
               ? { ...state, selected: null }
               : state,
-            {
-              pickedThread: (id) => AppMessage.PickedThread({ id }),
-              switchedView: (view) => AppMessage.SwitchedView({ view }),
-              toggledProject: (project) => AppMessage.ToggledProject({ project }),
-              changedSearch: (text) => AppMessage.ChangedSearch({ text }),
-              toggledSearch: AppMessage.ToggledSearch(),
-              closedSidebar: AppMessage.ClosedSidebar(),
-              startedChat: !workspace.value.preview && AppMessage.StartedChat(),
-            },
+            sidebarActions(workspace.value.preview),
           ),
         model.panelOpen &&
           h.button
@@ -409,66 +439,15 @@ export const AppNoDeps = Html.component({
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
         sheet(h, workspace, thread, state).attr('hidden', maximized ? '' : undefined),
         dock,
+        deletionDialog(h, model.deletion, deletionTitle(workspace, model.deletion), {
+          closed: AppMessage.ClosedDeletion(),
+          confirmed: AppMessage.ConfirmedDelete(),
+        }),
       )
   },
 })
 
-const shellClass = (docked: boolean, { workerPanel, rail }: AppModel) => [
-  'shell',
-  rail.collapsed && 'shell-rail-collapsed',
-  rail.animated && 'shell-rail-animated',
-  docked && 'shell-workers',
-  docked && workerPanel.maximized && 'shell-workers-maximized',
-  (workerPanel.resize !== null || rail.resize !== null) && 'shell-resizing',
-]
-
 export const RailWidth = styleLength('RailWidth', '--sidebar-width')
-
-const railResizer = (h: H, rail: SidebarRail) =>
-  resizer(
-    h,
-    {
-      label: 'Resize the workspace sidebar',
-      placement: 'rail-resizer',
-      width: rail.width,
-      ...railLimits,
-      resizing: rail.resize !== null,
-      grows: 'ArrowRight',
-    },
-    {
-      started: (x, pointer) => AppMessage.StartedRailResize({ x, pointer }),
-      moved: (x, pointer) => AppMessage.MovedRailResize({ x, pointer }),
-      cancelled: AppMessage.CancelledRailResize(),
-      nudged: (steps) => AppMessage.NudgedRailWidth({ steps }),
-    },
-  )
-
-const workerDock = (
-  h: H,
-  workspace: WorkspaceResult,
-  thread: ThreadResult,
-  worker: ThreadResult,
-  state: AppModel,
-) => {
-  const coordinator = openThread(thread, state.selected)
-
-  if (!state.workerPanel.open || coordinator === undefined || !AsyncResult.isSuccess(workspace)) {
-    return undefined
-  }
-
-  return workerPanel(
-    h,
-    {
-      workers: workersOf(workspace.value, coordinator),
-      panel: state.workerPanel,
-      now: state.sidebarNow,
-      workspace,
-      detail: worker,
-      markRead: !workspace.value.preview,
-    },
-    workerActions,
-  )
-}
 
 export const App = AppNoDeps.pipe(
   Component.provide(
@@ -478,6 +457,10 @@ export const App = AppNoDeps.pipe(
       SendThreadInput.layer,
       CancelThreadRun.layer,
       UploadAttachments.layer,
+      ArchiveThread.layer,
+      UnarchiveThread.layer,
+      GetThreadDeletion.layer,
+      DeleteThread.layer,
     ).pipe(Layer.provideMerge(WorkspaceClient.layer)),
   ),
 )

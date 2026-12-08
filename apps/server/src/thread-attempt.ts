@@ -1,3 +1,4 @@
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -5,6 +6,8 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
+import { readStoredThread } from '@harness/thread-runtime/thread-runtime'
+import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
 import type { Cause } from 'effect'
 
@@ -73,6 +76,45 @@ export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
 
 export const cancelledBy = (attempt: Attempt, events: ReadonlyArray<ThreadEvent>) =>
   attempt._tag === 'Input' && cancelledAfter(events, attempt.request.inputId)
+
+export const storedThread = (database: string, id: ThreadId) =>
+  readStoredThread(database, id).pipe(
+    Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
+  )
+
+export const clientInputRejection = (
+  thread: Option.Option<Pick<SavedThread, 'coordinator' | 'archivedAt'>>,
+) => {
+  if (Option.isNone(thread)) {
+    return undefined
+  }
+
+  if (thread.value.coordinator !== null) {
+    return new WorkspaceError({ reason: 'WorkerThread' })
+  }
+
+  return thread.value.archivedAt === null ? undefined : new WorkspaceError({ reason: 'Archived' })
+}
+
+export const workerAccount = (
+  database: string,
+  thread: Pick<SavedThread, 'coordinator' | 'model'>,
+  account: string | undefined,
+) =>
+  Effect.gen(function* () {
+    if (account === undefined || thread.coordinator === null) {
+      return account
+    }
+
+    const coordinator = yield* storedThread(database, thread.coordinator)
+    const { models } = yield* ModelProvider
+    const providerOf = (model: string) => models.find(({ id }) => id === model)?.provider
+
+    return Option.isSome(coordinator) &&
+      providerOf(coordinator.value.model) === providerOf(thread.model)
+      ? account
+      : undefined
+  })
 
 export const savedEvents = (database: string, id: ThreadId) =>
   Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(

@@ -44,6 +44,8 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0034](0034-choose-worker-thread-settings-per-task.md) | Choose worker thread settings per task | Accepted |
 | [0035](0035-ask-the-user-a-form-of-typed-questions.md) | Ask the user a form of typed questions | Accepted |
 | [0036](0036-connect-several-accounts-per-provider.md) | Connect several accounts per provider | Accepted |
+| [0037](0037-archive-threads-and-reclaim-their-worktrees.md) | Archive threads and reclaim their worktrees | Accepted |
+| [0038](0038-delete-threads-permanently.md) | Delete threads permanently | Accepted |
 
 ## When to write an ADR
 

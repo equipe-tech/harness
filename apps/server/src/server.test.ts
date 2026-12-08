@@ -370,6 +370,7 @@ test('lists saved threads before the event table exists', async () => {
     thinking: 'high',
     speed: 'standard',
     account: null,
+    archivedAt: null,
     quota: undefined,
   })
 })

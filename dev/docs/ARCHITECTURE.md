@@ -60,7 +60,7 @@ harness CLI ─────────socket RPC────┘        │     
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads and across Harness processes. `CommandSessions` owns thread-scoped processes across runs and records their opening and closure in the thread history. Orchestration tools are a later step |
 | Providers (`packages/provider-claude`, `packages/provider-codex`) | Declare model capabilities and stream closed items, request usage, and quota observations. Claude parks at most one CLI process per thread and up to four in total. Codex uses ChatGPT sign-in and streams Responses over HTTP. Each provider lists its connected accounts |
 | `packages/sqlite-file-lock` | Owns SQLite file locking across processes. Defines no application tables |
-| `packages/thread-runtime` | Shares the thread catalog, thread settings update rule, execution layers, per-thread lock identity, and patch lock directory. Reports each committed event and text delta of a run to one observer. Closes lost command sessions before each run |
+| `packages/thread-runtime` | Shares the thread catalog, thread archives, thread settings update rule, execution layers, per-thread lock identity, and patch lock directory. Reports each committed event and text delta of a run to one observer. Closes lost command sessions before each run |
 | `apps/web` | Renders projects, activity, and the live timeline. Submits input to an existing thread through Effect UI |
 | `apps/cli` | Sends each request to the local server and renders the thread output that it follows. `harness server` starts the server in the foreground |
 
@@ -125,6 +125,18 @@ The thread store records the Effect clock's epoch milliseconds on each event app
 `UpdateThreadSettings` holds the per-thread lock when changing settings. It refuses a thread whose working directory is missing. The thread catalog checks the saved settings and run history in the write transaction. A running, waiting, or paused run keeps its settings. An RPC that repeats the saved selection succeeds without taking the lock or writing. The RPC changes only the settings that the request names. It reads the other settings under the lock, so a change from another client stays. The next run loads the saved settings. The web thread menu sends one change at a time per thread. It patches the thread and its sidebar row at once and keeps the patch until the thread stream sends the saved thread. A failed change drops its patch, and the composer shows the failure of the latest change. The composer sends no reply while a change is saved. The menu sends only the settings that a pick changes. See [ADR-0027](adr/0027-share-thread-settings-updates.md).
 
 `GetThread` and the `Detail` frames of `WatchThread` report the saved settings exposed by the RPC. `GetNewChat` already reports the model choices and each model's thinking levels and speeds. Those choices are the same for new and existing threads.
+
+### A thread archive
+
+`ArchiveThread` archives a coordinator with all of its workers and refuses a worker thread. The catalog records the archive time under the per-thread lock and refuses an open run in any of those threads. The server then closes their command sessions. Client input to an archived coordinator unarchives it before the server submits the input.
+
+The server removes the worktree of the thread when every thread that uses it is archived. It removes only a linked worktree under the worktree root of the project that has no tracked change, no untracked file, and no commit outside a branch, remote branch, or tag. Ignored files do not hold the worktree. The catalog records the branch and commit before `git worktree remove`, and the branch stays. The response reports whether the worktree was removed or kept, and why. At startup, the server retries the removal for each worktree whose threads are all archived.
+
+`UnarchiveThread` recreates a removed worktree from its record before it clears the archive time. The sidebar lists archived threads only in its Archived view. The Thread options menu in the title bar and a hover action on each sidebar row archive or unarchive a thread. The sidebar action keeps the current selection and opens the thread only when the server refuses the change. An archived thread keeps its composer above a notice that a message unarchives it. See [ADR-0037](adr/0037-archive-threads-and-reclaim-their-worktrees.md).
+
+### A thread deletion
+
+The Thread options menu offers Delete. The browser reads `GetThreadDeletion` and shows a confirmation dialog that names the workers and the worktree changes that the deletion discards. `DeleteThread` removes the coordinator, its workers, and their histories in one catalog transaction under the per-thread lock, and refuses an open run. The server then closes their command sessions and runs `git worktree remove --force` when no other thread uses the worktree. The branch stays. See [ADR-0038](adr/0038-delete-threads-permanently.md).
 
 ### Input attachments
 

@@ -16,8 +16,15 @@ import { composer } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
+import {
+  archivedNotice,
+  threadChangeFailureText,
+  idleArchiveChange,
+} from './workspace/components/ThreadArchive.ts'
+import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { idleSettingsSave, settingsFailureText } from './workspace/components/ThreadModelMenu.ts'
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
+import { threadOptions } from './workspace/components/ThreadOptions.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { workerBadge, workersOpener, workerTray } from './workspace/components/Workers.ts'
@@ -83,11 +90,25 @@ export const isComposing = (
 ) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
 
+const optionsControl = (h: H, state: AppModel, thread: ThreadDetail | undefined) =>
+  thread !== undefined &&
+  thread.coordinator === undefined &&
+  threadOptions(h, {
+    open: state.threadOptions,
+    archived: thread.archivedAt !== undefined,
+    busy: (state.archives[thread.id] ?? idleArchiveChange).sending,
+    changedOpen: (open) => AppMessage.ChangedThreadOptions({ open }),
+    archive: AppMessage.RequestedArchive({ id: thread.id }),
+    unarchive: AppMessage.RequestedUnarchive({ id: thread.id }),
+    remove: AppMessage.RequestedDelete({ id: thread.id }),
+  })
+
 const sheetHeader = (
   h: H,
   state: AppModel,
   bar: Parameters<typeof threadTitleBar>[1],
   workers = false,
+  live = false,
 ) =>
   h.header.class('sheet-header').children(
     h.button
@@ -113,6 +134,7 @@ const sheetHeader = (
       .on('click', AppMessage.ToggledRail())
       .children(icon(h, 'panel')),
     ...threadTitleBar(h, bar),
+    live && optionsControl(h, state, bar.detail),
     workers && !state.workerPanel.open && workersOpener(h, workerActions),
   )
 
@@ -149,9 +171,14 @@ const questionArea = (
   live: boolean,
   stop: typeof Stop.Type,
   slots: ReturnType<typeof workerSlots>,
+  archive: ArchiveChange,
 ) => {
   const { id, runId } = thread
-  const notice = runNotice(thread, blankDraft, stop)
+
+  const notice =
+    archive.error === null
+      ? runNotice(thread, blankDraft, stop)
+      : threadChangeFailureText(archive.error, 'archive')
 
   return h.section
     .class('composer-area')
@@ -183,32 +210,47 @@ const turnNavigator = (h: H, thread: ThreadDetail) => {
   return turns.length > 1 && TurnNavigator(h, { key: `turns-${thread.id}`, props: { turns } })
 }
 
+const isLive = (workspace: WorkspaceResult) =>
+  AsyncResult.isSuccess(workspace) && !workspace.value.preview
+
+const threadArea = (h: H, workspace: WorkspaceResult, data: ThreadDetail, state: AppModel) => {
+  const live = isLive(workspace)
+  const archive = state.archives[data.id] ?? idleArchiveChange
+
+  const slots =
+    data.archivedAt === undefined
+      ? workerSlots(h, workspace, data, state)
+      : { above: archivedNotice(h, archive) }
+
+  const question = data.coordinator === undefined ? data.pendingQuestion : undefined
+  const stop = state.stops[data.id] ?? idleStop
+
+  if (question !== undefined) {
+    return questionArea(h, data, question, live, stop, slots, archive)
+  }
+
+  return composer(
+    h,
+    data,
+    renderDraft(
+      workspace,
+      data,
+      state.drafts[data.id] ?? blankDraft,
+      stop,
+      state.settingsSaves[data.id] ?? idleSettingsSave,
+      archive,
+    ),
+    slots,
+  )
+}
+
 const threadView = (h: H, workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
   const data = openThread(thread, state.selected)
 
   if (data) {
     const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
-
-    const live = AsyncResult.isSuccess(workspace) && !workspace.value.preview
-    const slots = workerSlots(h, workspace, data, state)
-    const question = data.coordinator === undefined ? data.pendingQuestion : undefined
-    const stop = state.stops[data.id] ?? idleStop
-
-    const area =
-      question === undefined
-        ? composer(
-            h,
-            data,
-            renderDraft(
-              workspace,
-              data,
-              state.drafts[data.id] ?? blankDraft,
-              stop,
-              state.settingsSaves[data.id] ?? idleSettingsSave,
-            ),
-            slots,
-          )
-        : questionArea(h, data, question, live, stop, slots)
+    const live = isLive(workspace)
+    const area = threadArea(h, workspace, data, state)
 
     return [
       conversation(h, data, live && !covered),
@@ -244,9 +286,24 @@ export const sheet = (h: H, workspace: WorkspaceResult, thread: ThreadResult, st
         state,
         { title: summary?.title ?? detail?.title ?? 'Harness', summary, detail },
         detail !== undefined && AsyncResult.isSuccess(workspace),
+        isLive(workspace),
       ),
       threadView(h, workspace, thread, state),
     )
+}
+
+const draftNotice = (
+  thread: ThreadDetail,
+  draft: ThreadDraft,
+  stop: typeof Stop.Type,
+  save: typeof SettingsSave.Type,
+  archive: ArchiveChange,
+) => {
+  if (archive.error !== null) {
+    return threadChangeFailureText(archive.error, 'archive')
+  }
+
+  return save.failure === null ? runNotice(thread, draft, stop) : settingsFailureText(save.failure)
 }
 
 const renderDraft = (
@@ -255,6 +312,7 @@ const renderDraft = (
   draft: ThreadDraft,
   stop: typeof Stop.Type,
   save: typeof SettingsSave.Type,
+  archive: ArchiveChange,
 ) => {
   if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
     return undefined
@@ -269,8 +327,7 @@ const renderDraft = (
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
-    notice:
-      save.failure === null ? runNotice(thread, draft, stop) : settingsFailureText(save.failure),
+    notice: draftNotice(thread, draft, stop, save, archive),
     edit: (text: string) => AppMessage.EditedDraft({ id: thread.id, text }),
     submit: () =>
       AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),

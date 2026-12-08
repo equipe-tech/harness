@@ -313,6 +313,8 @@ test('drops the saved tool mode and creates threads in a catalog saved before co
     speed: 'standard',
     account: null,
     coordinator: null,
+    project: null,
+    archivedAt: null,
   })
 
   expect(Option.getOrThrow(result.created)).toMatchObject({ thinking: 'medium', coordinator: null })
@@ -352,4 +354,65 @@ test('gives a new worker the requested settings and keeps them for a known worke
     thinking: 'high',
     speed: 'fast',
   })
+})
+
+test('archives a coordinator with its workers only when none has an open run', async () => {
+  const result = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const cwd = yield* fs.makeTempDirectoryScoped()
+    const filename = join(cwd, 'threads.sqlite')
+
+    const context = yield* Layer.build(
+      Layer.merge(threadCatalogLayer(filename), ThreadStore.sqlite(filename)),
+    )
+
+    const catalog = yield* ThreadCatalog.pipe(Effect.provide(context))
+    const store = yield* ThreadStore.pipe(Effect.provide(context))
+    const settings = { model: 'fixture', thinking: 'low', speed: 'standard' } as const
+    const coordinator = yield* catalog.create({ cwd, systemPrompt: '', ...settings })
+    const worker = ThreadId.make('worker')
+
+    yield* catalog.prepareWorker(worker, coordinator)
+
+    const inputId = InputId.make('task')
+    const runId = RunId.make('worker-run')
+
+    yield* store.appendBatch(worker, [
+      Schema.decodeUnknownSync(ThreadEventData)({
+        _tag: 'InputQueued',
+        inputId,
+        text: 'Task',
+        delivery: 'Interrupt',
+      }),
+      { _tag: 'InputAccepted', inputId, runId },
+    ])
+
+    const refused = yield* catalog.archives.archive(coordinator, 1).pipe(Effect.flip)
+    const open = yield* catalog.find(coordinator)
+
+    yield* store.appendBatch(worker, [{ _tag: 'RunEnded', runId }])
+
+    yield* catalog.archives.archive(coordinator, 2)
+
+    const archived = [yield* catalog.find(coordinator), yield* catalog.find(worker)]
+
+    yield* catalog.archives.unarchive(coordinator)
+
+    const restored = [yield* catalog.find(coordinator), yield* catalog.find(worker)]
+
+    return { refused, open, archived, restored }
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(result.refused).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
+  expect(result.open).toMatchObject({ _tag: 'Some', value: { archivedAt: null } })
+
+  expect(result.archived).toMatchObject([
+    { _tag: 'Some', value: { archivedAt: 2 } },
+    { _tag: 'Some', value: { archivedAt: 2 } },
+  ])
+
+  expect(result.restored).toMatchObject([
+    { _tag: 'Some', value: { archivedAt: null } },
+    { _tag: 'Some', value: { archivedAt: null } },
+  ])
 })

@@ -21,9 +21,12 @@ import { Config, Console, Context, Data, Effect, FileSystem, Layer, Redacted, Sc
 
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
+import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
+import { threadDeletionLayer } from './thread-deletion.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
 import { localWorkspace } from './workspace.ts'
+import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 export class ServerOwnershipError extends Data.TaggedError('ServerOwnershipError')<{
   readonly database: string
@@ -92,6 +95,20 @@ const serve = Effect.fnUntraced(function* (database: string) {
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
   const tools = yield* runtimeToolDefinitions(database, models)
 
+  const reclaim = yield* Layer.build(
+    worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer])),
+  )
+
+  yield* Effect.forkScoped(Context.get(reclaim, WorktreeReclaim).reclaimIdle)
+
+  const archive = threadArchiveLayer(database).pipe(
+    Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
+  )
+
+  const deletion = threadDeletionLayer(database).pipe(
+    Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
+  )
+
   const server = yield* serveWorkspace({
     port,
     token: Redacted.make(token),
@@ -103,6 +120,8 @@ const serve = Effect.fnUntraced(function* (database: string) {
       Layer.provide(BunServices.layer),
     ),
     creation: threadCreationLayer(liveProviders).pipe(Layer.provide([catalog, BunServices.layer])),
+    archive,
+    deletion,
     socket,
   })
 

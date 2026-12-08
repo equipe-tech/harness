@@ -1,0 +1,66 @@
+# ADR-0037: Archive threads and reclaim their worktrees
+
+**Date:** 2026-12-07
+
+**Status:** Accepted
+
+## Context
+
+Each new worktree thread creates a checkout under `~/.harness/worktrees/<project>/`. Builds and dependency installs add ignored files, such as `node_modules`, to that checkout. Nothing removes a worktree, so disk use grows with every finished task. T3 Code ships worktree cleanup off by default, and its worktrees accumulated in the same way.
+
+A user needs a way to set a finished thread aside without losing its history. The thread history must remain the only record of the conversation ([ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md)).
+
+## Decision
+
+The thread catalog records an archive time for each thread. Archiving a thread removes its worktree by default when the removal cannot lose work. Unarchiving restores the worktree from the kept branch.
+
+1. `ArchiveThread` refuses a worker thread with `WorkerThread`. A coordinator archives with all of its workers.
+2. The catalog sets the archive time in one transaction that refuses an open run in the coordinator or in any worker with `OpenRun`. The server holds the thread lock for this write. A held lock with an open run also returns `OpenRun`, and a held lock without one returns `Busy`.
+3. After the write, the server closes the command sessions of the coordinator and its workers. The next run after unarchive records them as lost ([ADR-0030](0030-record-command-session-closure-in-thread-history.md)).
+4. The server removes the worktree only if all of these conditions hold:
+   - The thread has a project, and its working directory lies under the worktree root of that project.
+   - Every thread that uses the directory is archived.
+   - Git lists the directory as a linked worktree of the project.
+   - `git status --porcelain` reports no tracked change and no untracked file. Ignored files do not count.
+   - The checkout is on a branch, or a branch, remote branch, or tag contains its detached commit.
+5. Before removal, the catalog records the path, project, branch, and commit in `reclaimed_worktrees`. The server then runs `git worktree remove` without `--force` and keeps the branch. If Git refuses, the server deletes the record and keeps the worktree.
+6. `ArchiveThread` returns the outcome: `None`, `Removed`, or `Kept` with the reason `Shared`, `UncommittedChanges`, `UnreachableCommits`, or `Unavailable`.
+7. `UnarchiveThread` recreates a missing worktree from its record before it clears the archive time. It checks out the recorded branch, or the recorded commit when the branch no longer exists. A failed restore returns `Unavailable` and leaves the thread archived.
+8. Client input to an archived coordinator unarchives it first, as `UnarchiveThread` does, and then submits the input. The loop still refuses input with `Archived` when the catalog shows an archive time under the thread lock.
+9. At startup, the server retries the removal for each worktree whose threads are all archived. A worktree that a user cleaned after its archive therefore leaves disk on the next start.
+
+## Contract
+
+- `ThreadSummary.archivedAt` holds the archive time in epoch milliseconds. It is absent for an active thread.
+- `WorkspaceError` adds `Archived` and `OpenRun`.
+- `WorktreeOutcome` is the success value of `ArchiveThread`.
+
+## Alternatives considered
+
+- **Record archive events in the thread history.** The agent loop reads the history for model requests, and archive is not part of the conversation. The catalog already owns thread metadata such as settings and the read sequence.
+- **Settle threads before archive, as T3 Code does.** Settle organizes the sidebar but frees no disk. Archive with removal answers the disk problem with one state.
+- **Remove only after a retention period.** A delay keeps the disk cost that the user wants to recover. The kept branch already makes removal reversible.
+- **Protect ignored files.** Ignored files hold most of the disk use. Protecting them would keep most worktrees.
+- **Cancel an open run on archive.** A cancel is a separate, visible decision. The user stops the run first.
+- **Refuse input to an archived thread.** The user would need a separate Unarchive step before every reply. A message states the intent to continue, as in Capy.
+
+## Consequences
+
+Archive frees the checkout and its ignored files at once. Ignored files that the user needs, such as a local `.env`, are lost with the worktree. Unarchive recreates a clean checkout of the branch, without the ignored files.
+
+A thread on the main checkout of its project has no worktree to remove. A thread that shares its worktree with an active thread keeps the worktree until the last thread is archived.
+
+A thread created on a worktree path between the idle check and the removal can lose its directory. The window is the duration of a few Git commands.
+
+The branch remains. Branch deletion and attachment garbage collection are outside this decision.
+
+## References
+
+- [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md)
+- [ADR-0022](0022-share-sqlite-file-locking.md)
+- [ADR-0027](0027-share-thread-settings-updates.md)
+- [ADR-0030](0030-record-command-session-closure-in-thread-history.md)
+- [Thread archives](../../../packages/thread-runtime/src/thread-archives.ts)
+- [Thread archive service](../../../apps/server/src/thread-archive.ts)
+- [Worktree reclaim](../../../apps/server/src/worktree-reclaim.ts)
+- [T3 Code worktree cleanup at `0353e27`](https://github.com/pingdotgg/t3code/blob/0353e276be35d8ab1a84d0d009db8c5bb7388cdd/docs/user/project-settings.md)

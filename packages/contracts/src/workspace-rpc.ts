@@ -48,6 +48,7 @@ export const ThreadSummary = Schema.Struct({
   status: ThreadStatus,
   lastActivityAt: RecordedAt,
   coordinator: Schema.optionalKey(ThreadId),
+  archivedAt: Schema.optionalKey(Schema.Natural),
 })
 
 export type ThreadSummary = typeof ThreadSummary.Type
@@ -184,8 +185,39 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'ReadOnly',
     'UncommittedChanges',
     'WorkerThread',
+    'Archived',
+    'OpenRun',
   ]),
 }) {}
+
+export const WorktreeOutcome = Schema.TaggedUnion({
+  None: {},
+  Removed: { path: Schema.NonEmptyString },
+  Kept: {
+    path: Schema.NonEmptyString,
+    reason: Schema.Literals(['Shared', 'UncommittedChanges', 'UnreachableCommits', 'Unavailable']),
+  },
+})
+
+export type WorktreeOutcome = typeof WorktreeOutcome.Type
+
+export const ThreadDeletion = Schema.Struct({
+  workers: Schema.Natural,
+  worktree: Schema.NullOr(
+    Schema.Struct({
+      path: Schema.NonEmptyString,
+      state: Schema.Literals([
+        'Clean',
+        'UncommittedChanges',
+        'UnreachableCommits',
+        'Shared',
+        'Unavailable',
+      ]),
+    }),
+  ),
+})
+
+export type ThreadDeletion = typeof ThreadDeletion.Type
 
 export class ThreadSettingsError extends Schema.TaggedError<ThreadSettingsError>()(
   'ThreadSettingsError',
@@ -395,6 +427,25 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('CreateThread', {
     payload: CreateThread,
     success: ThreadId,
+    error: WorkspaceError,
+  }),
+  Rpc.make('ArchiveThread', {
+    payload: { id: ThreadId },
+    success: WorktreeOutcome,
+    error: WorkspaceError,
+  }),
+  Rpc.make('UnarchiveThread', {
+    payload: { id: ThreadId },
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetThreadDeletion', {
+    payload: { id: ThreadId },
+    success: ThreadDeletion,
+    error: WorkspaceError,
+  }),
+  Rpc.make('DeleteThread', {
+    payload: { id: ThreadId },
+    success: WorktreeOutcome,
     error: WorkspaceError,
   }),
 ).middleware(WorkspaceAccess)

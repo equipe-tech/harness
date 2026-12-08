@@ -5,11 +5,12 @@ import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { badgeClass } from '#components/Badge'
+import { buttonClass } from '#components/Button'
 import { icon, providerIcon } from '#components/Icon'
 import { inputClass } from '#components/Input'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
-export const SidebarView = Schema.Literals(['Threads', 'Activity'])
+export const SidebarView = Schema.Literals(['Threads', 'Activity', 'Archived'])
 
 export type SidebarView = typeof SidebarView.Type
 
@@ -34,6 +35,8 @@ type Actions<M> = {
   readonly toggledSearch: M
   readonly closedSidebar: M
   readonly startedChat: M | false
+  readonly archivedThread: ((id: ThreadId) => M) | false
+  readonly unarchivedThread: ((id: ThreadId) => M) | false
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -47,6 +50,8 @@ const statuses: ReadonlyArray<ThreadSummary['status']> = [
 ]
 
 export const isWorker = (thread: ThreadSummary) => thread.coordinator !== undefined
+
+export const isArchived = (thread: ThreadSummary) => thread.archivedAt !== undefined
 
 export const activityAge = (timestamp: number, now: number) => {
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
@@ -102,6 +107,32 @@ const shortcut = <M>(h: Html.H<M>, name: 'New chat' | 'Search', enabled: false |
   )
 }
 
+const openRun = (thread: ThreadSummary) =>
+  thread.status === 'Running' || thread.status === 'Waiting'
+
+const rowAction = <M>(h: Html.H<M>, thread: ThreadSummary, actions: Actions<M>) => {
+  const archived = isArchived(thread)
+  const change = archived ? actions.unarchivedThread : actions.archivedThread
+
+  if (change === false || (!archived && openRun(thread))) {
+    return null
+  }
+
+  const label = archived ? 'Unarchive thread' : 'Archive thread'
+
+  return h.span.class('row-actions').children(
+    h.button
+      .class(`row-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`)
+      .attrs({
+        type: 'button',
+        'aria-label': `${archived ? 'Unarchive' : 'Archive'} ${thread.title}`,
+        title: label,
+      })
+      .on('click', change(thread.id))
+      .children(icon(h, archived ? 'unarchive' : 'archive')),
+  )
+}
+
 const threadRow = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
@@ -134,6 +165,7 @@ const threadRow = <M>(
               ]
             : [rowAge(h, thread, state.sidebarNow), avatar(h, thread)]),
         ),
+      rowAction(h, thread, actions),
     )
 
 const projects = <M>(
@@ -208,6 +240,20 @@ const activity = <M>(
   )
 }
 
+const archivedList = <M>(
+  h: Html.H<M>,
+  threads: ReadonlyArray<ThreadSummary>,
+  state: SidebarState,
+  actions: Actions<M>,
+) =>
+  h.div
+    .class('activity')
+    .children(
+      threads.length > 0
+        ? h.ul(threads.map((thread) => threadRow(h, thread, state, actions, false)))
+        : h.p.class('search-empty').children('No archived threads.'),
+    )
+
 const FocusThreadSearch = Mount.make('FocusThreadSearch', {}, (input: HTMLInputElement) =>
   Effect.sync(() => {
     input.focus()
@@ -252,9 +298,20 @@ export const sidebar = <M>(
   state: SidebarState,
   actions: Actions<M>,
 ) => {
-  const workspace = { threads: threads.filter((thread) => !isWorker(thread)), preview }
+  const coordinators = threads.filter((thread) => !isWorker(thread))
+  const workspace = { threads: coordinators.filter((thread) => !isArchived(thread)), preview }
   const waiting = workspace.threads.filter((thread) => thread.status === 'Waiting').length
-  const filters: ReadonlyArray<SidebarView> = ['Threads', 'Activity']
+  const filters: ReadonlyArray<SidebarView> = ['Threads', 'Activity', 'Archived']
+
+  const archived = coordinators
+    .filter(isArchived)
+    .toSorted((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
+
+  const views = {
+    Threads: () => projects(h, workspace, state, actions),
+    Activity: () => activity(h, workspace, state, actions),
+    Archived: () => archivedList(h, archived, state, actions),
+  }
 
   return h.aside
     .class(state.panelOpen ? 'sidebar sidebar-open' : 'sidebar')
@@ -292,9 +349,7 @@ export const sidebar = <M>(
           ),
         ),
       state.search === null
-        ? state.view === 'Threads'
-          ? projects(h, workspace, state, actions)
-          : activity(h, workspace, state, actions)
+        ? views[state.view]()
         : search(h, workspace, state, actions, state.search),
     )
 }

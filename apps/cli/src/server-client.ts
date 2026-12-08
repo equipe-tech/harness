@@ -173,6 +173,8 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   ReadOnly: 'The Harness server is read-only.',
   UncommittedChanges: 'The project has uncommitted changes.',
   WorkerThread: 'A worker thread takes input only from its coordinator.',
+  Archived: 'The thread was archived while the message was sent. Send it again.',
+  OpenRun: 'The thread has an open run.',
 }
 
 export const workspaceErrorMessage = ({ reason }: Pick<WorkspaceError, 'reason'>) => reasons[reason]

@@ -17,6 +17,8 @@ const draftError: Record<Reason, string> = {
   ReadOnly: 'This workspace is read-only.',
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
   WorkerThread: 'A worker takes messages only from its coordinator.',
+  Archived: 'This thread was archived while the message was sent. Send it again.',
+  OpenRun: 'This thread has an open run.',
 }
 
 const stopError: Record<Reason, string> = {
@@ -31,6 +33,8 @@ const stopError: Record<Reason, string> = {
   ReadOnly: 'This workspace is read-only.',
   UncommittedChanges: 'Could not stop the run. Try again.',
   WorkerThread: 'Could not stop the run. Try again.',
+  Archived: 'Could not stop the run. Try again.',
+  OpenRun: 'Could not stop the run. Try again.',
 }
 
 export const runNotice = (

@@ -1,5 +1,5 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { projectPendingCalls, projectPendingQuestion } from '@harness/agent-loop/thread-status'
@@ -15,7 +15,6 @@ import type {
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
-  readStoredThread,
   runtimeConfiguration,
   threadCatalogLayer,
   trackThreadRun,
@@ -24,6 +23,7 @@ import {
 } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread, StoredThread } from '@harness/thread-runtime/thread-runtime'
 import { resolveStoredModelSettings } from '@harness/thread-runtime/thread-settings'
+import { CommandSessions } from '@harness/tools/command-sessions'
 import {
   Cause,
   Context,
@@ -41,13 +41,16 @@ import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { attachmentRejection, threadAttachments } from './thread-attachments.ts'
 import {
   cancelledBy,
+  clientInputRejection,
   isAnswered,
   joinAttempt,
   reject,
   rejection,
   savedEvents,
   savedReceipt,
+  storedThread,
   threadOf,
+  workerAccount,
 } from './thread-attempt.ts'
 import type { Attempt } from './thread-attempt.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
@@ -70,6 +73,7 @@ export class ThreadExecution extends Context.Service<
     readonly updateSettings: (
       request: UpdateThreadSettings,
     ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
+    readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
@@ -83,6 +87,7 @@ export class ThreadExecution extends Context.Service<
     cancelInput: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    closeCommandSessions: () => Effect.void,
   })
 }
 
@@ -95,9 +100,6 @@ const configuration = (thread: StoredThread) =>
 const pausedRunHold = '5 minutes'
 
 const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
-
-const storedThread = (database: string, id: ThreadId) =>
-  readStoredThread(database, id).pipe(Effect.mapError(unavailable))
 
 export const threadExecutionLayer = <E>(
   database: string,
@@ -166,22 +168,6 @@ export const threadExecutionLayer = <E>(
           return Context.merge(built, provider)
         })
 
-      const workerAccount = (thread: SavedThread, account: string | undefined) =>
-        Effect.gen(function* () {
-          if (account === undefined || thread.coordinator === null) {
-            return account
-          }
-
-          const coordinator = yield* storedThread(database, thread.coordinator)
-          const { models } = yield* ModelProvider
-          const providerOf = (model: string) => models.find(({ id }) => id === model)?.provider
-
-          return Option.isSome(coordinator) &&
-            providerOf(coordinator.value.model) === providerOf(thread.model)
-            ? account
-            : undefined
-        })
-
       const attempt = (current: Attempt, thread: SavedThread) =>
         Effect.gen(function* () {
           const loop = yield* AgentLoop
@@ -195,6 +181,11 @@ export const threadExecutionLayer = <E>(
           }
 
           const { request, accepted, account } = current
+
+          if (thread.archivedAt !== null) {
+            return yield* new WorkspaceError({ reason: 'Archived' })
+          }
+
           const prior = yield* savedReceipt(database, request)
 
           if (Option.isSome(prior)) {
@@ -214,7 +205,7 @@ export const threadExecutionLayer = <E>(
               'Interrupt',
               request.inputId,
               request.attachmentIds,
-              yield* workerAccount(thread, account),
+              yield* workerAccount(database, thread, account),
               request.answer,
             )
             .pipe(
@@ -429,11 +420,11 @@ export const threadExecutionLayer = <E>(
 
       const submitFromClient = (request: SubmitThreadInput) =>
         storedThread(database, request.id).pipe(
-          Effect.flatMap((found) =>
-            Option.isSome(found) && found.value.coordinator !== null
-              ? Effect.fail(new WorkspaceError({ reason: 'WorkerThread' }))
-              : submit(request),
-          ),
+          Effect.flatMap((found) => {
+            const rejected = clientInputRejection(found)
+
+            return rejected === undefined ? submit(request) : Effect.fail(rejected)
+          }),
         )
 
       const { cancelRun, cancelInput, withdrawInput } = makeThreadCancellation({
@@ -472,7 +463,7 @@ export const threadExecutionLayer = <E>(
               return yield* new WorkspaceError({ reason: 'NotFound' })
             }
 
-            if (resumes && found.value.coordinator === null && !attempts.has(id)) {
+            if (resumes && clientInputRejection(found) === undefined && !attempts.has(id)) {
               yield* workingDirectory(found.value)
 
               yield* Effect.suspend(() =>
@@ -495,6 +486,10 @@ export const threadExecutionLayer = <E>(
         cancelInput: (id, inputId) => Effect.andThen(cancelInput(id, inputId), tasks.wake),
         follow,
         updateSettings,
+        closeCommandSessions: (ids) =>
+          Effect.forEach(ids, Context.get(tools, CommandSessions).closeThread, {
+            discard: true,
+          }),
       })
     }),
   )

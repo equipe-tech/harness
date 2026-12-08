@@ -3,7 +3,9 @@ import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contrac
 import { Effect, Layer } from 'effect'
 
 import { ProjectFolders } from './project-folders.ts'
+import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
+import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeWorkspaceWatch } from './workspace-watch.ts'
@@ -17,6 +19,8 @@ export const workspaceHandlers = (live: boolean) =>
         const execution = yield* ThreadExecution
         const folders = yield* ProjectFolders
         const creation = yield* ThreadCreation
+        const archive = yield* ThreadArchive
+        const deletion = yield* ThreadDeletion
 
         const changed = (id: ThreadId) =>
           Effect.sync(() => execution.changes.publish(id, 'Durable'))
@@ -31,7 +35,9 @@ export const workspaceHandlers = (live: boolean) =>
           UploadAttachment: execution.uploadAttachment,
           GetThreadAttachment: ({ id, attachmentId }) => execution.getAttachment(id, attachmentId),
           SubmitThreadInput: (request) =>
-            execution.submit(request).pipe(Effect.tap(changed(request.id))),
+            archive
+              .reopen(request.id)
+              .pipe(Effect.andThen(execution.submit(request)), Effect.tap(changed(request.id))),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           CancelThreadInput: ({ id, inputId }) =>
@@ -45,6 +51,10 @@ export const workspaceHandlers = (live: boolean) =>
           AddProject: ({ path }) => folders.add(path),
           GetProjectCheckout: ({ project }) => folders.checkout(project),
           CreateThread: (request) => creation.create(request).pipe(Effect.tap(changed)),
+          ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.tap(changed(id))),
+          UnarchiveThread: ({ id }) => archive.unarchive(id).pipe(Effect.tap(changed(id))),
+          GetThreadDeletion: ({ id }) => deletion.impact(id),
+          DeleteThread: ({ id }) => deletion.remove(id).pipe(Effect.tap(changed(id))),
         }
       }),
     ),

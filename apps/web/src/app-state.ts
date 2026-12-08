@@ -1,11 +1,13 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
 import { SelectedFiles } from './workspace/attachment-draft.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
+import { ArchiveChange } from './workspace/components/ThreadArchive.ts'
+import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
@@ -35,6 +37,18 @@ export const AppMessage = UiSchema.TaggedEnum({
   StoppedRun: { id: ThreadId, runId: RunId },
   FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
   ChangedSettingsSave: { id: ThreadId, ...SettingsSave.fields },
+  RequestedArchive: { id: ThreadId },
+  ArchivedThread: { id: ThreadId, worktree: WorktreeOutcome },
+  RequestedUnarchive: { id: ThreadId },
+  UnarchivedThread: { id: ThreadId },
+  FailedArchiveChange: { id: ThreadId, reason: WorkspaceError.fields.reason },
+  ChangedThreadOptions: { open: Schema.Boolean },
+  RequestedDelete: { id: ThreadId },
+  LoadedDeletion: { id: ThreadId, impact: ThreadDeletion },
+  ConfirmedDelete: {},
+  DeletedThread: { id: ThreadId },
+  FailedDelete: { id: ThreadId, reason: WorkspaceError.fields.reason },
+  ClosedDeletion: {},
   ToggledWorkerTray: {},
   OpenedWorker: { id: ThreadId },
   OpenedWorkerOverview: {},
@@ -73,6 +87,9 @@ export const AppModel = Schema.Struct({
   drafts: Schema.Record(Schema.String, ThreadDraft),
   stops: Schema.Record(Schema.String, Stop),
   settingsSaves: Schema.Record(Schema.String, SettingsSave),
+  archives: Schema.Record(Schema.String, ArchiveChange),
+  threadOptions: Schema.Boolean,
+  deletion: Schema.NullOr(DeletionPrompt),
   workerPanel: WorkerPanel,
   overlaidPanel: Schema.Boolean,
   rail: SidebarRail,
