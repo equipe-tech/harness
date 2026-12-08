@@ -50,7 +50,7 @@ const descriptions = new Map<string, (args: Schema.Json) => ToolDescription>([
   ['apply_patch', patchDescription],
   ['exec', described('Script')],
   ['wait', described('Script')],
-  ['ask', described('Question', 'question')],
+  ['ask', described('Question')],
   ['delegate', described('Task', 'task')],
   ['message_worker', described('WorkerMessage', 'text')],
 ])
