@@ -1,30 +1,13 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import {
-  ThreadCatalog,
-  threadCatalogLayer,
-  threadRunIsLive,
-  withThreadLock,
-} from '@harness/thread-runtime/thread-runtime'
-import {
-  Context,
-  Deferred,
-  Effect,
-  FileSystem,
-  Layer,
-  Option,
-  Result,
-  Schedule,
-  Stream,
-} from 'effect'
-import type { Scope } from 'effect'
+import { threadRunIsLive, withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import { Deferred, Effect, Option, Schedule, Stream } from 'effect'
 
 import {
   responseEnded,
@@ -32,34 +15,13 @@ import {
   signal,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { failure, run, serve, threadProject } from './scenario.test-utils.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-cancel-run-' })
-    const database = join(directory, 'threads.sqlite')
-    const cwd = join(directory, 'project')
-
-    yield* fs.makeDirectory(cwd)
-
-    const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-      catalog.create({
-        cwd,
-        systemPrompt: 'Fixture system prompt.',
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-      }),
-    ).pipe(Effect.provide(threadCatalogLayer(database)))
-
-    const execution = Context.get(
-      yield* Layer.build(
-        threadExecutionLayer(database, () => provider.layer).pipe(Layer.provide(BunServices.layer)),
-      ),
-      ThreadExecution,
-    )
+    const { fs, directory, database, cwd, id } = yield* threadProject
+    const execution = yield* serve(database, provider)
 
     const events = Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
       Effect.provide(ThreadStore.sqlite(database)),
@@ -87,16 +49,8 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
     return { fs, directory, database, cwd, id, execution, events, live, until, openRun, released }
   })
 
-const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
-  Effect.runPromise(
-    program.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
-  )
-
 const cancelled = (events: ReadonlyArray<ThreadEvent>) =>
   events.some((event) => event._tag === 'RunCancelled') && Option.isNone(activeRun(events))
-
-const failure = (result: Result.Result<unknown, unknown>) =>
-  Result.isFailure(result) ? result.failure : undefined
 
 test('cancels the displayed running run and ignores a stale run ID', async () => {
   const entered = Deferred.makeUnsafe<void>()

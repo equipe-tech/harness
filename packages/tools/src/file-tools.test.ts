@@ -12,26 +12,14 @@ import { contextMessages, modelContext } from '@harness/agent-loop/thread-projec
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
-import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadId } from '@harness/contracts/ids'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
 import { Effect, Layer, Stream } from 'effect'
-import type { Schema } from 'effect'
 
 import { makeApplyPatch } from './apply-patch.ts'
+import { call, end } from './provider-events.test-utils.ts'
 import { read } from './read.ts'
 import { makeSearchTools } from './search-tools.ts'
-
-const call = (name: string, id: string, args: Schema.Json): ProviderEvent => ({
-  _tag: 'ItemClosed',
-  item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
-})
-
-const close = (stopReason: 'ToolUse' | 'Stop'): ProviderEvent => ({
-  _tag: 'ResponseEnded',
-  stopReason,
-  unfinished: false,
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-})
 
 const patchText = '*** Begin Patch\n*** Update File: fixture.txt\n@@\n-old\n+new\n*** End Patch'
 
@@ -51,7 +39,7 @@ const replay = (history: Array<ModelRequest>) => {
       readResult.outcome._tag === 'Completed' &&
       readResult.outcome.content ===
         'Script completed.\n2: old\n\n[More lines exist. Use offset=3 to continue.]'
-      ? Stream.make(patchCall, close('ToolUse'))
+      ? Stream.make(patchCall, end('ToolUse'))
       : Stream.fail(
           new ProviderError({
             reason: 'InvalidRequest',
@@ -61,7 +49,7 @@ const replay = (history: Array<ModelRequest>) => {
   }
 
   const replies = [
-    () => Stream.make(readCall, close('ToolUse')),
+    () => Stream.make(readCall, end('ToolUse')),
     afterRead,
     () =>
       Stream.make(
@@ -69,7 +57,7 @@ const replay = (history: Array<ModelRequest>) => {
           _tag: 'ItemClosed',
           item: { _tag: 'AssistantText', text: 'Updated.' },
         } satisfies ProviderEvent,
-        close('Stop'),
+        end('Stop'),
       ),
   ]
 
@@ -231,7 +219,7 @@ const searchReplay = (requests: Array<ModelRequest>) => {
 
       requests.push(request)
 
-      return calls ? Stream.make(...calls, close('ToolUse')) : Stream.make(close('Stop'))
+      return calls ? Stream.make(...calls, end('ToolUse')) : Stream.make(end('Stop'))
     },
   })
 }

@@ -10,7 +10,7 @@ import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
 import { icon, providerIcon } from '#components/Icon'
 
-import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
+import { GetProviderUsage, providerUsageQueries } from '../../queries/GetProviderUsage.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { AddAccount, MakeDefaultAccount, SignOutAccount } from '../provider-accounts.ts'
 import { currentWindows, limitReached } from '../quota-window.ts'
@@ -152,8 +152,6 @@ const providerSection = (
     )
 }
 
-const queries = { usage: { query: GetProviderUsage, args: () => ({}) } }
-
 const changeFailure = (reason: WorkspaceError['reason']) => {
   switch (reason) {
     case 'NotFound':
@@ -195,7 +193,7 @@ const ProvidersPageNoDeps = Html.component({
   props: Schema.Struct({ now: Schema.NullOr(Schema.Number), live: Schema.Boolean }),
   model: ProvidersPageModel,
   message: ProvidersPageMessage,
-  queries,
+  queries: providerUsageQueries,
 }).make({
   init: () => ({ menu: null, changing: null, failure: null, signIn: null }),
   update: {

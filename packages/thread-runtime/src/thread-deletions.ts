@@ -4,12 +4,8 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
-import { ThreadCatalogError } from './thread-catalog-error.ts'
+import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import { storedThreadSettings } from './thread-settings.ts'
-
-const onFindError = (cause: unknown) => new ThreadCatalogError({ operation: 'find', cause })
-
-const onUpdateError = (cause: unknown) => new ThreadCatalogError({ operation: 'update', cause })
 
 const PendingDiscard = Schema.Struct({
   path: Schema.NonEmptyString,

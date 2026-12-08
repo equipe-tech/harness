@@ -1,17 +1,10 @@
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadOutput } from '@harness/contracts/workspace-rpc'
-import {
-  ThreadCatalog,
-  threadCatalogLayer,
-  withThreadLock,
-} from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Stream } from 'effect'
-import type { Scope } from 'effect'
+import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import { Deferred, Effect, Fiber, FileSystem, Stream } from 'effect'
 
 import {
   assistantText,
@@ -20,43 +13,17 @@ import {
   signal,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { run, serve, threadProject } from './scenario.test-utils.ts'
 
 const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-follow-' })
-    const database = join(directory, 'threads.sqlite')
-    const cwd = join(directory, 'project')
-
-    yield* fs.makeDirectory(cwd)
-
-    const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-      catalog.create({
-        cwd,
-        systemPrompt: 'Fixture system prompt.',
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-      }),
-    ).pipe(Effect.provide(threadCatalogLayer(database)))
-
-    const execution = Context.get(
-      yield* Layer.build(
-        threadExecutionLayer(database, () => provider.layer).pipe(Layer.provide(BunServices.layer)),
-      ),
-      ThreadExecution,
-    )
+    const { id, cwd, database } = yield* threadProject
+    const execution = yield* serve(database, provider)
 
     yield* execution.submit({ id, inputId: InputId.make('measure'), text: 'Read the docs.' })
 
     return { id, cwd, database, execution }
   })
-
-const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
-  Effect.runPromise(
-    program.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
-  )
 
 const tags = (outputs: ReadonlyArray<ThreadOutput>) =>
   outputs.map((output) => (output._tag === 'TextDelta' ? output.text : output.event._tag))

@@ -15,6 +15,7 @@ import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, FileSystem, Layer } from 'effect'
 
 import { localBranches, readCheckout } from './git-checkout.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
 const folderLimit = 100
 
@@ -27,8 +28,6 @@ export class ProjectFolders extends Context.Service<
     readonly checkout: (project: string) => Effect.Effect<ProjectCheckout, WorkspaceError>
   }
 >()('@harness/server/ProjectFolders') {}
-
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 export const machineName = () => hostname().replace(/\.local$/u, '') || 'local'
 

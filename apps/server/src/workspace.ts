@@ -32,6 +32,7 @@ import { savedColumns, savedTables } from './saved-columns.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
 const ThreadRow = Schema.Struct({
   id: ThreadId,
@@ -106,8 +107,6 @@ export class WorkspaceReader extends Context.Service<
     readonly GetUsage: () => ReturnType<typeof localProviderUsage>
   }
 >()('@harness/server/WorkspaceReader') {}
-
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 const notFound = () => new WorkspaceError({ reason: 'NotFound' })
 

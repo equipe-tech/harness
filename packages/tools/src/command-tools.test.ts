@@ -34,6 +34,7 @@ import { CommandOutput } from './command-output.ts'
 import { sessionToPrune } from './command-session-order.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
+import { call, end } from './provider-events.test-utils.ts'
 import { read } from './read.ts'
 
 const hangGuard = Effect.timeout('30 seconds')
@@ -463,18 +464,6 @@ test('puts the bundled rg first even when login startup replaces PATH', () =>
     expect(result.output.split('\n')).toContain(rgPath)
     expect(result.output).toMatch(/^ripgrep \d+/m)
   }))
-
-const call = (name: string, id: string, args: Schema.Json): ProviderEvent => ({
-  _tag: 'ItemClosed',
-  item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
-})
-
-const end = (stopReason: 'ToolUse' | 'Stop'): ProviderEvent => ({
-  _tag: 'ResponseEnded',
-  stopReason,
-  unfinished: false,
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-})
 
 const loopLayer = (
   cwd: string,

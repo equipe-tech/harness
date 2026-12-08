@@ -15,9 +15,7 @@ import {
 } from './claude-accounts.ts'
 import type { makeClaudeAccounts } from './claude-accounts.ts'
 import type { ClaudeLaunch } from './claude-process.ts'
-
-const unavailable = (message: string) =>
-  new ProviderError({ reason: 'ProviderUnavailable', message })
+import { unavailable } from './claude-process.ts'
 
 const signInLink = /https:\/\/\S+/u
 

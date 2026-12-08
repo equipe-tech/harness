@@ -1,17 +1,15 @@
 import { expect, test } from 'bun:test'
 
 import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Option, Result } from 'effect'
 
 import { planCompaction } from './history-compaction.ts'
+import { sequenced } from './thread-events.test-utils.ts'
 import { recallEvents } from './thread-recall.ts'
 
 const runId = RunId.make('run')
 const cellId = CellId.make('cell-1')
-
-const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
-  events.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null }))
 
 const input = (index: number, text: string): ReadonlyArray<ThreadEventData> => {
   const inputId = InputId.make(`input-${index}`)

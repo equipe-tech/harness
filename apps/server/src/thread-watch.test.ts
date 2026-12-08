@@ -6,6 +6,7 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeThreadOutputs, unseenTextEvents } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
@@ -123,9 +124,6 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
       outputs.observe({ _tag: 'TextClosed', threadId: id, runId, responseId, itemIndex }),
   }
 }
-
-const runTimed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.timeout('30 seconds'))
 
 test('does not repeat a message saved before the observer sees the commit', async () => {
   const frames = await Effect.gen(function* () {

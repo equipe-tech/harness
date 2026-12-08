@@ -9,6 +9,7 @@ import { AgentLoop } from './agent-loop.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import type { ModelCapability, ModelRequest, ProviderEvent } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
+import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
@@ -172,3 +173,14 @@ export const signal = (gate: Deferred.Deferred<void>) => Deferred.succeed(gate, 
 
 export const hold = (ready: Deferred.Deferred<void>) =>
   Stream.fromEffect(signal(ready)).pipe(Stream.drain, Stream.concat(Stream.never))
+
+export const handle = (messages: ReadonlyArray<ModelMessage>) => {
+  const result = messages.findLast((message) => message._tag === 'ToolResult')
+  const content = result?.outcome._tag === 'Completed' ? result.outcome.content : undefined
+
+  if (typeof content !== 'string' || !content.startsWith('Script running with cell ID ')) {
+    throw new Error(`Expected a yielded cell, got ${JSON.stringify(result)}.`)
+  }
+
+  return content.split('\n')[0]?.slice('Script running with cell ID '.length) ?? ''
+}

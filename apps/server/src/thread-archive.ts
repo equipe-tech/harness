@@ -5,6 +5,7 @@ import { ThreadCatalog, withThreadLock } from '@harness/thread-runtime/thread-ru
 import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { ThreadExecution } from './thread-execution.ts'
+import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export class ThreadArchive extends Context.Service<
@@ -23,8 +24,6 @@ export class ThreadArchive extends Context.Service<
 }
 
 const failure = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
-
-const unavailable = failure('Unavailable')
 
 type CatalogWriteError = { readonly _tag: 'ThreadCatalogError' | 'ThreadSettingsOpenRun' }
 

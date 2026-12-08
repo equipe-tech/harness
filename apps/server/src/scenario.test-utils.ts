@@ -1,0 +1,47 @@
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, FileSystem, Layer, Result } from 'effect'
+import type { Scope } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import type { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+
+export const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
+  Effect.runPromise(
+    program.pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
+  )
+
+export const runTimed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.timeout('30 seconds'))
+
+export const failure = (result: Result.Result<unknown, unknown>) =>
+  Result.isFailure(result) ? result.failure : undefined
+
+export const threadProject = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-' })
+  const database = join(directory, 'threads.sqlite')
+  const cwd = join(directory, 'project')
+
+  yield* fs.makeDirectory(cwd)
+
+  const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+    catalog.create({
+      cwd,
+      systemPrompt: 'Fixture system prompt.',
+      model: 'stub',
+      thinking: 'low',
+      speed: 'standard',
+    }),
+  ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+  return { fs, directory, database, cwd, id }
+})
+
+export const serve = (database: string, provider: ReturnType<typeof scriptedProvider>) =>
+  Layer.build(
+    threadExecutionLayer(database, () => provider.layer).pipe(Layer.provide(BunServices.layer)),
+  ).pipe(Effect.map(Context.get(ThreadExecution)))

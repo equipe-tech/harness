@@ -7,6 +7,7 @@ import { Deferred, Duration, Effect, Fiber, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import {
+  handle,
   loopLayer,
   responseEnded,
   scriptedProvider,
@@ -20,7 +21,6 @@ import { AgentLoop } from './agent-loop.ts'
 import type { HostMessage } from './cell-protocol.ts'
 import { CellWorkerFactory } from './cell-runtime.ts'
 import { ProviderError } from './model-provider.ts'
-import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const withLoop = <A, E>(
@@ -36,17 +36,6 @@ const withLoop = <A, E>(
       Effect.timeout('30 seconds'),
     ),
   )
-
-const handle = (messages: ReadonlyArray<ModelMessage>) => {
-  const result = messages.findLast((message) => message._tag === 'ToolResult')
-  const content = result?.outcome._tag === 'Completed' ? result.outcome.content : undefined
-
-  if (typeof content !== 'string' || !content.startsWith('Script running with cell ID ')) {
-    throw new Error(`Expected a yielded cell, got ${JSON.stringify(result)}.`)
-  }
-
-  return content.split('\n')[0]?.slice('Script running with cell ID '.length) ?? ''
-}
 
 test('yields on input, preserves nested locks and events, and replays only cell output', async () => {
   const readersReady = Deferred.makeUnsafe<void>()

@@ -13,14 +13,13 @@ import { Effect, FileSystem, Option, Queue } from 'effect'
 import type { Cause } from 'effect'
 
 import { savedEvents } from './thread-attempt.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
 export type RunOwner = {
   readonly cancel: (runId: RunId) => Effect.Effect<void, WorkspaceError>
   readonly cancelInput: (inputId: InputId) => Effect.Effect<void, WorkspaceError>
   readonly withdrawInput: (inputId: InputId) => Effect.Effect<void, WorkspaceError>
 }
-
-const unavailable = () => new WorkspaceError({ reason: 'Unavailable' })
 
 const cancelled = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
   events.some((event) => event._tag === 'RunCancelled' && event.runId === runId)

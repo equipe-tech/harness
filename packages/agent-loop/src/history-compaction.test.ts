@@ -6,6 +6,7 @@ import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
 import type { FileOperations } from './history-summary.ts'
+import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext, recoverCells } from './thread-projections.ts'
 
 const runId = RunId.make('run')
@@ -54,9 +55,6 @@ const turn = (index: number, size: number, usage = noUsage): ReadonlyArray<Threa
 
 const turns = (from: number, until: number, size: number) =>
   Array.from({ length: until - from }, (_, index) => turn(from + index, size)).flat()
-
-const sequenced = (events: ReadonlyArray<ThreadEventData>): ReadonlyArray<ThreadEvent> =>
-  events.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null }))
 
 const fileOperations: FileOperations = ({ name, arguments: input }) => {
   if (name === 'apply_patch' && typeof input === 'string') {
