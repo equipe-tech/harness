@@ -49,7 +49,7 @@ const selectors = (text: string) => {
 
     if (line.endsWith('{')) {
       if (!head.startsWith('@')) {
-        found.push([...context.filter((entry) => entry.startsWith('@')), head].join(' '))
+        found.push([...context, head].join(' '))
       }
 
       context.push(head)

@@ -60,3 +60,21 @@ test('reports a selector that one stylesheet opens twice in the same context', (
     { declaration: '.title {', paths: ['apps/web/src/styles.css', 'apps/web/src/styles.css'] },
   ])
 })
+
+test('allows one nested selector under two parent selectors', () => {
+  const text = [
+    '.card {',
+    '  .title {',
+    '    flex: 1;',
+    '  }',
+    '}',
+    '.dialog {',
+    '  .title {',
+    '    flex: none;',
+    '  }',
+    '}',
+    '',
+  ].join('\n')
+
+  expect(duplicateDeclarations([{ path: 'apps/web/src/styles.css', text }])).toEqual([])
+})
