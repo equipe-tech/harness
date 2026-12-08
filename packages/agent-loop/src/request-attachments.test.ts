@@ -16,7 +16,7 @@ test('sends only the omission note for an image without text that the request wi
           _tag: 'Message',
           sequence: 1,
           runId: RunId.make('run'),
-          message: { _tag: 'UserMessage', text: '', attachments: [imageAttachment] },
+          message: { _tag: 'UserMessage', text: '', attachments: [imageAttachment], mentions: [] },
         },
       ],
     },

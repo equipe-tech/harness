@@ -57,6 +57,7 @@ const asking = (asked: ReadonlyArray<Question>): ReadonlyArray<ThreadEventData> 
   {
     _tag: 'InputQueued',
     attachments: [],
+    mentions: [],
     inputId: promptId,
     text: 'Ask me for a color.',
     delivery: 'Interrupt',

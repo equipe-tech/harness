@@ -83,7 +83,7 @@ export class ThreadExecution extends Context.Service<
     changes: makeThreadChanges(),
     tail: () => undefined,
     uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    validateAttachments: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    validateSubmission: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     acceptedInput: () => Effect.succeed(Option.none()),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -208,11 +208,13 @@ export const threadExecutionLayer = <E>(
               request.attachmentIds,
               yield* workerAccount(database, thread, account),
               request.answer,
+              request.mentions,
             )
             .pipe(
               Effect.catchTags({
                 InputIdConflict: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
                 AnswerRejected: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
+                InvalidMentions: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
                 AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
               }),
             )

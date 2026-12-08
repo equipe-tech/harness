@@ -44,6 +44,7 @@ const seed = (filename: string) => {
             ? {
                 _tag: 'InputQueued',
                 attachments: [],
+                mentions: [],
                 inputId,
                 text: 'Review this change.',
                 delivery: 'Interrupt',

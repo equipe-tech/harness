@@ -596,7 +596,12 @@ describe('history replay', () => {
 
 const imageOnlyReply = '1 images, no text'
 
-const imageOnly: ModelMessage = { _tag: 'UserMessage', text: '', attachments: [imageAttachment] }
+const imageOnly: ModelMessage = {
+  _tag: 'UserMessage',
+  text: '',
+  attachments: [imageAttachment],
+  mentions: [],
+}
 
 const withImages = (messages: ReadonlyArray<ModelMessage>) =>
   request(messages, { readAttachment: () => Effect.succeed(imageUpload.bytes) })

@@ -148,6 +148,7 @@ test('cancels an open saved run after its working directory is gone', async () =
           yield* store.append(id, {
             _tag: 'InputQueued',
             attachments: [],
+            mentions: [],
             inputId: InputId.make('orphan'),
             text: 'Left open by a terminal.',
             delivery: 'FollowUp',

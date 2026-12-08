@@ -2,6 +2,7 @@ import { Schema, SchemaTransformation, Tuple } from 'effect'
 
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { InputAttachments } from './input-attachment.ts'
+import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
@@ -90,6 +91,7 @@ export const ThreadEventData = Schema.Union([
     text: Schema.String,
     delivery: Delivery,
     attachments: InputAttachments,
+    mentions: Mentions,
     account: Schema.optionalKey(Schema.NonEmptyString),
   }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),

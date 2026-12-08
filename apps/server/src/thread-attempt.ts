@@ -1,8 +1,10 @@
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
+import type { Submission } from '@harness/agent-loop/thread-input'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { sameMentions } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
@@ -69,6 +71,7 @@ export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
 
   return current.request.text === request.text &&
     sameAttachmentIds(current.request.attachmentIds, request.attachmentIds) &&
+    sameMentions(current.request.mentions ?? [], request.mentions ?? []) &&
     sameAnswer(current.request.answer, request.answer)
     ? Deferred.await(current.accepted)
     : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
@@ -133,7 +136,14 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
       return Option.none<{ readonly inputId: InputId; readonly resumesAnswer: boolean }>()
     }
 
-    if (!matchInput(prior, request.text, request.attachmentIds ?? [], request.answer)) {
+    const submission: Submission = {
+      text: request.text,
+      attachmentIds: request.attachmentIds ?? [],
+      mentions: request.mentions ?? [],
+      answer: request.answer,
+    }
+
+    if (!matchInput(prior, submission)) {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 

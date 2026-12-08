@@ -1,7 +1,8 @@
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import type { AttachmentError } from '@harness/agent-loop/attachment-store'
-import { resolveInputAttachments } from '@harness/agent-loop/thread-input'
-import type { AttachmentId, AttachmentUpload } from '@harness/contracts/input-attachment'
+import { resolveSubmission } from '@harness/agent-loop/thread-input'
+import type { InvalidMentions, Submission } from '@harness/agent-loop/thread-input'
+import type { AttachmentUpload } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, FileSystem, Layer } from 'effect'
 
@@ -15,28 +16,28 @@ export const attachmentRejection = ({ reason }: AttachmentError) =>
           : reason,
   })
 
+const submissionRejection = (error: AttachmentError | InvalidMentions) =>
+  error._tag === 'InvalidMentions'
+    ? new WorkspaceError({ reason: 'InvalidInput' })
+    : attachmentRejection(error)
+
 export const threadAttachments = (database: string, fs: FileSystem.FileSystem) => {
   const attachmentStore = AttachmentStore.sqlite(database).pipe(
     Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
   )
 
-  const withAttachments = <A>(
-    use: (store: AttachmentStore['Service']) => Effect.Effect<A, AttachmentError>,
-  ) =>
-    Effect.flatMap(AttachmentStore, use).pipe(
+  const uploadAttachment = (input: AttachmentUpload) =>
+    Effect.flatMap(AttachmentStore, (store) => store.upload(input)).pipe(
       Effect.provide(attachmentStore),
       Effect.mapError(attachmentRejection),
     )
 
-  const uploadAttachment = (input: AttachmentUpload) =>
-    withAttachments((store) => store.upload(input))
-
-  const validateAttachments = (ids: ReadonlyArray<AttachmentId>, imageInput: boolean) =>
-    ids.length === 0
+  const validateSubmission = (submission: Submission, imageInput: boolean) =>
+    submission.attachmentIds.length === 0 && submission.mentions.length === 0
       ? Effect.void
-      : withAttachments((store) =>
-          resolveInputAttachments(ids, imageInput, store).pipe(Effect.asVoid),
-        )
+      : Effect.flatMap(AttachmentStore, (store) =>
+          resolveSubmission(submission, imageInput, store),
+        ).pipe(Effect.provide(attachmentStore), Effect.mapError(submissionRejection), Effect.asVoid)
 
-  return { uploadAttachment, validateAttachments }
+  return { uploadAttachment, validateSubmission }
 }

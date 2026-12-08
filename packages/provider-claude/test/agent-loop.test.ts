@@ -199,7 +199,7 @@ const cellOutput = 'Script completed.\n{"echoed":{"index":0}}'
 
 test('runs and commits an AgentLoop tool round through the Claude process', () => {
   expect(history).toMatchObject([
-    { _tag: 'UserMessage', attachments: [], text: 'exec-tool' },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'exec-tool' },
     {
       _tag: 'ModelResponse',
       items: [{ _tag: 'ToolCall', name: 'exec', toolCallId: 'toolu_0', arguments: { code } }],

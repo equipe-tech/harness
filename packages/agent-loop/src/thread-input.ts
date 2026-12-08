@@ -2,6 +2,8 @@ import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
+import { mentionsFit, sameMentions } from '@harness/contracts/mention'
+import type { Mention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
 import type { Delivery } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
@@ -22,7 +24,18 @@ export class AnswerRejected extends Data.TaggedError('AnswerRejected')<{
   readonly reason: 'QuestionClosed' | 'InvalidAnswer'
 }> {}
 
+export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
+
+export type InputRejection = InputIdConflict | AnswerRejected | AttachmentError | InvalidMentions
+
 export type QuestionAnswerInput = NonNullable<SubmitThreadInput['answer']>
+
+export type Submission = {
+  readonly text: string
+  readonly attachmentIds: ReadonlyArray<AttachmentId>
+  readonly mentions: ReadonlyArray<Mention>
+  readonly answer?: QuestionAnswerInput | undefined
+}
 
 export const sameAttachmentIds = (
   left: ReadonlyArray<AttachmentId> = [],
@@ -48,15 +61,14 @@ const savedAnswer = (
 
 export const matchInput = (
   prior: NonNullable<ReturnType<typeof submittedInput>>,
-  text: string,
-  ids: ReadonlyArray<AttachmentId>,
-  answer?: QuestionAnswerInput,
+  { text, attachmentIds, mentions, answer }: Submission,
 ) =>
   prior.text === text &&
   sameAttachmentIds(
     prior._tag === 'InputQueued' ? prior.attachments.map(({ id }) => id) : [],
-    ids,
+    attachmentIds,
   ) &&
+  sameMentions(prior._tag === 'InputQueued' ? prior.mentions : [], mentions) &&
   sameAnswer(savedAnswer(prior), answer)
 
 const validateInputAttachments = Effect.fnUntraced(function* (count: number, imageInput: boolean) {
@@ -69,7 +81,7 @@ const validateInputAttachments = Effect.fnUntraced(function* (count: number, ima
   }
 })
 
-export const resolveInputAttachments = Effect.fnUntraced(function* (
+const resolveInputAttachments = Effect.fnUntraced(function* (
   ids: ReadonlyArray<AttachmentId>,
   imageInput: boolean,
   store: AttachmentStore['Service'] | undefined,
@@ -91,17 +103,8 @@ const commitAnswer = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   question: PendingQuestion | undefined,
-  {
-    inputId,
-    text,
-    attachmentIds,
-    answer,
-  }: {
-    readonly inputId: InputId
-    readonly text: string
-    readonly attachmentIds: ReadonlyArray<AttachmentId>
-    readonly answer: QuestionAnswerInput | undefined
-  },
+  inputId: InputId,
+  { text, attachmentIds, mentions, answer }: Submission,
 ) {
   if (
     question === undefined ||
@@ -112,6 +115,10 @@ const commitAnswer = Effect.fnUntraced(function* (
 
   if (attachmentIds.length > 0) {
     return yield* new AttachmentError({ reason: 'QuestionAttachmentsUnsupported' })
+  }
+
+  if (mentions.length > 0) {
+    return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
   }
 
   const { runId, toolCallId, questions } = question
@@ -141,24 +148,38 @@ const commitAnswer = Effect.fnUntraced(function* (
   ])
 })
 
+export const resolveSubmission = Effect.fnUntraced(function* (
+  { text, attachmentIds, mentions }: Submission,
+  imageInput: boolean,
+  store: AttachmentStore['Service'] | undefined,
+) {
+  const attachments = yield* resolveInputAttachments(attachmentIds, imageInput, store)
+
+  if (!mentionsFit(text, mentions, attachments)) {
+    return yield* new InvalidMentions()
+  }
+
+  return attachments
+})
+
 export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
-  text: string,
-  delivery: Delivery,
-  requestedId: InputId | undefined,
-  attachmentIds: ReadonlyArray<AttachmentId>,
+  submission: Submission & {
+    readonly inputId: InputId | undefined
+    readonly delivery: Delivery
+    readonly account: string | undefined
+  },
   imageInput: boolean,
   attachmentStore: AttachmentStore['Service'] | undefined,
-  account?: string,
-  answer?: QuestionAnswerInput,
 ) {
-  const inputId = requestedId ?? InputId.make(crypto.randomUUID())
+  const { text, delivery, mentions, account } = submission
+  const inputId = submission.inputId ?? InputId.make(crypto.randomUUID())
   const events = yield* store.read(threadId)
   const prior = submittedInput(events, inputId)
 
   if (prior) {
-    if (!matchInput(prior, text, attachmentIds, answer)) {
+    if (!matchInput(prior, submission)) {
       return yield* new InputIdConflict({ inputId })
     }
 
@@ -167,13 +188,13 @@ export const commitThreadInput = Effect.fnUntraced(function* (
 
   const question = projectPendingQuestion(events)
 
-  if (question !== undefined || answer !== undefined) {
-    yield* commitAnswer(store, threadId, question, { inputId, text, attachmentIds, answer })
+  if (question !== undefined || submission.answer !== undefined) {
+    yield* commitAnswer(store, threadId, question, inputId, submission)
 
     return { inputId, interrupt: false }
   }
 
-  const attachments = yield* resolveInputAttachments(attachmentIds, imageInput, attachmentStore)
+  const attachments = yield* resolveSubmission(submission, imageInput, attachmentStore)
 
   yield* store.append(threadId, {
     _tag: 'InputQueued',
@@ -181,6 +202,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     text,
     delivery,
     attachments,
+    mentions,
     ...(account !== undefined && { account }),
   })
 

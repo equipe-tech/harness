@@ -845,7 +845,14 @@ test('reports the captured Codex PNG decode frame as an image rejection only for
   expect(
     await invoke(rejectPng, {
       ...request,
-      messages: [{ _tag: 'UserMessage', text: 'Read the image.', attachments: [imageAttachment] }],
+      messages: [
+        {
+          _tag: 'UserMessage',
+          text: 'Read the image.',
+          attachments: [imageAttachment],
+          mentions: [],
+        },
+      ],
       readAttachment: () => Effect.succeed(imageUpload.bytes),
     }),
   ).toMatchObject({ _tag: 'Failure', failure: { reason: 'ImageRejected' } })
@@ -870,7 +877,7 @@ test('sends an image without text as an image part alone', async () => {
     Effect.gen(function* () {
       return yield* collect(yield* ModelProvider, {
         ...request,
-        messages: [{ _tag: 'UserMessage', text: '', attachments: [imageAttachment] }],
+        messages: [{ _tag: 'UserMessage', text: '', attachments: [imageAttachment], mentions: [] }],
         readAttachment: () => Effect.succeed(imageUpload.bytes),
       })
     }).pipe(Effect.provide(modelRouterLayer([backend]))),

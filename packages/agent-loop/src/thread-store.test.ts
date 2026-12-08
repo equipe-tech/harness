@@ -159,6 +159,7 @@ test('stores the Effect clock time when appending an event', () => {
       text: 'Legacy input.',
       delivery: 'Interrupt',
       attachments: [],
+      mentions: [],
       sequence: 1,
       recordedAt: null,
     },

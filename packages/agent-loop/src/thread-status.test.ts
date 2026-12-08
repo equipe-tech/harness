@@ -58,6 +58,7 @@ const failed = event(7, 600, { _tag: 'RunEnded', runId, failure })
 const queued = event(8, 700, {
   _tag: 'InputQueued',
   attachments: [],
+  mentions: [],
   inputId: InputId.make('next-input'),
   text: 'Continue.',
   delivery: 'Interrupt',

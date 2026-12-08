@@ -291,6 +291,7 @@ test('delivers input queued before restart exactly once', async () => {
     {
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       sequence: 1,
       recordedAt: expect.any(Number),
       inputId: observed.queued.inputId,
@@ -307,7 +308,7 @@ test('delivers input queued before restart exactly once', async () => {
   ])
 
   expect(observed.requests.map((request) => request.messages)).toEqual([
-    [{ _tag: 'UserMessage', attachments: [], text: 'queued before restart' }],
+    [{ _tag: 'UserMessage', attachments: [], mentions: [], text: 'queued before restart' }],
   ])
 })
 
@@ -362,8 +363,8 @@ test('keeps queued follow-up input out of a resumed run', async () => {
   expect(resumed.runId).toBe(initialRun)
 
   expect(resumed.messages).toEqual([
-    { _tag: 'UserMessage', attachments: [], text: 'initial input' },
-    { _tag: 'UserMessage', attachments: [], text: 'newer interrupt' },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'initial input' },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'newer interrupt' },
   ])
 
   const next = after.requestAt(1)
@@ -373,6 +374,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
   expect(next.messages.at(-1)).toEqual({
     _tag: 'UserMessage',
     attachments: [],
+    mentions: [],
     text: 'older follow-up',
   })
 
@@ -667,6 +669,7 @@ test('resumes a run saved with direct tool calls through code mode only', async 
             text: 'read twice',
             delivery: 'Interrupt',
             attachments: [],
+            mentions: [],
           },
           { _tag: 'InputAccepted', inputId: 'legacy-input', runId: legacy.runId },
           call('saved'),

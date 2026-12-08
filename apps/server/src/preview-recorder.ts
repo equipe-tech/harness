@@ -1,5 +1,6 @@
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { Mention } from '@harness/contracts/mention'
 import { legacyQuestion, replyText } from '@harness/contracts/question'
 import type { Question, QuestionReply } from '@harness/contracts/question'
 import { ThreadSequence } from '@harness/contracts/thread-event'
@@ -62,10 +63,14 @@ export const record = (name: string, startedAt: number) => {
 
       return recorder
     },
-    input: (text: string, attachments: ReadonlyArray<InputAttachment> = []) => {
+    input: (
+      text: string,
+      attachments: ReadonlyArray<InputAttachment> = [],
+      mentions: ReadonlyArray<Mention> = [],
+    ) => {
       const inputId = InputId.make(`${name}-input-${events.length}`)
 
-      add({ _tag: 'InputQueued', inputId, text, delivery: 'Interrupt', attachments })
+      add({ _tag: 'InputQueued', inputId, text, delivery: 'Interrupt', attachments, mentions })
 
       add({ _tag: 'InputAccepted', inputId, runId })
 

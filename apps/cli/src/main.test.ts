@@ -126,6 +126,7 @@ const seedOpenRun = async (stateDirectory: string, model: string, account?: stri
       yield* events.append(id, {
         _tag: 'InputQueued',
         attachments: [],
+        mentions: [],
         inputId,
         text: 'recover this input',
         delivery: 'Interrupt',
@@ -888,6 +889,7 @@ describe('an interrupt before the recovered input has a run', () => {
         events.append(id, {
           _tag: 'InputQueued',
           attachments: [],
+          mentions: [],
           inputId: InputId.make('queued-input'),
           text: 'hang',
           delivery: 'Interrupt',

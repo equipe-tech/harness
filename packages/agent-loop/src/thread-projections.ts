@@ -126,7 +126,12 @@ const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<Histo
           _tag: 'Message',
           sequence,
           runId: event.runId,
-          message: { _tag: 'UserMessage', text: input.text, attachments: input.attachments },
+          message: {
+            _tag: 'UserMessage',
+            text: input.text,
+            attachments: input.attachments,
+            mentions: input.mentions,
+          },
         })
 
         inputs.delete(event.inputId)
