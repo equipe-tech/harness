@@ -45,7 +45,12 @@ export const openedSettings = {
 } as const
 
 export const savedPreferences = (previous: Preferences, next: Preferences) => [
-  SavePreferences.make(next).pipe(Command.asNoop),
+  SavePreferences.make(next).pipe(
+    Command.match({
+      onSuccess: () => AppMessage.SettledPreferences({ saved: true }),
+      onFailure: () => AppMessage.SettledPreferences({ saved: false }),
+    }),
+  ),
   ...(next.theme === previous.theme
     ? []
     : [ApplyTheme.make({ theme: next.theme }).pipe(Command.asNoop)]),
@@ -157,5 +162,21 @@ export const settingsSheet = (
         .on('click', AppMessage.ToggledSidebar())
         .children(icon(h, 'panel')),
     ),
+    !state.preferencesSaved &&
+      h.div
+        .class('settings-notice settings-save-notice')
+        .attr('role', 'alert')
+        .children(
+          h.div
+            .class('settings-row-text')
+            .children(
+              h.span
+                .class('settings-row-title settings-strong')
+                .children('Your settings were not saved'),
+              h.span
+                .class('settings-row-detail')
+                .children('This browser could not store them. They reset when you reload.'),
+            ),
+        ),
     settingsPage(h, area, workspace, state),
   )

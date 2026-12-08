@@ -49,12 +49,13 @@ export const applyTheme = (root: HTMLElement, theme: Theme) => {
 
 export class SavePreferences extends Command.Service<SavePreferences>()(
   'settings/SavePreferences',
-  { args: Preferences.fields },
+  { args: Preferences.fields, error: Schema.Literal('Unsaved'), mode: 'queue' },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
       preferencesStore,
-      (store) => (preferences) => store.set(preferencesKey, preferences).pipe(Effect.ignore),
+      (store) => (preferences) =>
+        store.set(preferencesKey, preferences).pipe(Effect.mapError(() => 'Unsaved' as const)),
     ),
   )
 }

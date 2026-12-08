@@ -2710,6 +2710,10 @@ textarea:focus-visible {
   background: var(--surface-tray);
   box-shadow: 0 0 0 var(--edge-hairline-width) var(--edge-soft);
 }
+.settings-save-notice {
+  max-width: 680px;
+  margin: 0 auto var(--space-6);
+}
 .settings-notice > .icon {
   width: var(--space-4);
   height: var(--space-4);
