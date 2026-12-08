@@ -55,7 +55,11 @@ const providerSection = <M>(
   now: number | null,
 ) => {
   const accounts = data.accounts.filter((account) => account.provider === provider)
-  const quota = data.quotas[provider]
+  const observed = data.quotas[provider]
+
+  const quota =
+    observed !== undefined && (now === null || observed.resetsAt > now) ? observed : undefined
+
   const heading = `provider-${provider.toLowerCase()}`
 
   return h.section
