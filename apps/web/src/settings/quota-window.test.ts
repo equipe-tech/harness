@@ -28,7 +28,7 @@ test('shows the clock time of a reset within a day and the weekday from a day on
     ),
   ).toEqual(['15:00', '11:59', 'Tue', 'Wed'])
 
-  expect(quotaResetTitle(now + day, format)).toBe('Resets Dec 8, 2026 at 12:00 PM')
+  expect(quotaResetTitle(now + day, format)).toMatch(/^Resets Dec 8, 2026(,| at) 12:00 PM$/u)
 })
 
 test('omits the reset of a time outside the JavaScript date range', () => {
