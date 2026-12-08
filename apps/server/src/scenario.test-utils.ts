@@ -2,7 +2,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Result } from 'effect'
+import { Context, Effect, FileSystem, Layer, Result, Schedule } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -45,3 +45,6 @@ export const serve = (database: string, provider: ReturnType<typeof scriptedProv
   Layer.build(
     threadExecutionLayer(database, () => provider.layer).pipe(Layer.provide(BunServices.layer)),
   ).pipe(Effect.map(Context.get(ThreadExecution)))
+
+export const pollUntil = <A, E, R>(read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
+  read.pipe(Effect.repeat({ schedule: Schedule.spaced('20 millis'), until: done }))

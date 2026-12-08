@@ -159,8 +159,10 @@ export const followThread = Effect.fnUntraced(function* (
   const server = yield* ServerClient
   const terminal = process.stdout.isTTY === true
   const writer = makeWriter(terminal)
+  const clock = yield* Clock.Clock
   const started = yield* Clock.monotonicTimeNanos
-  const render = makeTimeline(writer, Date.now, { streamDeltas: terminal })
+  const now = () => clock.currentTimeMillisUnsafe()
+  const render = makeTimeline(writer, now, { streamDeltas: terminal })
   const progress = makeProgress(runId)
 
   if (cwd !== undefined) {

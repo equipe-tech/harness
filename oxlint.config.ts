@@ -20,6 +20,38 @@ const runtimeImports = (...exceptions: ReadonlyArray<string>) => [
   },
 ]
 
+const ambientReads = [
+  {
+    object: 'process',
+    property: 'env',
+    message: 'Read the environment in the entry module and pass typed values to services.',
+  },
+  {
+    object: 'Bun',
+    property: 'env',
+    message: 'Read the environment in the entry module and pass typed values to services.',
+  },
+  {
+    object: 'Date',
+    property: 'now',
+    message: 'Read time from the Effect Clock, or accept the instant as an argument.',
+  },
+]
+
+const realClockWaits = [
+  {
+    object: 'Bun',
+    property: 'sleep',
+    message: 'Await the operation or a signal that it emits instead of a fixed delay.',
+  },
+  {
+    object: 'Schedule',
+    property: 'spaced',
+    message:
+      'Await a signal that the operation emits. Keep a poll of state that emits no signal in one *.test-utils.ts module.',
+  },
+]
+
 export default {
   extends: [cloudflare],
   env: cloudflare.env,
@@ -57,7 +89,23 @@ export default {
   overrides: [
     {
       files: ['{apps,packages}/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}'],
-      rules: { 'no-restricted-imports': runtimeImports() },
+      rules: {
+        'no-restricted-imports': runtimeImports(),
+        'no-restricted-properties': ['error', ...ambientReads],
+      },
+    },
+    {
+      files: ['apps/server/src/git-checkout.ts', 'packages/tools/src/command-sessions.ts'],
+      rules: {
+        'no-restricted-properties': [
+          'error',
+          ...ambientReads.filter(({ property }) => property !== 'env'),
+        ],
+      },
+    },
+    {
+      files: ['apps/server/src/preview-workspace.ts', '{apps,packages}/*/scripts/**'],
+      rules: { 'no-restricted-properties': 'off' },
     },
     {
       files: [
@@ -72,7 +120,19 @@ export default {
     },
     {
       files: [...testFiles, '{apps,packages}/**/fixtures/**'],
-      rules: { 'no-restricted-imports': 'off' },
+      rules: {
+        'no-restricted-imports': 'off',
+        'no-restricted-properties': ['error', ...realClockWaits],
+      },
+    },
+    {
+      files: ['**/*.test-utils.{ts,tsx}'],
+      rules: {
+        'no-restricted-properties': [
+          'error',
+          ...realClockWaits.filter(({ property }) => property !== 'spaced'),
+        ],
+      },
     },
     {
       files: testFiles,

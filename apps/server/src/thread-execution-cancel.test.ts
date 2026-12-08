@@ -7,7 +7,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { threadRunIsLive, withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Option, Schedule, Stream } from 'effect'
+import { Deferred, Effect, Option, Result, Stream } from 'effect'
 
 import {
   responseEnded,
@@ -15,7 +15,7 @@ import {
   signal,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { failure, run, serve, threadProject } from './scenario.test-utils.ts'
+import { failure, pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
@@ -30,20 +30,15 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
     const live = threadRunIsLive(database, id)
 
     const until = (done: (events: ReadonlyArray<ThreadEvent>, live: boolean) => boolean) =>
-      Effect.all([events, live]).pipe(
-        Effect.repeat({
-          schedule: Schedule.spaced('20 millis'),
-          until: ([saved, active]) => done(saved, active),
-        }),
+      pollUntil(Effect.all([events, live]), ([saved, active]) => done(saved, active)).pipe(
         Effect.map(([saved]) => saved),
       )
 
-    const openRun = until((saved) => Option.isSome(activeRun(saved))).pipe(
-      Effect.map((saved) => Option.getOrThrow(activeRun(saved))),
-    )
+    const openRun = events.pipe(Effect.map((saved) => Option.getOrThrow(activeRun(saved))))
 
-    const released = withThreadLock(database, id, Effect.void).pipe(
-      Effect.retry(Schedule.spaced('20 millis')),
+    const released = pollUntil(
+      withThreadLock(database, id, Effect.void).pipe(Effect.result),
+      Result.isSuccess,
     )
 
     return { fs, directory, database, cwd, id, execution, events, live, until, openRun, released }
