@@ -8,11 +8,41 @@ import { providerIcon } from '#components/Icon'
 
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { quotaWindowName } from '../quota-window.ts'
+import { currentWindows, quotaWindowName } from '../quota-window.ts'
 import { quotaMeter } from './QuotaMeter.ts'
 
+const accountTitle = ({ provider, id, label }: AccountUsage) =>
+  id === '' ? `Unlisted ${provider} account` : label
+
+const windowRows = <M>(h: Html.H<M>, account: AccountUsage, now: number | null) => {
+  if (account.windows === null) {
+    return h.li.class('settings-row settings-row-empty').children('Usage is unavailable right now')
+  }
+
+  const windows = currentWindows(account.windows, now)
+
+  if (windows.length === 0) {
+    return h.li.class('settings-row settings-row-empty').children('No usage reported yet')
+  }
+
+  return windows.map((quota) => {
+    const name = quotaWindowName(quota.window)
+
+    return h.li
+      .key(String(quota.window))
+      .class('settings-row usage-row')
+      .children(
+        h.span.class('settings-row-title').children(name),
+        quotaMeter(h, quota, now, {
+          label: `${accountTitle(account)} ${name}`,
+          reset: (text) => `Resets ${text}`,
+        }),
+      )
+  })
+}
+
 const accountSection = <M>(h: Html.H<M>, account: AccountUsage, now: number | null) => {
-  const heading = `usage-${account.provider}-${account.id}`.toLowerCase()
+  const heading = `usage-${account.provider}-${encodeURIComponent(account.id)}`
 
   return h.section
     .key(`${account.provider}-${account.id}`)
@@ -22,25 +52,8 @@ const accountSection = <M>(h: Html.H<M>, account: AccountUsage, now: number | nu
       h.h2
         .class('settings-section-title provider-title')
         .attr('id', heading)
-        .children(providerIcon(h, account.provider), account.label),
-      h.ul.class('settings-rows').children(
-        account.windows.length === 0
-          ? h.li.class('settings-row settings-row-empty').children('No usage reported yet')
-          : account.windows.map((quota) => {
-              const name = quotaWindowName(quota.window)
-
-              return h.li
-                .key(String(quota.window))
-                .class('settings-row usage-row')
-                .children(
-                  h.span.class('settings-row-title').children(name),
-                  quotaMeter(h, quota, now, {
-                    label: `${account.label} ${name}`,
-                    reset: (text) => `Resets ${text}`,
-                  }),
-                )
-            }),
-      ),
+        .children(providerIcon(h, account.provider), accountTitle(account)),
+      h.ul.class('settings-rows').children(windowRows(h, account, now)),
     )
 }
 

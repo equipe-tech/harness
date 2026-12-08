@@ -37,6 +37,9 @@ export const quotaWindowName = (window: Quota['window']) => {
     : `${amount}-${name}${rest} window`
 }
 
+export const currentWindows = (windows: ReadonlyArray<Quota> | null, now: number | null) =>
+  windows === null ? [] : windows.filter(({ resetsAt }) => now === null || resetsAt > now)
+
 export const limitReached = (windows: ReadonlyArray<Quota>) =>
   windows.some(({ usedPercent }) => usedPercent >= 100)
 

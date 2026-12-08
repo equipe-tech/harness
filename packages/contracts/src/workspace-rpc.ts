@@ -308,7 +308,7 @@ export const AccountUsage = Schema.Struct({
   provider: ThreadSummary.fields.provider,
   id: Schema.String,
   label: Schema.NonEmptyString,
-  windows: Schema.Array(Quota),
+  windows: Schema.NullOr(Schema.Array(Quota)),
 })
 
 export type AccountUsage = typeof AccountUsage.Type
