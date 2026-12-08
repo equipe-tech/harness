@@ -9,7 +9,7 @@ import { ChipTarget } from './message-draft.ts'
 
 export type SkillList = AsyncResult.AsyncResult<ReadonlyArray<SkillSummary>, WorkspaceError>
 
-export const skillChip = ({
+const skillChip = ({
   name,
   source,
 }: Pick<SkillSummary, 'name' | 'source'>): ChipLabel<ChipTarget> => ({

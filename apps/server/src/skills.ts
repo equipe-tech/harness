@@ -6,7 +6,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Effect, Schema } from 'effect'
 import type { FileSystem } from 'effect'
 
-export type FoundSkill = SkillSummary & { readonly path: string }
+type FoundSkill = SkillSummary & { readonly path: string }
 
 const FrontMatter = Schema.Struct({
   name: Schema.NonEmptyString,

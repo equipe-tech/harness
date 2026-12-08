@@ -16,7 +16,7 @@ const targets = {
   Worker: { thread: ThreadId },
 }
 
-export const SubmittedMentionTarget = Schema.TaggedUnion({ ...targets, Skill: skill })
+const SubmittedMentionTarget = Schema.TaggedUnion({ ...targets, Skill: skill })
 
 export const MentionTarget = Schema.TaggedUnion({
   ...targets,

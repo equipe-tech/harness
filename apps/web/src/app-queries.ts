@@ -124,7 +124,7 @@ export const workspaceQueries = {
   },
 }
 
-export const threadSkillList = (
+const threadSkillList = (
   model: Pick<AppModel, 'drafts'>,
   thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
 ) => {
