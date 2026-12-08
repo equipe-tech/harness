@@ -65,8 +65,7 @@ export const backgroundLevelOrder: ReadonlyArray<BackgroundLevel> = [
 
 export const backgroundFramingOrder: ReadonlyArray<BackgroundFraming> = ['zoom', 'focusX', 'focusY']
 
-export const backgroundVariables = (background: Background, image: string | null) => ({
-  '--backdrop-image': image === null ? 'none' : `url("${image}")`,
+export const backgroundVariables = (background: Background) => ({
   '--backdrop-brightness': `${background.brightness / 100}`,
   '--backdrop-blur': `${background.blur}px`,
   '--backdrop-image-opacity': `${background.imageOpacity / 100}`,

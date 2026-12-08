@@ -3072,11 +3072,15 @@ textarea:focus-visible {
   position: absolute;
   inset-block-start: var(--space-12);
   inset-inline-start: 22%;
-  justify-content: space-between;
   width: 56%;
   height: 112px;
+}
+.backdrop-preview-field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
   padding: var(--space-3);
-  border-radius: var(--rounded-lg);
 }
 .backdrop-preview-placeholder {
   color: var(--ink-text-faint);
@@ -3111,10 +3115,15 @@ textarea:focus-visible {
   flex-direction: column;
   gap: var(--space-3);
 }
+.crop-stage {
+  display: flex;
+  justify-content: center;
+}
 .crop-frame {
   position: relative;
   isolation: isolate;
-  aspect-ratio: 16 / 9;
+  width: min(100%, calc(55dvh * var(--crop-ratio)));
+  aspect-ratio: var(--crop-ratio);
   border-radius: var(--rounded-lg);
   background: var(--surface-frame);
   overflow: hidden;

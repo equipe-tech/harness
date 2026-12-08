@@ -97,7 +97,7 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
         props: { preferences: state.preferences, image: state.backgroundImage },
         onEmit: {
           RequestedPreferences: ({ preferences }) => changedPreferences(preferences),
-          ChangedImage: ({ url }) => AppMessage.ChangedBackgroundImage({ url }),
+          ChangedImage: ({ image }) => AppMessage.ChangedBackgroundImage({ image }),
         },
       })
     case 'Notifications':

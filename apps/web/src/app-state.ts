@@ -75,7 +75,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedSettings: {},
   ChangedPreferences: { preferences: Preferences },
   ObservedThreads: { threads: Schema.Array(ObservedThread), preview: Schema.Boolean },
-  ChangedBackgroundImage: { url: Schema.NullOr(Schema.String) },
+  ChangedBackgroundImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
 })
 
 export const Stop = Schema.Struct({
@@ -107,15 +107,12 @@ export const AppModel = Schema.Struct({
   settings: Schema.NullOr(SettingsArea),
   preferences: Preferences,
   threadStatuses: Schema.NullOr(ThreadStatuses),
-  backgroundImage: Schema.NullOr(Schema.String),
+  backgroundImage: Schema.NullOr(Schema.instanceOf(Blob)),
 })
 
 export type AppModel = typeof AppModel.Type
 
-export const initialModel = (
-  preferences: Preferences,
-  backgroundImage: string | null,
-): AppModel => ({
+export const initialModel = (preferences: Preferences, backgroundImage: Blob | null): AppModel => ({
   view: 'Threads',
   sidebarNow: null,
   selected: null,
