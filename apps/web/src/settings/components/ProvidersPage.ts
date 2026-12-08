@@ -154,10 +154,16 @@ const providerSection = (
 
 const queries = { usage: { query: GetProviderUsage, args: () => ({}) } }
 
-const changeFailure = (reason: WorkspaceError['reason']) =>
-  reason === 'NotFound'
-    ? 'That account is no longer signed in.'
-    : 'Could not change the account. Try again.'
+const changeFailure = (reason: WorkspaceError['reason']) => {
+  switch (reason) {
+    case 'NotFound':
+      return 'That account is no longer signed in.'
+    case 'InvalidAccount':
+      return 'That account is still signed in through its CLI. Sign it out there.'
+    default:
+      return 'Could not change the account. Try again.'
+  }
+}
 
 const startSignIn = (provider: ProviderName) =>
   AddAccount.make({ provider }).pipe(
