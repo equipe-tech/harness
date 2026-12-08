@@ -560,7 +560,11 @@ test('shows sent images outside the bubble and leaves out the bubble of an image
     .expect(bubble)
     .toHaveText('Here is the reopen screen.')
 
-  expect(view.all(sent).map(holdsImages)).toEqual([true, true])
+  expect(view.all(sent).map(({ children = [] }) => children.map(holdsImages))).toEqual([
+    [true, false],
+    [true],
+  ])
+
   expect(view.all(bubble).map(holdsImages)).toEqual([false])
 })
 
