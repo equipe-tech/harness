@@ -15,12 +15,12 @@ export const ImageKey = Schema.NonEmptyString.pipe(Schema.brand('ImageKey'))
 
 export type ImageKey = typeof ImageKey.Type
 
-export const PickedImage = Schema.Struct({
+const PickedImage = Schema.Struct({
   key: ImageKey,
   file: Schema.instanceOf(File),
 })
 
-export type PickedImage = typeof PickedImage.Type
+type PickedImage = typeof PickedImage.Type
 
 export const PickedImages = Schema.Array(PickedImage)
 
