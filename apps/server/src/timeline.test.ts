@@ -373,6 +373,29 @@ test('closes the work block and records the reason when the run pauses', () => {
   ])
 })
 
+test('keeps the question of a saved single-question ask call that recorded no QuestionAsked', () => {
+  const { timeline } = projectWork(
+    history([
+      ...input,
+      call('ask-rounding', 'ask', { question: 'Round each line or the total?' }),
+      started('ask-rounding'),
+      finished('ask-rounding', { _tag: 'Failed', message: 'The run stopped.' }),
+    ]),
+  )
+
+  expect(timeline.at(-1)).toMatchObject({
+    _tag: 'Work',
+    steps: [
+      {
+        _tag: 'Tool',
+        kind: 'Question',
+        target: 'Round each line or the total?',
+        status: 'Failed',
+      },
+    ],
+  })
+})
+
 test('shows a new task that message_worker gives a known worker as a worker message', () => {
   const worker = ThreadId.make('timeline-worker')
 

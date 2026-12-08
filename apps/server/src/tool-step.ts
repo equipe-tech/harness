@@ -48,6 +48,8 @@ const described = (kind: ToolStep['kind'], ...keys: ReadonlyArray<string>): Tool
   }),
 })
 
+const savedSingleQuestion = described('Question', 'question').describe
+
 export const toolTargets = new Map<string, ToolTarget>([
   ['exec_command', described('Command')],
   ['write_stdin', described('CommandSession')],
@@ -58,7 +60,7 @@ export const toolTargets = new Map<string, ToolTarget>([
   ['apply_patch', { keys: [patchKey], describe: patchDescription }],
   ['exec', described('Script')],
   ['wait', described('Script')],
-  ['ask', described('Question')],
+  ['ask', { keys: [], describe: savedSingleQuestion }],
   ['delegate', described('Task', 'task')],
   ['message_worker', described('WorkerMessage', 'text')],
 ])
