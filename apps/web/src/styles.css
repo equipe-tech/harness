@@ -1730,6 +1730,7 @@ textarea:focus-visible {
 }
 .image-drop-label .icon {
   color: var(--ink-text-muted);
+  stroke-width: 2;
 }
 .model-label {
   min-width: 0;
