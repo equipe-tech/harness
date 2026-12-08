@@ -314,8 +314,7 @@ export const AppNoDeps = Html.component({
       }),
     FailedArchiveChange: ($, { id, reason }) =>
       $.evolve({
-        selected: id,
-        composing: false,
+        ...($.model.settings === null && { selected: id, composing: false }),
         archives: (archives) => changedArchive(archives, id, { sending: false, error: reason }),
       }),
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
