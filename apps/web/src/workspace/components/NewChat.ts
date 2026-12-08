@@ -14,6 +14,7 @@ import { Html } from 'effect/ui/html'
 import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
+import { ModelPreferences, preferredNewChat } from '../../settings/model-preferences.ts'
 import { emptyAttachments, uploadedImages, uploadFailureText } from '../attachment-draft.ts'
 import { branchMenu, machineMenu, modelChoiceMenu, projectMenu } from '../new-chat-menus.ts'
 import {
@@ -105,7 +106,11 @@ const queries = {
 
 const NewChatDef = Html.component({
   name: 'NewChat',
-  props: Schema.Struct({ project: Schema.NullOr(Schema.String), live: Schema.Boolean }),
+  props: Schema.Struct({
+    project: Schema.NullOr(Schema.String),
+    live: Schema.Boolean,
+    models: ModelPreferences,
+  }),
   model: NewChatModel,
   message: NewChatMessage,
   events: NewChatEvents,
@@ -188,7 +193,11 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   }
 
   const inputId = $.model.inputId ?? newInputId
-  const { model, thinking, speed, account } = newChatModel(data.value, $.model)
+
+  const { model, thinking, speed, account } = newChatModel(
+    preferredNewChat(data.value, $.props.models),
+    $.model,
+  )
 
   return $.evolve({ inputId, sending: true, error: null, uploadError: null }).run(
     CreateThread.make({
@@ -355,7 +364,7 @@ export const NewChatNoDeps = NewChatDef.make({
         )
     }
 
-    return newChatView(h, model, newChat.value)
+    return newChatView(h, model, preferredNewChat(newChat.value, h.props.models))
   },
 })
 

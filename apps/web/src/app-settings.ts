@@ -8,6 +8,7 @@ import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
+import { DefaultModelsPage } from './settings/components/DefaultModelsPage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
@@ -97,6 +98,11 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
           now: state.sidebarNow,
           live: AsyncResult.isSuccess(workspace) && !workspace.value.preview,
         },
+      })
+    case 'Default models':
+      return DefaultModelsPage(h, {
+        props: { preferences: state.preferences },
+        onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
       })
     case 'Usage':
       return UsagePage(h, { props: { now: state.sidebarNow } })

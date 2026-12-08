@@ -12,6 +12,7 @@ import { Html } from 'effect/ui/html'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetThread } from '../../queries/GetThread.ts'
 import { WatchWorkspace } from '../../queries/WatchWorkspace.ts'
+import { pickerModels } from '../../settings/model-preferences.ts'
 import { modelLabel, modelMenu } from '../model-menu.ts'
 import { chosenModel, ModelSettings, modelSummary } from '../model-settings.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
@@ -121,6 +122,7 @@ const ThreadModelMenuDef = Html.component({
     provider: ThreadSummary.fields.provider,
     ...ModelSettings.fields,
     editable: Schema.Boolean,
+    picker: Schema.NullOr(Schema.Array(Schema.String)),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -207,7 +209,7 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
 
     return modelMenu(h, {
       key: 'model',
-      models: choices.value.models,
+      models: pickerModels(choices.value.models, h.props.picker),
       accounts: choices.value.accounts,
       chosen,
       summary: modelSummary(chosen, h.props.provider),

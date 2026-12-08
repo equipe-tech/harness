@@ -4,6 +4,7 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
+import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
 
@@ -37,7 +38,11 @@ const checkout: ProjectCheckout = {
 test('opens the created chat after a model pick while the chat is created', () => {
   const id = ThreadId.make('created')
 
-  const story = Story.start(NewChatNoDeps, { project: null, live: true })
+  const story = Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
 
