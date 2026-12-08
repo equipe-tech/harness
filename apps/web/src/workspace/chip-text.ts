@@ -171,8 +171,12 @@ export const insertedChips = <T>(
   )
 
   const after = startsWithSpace(value.text.slice(end)) ? '' : ' '
+  const insert = { ...placed, text: placed.text + after }
+  const room = threadInputLength - (value.text.length - (end - start))
 
-  return applyEdit(value, { start, end }, { ...placed, text: placed.text + after })
+  return fitted(insert, room).mentions.length === 0
+    ? { value, caret: end }
+    : applyEdit(value, { start, end }, insert)
 }
 
 export const withoutChips = <T>(value: ChipText<T>, drop: (target: T) => boolean): ChipText<T> =>

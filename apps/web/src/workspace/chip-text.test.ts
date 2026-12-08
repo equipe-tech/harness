@@ -142,6 +142,16 @@ describe('insertedChips', () => {
       caret: 10,
     })
   })
+
+  test('keeps the selected text when no chip fits the input limit', () => {
+    const full = { text: `${'x'.repeat(threadInputLength - 2)} y`, mentions: [] }
+
+    expect(
+      insertedChips(full, { start: threadInputLength - 1, end: threadInputLength }, [
+        { label: 'a.png', target: 'a' },
+      ]).value,
+    ).toBe(full)
+  })
 })
 
 test('withoutChips removes each dropped chip with its text', () => {
