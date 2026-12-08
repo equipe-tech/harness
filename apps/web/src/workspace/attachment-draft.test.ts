@@ -13,9 +13,9 @@ const attachment = (name: string, hex: string) => ({
   name,
 })
 
-const picked = (key: string) => ({
+const picked = (key: string, content: BlobPart = 'image') => ({
   key: ImageKey.make(key),
-  file: new File(['image'], `${key}.png`, { type: 'image/png' }),
+  file: new File([content], `${key}.png`, { type: 'image/png' }),
 })
 
 test('keeps the first slot of an image added twice, whichever upload finishes first', () => {
@@ -31,4 +31,15 @@ test('keeps the first slot of an image added twice, whichever upload finishes fi
   expect(ready.images.map(({ key }) => key)).toEqual([ImageKey.make('a'), ImageKey.make('b')])
   expect(attachmentIds(ready)).toEqual([first.id, second.id])
   expect(ready.inputId).toBeNull()
+})
+
+test('rejects only the image above 5 MiB and uploads the image at exactly 5 MiB', () => {
+  const { draft, uploads } = addedImages(blankDraft, [
+    picked('over', new Uint8Array(5 * 1024 * 1024 + 1)),
+    picked('limit', new Uint8Array(5 * 1024 * 1024)),
+  ])
+
+  expect(uploads.map(({ key }) => key)).toEqual([ImageKey.make('limit')])
+  expect(draft.images.map(({ key }) => key)).toEqual([ImageKey.make('limit')])
+  expect(draft.uploadError).toBe('AttachmentTooLarge')
 })

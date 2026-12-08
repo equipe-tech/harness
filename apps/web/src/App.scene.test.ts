@@ -264,6 +264,12 @@ test('attaches pasted images up to the limit of four and names the first rejecte
     .toBeDisabled()
 })
 
+test('leaves a paste of text and an image to the message field', () => {
+  scene({ ...thread, imageInput: true })
+    .fire(draft, 'paste', { text: 'Q3 total', files: [png('cells.png')] })
+    .expectIgnored()
+})
+
 test('drops an image anywhere over the open thread and removes it once uploaded', () => {
   const image = png('shot.png')
   const pasted = png('pasted.png')
