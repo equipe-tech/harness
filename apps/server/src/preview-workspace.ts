@@ -358,7 +358,18 @@ const previewFiles = [
   'packages/db/migrations/dossiers.sql',
 ]
 
+const previewSkills = [
+  {
+    name: 'testing',
+    description: 'Choose test layers and write regression proof',
+    source: 'Project' as const,
+  },
+  { name: 'fix-ci', description: 'Diagnose and fix failed checks', source: 'Project' as const },
+  { name: 'unslop', description: 'Cut AI tells from any writing', source: 'Personal' as const },
+]
+
 export const previewMentionSources = Layer.succeed(MentionSources, {
   searchFiles: ({ query }) =>
     Effect.succeed(previewFiles.filter((path) => path.includes(query.toLowerCase()))),
+  listSkills: () => Effect.succeed(previewSkills),
 })

@@ -3,7 +3,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
-import type { Mention } from '@harness/contracts/mention'
+import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
 import type { Delivery } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
@@ -33,7 +33,7 @@ export type QuestionAnswerInput = NonNullable<SubmitThreadInput['answer']>
 export type Submission = {
   readonly text: string
   readonly attachmentIds: ReadonlyArray<AttachmentId>
-  readonly mentions: ReadonlyArray<Mention>
+  readonly mentions: ReadonlyArray<SubmittedMention>
   readonly answer?: QuestionAnswerInput | undefined
 }
 
@@ -148,7 +148,7 @@ const commitAnswer = Effect.fnUntraced(function* (
   ])
 })
 
-const ownWorkers = (mentions: ReadonlyArray<Mention>, workers: ReadonlyArray<ThreadId>) =>
+const ownWorkers = (mentions: ReadonlyArray<SubmittedMention>, workers: ReadonlyArray<ThreadId>) =>
   mentions.every(({ target }) => target._tag !== 'Worker' || workers.includes(target.thread))
 
 export const resolveSubmission = Effect.fnUntraced(function* (
@@ -170,6 +170,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   submission: Submission & {
+    readonly mentions: ReadonlyArray<Mention>
     readonly inputId: InputId | undefined
     readonly delivery: Delivery
     readonly account: string | undefined

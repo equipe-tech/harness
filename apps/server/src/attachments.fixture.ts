@@ -124,6 +124,7 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     yield* fs.makeTempDirectoryScoped({ prefix: 'harness-attachment-rpc-' }),
   )
 
+  const home = join(directory, 'home')
   const database = join(directory, 'threads.sqlite')
   const images = `${database}.attachments`
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
@@ -174,13 +175,13 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     token: access,
     workspace: localWorkspace(database),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
-    execution: threadExecutionLayer(database, providers, catalog).pipe(
+    execution: threadExecutionLayer(database, providers, catalog, home).pipe(
       Layer.provide(BunServices.layer),
     ),
-    creation: threadCreationLayer(providers).pipe(
+    creation: threadCreationLayer(providers, undefined, home).pipe(
       Layer.provide([catalog, reclaim, BunServices.layer]),
     ),
-    sources: mentionSourcesLayer.pipe(Layer.provide([catalog, reclaim, BunServices.layer])),
+    sources: mentionSourcesLayer(home).pipe(Layer.provide([catalog, reclaim, BunServices.layer])),
   })
 
   const rpc = yield* workspaceClient(url)
@@ -189,6 +190,7 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     fs,
     database,
     directory,
+    home,
     images,
     threads,
     store,

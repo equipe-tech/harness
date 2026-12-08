@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
@@ -38,7 +40,8 @@ import {
 } from 'effect'
 
 import { makeDelegatedTasks } from './delegated-tasks.ts'
-import { attachmentRejection, threadAttachments } from './thread-attachments.ts'
+import { resolveSkillMentions } from './skills.ts'
+import { threadAttachments } from './thread-attachments.ts'
 import {
   acceptedInput,
   cancelledBy,
@@ -50,6 +53,7 @@ import {
   savedEvents,
   savedReceipt,
   storedThread,
+  submitInput,
   threadOf,
   workerAccount,
 } from './thread-attempt.ts'
@@ -106,6 +110,7 @@ export const threadExecutionLayer = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   catalogLayer = threadCatalogLayer(database),
+  home = homedir(),
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -199,25 +204,10 @@ export const threadExecutionLayer = <E>(
             return
           }
 
-          const id = yield* loop
-            .submit(
-              request.id,
-              request.text,
-              'Interrupt',
-              request.inputId,
-              request.attachmentIds,
-              yield* workerAccount(database, thread, account),
-              request.answer,
-              request.mentions,
-            )
-            .pipe(
-              Effect.catchTags({
-                InputIdConflict: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
-                AnswerRejected: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
-                InvalidMentions: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
-                AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
-              }),
-            )
+          const id = yield* submitInput(loop, request, {
+            account: yield* workerAccount(database, thread, account),
+            mentions: yield* resolveSkillMentions(fs, thread.cwd, home, request.mentions ?? []),
+          })
 
           yield* Deferred.succeed(accepted, id)
 

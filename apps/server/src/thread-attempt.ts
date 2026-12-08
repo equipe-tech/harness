@@ -1,3 +1,4 @@
+import type { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
@@ -5,6 +6,7 @@ import { submittedInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { sameMentions } from '@harness/contracts/mention'
+import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
@@ -12,6 +14,8 @@ import { readStoredThread } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
 import type { Cause } from 'effect'
+
+import { attachmentRejection } from './thread-attachments.ts'
 
 export type Attempt =
   | {
@@ -168,3 +172,33 @@ export const acceptedInput = (database: string, request: SubmitThreadInput) =>
       Option.flatMap((saved) => (saved.resumesAnswer ? Option.none() : Option.some(saved.inputId))),
     ),
   )
+
+const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
+
+export const submitInput = (
+  loop: AgentLoop['Service'],
+  request: SubmitThreadInput,
+  {
+    account,
+    mentions,
+  }: { readonly account: string | undefined; readonly mentions: ReadonlyArray<Mention> },
+) =>
+  loop
+    .submit(
+      request.id,
+      request.text,
+      'Interrupt',
+      request.inputId,
+      request.attachmentIds,
+      account,
+      request.answer,
+      mentions,
+    )
+    .pipe(
+      Effect.catchTags({
+        InputIdConflict: invalidInput,
+        AnswerRejected: invalidInput,
+        InvalidMentions: invalidInput,
+        AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
+      }),
+    )

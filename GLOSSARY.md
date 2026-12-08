@@ -137,6 +137,10 @@ An image supplied with a user message. Its name and digest remain in thread hist
 A typed reference inside user input, stored as a range over the exact text. The text in the range is the label that the model reads, and the browser shows the range as a chip. Text that only looks like a reference is not a mention.
 _Avoid_: Tag, marker, token
 
+**Skill**:
+A directory with a `SKILL.md` file whose front matter has a `name` and a `description`. A project skill lives in `.agents/skills` under the working directory, and a personal skill lives in `~/.agents/skills` on the server machine. A skill mention tells the model to read that file and follow it.
+_Avoid_: Command, prompt, recipe
+
 **Attachment withholding**:
 A recorded decision to send earlier attachments by name after a provider rejects an image. It does not delete the attachment or affect new uploads.
 

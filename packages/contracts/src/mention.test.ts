@@ -92,6 +92,16 @@ test.each([
   expect(mentionsFit(label, [worker(label)], [])).toBe(false)
 })
 
+test.each([
+  ['/testing', true],
+  ['testing', false],
+  ['/fix-ci', false],
+])('checks that a skill range %s is / plus the skill name', (label, fits) => {
+  const target = { _tag: 'Skill', name: 'testing', source: 'Project' } as const
+
+  expect(mentionsFit(label, [{ start: 0, end: label.length, target }], [])).toBe(fits)
+})
+
 test('reads input saved before mentions existed with no mentions', () => {
   const queued = Schema.decodeUnknownSync(ThreadEvent)({
     _tag: 'InputQueued',

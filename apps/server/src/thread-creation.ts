@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -15,6 +17,7 @@ import {
   switchBranch,
   worktreeSlug,
 } from './git-checkout.ts'
+import { resolveSkillMentions } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
@@ -57,6 +60,7 @@ export const existingWorktree = (
 export const threadCreationLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   worktrees: (project: string) => string = worktreeRoot,
+  home = homedir(),
 ) => {
   return Layer.effect(
     ThreadCreation,
@@ -157,6 +161,8 @@ export const threadCreationLayer = <E>(
 
           const placed = Effect.gen(function* () {
             const cwd = yield* checkout(request.project, request.checkout, request.text)
+
+            yield* resolveSkillMentions(fs, cwd, home, request.mentions ?? [])
 
             const systemPrompt = yield* projectPrompt(cwd).pipe(
               Effect.mapError(rejected('InvalidSettings')),
