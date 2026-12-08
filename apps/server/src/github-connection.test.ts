@@ -13,9 +13,10 @@ dir="$(dirname "$0")"
 case "$2" in
   status) cat "$dir/status.json" ;;
   login)
+    [ -f "$dir/hang" ] && echo $$ > "$dir/pid"
     printf '\\n! One-time code (85F1-5A78) copied to clipboard\\n' >&2
     printf 'Open this URL to continue in your web browser: https://github.com/login/device\\n' >&2
-    if [ -f "$dir/hang" ]; then echo $$ > "$dir/pid"; exec sleep 30; fi
+    if [ -f "$dir/hang" ]; then exec sleep 30; fi
     [ -f "$dir/login.json" ] || exit 1
     cp "$dir/login.json" "$dir/status.json"
     printf '✓ Authentication complete.\\n✓ Logged in as %s\\n' "$(cat "$dir/login-as")" >&2
