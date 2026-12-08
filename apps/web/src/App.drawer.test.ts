@@ -314,12 +314,7 @@ const coordinatorWorkspace: Workspace = {
 }
 
 const coordinatorScene = (detail: ThreadDetail) =>
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', coordinatorWorkspace)
-    .loaded('thread', { ...detail, workers: [workerId] })
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
+  threadScene(coordinatorWorkspace)({ ...detail, workers: [workerId] })
 
 const withWorkerChip = (before: string) => ({
   text: `${before}${workerLabel} `,

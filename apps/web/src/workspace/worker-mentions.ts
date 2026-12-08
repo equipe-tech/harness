@@ -9,7 +9,7 @@ import { fileChip, fileDrawer } from './file-mentions.ts'
 import type { FileSearch } from './file-mentions.ts'
 import { ChipTarget } from './message-draft.ts'
 
-export const workerChip = (worker: ThreadSummary): ChipLabel<ChipTarget> => ({
+const workerChip = (worker: ThreadSummary): ChipLabel<ChipTarget> => ({
   label: `@${worker.title}`,
   target: ChipTarget.Worker({ thread: worker.id, provider: worker.provider }),
 })
