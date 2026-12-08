@@ -15,8 +15,13 @@ import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { ApplyTheme, SavePreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
-import { AnnounceThread, threadAlertKey, threadAlerts } from './settings/thread-alerts.ts'
-import type { ThreadAlert } from './settings/thread-alerts.ts'
+import {
+  AnnounceThread,
+  observedThreads,
+  observedThreadsKey,
+  threadAlerts,
+} from './settings/thread-alerts.ts'
+import type { ObservedThread } from './settings/thread-alerts.ts'
 import { isArchived, isWorker } from './workspace/components/Sidebar.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 
@@ -44,22 +49,32 @@ export const savedPreferences = (previous: Preferences, next: Preferences) => [
     : [ApplyTheme.make({ theme: next.theme }).pipe(Command.asNoop)]),
 ]
 
-export const announcedAlert = (alert: ThreadAlert, preferences: Preferences) =>
-  AnnounceThread.make({
-    alert,
-    notify: preferences.systemNotifications,
-    sound: preferences.completionSound,
-  }).pipe(Command.asNoop)
+export const alertCommands = (
+  { threadStatuses, preferences }: AppModel,
+  threads: ReadonlyArray<ObservedThread>,
+  preview: boolean,
+) =>
+  threadAlerts(threads, threadStatuses, preview, preferences).map((alert) =>
+    AnnounceThread.make({
+      alert,
+      notify: preferences.systemNotifications,
+      sound: preferences.completionSound,
+    }).pipe(Command.asNoop),
+  )
 
-export const threadAlertSubscriptions = (workspace: WorkspaceResult, state: AppModel) =>
-  AsyncResult.isSuccess(workspace)
-    ? threadAlerts(workspace.value, state.alertsSince, state.preferences).map((alert) =>
-        Subscription.make(
-          threadAlertKey(alert),
-          Stream.make(AppMessage.NoticedThreadAlert({ alert })),
-        ),
-      )
-    : []
+export const threadStatusSubscription = (workspace: WorkspaceResult) => {
+  if (!AsyncResult.isSuccess(workspace)) {
+    return false
+  }
+
+  const { preview } = workspace.value
+  const threads = observedThreads(workspace.value)
+
+  return Subscription.make(
+    `${observedThreadsKey(threads)}-${preview}`,
+    Stream.make(AppMessage.ObservedThreads({ threads, preview })),
+  )
+}
 
 export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
   settingsMenu(h, area, state.panelOpen, {

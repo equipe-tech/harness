@@ -6,7 +6,7 @@ import { UiSchema } from 'effect/ui'
 
 import { Preferences } from './settings/preferences.ts'
 import { SettingsArea } from './settings/settings-area.ts'
-import { ThreadAlert } from './settings/thread-alerts.ts'
+import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
 import { SelectedFiles } from './workspace/attachment-draft.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import { ArchiveChange } from './workspace/components/ThreadArchive.ts'
@@ -74,7 +74,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSettingsArea: { area: SettingsArea },
   ClosedSettings: {},
   ChangedPreferences: { preferences: Preferences },
-  NoticedThreadAlert: { alert: ThreadAlert },
+  ObservedThreads: { threads: Schema.Array(ObservedThread), preview: Schema.Boolean },
 })
 
 export const Stop = Schema.Struct({
@@ -105,7 +105,7 @@ export const AppModel = Schema.Struct({
   rail: SidebarRail,
   settings: Schema.NullOr(SettingsArea),
   preferences: Preferences,
-  alertsSince: Schema.NullOr(Schema.Number),
+  threadStatuses: Schema.NullOr(ThreadStatuses),
 })
 
 export type AppModel = typeof AppModel.Type

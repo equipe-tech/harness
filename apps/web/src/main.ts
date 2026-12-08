@@ -8,8 +8,9 @@ import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
 import { accessToken, bindAccess, lockAccess } from './Access.ts'
-import { App, RememberThread } from './App.ts'
+import { App } from './App.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const rememberThread = RememberThread.toLayer(({ id }) =>

@@ -1,4 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
@@ -12,41 +13,69 @@ import type { Preferences } from './preferences.ts'
 
 export const ThreadAlert = Schema.Struct({
   id: ThreadId,
-  title: Schema.String,
   status: Schema.Literals(['Done', 'Waiting', 'Failed']),
-  at: Schema.Natural,
 })
 
 export type ThreadAlert = typeof ThreadAlert.Type
 
-const alertStatuses: ReadonlyArray<string> = ThreadAlert.fields.status.literals
+export const ObservedThread = Schema.Struct({
+  id: ThreadId,
+  status: ThreadSummary.fields.status,
+  archived: Schema.Boolean,
+})
 
-const isAlertStatus = (status: string): status is ThreadAlert['status'] =>
-  alertStatuses.includes(status)
+export type ObservedThread = typeof ObservedThread.Type
+
+export const ThreadStatuses = Schema.Record(Schema.String, ThreadSummary.fields.status)
+
+export type ThreadStatuses = typeof ThreadStatuses.Type
+
+export const observedThreads = ({ threads }: Workspace): ReadonlyArray<ObservedThread> =>
+  threads.flatMap((thread) =>
+    isWorker(thread)
+      ? []
+      : [{ id: thread.id, status: thread.status, archived: isArchived(thread) }],
+  )
+
+export const observedThreadsKey = (threads: ReadonlyArray<ObservedThread>) =>
+  `thread-statuses-${threads.map(({ id, status, archived }) => `${id}:${status}:${archived}`).join(',')}`
+
+export const threadStatuses = (threads: ReadonlyArray<ObservedThread>): ThreadStatuses =>
+  Object.fromEntries(threads.map(({ id, status }) => [id, status]))
+
+const alertStatus = (
+  previous: ThreadSummary['status'] | undefined,
+  current: ThreadSummary['status'],
+): ThreadAlert['status'] | undefined => {
+  if (previous === current) {
+    return undefined
+  }
+
+  if (current === 'Done' || current === 'Waiting' || current === 'Failed') {
+    return current
+  }
+
+  return current === 'Idle' && (previous === 'Running' || previous === 'Waiting')
+    ? 'Done'
+    : undefined
+}
 
 export const threadAlerts = (
-  { threads, preview }: Workspace,
-  since: number | null,
+  threads: ReadonlyArray<ObservedThread>,
+  previous: ThreadStatuses | null,
+  preview: boolean,
   { systemNotifications, completionSound }: Preferences,
 ): ReadonlyArray<ThreadAlert> => {
-  if (since === null || preview || (!systemNotifications && completionSound === 'None')) {
+  if (previous === null || preview || (!systemNotifications && completionSound === 'None')) {
     return []
   }
 
-  return threads.flatMap((thread) => {
-    const { id, title, status, lastActivityAt } = thread
+  return threads.flatMap(({ id, status, archived }) => {
+    const alert = archived ? undefined : alertStatus(previous[id], status)
 
-    return !isWorker(thread) &&
-      !isArchived(thread) &&
-      isAlertStatus(status) &&
-      lastActivityAt !== null &&
-      lastActivityAt > since
-      ? [{ id, title, status, at: lastActivityAt }]
-      : []
+    return alert === undefined ? [] : [{ id, status: alert }]
   })
 }
-
-export const threadAlertKey = ({ id, status, at }: ThreadAlert) => `alert-${id}-${status}-${at}`
 
 const pageInView = () => document.visibilityState === 'visible' && document.hasFocus()
 

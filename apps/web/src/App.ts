@@ -15,17 +15,18 @@ import {
   workspaceQueries,
 } from './app-queries.ts'
 import {
-  announcedAlert,
+  alertCommands,
   openedSettings,
   savedPreferences,
   settingsLayer,
-  threadAlertSubscriptions,
+  threadStatusSubscription,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, AppModel, idleStop } from './app-state.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences, Preferences } from './settings/preferences.ts'
+import { threadStatuses } from './settings/thread-alerts.ts'
 import { uploadedImages } from './workspace/attachment-draft.ts'
 import {
   CancelThreadRun,
@@ -46,6 +47,7 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
   cancelledRailResize,
@@ -78,11 +80,6 @@ import {
   startedResize,
 } from './workspace/worker-panel.ts'
 
-export class RememberThread extends Command.Service<RememberThread>()('workspace/RememberThread', {
-  args: { id: ThreadId },
-  success: Schema.Void,
-}) {}
-
 export const AppNoDeps = Html.component({
   name: 'App',
   props: Schema.Struct({
@@ -113,7 +110,7 @@ export const AppNoDeps = Html.component({
     rail: openRail,
     settings: null,
     preferences: $.props.initialPreferences ?? defaultPreferences,
-    alertsSince: null,
+    threadStatuses: null,
   }),
   update: {
     PickedThread: ($, { id }) =>
@@ -141,8 +138,7 @@ export const AppNoDeps = Html.component({
     ListedCreatedThread: ($, { id }) =>
       $.evolve({ created: (created) => (created === id ? null : created) }),
     SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
-    UpdatedSidebarTime: ($, { now }) =>
-      $.evolve({ sidebarNow: now, alertsSince: (since) => since ?? now }),
+    UpdatedSidebarTime: ($, { now }) => $.evolve({ sidebarNow: now }),
     ToggledProject: ($, { project }) =>
       $.evolve({
         collapsed: (current) =>
@@ -415,7 +411,10 @@ export const AppNoDeps = Html.component({
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedPreferences: ($, { preferences }) =>
       $.evolve({ preferences }).run(...savedPreferences($.model.preferences, preferences)),
-    NoticedThreadAlert: ($, { alert }) => $.run(announcedAlert(alert, $.model.preferences)),
+    ObservedThreads: ($, { threads, preview }) =>
+      $.evolve({ threadStatuses: threadStatuses(threads) }).run(
+        ...alertCommands($.model, threads, preview),
+      ),
     ReleasedPointer: ($, { pointer }) =>
       $.evolve({
         workerPanel: (panel) => (ownsDrag(panel.resize, pointer) ? endedResize(panel) : panel),
@@ -439,7 +438,7 @@ export const AppNoDeps = Html.component({
         `listed-${model.created}`,
         Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
       ),
-    ...threadAlertSubscriptions(queries.workspace, model),
+    threadStatusSubscription(queries.workspace),
     HtmlSubscription.shortcuts([
       { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
       { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat() },
