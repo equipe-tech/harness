@@ -1,13 +1,14 @@
+import type { ProviderName } from '@harness/contracts/provider-account'
 import type { Html } from 'effect/ui/html'
 
-import { icon } from '#components/Icon'
+import { icon, providerIcon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
 import type { Trigger, TriggerCharacter } from '../composer-trigger.ts'
 
 export type DrawerRow<M> = {
   readonly key: string
-  readonly icon?: IconName
+  readonly icon?: IconName | { readonly provider: ProviderName }
   readonly label: string
   readonly description: string
   readonly picked: M
@@ -121,7 +122,9 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
     .on('pointermove', () => (active ? undefined : drawer.highlighted(index)))
     .on('click', () => row.picked)
     .children(
-      row.icon && icon(h, row.icon),
+      typeof row.icon === 'string'
+        ? icon(h, row.icon)
+        : row.icon && providerIcon(h, row.icon.provider),
       h.span.class('composer-drawer-name').children(row.label),
       h.span.class('truncate muted').children(row.description),
     )

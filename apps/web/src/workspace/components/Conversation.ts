@@ -1,13 +1,12 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
 import { MentionTarget } from '@harness/contracts/mention'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { icon } from '#components/Icon'
+import { icon, providerIcon } from '#components/Icon'
 
 import { fileName } from '../file-mentions.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
@@ -94,7 +93,15 @@ const workView = <M>(h: Html.H<M>, thread: ThreadDetail, work: Work) => {
   return steps.length > 0 && workBlock(h, { ...work, steps }, isActive(thread), worker)
 }
 
-const userText = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
+type Workers = ReadonlyArray<ThreadSummary>
+
+const workerIcon = <M>(h: Html.H<M>, workers: Workers, id: ThreadId) => {
+  const worker = workers.find((candidate) => candidate.id === id)
+
+  return worker === undefined ? icon(h, 'delegate') : providerIcon(h, worker.provider)
+}
+
+const userText = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry: Message) =>
   mentionParts(entry.text, entry.mentions ?? []).map((part) =>
     typeof part === 'string'
       ? part
@@ -105,12 +112,13 @@ const userText = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
               props: { thread: thread.id, attachmentId, label: part.label },
             }),
           File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path)),
-          Worker: () => mentionChip(h, icon(h, 'delegate'), part.label.slice(1)),
+          Worker: ({ thread: worker }) =>
+            mentionChip(h, workerIcon(h, workers, worker), part.label.slice(1)),
         }),
   )
 
-const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) => {
-  const bubble = h.p.class('message message-user').children(userText(h, thread, entry))
+const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry: Message) => {
+  const bubble = h.p.class('message message-user').children(userText(h, thread, workers, entry))
   const attachments = entry.attachments ?? []
 
   if (attachments.length === 0) {
@@ -130,7 +138,12 @@ const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) => {
     )
 }
 
-const entryView = <M>(h: Html.H<M>, thread: ThreadDetail, entry: TimelineEntry) => {
+const entryView = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  workers: Workers,
+  entry: TimelineEntry,
+) => {
   switch (entry._tag) {
     case 'Work':
       return workView(h, thread, entry)
@@ -153,7 +166,7 @@ const entryView = <M>(h: Html.H<M>, thread: ThreadDetail, entry: TimelineEntry) 
             .key(String(entry.sequence))
             .class('message message-assistant')
             .attrs({ 'aria-label': entry.role })
-        : userMessage(h, thread, entry)
+        : userMessage(h, thread, workers, entry)
   }
 }
 
@@ -169,13 +182,14 @@ const startTime = <M>(h: Html.H<M>, sentAt: number) =>
 const entriesView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
+  workers: Workers,
   entries: ReadonlyArray<TimelineEntry>,
 ) => {
   const first = thread.timeline.find(isMessage)
 
   return entries.flatMap((entry) => [
     entry === first && first.sentAt !== null && startTime(h, first.sentAt),
-    entryView(h, thread, entry),
+    entryView(h, thread, workers, entry),
   ])
 }
 
@@ -197,7 +211,7 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
     },
   })
 
-const turnsView = <M>(h: Html.H<M>, thread: ThreadDetail) => {
+const turnsView = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers) => {
   const { lead, turns } = turnsOf(thread.timeline)
 
   return [
@@ -205,7 +219,7 @@ const turnsView = <M>(h: Html.H<M>, thread: ThreadDetail) => {
       h.div
         .key('lead')
         .class('turn')
-        .children(entriesView(h, thread, lead)),
+        .children(entriesView(h, thread, workers, lead)),
     ...turns.map((turn, index) => {
       const latest = index === turns.length - 1
 
@@ -214,7 +228,7 @@ const turnsView = <M>(h: Html.H<M>, thread: ThreadDetail) => {
         .class(latest ? 'turn turn-latest' : 'turn')
         .attr('data-turn', String(turn[0]?.sequence))
         .children(
-          entriesView(h, thread, turn),
+          entriesView(h, thread, workers, turn),
           latest && streamingView(h, thread),
           latest && workingView(h, thread),
         )
@@ -225,14 +239,14 @@ const turnsView = <M>(h: Html.H<M>, thread: ThreadDetail) => {
 const isEmpty = ({ timeline, streaming, status }: ThreadDetail) =>
   timeline.length === 0 && !streaming && status !== 'Running'
 
-const contentView = <M>(h: Html.H<M>, thread: ThreadDetail) => {
+const contentView = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers) => {
   const content = h.div.class('timeline-content')
 
   if (isEmpty(thread)) {
     return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))
   }
 
-  const turns = turnsView(h, thread)
+  const turns = turnsView(h, thread, workers)
   const untold = !thread.timeline.some(isUserMessage)
 
   return content.children(
@@ -246,9 +260,10 @@ export const conversation = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
   markRead: boolean,
+  workers: Workers,
   label = 'Conversation timeline',
 ) => {
-  const content = contentView(h, thread)
+  const content = contentView(h, thread, workers)
 
   return h.section
     .key(thread.id)

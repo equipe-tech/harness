@@ -14,7 +14,7 @@ import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { CommandName } from './workspace/composer-commands.ts'
 import { Caret } from './workspace/composer-trigger.ts'
-import { MessageDraft } from './workspace/message-draft.ts'
+import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
@@ -37,7 +37,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   HighlightedDrawerRow: { id: ThreadId, row: Schema.Int },
   ClosedDrawer: { id: ThreadId },
   RanCommand: { id: ThreadId, name: CommandName },
-  PickedFile: { id: ThreadId, path: Schema.NonEmptyString },
+  PickedMention: { id: ThreadId, label: Schema.NonEmptyString, target: ChipTarget },
   ChangedModelMenu: { id: ThreadId, open: Schema.Boolean },
   AddedImages: { id: ThreadId, images: PickedImages },
   UploadedImage: { id: ThreadId, key: ImageKey, attachment: InputAttachment },

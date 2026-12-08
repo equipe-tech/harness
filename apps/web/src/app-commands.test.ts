@@ -40,7 +40,7 @@ const shown = (
   query = '',
   model: Parameters<typeof threadCommandContext>[1] = { stops: {}, archives: {} },
 ) =>
-  threadDrawer(typed(query), threadCommandContext(detail, model), noFiles)?.groups.map(
+  threadDrawer(typed(query), threadCommandContext(detail, model), noFiles, [])?.groups.map(
     ({ label, rows }) => [label, rows.map((row) => `${row.label} ${row.description}`)],
   )
 
@@ -87,11 +87,17 @@ test('filters the commands by the typed query and opens nothing while the draft 
     shown(thread, 'AR'),
     shown(thread, 'e'),
     shown(thread, 'depl'),
-    threadDrawer(blankDraft, threadCommandContext(thread, { stops: {}, archives: {} }), noFiles),
+    threadDrawer(
+      blankDraft,
+      threadCommandContext(thread, { stops: {}, archives: {} }),
+      noFiles,
+      [],
+    ),
     threadDrawer(
       { ...typed(''), sending: true },
       threadCommandContext(thread, { stops: {}, archives: {} }),
       noFiles,
+      [],
     ),
   ]).toEqual([
     [['Commands', ['/archive Archive this thread']]],

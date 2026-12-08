@@ -64,6 +64,12 @@ export const submittedMentions = (draft: Pick<ChipDraft, 'message' | 'images'>) 
       return mentionsFit(text, [mention], []) ? [mention] : []
     }
 
+    if (target._tag === 'Worker') {
+      const mention: Mention = { start, end, target: { _tag: 'Worker', thread: target.thread } }
+
+      return mentionsFit(text, [mention], []) ? [mention] : []
+    }
+
     const attachment = uploaded.get(target.key)
 
     if (attachment === undefined) {

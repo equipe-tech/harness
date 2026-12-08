@@ -280,3 +280,129 @@ test('shows a sent file mention as a chip with the file name', () => {
     .expect(HtmlLocator.role('paragraph'))
     .toHaveText('Compare quote-draft.ts now')
 })
+
+const workerId = ThreadId.make('thread-drawer-worker')
+const otherWorkerId = ThreadId.make('thread-other-worker')
+const workerTitle = 'Quote reopen test'
+const workerLabel = `@${workerTitle}`
+
+const coordinatorWorkspace: Workspace = {
+  ...workspace,
+  threads: [
+    ...workspace.threads,
+    {
+      id: workerId,
+      project: thread.project,
+      projectName: thread.projectName,
+      title: workerTitle,
+      provider: 'Codex',
+      status: 'Running',
+      lastActivityAt: null,
+      coordinator: id,
+    },
+    {
+      id: otherWorkerId,
+      project: thread.project,
+      projectName: thread.projectName,
+      title: 'Quote other coordinator',
+      provider: 'Claude',
+      status: 'Running',
+      lastActivityAt: null,
+      coordinator: ThreadId.make('thread-other-coordinator'),
+    },
+  ],
+}
+
+const coordinatorScene = (detail: ThreadDetail) =>
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
+    .loaded('workspace', coordinatorWorkspace)
+    .loaded('thread', { ...detail, workers: [workerId] })
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+
+const withWorkerChip = (before: string) => ({
+  text: `${before}${workerLabel} `,
+  mentions: [
+    {
+      start: before.length,
+      end: before.length + workerLabel.length,
+      target: ChipTarget.Worker({ thread: workerId, provider: 'Codex' }),
+    },
+  ],
+})
+
+const agentRow = Locator.and(rows, Locator.text(`${workerTitle}Worker of this thread, running`))
+
+test('lists only the workers of the thread under Agents, moves from Files into Agents, and sends the worker', () => {
+  const view = coordinatorScene(thread)
+    .mounted(ChipEditor, edited('Ask @quo'))
+    .loaded('files', [quoteDraft])
+    .expect(HtmlLocator.role('listbox', { name: 'Files, Agents' }))
+    .toExist()
+    .expect(rows)
+    .toHaveCount(2)
+    .expect(Locator.inside(agentRow, Locator.className('provider-codex')))
+    .toExist()
+    .expect(active)
+    .toHaveText('quote-draft.tsapps/web/src/quotes')
+    .keydown(draft, 'ArrowDown')
+    .expect(active)
+    .toHaveText(`${workerTitle}Worker of this thread, running`)
+    .keydown(draft, 'Enter')
+    .fire(draft, 'keyup', release('Enter'))
+    .expectMount(
+      ChipEditor({ value: withWorkerChip('Ask '), readOnly: false, acceptsImages: false }),
+    )
+    .keydown(draft, 'Enter')
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({
+    id,
+    text: `Ask ${workerLabel} `,
+    mentions: [
+      { start: 4, end: 4 + workerLabel.length, target: { _tag: 'Worker', thread: workerId } },
+    ],
+  })
+})
+
+test('picks a worker by click and filters the workers by the typed query', () => {
+  coordinatorScene(thread)
+    .mounted(ChipEditor, edited('@reopen'))
+    .loaded('files', [])
+    .expect(rows)
+    .toHaveCount(1)
+    .click(agentRow)
+    .expectMount(ChipEditor({ value: withWorkerChip(''), readOnly: false, acceptsImages: false }))
+
+  coordinatorScene(thread)
+    .mounted(ChipEditor, edited('@zz'))
+    .loaded('files', [])
+    .expect(rows)
+    .toHaveCount(0)
+    .expect(Locator.text('No matching file or agent'))
+    .toExist()
+})
+
+test('shows a sent worker mention as a chip with the provider icon and the worker title', () => {
+  coordinatorScene({
+    ...thread,
+    sequence: 1,
+    timeline: [
+      {
+        _tag: 'Message',
+        sequence: 1,
+        role: 'User',
+        text: `Ask ${workerLabel} to rerun`,
+        mentions: [
+          { start: 4, end: 4 + workerLabel.length, target: { _tag: 'Worker', thread: workerId } },
+        ],
+        sentAt: null,
+      },
+    ],
+  })
+    .expect(HtmlLocator.role('paragraph'))
+    .toHaveText(`Ask ${workerTitle} to rerun`)
+    .expect(Locator.inside(HtmlLocator.role('paragraph'), Locator.className('provider-codex')))
+    .toExist()
+})

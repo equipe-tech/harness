@@ -24,7 +24,6 @@ import {
   withTriggerChip,
 } from './workspace/composer-trigger.ts'
 import type { Trigger } from './workspace/composer-trigger.ts'
-import { fileChip } from './workspace/file-mentions.ts'
 import { editedChips } from './workspace/image-chips.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -73,7 +72,7 @@ export const closedDrawer = AppDef.update('ClosedDrawer', ($, { id }) =>
   withTrigger($, id, (draft) => dismissedTrigger(draft.trigger)),
 )
 
-export const pickedFile = AppDef.update('PickedFile', ($, { id, path }) => {
+export const pickedMention = AppDef.update('PickedMention', ($, { id, label, target }) => {
   const draft = $.model.drafts[id] ?? blankDraft
   const { trigger } = draft
 
@@ -81,7 +80,7 @@ export const pickedFile = AppDef.update('PickedFile', ($, { id, path }) => {
     return $.model
   }
 
-  const message = withTriggerChip(draft.message, trigger, fileChip(path))
+  const message = withTriggerChip(draft.message, trigger, { label, target })
 
   return $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: { ...draft, message, trigger: closedTrigger } }),

@@ -1,0 +1,112 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
+
+import { mentionDrawer } from './worker-mentions.ts'
+
+const worker = (
+  id: string,
+  title: string,
+  provider: ThreadSummary['provider'],
+  status: ThreadSummary['status'],
+): ThreadSummary => ({
+  id: ThreadId.make(id),
+  project: '/work/harness',
+  projectName: 'harness',
+  title,
+  provider,
+  status,
+  lastActivityAt: null,
+  coordinator: ThreadId.make('coordinator'),
+})
+
+const workers = [
+  worker('worker-reopen', 'Quote reopen test', 'Codex', 'Running'),
+  worker('worker-audit', 'Audit rounding', 'Claude', 'Waiting'),
+  worker('worker-quota', 'Quota report', 'Codex', 'Done'),
+]
+
+const shown = (
+  files: Parameters<typeof mentionDrawer>[0],
+  query: string,
+  shownWorkers: ReadonlyArray<ThreadSummary> = workers,
+) => {
+  const { groups, empty, searching } = mentionDrawer(files, shownWorkers, query, (chip) => chip)
+
+  return {
+    rows: groups.flatMap(({ label, rows }) =>
+      rows.map((row) => [label, row.icon, row.label, row.description, row.picked]),
+    ),
+    empty,
+    searching,
+  }
+}
+
+test('lists the matching workers under Agents after Files with provider, status, and chip', () => {
+  expect(shown(AsyncResult.success(['src/quote-draft.ts']), 'QUO')).toEqual({
+    rows: [
+      [
+        'Files',
+        'fileCode',
+        'quote-draft.ts',
+        'src',
+        { label: '@src/quote-draft.ts', target: { _tag: 'File', path: 'src/quote-draft.ts' } },
+      ],
+      [
+        'Agents',
+        { provider: 'Codex' },
+        'Quote reopen test',
+        'Worker of this thread, running',
+        {
+          label: '@Quote reopen test',
+          target: { _tag: 'Worker', thread: ThreadId.make('worker-reopen'), provider: 'Codex' },
+        },
+      ],
+      [
+        'Agents',
+        { provider: 'Codex' },
+        'Quota report',
+        'Worker of this thread, done',
+        {
+          label: '@Quota report',
+          target: { _tag: 'Worker', thread: ThreadId.make('worker-quota'), provider: 'Codex' },
+        },
+      ],
+    ],
+    empty: 'No matching file or agent',
+    searching: undefined,
+  })
+})
+
+test('shows every worker for an empty query and keeps the Files line while files are searched', () => {
+  expect([
+    shown(AsyncResult.success([]), '').rows.map(([label, icon, name, description]) => [
+      label,
+      icon,
+      name,
+      description,
+    ]),
+    shown(AsyncResult.initial(true), 'quo'),
+    shown(AsyncResult.success([]), 'zz'),
+    shown(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })), 'audit').empty,
+    shown(AsyncResult.success([]), 'zz', []).empty,
+  ]).toEqual([
+    [
+      ['Agents', { provider: 'Codex' }, 'Quote reopen test', 'Worker of this thread, running'],
+      [
+        'Agents',
+        { provider: 'Claude' },
+        'Audit rounding',
+        'Worker of this thread, waiting for you',
+      ],
+      ['Agents', { provider: 'Codex' }, 'Quota report', 'Worker of this thread, done'],
+    ],
+    { rows: [], empty: 'Searching files…', searching: true },
+    { rows: [], empty: 'No matching file or agent', searching: undefined },
+    'Could not search the files',
+    'No matching file',
+  ])
+})

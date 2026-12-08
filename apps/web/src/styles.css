@@ -1727,6 +1727,14 @@ textarea:focus-visible {
   margin-inline-end: calc(-1 * var(--space-1));
   stroke-width: 2;
 }
+.composer-drawer .composer-drawer-row > .icon.provider-codex,
+.mention-chip > .icon.provider-codex {
+  color: var(--ink-text);
+}
+.composer-drawer .composer-drawer-row > .icon.provider-claude,
+.mention-chip > .icon.provider-claude {
+  color: var(--provider-claude);
+}
 .composer-drawer[data-trigger='@'] .composer-drawer-name {
   min-width: calc(var(--space-20) * 2 + var(--space-2));
 }

@@ -1,0 +1,52 @@
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
+
+import { threadStatusLabel } from '#components/ThreadStatus'
+
+import type { ChipLabel } from './chip-text.ts'
+import type { DrawerContent } from './components/ComposerDrawer.ts'
+import { fileChip, fileDrawer } from './file-mentions.ts'
+import type { FileSearch } from './file-mentions.ts'
+import { ChipTarget } from './message-draft.ts'
+
+export const workerChip = (worker: ThreadSummary): ChipLabel<ChipTarget> => ({
+  label: `@${worker.title}`,
+  target: ChipTarget.Worker({ thread: worker.id, provider: worker.provider }),
+})
+
+const workerRows = <M>(
+  workers: ReadonlyArray<ThreadSummary>,
+  query: string,
+  picked: (chip: ChipLabel<ChipTarget>) => M,
+) =>
+  workers.flatMap((worker) =>
+    worker.title.toLowerCase().includes(query.toLowerCase())
+      ? [
+          {
+            key: worker.id,
+            icon: { provider: worker.provider },
+            label: worker.title,
+            description: `Worker of this thread, ${threadStatusLabel[worker.status].toLowerCase()}`,
+            picked: picked(workerChip(worker)),
+          },
+        ]
+      : [],
+  )
+
+export const mentionDrawer = <M>(
+  files: FileSearch,
+  workers: ReadonlyArray<ThreadSummary>,
+  query: string,
+  picked: (chip: ChipLabel<ChipTarget>) => M,
+): DrawerContent<M> => {
+  const content = fileDrawer(files, (path) => picked(fileChip(path)))
+
+  if (workers.length === 0 || content.searching === true) {
+    return content
+  }
+
+  return {
+    groups: [...content.groups, { label: 'Agents', rows: workerRows(workers, query, picked) }],
+    empty: AsyncResult.isFailure(files) ? content.empty : 'No matching file or agent',
+  }
+}
