@@ -1052,10 +1052,16 @@ textarea:focus-visible {
   line-height: 1.55;
 }
 .mention-chip {
+  max-width: 100%;
   padding-inline: var(--space-1-5);
   border-radius: var(--rounded-sm);
   font: var(--type-weight-regular) var(--type-small-size) / 1 var(--type-sans);
   vertical-align: middle;
+}
+.mention-chip > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mention-chip > .icon {
   color: var(--ink-text-muted);
@@ -1723,6 +1729,9 @@ textarea:focus-visible {
 .composer-drawer .composer-drawer-row {
   gap: var(--space-3);
 }
+.composer-drawer .composer-drawer-row > .truncate {
+  flex: 1 1 auto;
+}
 .composer-drawer .composer-drawer-row > .icon {
   margin-inline-end: calc(-1 * var(--space-1));
   stroke-width: 2;
@@ -1739,9 +1748,11 @@ textarea:focus-visible {
   min-width: calc(var(--space-20) * 2 + var(--space-2));
 }
 .composer-drawer-name {
-  flex: none;
+  flex: 0 1 auto;
   min-width: calc(var(--space-20) + var(--space-2));
+  overflow: hidden;
   font-family: var(--type-mono);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .composer-drawer-empty {
