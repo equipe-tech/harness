@@ -11,7 +11,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { GetThreadAttachment } from '../../queries/GetThreadAttachment.ts'
 import { PreviewImage } from './Composer.ts'
-import { SentImagesNoDeps } from './SentImages.ts'
+import { SentImageMentionNoDeps, SentImagesNoDeps } from './SentImages.ts'
 
 const thread = ThreadId.make('thread-images')
 
@@ -103,5 +103,44 @@ test('names a sent image that cannot be read or decoded and offers no enlargemen
     yield* play.expect(enlarge(second.name)).toHaveCount(0)
 
     yield* play.expect(Locator.text(second.name)).toHaveCount(1)
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+})
+
+const chip = (failing: ReadonlySet<AttachmentId>) =>
+  SentImageMentionNoDeps.pipe(
+    Component.provide(
+      GetThreadAttachment.toLayer(
+        Effect.succeed(({ attachmentId }) =>
+          failing.has(attachmentId)
+            ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
+            : Effect.succeed(bytes.get(attachmentId) ?? new Blob()),
+        ),
+      ),
+    ),
+  )
+
+test('shows the sent image inside its chip and keeps the name when the image cannot be shown', async () => {
+  const image = Locator.tag('img')
+  const name = Locator.text(second.name)
+  const props = { thread, attachmentId: second.id, label: second.name }
+
+  await Effect.gen(function* () {
+    const shown = yield* HtmlPlay.make(chip(new Set()), props)
+
+    yield* shown.expectMount(image, PreviewImage({ file: bytes.get(second.id) ?? new Blob() }))
+
+    yield* shown.expect(name).toHaveCount(1)
+
+    yield* shown.fire(image, 'error')
+
+    yield* shown.expect(image).toHaveCount(0)
+
+    yield* shown.expect(name).toHaveCount(1)
+
+    const unread = yield* HtmlPlay.make(chip(new Set([second.id])), props)
+
+    yield* unread.expect(image).toHaveCount(0)
+
+    yield* unread.expect(name).toHaveCount(1)
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })

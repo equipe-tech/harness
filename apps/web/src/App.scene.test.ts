@@ -593,6 +593,43 @@ test('shows sent images outside the bubble and leaves out the bubble of an image
   expect(view.all(bubble).map(holdsImages)).toEqual([false])
 })
 
+test('draws a chip only over a mention range and keeps typed text around it', () => {
+  const bubble = Locator.className('message-user')
+  const text = `${imageAttachment.name} and @${imageAttachment.name} again`
+
+  const view = scene({
+    ...thread,
+    timeline: [
+      {
+        _tag: 'Message',
+        sequence: 2,
+        role: 'User',
+        text,
+        sentAt: null,
+        attachments: [imageAttachment],
+        mentions: [
+          {
+            start: 0,
+            end: imageAttachment.name.length,
+            target: { _tag: 'Image', attachmentId: imageAttachment.id },
+          },
+        ],
+      },
+    ],
+  })
+
+  const [message] = view.all(bubble)
+
+  expect(
+    message?.children?.map((child) =>
+      child.props === undefined ? child.text : { chip: child.props },
+    ),
+  ).toEqual([
+    { chip: { thread: id, attachmentId: imageAttachment.id, label: imageAttachment.name } },
+    ` and @${imageAttachment.name} again`,
+  ])
+})
+
 test('renders an assistant message as Markdown and keeps unsupported syntax as text', () => {
   const text = [
     '## Progress restored',

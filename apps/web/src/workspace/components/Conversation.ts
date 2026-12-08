@@ -12,8 +12,9 @@ import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.t
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
 import { answerCard } from './AnswerCard.ts'
+import { mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
-import { SentImages } from './SentImages.ts'
+import { SentImageMention, SentImages } from './SentImages.ts'
 import { workBlock } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
@@ -89,8 +90,22 @@ const workView = <M>(h: Html.H<M>, thread: ThreadDetail, work: Work) => {
   return steps.length > 0 && workBlock(h, { ...work, steps }, isActive(thread), worker)
 }
 
+const userText = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
+  mentionParts(entry.text, entry.mentions ?? []).map((part) =>
+    typeof part === 'string'
+      ? part
+      : SentImageMention(h, {
+          key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
+          props: {
+            thread: thread.id,
+            attachmentId: part.mention.target.attachmentId,
+            label: part.label,
+          },
+        }),
+  )
+
 const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) => {
-  const bubble = h.p.class('message message-user').children(entry.text)
+  const bubble = h.p.class('message message-user').children(userText(h, thread, entry))
   const attachments = entry.attachments ?? []
 
   if (attachments.length === 0) {

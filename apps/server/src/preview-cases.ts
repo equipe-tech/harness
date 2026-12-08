@@ -134,11 +134,20 @@ const dossierPatch = [
   '*** End Patch',
 ].join('\n')
 
+const reopenScreen = previewImage('reopen-0.png')
+
 export const previewDossier = (now: number): ReadonlyArray<ThreadEvent> =>
   record('dossier', now - 2 * 60_000)
     .input(
-      'The bar in quote-draft.ts goes back to 0% when I reopen a saved quote. Run the tests and cover the reopen path.',
-      [previewImage('reopen-0.png')],
+      `${reopenScreen.name} The bar in quote-draft.ts goes back to 0% when I reopen a saved quote. Run the tests and cover the reopen path.`,
+      [reopenScreen],
+      [
+        {
+          start: 0,
+          end: reopenScreen.name.length,
+          target: { _tag: 'Image', attachmentId: reopenScreen.id },
+        },
+      ],
     )
     .after(3)
     .say(
