@@ -1,0 +1,149 @@
+import type { Html } from 'effect/ui/html'
+
+import type { Trigger, TriggerCharacter } from '../composer-trigger.ts'
+
+export type DrawerRow<M> = {
+  readonly key: string
+  readonly label: string
+  readonly description: string
+  readonly picked: M
+}
+
+export type DrawerGroup<M> = {
+  readonly label: string
+  readonly rows: ReadonlyArray<DrawerRow<M>>
+}
+
+export type DrawerContent<M> = {
+  readonly groups: ReadonlyArray<DrawerGroup<M>>
+  readonly empty: string
+}
+
+export type DrawerTable<M> = Readonly<Record<TriggerCharacter, (query: string) => DrawerContent<M>>>
+
+type DrawerMessages<M> = {
+  readonly highlighted: (row: number) => M
+  readonly closed: M
+}
+
+export type Drawer<M> = DrawerContent<M> & DrawerMessages<M> & { readonly active: number }
+
+export type KeyPress = { readonly key: string; readonly shift: boolean }
+
+export type FieldDrawer<M> = {
+  readonly list: string
+  readonly active: string | undefined
+  readonly pressed: (press: KeyPress) => M | undefined
+  readonly released: (press: KeyPress) => M | undefined
+}
+
+export const openDrawer = <M>(
+  trigger: Trigger,
+  table: DrawerTable<M>,
+  messages: DrawerMessages<M>,
+): Drawer<M> | undefined =>
+  trigger._tag === 'Open'
+    ? { ...table[trigger.character](trigger.query), ...messages, active: trigger.active }
+    : undefined
+
+const rowsOf = <M>(drawer: Drawer<M>) => drawer.groups.flatMap(({ rows }) => rows)
+
+const activeIndex = <M>(drawer: Drawer<M>) =>
+  Math.max(0, Math.min(drawer.active, rowsOf(drawer).length - 1))
+
+const steps = new Map([
+  ['ArrowDown', 1],
+  ['ArrowUp', -1],
+])
+
+const choices = new Set(['Enter', 'Tab'])
+
+const chosenRow = <M>(drawer: Drawer<M>, { key, shift }: KeyPress) =>
+  choices.has(key) && !shift ? rowsOf(drawer)[activeIndex(drawer)] : undefined
+
+const pressedKey =
+  <M>(drawer: Drawer<M>) =>
+  (press: KeyPress): M | undefined => {
+    const rows = rowsOf(drawer)
+    const active = activeIndex(drawer)
+    const step = steps.get(press.key)
+
+    if (press.key === 'Escape') {
+      return drawer.closed
+    }
+
+    if (step !== undefined && rows.length > 0) {
+      return drawer.highlighted((active + step + rows.length) % rows.length)
+    }
+
+    return chosenRow(drawer, press) && drawer.highlighted(active)
+  }
+
+const listId = <M>(h: Html.H<M>) => h.id('composer-drawer')
+
+const rowId = <M>(h: Html.H<M>, index: number) => h.id('composer-drawer-row', index)
+
+export const fieldDrawer = <M>(h: Html.H<M>, drawer: Drawer<M> | undefined) =>
+  drawer && {
+    list: listId(h),
+    active: rowsOf(drawer).length === 0 ? undefined : rowId(h, activeIndex(drawer)),
+    pressed: pressedKey(drawer),
+    released: (press: KeyPress) => chosenRow(drawer, press)?.picked,
+  }
+
+const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index: number) => {
+  const active = index === activeIndex(drawer)
+
+  return h.div
+    .key(row.key)
+    .id(rowId(h, index))
+    .class('menu-item composer-drawer-row')
+    .attrs({
+      role: 'option',
+      'aria-selected': `${active}`,
+      'data-highlighted': active ? '' : undefined,
+    })
+    .on('mousedown', () => drawer.highlighted(index), { preventDefault: true })
+    .on('pointermove', () => (active ? undefined : drawer.highlighted(index)))
+    .on('click', () => row.picked)
+    .children(
+      h.span.class('composer-drawer-name').children(row.label),
+      h.span.class('truncate muted').children(row.description),
+    )
+}
+
+export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
+  const groups = drawer.groups.filter(({ rows }) => rows.length > 0)
+
+  if (groups.length === 0) {
+    return h.p
+      .key('composer-drawer-empty')
+      .class('composer-drawer composer-drawer-empty')
+      .attr('role', 'status')
+      .children(drawer.empty)
+  }
+
+  const offsets = groups.map((_, index) =>
+    groups.slice(0, index).reduce((total, { rows }) => total + rows.length, 0),
+  )
+
+  return h.div
+    .key('composer-drawer')
+    .id(listId(h))
+    .class('composer-drawer')
+    .attrs({ role: 'listbox', 'aria-label': groups.map(({ label }) => label).join(', ') })
+    .children(
+      ...groups.map((group, index) =>
+        h.div
+          .key(group.label)
+          .attrs({ role: 'group', 'aria-labelledby': h.id('composer-drawer-group', index) })
+          .children(
+            h.div
+              .id(h.id('composer-drawer-group', index))
+              .class('menu-group-label')
+              .children(group.label),
+            ...group.rows.map((row, at) => drawerRow(h, drawer, row, (offsets[index] ?? 0) + at)),
+          ),
+      ),
+    )
+}
