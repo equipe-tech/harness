@@ -14,6 +14,7 @@ import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { App } from './App.ts'
+import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import {
   AccountSignInStream,
@@ -339,7 +340,7 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
 
     yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
 
-    yield* play.type(HtmlLocator.role('textbox', { name: 'Message draft' }), title)
+    yield* play.mounted(ChipEditor, { text: title, mentions: [] })
 
     yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
 
@@ -350,11 +351,16 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
     yield* Deferred.succeed(pushed, { threads: [created, snapshot], preview: false })
 
     yield* play.expect(Locator.and(row, Locator.attr('aria-current', 'true'))).toHaveText(title)
-  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 test('keeps the New chat draft while Settings is open', async () => {
-  const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
+  const planned = { text: 'Plan the release', mentions: [] }
 
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(
@@ -366,13 +372,13 @@ test('keeps the New chat draft while Settings is open', async () => {
 
     yield* play.click(HtmlLocator.role('button', { name: 'New chat' }))
 
-    yield* play.type(draft, 'Plan the release')
+    yield* play.mounted(ChipEditor, planned)
 
     yield* play.click(HtmlLocator.role('button', { name: 'Settings' }))
 
     yield* play.click(HtmlLocator.role('button', { name: 'Close Settings' }))
 
-    yield* play.expect(draft).toHaveValue('Plan the release')
+    yield* play.expectMount(ChipEditor({ value: planned, readOnly: false, acceptsImages: false }))
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),

@@ -50,7 +50,7 @@ test('opens the created chat after a model pick while the chat is created', () =
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
 
@@ -78,7 +78,7 @@ test('creates the chat at the saved Fast speed when the server default is Standa
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
 
@@ -101,7 +101,7 @@ test('waits for the last upload after another fails and creates the chat with th
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   story.send(
     NewChatMessage.AddedImages({
@@ -182,11 +182,11 @@ test('creates the chat with the exact text and a fresh input ID when only its sp
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   const sent = failedCreate(story, 'first')
 
-  story.send(NewChatMessage.EditedDraft({ text: '  Hello\n' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: '  Hello\n', mentions: [] } }))
 
   const padded = failedCreate(story, 'second')
 
@@ -207,7 +207,7 @@ test('creates the chat with a fresh input ID after the project changes', () => {
 
   const create = (newInputId: string) => failedCreate(story, newInputId)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   const sent = create('first')
   const retried = create('second')

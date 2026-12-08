@@ -18,6 +18,7 @@ import {
   PickedImages,
 } from './attachment-draft.ts'
 import { inputRetry } from './input-retry.ts'
+import { MessageDraft } from './message-draft.ts'
 import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
 
@@ -28,7 +29,7 @@ type Menu = typeof Menu.Type
 const Reason = WorkspaceError.fields.reason
 
 export const NewChatMessage = UiSchema.TaggedEnum({
-  EditedDraft: { text: Schema.String },
+  EditedDraft: { message: MessageDraft },
   AddedImages: { images: PickedImages },
   UploadedImage: { key: ImageKey, attachment: InputAttachment },
   FailedImage: { key: ImageKey, reason: Reason },
@@ -49,7 +50,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
 })
 
 export const NewChatModel = Schema.Struct({
-  text: Schema.String,
+  message: MessageDraft,
   submitted: Schema.NullOr(CreateThread),
   sending: Schema.Boolean,
   ...attachmentDraftFields,
@@ -171,7 +172,10 @@ export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
 export const retriedCreate = inputRetry(CreateThread)
 
 export const sendBlocked = (model: NewChatModel, available: boolean) =>
-  !available || model.sending || isUploading(model) || !hasSendableContent(model)
+  !available ||
+  model.sending ||
+  isUploading(model) ||
+  !hasSendableContent({ text: model.message.text, images: model.images })
 
 export const orderedBranches = (checkout: ProjectCheckout, base: string | null) =>
   base === null

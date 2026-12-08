@@ -25,6 +25,7 @@ import {
   uploadedImage,
   uploadFailureText,
 } from '../attachment-draft.ts'
+import { emptyMessage } from '../message-draft.ts'
 import { branchMenu, machineMenu, modelChoiceMenu, projectMenu } from '../new-chat-menus.ts'
 import {
   NewChatMessage,
@@ -41,12 +42,12 @@ import {
 } from '../new-chat-state.ts'
 import { ProjectsTag } from '../projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { chipEditor } from './ChipEditor.ts'
 import {
   composerFrame,
   composerImages,
   composerToolbar,
   imageDropArea,
-  messageField,
   sendButton,
   UploadImage,
 } from './Composer.ts'
@@ -210,7 +211,7 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const input = retriedCreate($.model.submitted, {
     inputId: newInputId,
-    text: $.model.text,
+    text: $.model.message.text,
     ...($.model.images.length > 0 && { attachmentIds: attachmentIds($.model) }),
     project,
     checkout,
@@ -273,14 +274,13 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       submit,
       raised: [
         composerImages(h, images),
-        messageField(h, {
-          rows: 2,
-          text: model.text,
+        chipEditor(h, {
+          message: model.message,
           placeholder: 'Ask anything, @ to mention, / for actions',
           readOnly: model.sending,
-          edit: (text) => NewChatMessage.EditedDraft({ text }),
+          edit: (message) => NewChatMessage.EditedDraft({ message }),
           submit,
-          images,
+          drop: undefined,
         }),
         composerToolbar(h, modelChoiceMenu(h, data, model, chosen), images, [
           settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),
@@ -308,7 +308,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
 
 export const NewChatNoDeps = NewChatDef.make({
   init: () => ({
-    text: '',
+    message: emptyMessage,
     submitted: null,
     sending: false,
     ...emptyAttachments,
@@ -324,7 +324,7 @@ export const NewChatNoDeps = NewChatDef.make({
     settings: null,
   }),
   update: {
-    EditedDraft: ($, { text }) => $.evolve({ text, error: null }),
+    EditedDraft: ($, { message }) => $.evolve({ message, error: null }),
     AddedImages: ($, { images }) => {
       const { draft, uploads } = addedImages($.model, images)
 
@@ -347,9 +347,12 @@ export const NewChatNoDeps = NewChatDef.make({
     SubmittedDraft: submittedDraft,
     SucceededCreate: ($, { id, inputId }) =>
       $.model.submitted?.inputId === inputId
-        ? $.evolve({ text: '', submitted: null, sending: false, ...emptyAttachments }).emit(
-            NewChatEvents.Created({ id }),
-          )
+        ? $.evolve({
+            message: emptyMessage,
+            submitted: null,
+            sending: false,
+            ...emptyAttachments,
+          }).emit(NewChatEvents.Created({ id }))
         : $.model,
     FailedCreate: ($, { inputId, reason }) =>
       $.model.submitted?.inputId === inputId

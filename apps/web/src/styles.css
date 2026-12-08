@@ -2390,9 +2390,8 @@ textarea:focus-visible {
 .new-chat .composer-area {
   padding-block-end: 0;
 }
-.new-chat .composer textarea {
+.new-chat .message-field {
   min-height: var(--space-16);
-  padding-block: var(--space-4) var(--space-3);
 }
 .composer-context {
   gap: var(--space-1);
