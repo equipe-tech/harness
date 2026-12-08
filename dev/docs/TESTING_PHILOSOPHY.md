@@ -62,7 +62,7 @@ Treat time as data. Prove the state after a deadline, not that the machine waite
 - Pass an explicit locale and time zone to each formatter under test. Never depend on the host settings.
 
 `landmines` enforces the statically checkable parts in test files: fixed sleeps, flake masking, elapsed-time bounds, conditional expectations, cold starts, and unsignaled polls.
-The root configuration also rejects `Bun.sleep` in test files and `Schedule.spaced` outside a `*.test-utils.ts` module.
+The root configuration also rejects `Bun.sleep` and `Schedule.spaced` in test and fixture files. A `*.test-utils.ts` module can use `Schedule.spaced`.
 
 ## Test anti-patterns
 
