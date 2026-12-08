@@ -302,7 +302,7 @@ export const makeResponseRunner = (
             if (Option.isNone(event)) {
               return yield* refuse(
                 toolCallId,
-                `No worker has the ID ${worker}. Use the worker ID from a delegate or message_worker result.`,
+                `No worker has the ID ${worker}. Use the worker ID from a delegate or message_worker result, or from a worker that the user mentions.`,
               )
             }
 

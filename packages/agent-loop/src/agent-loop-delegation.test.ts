@@ -787,7 +787,7 @@ test('delegates a new task to a finished worker and refuses a second message or 
           outcome: {
             _tag: 'Failed',
             message:
-              'No worker has the ID other-thread. Use the worker ID from a delegate or message_worker result.',
+              'No worker has the ID other-thread. Use the worker ID from a delegate or message_worker result, or from a worker that the user mentions.',
           },
         },
       ])

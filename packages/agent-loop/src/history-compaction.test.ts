@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
@@ -87,6 +88,28 @@ const estimatedTokens = (events: ReadonlyArray<ThreadEvent>) =>
     systemPrompt: 'prompt',
     tools: [],
   }).tokens
+
+test('counts the note of a worker mention in the context estimate', () => {
+  const inputId = InputId.make('mentioned')
+  const worker = { _tag: 'Worker', thread: ThreadId.make('worker-1') } as const
+
+  const estimate = (mentions: ReadonlyArray<Mention>) =>
+    estimatedTokens(
+      sequenced([
+        {
+          _tag: 'InputQueued',
+          attachments: [],
+          mentions,
+          inputId,
+          text: 'Ask @Quote',
+          delivery: 'Interrupt',
+        },
+        { _tag: 'InputAccepted', inputId, runId },
+      ]),
+    )
+
+  expect(estimate([{ start: 4, end: 10, target: worker }])).toBeGreaterThan(estimate([]))
+})
 
 test('leaves the history alone below the trigger', () => {
   expect(plan(sequenced(turns(0, 5, 400)))).toEqual(Option.none())

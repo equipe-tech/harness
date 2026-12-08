@@ -1,7 +1,10 @@
 import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { Mention } from '@harness/contracts/mention'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
+
+import { withMentionNotes } from './mention-notes.ts'
 
 const omission = '\n[excerpt omitted]\n'
 
@@ -21,13 +24,18 @@ export const clipExcerpt = (text: string, limit: number) => {
 export const inputText = ({
   text,
   attachments,
+  mentions,
 }: {
   readonly text: string
   readonly attachments: ReadonlyArray<InputAttachment>
-}) =>
-  attachments.length === 0
-    ? text
-    : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${text}`
+  readonly mentions: ReadonlyArray<Mention>
+}) => {
+  const noted = withMentionNotes(text, mentions)
+
+  return attachments.length === 0
+    ? noted
+    : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${noted}`
+}
 
 export const jsonText = (value: Schema.Json) =>
   typeof value === 'string' ? value : JSON.stringify(value)

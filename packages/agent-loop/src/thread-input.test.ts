@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import { InputId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { Effect } from 'effect'
 
-import { runWithLoop, scriptedProvider, thread } from './agent-loop.fixture.ts'
+import { runWithLoop, scriptedProvider, stop, thread } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { imageAttachment } from './attachment.fixture.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -54,4 +54,57 @@ test('keeps a repeated input ID only when its ordered mentions match the saved i
   expect(result.none).toMatchObject({ _tag: 'InputIdConflict', inputId })
   expect(result.moved).toMatchObject({ _tag: 'InputIdConflict', inputId })
   expect(result.events.map(({ _tag }) => _tag)).toEqual(['InputQueued'])
+})
+
+test('accepts a finished worker of the addressed coordinator and sends its thread ID to the model', async () => {
+  const runId = RunId.make('delegating')
+  const toolCallId = ToolCallId.make('delegate')
+  const text = 'Ask @Quote again'
+  const provider = scriptedProvider([stop])
+
+  const result = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* store.appendBatch(thread, [
+        {
+          _tag: 'TaskDelegated',
+          runId,
+          toolCallId,
+          worker: ThreadId.make('own-worker'),
+          task: 'Run the reopen test.',
+        },
+        { _tag: 'TaskFinished', runId, toolCallId },
+      ])
+
+      const submit = (inputId: string, worker: string) =>
+        loop.submit(thread, text, 'Interrupt', InputId.make(inputId), [], undefined, undefined, [
+          { start: 4, end: 10, target: { _tag: 'Worker', thread: ThreadId.make(worker) } },
+        ])
+
+      const foreign = yield* Effect.flip(submit('foreign', 'foreign-worker'))
+      const own = yield* submit('own', 'own-worker')
+
+      yield* loop.run(thread)
+
+      return { foreign, own, events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(result.foreign).toMatchObject({ _tag: 'InvalidMentions' })
+  expect(result.own).toBe(InputId.make('own'))
+
+  expect(result.events.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([
+    { inputId: 'own', text },
+  ])
+
+  expect(provider.requestAt(0).messages).toMatchObject([
+    {
+      _tag: 'UserMessage',
+      text: `${text}\n\n["@Quote" is your worker own-worker. Call message_worker with this ID to reach it.]`,
+    },
+  ])
 })

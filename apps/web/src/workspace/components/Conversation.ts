@@ -105,6 +105,7 @@ const userText = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
               props: { thread: thread.id, attachmentId, label: part.label },
             }),
           File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path)),
+          Worker: () => mentionChip(h, icon(h, 'delegate'), part.label.slice(1)),
         }),
   )
 
