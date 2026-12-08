@@ -593,9 +593,16 @@ test('shows sent images outside the bubble and leaves out the bubble of an image
   expect(view.all(bubble).map(holdsImages)).toEqual([false])
 })
 
-test('draws a chip only over a mention range and keeps typed text around it', () => {
+test('draws a chip only over each mention range and keeps typed text around them', () => {
   const bubble = Locator.className('message-user')
-  const text = `${imageAttachment.name} and @${imageAttachment.name} again`
+  const { name } = imageAttachment
+  const text = `See ${name} and @${name} then ${name} too`
+
+  const image = (start: number) => ({
+    start,
+    end: start + name.length,
+    target: { _tag: 'Image' as const, attachmentId: imageAttachment.id },
+  })
 
   const view = scene({
     ...thread,
@@ -607,13 +614,7 @@ test('draws a chip only over a mention range and keeps typed text around it', ()
         text,
         sentAt: null,
         attachments: [imageAttachment],
-        mentions: [
-          {
-            start: 0,
-            end: imageAttachment.name.length,
-            target: { _tag: 'Image', attachmentId: imageAttachment.id },
-          },
-        ],
+        mentions: [image(4), image(46)],
       },
     ],
   })
@@ -625,8 +626,11 @@ test('draws a chip only over a mention range and keeps typed text around it', ()
       child.props === undefined ? child.text : { chip: child.props },
     ),
   ).toEqual([
-    { chip: { thread: id, attachmentId: imageAttachment.id, label: imageAttachment.name } },
-    ` and @${imageAttachment.name} again`,
+    'See ',
+    { chip: { thread: id, attachmentId: imageAttachment.id, label: name } },
+    ` and @${name} then `,
+    { chip: { thread: id, attachmentId: imageAttachment.id, label: name } },
+    ' too',
   ])
 })
 
