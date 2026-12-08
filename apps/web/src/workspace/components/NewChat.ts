@@ -247,6 +247,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
 
   const images: ImageControls<typeof NewChatMessage.Type> = {
     images: model.images,
+    uploadError: model.uploadError,
     sending: model.sending,
     accepting: h.props.live && settings.imageInput && !model.sending,
     add: (files) => NewChatMessage.AddedImages({ images: pickedImages(files) }),

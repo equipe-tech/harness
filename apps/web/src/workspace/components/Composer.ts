@@ -140,11 +140,17 @@ export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
 
 export type ImageControls<M> = {
   readonly images: ReadonlyArray<DraftImage>
+  readonly uploadError: WorkspaceError['reason'] | null
   readonly sending: boolean
   readonly accepting: boolean
   readonly add: (files: ReadonlyArray<File>) => M
   readonly remove: (key: ImageKey) => M
 }
+
+const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
+  controls === undefined
+    ? ''
+    : [...controls.images.map(({ key }) => key), controls.uploadError ?? ''].join(' ')
 
 const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
   h.label
@@ -152,7 +158,7 @@ const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
     .children(
       icon(h, 'plus'),
       h.input
-        .key(controls?.images.map(({ key }) => key).join(' ') ?? '')
+        .key(pickerKey(controls))
         .class('attachment-input')
         .attrs({
           type: 'file',
