@@ -8,7 +8,12 @@ export const SkillSource = Schema.Literals(['Project', 'Personal'])
 
 export type SkillSource = typeof SkillSource.Type
 
-const skill = { name: Schema.NonEmptyString, source: SkillSource }
+export const SkillName = Schema.String.check(
+  Schema.isMaxLength(64),
+  Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
+)
+
+const skill = { name: SkillName, source: SkillSource }
 
 const targets = {
   Image: { attachmentId: AttachmentId },

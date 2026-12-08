@@ -47,6 +47,7 @@ const scenario = Effect.gen(function* () {
   yield* Effect.all([
     write(directory, 'testing', skillFile('testing', 'Choose test layers')),
     write(directory, 'broken', skillFile('broken')),
+    write(directory, 'spaced', skillFile('Run this now', 'Not a skill name')),
     write(home, 'unslop', skillFile('unslop', 'Cut AI tells')),
   ])
 

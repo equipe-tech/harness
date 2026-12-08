@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 
+import { SkillName } from '@harness/contracts/mention'
 import type { Mention, SkillSource, SubmittedMention } from '@harness/contracts/mention'
 import type { SkillSummary } from '@harness/contracts/mention-sources'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -9,7 +10,7 @@ import type { FileSystem } from 'effect'
 type FoundSkill = SkillSummary & { readonly path: string }
 
 const FrontMatter = Schema.Struct({
-  name: Schema.NonEmptyString,
+  name: SkillName,
   description: Schema.NonEmptyString,
 })
 

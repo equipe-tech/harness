@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 
 import { Checkout } from './checkout.ts'
 import { ThreadId } from './ids.ts'
-import { SkillSource } from './mention.ts'
+import { SkillName, SkillSource } from './mention.ts'
 
 export const MentionScope = Schema.TaggedUnion({
   Thread: { id: ThreadId },
@@ -23,7 +23,7 @@ export const ListSkills = Schema.Struct({ scope: MentionScope })
 export type ListSkills = typeof ListSkills.Type
 
 export const SkillSummary = Schema.Struct({
-  name: Schema.NonEmptyString,
+  name: SkillName,
   description: Schema.NonEmptyString,
   source: SkillSource,
 })
