@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { ModelChoice, NewChat } from '@harness/contracts/workspace-rpc'
 
-import { preferredNewChat } from './model-preferences.ts'
+import { addedModel, movedModel, preferredNewChat, removedModel } from './model-preferences.ts'
 
 const model = (id: string, provider: ModelChoice['provider']): ModelChoice => ({
   id,
@@ -53,5 +53,28 @@ test('keeps every model and the server default without model preferences', () =>
     models: ['sol', 'astra', 'opus'],
     model: 'sol',
     thinking: 'low',
+  })
+})
+
+test('shows the full catalog when every saved picker model is retired', () => {
+  expect(shown(preferredNewChat(data, { picker: ['retired'], default: null }))).toEqual({
+    models: ['sol', 'astra', 'opus'],
+    model: 'sol',
+    thinking: 'low',
+  })
+})
+
+test('keeps unavailable picker models when the visible models change', () => {
+  const picker = ['opus', 'terra', 'sol']
+  const shownIds = ['opus', 'sol']
+
+  expect({
+    moved: movedModel(picker, shownIds, 1, 0),
+    removed: removedModel(picker, shownIds, 'opus'),
+    added: addedModel(picker, shownIds, 'astra'),
+  }).toEqual({
+    moved: ['sol', 'terra', 'opus'],
+    removed: ['terra', 'sol'],
+    added: ['opus', 'terra', 'sol', 'astra'],
   })
 })
