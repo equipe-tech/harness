@@ -49,6 +49,15 @@ test('rejects only the image above 5 MiB and uploads the image at exactly 5 MiB'
   expect(draft.uploadErrors).toEqual(['AttachmentTooLarge'])
 })
 
+test('counts images still uploading toward the limit of four on a later add', () => {
+  const added = addedImages(blankDraft, [picked('done'), picked('first'), picked('second')]).draft
+  const uploaded = uploadedImage(added, ImageKey.make('done'), attachment('done.png', 'a'))
+  const { draft, uploads } = addedImages(uploaded, [picked('fourth'), picked('fifth')])
+
+  expect(uploads.map(({ key }) => key)).toEqual([ImageKey.make('fourth')])
+  expect(draft.uploadErrors).toEqual(['TooManyAttachments'])
+})
+
 test('keeps a rejection and an upload failure on screen until the next add', () => {
   const note = {
     key: ImageKey.make('note'),
