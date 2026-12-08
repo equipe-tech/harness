@@ -1699,21 +1699,6 @@ textarea:focus-visible {
   background: var(--control-primary);
   color: var(--control-on-primary);
 }
-.composer textarea {
-  display: block;
-  width: 100%;
-  max-height: min(240px, 40dvh);
-  padding: 14px var(--space-4) var(--space-2);
-  border: 0;
-  border-radius: var(--rounded-xl);
-  background: transparent;
-  line-height: 1.5;
-  resize: none;
-  field-sizing: content;
-}
-.composer textarea::placeholder {
-  color: var(--control-placeholder);
-}
 .archived-notice strong {
   color: var(--ink-text);
   font-weight: var(--type-weight-medium);
@@ -1762,9 +1747,6 @@ textarea:focus-visible {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-3) 0;
-}
-.composer-images + textarea {
-  padding-block-start: var(--space-3);
 }
 .composer-image {
   position: relative;

@@ -4,11 +4,7 @@ import {
   ImageMediaType,
   InputAttachment,
 } from '@harness/contracts/input-attachment'
-import {
-  SubmitThreadInput,
-  threadInputLength,
-  WorkspaceError,
-} from '@harness/contracts/workspace-rpc'
+import { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
@@ -91,42 +87,6 @@ export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, det
   h.span.class('truncate').children(label),
   detail && h.span.class('muted context-detail').children(`· ${detail}`),
 ]
-
-type Field<M> = {
-  readonly rows: 1 | 2
-  readonly text: string
-  readonly placeholder: string
-  readonly readOnly: boolean
-  readonly edit: ((text: string) => M) | undefined
-  readonly submit: (() => M) | undefined
-  readonly images?: ImageControls<M> | undefined
-}
-
-export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
-  h.textarea
-    .attrs({
-      rows: String(field.rows),
-      readonly: field.readOnly ? '' : undefined,
-      'aria-label': 'Message draft',
-      placeholder: field.placeholder || undefined,
-      maxlength: String(threadInputLength),
-    })
-    .value(field.text)
-    .on('input', ({ value }) => field.edit?.(value))
-    .on(
-      'keydown',
-      ({ key, shift, composing }) =>
-        key === 'Enter' && !shift && !composing ? field.submit?.() : undefined,
-      { preventDefault: true },
-    )
-    .on(
-      'paste',
-      ({ text, files }) =>
-        field.images?.accepting === true && text.length === 0 && files.length > 0
-          ? field.images.add(files)
-          : undefined,
-      { preventDefault: true },
-    )
 
 export type ImageControls<M> = {
   readonly images: ReadonlyArray<DraftImage>
