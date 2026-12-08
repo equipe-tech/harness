@@ -4,7 +4,7 @@ import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 
 import { addedImages, removedImage } from './attachment-draft.ts'
 import type { DraftImage, PickedImage } from './attachment-draft.ts'
-import { withoutChips } from './chip-text.ts'
+import { editBetween, withoutChips } from './chip-text.ts'
 import type { MessageDraft } from './message-draft.ts'
 
 type ChipDraft = {
@@ -38,8 +38,16 @@ export const editedChips = <D extends ChipDraft>(draft: D, message: MessageDraft
     .map(({ target }) => ({ key: target.key, file: target.file }))
 
   const { draft: added, uploads } = addedImages(trimmed, arrived)
+  const { insert } = editBetween(draft.message, message)
 
-  return { draft: withChipsOfImages(added), uploads }
+  const onlyRejected =
+    arrived.length > 0 &&
+    uploads.length === 0 &&
+    withoutChips(insert, () => true).text.trim() === ''
+
+  return onlyRejected
+    ? { draft: { ...draft, uploadErrors: added.uploadErrors }, uploads }
+    : { draft: withChipsOfImages(added), uploads }
 }
 
 export const submittedMentions = (draft: Pick<ChipDraft, 'message' | 'images'>) => {

@@ -68,6 +68,18 @@ test('keeps no chip for an image the draft rejects', () => {
   expect(draft.uploadErrors).toEqual(['TooManyAttachments'])
 })
 
+test('keeps the replaced text when the draft rejects every image pasted over it', () => {
+  const full = addedImages(blankDraft, ['a', 'b', 'c', 'd'].map(picked)).draft
+  const written = editedChips(full, { text: 'Compare the old chart now', mentions: [] }).draft
+
+  const { draft, uploads } = editedChips(written, withChart)
+
+  expect(uploads).toEqual([])
+  expect(draft.message).toEqual({ text: 'Compare the old chart now', mentions: [] })
+  expect(keys(draft)).toEqual(['a', 'b', 'c', 'd'].map((key) => ImageKey.make(key)))
+  expect(draft.uploadErrors).toEqual(['TooManyAttachments'])
+})
+
 test('sends each uploaded chip as a mention whose label matches its attachment', () => {
   const named = { ...imageAttachment, name: 'chart.png' }
   const renamed = { ...imageAttachment, id: AttachmentId.make('b'.repeat(64)), name: 'other.png' }
