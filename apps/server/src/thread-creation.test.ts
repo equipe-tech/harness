@@ -71,7 +71,7 @@ const scenario = Effect.gen(function* () {
 
     const request = {
       inputId: InputId.make('first-input'),
-      text: 'Fix the login form\nKeep the copy short.',
+      text: '\n  \nFix the login form\nKeep the copy short.',
       project,
       checkout: { _tag: 'NewWorktree' as const, base: 'main' },
       model: 'stub',

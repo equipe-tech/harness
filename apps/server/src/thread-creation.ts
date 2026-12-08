@@ -78,7 +78,7 @@ export const threadCreationLayer = <E>(
               project,
               base: choice.base,
               root: worktrees(project),
-              slug: worktreeSlug(text.split('\n', 1)[0] ?? ''),
+              slug: worktreeSlug(text.trimStart().split('\n', 1)[0] ?? ''),
               reserved: reclaim.reserved,
             }).pipe(Effect.mapError(rejected('Unavailable')))
 
