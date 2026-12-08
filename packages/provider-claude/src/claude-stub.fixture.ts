@@ -16,14 +16,16 @@ if (process.argv.includes('--version')) {
 }
 
 if (process.argv.includes('auth') && process.argv.includes('login')) {
+  if (process.env.STUB_LOGIN_PID_FILE) {
+    await Bun.write(process.env.STUB_LOGIN_PID_FILE, String(process.pid))
+  }
+
   await Bun.write(
     Bun.stdout,
     'If the browser did not open, visit:\nhttps://claude.ai/oauth/authorize?stub=1\n',
   )
 
   if (process.env.STUB_LOGIN_PID_FILE) {
-    await Bun.write(process.env.STUB_LOGIN_PID_FILE, String(process.pid))
-
     await new Promise(() => {})
   }
 
