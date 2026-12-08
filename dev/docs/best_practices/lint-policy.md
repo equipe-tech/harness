@@ -17,6 +17,8 @@ Both presets are npm dependencies. Update them through the lockfile, not by copy
 - The root configuration adds `complexity`, `typescript/consistent-type-assertions` with `assertionStyle: never`, and the global `landmines` rules.
 - Global `landmines` rules cover comments, test placement and names, package exports, GitHub scripts, file length, statement padding, hex encoding, container queries, and silent catches.
 - Test files, fixtures, test utilities, and `test/` directories also enforce the `landmines` test rules: no test doubles, fixed sleeps, flake masking, conditional expectations, cold starts, or unsignaled polls.
+- Production files in `apps/` and `packages/` reject `process.env`, `Bun.env`, and `Date.now`. Package `scripts/` directories are entry points and stay exempt.
+- Test files reject `Bun.sleep` and `Schedule.spaced`. A `*.test-utils.ts` module can use `Schedule.spaced` to poll state that emits no signal.
 - `scripts/` and `dev/` allow `console` and a higher complexity limit.
 - Lint ignores `repos/`, `docs/`, `.agents/`, `.claude/`, and build output.
 
@@ -24,6 +26,8 @@ Both presets are npm dependencies. Update them through the lockfile, not by copy
 
 - The root configuration redeclares `typescript/await-thenable` without options. `bun lint` rejects the `allowMixedPromiseArrays` option that `@nkzw/oxlint-config` sets.
 - `landmines/no-scripts-directory` and `landmines/package-scripts` stay off. The check gate and hooks live in `scripts/`, and package scripts run TypeScript entrypoints with `bun`.
+- `git-checkout.ts` and `command-sessions.ts` read `process.env` to give a child process the environment of its parent.
+- `preview-workspace.ts` reads `Date.now` once to date the demo data.
 
 Never add an assertion or a comment merely to satisfy a lint rule.
 Fix a violation instead of exempting its file.

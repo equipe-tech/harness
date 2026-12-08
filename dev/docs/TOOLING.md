@@ -31,6 +31,11 @@ bun run test
 - Formatting with `bun fmt --check`, configured by [`.oxfmtrc.json`](../../.oxfmtrc.json).
 - Browser type checks with `bun check --project apps/web/tsconfig.json`. The web project enables DOM types without changing Bun's server types.
 - Lint and type checks in one pass with `bun lint --type-aware --type-check --max-warnings 0`, configured by [`oxlint.config.ts`](../../oxlint.config.ts) and [`tsconfig.json`](../../tsconfig.json).
+- Import checks with [`unimported.ts`](../scripts/unimported.ts). It reports an export, a package entrypoint, or a dependency that nothing imports.
+- Duplicate checks with [`duplicate-declarations.ts`](../scripts/duplicate-declarations.ts). It reports a function that two files of one package declare with the same text, and a selector that a stylesheet opens twice.
+
+`unimported.ts` also reports an export that only tests use and its own module never calls.
+Both checks read source text, so they follow the formatter's layout and compare production files and test files separately.
 
 `bun run test` runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order.
 No suite retries a failed test.

@@ -64,11 +64,13 @@ The Wonder file `Harness · Shell` is the source for the visual system. Its `Sys
 - Use a token for every color, size, space, and radius that the System defines. Never add a token that the Wonder file does not have.
 - Status colors mark the state of an agent or a pull request only. Every other element is gray.
 - The server blocks inline styles. Express a state with a class or an attribute.
+- Check each new or changed view at a width of 360 pixels. Long text must wrap or truncate, and every control must stay reachable.
 
 ## Layers
 
 - A component provides its own domain Layers with `Component.provide`. The plain name is the provided component.
-- The bare component takes the `NoDeps` suffix, such as `NotePageNoDeps`, for tests.
+- The bare component takes the `NoDeps` suffix, such as `NotePageNoDeps`, for tests. Export it when a test imports it.
+- A Mount or Command that acquires a resource releases it in its finalizer, including on interruption. Examples are an object URL, an audio context, and a child process.
 - An entry module defines no components and provides only platform Layers, such as the router, the HTTP client, and logging.
 - The root component provides stateful services whose lifetime it owns, such as a session.
 

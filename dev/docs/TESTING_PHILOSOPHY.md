@@ -58,8 +58,11 @@ Treat time as data. Prove the state after a deadline, not that the machine waite
 - Force interleavings with `Deferred` gates, not fixed sleeps.
 - Assert the final invariant in a race and accept every loser outcome that the contract allows.
 - Start processes and runtimes in `beforeAll`, record their results, and keep only assertions in the test body.
+- A stub process writes every file that the test reads before it prints the output that the test waits for.
+- Pass an explicit locale and time zone to each formatter under test. Never depend on the host settings.
 
 `landmines` enforces the statically checkable parts in test files: fixed sleeps, flake masking, elapsed-time bounds, conditional expectations, cold starts, and unsignaled polls.
+The root configuration also rejects `Bun.sleep` in test files and `Schedule.spaced` outside a `*.test-utils.ts` module.
 
 ## Test anti-patterns
 
@@ -70,7 +73,7 @@ Reject tests and fixtures that:
 - Make vacuous assertions, such as `expect(true)`, a bare `toBeDefined()`, or an unargumented `toThrow()`.
 - Branch inside a parameterized body instead of one focused case per distinct behavior.
 - Copy inventories, registries, or exact counts, pin constants or defaults, or test third-party library behavior.
-- Add test-only production exports or test-only globals.
+- Add test-only production exports or test-only globals. [`unimported.ts`](../scripts/unimported.ts) rejects an export that only tests use and its own module never calls.
 - Count internal work or assert wall-clock timing.
 
 ## Prove that a test can fail

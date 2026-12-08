@@ -44,6 +44,8 @@ Skills live in `.agents/skills`. `.claude/skills` points to the same source.
 - Use English for identifiers, file names, types, domain values, and developer documentation.
 - Name production modules after the concrete concept they own. Never create generic `utils`, `helpers`, `common`, or `misc` modules.
 - Reuse or generalize existing logic before creating a parallel implementation.
+- When a file reaches the line limit, move one responsibility into a named module. Never compress statements to fit.
+- Export a name only when another file imports it. `bun run verify` rejects unimported exports and duplicate function declarations.
 - Never write code comments without an explicit request. `landmines/no-comments` enforces this.
 - Use a plain hyphen, never an em dash.
 
