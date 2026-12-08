@@ -557,9 +557,10 @@ test('opens the conversation at its start time and follows each new user turn', 
 const holdsImages = (node: Locator.Node): boolean =>
   node.props?.['attachments'] !== undefined || (node.children ?? []).some(holdsImages)
 
-test('shows sent images outside the bubble and leaves out the bubble of an image-only message', () => {
+test('shows sent images outside the bubble and keeps a bubble only for text or mentions', () => {
   const bubble = Locator.className('message-user')
   const sent = HtmlLocator.role('group', { name: 'User' })
+  const blankName = { ...imageAttachment, name: ' ' }
 
   const view = scene({
     ...thread,
@@ -580,17 +581,35 @@ test('shows sent images outside the bubble and leaves out the bubble of an image
         sentAt: null,
         attachments: [imageAttachment],
       },
+      {
+        _tag: 'Message',
+        sequence: 6,
+        role: 'User',
+        text: ' ',
+        sentAt: null,
+        attachments: [blankName],
+        mentions: [{ start: 0, end: 1, target: { _tag: 'Image', attachmentId: blankName.id } }],
+      },
     ],
   })
     .expect(sent)
+    .toHaveCount(3)
+    .expect(bubble)
     .toHaveCount(2)
-    .expect(bubble)
-    .toHaveCount(1)
-    .expect(bubble)
-    .toHaveText('Here is the reopen screen.')
 
-  expect(view.all(sent).map(holdsImages)).toEqual([true, true])
-  expect(view.all(bubble).map(holdsImages)).toEqual([false])
+  expect(view.all(sent).map(holdsImages)).toEqual([true, true, true])
+  expect(view.all(bubble).map(holdsImages)).toEqual([false, false])
+
+  expect(
+    view
+      .all(bubble)
+      .map((message) =>
+        message.children?.map((child) => (child.props === undefined ? child.text : child.props)),
+      ),
+  ).toEqual([
+    ['Here is the reopen screen.'],
+    [{ thread: id, attachmentId: blankName.id, label: ' ' }],
+  ])
 })
 
 test('draws a chip only over each mention range and keeps typed text around them', () => {
