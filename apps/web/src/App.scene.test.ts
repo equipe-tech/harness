@@ -297,7 +297,7 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
   })
 })
 
-test('sends an image without text on Enter and offers Send instead of Stop for an open run', () => {
+test('keeps Stop for an open run until an image without text uploads, then sends it on Enter', () => {
   const image = png('chart.png')
   const stop = HtmlLocator.role('button', { name: 'Stop run' })
   const send = HtmlLocator.role('button', { name: 'Send message' })
@@ -309,12 +309,14 @@ test('sends an image without text on Enter and offers Send instead of Stop for a
     .expectMount(PreviewImage({ file: image }))
     .expectExact(UploadImage)
     .expect(stop)
-    .toBeAbsent()
+    .toBeDisabled(false)
     .expect(send)
-    .toBeDisabled()
+    .toBeAbsent()
     .resolve(UploadImage, uploaded(image.name, 'd'))
     .expect(send)
     .toBeDisabled(false)
+    .expect(stop)
+    .toBeAbsent()
     .keydown(draft, 'Enter')
     .expectExact(SendThreadInput)
 
