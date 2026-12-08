@@ -45,10 +45,47 @@ const remedies: Record<Unimported['rule'], string> = {
 const word = (name: string) =>
   new RegExp(String.raw`(?<![\w$])${name.replaceAll('$', String.raw`\$`)}(?![\w$])`, 'gu')
 
-const specifiers = (text: string) =>
-  [...text.matchAll(/(?:\bfrom |\bimport\(|^import )'([^']+)'/gmu)].flatMap(([, specifier]) =>
-    specifier === undefined ? [] : [specifier],
-  )
+type Import = {
+  readonly specifier: string
+  readonly names: ReadonlyArray<string>
+  readonly all: boolean
+}
+
+type Importer = Import & { readonly file: SourceFile }
+
+type Parsed = { readonly file: SourceFile; readonly imports: ReadonlyArray<Import> }
+
+const listed = (clause: string) =>
+  clause
+    .slice(clause.indexOf('{') + 1, clause.lastIndexOf('}'))
+    .split(',')
+    .map((entry) =>
+      entry
+        .trim()
+        .replace(/^type\s+/u, '')
+        .split(/\s+as\s+/u),
+    )
+    .flatMap(([local = '', exported = local]) => (local === '' ? [] : [{ local, exported }]))
+
+const imports = (text: string): ReadonlyArray<Import> => [
+  ...[
+    ...text.matchAll(
+      /^(?:import|export)\s+(?:type\s+)?((?:[\w$]+|\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})(?:\s*,\s*(?:\*\s+as\s+[\w$]+|\{[^}]*\}))?)\s+from\s+'([^']+)'/gmu,
+    ),
+  ].map(([, clause = '', specifier = '']) => ({
+    specifier,
+    names: clause.includes('{') ? listed(clause).map(({ local }) => local) : [],
+    all: clause.includes('*'),
+  })),
+  ...[...text.matchAll(/^import\s+'([^']+)'/gmu)].map(([, specifier = '']) => ({
+    specifier,
+    names: [],
+    all: false,
+  })),
+  ...[...text.matchAll(/\bimport(?:\.meta\.resolve)?\(\s*'([^']+)'/gu)].map(
+    ([, specifier = '']) => ({ specifier, names: [], all: true }),
+  ),
+]
 
 const pattern = (entries: Record<string, string> | undefined, key: string) => {
   for (const [from, to] of Object.entries(entries ?? {})) {
@@ -87,52 +124,42 @@ const resolver =
     return home === undefined || target === undefined ? undefined : join(home.directory, target)
   }
 
-const exportedNames = (text: string) => {
-  const declared = [
-    ...text.matchAll(
-      /^export (?:declare )?(?:async )?(?:const|let|function\*?|class|type|interface|enum) ([A-Za-z_$][\w$]*)/gmu,
+const declaration = String.raw`^(?:export )?(?:declare )?(?:async )?(?:const|let|function\*?|class|type|interface|enum) `
+
+const exportClause = /^export (?:type )?\{([^}]*)\}( from '[^']+')?/gmu
+
+const exportedNames = (text: string) =>
+  new Map<string, string | undefined>([
+    ...[...text.matchAll(new RegExp(`${declaration}([A-Za-z_$][\\w$]*)`, 'gmu'))].flatMap(
+      ([statement, name = '']) => (statement.startsWith('export ') ? [[name, name] as const] : []),
     ),
-  ].flatMap(([, name]) => (name === undefined ? [] : [name]))
+    ...[...text.matchAll(exportClause)].flatMap(([clause, , forwarded]) =>
+      listed(clause).map(
+        ({ local, exported }) => [exported, forwarded === undefined ? local : undefined] as const,
+      ),
+    ),
+  ])
 
-  const listed = [...text.matchAll(/^export (?:type )?\{([^}]*)\}(?! from)/gmu)].flatMap(
-    ([, names]) =>
-      (names ?? '')
-        .split(',')
-        .map(
-          (name) =>
-            name
-              .trim()
-              .replace(/^type /u, '')
-              .split(' as ')
-              .at(-1) ?? '',
-        )
-        .filter((name) => name !== ''),
-  )
+const internalUses = (text: string, name: string) => {
+  const body = text.replaceAll(exportClause, '')
+  const escaped = name.replaceAll('$', String.raw`\$`)
 
-  return new Map(
-    [...new Set([...declared, ...listed])].map((name) => [
-      name,
-      declared.filter((other) => other === name).length,
-    ]),
+  return (
+    (body.match(word(name)) ?? []).length -
+    (body.match(new RegExp(`${declaration}${escaped}(?![\\w$])`, 'gmu')) ?? []).length
   )
 }
 
-const importsAll = (text: string, specifier: string) =>
-  text.includes(`* as `) && new RegExp(`\\* as [\\w$]+ from '${specifier}'`, 'u').test(text)
-
-const importers = ({ files, packages }: Workspace) => {
+const importers = (parsed: ReadonlyArray<Parsed>, packages: ReadonlyArray<WorkspacePackage>) => {
   const resolve = resolver(packages)
-  const byTarget = new Map<string, Array<{ readonly file: SourceFile; readonly all: boolean }>>()
+  const byTarget = new Map<string, Array<Importer>>()
 
-  for (const file of files) {
-    for (const specifier of new Set(specifiers(file.text))) {
-      const target = resolve(file.path, specifier)
+  for (const { file, imports: found } of parsed) {
+    for (const entry of found) {
+      const target = resolve(file.path, entry.specifier)
 
       if (target !== undefined && target !== file.path) {
-        byTarget.set(target, [
-          ...(byTarget.get(target) ?? []),
-          { file, all: importsAll(file.text, specifier) },
-        ])
+        byTarget.set(target, [...(byTarget.get(target) ?? []), { ...entry, file }])
       }
     }
   }
@@ -142,20 +169,18 @@ const importers = ({ files, packages }: Workspace) => {
 
 const exportFindings = (
   file: SourceFile,
-  users: ReadonlyArray<{ readonly file: SourceFile; readonly all: boolean }>,
+  users: ReadonlyArray<Importer>,
 ): ReadonlyArray<Unimported> =>
-  [...exportedNames(file.text)].flatMap(([name, declarations]): ReadonlyArray<Unimported> => {
-    const used = users.filter((user) => user.all || word(name).test(user.file.text))
+  [...exportedNames(file.text)].flatMap(([name, local]): ReadonlyArray<Unimported> => {
+    const used = users.filter((user) => user.all || user.names.includes(name))
     const finding = (rule: Unimported['rule']) => [{ rule, path: file.path, name }]
 
     if (used.length === 0) {
       return finding('Export')
     }
 
-    const ownUses = (file.text.match(word(name)) ?? []).length - declarations
-
     return !isTestFile(file.path) &&
-      ownUses <= 0 &&
+      (local === undefined || internalUses(file.text, local) <= 0) &&
       used.every((user) => isTestFile(user.file.path))
       ? finding('TestOnlyExport')
       : []
@@ -167,28 +192,29 @@ const entrypointFindings = (
 ): ReadonlyArray<Unimported> =>
   Object.entries(manifest.exports ?? {}).flatMap(([name, target]) =>
     (byTarget.get(join(directory, target)) ?? []).some(
-      ({ file }) => !file.path.startsWith(`${directory}/`),
+      ({ file, specifier }) =>
+        !file.path.startsWith(`${directory}/`) && specifier === `${manifest.name}${name.slice(1)}`,
     )
       ? []
       : [{ rule: 'Entrypoint', path: `${directory}/package.json`, name }],
   )
 
-const unreferenced = (
-  files: ReadonlyArray<SourceFile>,
-  dependencies: Record<string, string> = {},
-) =>
+const unreferenced = (parsed: ReadonlyArray<Parsed>, dependencies: Record<string, string> = {}) =>
   Object.keys(dependencies).filter(
-    (name) => !files.some(({ text }) => new RegExp(`'${name}['/]`, 'u').test(text)),
+    (name) =>
+      !parsed.some(({ imports: found }) =>
+        found.some(({ specifier }) => specifier === name || specifier.startsWith(`${name}/`)),
+      ),
   )
 
 const dependencyFindings = (
   { directory, manifest }: WorkspacePackage,
-  files: ReadonlyArray<SourceFile>,
+  parsed: ReadonlyArray<Parsed>,
 ): ReadonlyArray<Unimported> => {
-  const own = files.filter(({ path }) => path.startsWith(`${directory}/`))
+  const own = parsed.filter(({ file }) => file.path.startsWith(`${directory}/`))
 
   const production = own.filter(
-    ({ path }) => !isTestFile(path) && !path.startsWith(`${directory}/scripts/`),
+    ({ file }) => !isTestFile(file.path) && !file.path.startsWith(`${directory}/scripts/`),
   )
 
   return [
@@ -198,13 +224,14 @@ const dependencyFindings = (
 }
 
 export const unimported = (workspace: Workspace): ReadonlyArray<Unimported> => {
-  const byTarget = importers(workspace)
+  const parsed = workspace.files.map((file) => ({ file, imports: imports(file.text) }))
+  const byTarget = importers(parsed, workspace.packages)
 
   return [
     ...workspace.files.flatMap((file) => exportFindings(file, byTarget.get(file.path) ?? [])),
     ...workspace.packages.flatMap((entry) => [
       ...entrypointFindings(entry, byTarget),
-      ...dependencyFindings(entry, workspace.files),
+      ...dependencyFindings(entry, parsed),
     ]),
   ]
 }
