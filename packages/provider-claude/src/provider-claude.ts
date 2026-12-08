@@ -4,7 +4,7 @@ import {
   ProviderError,
   readRequestImages,
 } from '@harness/agent-loop/model-provider'
-import type { ModelRequest, RequestImages } from '@harness/agent-loop/model-provider'
+import type { ModelRequest, ProviderEvent, RequestImages } from '@harness/agent-loop/model-provider'
 import type { ThreadId } from '@harness/contracts/ids'
 import {
   Clock,
@@ -19,7 +19,7 @@ import {
 } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
-import { defaultAccountsDirectory, makeClaudeAccounts } from './claude-accounts.ts'
+import { defaultAccountsDirectory, makeClaudeAccounts, readAccount } from './claude-accounts.ts'
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
@@ -140,7 +140,8 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       return Effect.fail(error)
     })
 
-  const launchFor = (directory: string | undefined) => ({
+  const launchFor = (directory: string | undefined, bound = Option.none<string>()) => ({
+    bound,
     directory,
     launchCommand:
       directory === undefined
@@ -150,7 +151,15 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   const accountLaunch = (request: ModelRequest) =>
     Option.match(request.account, {
-      onNone: () => Effect.succeed(launchFor(undefined)),
+      onNone: () =>
+        readAccount(spawner, command, undefined).pipe(
+          Effect.map((found) =>
+            launchFor(
+              undefined,
+              Option.map(found, ({ id }) => id),
+            ),
+          ),
+        ),
       onSome: (id) =>
         accounts
           .find(id)
@@ -165,7 +174,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
 
   const serve = Effect.fnUntraced(function* (request: ModelRequest) {
     const { threadId } = request
-    const { directory, launchCommand } = yield* accountLaunch(request)
+    const { bound, directory, launchCommand } = yield* accountLaunch(request)
 
     yield* acquire(threadId)
 
@@ -319,14 +328,24 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       hasRequestImages(request.messages),
     )
 
+    const scoped = (account: string) =>
+      Stream.map(episode, (event) =>
+        event._tag === 'QuotaObserved'
+          ? { ...event, observation: { ...event.observation, account } }
+          : event,
+      )
+
     return Option.match(request.account, {
-      onNone: () => episode,
-      onSome: (account) =>
-        Stream.map(episode, (event) =>
-          event._tag === 'QuotaObserved'
-            ? { ...event, observation: { ...event.observation, account } }
-            : event,
-        ),
+      onSome: scoped,
+      onNone: () =>
+        Option.match(bound, {
+          onNone: () => episode,
+          onSome: (account) =>
+            Stream.concat(
+              Stream.succeed<ProviderEvent>({ _tag: 'AccountBound', account }),
+              scoped(account),
+            ),
+        }),
     })
   })
 

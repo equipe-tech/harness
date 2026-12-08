@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { ToolCallId } from '@harness/contracts/ids'
+import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Option, Result, Stream } from 'effect'
 import type { Schema } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
@@ -856,13 +856,17 @@ test('lists Claude accounts per configuration directory and launches a bound req
             request([user('follow-up')], { account: Option.some('removed-account') }),
           ).pipe(Effect.flip)
 
+          const unbound = yield* readEvents(
+            request([user('follow-up')], { threadId: ThreadId.make('unbound-thread') }),
+          )
+
           yield* Effect.promise(() => Bun.write(join(second, 'stub-email'), 'third@example.com'))
 
           const replaced = yield* readEvents(
             request([user('follow-up')], { account: Option.some(bound?.id ?? '') }),
           ).pipe(Effect.flip)
 
-          return { accounts, bound, events, missing, replaced }
+          return { accounts, bound, events, missing, unbound, replaced }
         }).pipe(Effect.provide(TestClock.layer())),
         stubLayer({
           accountsDirectory: root,
@@ -884,9 +888,22 @@ test('lists Claude accounts per configuration directory and launches a bound req
       ),
     ).toEqual([observed.output.bound?.id, observed.output.bound?.id, observed.output.bound?.id])
 
+    const defaultAccount = observed.output.accounts[0]?.id
+
+    expect(
+      observed.output.unbound.flatMap((event) =>
+        event._tag === 'AccountBound'
+          ? [event.account]
+          : event._tag === 'QuotaObserved'
+            ? [event.observation.account]
+            : [],
+      ),
+    ).toEqual([defaultAccount, defaultAccount, defaultAccount, defaultAccount])
+
+    expect(observed.output.unbound[0]?._tag).toBe('AccountBound')
     expect(observed.output.missing).toMatchObject({ reason: 'AccountChanged' })
     expect(observed.output.replaced).toMatchObject({ reason: 'AccountChanged' })
-    expect(observed.log.match(/"launch":/g)).toHaveLength(1)
+    expect(observed.log.match(/"launch":/g)).toHaveLength(2)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -53,7 +53,11 @@ const observeChildren = () => {
         real.spawn(command).pipe(
           Effect.tap((child) =>
             Effect.sync(() => {
-              if (ChildProcess.isStandardCommand(command) && !command.args.includes('--version')) {
+              if (
+                ChildProcess.isStandardCommand(command) &&
+                !command.args.includes('--version') &&
+                !command.args.includes('auth')
+              ) {
                 const promptFile = command.args[command.args.indexOf('--system-prompt-file') + 1]
 
                 children.push({
