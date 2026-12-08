@@ -5,7 +5,7 @@ import {
   ImageMediaType,
   InputAttachment,
 } from '@harness/contracts/input-attachment'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { hasInputContent, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Array, Equivalence, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
@@ -67,6 +67,11 @@ type AttachmentDraft = {
 
 export const isUploading = (draft: Pick<AttachmentDraft, 'images'>) =>
   draft.images.some(DraftImage.is('Uploading'))
+
+export const hasSendableContent = (draft: {
+  readonly text: string
+  readonly images: ReadonlyArray<DraftImage>
+}) => hasInputContent(draft.text, draft.images.length)
 
 export const isFull = (draft: Pick<AttachmentDraft, 'images'>) =>
   draft.images.length >= attachmentCountLimit

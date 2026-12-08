@@ -20,7 +20,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
-import { isFull, isUploading } from '../attachment-draft.ts'
+import { hasSendableContent, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, ImageKey } from '../attachment-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
@@ -399,7 +399,9 @@ const liveComposer = <M>(
         controls.images,
         [
           controls.running ||
-          (controls.stop !== undefined && controls.text.trim().length === 0 && !controls.sending)
+          (controls.stop !== undefined &&
+            !hasSendableContent({ text: controls.text, images: controls.images.images }) &&
+            !controls.sending)
             ? stopButton(h, {
                 stopping: controls.stopping,
                 primary: controls.running,

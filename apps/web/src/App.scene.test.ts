@@ -297,6 +297,35 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
   })
 })
 
+test('sends an image without text on Enter and offers Send instead of Stop for an open run', () => {
+  const image = png('chart.png')
+  const stop = HtmlLocator.role('button', { name: 'Stop run' })
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+
+  const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
+    .expect(send)
+    .toBeAbsent()
+    .fire(draft, 'paste', { text: '', files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .expect(stop)
+    .toBeAbsent()
+    .expect(send)
+    .toBeDisabled()
+    .resolve(UploadImage, uploaded(image.name, 'd'))
+    .expect(send)
+    .toBeDisabled(false)
+    .keydown(draft, 'Enter')
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toEqual({
+    id,
+    inputId: expect.any(String),
+    text: '',
+    attachmentIds: [uploaded(image.name, 'd').id],
+  })
+})
+
 test('leaves a paste of text and an image to the message field', () => {
   scene({ ...thread, imageInput: true })
     .fire(draft, 'paste', { text: 'Q3 total', files: [png('cells.png')] })

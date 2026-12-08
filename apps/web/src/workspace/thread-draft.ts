@@ -2,7 +2,12 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-import { attachmentDraftFields, emptyAttachments, isUploading } from './attachment-draft.ts'
+import {
+  attachmentDraftFields,
+  emptyAttachments,
+  hasSendableContent,
+  isUploading,
+} from './attachment-draft.ts'
 import { inputRetry } from './input-retry.ts'
 
 export const ThreadDraft = Schema.Struct({
@@ -36,6 +41,6 @@ export const editedText = (draft: ThreadDraft, text: string): ThreadDraft => ({
 })
 
 export const draftBlocked = (draft: ThreadDraft, busy: boolean) =>
-  busy || draft.sending || isUploading(draft) || draft.text.trim().length === 0
+  busy || draft.sending || isUploading(draft) || !hasSendableContent(draft)
 
 export const retriedThreadInput = inputRetry(SubmitThreadInput)
