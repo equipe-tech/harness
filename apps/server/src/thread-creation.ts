@@ -211,10 +211,7 @@ export const threadCreationLayer = <E>(
             return { id, mentions }
           })
 
-          return yield* request.checkout._tag === 'Worktree' ||
-          request.checkout._tag === 'NewWorktree'
-            ? reclaim.exclusive(placed)
-            : placed
+          return yield* reclaim.exclusive(placed)
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
       const create = (request: CreateThread) =>

@@ -174,6 +174,15 @@ const scenario = Effect.gen(function* () {
 
   const currentPrompt = Option.getOrThrow(yield* threads.find(currentThread)).systemPrompt
 
+  const manualThread = yield* rpc.CreateThread({
+    ...create,
+    inputId: InputId.make('manual-skilled'),
+    text: 'Run /manual now',
+    mentions: [skill('Personal', 'manual')],
+  })
+
+  const manualHistory = yield* store.read(manualThread)
+
   yield* fs.remove(join(directory, '.agents'), { recursive: true })
 
   return {
@@ -193,6 +202,7 @@ const scenario = Effect.gen(function* () {
     worktree,
     systemPrompt,
     currentPrompt,
+    manualHistory,
     home,
     worktreeHistory: yield* store.read(worktreeThread),
   }
@@ -285,6 +295,27 @@ test('lists a project skill instead of a personal skill with the same name', () 
 
   expect(currentPrompt).toContain(`<location>${path}</location>`)
   expect(currentPrompt).not.toContain(join(home, '.agents', 'skills', 'testing'))
+})
+
+test('stores the path of a mentioned skill that the catalog leaves out', () => {
+  const { currentPrompt, manualHistory, home } = observed
+
+  expect(currentPrompt).not.toContain('<name>manual</name>')
+
+  expect(manualHistory.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([
+    {
+      mentions: [
+        {
+          target: {
+            _tag: 'Skill',
+            name: 'manual',
+            source: 'Personal',
+            path: location(home, 'manual'),
+          },
+        },
+      ],
+    },
+  ])
 })
 
 test('rejects a retry of a saved input that changes only the skill source', () => {
