@@ -233,3 +233,42 @@ test('sends an image chip as a mention and retries it with the same input ID', (
 
   expect(retried).toEqual(sent)
 })
+
+test('sends a fresh input ID when a retry moves only the image mention', () => {
+  const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
+  const key = ImageKey.make('pasted')
+  const name = imageUpload.name
+  const label = `${name} or ${name}`
+  const chip = ChipTarget.Image({ key, file: imageFile })
+  const second = name.length + 4
+
+  const chipAt = (start: number) =>
+    AppMessage.EditedDraft({
+      id,
+      message: { text: label, mentions: [{ start, end: start + name.length, target: chip }] },
+    })
+
+  story.send(chipAt(0))
+
+  story.expectExact(UploadImage).resolve(UploadImage, imageAttachment)
+
+  submit(story, first)
+
+  story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+
+  story.send(chipAt(second))
+
+  expect(submit(story, 'second-input')).toEqual({
+    id,
+    inputId: InputId.make('second-input'),
+    text: label,
+    attachmentIds: [imageAttachment.id],
+    mentions: [
+      {
+        start: second,
+        end: second + name.length,
+        target: { _tag: 'Image', attachmentId: imageAttachment.id },
+      },
+    ],
+  })
+})
