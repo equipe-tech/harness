@@ -66,7 +66,19 @@ describe('foundTrigger', () => {
       foundTrigger(plain('Pay $100 now'), at(6)),
       foundTrigger(plain('$1,200.50'), at(9)),
       foundTrigger(plain('It costs $3.'), at(12)),
-    ]).toEqual([undefined, undefined, undefined, undefined, undefined])
+      foundTrigger(plain('"Budget $100"'), at(12)),
+      foundTrigger(plain('“Budget $100”'), at(12)),
+      foundTrigger(plain("'Budget $100'"), at(12)),
+    ]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ])
   })
 
   test('decides a long pasted $ word in linear time', () => {
