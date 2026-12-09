@@ -4,10 +4,12 @@
   "type": "module",
   "exports": {
     "./github-connection": "./src/github-connection.ts",
+    "./github-repositories": "./src/github-repositories.ts",
     "./ids": "./src/ids.ts",
     "./input-attachment": "./src/input-attachment.ts",
     "./mention": "./src/mention.ts",
     "./mention-sources": "./src/mention-sources.ts",
+    "./project-folders": "./src/project-folders.ts",
     "./provider-account": "./src/provider-account.ts",
     "./provider-quota": "./src/provider-quota.ts",
     "./question": "./src/question.ts",

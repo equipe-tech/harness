@@ -950,6 +950,365 @@ textarea:focus-visible {
 .folder-row .menu-meta {
   color: var(--ink-text-faint);
 }
+.github-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.clone-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.clone-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height-sm);
+  padding-inline: 10px;
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: var(--control-field);
+  color: var(--ink-text-faint);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  transition: box-shadow 150ms var(--ease-out);
+}
+.clone-field:hover,
+.clone-field:focus-within,
+.clone-field:focus-visible {
+  outline: 0;
+  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--control-field-ring);
+}
+.clone-field > .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.clone-owner {
+  flex: none;
+  width: 168px;
+}
+.clone-owner-trigger {
+  width: 100%;
+  color: var(--ink-text);
+  cursor: pointer;
+}
+.clone-owner-trigger > .github-mark {
+  color: var(--ink-text-muted);
+}
+.clone-owner-trigger > .truncate {
+  flex: 1;
+  text-align: start;
+}
+.menu.clone-owner-menu {
+  width: 200px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.clone-search {
+  flex: 1;
+  min-width: 0;
+}
+.clone-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink-text);
+  font: inherit;
+}
+.clone-search-input::placeholder {
+  color: var(--control-placeholder);
+}
+.repository-list {
+  display: flex;
+  flex-direction: column;
+  height: 248px;
+  padding: var(--space-1);
+  overflow-y: auto;
+  border-radius: var(--rounded-lg);
+  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--edge-default);
+  scrollbar-width: thin;
+}
+.repository-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: var(--space-10);
+  padding-inline: 10px;
+  border-radius: var(--rounded-md);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  cursor: pointer;
+  user-select: none;
+}
+.repository-row:hover {
+  background: var(--state-hover);
+}
+.repository-row[aria-selected='true'] {
+  background: var(--state-selected);
+}
+.repository-row > .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-text-muted);
+}
+.repository-name {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  min-width: 0;
+}
+.repository-owner {
+  flex: none;
+  color: var(--ink-text-faint);
+}
+.repository-repo {
+  min-width: 0;
+  font-weight: var(--type-weight-medium);
+}
+.repository-meta {
+  flex: none;
+  color: var(--ink-text-faint);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+.repository-updated {
+  min-width: 52px;
+  white-space: nowrap;
+  text-align: end;
+}
+.repository-trailing {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  width: 44px;
+}
+.repository-trailing > .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-text);
+}
+.repository-message {
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  flex-direction: row;
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.repository-message > .icon {
+  width: 14px;
+  height: 14px;
+}
+.repository-message-alert {
+  color: var(--control-destructive-ink);
+}
+.repository-message-delayed > * {
+  animation: delayed-appear 150ms var(--ease-out) 400ms both;
+}
+@keyframes delayed-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.clone-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--rounded-lg);
+  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--edge-default);
+}
+.clone-notice > .icon {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: var(--status-waiting);
+}
+.clone-notice-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.clone-notice-title {
+  font-size: var(--type-small-size);
+  font-weight: var(--type-weight-medium);
+  line-height: var(--type-small-leading);
+}
+.clone-notice-text {
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.clone-notice-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.clone-connect {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-8) var(--space-4);
+  border-radius: var(--rounded-lg);
+  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--edge-default);
+  text-align: center;
+}
+.clone-connect > .github-mark {
+  width: var(--space-6);
+  height: var(--space-6);
+  margin-bottom: var(--space-2);
+  color: var(--ink-text-muted);
+}
+.clone-connect > .button {
+  margin-top: var(--space-3);
+}
+.clone-destination {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.clone-destination-label {
+  flex: none;
+  width: 72px;
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.clone-path-field {
+  flex: 1;
+  min-width: 0;
+}
+.clone-machine {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.clone-machine > .icon {
+  width: 14px;
+  height: 14px;
+}
+.clone-error {
+  padding-inline-start: calc(72px + var(--space-3));
+  color: var(--control-destructive-ink);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.clone-path {
+  color: var(--ink-text-muted);
+  font: var(--type-weight-regular) var(--type-mini-size) / var(--type-mini-leading) var(--type-mono);
+}
+.clone-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.clone-progress-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.clone-progress-header > .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-text-muted);
+}
+.clone-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.clone-step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.clone-step[data-state='pending'] {
+  color: var(--ink-text-faint);
+}
+.clone-step-dot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: var(--rounded-full);
+  box-shadow: inset 0 0 0 1.5px var(--edge-default);
+}
+.clone-step[data-state='active'] .clone-step-dot {
+  box-shadow: inset 0 0 0 1.5px var(--status-running);
+}
+.clone-step[data-state='active'] .clone-step-dot::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: var(--rounded-full);
+  background: var(--status-running);
+}
+.clone-step-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+.clone-step-title {
+  font-weight: var(--type-weight-medium);
+}
+.clone-step-detail {
+  color: var(--ink-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.clone-progress-track {
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--rounded-full);
+  background: var(--control-field);
+}
+.clone-progress-fill {
+  width: var(--clone-progress, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--status-running);
+  transition: width 200ms var(--ease-out);
+}
+.clone-failed {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.clone-failed > .icon {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  margin-top: 1px;
+  color: var(--control-destructive-ink);
+}
 .settings-folder-row .settings-row-control {
   flex: 0 1 300px;
   min-width: 0;

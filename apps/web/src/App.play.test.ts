@@ -18,6 +18,7 @@ import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import {
   AccountSignInStream,
+  CloneRepositoryStream,
   GitHubSignInStream,
   ThreadWatch,
   WorkspaceWatch,
@@ -140,6 +141,7 @@ const app = (
         Layer.succeed(WorkspaceWatch, workspace),
         Layer.succeed(AccountSignInStream, () => Stream.never),
         Layer.succeed(GitHubSignInStream, Stream.never),
+        Layer.succeed(CloneRepositoryStream, () => Stream.never),
         RememberThread.toLayer(() => Effect.void),
         store,
       ),

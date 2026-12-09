@@ -2,6 +2,7 @@ import type { ProjectChoice } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
 import type { ProjectSource } from '../project-sources.ts'
+import { CloneRepositoryDialog } from './CloneRepositoryDialog.ts'
 import { OpenFolderDialog } from './OpenFolderDialog.ts'
 
 type SourceEvents<M> = {
@@ -20,6 +21,8 @@ export const projectSourceDialog = <M>(
   }
 
   switch (source) {
+    case 'CloneRepository':
+      return CloneRepositoryDialog(h, { key: source, onEmit })
     case 'OpenFolder':
       return OpenFolderDialog(h, { key: source, onEmit })
   }

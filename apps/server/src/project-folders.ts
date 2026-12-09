@@ -1,5 +1,5 @@
 import { homedir, hostname } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -10,12 +10,14 @@ import type {
   ProjectChoice,
   ProjectDefaults,
   ProjectFolder,
+  ProjectTarget,
 } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { localBranches, readCheckout } from './git-checkout.ts'
+import { expandPath, shownPath } from './home-paths.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const folderLimit = 100
@@ -28,6 +30,7 @@ export class ProjectFolders extends Context.Service<
     readonly add: (path: string) => Effect.Effect<ProjectChoice, WorkspaceError>
     readonly defaults: Effect.Effect<ProjectDefaults, WorkspaceError>
     readonly setDefaultFolder: (path: string) => Effect.Effect<ProjectDefaults, WorkspaceError>
+    readonly inspect: (path: string) => Effect.Effect<ProjectTarget, WorkspaceError>
     readonly checkout: (project: string) => Effect.Effect<ProjectCheckout, WorkspaceError>
   }
 >()('@harness/server/ProjectFolders') {}
@@ -48,22 +51,6 @@ const modelChoice = (model: ModelCapability): ModelChoice => ({
   imageInput: model.imageInput,
   contextWindow: model.contextWindow,
 })
-
-const expandPath = (input: string, home: string) => {
-  if (input === '~' || input.startsWith('~/')) {
-    return join(home, input.slice(1))
-  }
-
-  return resolve(home, input)
-}
-
-const shownPath = (path: string, home: string) => {
-  if (path === home) {
-    return '~'
-  }
-
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
-}
 
 const browseTarget = (input: string, home: string) => {
   const expanded = expandPath(input, home)
@@ -178,6 +165,13 @@ export const localProjectFolders = (
             yield* catalog.saveDefaultFolder(real).pipe(Effect.mapError(unavailable))
 
             return { host: machineName(), folder: shownPath(real, home) }
+          }),
+        inspect: (input) =>
+          Effect.gen(function* () {
+            const path = expandPath(input, home)
+            const exists = yield* fs.exists(path).pipe(Effect.mapError(unavailable))
+
+            return { shown: shownPath(path, home), exists }
           }),
         checkout: (project) =>
           local(

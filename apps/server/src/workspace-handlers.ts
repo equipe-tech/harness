@@ -1,8 +1,9 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Option } from 'effect'
+import { Effect, Layer, Option, Stream } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
+import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
@@ -26,6 +27,7 @@ export const workspaceHandlers = (live: boolean) =>
         const deletion = yield* ThreadDeletion
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
+        const repositories = yield* GitHubRepositories
         const sources = yield* MentionSources
 
         const changed = (id: ThreadId) =>
@@ -64,6 +66,8 @@ export const workspaceHandlers = (live: boolean) =>
           MakeDefaultAccount: accounts.makeDefault,
           SignOutAccount: accounts.signOut,
           GetGitHubStatus: () => github.status,
+          ListGitHubRepositories: () => repositories.list,
+          InspectProjectTarget: ({ path }) => folders.inspect(path),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live
             ? ({ path }) => folders.add(path)
@@ -91,6 +95,7 @@ export const workspaceHandlers = (live: boolean) =>
         const workspace = yield* makeWorkspaceWatch(reader, execution.changes)
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
+        const repositories = yield* GitHubRepositories
 
         return {
           WatchWorkspace: () => workspace,
@@ -98,6 +103,9 @@ export const workspaceHandlers = (live: boolean) =>
           FollowThread: execution.follow,
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,
+          CloneRepository: live
+            ? repositories.clone
+            : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
         }
       }),
     ),

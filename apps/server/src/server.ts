@@ -25,6 +25,7 @@ import {
   verifySession,
 } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
+import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
 import type { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
@@ -176,6 +177,7 @@ type ServeOptions = {
   readonly deletion?: Layer.Layer<ThreadDeletion, never, ThreadExecution>
   readonly accounts?: Layer.Layer<ProviderAccounts>
   readonly github?: Layer.Layer<GitHubConnection>
+  readonly repositories?: Layer.Layer<GitHubRepositories>
   readonly socket?: string
 }
 
@@ -190,6 +192,8 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     deletion: choose(options.deletion, ThreadDeletion.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
+    repositories:
+      options.repositories ?? GitHubRepositories.readOnly({ listedAt: 0, repositories: [] }),
   }
 }
 
@@ -236,13 +240,11 @@ export const serveWorkspace = (options: ServeOptions) =>
 
     const live = expected !== undefined && options.execution !== undefined
 
-    const { execution, creation, archive, deletion, accounts, github } = commandLayers(
-      options,
-      live,
-    )
+    const { execution, creation, archive, deletion, accounts, github, repositories } =
+      commandLayers(options, live)
 
     const runtime = workspaceHandlers(live).pipe(
-      Layer.provide([creation, archive, deletion, accounts, github]),
+      Layer.provide([creation, archive, deletion, accounts, github, repositories]),
       Layer.provideMerge(execution),
       Layer.provide([
         options.workspace,

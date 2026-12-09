@@ -1,11 +1,10 @@
 import { GitHubSignIn, GitHubStatus } from '@harness/contracts/github-connection'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Option, Queue, Schedule, Schema, Semaphore, Stream } from 'effect'
-import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import { ChildProcessSpawner } from 'effect/process'
 
+import { gh, gitHubHost as host } from './github-cli.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-const host = 'github.com'
 
 const signInCode = /\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/u
 
@@ -44,16 +43,6 @@ const gitHubPrompt = (lines: ReadonlyArray<string>) => {
     ? Option.none()
     : Option.some(GitHubSignIn.cases.Prompted.make({ url, code }))
 }
-
-const gh = (command: string, args: ReadonlyArray<string>, output: 'stdout' | 'stderr') =>
-  ChildProcess.make(command, [...args], {
-    extendEnv: true,
-    env: { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
-    stdin: 'ignore',
-    ...(output === 'stdout' ? { stderr: 'ignore' } : { stdout: 'ignore' }),
-    detached: false,
-    killSignal: 'SIGKILL',
-  })
 
 export class GitHubConnection extends Context.Service<
   GitHubConnection,

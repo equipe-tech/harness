@@ -67,7 +67,7 @@ const folderRow = (
         model.error === null
           ? h.span
               .class('settings-row-detail')
-              .children(`Open folder starts here on ${defaults.host}.`)
+              .children(`Open folder and clones start here on ${defaults.host}.`)
           : h.span
               .class('settings-row-error')
               .attr('role', 'alert')

@@ -6,6 +6,7 @@ import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contra
 import { Effect, Layer } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
+import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
 import { previewCases } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
@@ -340,6 +341,11 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
   add: (path) => Effect.succeed(projectChoice(path.replace(/\/+$/u, ''))),
   defaults: Effect.succeed({ host: 'nothing', folder: '~/Workspaces' }),
   setDefaultFolder: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+  inspect: (path) =>
+    Effect.succeed({
+      shown: path,
+      exists: previewFolders.some(({ name }) => path.replace(/\/+$/u, '').endsWith(`/${name}`)),
+    }),
   checkout: (project) =>
     Effect.succeed({
       project,
@@ -352,6 +358,38 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
 export const previewGitHub = GitHubConnection.readOnly(
   GitHubStatus.cases.SignedIn.make({ login: 'octocat', ready: true }),
 )
+
+const previewRepository = (
+  owner: string,
+  name: string,
+  language: string | null,
+  hours: number,
+  options: { readonly private?: boolean; readonly added?: boolean } = {},
+) => ({
+  owner,
+  name,
+  private: options.private ?? false,
+  language,
+  pushedAt: previewTime - hours * hour,
+  project:
+    options.added === true
+      ? { name, path: `/Users/octocat/Workspaces/${name}`, shown: `~/Workspaces/${name}` }
+      : null,
+})
+
+export const previewGitHubRepositories = GitHubRepositories.readOnly({
+  listedAt: previewTime,
+  repositories: [
+    previewRepository('octocat', 'profittex', 'TypeScript', 2, { private: true }),
+    previewRepository('equipe-tech', 'harness', 'TypeScript', 5, { private: true }),
+    previewRepository('equipe-tech', 'serra-corretora', 'TypeScript', 24, {
+      private: true,
+      added: true,
+    }),
+    previewRepository('equipe-tech', 'vetor-jurimetria', 'Python', 72, { private: true }),
+    previewRepository('octocat', 'dotfiles', 'Shell', 960),
+  ],
+})
 
 const previewFiles = [
   'apps/web/src/dossier/quote-draft.ts',
