@@ -208,3 +208,34 @@ test('keeps the Git folder and reports no project when the catalog write fails a
 
   expect([observed.failure, observed.git]).toEqual(['Unavailable', true])
 })
+
+test('accepts a typed destination at the folder path limit after the home folder expands it', async () => {
+  const name = 'ledger'
+  const location = `~/${'a'.repeat(1024 - name.length - 3)}`
+
+  const result = await Effect.gen(function* () {
+    const creation = yield* ProjectCreation
+
+    return yield* creation
+      .create({ name, location, github: null })
+      .pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.match({ onSuccess: () => 'Created', onFailure: ({ reason }) => reason }),
+      )
+  }).pipe(
+    Effect.provide(
+      ProjectCreation.make('gh', '/nonexistent-home').pipe(
+        Layer.provide([
+          localProjectFolders([]).pipe(
+            Layer.provide([threadCatalogLayer(':memory:'), BunServices.layer]),
+          ),
+          BunServices.layer,
+        ]),
+      ),
+    ),
+    Effect.runPromise,
+  )
+
+  expect(result).not.toBe('InvalidInput')
+})

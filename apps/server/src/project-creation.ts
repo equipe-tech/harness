@@ -110,11 +110,11 @@ export class ProjectCreation extends Context.Service<
         const create = (request: CreateProject) =>
           Stream.callback<CreationEvent, WorkspaceError>((queue) =>
             Effect.gen(function* () {
-              const target = join(expandPath(request.location, home), request.name)
-
-              if (!isFolderPath(target)) {
+              if (!isFolderPath(join(request.location, request.name))) {
                 return yield* new WorkspaceError({ reason: 'InvalidInput' })
               }
+
+              const target = join(expandPath(request.location, home), request.name)
 
               yield* createFolder(target)
 
