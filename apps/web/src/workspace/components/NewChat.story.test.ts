@@ -179,6 +179,23 @@ const failedCreate = (story: ReturnType<typeof startedChat>, newInputId: string)
   return args
 }
 
+test('creates the chat with the exact text and a fresh input ID when only its spaces change', () => {
+  const story = startedChat(checkout)
+
+  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+
+  const sent = failedCreate(story, 'first')
+
+  story.send(NewChatMessage.EditedDraft({ text: '  Hello\n' }))
+
+  const padded = failedCreate(story, 'second')
+
+  expect([sent, padded]).toMatchObject([
+    { inputId: 'first', text: 'Hello' },
+    { inputId: 'second', text: '  Hello\n' },
+  ])
+})
+
 test('creates the chat with a fresh input ID after the project changes', () => {
   const story = startedChat(checkout)
   const create = (newInputId: string) => failedCreate(story, newInputId)

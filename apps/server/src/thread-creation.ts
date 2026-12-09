@@ -78,7 +78,7 @@ export const threadCreationLayer = <E>(
               project,
               base: choice.base,
               root: worktrees(project),
-              slug: worktreeSlug(text.split('\n', 1)[0] ?? '', inputId),
+              slug: worktreeSlug(text.trimStart().split('\n', 1)[0] ?? '', inputId),
               reserved: reclaim.reserved,
             }).pipe(Effect.mapError(rejected('Unavailable')))
 
@@ -123,8 +123,12 @@ export const threadCreationLayer = <E>(
 
             const { models } = yield* ModelProvider
 
-            yield* execution.validateAttachments(
-              request.attachmentIds ?? [],
+            yield* execution.validateSubmission(
+              {
+                text: request.text,
+                attachmentIds: request.attachmentIds ?? [],
+                mentions: request.mentions ?? [],
+              },
               models.some((model) => model.id === selection.model && model.imageInput),
             )
 
@@ -217,6 +221,7 @@ export const threadCreationLayer = <E>(
             inputId: request.inputId,
             text: request.text,
             attachmentIds: request.attachmentIds ?? [],
+            ...(request.mentions !== undefined && { mentions: request.mentions }),
           })
 
           return id

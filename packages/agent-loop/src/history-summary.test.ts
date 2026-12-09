@@ -16,7 +16,14 @@ const summarized = { stored: { excerpts: [], dropped: 0 }, budget: 1000, fileOpe
 
 const events: ReadonlyArray<ThreadEvent> = (
   [
-    { _tag: 'InputQueued', attachments: [], inputId, text: 'ship it', delivery: 'Interrupt' },
+    {
+      _tag: 'InputQueued',
+      attachments: [],
+      mentions: [],
+      inputId,
+      text: 'ship it',
+      delivery: 'Interrupt',
+    },
     { _tag: 'InputAccepted', inputId, runId },
     {
       _tag: 'ItemCompleted',

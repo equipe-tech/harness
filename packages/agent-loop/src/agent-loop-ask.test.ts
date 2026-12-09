@@ -94,7 +94,7 @@ test('parks one question, finishes sibling tools, and submits the answer once to
       expect(resumed.runId).toBe(provider.requestAt(0).runId)
 
       expect(resumed.messages).toMatchObject([
-        { _tag: 'UserMessage', attachments: [], text: 'Help me pick.' },
+        { _tag: 'UserMessage', attachments: [], mentions: [], text: 'Help me pick.' },
         { _tag: 'ModelResponse' },
         {
           _tag: 'ToolResult',

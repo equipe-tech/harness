@@ -126,7 +126,7 @@ test('retries a failed response after its wait and continues from the closed ite
   expect(retry.runId).toBe(failed.runId)
 
   expect(retry.messages).toEqual([
-    { _tag: 'UserMessage', attachments: [], text: 'read this' },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'read this' },
     {
       _tag: 'ModelResponse',
       responseId: failed.responseId,
@@ -192,7 +192,7 @@ test('retries a stream that ends without a response end from the closed item', a
   ])
 
   expect(provider.requestAt(1).messages).toEqual([
-    { _tag: 'UserMessage', attachments: [], text: 'answer this' },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'answer this' },
     {
       _tag: 'ModelResponse',
       responseId: failed.responseId,
@@ -416,8 +416,8 @@ test('ends the wait for interrupt input and keeps the count of retries', async (
   )
 
   expect(provider.requestAt(1).messages).toEqual([
-    { _tag: 'UserMessage', attachments: [], text: 'answer this' },
-    { _tag: 'UserMessage', attachments: [], text: 'a correction' },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'answer this' },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'a correction' },
   ])
 
   expect(
@@ -480,6 +480,7 @@ test('retries without a wait when interrupt input arrived before the failure set
   expect(provider.requestAt(1).messages.at(-1)).toEqual({
     _tag: 'UserMessage',
     attachments: [],
+    mentions: [],
     text: 'a correction',
   })
 })

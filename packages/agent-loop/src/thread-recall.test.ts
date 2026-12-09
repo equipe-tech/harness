@@ -15,7 +15,7 @@ const input = (index: number, text: string): ReadonlyArray<ThreadEventData> => {
   const inputId = InputId.make(`input-${index}`)
 
   return [
-    { _tag: 'InputQueued', attachments: [], inputId, text, delivery: 'Interrupt' },
+    { _tag: 'InputQueued', attachments: [], mentions: [], inputId, text, delivery: 'Interrupt' },
     { _tag: 'InputAccepted', inputId, runId },
   ]
 }
@@ -172,6 +172,7 @@ test('leaves out input that no run accepted', () => {
     {
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       inputId: InputId.make('input-later'),
       text: 'later parser task',
       delivery: 'FollowUp',

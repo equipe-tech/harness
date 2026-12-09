@@ -73,6 +73,7 @@ export const runSpeeds = Effect.fnUntraced(function* (
       {
         _tag: 'UserMessage',
         attachments: [],
+        mentions: [],
         text: `Copy all 40 lines exactly, with no extra text:\n${answer}`,
       },
     ],

@@ -67,6 +67,7 @@ const seedDatabase = (filename: string) => {
     JSON.stringify({
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       inputId: 'never-accepted',
       text: 'Private draft that was never accepted.',
       delivery: 'Interrupt',
@@ -77,6 +78,7 @@ const seedDatabase = (filename: string) => {
     {
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       inputId: 'first',
       text: 'Review the dossier\nKeep the saved progress.',
       delivery: 'FollowUp',
@@ -85,6 +87,7 @@ const seedDatabase = (filename: string) => {
     {
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       inputId: 'pending',
       text: 'This input is still pending.',
       delivery: 'FollowUp',
@@ -370,6 +373,7 @@ test('reads a sent image only through its thread and leaves the saved files unch
         JSON.stringify({
           _tag: 'InputQueued',
           attachments: [imageAttachment],
+          mentions: [],
           inputId: 'with-image',
           text: 'Here is the reopen screen.',
           delivery: 'FollowUp',

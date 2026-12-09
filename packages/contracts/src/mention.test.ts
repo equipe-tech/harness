@@ -1,0 +1,74 @@
+import { expect, test } from 'bun:test'
+
+import { Schema } from 'effect'
+
+import { AttachmentId } from './input-attachment.ts'
+import { mentionsFit } from './mention.ts'
+import type { Mention } from './mention.ts'
+import { ThreadEvent } from './thread-event.ts'
+import { TurnItem } from './turn-item.ts'
+
+const screen = { id: AttachmentId.make('a'.repeat(64)), name: 'screen.png' }
+const diagram = { id: AttachmentId.make('b'.repeat(64)), name: 'diagram.png' }
+const lowHalf = { id: AttachmentId.make('c'.repeat(64)), name: '\uDE00 map.png' }
+const highHalf = { id: AttachmentId.make('d'.repeat(64)), name: 'map.png \uD83D' }
+const overlapping = { id: AttachmentId.make('e'.repeat(64)), name: 'png then' }
+
+const image = (start: number, end: number, attachmentId = screen.id): Mention => ({
+  start,
+  end,
+  target: { _tag: 'Image', attachmentId },
+})
+
+const text = '  😀 screen.png then diagram.png'
+
+test('accepts ordered image ranges counted in UTF-16 units over the exact text', () => {
+  expect(text.slice(5, 15)).toBe('screen.png')
+  expect(mentionsFit(text, [], [])).toBe(true)
+
+  expect(mentionsFit(text, [image(5, 15), image(21, 32, diagram.id)], [screen, diagram])).toBe(true)
+})
+
+test.each([
+  ['an empty range', [image(5, 5)]],
+  ['a reversed range', [image(15, 5)]],
+  ['a range past the end', [image(21, 33, diagram.id)]],
+  ['an overlap', [image(5, 15), image(12, 20, overlapping.id)]],
+  ['ranges out of order', [image(21, 32, diagram.id), image(5, 15)]],
+  ['a label that differs from the name', [image(4, 15)]],
+  ['an image outside the input', [image(5, 15, lowHalf.id)]],
+] as const)('rejects %s', (_, mentions) => {
+  expect(mentionsFit(text, mentions, [screen, diagram, lowHalf, overlapping])).toBe(false)
+})
+
+test('rejects a range that splits a surrogate pair even when the label matches', () => {
+  const startSplit = '😀 map.png'
+  const endSplit = 'map.png 😀'
+
+  expect(mentionsFit(startSplit, [image(1, 10, lowHalf.id)], [lowHalf])).toBe(false)
+  expect(mentionsFit(endSplit, [image(0, 9, highHalf.id)], [highHalf])).toBe(false)
+  expect(mentionsFit(`x${lowHalf.name}`, [image(1, 10, lowHalf.id)], [lowHalf])).toBe(true)
+  expect(mentionsFit(`${highHalf.name}x`, [image(0, 9, highHalf.id)], [highHalf])).toBe(true)
+})
+
+test('reads input saved before mentions existed with no mentions', () => {
+  const queued = Schema.decodeUnknownSync(ThreadEvent)({
+    _tag: 'InputQueued',
+    sequence: 1,
+    recordedAt: null,
+    inputId: 'saved',
+    text: 'screen.png',
+    delivery: 'Interrupt',
+  })
+
+  const message = Schema.decodeUnknownSync(TurnItem)({ _tag: 'UserMessage', text: 'screen.png' })
+
+  expect(queued).toMatchObject({ _tag: 'InputQueued', attachments: [], mentions: [] })
+
+  expect(message).toEqual({
+    _tag: 'UserMessage',
+    text: 'screen.png',
+    attachments: [],
+    mentions: [],
+  })
+})

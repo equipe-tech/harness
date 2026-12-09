@@ -36,7 +36,7 @@ const makeRequest = (secondMarker: boolean): ModelRequest => ({
   speed: 'standard',
   tools: [],
   messages: [
-    { _tag: 'UserMessage', attachments: [], text: heldQuestion },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: heldQuestion },
     {
       _tag: 'ModelResponse',
       responseId: ResponseId.make('held-response'),
@@ -45,7 +45,12 @@ const makeRequest = (secondMarker: boolean): ModelRequest => ({
         ...(secondMarker ? [signedThinking] : []),
       ],
     },
-    { _tag: 'UserMessage', attachments: [], text: 'Which word did I ask you to remember?' },
+    {
+      _tag: 'UserMessage',
+      attachments: [],
+      mentions: [],
+      text: 'Which word did I ask you to remember?',
+    },
   ],
 })
 

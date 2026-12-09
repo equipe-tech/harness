@@ -6,6 +6,7 @@
     "./github-connection": "./src/github-connection.ts",
     "./ids": "./src/ids.ts",
     "./input-attachment": "./src/input-attachment.ts",
+    "./mention": "./src/mention.ts",
     "./provider-account": "./src/provider-account.ts",
     "./provider-quota": "./src/provider-quota.ts",
     "./question": "./src/question.ts",

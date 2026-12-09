@@ -22,6 +22,7 @@ const input: ReadonlyArray<ThreadEventData> = [
   {
     _tag: 'InputQueued',
     attachments: [],
+    mentions: [],
     inputId: InputId.make('timeline-input'),
     text: 'Fix the rounding.',
     delivery: 'Interrupt',
@@ -177,6 +178,7 @@ test('finishes a nested tool call above the message that interrupted its cell', 
       {
         _tag: 'InputQueued',
         attachments: [],
+        mentions: [],
         inputId: InputId.make('timeline-interrupt'),
         text: 'Also check the tax.',
         delivery: 'Interrupt',

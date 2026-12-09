@@ -10,6 +10,7 @@ import { Dialog } from 'effect/ui/kit'
 import { GetThreadAttachment } from '../../queries/GetThreadAttachment.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { PreviewImage } from './Composer.ts'
+import { mentionChip, mentionThumbnail } from './MentionChip.ts'
 
 const SentImagesMessage = UiSchema.TaggedEnum({
   ClickedImage: { attachmentId: AttachmentId },
@@ -147,5 +148,37 @@ export const SentImagesNoDeps = Html.component({
 })
 
 export const SentImages = SentImagesNoDeps.pipe(
+  Component.provide(GetThreadAttachment.layer.pipe(Layer.provide(WorkspaceClient.layer))),
+)
+
+const SentImageMentionMessage = UiSchema.TaggedEnum({ FailedImage: {} })
+
+export const SentImageMentionNoDeps = Html.component({
+  name: 'SentImageMention',
+  props: Schema.Struct({ thread: ThreadId, attachmentId: AttachmentId, label: Schema.String }),
+  model: Schema.Struct({ failed: Schema.Boolean }),
+  message: SentImageMentionMessage,
+  queries: {
+    image: {
+      query: GetThreadAttachment,
+      args: ({ props }) => ({ id: props.thread, attachmentId: props.attachmentId }),
+    },
+  },
+}).make({
+  init: () => ({ failed: false }),
+  update: { FailedImage: ($) => $.evolve({ failed: true }) },
+  view: (h, { failed }) =>
+    mentionChip(
+      h,
+      mentionThumbnail(
+        h,
+        failed ? undefined : loaded(h.queries.image),
+        SentImageMentionMessage.FailedImage(),
+      ),
+      h.props.label,
+    ),
+})
+
+export const SentImageMention = SentImageMentionNoDeps.pipe(
   Component.provide(GetThreadAttachment.layer.pipe(Layer.provide(WorkspaceClient.layer))),
 )

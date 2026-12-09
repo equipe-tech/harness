@@ -1,11 +1,11 @@
 import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
+import type { Mention } from '@harness/contracts/mention'
 import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 'effect'
 
 import { AttachmentStore } from './attachment-store.ts'
-import type { AttachmentError } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools, modelToolDefinitions, parkingToolNames } from './code-mode-tools.ts'
 import type { FileOperations } from './history-summary.ts'
@@ -25,7 +25,7 @@ import { collectWorkerReplies, recordRunEnd, TaskDelegation } from './task-deleg
 import { idle, makeControl, makeRun } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput } from './thread-input.ts'
-import type { AnswerRejected, InputIdConflict, QuestionAnswerInput } from './thread-input.ts'
+import type { InputRejection, QuestionAnswerInput } from './thread-input.ts'
 import { activeRun, nextStep, pendingInput, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { projectPendingCalls, projectPendingQuestion } from './thread-status.ts'
@@ -48,10 +48,8 @@ export class AgentLoop extends Context.Service<
       attachmentIds?: ReadonlyArray<AttachmentId>,
       account?: string,
       answer?: QuestionAnswerInput,
-    ) => Effect.Effect<
-      InputId,
-      ThreadStoreError | InputIdConflict | AnswerRejected | AttachmentError
-    >
+      mentions?: ReadonlyArray<Mention>,
+    ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
     readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
     readonly cancelInput: (
       threadId: ThreadId,
@@ -449,27 +447,31 @@ export class AgentLoop extends Context.Service<
         )
 
       return AgentLoop.of({
-        submit: (threadId, text, delivery, requestedId, attachmentIds = [], account, answer) =>
+        submit: (
+          threadId,
+          text,
+          delivery,
+          inputId,
+          attachmentIds = [],
+          account,
+          answer,
+          mentions = [],
+        ) =>
           guarded(threadId, (control) =>
             Effect.gen(function* () {
-              const { inputId, interrupt } = yield* commitThreadInput(
+              const committed = yield* commitThreadInput(
                 store,
                 threadId,
-                text,
-                delivery,
-                requestedId,
-                attachmentIds,
+                { text, delivery, inputId, attachmentIds, mentions, account, answer },
                 imageInput,
                 attachments,
-                account,
-                answer,
               )
 
-              if (interrupt && 'stop' in control.phase) {
+              if (committed.interrupt && 'stop' in control.phase) {
                 yield* Deferred.succeed(control.phase.stop, undefined)
               }
 
-              return inputId
+              return committed.inputId
             }),
           ),
         cancel,

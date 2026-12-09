@@ -178,12 +178,13 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
         const input = queued.get(event.inputId)
 
         if (input) {
-          const { text, attachments } = input
+          const { text, attachments, mentions } = input
 
           pushMessage(event, {
             role: 'User',
             text,
             ...(attachments.length > 0 && { attachments }),
+            ...(mentions.length > 0 && { mentions }),
           })
 
           queued.delete(event.inputId)

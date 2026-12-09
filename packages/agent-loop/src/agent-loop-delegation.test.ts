@@ -378,7 +378,7 @@ test('keeps a withdrawn input out of every later run, whatever a client repeats 
       yield* loop.run(thread)
 
       expect(provider.requestAt(0).messages).toEqual([
-        { _tag: 'UserMessage', text: 'Count the tests.', attachments: [] },
+        { _tag: 'UserMessage', text: 'Count the tests.', attachments: [], mentions: [] },
       ])
 
       expect((yield* store.read(thread)).slice(0, 4)).toMatchObject([

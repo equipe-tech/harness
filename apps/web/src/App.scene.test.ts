@@ -592,9 +592,10 @@ test('opens the conversation at its start time and follows each new user turn', 
 const holdsImages = (node: Locator.Node): boolean =>
   node.props?.['attachments'] !== undefined || (node.children ?? []).some(holdsImages)
 
-test('shows sent images outside the bubble and leaves out the bubble of an image-only message', () => {
+test('shows sent images outside the bubble and keeps a bubble only for text or mentions', () => {
   const bubble = Locator.className('message-user')
   const sent = HtmlLocator.role('group', { name: 'User' })
+  const blankName = { ...imageAttachment, name: ' ' }
 
   const view = scene({
     ...thread,
@@ -615,21 +616,81 @@ test('shows sent images outside the bubble and leaves out the bubble of an image
         sentAt: null,
         attachments: [imageAttachment],
       },
+      {
+        _tag: 'Message',
+        sequence: 6,
+        role: 'User',
+        text: ' ',
+        sentAt: null,
+        attachments: [blankName],
+        mentions: [{ start: 0, end: 1, target: { _tag: 'Image', attachmentId: blankName.id } }],
+      },
     ],
   })
     .expect(sent)
+    .toHaveCount(3)
+    .expect(bubble)
     .toHaveCount(2)
-    .expect(bubble)
-    .toHaveCount(1)
-    .expect(bubble)
-    .toHaveText('Here is the reopen screen.')
 
   expect(view.all(sent).map(({ children = [] }) => children.map(holdsImages))).toEqual([
     [true, false],
     [true],
+    [true, false],
   ])
 
-  expect(view.all(bubble).map(holdsImages)).toEqual([false])
+  expect(view.all(bubble).map(holdsImages)).toEqual([false, false])
+
+  expect(
+    view
+      .all(bubble)
+      .map((message) =>
+        message.children?.map((child) => (child.props === undefined ? child.text : child.props)),
+      ),
+  ).toEqual([
+    ['Here is the reopen screen.'],
+    [{ thread: id, attachmentId: blankName.id, label: ' ' }],
+  ])
+})
+
+test('draws a chip only over each mention range and keeps typed text around them', () => {
+  const bubble = Locator.className('message-user')
+  const { name } = imageAttachment
+  const text = `See ${name} and @${name} then ${name} too`
+
+  const image = (start: number) => ({
+    start,
+    end: start + name.length,
+    target: { _tag: 'Image' as const, attachmentId: imageAttachment.id },
+  })
+
+  const view = scene({
+    ...thread,
+    timeline: [
+      {
+        _tag: 'Message',
+        sequence: 2,
+        role: 'User',
+        text,
+        sentAt: null,
+        attachments: [imageAttachment],
+        mentions: [image(4), image(46)],
+      },
+    ],
+  })
+
+  const [message] = view.all(bubble)
+
+  expect(
+    message?.children?.map((child) =>
+      child.props === undefined ? child.text : { chip: child.props },
+    ),
+  ).toEqual([
+    'See ',
+    { chip: { thread: id, attachmentId: imageAttachment.id, label: name } },
+    ` and @${name} then `,
+    { chip: { thread: id, attachmentId: imageAttachment.id, label: name } },
+    ' too',
+  ])
 })
 
 test('renders an assistant message as Markdown and keeps unsupported syntax as text', () => {

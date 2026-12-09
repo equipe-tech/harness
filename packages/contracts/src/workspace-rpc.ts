@@ -12,6 +12,7 @@ import {
   AttachmentUpload,
   InputAttachment,
 } from './input-attachment.ts'
+import { Mention } from './mention.ts'
 import {
   AccountChoice,
   AccountSignIn,
@@ -115,6 +116,7 @@ const TimelineEntry = Schema.TaggedUnion({
     role: Schema.Literals(['User', 'Assistant']),
     text: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
+    mentions: Schema.optionalKey(Schema.Array(Mention)),
     sentAt: RecordedAt,
   },
   Answer: {
@@ -274,6 +276,7 @@ export const SubmitThreadInput = Schema.Struct({
   attachmentIds: Schema.optionalKey(
     Schema.Array(AttachmentId).check(Schema.isMaxLength(attachmentCountLimit)),
   ),
+  mentions: Schema.optionalKey(Schema.Array(Mention)),
   answer: Schema.optionalKey(Schema.Struct({ toolCallId: ToolCallId, reply: QuestionReply })),
 }).check(inputContent)
 
@@ -349,6 +352,7 @@ export const CreateThread = Schema.Struct({
   inputId: SubmitThreadInput.fields.inputId,
   text: SubmitThreadInput.fields.text,
   attachmentIds: SubmitThreadInput.fields.attachmentIds,
+  mentions: SubmitThreadInput.fields.mentions,
   project: Schema.NonEmptyString,
   checkout: Checkout,
   model: Schema.NonEmptyString,

@@ -19,7 +19,7 @@ export const request: ModelRequest = {
   thinking: 'off',
   speed: 'standard',
   systemPrompt: 'Test prompt',
-  messages: [{ _tag: 'UserMessage', attachments: [], text: 'Look up a value.' }],
+  messages: [{ _tag: 'UserMessage', attachments: [], mentions: [], text: 'Look up a value.' }],
   tools: [{ name: 'lookup', description: 'Look up a value.', inputSchema: { type: 'object' } }],
 }
 

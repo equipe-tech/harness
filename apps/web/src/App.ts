@@ -185,7 +185,7 @@ export const AppNoDeps = Html.component({
       const input = retriedThreadInput(draft.submitted, {
         id,
         inputId: newInputId,
-        text: draft.text.trim(),
+        text: draft.text,
         ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
       })
 

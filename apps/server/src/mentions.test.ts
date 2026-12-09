@@ -1,0 +1,150 @@
+import { beforeAll, expect, test } from 'bun:test'
+
+import { BunServices } from '@effect/platform-bun'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
+import { InputId, ToolCallId } from '@harness/contracts/ids'
+import type { Mention } from '@harness/contracts/mention'
+import { replyText } from '@harness/contracts/question'
+import { Deferred, Effect, Option, Stream } from 'effect'
+
+import {
+  assistantText,
+  responseEnded,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { selection, setup, upload } from './attachments.fixture.ts'
+
+const text = '  😀 calibration.png is the screen.'
+const dismissed = { _tag: 'Dismissed' } as const
+
+const scenario = Effect.gen(function* () {
+  const requested = yield* Deferred.make<ModelRequest>()
+
+  const { rpc, store, threads, id, waiting, directory } = yield* setup((request) =>
+    Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
+      Stream.drain,
+      Stream.concat(Stream.make(assistantText('Seen.'), responseEnded())),
+    ),
+  )
+
+  const attachment = yield* rpc.UploadAttachment(upload)
+  const other = yield* rpc.UploadAttachment({ ...upload, name: 'other.png' })
+
+  const image = (start: number, end: number, attachmentId = attachment.id): Mention => ({
+    start,
+    end,
+    target: { _tag: 'Image', attachmentId },
+  })
+
+  const mention = image(5, 20)
+
+  const request = {
+    id,
+    inputId: InputId.make('mentioned'),
+    text,
+    attachmentIds: [attachment.id],
+    mentions: [mention],
+  }
+
+  const create = {
+    ...selection,
+    project: directory,
+    checkout: { _tag: 'Current' as const },
+    inputId: InputId.make('new-mentioned'),
+    text,
+    attachmentIds: [attachment.id],
+    mentions: [mention],
+  }
+
+  const rejected = yield* Effect.all({
+    label: rpc.SubmitThreadInput({ ...request, mentions: [image(4, 20)] }).pipe(Effect.flip),
+    bounds: rpc.SubmitThreadInput({ ...request, mentions: [image(20, 40)] }).pipe(Effect.flip),
+    foreign: rpc
+      .SubmitThreadInput({ ...request, text: 'other.png', mentions: [image(0, 9, other.id)] })
+      .pipe(Effect.flip),
+    implicitAnswer: rpc
+      .SubmitThreadInput({
+        id: waiting,
+        inputId: InputId.make('implicit-answer'),
+        text: 'calibration.png',
+        mentions: [image(0, 15)],
+      })
+      .pipe(Effect.flip),
+    explicitAnswer: rpc
+      .SubmitThreadInput({
+        id: waiting,
+        inputId: InputId.make('explicit-answer'),
+        text: replyText([{ question: 'Which color?', field: 'ShortText', options: [] }], dismissed),
+        mentions: [image(4, 8)],
+        answer: { toolCallId: ToolCallId.make('ask'), reply: dismissed },
+      })
+      .pipe(Effect.flip),
+    creation: rpc.CreateThread({ ...create, mentions: [image(4, 20)] }).pipe(Effect.flip),
+    creationWithoutImage: rpc.CreateThread({ ...create, attachmentIds: [] }).pipe(Effect.flip),
+  })
+
+  const before = { history: yield* store.read(id), waiting: yield* store.read(waiting) }
+  const noThread = yield* threads.createdBy(create.inputId)
+  const receipt = yield* rpc.SubmitThreadInput(request)
+
+  const sent = yield* Deferred.await(requested)
+
+  const sameReceipt = yield* rpc.SubmitThreadInput(request)
+  const changed = yield* rpc.SubmitThreadInput({ ...request, mentions: [] }).pipe(Effect.flip)
+  const created = yield* rpc.CreateThread(create)
+
+  return {
+    rejected,
+    before,
+    noThread,
+    receipt,
+    sent,
+    sameReceipt,
+    changed,
+    mention,
+    detail: yield* rpc.GetThread({ id }),
+    history: yield* store.read(id),
+    createdHistory: yield* store.read(created),
+  }
+}).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
+
+let observed: Effect.Success<typeof scenario>
+
+beforeAll(async () => {
+  observed = await Effect.runPromise(scenario)
+})
+
+test('rejects an invalid mention or a mention in an answer as invalid input without recording it', () => {
+  const { rejected, before, noThread } = observed
+
+  expect(Object.values(rejected).map(({ reason }) => reason)).toEqual(
+    Array.from({ length: 7 }, () => 'InvalidInput'),
+  )
+
+  expect(before.history).toEqual([])
+  expect(before.waiting.map(({ _tag }) => _tag)).toEqual(['QuestionAsked'])
+  expect(Option.isNone(noThread)).toBe(true)
+})
+
+test('records the exact text with its mentions and sends the model that plain text', () => {
+  const { sent, mention, detail, history, createdHistory } = observed
+
+  expect(sent.messages[0]).toMatchObject({ _tag: 'UserMessage', text })
+
+  expect(detail.timeline).toContainEqual(
+    expect.objectContaining({ role: 'User', text, mentions: [mention] }),
+  )
+
+  for (const events of [history, createdHistory]) {
+    expect(events.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([
+      { text, mentions: [mention] },
+    ])
+  }
+})
+
+test('returns the saved receipt only when the mentions also match', () => {
+  const { receipt, sameReceipt, changed } = observed
+
+  expect(receipt).toBe(InputId.make('mentioned'))
+  expect(sameReceipt).toBe(InputId.make('mentioned'))
+  expect(changed.reason).toBe('InvalidInput')
+})

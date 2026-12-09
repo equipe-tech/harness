@@ -31,6 +31,7 @@ const turn = (index: number, size: number, usage = noUsage): ReadonlyArray<Threa
     {
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       inputId,
       text: `request ${index}`,
       delivery: 'Interrupt',
@@ -229,7 +230,7 @@ test('holds the input of the compacting run before the cut and sizes the tail ar
 
   const events = sequenced([
     ...turn(0, 400),
-    { _tag: 'InputQueued', attachments: [], inputId, text, delivery: 'Interrupt' },
+    { _tag: 'InputQueued', attachments: [], mentions: [], inputId, text, delivery: 'Interrupt' },
     { _tag: 'InputAccepted', inputId, runId },
     ...[1, 2, 3, 4].map((index): ThreadEventData => ({
       _tag: 'ItemCompleted',
@@ -245,7 +246,7 @@ test('holds the input of the compacting run before the cut and sizes the tail ar
 
   expect(contextMessages(modelContext(sequenced([...events, compaction])))).toEqual([
     { _tag: 'RunNote', text: compaction.summary },
-    { _tag: 'UserMessage', attachments: [], text },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text },
     {
       _tag: 'ModelResponse',
       responseId: ResponseId.make('response-4'),
@@ -266,6 +267,7 @@ test('holds a response between the summary and the tail until the model collects
     {
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       inputId: first,
       text: 'start the build',
       delivery: 'Interrupt',
@@ -294,6 +296,7 @@ test('holds a response between the summary and the tail until the model collects
     {
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       inputId: second,
       text: 'check it',
       delivery: 'Interrupt',
@@ -310,11 +313,11 @@ test('holds a response between the summary and the tail until the model collects
     },
   ])
 
-  const tail = [{ _tag: 'UserMessage', attachments: [], text: 'check it' }] as const
+  const tail = [{ _tag: 'UserMessage', attachments: [], mentions: [], text: 'check it' }] as const
 
   const held = [
     { _tag: 'RunNote', text: 'summary' },
-    { _tag: 'UserMessage', attachments: [], text: 'start the build' },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'start the build' },
   ] as const
 
   const execEntry = [
@@ -460,6 +463,7 @@ test('reapplies the latest cut to release the input that an earlier run held', (
     {
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       inputId: first,
       text: answer(0, 3000),
       delivery: 'Interrupt',
@@ -483,6 +487,7 @@ test('reapplies the latest cut to release the input that an earlier run held', (
     {
       _tag: 'InputQueued',
       attachments: [],
+      mentions: [],
       inputId: second,
       text: 'next request',
       delivery: 'Interrupt',
@@ -503,7 +508,7 @@ test('reapplies the latest cut to release the input that an earlier run held', (
       responseId: ResponseId.make('response-0'),
       items: [{ _tag: 'AssistantText', text: 'done' }],
     },
-    { _tag: 'UserMessage', attachments: [], text: 'next request' },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'next request' },
   ])
 })
 
@@ -556,6 +561,7 @@ test('records the latest read and change of each file from completed calls', () 
         {
           _tag: 'InputQueued',
           attachments: [],
+          mentions: [],
           inputId,
           text: 'edit the config',
           delivery: 'Interrupt',
@@ -627,6 +633,7 @@ test('limits the summary to the size of the entries that it replaces', () => {
       {
         _tag: 'InputQueued',
         attachments: [],
+        mentions: [],
         inputId,
         text: 'count the modules',
         delivery: 'Interrupt',

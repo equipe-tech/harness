@@ -110,6 +110,7 @@ const parked: ReadonlyArray<ThreadEventData> = [
   {
     _tag: 'InputQueued',
     attachments: [],
+    mentions: [],
     inputId: InputId.make('measure'),
     text: 'Read the docs.',
     delivery: 'Interrupt',
@@ -270,7 +271,14 @@ const question = ToolCallId.make('question')
 const usage = { input: 30, output: 18, cacheRead: 0, cacheWrite: 0 }
 
 const accepted: ReadonlyArray<ThreadEventData> = [
-  { _tag: 'InputQueued', attachments: [], inputId: taskInput, text: task, delivery: 'Interrupt' },
+  {
+    _tag: 'InputQueued',
+    attachments: [],
+    mentions: [],
+    inputId: taskInput,
+    text: task,
+    delivery: 'Interrupt',
+  },
   { _tag: 'InputAccepted', runId: workerRun, inputId: taskInput },
 ]
 
@@ -1289,6 +1297,7 @@ const reassigned: ReadonlyArray<ThreadEventData> = [
   {
     _tag: 'InputQueued',
     attachments: [],
+    mentions: [],
     inputId: InputId.make('retry'),
     text: 'Try again.',
     delivery: 'Interrupt',
@@ -1486,6 +1495,7 @@ test('binds a continued worker run to the account of its task when the server st
         {
           _tag: 'InputQueued',
           attachments: [],
+          mentions: [],
           inputId: taskInput,
           text: task,
           delivery: 'Interrupt',
@@ -1691,6 +1701,7 @@ test('withdraws a queued client input from a worker whose task is still open', a
         {
           _tag: 'InputQueued',
           attachments: [],
+          mentions: [],
           inputId: InputId.make('direct'),
           text: 'Do more.',
           delivery: 'Interrupt',

@@ -1,0 +1,47 @@
+import { Effect, Schema } from 'effect'
+
+import { AttachmentId } from './input-attachment.ts'
+import type { InputAttachment } from './input-attachment.ts'
+
+const MentionTarget = Schema.TaggedUnion({
+  Image: { attachmentId: AttachmentId },
+})
+
+type MentionTarget = typeof MentionTarget.Type
+
+export const Mention = Schema.Struct({
+  start: Schema.Natural,
+  end: Schema.Natural,
+  target: MentionTarget,
+})
+
+export type Mention = typeof Mention.Type
+
+export const Mentions = Schema.Array(Mention).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed([])),
+)
+
+export const sameMentions = Schema.toEquivalence(Schema.Array(Mention))
+
+const splitsPair = (text: string, offset: number) =>
+  offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xff_ff
+
+const targetLabel = (
+  target: MentionTarget,
+  attachments: ReadonlyArray<Pick<InputAttachment, 'id' | 'name'>>,
+) => attachments.find(({ id }) => id === target.attachmentId)?.name
+
+export const mentionsFit = (
+  text: string,
+  mentions: ReadonlyArray<Mention>,
+  attachments: ReadonlyArray<Pick<InputAttachment, 'id' | 'name'>>,
+) =>
+  mentions.every(
+    ({ start, end, target }, index) =>
+      start < end &&
+      end <= text.length &&
+      start >= (mentions[index - 1]?.end ?? 0) &&
+      !splitsPair(text, start) &&
+      !splitsPair(text, end) &&
+      text.slice(start, end) === targetLabel(target, attachments),
+  )
