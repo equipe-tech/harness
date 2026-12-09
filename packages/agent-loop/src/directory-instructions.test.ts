@@ -41,6 +41,12 @@ const note = (path: string, text: string, changed = false) =>
     `## ${path}${changed ? ' (changed since it was loaded)' : ''}\n\n${text}`,
   ].join('\n\n')
 
+const touchDeep = (id: string) => () =>
+  Stream.make(
+    exec(id, "await tools.look({ path: 'packages/deep/a/b/main.ts' })"),
+    responseEnded('ToolUse'),
+  )
+
 let root = ''
 let outside = ''
 
@@ -312,5 +318,54 @@ test('sends the instructions again when an overflow compaction cuts their delive
   expect(provider.requestAt(3).messages.slice(-2)).toEqual([
     expect.objectContaining({ _tag: 'ToolResult' }),
     { _tag: 'RunNote', text: note('packages/compact/AGENTS.md', 'Compact rule') },
+  ])
+})
+
+test('sends instruction files beyond 64 KiB with the next request', async () => {
+  const deep = join(root, 'packages', 'deep')
+
+  await mkdir(join(deep, 'a', 'b'), { recursive: true })
+
+  await Promise.all(
+    [deep, join(deep, 'a'), join(deep, 'a', 'b')].map((directory) =>
+      writeFile(join(directory, 'AGENTS.md'), 'r'.repeat(30_000)),
+    ),
+  )
+
+  const look = defineTool({
+    name: 'look',
+    description: 'Look at a file.',
+    inputSchema: Schema.Struct({ path: Schema.String }),
+    lockMode: 'shared',
+    fileOperations: ({ path }) => [{ operation: 'Read', path }],
+    run: () => Effect.succeed('seen'),
+  })
+
+  const provider = scriptedProvider([touchDeep('first'), touchDeep('second'), stop], [wideModel])
+
+  const loaded = await runWithLoop(
+    provider.layer,
+    [look],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Inspect the deep package', 'FollowUp')
+
+      yield* loop.run(thread)
+
+      return (yield* store.read(thread)).flatMap((event) =>
+        event._tag === 'InstructionsLoaded' ? [event.files.map(({ path }) => path)] : [],
+      )
+    }),
+    undefined,
+    ToolWorkingDirectory.layer(root),
+    undefined,
+    DirectoryInstructions.layer.pipe(Layer.provide(BunServices.layer)),
+  )
+
+  expect(loaded).toEqual([
+    ['packages/deep/AGENTS.md', 'packages/deep/a/AGENTS.md'],
+    ['packages/deep/a/b/AGENTS.md'],
   ])
 })

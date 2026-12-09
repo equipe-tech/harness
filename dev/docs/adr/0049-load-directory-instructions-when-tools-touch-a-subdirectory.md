@@ -18,7 +18,7 @@ Before each model request, after any compaction, the loop appends an `Instructio
 
 1. The touched paths are the file operations that tools declare for completed calls, direct and nested, from the first entry that the latest compaction keeps. Today `read` and `apply_patch` declare file operations.
 2. For each path, the loop takes each directory strictly below the working directory down to the path, outer first, and reads its `AGENTS.md`. Paths are resolved with symlinks, and a directory or file outside the working directory loads nothing.
-3. The event stores each file as its path relative to the working directory, its text, and whether an earlier event of the same context carried other text. The loop reads at most 32 KiB of a file. A longer file ends with a line that names the file to read for the rest.
+3. The event stores each file as its path relative to the working directory, its text, and whether an earlier event of the same context carried other text. The loop reads at most 32 KiB of a file. A longer file ends with a line that names the file to read for the rest. One event carries at most 64 KiB of text, outer files first, and the next request sends the rest.
 4. A file whose text equals the latest delivery in the current context is skipped. A compaction that cuts a delivery makes the file eligible again.
 5. The note states that each file applies to its directory and below, adds to the project instructions, and does not approve actions that already ran.
 6. The timeline shows the event as a work step that names the loaded paths.
@@ -33,7 +33,7 @@ Before each model request, after any compaction, the loop appends an `Instructio
 
 The model receives the rules of a package when it first reads or changes a file there, and again after the file changes or a compaction removes it. The note arrives after the tool ran, so it cannot change a call that already happened. Commands that `exec_command` runs load nothing, because the loop does not parse shell commands.
 
-Each request reads the `AGENTS.md` of every touched directory in the current context. The event stores at most 32 KiB of text for each file, and the number of files grows with the depth of the touched paths.
+Each request reads the `AGENTS.md` of every touched directory in the current context. The event stores at most 32 KiB of text for each file and 64 KiB in total.
 
 A deleted `AGENTS.md` stays in the context until a compaction cuts its delivery. The loop records no withdrawal, because a missing file and a failed read look the same to it.
 

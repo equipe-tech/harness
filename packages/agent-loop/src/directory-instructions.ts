@@ -17,6 +17,25 @@ const instructionFileName = 'AGENTS.md'
 
 const instructionByteLimit = 32 * 1024
 
+const eventTextLimit = 64 * 1024
+
+const withinEventLimit = (files: ReadonlyArray<InstructionFile>) => {
+  const kept: Array<InstructionFile> = []
+  let size = 0
+
+  for (const file of files) {
+    size += file.text.length
+
+    if (size > eventTextLimit) {
+      break
+    }
+
+    kept.push(file)
+  }
+
+  return kept
+}
+
 const boundedText = (bytes: Uint8Array, path: string) => {
   const text = new TextDecoder().decode(bytes.subarray(0, instructionByteLimit))
 
@@ -189,9 +208,11 @@ const loadWith =
       const delivered = deliveredInstructions(events, from)
       const found = yield* instructions.find(workingDirectory.value, touched)
 
-      const files = found
-        .filter(({ path, text }) => delivered.get(path) !== text)
-        .map((file): InstructionFile => ({ ...file, changed: delivered.has(file.path) }))
+      const files = withinEventLimit(
+        found
+          .filter(({ path, text }) => delivered.get(path) !== text)
+          .map((file): InstructionFile => ({ ...file, changed: delivered.has(file.path) })),
+      )
 
       return Arr.isArrayNonEmpty(files)
         ? [yield* store.append(threadId, { _tag: 'InstructionsLoaded', runId, files })]
