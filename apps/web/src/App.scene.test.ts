@@ -314,7 +314,7 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
   })
 })
 
-test('sends an image without text on Enter and offers Send instead of Stop for an open run', () => {
+test('keeps Stop for an open run until an image without text uploads, then sends it on Enter', () => {
   const image = png('chart.png')
   const stop = HtmlLocator.role('button', { name: 'Stop run' })
   const send = HtmlLocator.role('button', { name: 'Send message' })
@@ -327,12 +327,14 @@ test('sends an image without text on Enter and offers Send instead of Stop for a
     .expectMount(PreviewImage({ file: image }))
     .expectExact(UploadImage)
     .expect(stop)
-    .toBeAbsent()
+    .toBeDisabled(false)
     .expect(send)
-    .toBeDisabled()
+    .toBeAbsent()
     .resolve(UploadImage, uploaded(image.name, 'd'))
     .expect(send)
     .toBeDisabled(false)
+    .expect(stop)
+    .toBeAbsent()
     .keydown(draft, 'Enter')
     .expectExact(SendThreadInput)
 
@@ -342,6 +344,27 @@ test('sends an image without text on Enter and offers Send instead of Stop for a
     text: '',
     attachmentIds: [uploaded(image.name, 'd').id],
   })
+})
+
+test('brings Stop back for an open run after the only image of a blank reply is removed', () => {
+  const image = png('chart.png')
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+
+  const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
+    .expectMount(editor(emptyMessage, false, true))
+    .change(add, { files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .resolve(UploadImage, uploaded(image.name, 'e'))
+    .expect(send)
+    .toBeDisabled(false)
+    .click(HtmlLocator.role('button', { name: 'Remove chart.png' }))
+    .expect(send)
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expectExact(CancelThreadRun)
+
+  expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 })
 
 test('drops an image anywhere over the open thread and removes it once uploaded', () => {
@@ -370,6 +393,18 @@ test('drops an image anywhere over the open thread and removes it once uploaded'
     .click(remove)
     .expect(HtmlLocator.role('img', { name: 'shot.png' }))
     .toBeAbsent()
+})
+
+test('offers no image picker, paste, or drop on a worker thread opened directly', () => {
+  const title = HtmlLocator.role('heading', { name: thread.title })
+  const worker = { ...thread, imageInput: true, coordinator: ThreadId.make('coordinator') }
+
+  const view = scene(worker)
+    .expectMount(editor(emptyMessage, false, false))
+    .expect(HtmlLocator.label('Add attachment'))
+    .toBeDisabled()
+
+  expect(() => view.drop(title, { files: [png('dropped.png')] })).toThrow('accepts "Files"')
 })
 
 test('shows a placeholder until the detail of the selected thread arrives', () => {
@@ -569,9 +604,10 @@ test('opens the conversation at its start time and follows each new user turn', 
 const holdsImages = (node: Locator.Node): boolean =>
   node.props?.['attachments'] !== undefined || (node.children ?? []).some(holdsImages)
 
-test('shows sent images outside the bubble and leaves out the bubble of an image-only message', () => {
+test('shows sent images outside the bubble and keeps a bubble only for text or mentions', () => {
   const bubble = Locator.className('message-user')
   const sent = HtmlLocator.role('group', { name: 'User' })
+  const blankName = { ...imageAttachment, name: ' ' }
 
   const view = scene({
     ...thread,
@@ -592,22 +628,52 @@ test('shows sent images outside the bubble and leaves out the bubble of an image
         sentAt: null,
         attachments: [imageAttachment],
       },
+      {
+        _tag: 'Message',
+        sequence: 6,
+        role: 'User',
+        text: ' ',
+        sentAt: null,
+        attachments: [blankName],
+        mentions: [{ start: 0, end: 1, target: { _tag: 'Image', attachmentId: blankName.id } }],
+      },
     ],
   })
     .expect(sent)
+    .toHaveCount(3)
+    .expect(bubble)
     .toHaveCount(2)
-    .expect(bubble)
-    .toHaveCount(1)
-    .expect(bubble)
-    .toHaveText('Here is the reopen screen.')
 
-  expect(view.all(sent).map(holdsImages)).toEqual([true, true])
-  expect(view.all(bubble).map(holdsImages)).toEqual([false])
+  expect(view.all(sent).map(({ children = [] }) => children.map(holdsImages))).toEqual([
+    [true, false],
+    [true],
+    [true, false],
+  ])
+
+  expect(view.all(bubble).map(holdsImages)).toEqual([false, false])
+
+  expect(
+    view
+      .all(bubble)
+      .map((message) =>
+        message.children?.map((child) => (child.props === undefined ? child.text : child.props)),
+      ),
+  ).toEqual([
+    ['Here is the reopen screen.'],
+    [{ thread: id, attachmentId: blankName.id, label: ' ' }],
+  ])
 })
 
-test('draws a chip only over a mention range and keeps typed text around it', () => {
+test('draws a chip only over each mention range and keeps typed text around them', () => {
   const bubble = Locator.className('message-user')
-  const text = `${imageAttachment.name} and @${imageAttachment.name} again`
+  const { name } = imageAttachment
+  const text = `See ${name} and @${name} then ${name} too`
+
+  const image = (start: number) => ({
+    start,
+    end: start + name.length,
+    target: { _tag: 'Image' as const, attachmentId: imageAttachment.id },
+  })
 
   const view = scene({
     ...thread,
@@ -619,13 +685,7 @@ test('draws a chip only over a mention range and keeps typed text around it', ()
         text,
         sentAt: null,
         attachments: [imageAttachment],
-        mentions: [
-          {
-            start: 0,
-            end: imageAttachment.name.length,
-            target: { _tag: 'Image', attachmentId: imageAttachment.id },
-          },
-        ],
+        mentions: [image(4), image(46)],
       },
     ],
   })
@@ -637,8 +697,11 @@ test('draws a chip only over a mention range and keeps typed text around it', ()
       child.props === undefined ? child.text : { chip: child.props },
     ),
   ).toEqual([
-    { chip: { thread: id, attachmentId: imageAttachment.id, label: imageAttachment.name } },
-    ` and @${imageAttachment.name} again`,
+    'See ',
+    { chip: { thread: id, attachmentId: imageAttachment.id, label: name } },
+    ` and @${name} then `,
+    { chip: { thread: id, attachmentId: imageAttachment.id, label: name } },
+    ' too',
   ])
 })
 

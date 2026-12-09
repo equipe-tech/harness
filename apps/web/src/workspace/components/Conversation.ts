@@ -121,7 +121,7 @@ const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) => {
         key: `sent-images-${thread.id}-${entry.sequence}`,
         props: { thread: thread.id, attachments },
       }),
-      entry.text.trim().length > 0 && bubble,
+      (entry.text.trim().length > 0 || (entry.mentions ?? []).length > 0) && bubble,
     )
 }
 

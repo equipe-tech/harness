@@ -138,6 +138,35 @@ test('takes a fresh input ID after an image of the sent message is removed', () 
   })
 })
 
+test('takes a fresh input ID when a removed image returns in the last slot', () => {
+  const second = { ...imageAttachment, id: AttachmentId.make('b'.repeat(64)) }
+  const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
+
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
+
+  addImage(story, 'first').resolve(UploadImage, imageAttachment)
+
+  addImage(story, 'second').resolve(UploadImage, second)
+
+  const sent = submit(story, first)
+
+  story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+
+  story.send(AppMessage.RemovedImage({ id, key: ImageKey.make('first') }))
+
+  addImage(story, 'again').resolve(UploadImage, imageAttachment)
+
+  expect([sent, submit(story, 'second-input')]).toEqual([
+    { id, inputId: first, text, attachmentIds: [imageAttachment.id, second.id] },
+    {
+      id,
+      inputId: InputId.make('second-input'),
+      text,
+      attachmentIds: [second.id, imageAttachment.id],
+    },
+  ])
+})
+
 test('sends a reply only after the thread model change is saved', () => {
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 

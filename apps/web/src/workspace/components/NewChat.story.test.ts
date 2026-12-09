@@ -201,10 +201,16 @@ test('creates the chat with an image chip as a mention of its attachment', () =>
   ])
 })
 
-const failedCreate = (
-  story: ReturnType<typeof Story.start<typeof NewChatNoDeps>>,
-  newInputId: string,
-) => {
+const startedChat = (loaded: ProjectCheckout) =>
+  Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
+    .loaded('newChat', choices)
+    .loaded('checkout', loaded)
+
+const failedCreate = (story: ReturnType<typeof startedChat>, newInputId: string) => {
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make(newInputId) }))
 
   story.expectExact(CreateThread)
@@ -217,13 +223,7 @@ const failedCreate = (
 }
 
 test('creates the chat with the exact text and a fresh input ID when only its spaces change', () => {
-  const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    models: noModelPreferences,
-  })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
+  const story = startedChat(checkout)
 
   story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
@@ -240,14 +240,7 @@ test('creates the chat with the exact text and a fresh input ID when only its sp
 })
 
 test('creates the chat with a fresh input ID after the project changes', () => {
-  const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    models: noModelPreferences,
-  })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
-
+  const story = startedChat(checkout)
   const create = (newInputId: string) => failedCreate(story, newInputId)
 
   story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
@@ -265,6 +258,24 @@ test('creates the chat with a fresh input ID after the project changes', () => {
     { inputId: 'first', project: '/fixture' },
     { inputId: 'first', project: '/fixture' },
     { inputId: 'third', project: '/other' },
+  ])
+})
+
+test('creates the chat with a fresh input ID after only the branch changes', () => {
+  const story = startedChat({ ...checkout, current: 'main', branches: ['main', 'audit', 'fix'] })
+
+  story
+    .send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
+    .send(NewChatMessage.PickedCheckout({ value: 'worktree:new' }))
+    .send(NewChatMessage.PickedCheckout({ value: 'branch:audit' }))
+
+  const sent = failedCreate(story, 'first')
+
+  story.send(NewChatMessage.PickedCheckout({ value: 'branch:fix' }))
+
+  expect([sent, failedCreate(story, 'second')]).toMatchObject([
+    { inputId: 'first', checkout: { _tag: 'Branch', branch: 'audit' } },
+    { inputId: 'second', checkout: { _tag: 'Branch', branch: 'fix' } },
   ])
 })
 

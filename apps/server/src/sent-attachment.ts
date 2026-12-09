@@ -1,6 +1,7 @@
 import { readSavedAttachment } from '@harness/agent-loop/attachment-store'
 import { ThreadId } from '@harness/contracts/ids'
-import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
+import { AttachmentId } from '@harness/contracts/input-attachment'
+import { StoredThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
@@ -15,12 +16,15 @@ export const readSentAttachment = (sql: SqlClient.SqlClient, filename: string) =
 
   const reference = SqlSchema.findOneOption({
     Request: SentAttachment,
-    Result: Schema.Struct({ attachment: Schema.fromJsonString(InputAttachment) }),
+    Result: Schema.Struct({ event: Schema.fromJsonString(StoredThreadEventData) }),
     execute: ({ id, attachmentId }) => sql`
-      SELECT a.value AS attachment
-      FROM thread_events e, json_each(${payload}, '$.attachments') a
+      SELECT e.payload AS event
+      FROM thread_events e
       WHERE e.thread_id = ${id} AND json_extract(${payload}, '$._tag') = 'InputQueued'
-        AND CASE WHEN a.type = 'object' THEN json_extract(a.value, '$.id') END = ${attachmentId}
+        AND EXISTS (
+          SELECT 1 FROM json_each(${payload}, '$.attachments') a
+          WHERE CASE WHEN a.type = 'object' THEN json_extract(a.value, '$.id') END = ${attachmentId}
+        )
       ORDER BY e.sequence LIMIT 1
     `,
   })
@@ -31,16 +35,21 @@ export const readSentAttachment = (sql: SqlClient.SqlClient, filename: string) =
         Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
       )
 
-      if (Option.isNone(found)) {
+      const event = Option.getOrUndefined(found)?.event
+
+      const sent =
+        event?._tag === 'InputQueued'
+          ? event.attachments.find(({ id }) => id === request.attachmentId)
+          : undefined
+
+      if (sent === undefined) {
         return yield* new WorkspaceError({ reason: 'NotFound' })
       }
 
-      const { attachment } = found.value
-
-      const bytes = yield* readSavedAttachment(filename, attachment).pipe(
+      const bytes = yield* readSavedAttachment(filename, sent).pipe(
         Effect.mapError(attachmentRejection),
       )
 
-      return { attachment, bytes }
+      return { attachment: sent, bytes }
     })
 }
