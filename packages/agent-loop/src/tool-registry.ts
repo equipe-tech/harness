@@ -155,6 +155,22 @@ export const defineTool = <A, O extends ToolOutput>({
   }
 }
 
+export const registryFileOperations =
+  (registry: Pick<ToolRegistry['Service'], 'get'>) =>
+  ({
+    name,
+    arguments: input,
+    nested,
+  }: {
+    readonly name: string
+    readonly arguments: Schema.Json
+    readonly nested: boolean
+  }): ReadonlyArray<FileOperation> =>
+    Option.match(registry.get(name), {
+      onNone: () => [],
+      onSome: (tool) => tool.fileOperations(input, nested),
+    })
+
 export class ToolRegistry extends Context.Service<
   ToolRegistry,
   {

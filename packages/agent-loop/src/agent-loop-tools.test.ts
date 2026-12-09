@@ -10,6 +10,7 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 
 import {
   assistantText,
+  exec,
   responseEnded,
   runWithLoop,
   scriptedProvider,
@@ -24,8 +25,6 @@ import { ThreadStore } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool, ToolFailure } from './tool-registry.ts'
 import type { Tool, ToolLockMode } from './tool-registry.ts'
-
-const exec = (id: string, code: string) => toolCall('exec', id, { code })
 
 test('reports invalid arguments to the model without starting the tool', async () => {
   let invoked = false

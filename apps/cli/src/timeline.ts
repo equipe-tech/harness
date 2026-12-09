@@ -5,6 +5,8 @@ import type { ThreadOutput } from '@harness/contracts/workspace-rpc'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
 
+import { terminalInline } from './terminal-inline.ts'
+
 const preview = (value: Schema.Json) => {
   const text = (typeof value === 'string' ? value : JSON.stringify(value))
     .replaceAll(/[\s\p{Cc}]+/gu, ' ')
@@ -91,6 +93,8 @@ const eventLine = (now: () => number) =>
       ProviderAccountChanged: () => 'Provider account changed.',
       HistoryCompacted: () => 'History compacted.',
       AttachmentsWithheld: () => undefined,
+      InstructionsLoaded: ({ files }) =>
+        `Loaded instructions: ${files.map(({ path }) => terminalInline(path)).join(', ')}.`,
       RunPaused: () => undefined,
       RunCancelled: () => 'Run cancelled.',
       RunEnded: () => undefined,

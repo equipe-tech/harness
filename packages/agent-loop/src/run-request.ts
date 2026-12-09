@@ -4,6 +4,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
+import type { InstructionLoader } from './directory-instructions.ts'
 import { planCompaction } from './history-compaction.ts'
 import type { FileOperations } from './history-summary.ts'
 import type {
@@ -31,6 +32,7 @@ export const makeModelRequest = (
   fileOperations: FileOperations,
   readAttachment: ReadAttachment | undefined,
   accounts: AccountChoice,
+  loadInstructions: InstructionLoader,
 ) =>
   Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -74,9 +76,16 @@ export const makeModelRequest = (
 
     const events = [...history, ...accepted]
 
-    const context = Option.isSome(compaction)
-      ? modelContext([...events, yield* store.append(threadId, compaction.value)])
-      : current
+    const compacted = Option.isSome(compaction)
+      ? [...events, yield* store.append(threadId, compaction.value)]
+      : events
+
+    const loaded = yield* loadInstructions(threadId, runId, compacted)
+
+    const context =
+      compacted === events && loaded.length === 0
+        ? current
+        : modelContext([...compacted, ...loaded])
 
     const messages = contextMessages(
       projectRequestInput(

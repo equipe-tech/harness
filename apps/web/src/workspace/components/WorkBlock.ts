@@ -73,11 +73,11 @@ const toolRow = <M>(h: Html.H<M>, step: Tool, active: boolean, worker: boolean) 
     )
 }
 
-const noteRow = <M>(h: Html.H<M>, sequence: number, name: IconName, text: string) =>
+const noteRow = <M>(h: Html.H<M>, sequence: number, name: IconName, text: string, target = '') =>
   h.li
     .key(String(sequence))
     .class('step')
-    .children(h.span.class('step-glyph').children(icon(h, name)), stepLabel(h, text))
+    .children(h.span.class('step-glyph').children(icon(h, name)), stepLabel(h, text, target))
 
 const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean, worker: boolean) => {
   switch (step._tag) {
@@ -97,6 +97,8 @@ const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean, worker: boole
       return noteRow(h, step.sequence, 'retry', retryText(step))
     case 'Compaction':
       return noteRow(h, step.sequence, 'compact', 'Compacted the history')
+    case 'Instructions':
+      return noteRow(h, step.sequence, 'file', 'Loaded instructions', step.paths.join(', '))
   }
 }
 

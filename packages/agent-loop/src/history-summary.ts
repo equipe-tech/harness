@@ -73,7 +73,7 @@ const footer = (omitted: number) => `Recorded excerpts not shown: ${omitted}.`
 
 type ToolCall = Parameters<FileOperations>[0] & { readonly entry: number }
 
-const responseEntries = (events: ReadonlyArray<ThreadEvent>) => {
+export const responseEntries = (events: ReadonlyArray<ThreadEvent>) => {
   const responses = new Map<ResponseId, number>()
   const calls = new Map<string, ToolCall>()
 

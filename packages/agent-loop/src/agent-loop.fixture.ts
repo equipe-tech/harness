@@ -6,6 +6,7 @@ import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import { AgentLoop } from './agent-loop.ts'
+import type { DirectoryInstructions } from './directory-instructions.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import type { ModelCapability, ModelRequest, ProviderEvent } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
@@ -88,6 +89,7 @@ export const loopLayer = (
   store: string | Layer.Layer<ThreadStore, ThreadStoreError> = ':memory:',
   directories = ToolWorkingDirectory.layer(process.cwd()),
   spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
+  instructions: Layer.Layer<DirectoryInstructions> | Layer.Layer<never> = Layer.empty,
 ) => {
   const settings = {
     model: 'stub',
@@ -106,6 +108,7 @@ export const loopLayer = (
         spill,
         typeof store === 'string' ? ThreadStore.sqlite(store) : store,
         Layer.succeed(ModelSettings, settings),
+        instructions,
       ),
     ),
   )
@@ -118,10 +121,11 @@ export const loopScenario = <A, E>(
   filename?: string,
   directories?: Layer.Layer<ToolWorkingDirectory>,
   spill?: Layer.Layer<ToolOutputSpill>,
+  instructions?: Layer.Layer<DirectoryInstructions>,
 ) =>
   program.pipe(
     Effect.scoped,
-    Effect.provide(loopLayer(provider, tools, filename, directories, spill)),
+    Effect.provide(loopLayer(provider, tools, filename, directories, spill, instructions)),
   )
 
 export const runWithLoop = <A, E>(...args: Parameters<typeof loopScenario<A, E>>) =>
@@ -145,6 +149,8 @@ export const toolCall = (name: string, id = name, args: Schema.Json = {}): Provi
   _tag: 'ItemClosed',
   item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
 })
+
+export const exec = (id: string, code: string) => toolCall('exec', id, { code })
 
 export const assistantText = (text: string): ProviderEvent => ({
   _tag: 'ItemClosed',

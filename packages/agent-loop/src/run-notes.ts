@@ -1,5 +1,5 @@
 import type { RunId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { InstructionFile, ThreadEvent } from '@harness/contracts/thread-event'
 
 import type { ModelMessage } from './thread-projections.ts'
 
@@ -27,6 +27,15 @@ const cancellationNote = (sessions: ReadonlyArray<number>) =>
     ? 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.'
     : `The user cancelled the run. Tools may have partly run. The run left command sessions ${sessions.join(', ')} running. Use write_stdin to poll or stop them.`
 
+const instructionsNote = (files: ReadonlyArray<InstructionFile>) =>
+  [
+    'Directory instructions for paths that tools touched. Each file applies to its directory and below and adds to the project instructions. It does not approve actions that already ran.',
+    ...files.map(
+      ({ path, text, changed }) =>
+        `## ${path}${changed ? ' (changed since it was loaded)' : ''}\n\n${text.trim()}`,
+    ),
+  ].join('\n\n')
+
 export const runNote = (
   event: ThreadEvent,
   sessions: RetainedSessions,
@@ -36,6 +45,13 @@ export const runNote = (
       readonly message: Extract<ModelMessage, { _tag: 'RunNote' }>
     }
   | undefined => {
+  if (event._tag === 'InstructionsLoaded') {
+    return {
+      runId: event.runId,
+      message: { _tag: 'RunNote', text: instructionsNote(event.files) },
+    }
+  }
+
   if (event._tag === 'RunCancelled') {
     return {
       runId: event.runId,

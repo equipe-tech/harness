@@ -40,6 +40,7 @@ const phrases: Record<Counted, (count: number) => string> = {
   Other: counted('made 1 other tool call', (count) => `made ${count} other tool calls`),
   Retry: counted('retried once', (count) => `retried ${count} times`),
   Compaction: counted('compacted the history', (count) => `compacted the history ${count} times`),
+  Instructions: counted('loaded instructions', (count) => `loaded instructions ${count} times`),
 }
 
 const countedAs = (step: WorkStep): Counted => {

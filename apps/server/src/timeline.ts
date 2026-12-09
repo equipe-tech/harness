@@ -314,6 +314,13 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       HistoryCompacted: (event) => {
         openWork(event).steps.push({ _tag: 'Compaction', sequence: event.sequence })
       },
+      InstructionsLoaded: (event) => {
+        openWork(event).steps.push({
+          _tag: 'Instructions',
+          sequence: event.sequence,
+          paths: event.files.map(({ path }) => path),
+        })
+      },
       AttachmentsWithheld: (event) => {
         pushEntry(
           {

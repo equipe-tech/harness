@@ -56,6 +56,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0046](0046-create-projects-with-an-optional-github-repository.md) | Create projects with an optional GitHub repository | Accepted |
 | [0047](0047-name-and-remove-projects-and-organize-threads.md) | Name and remove projects and organize threads from the sidebar | Accepted |
 | [0048](0048-list-model-invocable-skills-in-the-system-prompt.md) | List model-invocable skills in the system prompt | Accepted |
+| [0049](0049-load-directory-instructions-when-tools-touch-a-subdirectory.md) | Load directory instructions when tools touch a subdirectory | Accepted |
 
 ## When to write an ADR
 
