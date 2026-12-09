@@ -39,6 +39,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0036](adr/0036-connect-several-accounts-per-provider.md) | Each provider connects several accounts, and a run moves to another account at the usage limit | Accepted |
 | [0040](adr/0040-carry-mentions-as-ranges-over-the-input-text.md) | User input carries typed mentions as ranges over its exact text | Accepted |
 | [0041](adr/0041-mention-skills-by-name-and-store-the-resolved-path.md) | A skill mention stores the `SKILL.md` path that the server resolves at submission | Accepted |
+| [0043](adr/0043-hold-a-sleep-inhibitor-while-executions-run.md) | The server holds a sleep inhibitor while executions run | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018.
 
