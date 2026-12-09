@@ -1,5 +1,6 @@
 import type { GitHubRepository } from '@harness/contracts/github-repositories'
-import { Schema } from 'effect'
+import { Effect, Schema, Stream } from 'effect'
+import { Component, Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { makeSelect } from 'effect/ui/kit'
@@ -8,11 +9,23 @@ import { buttonClass } from '#components/Button'
 import { gitHubMark, icon } from '#components/Icon'
 import { styleVariables } from '#components/StyleVariables'
 
+import type { CloneFailure } from './clone-state.ts'
 import { progressDetail, pushedLabel, repositoryKey, sentence } from './repository-list.ts'
 
 const OwnerSelect = makeSelect({ value: Schema.String })
 
 const ProgressFill = styleVariables('CloneProgressFill')
+
+const RevealOption = Mount.make(
+  'RevealRepositoryOption',
+  { args: { option: Schema.String } },
+  (list: HTMLElement, _args, changes) =>
+    Stream.runForEach(changes, ({ option }) =>
+      Effect.sync(() => {
+        list.querySelector(`#${option}`)?.scrollIntoView({ block: 'nearest' })
+      }),
+    ).pipe(Effect.as(Component.noop)),
+)
 
 export const allOwners = ''
 
@@ -185,6 +198,11 @@ export const repositoryRows = <M>(
   h.div
     .class('repository-list')
     .attrs({ role: 'listbox', 'aria-label': 'Repositories', id: 'clone-repository-list' })
+    .onMount(
+      RevealOption({
+        option: repositoryOptionId(selected === undefined ? 0 : repositories.indexOf(selected)),
+      }),
+    )
     .children(
       repositories.map((repository, index) =>
         repositoryRow(h, repository, index, repository === selected, listedAt, events),
@@ -240,7 +258,18 @@ export const cloneSteps = <M>(h: Html.H<M>, job: CloneJob, step: CloneStep | nul
       ),
   )
 
-export const failedStep = <M>(h: Html.H<M>, job: CloneJob, failure: string) =>
+const leftovers = (failure: CloneFailure, shown: string) => {
+  switch (failure.left) {
+    case true:
+      return ` Some files may remain in ${shown}.`
+    case false:
+      return ` Nothing was left in ${shown}.`
+    default:
+      return ''
+  }
+}
+
+export const failedStep = <M>(h: Html.H<M>, job: CloneJob, failure: CloneFailure | null) =>
   h.div
     .class('clone-failed')
     .attr('role', 'alert')
@@ -252,6 +281,10 @@ export const failedStep = <M>(h: Html.H<M>, job: CloneJob, failure: string) =>
           h.span.class('clone-step-title').children(`Couldn’t clone ${job.owner}/${job.name}`),
           h.span
             .class('clone-step-detail')
-            .children(`${sentence(failure)} Nothing was left in ${job.shown}.`),
+            .children(
+              failure === null
+                ? ''
+                : `${sentence(failure.message)}${leftovers(failure, job.shown)}`,
+            ),
         ),
     )

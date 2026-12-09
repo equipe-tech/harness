@@ -114,7 +114,12 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
         return $.emit(ProjectDialogEvents.Added({ project: { name, path: project } }))
       }
 
-      if (path === undefined || !AsyncResult.isSuccess(target) || target.value.exists) {
+      if (
+        path === undefined ||
+        !AsyncResult.isSuccess(target) ||
+        target.waiting ||
+        target.value.exists
+      ) {
         return $.model
       }
 
@@ -143,14 +148,20 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
             },
           })
         case 'Failed':
-          return $.evolve({ stage: 'Failed', failure: event.message })
+          return $.evolve({
+            stage: 'Failed',
+            failure: { message: event.message, left: event.left },
+          })
         case 'Added':
           return $.emit(ProjectDialogEvents.Added({ project: event.project }))
       }
     },
     FailedClone: ($, { reason }) =>
       $.model.stage === 'Cloning'
-        ? $.evolve({ stage: 'Failed', failure: cloneFailureText(reason) })
+        ? $.evolve({
+            stage: 'Failed',
+            failure: { message: cloneFailureText(reason), left: null },
+          })
         : $.model,
     CancelledClone: ($) =>
       $.evolve({ stage: 'Choosing', job: null, step: null }).run(Command.interrupt(StartClone)),

@@ -53,6 +53,13 @@ const CloneStep = Schema.Struct({
   total: Schema.Int,
 })
 
+const CloneFailure = Schema.Struct({
+  message: Schema.String,
+  left: Schema.NullOr(Schema.Boolean),
+})
+
+export type CloneFailure = typeof CloneFailure.Type
+
 export const CloneModel = Schema.Struct({
   owner: Schema.NullOr(Schema.String),
   ownerMenu: Schema.Boolean,
@@ -62,7 +69,7 @@ export const CloneModel = Schema.Struct({
   stage: Schema.Literals(['Choosing', 'Cloning', 'Failed']),
   job: Schema.NullOr(CloneJob),
   step: Schema.NullOr(CloneStep),
-  failure: Schema.NullOr(Schema.String),
+  failure: Schema.NullOr(CloneFailure),
   signIn: Schema.NullOr(SignInPrompt),
 })
 

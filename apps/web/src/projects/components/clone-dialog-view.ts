@@ -110,13 +110,14 @@ const destination = (
   }
 
   const taken = AsyncResult.isSuccess(queries.target) && queries.target.value.exists
+  const unreadable = AsyncResult.isFailure(queries.target)
 
   return [
     h.div.class('clone-destination').children(
       h.span.class('clone-destination-label').attr('id', 'clone-to').children('Clone to'),
       h.label
         .class('path-field clone-path-field')
-        .attr('aria-invalid', taken ? 'true' : undefined)
+        .attr('aria-invalid', taken || unreadable ? 'true' : undefined)
         .children(
           icon(h, 'folder'),
           h.input
@@ -127,11 +128,15 @@ const destination = (
         ),
       h.span.class('clone-machine').children(icon(h, 'screen'), h.span.children(host)),
     ),
-    taken &&
+    (taken || unreadable) &&
       h.p
         .class('clone-error')
         .attr('role', 'alert')
-        .children('This folder already exists. Choose another folder or name.'),
+        .children(
+          taken
+            ? 'This folder already exists. Choose another folder or name.'
+            : 'Harness can’t use this folder. Choose another folder.',
+        ),
   ]
 }
 
@@ -221,7 +226,8 @@ const primaryAction = (h: H, model: CloneModel, queries: CloneQueries) => {
     return button(h, 'primary', 'Open project', CloneMessage.RequestedClone())
   }
 
-  const free = AsyncResult.isSuccess(queries.target) && !queries.target.value.exists
+  const free =
+    AsyncResult.isSuccess(queries.target) && !queries.target.waiting && !queries.target.value.exists
 
   return button(
     h,
@@ -246,7 +252,7 @@ const jobDialog = (h: H, model: CloneModel, host: string) => {
     title,
     description,
     closed: cloning ? undefined : CloneMessage.RequestedClose(),
-    body: [cloning ? cloneSteps(h, job, model.step) : failedStep(h, job, model.failure ?? '')],
+    body: [cloning ? cloneSteps(h, job, model.step) : failedStep(h, job, model.failure)],
     status: cloning ? { text: `${job.shown} on ${host}`, alert: false } : undefined,
     actions: cloning
       ? [button(h, 'ghost', 'Cancel clone', CloneMessage.CancelledClone())]

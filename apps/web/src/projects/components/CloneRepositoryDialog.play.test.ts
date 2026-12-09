@@ -67,7 +67,9 @@ const dialog = (clone: (request: CloneRepository) => Stream.Stream<CloneProgress
         ),
         InspectProjectTarget.toLayer(
           Effect.succeed(({ path }) =>
-            Effect.succeed({ shown: path, exists: path.endsWith('/taken') }),
+            path.endsWith('/pending')
+              ? Effect.never
+              : Effect.succeed({ shown: path, exists: path.endsWith('/taken') }),
           ),
         ),
         ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),
@@ -125,7 +127,9 @@ test('clones the selected repository into the default folder and reports the add
   ])
 })
 
-test('shows clone progress and returns to the list when the clone is cancelled', async () => {
+test('shows clone progress and stops the clone stream when the clone is cancelled', async () => {
+  let stopped = false
+
   await run(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(
@@ -136,7 +140,14 @@ test('shows clone progress and returns to the list when the clone is cancelled',
             percent: 64,
             done: 8412,
             total: 13_140,
-          }).pipe(Stream.concat(Stream.never)),
+          }).pipe(
+            Stream.concat(Stream.never),
+            Stream.ensuring(
+              Effect.sync(() => {
+                stopped = true
+              }),
+            ),
+          ),
         ),
         {},
       )
@@ -148,8 +159,35 @@ test('shows clone progress and returns to the list when the clone is cancelled',
       yield* play.click(button('Cancel clone'))
 
       yield* play.expect(search).toHaveCount(1)
+
+      expect(stopped).toBe(true)
     }),
   )
+})
+
+test('starts no clone until the edited destination passes inspection', async () => {
+  const requests: Array<CloneRepository> = []
+
+  await run(
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(
+        dialog((request) => {
+          requests.push(request)
+
+          return Stream.never
+        }),
+        {},
+      )
+
+      yield* play.type(HtmlLocator.role('textbox', { name: 'Clone to' }), '~/Workspaces/pending')
+
+      yield* play.expect(button('Clone and add project')).toBeDisabled()
+
+      yield* play.keydown(search, 'Enter')
+    }),
+  )
+
+  expect(requests).toEqual([])
 })
 
 test('opens an added repository and refuses a destination that exists', async () => {
