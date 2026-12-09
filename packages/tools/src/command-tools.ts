@@ -19,8 +19,16 @@ const maxOutput = Schema.optionalKey(
   }),
 )
 
-const toOutput = (result: CommandResult) => ({
-  chunk_id: crypto.getRandomValues(new Uint8Array(3)).toHex(),
+const CommandOutput = Schema.Struct({
+  wall_time_seconds: Schema.Finite,
+  original_token_count: Schema.Int,
+  truncated_tokens: Schema.Int,
+  output: Schema.String,
+  session_id: Schema.optionalKey(Schema.Int),
+  exit_code: Schema.optionalKey(Schema.Int),
+})
+
+const toOutput = (result: CommandResult): typeof CommandOutput.Type => ({
   wall_time_seconds: result.wallTimeSeconds,
   original_token_count: result.originalTokenCount,
   truncated_tokens: result.truncatedTokens,
@@ -52,6 +60,7 @@ export const makeCommandTools = Effect.gen(function* () {
       'Runs a shell command and returns output. If it is still running, pass result.session_id to write_stdin. Background jobs started with & end when the shell exits. Run a long-lived server in its own command session.',
     lockMode: 'exclusive',
     yieldOnStop: true,
+    outputSchema: CommandOutput,
     inputSchema: Schema.Struct({
       cmd: Schema.String.annotate({ description: 'Shell command to execute.' }),
       workdir: Schema.optionalKey(
@@ -105,6 +114,7 @@ export const makeCommandTools = Effect.gen(function* () {
       'Writes characters to a command session. Omit chars or pass an empty string to poll for unread output. Send U+0003 to interrupt a PTY job.',
     lockMode: ({ chars }) => (chars ? 'exclusive' : 'none'),
     yieldOnStop: true,
+    outputSchema: CommandOutput,
     inputSchema: Schema.Struct({
       session_id: Schema.Int.check(
         Schema.isGreaterThan(0),

@@ -9,6 +9,7 @@ export type ToolDefinition = {
   readonly name: string
   readonly description: string
   readonly inputSchema: Schema.Json
+  readonly outputSchema?: Schema.Json
   readonly format?:
     | { readonly type: 'text' }
     | { readonly type: 'grammar'; readonly syntax: 'lark'; readonly definition: string }
@@ -71,29 +72,37 @@ export type Tool = {
   ) => Effect.Effect<ToolExecution, ToolFailure>
 }
 
-type DefinitionInput<A> = {
+type DefinitionInput<A, O = never> = {
   readonly name: string
   readonly description: string
   readonly inputSchema: Schema.Codec<A, unknown>
+  readonly outputSchema?: Schema.Codec<O, O> | undefined
   readonly format?: ToolDefinition['format']
   readonly scriptInputKey?: (keyof A & string) | undefined
 }
 
-export const toolDefinition = <A>({
+const jsonSchemaDocument = (codec: Schema.Top) => {
+  const { schema, definitions } = Schema.toJsonSchemaDocument(codec)
+
+  return Schema.decodeUnknownSync(Schema.Json)(
+    Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema,
+  )
+}
+
+export const toolDefinition = <A, O>({
   name,
   description,
   inputSchema,
+  outputSchema,
   format,
   scriptInputKey,
-}: DefinitionInput<A>): ToolDefinition => {
-  const { schema, definitions } = Schema.toJsonSchemaDocument(inputSchema)
-  const jsonSchema = Object.keys(definitions).length ? { ...schema, $defs: definitions } : schema
+}: DefinitionInput<A, O>): ToolDefinition => {
+  const input = { name, description, inputSchema: jsonSchemaDocument(inputSchema) }
 
-  const definition = {
-    name,
-    description,
-    inputSchema: Schema.decodeUnknownSync(Schema.Json)(jsonSchema),
-  }
+  const definition =
+    outputSchema === undefined
+      ? input
+      : { ...input, outputSchema: jsonSchemaDocument(outputSchema) }
 
   const formatted = format === undefined ? definition : { ...definition, format }
 
@@ -104,6 +113,7 @@ export const defineTool = <A, O extends ToolOutput>({
   name,
   description,
   inputSchema,
+  outputSchema,
   lockMode,
   yieldOnStop = false,
   format,
@@ -111,7 +121,8 @@ export const defineTool = <A, O extends ToolOutput>({
   allowExtraArguments = false,
   run,
   fileOperations,
-}: DefinitionInput<A> & {
+}: DefinitionInput<A, O> & {
+  readonly outputSchema: Schema.Codec<O, O>
   readonly lockMode: ToolLockMode | ((args: A) => ToolLockMode)
   readonly yieldOnStop?: boolean
   readonly allowExtraArguments?: boolean
@@ -130,7 +141,14 @@ export const defineTool = <A, O extends ToolOutput>({
     nested && scriptInputKey && typeof input === 'string' ? { [scriptInputKey]: input } : input
 
   return {
-    definition: toolDefinition({ name, description, inputSchema, format, scriptInputKey }),
+    definition: toolDefinition({
+      name,
+      description,
+      inputSchema,
+      outputSchema,
+      format,
+      scriptInputKey,
+    }),
     yieldOnStop,
     fileOperations: (input, nested) =>
       fileOperations

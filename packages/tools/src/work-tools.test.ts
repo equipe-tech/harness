@@ -102,6 +102,14 @@ test('passes a command session between nested tools inside one cell', async () =
   expect(Buffer.byteLength(execDescription)).toBeLessThanOrEqual(4096)
   expect(execDescription).toContain('tools.write_stdin(')
 
+  expect(execDescription).toContain(
+    '): Promise<{ wall_time_seconds: number; original_token_count: number; truncated_tokens: number; output: string; session_id?: number; exit_code?: number }>',
+  )
+
+  expect(execDescription).toMatch(
+    /tools\.search\(args: \{ pattern: string;[^\n]*\}\): Promise<string>\n/,
+  )
+
   expect(offered).toEqual([
     ['exec', 'wait', 'ask'],
     ['exec', 'wait', 'ask'],

@@ -45,6 +45,7 @@ test('reports invalid arguments to the model without starting the tool', async (
       defineTool({
         name: 'lookup',
         description: 'Look up a file.',
+        outputSchema: Schema.Json,
         inputSchema: Schema.Struct({ path: Schema.String }),
         lockMode: 'shared',
         run: ({ path }) => {

@@ -37,6 +37,7 @@ export const makeRecall = Effect.map(ThreadStore, (store) =>
     description:
       'Read stored events of this thread, including events that a compaction removed from the context. Pass query to search by keyword. Pass sequence to read one event, with offset and limit for long text. A compacted history shows the sequence of each excerpt in brackets.',
     inputSchema: recallArguments,
+    outputSchema: Schema.String,
     lockMode: 'none',
     run: (request, { threadId }) =>
       store.read(threadId).pipe(

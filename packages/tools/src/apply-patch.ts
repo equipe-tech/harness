@@ -62,6 +62,7 @@ export const makeApplyPatchWithCommit = (commit: typeof commitPatch) =>
       name: 'apply_patch',
       description,
       inputSchema: Schema.Struct({ input: Schema.NonEmptyString }),
+      outputSchema: Schema.String,
       scriptInputKey: 'input',
       lockMode: 'exclusive',
       fileOperations: ({ input }) =>

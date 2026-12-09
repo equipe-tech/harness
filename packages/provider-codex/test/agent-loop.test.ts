@@ -86,6 +86,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
           defineTool({
             name,
             description,
+            outputSchema: Schema.Json,
             inputSchema: Schema.Struct({ color: Schema.String }),
             lockMode: 'shared',
             run: (args) => Deferred.succeed(called, undefined).pipe(Effect.as({ seen: args })),
@@ -263,6 +264,7 @@ const accountLoop = (
           defineTool({
             name,
             description,
+            outputSchema: Schema.Json,
             inputSchema: Schema.Struct({}),
             lockMode: 'shared',
             run: toolRun,
@@ -619,6 +621,7 @@ test('replays a committed tool result to the next account after the usage limit 
               defineTool({
                 name,
                 description,
+                outputSchema: Schema.Json,
                 inputSchema: Schema.Struct({}),
                 lockMode: 'shared',
                 run: () =>

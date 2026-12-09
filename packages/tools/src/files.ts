@@ -255,6 +255,7 @@ export const makeFiles = (ripgrep: Ripgrep): Tool =>
     name: 'files',
     description: 'Find files by name, partial path, or glob. Name queries allow typos.',
     inputSchema: filesArguments,
+    outputSchema: Schema.String,
     lockMode: 'shared',
     run: ({ query, glob, path, limit = 100 }, { workingDirectory }) =>
       Effect.gen(function* () {
