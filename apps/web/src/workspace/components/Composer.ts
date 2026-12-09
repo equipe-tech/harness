@@ -7,12 +7,11 @@ import {
 import {
   hasInputContent,
   SubmitThreadInput,
-  threadInputLength,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
-import { Command, Mount } from 'effect/ui'
+import { Command } from 'effect/ui'
 import type { View } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
 import type { Html } from 'effect/ui/html'
@@ -23,8 +22,11 @@ import { threadStatus } from '#components/ThreadStatus'
 
 import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, ImageKey } from '../attachment-draft.ts'
+import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { chipEditor } from './ChipEditor.ts'
+import { PreviewImage } from './PreviewImage.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 import type { SettingsFailure } from './ThreadModelMenu.ts'
 
@@ -82,19 +84,6 @@ export class UploadImage extends Command.Service<UploadImage>()('workspace/Uploa
   )
 }
 
-export const PreviewImage = Mount.make(
-  'PreviewImage',
-  { args: { file: Schema.instanceOf(Blob) } },
-  (image: HTMLImageElement, { file }) =>
-    Effect.callback<never>(() => {
-      const url = URL.createObjectURL(file)
-
-      image.src = url
-
-      return Effect.sync(() => URL.revokeObjectURL(url))
-    }),
-)
-
 type IconName = Parameters<typeof icon>[1]
 
 export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [
@@ -103,42 +92,6 @@ export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, det
   detail && h.span.class('muted context-detail').children(`· ${detail}`),
 ]
 
-type Field<M> = {
-  readonly rows: 1 | 2
-  readonly text: string
-  readonly placeholder: string
-  readonly readOnly: boolean
-  readonly edit: ((text: string) => M) | undefined
-  readonly submit: (() => M) | undefined
-  readonly images?: ImageControls<M> | undefined
-}
-
-export const messageField = <M>(h: Html.H<M>, field: Field<M>) =>
-  h.textarea
-    .attrs({
-      rows: String(field.rows),
-      readonly: field.readOnly ? '' : undefined,
-      'aria-label': 'Message draft',
-      placeholder: field.placeholder || undefined,
-      maxlength: String(threadInputLength),
-    })
-    .value(field.text)
-    .on('input', ({ value }) => field.edit?.(value))
-    .on(
-      'keydown',
-      ({ key, shift, composing }) =>
-        key === 'Enter' && !shift && !composing ? field.submit?.() : undefined,
-      { preventDefault: true },
-    )
-    .on(
-      'paste',
-      ({ text, files }) =>
-        field.images?.accepting === true && text.length === 0 && files.length > 0
-          ? field.images.add(files)
-          : undefined,
-      { preventDefault: true },
-    )
-
 export type ImageControls<M> = {
   readonly images: ReadonlyArray<DraftImage>
   readonly uploadErrors: ReadonlyArray<WorkspaceError['reason']>
@@ -146,7 +99,14 @@ export type ImageControls<M> = {
   readonly accepting: boolean
   readonly add: (files: ReadonlyArray<File>) => M
   readonly remove: (key: ImageKey) => M
+  readonly draggedIn: M
+  readonly draggedOut: M
 }
+
+export const fieldDrop = <M>(controls: ImageControls<M>) =>
+  controls.accepting
+    ? { draggedIn: controls.draggedIn, draggedOut: controls.draggedOut }
+    : undefined
 
 const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
   controls === undefined
@@ -312,20 +272,23 @@ export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
         .on('submit', () => frame.submit?.())
         .children(
           frame.tray,
-          h.div.class('composer-raised').children(...frame.raised),
+          h.div
+            .key('composer-raised')
+            .class('composer-raised')
+            .children(...frame.raised),
           frame.context && h.div.class('composer-context').children(...frame.context),
         ),
     )
 
 type Controls<M> = {
-  readonly text: string
+  readonly message: MessageDraft
   readonly blocked: boolean
   readonly sending: boolean
   readonly running: boolean
   readonly stopping: boolean
   readonly picker: ReadonlyArray<string> | null
   readonly notice: string | undefined
-  readonly edit: (text: string) => M
+  readonly edit: (message: MessageDraft) => M
   readonly submit: () => M
   readonly stop: (() => M) | undefined
   readonly changedSettingsSave: (save: {
@@ -343,13 +306,13 @@ const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlo
     notice: undefined,
     submit: undefined,
     raised: [
-      messageField(h, {
-        rows: 1,
-        text: thread.draft ?? '',
+      chipEditor(h, {
+        message: { text: thread.draft ?? '', mentions: [] },
         placeholder: '',
         readOnly: true,
         edit: undefined,
         submit: undefined,
+        drop: undefined,
       }),
       composerToolbar(h, modelLabel(h, thread), undefined, [
         sendButton(h, { sending: false, disabled: true }),
@@ -372,14 +335,13 @@ const liveComposer = <M>(
     submit: controls.submit,
     raised: [
       composerImages(h, controls.images),
-      messageField(h, {
-        rows: 1,
-        text: controls.text,
+      chipEditor(h, {
+        message: controls.message,
         placeholder: 'Continue this thread',
         readOnly: controls.sending,
         edit: controls.edit,
         submit: controls.submit,
-        images: controls.images,
+        drop: fieldDrop(controls.images),
       }),
       composerToolbar(
         h,
@@ -401,7 +363,7 @@ const liveComposer = <M>(
         [
           controls.running ||
           (controls.stop !== undefined &&
-            !hasInputContent(controls.text, attachmentIds(controls.images).length) &&
+            !hasInputContent(controls.message.text, attachmentIds(controls.images).length) &&
             !controls.sending)
             ? stopButton(h, {
                 stopping: controls.stopping,

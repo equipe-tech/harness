@@ -9,9 +9,10 @@ import {
   isUploading,
 } from './attachment-draft.ts'
 import { inputRetry } from './input-retry.ts'
+import { emptyMessage, MessageDraft } from './message-draft.ts'
 
 export const ThreadDraft = Schema.Struct({
-  text: Schema.String,
+  message: MessageDraft,
   submitted: Schema.NullOr(SubmitThreadInput),
   sending: Schema.Boolean,
   ...attachmentDraftFields,
@@ -21,7 +22,7 @@ export const ThreadDraft = Schema.Struct({
 export type ThreadDraft = typeof ThreadDraft.Type
 
 export const blankDraft: ThreadDraft = {
-  text: '',
+  message: emptyMessage,
   submitted: null,
   sending: false,
   error: null,
@@ -34,13 +35,10 @@ export const updateDraft = (
   edit: (draft: ThreadDraft) => ThreadDraft,
 ) => ({ ...drafts, [id]: edit(drafts[id] ?? blankDraft) })
 
-export const editedText = (draft: ThreadDraft, text: string): ThreadDraft => ({
-  ...draft,
-  text,
-  error: null,
-})
-
 export const draftBlocked = (draft: ThreadDraft, busy: boolean) =>
-  busy || draft.sending || isUploading(draft) || !hasSendableContent(draft)
+  busy ||
+  draft.sending ||
+  isUploading(draft) ||
+  !hasSendableContent({ text: draft.message.text, images: draft.images })
 
 export const retriedThreadInput = inputRetry(SubmitThreadInput)

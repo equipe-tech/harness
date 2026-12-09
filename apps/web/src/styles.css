@@ -1677,20 +1677,35 @@ textarea:focus-visible {
   background: var(--surface-sheet);
   box-shadow: 0 0 0 var(--edge-hairline-width) var(--edge-default);
 }
-.composer textarea {
-  display: block;
-  width: 100%;
+.message-field {
+  position: relative;
   max-height: min(240px, 40dvh);
-  padding: 14px var(--space-4) var(--space-2);
-  border: 0;
-  border-radius: var(--rounded-xl);
-  background: transparent;
-  line-height: 1.5;
-  resize: none;
-  field-sizing: content;
+  overflow-y: auto;
+  padding: calc(var(--space-3) - var(--space-1-5) / 2) var(--space-4)
+    calc(var(--space-2) - var(--space-1-5) / 2);
+  line-height: calc(1.5em + var(--space-1-5));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
 }
-.composer textarea::placeholder {
+.message-field:focus-visible {
+  outline: 0;
+}
+.message-field[data-empty]::before {
+  content: attr(aria-placeholder);
+  position: absolute;
   color: var(--control-placeholder);
+  pointer-events: none;
+}
+.message-field .mention-chip {
+  cursor: default;
+}
+.message-field .mention-chip *::selection {
+  background: transparent;
+}
+.message-field .mention-chip[data-selected] {
+  background: var(--control-primary);
+  color: var(--control-on-primary);
 }
 .archived-notice strong {
   color: var(--ink-text);
@@ -1740,9 +1755,6 @@ textarea:focus-visible {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-3) 0;
-}
-.composer-images + textarea {
-  padding-block-start: var(--space-3);
 }
 .composer-image {
   position: relative;
@@ -2368,9 +2380,8 @@ textarea:focus-visible {
 .new-chat .composer-area {
   padding-block-end: 0;
 }
-.new-chat .composer textarea {
+.new-chat .message-field {
   min-height: var(--space-16);
-  padding-block: var(--space-4) var(--space-3);
 }
 .composer-context {
   gap: var(--space-1);

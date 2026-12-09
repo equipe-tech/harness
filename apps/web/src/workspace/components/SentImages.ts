@@ -9,8 +9,8 @@ import { Dialog } from 'effect/ui/kit'
 
 import { GetThreadAttachment } from '../../queries/GetThreadAttachment.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
-import { PreviewImage } from './Composer.ts'
 import { mentionChip, mentionThumbnail } from './MentionChip.ts'
+import { PreviewImage } from './PreviewImage.ts'
 
 const SentImagesMessage = UiSchema.TaggedEnum({
   ClickedImage: { attachmentId: AttachmentId },

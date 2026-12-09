@@ -12,6 +12,7 @@ import { SidebarView } from './workspace/components/Sidebar.ts'
 import { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
+import { MessageDraft } from './workspace/message-draft.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
@@ -29,7 +30,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   ClosedSidebar: {},
   PressedEscape: {},
-  EditedDraft: { id: ThreadId, text: Schema.String },
+  EditedDraft: { id: ThreadId, message: MessageDraft },
   AddedImages: { id: ThreadId, images: PickedImages },
   UploadedImage: { id: ThreadId, key: ImageKey, attachment: InputAttachment },
   FailedImage: { id: ThreadId, key: ImageKey, reason: WorkspaceError.fields.reason },

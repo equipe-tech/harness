@@ -8,6 +8,7 @@ import { Story } from 'effect/ui/testing'
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { ImageKey } from '../attachment-draft.ts'
+import { ChipTarget } from '../message-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { UploadImage } from './Composer.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
@@ -50,7 +51,7 @@ test('opens the created chat after a model pick while the chat is created', () =
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
 
@@ -78,7 +79,7 @@ test('creates the chat at the saved Fast speed when the server default is Standa
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
 
@@ -101,7 +102,7 @@ test('waits for the last upload after another fails and creates the chat with th
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   story.send(
     NewChatMessage.AddedImages({
@@ -158,6 +159,48 @@ test('creates the chat from an image without text', () => {
   ])
 })
 
+test('creates the chat with an image chip as a mention of its attachment', () => {
+  const image = new File(['image'], imageAttachment.name, { type: 'image/png' })
+  const target = ChipTarget.Image({ key: ImageKey.make('dropped'), file: image })
+
+  const story = Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+
+  story.send(
+    NewChatMessage.EditedDraft({
+      message: {
+        text: `${imageAttachment.name} `,
+        mentions: [{ start: 0, end: imageAttachment.name.length, target }],
+      },
+    }),
+  )
+
+  story.expectExact(UploadImage).resolve(UploadImage, imageAttachment)
+
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
+
+  story.expectExact(CreateThread)
+
+  expect(story.pending.map(({ command }) => command.args)).toMatchObject([
+    {
+      text: `${imageAttachment.name} `,
+      attachmentIds: [imageAttachment.id],
+      mentions: [
+        {
+          start: 0,
+          end: imageAttachment.name.length,
+          target: { _tag: 'Image', attachmentId: imageAttachment.id },
+        },
+      ],
+    },
+  ])
+})
+
 const startedChat = (loaded: ProjectCheckout) =>
   Story.start(NewChatNoDeps, {
     project: null,
@@ -182,11 +225,11 @@ const failedCreate = (story: ReturnType<typeof startedChat>, newInputId: string)
 test('creates the chat with the exact text and a fresh input ID when only its spaces change', () => {
   const story = startedChat(checkout)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   const sent = failedCreate(story, 'first')
 
-  story.send(NewChatMessage.EditedDraft({ text: '  Hello\n' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: '  Hello\n', mentions: [] } }))
 
   const padded = failedCreate(story, 'second')
 
@@ -200,7 +243,7 @@ test('creates the chat with a fresh input ID after the project changes', () => {
   const story = startedChat(checkout)
   const create = (newInputId: string) => failedCreate(story, newInputId)
 
-  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+  story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
 
   const sent = create('first')
   const retried = create('second')
@@ -222,7 +265,7 @@ test('creates the chat with a fresh input ID after only the branch changes', () 
   const story = startedChat({ ...checkout, current: 'main', branches: ['main', 'audit', 'fix'] })
 
   story
-    .send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+    .send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] } }))
     .send(NewChatMessage.PickedCheckout({ value: 'worktree:new' }))
     .send(NewChatMessage.PickedCheckout({ value: 'branch:audit' }))
 
