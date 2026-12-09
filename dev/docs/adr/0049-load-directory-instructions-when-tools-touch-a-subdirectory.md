@@ -37,6 +37,10 @@ Each request reads the `AGENTS.md` of every touched directory in the current con
 
 A deleted `AGENTS.md` stays in the context until a compaction cuts its delivery. The loop records no withdrawal, because a missing file and a failed read look the same to it.
 
+The touched paths are the normalized paths that tools declare, so a path such as `link/../app/main.ts` loads the rules of `app`, even when `link` is a symlink and the tool read another file. The containment check still applies to the resolved path. Physical paths would change the file identity that compaction summaries use.
+
+The containment check resolves the file before the loader opens it. A concurrent writer inside the working directory could swap a directory for a symlink between the two steps, and Node offers no open call that stays below a directory. The `read` tool accepts any absolute path, so this gap exposes no file that the model cannot already read.
+
 ## References
 
 - [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) defines the provider-neutral history.
