@@ -39,7 +39,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0035](adr/0035-ask-the-user-a-form-of-typed-questions.md) | One `ask` call carries a form of typed questions that one input answers | Accepted |
 | [0036](adr/0036-connect-several-accounts-per-provider.md) | Each provider connects several accounts, and a run moves to another account at the usage limit | Accepted |
 | [0037](adr/0037-archive-threads-and-reclaim-their-worktrees.md) | Archiving removes a worktree without tracked or untracked changes, ignored files included. Unarchiving checks out the branch or the recorded commit again | Accepted |
-| [0038](adr/0038-delete-threads-permanently.md) | Deleting a coordinator removes its workers, their histories, and the confirmed worktree changes | Accepted |
+| [0038](adr/0038-delete-threads-permanently.md) | Deletion permanently removes a coordinator, its workers, and their histories. The worktree goes only when no remaining thread uses it and every loss was confirmed | Accepted |
 | [0039](adr/0039-keep-interface-preferences-in-the-browser.md) | The browser keeps interface preferences in its storage, and the server stores none | Accepted |
 | [0040](adr/0040-carry-mentions-as-ranges-over-the-input-text.md) | User input carries typed mentions as ranges over its exact text | Accepted |
 | [0041](adr/0041-mention-skills-by-name-and-store-the-resolved-path.md) | A skill mention stores the `SKILL.md` path that the server resolves at submission | Accepted |
