@@ -4,7 +4,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
 import { commandRows } from './composer-commands.ts'
-import { slashDrawer } from './skill-mentions.ts'
+import { skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
 
 const commands = [
@@ -18,10 +18,11 @@ const skills: SkillList = AsyncResult.success([
   { name: 'Unslop', description: 'Cut AI tells from any writing', source: 'Personal' },
 ])
 
-const shown = (list: SkillList, query: string) => {
+const shown = (list: SkillList, query: string, skillsInSlashMenu = true) => {
   const { groups, empty } = slashDrawer<unknown>(
     commandRows(commands, undefined, query, (name) => name),
     list,
+    skillsInSlashMenu,
     query,
     (chip) => chip,
   )
@@ -84,10 +85,11 @@ test('filters Commands and Skills by one query, ignoring case, and lists no skil
   ]).toEqual([['Commands /stop', 'Skills /testing'], ['Skills /Unslop'], ['Commands /stop'], 2])
 })
 
-const state = (list: SkillList, query: string) => {
+const state = (list: SkillList, query: string, skillsInSlashMenu = true) => {
   const { groups, empty, searching } = slashDrawer<unknown>(
     commandRows(commands, undefined, query, (name) => name),
     list,
+    skillsInSlashMenu,
     query,
     (chip) => chip,
   )
@@ -106,5 +108,45 @@ test('holds Enter while skills load and no command matches, and names a failed s
     [1, 'Loading skills…', true],
     [0, 'Could not load the skills', false],
     [0, 'No matching command or skill', false],
+  ])
+})
+
+test('lists only Commands when skills are off the slash menu, with command copy whatever the skills state', () => {
+  expect([
+    shown(skills, 'st', false).rows.map(([group, , name]) => `${group} ${name}`),
+    state(skills, 'zz', false),
+    state(AsyncResult.initial(true), 'tes', false),
+    state(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })), 'tes', false),
+  ]).toEqual([
+    ['Commands /stop'],
+    [0, 'No matching command', undefined],
+    [0, 'No matching command', undefined],
+    [0, 'No matching command', undefined],
+  ])
+})
+
+const skillsOnly = (list: SkillList, query: string) => {
+  const { groups, empty, searching } = skillDrawer<unknown>(list, query, (chip) => chip)
+
+  return [
+    groups.flatMap(({ label, rows }) => rows.map((row) => `${label} ${row.label}`)),
+    empty,
+    searching,
+  ]
+}
+
+test('lists only Skills on $, filtered by name, with skill copy while loading, failed, or unmatched', () => {
+  expect([
+    skillsOnly(skills, ''),
+    skillsOnly(skills, 'TES'),
+    skillsOnly(AsyncResult.initial(true), 'tes'),
+    skillsOnly(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })), ''),
+    skillsOnly(skills, 'stop'),
+  ]).toEqual([
+    [['Skills /testing', 'Skills /fix-ci', 'Skills /Unslop'], 'No matching skill', false],
+    [['Skills /testing'], 'No matching skill', false],
+    [[], 'Loading skills…', true],
+    [[], 'Could not load the skills', false],
+    [[], 'No matching skill', false],
   ])
 })

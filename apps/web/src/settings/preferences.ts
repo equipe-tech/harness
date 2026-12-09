@@ -19,6 +19,7 @@ export const Preferences = Schema.Struct({
   completionSound: CompletionSound,
   background: Background.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultBackground))),
   models: ModelPreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(noModelPreferences))),
+  skillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 })
 
 export type Preferences = typeof Preferences.Type
@@ -29,6 +30,7 @@ export const defaultPreferences: Preferences = {
   completionSound: 'None',
   background: defaultBackground,
   models: noModelPreferences,
+  skillsInSlashMenu: true,
 }
 
 const preferencesKey = 'harness/preferences'

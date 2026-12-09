@@ -64,11 +64,11 @@ export const newChatQueries = {
       queries: loaded,
     }: {
       readonly model: NewChatModel
-      readonly props: { readonly project: string | null }
+      readonly props: { readonly project: string | null; readonly skillsInSlashMenu: boolean }
       readonly queries: {
         readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
         readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
       }
-    }) => newChatSkillList(model, loaded, props.project),
+    }) => newChatSkillList(model, loaded, props),
   },
 }

@@ -4,7 +4,7 @@ import { UiSchema } from 'effect/ui'
 import { applyEdit, editBetween, insertedChips } from './chip-text.ts'
 import type { ChipLabel, ChipText } from './chip-text.ts'
 
-export const TriggerCharacter = Schema.Literals(['/', '@'])
+export const TriggerCharacter = Schema.Literals(['/', '@', '$'])
 
 export type TriggerCharacter = typeof TriggerCharacter.Type
 
@@ -33,6 +33,19 @@ const isTriggerCharacter = Schema.is(TriggerCharacter)
 
 const lastWord = new RegExp(`(?:^|\\s)([${TriggerCharacter.literals.join('')}])(\\S*)$`, 'u')
 
+const amount = /^\.?\d[\d_]*(?:[.,][\d_]+)*(?:[kmbt]|e\d+)?[.,;:!?)"'”’]*$/iu
+
+const wordRest = /^\S*/u
+
+const tokenEnd = <T>(value: ChipText<T>, from: number) => {
+  const limit = value.mentions.reduce(
+    (end, chip) => (chip.start >= from ? Math.min(end, chip.start) : end),
+    value.text.length,
+  )
+
+  return from + (wordRest.exec(value.text.slice(from, limit))?.[0].length ?? 0)
+}
+
 export const foundTrigger = <T>(value: ChipText<T>, caret: Caret) => {
   if (caret === null || caret.start !== caret.end) {
     return undefined
@@ -44,6 +57,7 @@ export const foundTrigger = <T>(value: ChipText<T>, caret: Caret) => {
   const start = caret.end - query.length - 1
 
   return isTriggerCharacter(character) &&
+    !(character === '$' && amount.test(value.text.slice(start + 1, tokenEnd(value, caret.end)))) &&
     !value.mentions.some((chip) => chip.end >= start && chip.start < caret.end)
     ? { character, start, query }
     : undefined
@@ -91,17 +105,6 @@ export const highlightedRow = (trigger: Trigger, row: number): Trigger =>
 
 export const dismissedTrigger = (trigger: Trigger): Trigger =>
   trigger._tag === 'Open' ? Trigger.Dismissed({ start: trigger.start }) : trigger
-
-const wordRest = /^\S*/u
-
-const tokenEnd = <T>(value: ChipText<T>, from: number) => {
-  const limit = value.mentions.reduce(
-    (end, chip) => (chip.start >= from ? Math.min(end, chip.start) : end),
-    value.text.length,
-  )
-
-  return from + (wordRest.exec(value.text.slice(from, limit))?.[0].length ?? 0)
-}
 
 const typedAt = <T>(value: ChipText<T>, trigger: OpenTrigger) => {
   const typed = trigger.character + trigger.query

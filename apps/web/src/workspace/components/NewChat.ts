@@ -115,6 +115,7 @@ const NewChatDef = Html.component({
     project: Schema.NullOr(Schema.String),
     live: Schema.Boolean,
     models: ModelPreferences,
+    skillsInSlashMenu: Schema.Boolean,
   }),
   model: NewChatModel,
   message: NewChatMessage,
@@ -274,7 +275,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
     draggedOut: NewChatMessage.DraggedFilesOut(),
   }
 
-  const drawer = newChatDrawer(model, h.queries.files, h.queries.skills)
+  const drawer = newChatDrawer(model, h.queries.files, h.queries.skills, h.props.skillsInSlashMenu)
 
   const { area, overlay } = imageDropArea(h, h.div.class('new-chat'), {
     images,

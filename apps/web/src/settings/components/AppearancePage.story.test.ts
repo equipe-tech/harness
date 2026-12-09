@@ -16,6 +16,7 @@ const preferences: Preferences = {
   completionSound: 'None',
   background: { ...defaultBackground, zoom: 180, focusX: 20, focusY: 70 },
   models: { default: null, picker: null },
+  skillsInSlashMenu: true,
 }
 
 const image = new Blob(['saved'], { type: 'image/jpeg' })

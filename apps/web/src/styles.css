@@ -1760,10 +1760,12 @@ textarea:focus-visible {
 .composer-drawer[data-trigger='@'] .composer-drawer-row > .truncate {
   min-width: min(var(--space-20), 30%);
 }
-.composer-drawer[data-trigger='/'] .composer-drawer-row {
+.composer-drawer[data-trigger='/'] .composer-drawer-row,
+.composer-drawer[data-trigger='$'] .composer-drawer-row {
   gap: var(--space-2);
 }
-.composer-drawer[data-trigger='/'] .composer-drawer-name {
+.composer-drawer[data-trigger='/'] .composer-drawer-name,
+.composer-drawer[data-trigger='$'] .composer-drawer-name {
   max-width: 50%;
 }
 .composer-drawer-name {

@@ -43,6 +43,64 @@ describe('foundTrigger', () => {
     ]).toEqual([{ character: '@', start: 5, query: 'src/quo' }, undefined])
   })
 
+  test('opens a $ at the start of a word and stays closed on an amount or inside a word', () => {
+    expect([
+      foundTrigger(plain('$'), at(1)),
+      foundTrigger(plain('Use $tes'), at(8)),
+      foundTrigger(plain('$100'), at(4)),
+      foundTrigger(plain('Costs $5k'), at(9)),
+      foundTrigger(plain('a$b'), at(3)),
+    ]).toEqual([
+      { character: '$', start: 0, query: '' },
+      { character: '$', start: 4, query: 'tes' },
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
+  test('keeps a $ closed on the whole amount, even with the caret inside it', () => {
+    expect([
+      foundTrigger(plain('$100'), at(1)),
+      foundTrigger(plain('Pay $100 now'), at(5)),
+      foundTrigger(plain('Pay $100 now'), at(6)),
+      foundTrigger(plain('$1,200.50'), at(9)),
+      foundTrigger(plain('It costs $3.'), at(12)),
+      foundTrigger(plain('"Budget $100"'), at(12)),
+      foundTrigger(plain('“Budget $100”'), at(12)),
+      foundTrigger(plain("'Budget $100'"), at(12)),
+    ]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
+  test('decides a long pasted $ word in linear time', () => {
+    const pasted = `$1${'.'.repeat(50_000)}x`
+    const started = performance.now()
+    const found = foundTrigger(plain(pasted), at(pasted.length))
+
+    expect([found?.character, performance.now() - started < 500]).toEqual(['$', true])
+  })
+
+  test('opens a $ on a skill name that starts with a digit', () => {
+    expect([
+      foundTrigger(plain('$3d'), at(3)),
+      foundTrigger(plain('Use $3d-print'), at(13)),
+      foundTrigger(plain('$3d'), at(1)),
+    ]).toEqual([
+      { character: '$', start: 0, query: '3d' },
+      { character: '$', start: 4, query: '3d-print' },
+      { character: '$', start: 0, query: '' },
+    ])
+  })
+
   test('stays closed inside a word, after a space past the query, over a selection, and without focus', () => {
     expect([
       foundTrigger(plain('and/or'), at(6)),

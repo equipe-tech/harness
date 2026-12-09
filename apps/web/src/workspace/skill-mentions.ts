@@ -17,8 +17,13 @@ const skillChip = ({
   target: ChipTarget.Skill({ name, source }),
 })
 
-export const listsSkills = (draft: { readonly trigger: Trigger; readonly sending: boolean }) =>
-  draft.trigger._tag === 'Open' && draft.trigger.character === '/' && !draft.sending
+export const listsSkills = (
+  draft: { readonly trigger: Trigger; readonly sending: boolean },
+  skillsInSlashMenu: boolean,
+) =>
+  draft.trigger._tag === 'Open' &&
+  !draft.sending &&
+  (draft.trigger.character === '$' || (draft.trigger.character === '/' && skillsInSlashMenu))
 
 const skillRows = <M>(
   skills: SkillList,
@@ -42,26 +47,38 @@ const skillRows = <M>(
 
 const skillsLoading = (skills: SkillList) => skills.waiting || AsyncResult.isInitial(skills)
 
-const slashLine = (skills: SkillList) => {
+const skillsLine = (skills: SkillList, unmatched: string) => {
   if (skillsLoading(skills)) {
     return 'Loading skills…'
   }
 
-  return AsyncResult.isFailure(skills)
-    ? 'Could not load the skills'
-    : 'No matching command or skill'
+  return AsyncResult.isFailure(skills) ? 'Could not load the skills' : unmatched
 }
 
-export const slashDrawer = <M>(
-  commands: ReadonlyArray<DrawerRow<M>>,
+export const skillDrawer = <M>(
   skills: SkillList,
   query: string,
   picked: (chip: ChipLabel<ChipTarget>) => M,
 ): DrawerContent<M> => ({
-  groups: [
-    { label: 'Commands', rows: commands },
-    { label: 'Skills', rows: skillRows(skills, query, picked) },
-  ],
-  empty: slashLine(skills),
+  groups: [{ label: 'Skills', rows: skillRows(skills, query, picked) }],
+  empty: skillsLine(skills, 'No matching skill'),
   searching: skillsLoading(skills),
 })
+
+export const slashDrawer = <M>(
+  commands: ReadonlyArray<DrawerRow<M>>,
+  skills: SkillList,
+  skillsInSlashMenu: boolean,
+  query: string,
+  picked: (chip: ChipLabel<ChipTarget>) => M,
+): DrawerContent<M> =>
+  skillsInSlashMenu
+    ? {
+        groups: [
+          { label: 'Commands', rows: commands },
+          { label: 'Skills', rows: skillRows(skills, query, picked) },
+        ],
+        empty: skillsLine(skills, 'No matching command or skill'),
+        searching: skillsLoading(skills),
+      }
+    : { groups: [{ label: 'Commands', rows: commands }], empty: 'No matching command' }
