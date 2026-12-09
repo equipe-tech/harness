@@ -67,7 +67,6 @@ const commands = HtmlLocator.role('listbox', { name: 'Commands' })
 const rows = HtmlLocator.role('option')
 const active = Locator.and(rows, Locator.attr('aria-selected', 'true'))
 const row = (name: string) => Locator.inside(rows, Locator.text(name, { exact: true }))
-const release = (key: string) => ({ key, shift: false, composing: false })
 const emptied = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false })
 
 test('opens Commands on a slash, moves with the arrows, and runs the active row on Enter', () => {
@@ -92,9 +91,9 @@ test('opens Commands on a slash, moves with the arrows, and runs the active row 
     .expect(active)
     .toHaveText(/^\/new/)
     .keydown(draft, 'ArrowUp')
+    .keydown(draft, 'Enter', { composing: true })
+    .expectIgnored()
     .keydown(draft, 'Enter')
-    .expectNone()
-    .fire(draft, 'keyup', release('Enter'))
     .expectExact(CancelThreadRun)
 
   expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
@@ -110,9 +109,13 @@ test('filters the rows, shows one line when nothing matches, and sends that text
     .toHaveCount(1)
     .expect(active)
     .toHaveText(/^\/archive/)
+    .expect(draft)
+    .toHaveAttribute('aria-controls')
     .mounted(ChipEditor, edited('Then /depl'))
     .expect(commands)
     .toBeAbsent()
+    .expect(draft)
+    .toHaveAttribute('aria-controls', false)
     .expect(Locator.text('No matching command or skill'))
     .toExist()
     .keydown(draft, 'Enter')
@@ -127,7 +130,6 @@ test('runs the active row on Tab and any row on a click that keeps the focus in 
     .loaded('skills', [])
     .keydown(draft, 'ArrowDown')
     .keydown(draft, 'Tab')
-    .fire(draft, 'keyup', release('Tab'))
     .expectExact(ArchiveThread)
 
   expect(tabbed.pending.at(-1)?.command.args).toEqual({ id })
@@ -220,8 +222,6 @@ test('searches the files of the thread on @, holds Enter while searching, and se
     .keepPending('files')
     .keydown(draft, 'Enter')
     .expectNone()
-    .fire(draft, 'keyup', release('Enter'))
-    .expectIgnored()
     .loaded('files', [quoteDraft, 'packages/db/migrations/quotes.sql'])
     .expect(rows)
     .toHaveCount(2)
@@ -230,7 +230,6 @@ test('searches the files of the thread on @, holds Enter while searching, and se
     .expect(Locator.and(rows, Locator.text('quotes.sqlpackages/db/migrations')))
     .toExist()
     .keydown(draft, 'Enter')
-    .fire(draft, 'keyup', release('Enter'))
     .expectMount(
       ChipEditor({ value: withQuoteChip('Read '), readOnly: false, acceptsImages: false }),
     )
@@ -266,7 +265,7 @@ test('picks a file by click and shows one line when no file matches', () => {
     .toExist()
 })
 
-test('shows a sent file mention as a chip with the file name', () => {
+test('shows a sent file mention as a chip with the file name and its full path as the title', () => {
   scene({
     ...thread,
     sequence: 1,
@@ -285,6 +284,39 @@ test('shows a sent file mention as a chip with the file name', () => {
   })
     .expect(HtmlLocator.role('paragraph'))
     .toHaveText('Compare quote-draft.ts now')
+    .expect(Locator.attr('title', quoteDraft))
+    .toHaveText('quote-draft.ts')
+})
+
+test('starts New chat in the project of the thread that ran /new', () => {
+  const story = Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', { ...thread, project: '/work/other' })
+    .send(
+      AppMessage.EditedDraft({
+        id,
+        message: { text: '/new', mentions: [] },
+        caret: { start: 4, end: 4 },
+      }),
+    )
+    .keepPending('skills')
+    .send(AppMessage.RanCommand({ id, name: 'new' }))
+
+  expect([story.model.composing, story.model.chatProject]).toEqual([true, '/work/other'])
+})
+
+const withModelMenu = () =>
+  Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+    .send(AppMessage.ChangedModelMenu({ id, open: true }))
+
+test('closes the thread model menu when New chat or another thread replaces the composer', () => {
+  expect([
+    withModelMenu().send(AppMessage.StartedChat({})).model.modelMenu,
+    withModelMenu().send(AppMessage.PickedThread({ id: ThreadId.make('thread-other') })).model
+      .modelMenu,
+  ]).toEqual([null, null])
 })
 
 const workerId = ThreadId.make('thread-drawer-worker')
@@ -351,7 +383,6 @@ test('lists only the workers of the thread under Agents, moves from Files into A
     .expect(active)
     .toHaveText(`${workerTitle}Worker of this thread, running`)
     .keydown(draft, 'Enter')
-    .fire(draft, 'keyup', release('Enter'))
     .expectMount(
       ChipEditor({ value: withWorkerChip('Ask '), readOnly: false, acceptsImages: false }),
     )
@@ -453,7 +484,6 @@ test('lists the skills of the thread after Commands, filters both, and picks the
     .expect(active)
     .toHaveText(/^\/testing/)
     .keydown(draft, 'Enter')
-    .fire(draft, 'keyup', release('Enter'))
     .expectMount(
       ChipEditor({ value: withTestingChip('Run '), readOnly: false, acceptsImages: false }),
     )

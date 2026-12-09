@@ -15,8 +15,8 @@ import { PreviewImage } from './PreviewImage.ts'
 const SentImagesMessage = UiSchema.TaggedEnum({
   ClickedImage: { attachmentId: AttachmentId },
   RequestedCloseImage: {},
-  LoadedImage: { attachmentId: AttachmentId },
-  FailedImage: { attachmentId: AttachmentId },
+  LoadedImage: { occurrence: Schema.String },
+  FailedImage: { occurrence: Schema.String },
 })
 
 const ImageLoad = Schema.Literals(['Loaded', 'Failed'])
@@ -31,6 +31,7 @@ const loaded = (image: Image) =>
 const thumbnail = (
   h: H,
   attachment: InputAttachment,
+  occurrence: string,
   image: Image,
   load: typeof ImageLoad.Type | undefined,
 ) => {
@@ -39,13 +40,13 @@ const thumbnail = (
 
   if (load === 'Failed' || (image !== undefined && AsyncResult.isFailure(image))) {
     return h.span
-      .key(attachmentId)
+      .key(occurrence)
       .class('sent-image sent-image-unavailable')
       .children(attachment.name)
   }
 
   return h.button
-    .key(attachmentId)
+    .key(occurrence)
     .class('sent-image')
     .attrs({
       type: 'button',
@@ -58,8 +59,8 @@ const thumbnail = (
       blob !== undefined &&
         h.img
           .attrs({ alt: '' })
-          .on('load', SentImagesMessage.LoadedImage({ attachmentId }))
-          .on('error', SentImagesMessage.FailedImage({ attachmentId }))
+          .on('load', SentImagesMessage.LoadedImage({ occurrence }))
+          .on('error', SentImagesMessage.FailedImage({ occurrence }))
           .onMount(PreviewImage({ file: blob })),
     )
 }
@@ -107,7 +108,7 @@ export const SentImagesNoDeps = Html.component({
   props: Schema.Struct({ thread: ThreadId, attachments: Schema.Array(InputAttachment) }),
   model: Schema.Struct({
     enlarged: Schema.NullOr(AttachmentId),
-    loads: Schema.Record(AttachmentId, ImageLoad),
+    loads: Schema.Record(Schema.String, ImageLoad),
   }),
   message: SentImagesMessage,
   queries: {
@@ -122,19 +123,21 @@ export const SentImagesNoDeps = Html.component({
   update: {
     ClickedImage: ($, { attachmentId }) => $.evolve({ enlarged: attachmentId }),
     RequestedCloseImage: ($) => $.evolve({ enlarged: null }),
-    LoadedImage: ($, { attachmentId }) =>
-      $.evolve({ loads: (loads) => ({ ...loads, [attachmentId]: 'Loaded' }) }),
-    FailedImage: ($, { attachmentId }) =>
-      $.evolve({ loads: (loads) => ({ ...loads, [attachmentId]: 'Failed' }) }),
+    LoadedImage: ($, { occurrence }) =>
+      $.evolve({ loads: (loads) => ({ ...loads, [occurrence]: 'Loaded' }) }),
+    FailedImage: ($, { occurrence }) =>
+      $.evolve({ loads: (loads) => ({ ...loads, [occurrence]: 'Failed' }) }),
   },
   view: (h, { enlarged, loads }) => {
     const image = (id: AttachmentId | null) =>
       h.queries.images.find(({ args }) => args.attachmentId === id)?.result
 
     return h.div.class('sent-images').children(
-      h.props.attachments.map((attachment) =>
-        thumbnail(h, attachment, image(attachment.id), loads[attachment.id]),
-      ),
+      h.props.attachments.map((attachment, index) => {
+        const occurrence = `${index}:${attachment.id}`
+
+        return thumbnail(h, attachment, occurrence, image(attachment.id), loads[occurrence])
+      }),
       enlargedImage(
         h,
         h.props.attachments.find(({ id }) => id === enlarged),

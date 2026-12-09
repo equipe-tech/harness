@@ -49,6 +49,10 @@ export const sameMentions = Schema.toEquivalence(Schema.Array(SubmittedMention))
 const splitsPair = (text: string, offset: number) =>
   offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xff_ff
 
+const lineBreaks = /[\n\r\u2028\u2029]+/gu
+
+export const workerMentionLabel = (title: string) => `@${title.replaceAll(lineBreaks, ' ').trim()}`
+
 const relativePath = (path: string) => !path.startsWith('/') && !path.split('/').includes('..')
 
 const labelFits = (
@@ -60,7 +64,7 @@ const labelFits = (
     Image: ({ attachmentId }) =>
       attachments.some(({ id, name }) => id === attachmentId && name === label),
     File: ({ path }) => relativePath(path) && label === `@${path}`,
-    Worker: () => /^@\S[^\r\n]*$/u.test(label),
+    Worker: () => /^@\S/u.test(label) && label.search(lineBreaks) === -1,
     Skill: ({ name }) => label === `/${name}`,
   })
 

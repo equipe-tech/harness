@@ -214,6 +214,28 @@ test('keeps the preview conversation visible after the new chat shortcut', async
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('opens the thread model picker from its toolbar selector', async () => {
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.expect(HtmlLocator.role('option', { name: settings.model })).toHaveCount(0)
+
+    yield* play.click(HtmlLocator.role('combobox'))
+
+    yield* play.expect(HtmlLocator.role('option', { name: settings.model })).toHaveCount(1)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('updates Activity row ages while the workspace list stays unchanged', async () => {
   const active = { ...snapshot, lastActivityAt: 100_000 }
   const age = Locator.className('row-age')

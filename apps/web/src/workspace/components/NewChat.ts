@@ -24,7 +24,6 @@ import {
   limitNotice,
   pickedImages,
   removedImage,
-  uploadedImage,
   uploadFailureText,
 } from '../attachment-draft.ts'
 import type { PickedImage } from '../attachment-draft.ts'
@@ -37,7 +36,12 @@ import {
   withoutTriggerText,
   withTriggerChip,
 } from '../composer-trigger.ts'
-import { editedChips, submittedMentions, withChipsOfImages } from '../image-chips.ts'
+import {
+  editedChips,
+  submittedMentions,
+  uploadedChipImage,
+  withChipsOfImages,
+} from '../image-chips.ts'
 import { emptyMessage } from '../message-draft.ts'
 import { branchMenu, machineMenu, modelChoiceMenu, projectMenu } from '../new-chat-menus.ts'
 import { newChatQueries } from '../new-chat-queries.ts'
@@ -45,6 +49,7 @@ import {
   NewChatMessage,
   NewChatModel,
   checkoutChoice,
+  checkoutPick,
   chosenProject,
   closedMenu,
   failureCopy,
@@ -52,6 +57,7 @@ import {
   newChatCommands,
   newChatDrawer,
   newChatModel,
+  projectPick,
   retriedCreate,
   sendBlocked,
 } from '../new-chat-state.ts'
@@ -116,6 +122,11 @@ const NewChatDef = Html.component({
   queries: newChatQueries,
 })
 
+const shownProject = ($: Parameters<typeof pickedMention>[0]) =>
+  AsyncResult.isSuccess($.queries.newChat)
+    ? chosenProject($.queries.newChat.value, $.model, $.props.project)
+    : $.model.project
+
 const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   if (value === 'add') {
     return $.evolve({ open: 'Project', search: '~/' })
@@ -130,7 +141,7 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
       : undefined
 
     if (folder?.added) {
-      return $.evolve({ ...closedMenu, project: path, base: null, worktree: null })
+      return $.evolve({ ...closedMenu, ...projectPick($.model, shownProject($), path) })
     }
 
     return $.evolve(closedMenu).run(
@@ -144,32 +155,9 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   }
 
   if (value?.startsWith('project:')) {
-    return $.evolve({
-      ...closedMenu,
-      project: value.slice('project:'.length),
-      base: null,
-      worktree: null,
-    })
-  }
+    const project = value.slice('project:'.length)
 
-  return $.evolve(closedMenu)
-})
-
-const pickedCheckout = NewChatDef.update('PickedCheckout', ($, { value }) => {
-  if (value === 'worktree:new') {
-    return $.evolve({
-      ...closedMenu,
-      newWorktree: (current) => !current || $.model.worktree !== null,
-      worktree: null,
-    })
-  }
-
-  if (value?.startsWith('existing:')) {
-    return $.evolve({ ...closedMenu, worktree: value.slice('existing:'.length) })
-  }
-
-  if (value?.startsWith('branch:')) {
-    return $.evolve({ ...closedMenu, base: value.slice('branch:'.length), worktree: null })
+    return $.evolve({ ...closedMenu, ...projectPick($.model, shownProject($), project) })
   }
 
   return $.evolve(closedMenu)
@@ -229,15 +217,12 @@ const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { menu }) =
 const ranCommand = NewChatDef.update('RanCommand', ($, { name }) => {
   const { trigger } = $.model
   const message = commandMessage(newChatCommands, $.model, name)
+  const kept = trigger._tag === 'Open' ? withoutTriggerText($.model.message, trigger) : undefined
 
-  return trigger._tag !== 'Open' || message === undefined
+  return kept === undefined || message === undefined
     ? $.model
     : $.combine(
-        ($) =>
-          $.evolve({
-            message: withoutTriggerText($.model.message, trigger),
-            trigger: closedTrigger,
-          }),
+        ($) => $.evolve({ message: kept, trigger: closedTrigger }),
         ($) => requestedOpenMenu($, message),
       )
 })
@@ -379,7 +364,8 @@ export const NewChatNoDeps = NewChatDef.make({
 
       return $.evolve({ ...draft, draggingFiles: false }).run(...uploadImages(uploads))
     },
-    UploadedImage: ($, { key, attachment }) => $.evolve(uploadedImage($.model, key, attachment)),
+    UploadedImage: ($, { key, attachment }) =>
+      $.evolve(uploadedChipImage($.model, key, attachment)),
     FailedImage: ($, { key, reason }) =>
       $.evolve(withChipsOfImages(failedImage($.model, key, reason))),
     RemovedImage: ($, { key }) => $.evolve(withChipsOfImages(removedImage($.model, key))),
@@ -407,14 +393,12 @@ export const NewChatNoDeps = NewChatDef.make({
     PickedProject: pickedProject,
     AddedProject: ($, { project }) =>
       $.evolve({
-        project: project.path,
+        ...projectPick($.model, shownProject($), project.path),
         added: (added) => [...added.filter(({ path }) => path !== project.path), project],
-        base: null,
-        worktree: null,
         error: null,
       }),
     FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
-    PickedCheckout: pickedCheckout,
+    PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
     PickedModelSettings: ($, { settings }) =>
       $.model.sending ? $.model : $.evolve({ settings, error: null }),
   },

@@ -4,7 +4,11 @@ import {
   ImageMediaType,
   InputAttachment,
 } from '@harness/contracts/input-attachment'
-import { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import {
+  hasInputContent,
+  SubmitThreadInput,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
@@ -16,7 +20,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
-import { hasSendableContent, isFull, isUploading } from '../attachment-draft.ts'
+import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, ImageKey } from '../attachment-draft.ts'
 import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
@@ -380,10 +384,7 @@ const liveComposer = <M>(
         [
           controls.running ||
           (controls.stop !== undefined &&
-            !hasSendableContent({
-              text: controls.message.text,
-              images: controls.images.images,
-            }) &&
+            !hasInputContent(controls.message.text, attachmentIds(controls.images).length) &&
             !controls.sending)
             ? stopButton(h, {
                 stopping: controls.stopping,

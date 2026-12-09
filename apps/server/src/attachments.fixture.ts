@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { BunServices, BunSocket } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
@@ -124,6 +124,12 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     yield* fs.makeTempDirectoryScoped({ prefix: 'harness-attachment-rpc-' }),
   )
 
+  const worktreeHome = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: 'harness-attachment-worktrees-' }),
+  )
+
+  const worktrees = (project: string) => join(worktreeHome, basename(project))
+
   const home = join(directory, 'home')
   const database = join(directory, 'threads.sqlite')
   const images = `${database}.attachments`
@@ -168,8 +174,6 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
           )),
     })
 
-  const worktrees = () => join(directory, 'worktrees')
-
   const reclaim = worktreeReclaimLayer(worktrees).pipe(Layer.provide([catalog, BunServices.layer]))
 
   const { url } = yield* serveWorkspace({
@@ -203,5 +207,6 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     sent,
     rpc,
     url,
+    worktrees,
   }
 })

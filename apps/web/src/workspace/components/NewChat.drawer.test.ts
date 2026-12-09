@@ -63,7 +63,6 @@ test('lists only the commands that apply to a new chat and runs one at once', ()
     .toExist()
     .mounted(ChipEditor, edited('/mo'))
     .keydown(draft, 'Enter')
-    .fire(draft, 'keyup', { key: 'Enter', shift: false, composing: false })
     .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
     .expect(HtmlLocator.role('listbox', { name: 'Commands' }))
     .toBeAbsent()
@@ -131,7 +130,6 @@ test('lists the skills of the chosen project after Commands and creates the chat
     .expect(Locator.and(rows, Locator.attr('aria-selected', 'true')))
     .toHaveText('/testingChoose test layersProject')
     .keydown(draft, 'Tab')
-    .fire(draft, 'keyup', { key: 'Tab', shift: false, composing: false })
     .expectMount(
       ChipEditor({
         value: {

@@ -1,3 +1,4 @@
+import { workerMentionLabel } from '@harness/contracts/mention'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
@@ -10,9 +11,12 @@ import type { FileSearch } from './file-mentions.ts'
 import { ChipTarget } from './message-draft.ts'
 
 const workerChip = (worker: ThreadSummary): ChipLabel<ChipTarget> => ({
-  label: `@${worker.title}`,
+  label: workerMentionLabel(worker.title),
   target: ChipTarget.Worker({ thread: worker.id, provider: worker.provider }),
 })
+
+const workerStatus = ({ status }: ThreadSummary) =>
+  status === 'Waiting' ? 'waiting for the coordinator' : threadStatusLabel[status].toLowerCase()
 
 const workerRows = <M>(
   workers: ReadonlyArray<ThreadSummary>,
@@ -26,7 +30,7 @@ const workerRows = <M>(
             key: worker.id,
             icon: { provider: worker.provider },
             label: worker.title,
-            description: `Worker of this thread, ${threadStatusLabel[worker.status].toLowerCase()}`,
+            description: `Worker of this thread, ${workerStatus(worker)}`,
             picked: picked(workerChip(worker)),
           },
         ]
@@ -39,7 +43,7 @@ export const mentionDrawer = <M>(
   query: string,
   picked: (chip: ChipLabel<ChipTarget>) => M,
 ): DrawerContent<M> => {
-  const content = fileDrawer(files, (path) => picked(fileChip(path)))
+  const content = fileDrawer(query, files, (path) => picked(fileChip(path)))
 
   if (workers.length === 0 || content.searching === true) {
     return content

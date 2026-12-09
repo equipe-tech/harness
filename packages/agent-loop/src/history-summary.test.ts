@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 
 import { compileSummary } from './history-summary.ts'
@@ -82,6 +82,32 @@ test('names a tool call without its arguments or output and follows the call to 
       category: 'RunNote',
       source: 12,
       text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+    },
+  ])
+})
+
+test('clips a long request before its worker note so the note and the closing text both stay', () => {
+  const request: ReadonlyArray<ThreadEvent> = (
+    [
+      {
+        _tag: 'InputQueued',
+        attachments: [],
+        mentions: [
+          { start: 601, end: 607, target: { _tag: 'Worker', thread: ThreadId.make('worker-1') } },
+        ],
+        inputId,
+        text: `${'a'.repeat(600)} @Quote ${'b'.repeat(600)} Keep the old tests.`,
+        delivery: 'Interrupt',
+      },
+      { _tag: 'InputAccepted', inputId, runId },
+    ] satisfies ReadonlyArray<ThreadEventData>
+  ).map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null }))
+
+  expect(compileSummary({ ...summarized, events: request, from: 1, until: 3 }).excerpts).toEqual([
+    {
+      category: 'Request',
+      source: 1,
+      text: `${'a'.repeat(529)}\n[excerpt omitted]\n${'b'.repeat(332)} Keep the old tests.\n\n["@Quote" is your worker worker-1. Call message_worker with this ID to reach it.]`,
     },
   ])
 })

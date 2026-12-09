@@ -4,7 +4,7 @@ import type { Html } from 'effect/ui/html'
 
 import { iconElement, providerIconElement } from '#components/Icon'
 
-import { pickedImages } from '../attachment-draft.ts'
+import { ImageKey, pickedImages } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
 import type { Caret } from '../composer-trigger.ts'
@@ -90,6 +90,13 @@ export const ChipEditor = Mount.makeStream(
                     same: sameMessage,
                     chips: chipNodes(node.ownerDocument),
                     fileChips,
+                    renewed: (target) =>
+                      target._tag === 'Image'
+                        ? ChipTarget.Image({
+                            key: ImageKey.make(crypto.randomUUID()),
+                            file: target.file,
+                          })
+                        : target,
                     changed: (message, caret) =>
                       Queue.offerUnsafe(queue, { _tag: 'Edited', message, caret }),
                     moved: (caret) => Queue.offerUnsafe(queue, { _tag: 'Moved', caret }),
@@ -156,9 +163,6 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
         )
       },
       { preventDefault: true },
-    )
-    .on('keyup', ({ key, shift, composing }) =>
-      composing ? undefined : field.drawer?.released({ key, shift }),
     )
     .onMount(
       ChipEditor({

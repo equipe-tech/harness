@@ -34,8 +34,8 @@ test('sends only the omission note for an image without text that the request wi
   ])
 })
 
-test('adds a note with the worker thread ID after the text and before the omission notes', () => {
-  const text = 'Ask @Quote reopen test for the failing case'
+test('adds one note per worker thread ID after the text and before the omission notes', () => {
+  const text = 'Ask @Quote reopen test for the failing case and tell @Quote reopen test to rerun'
 
   const context = projectRequestInput(
     {
@@ -52,6 +52,7 @@ test('adds a note with the worker thread ID after the text and before the omissi
             attachments: [imageAttachment],
             mentions: [
               { start: 4, end: 22, target: { _tag: 'Worker', thread: ThreadId.make('worker-1') } },
+              { start: 53, end: 71, target: { _tag: 'Worker', thread: ThreadId.make('worker-1') } },
             ],
           },
         },

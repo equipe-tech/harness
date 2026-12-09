@@ -1,3 +1,4 @@
+import { fileQueryLength } from '@harness/contracts/mention-sources'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
@@ -6,6 +7,7 @@ import type { IconName } from '#components/Icon'
 import type { DrawerContent } from './components/ComposerDrawer.ts'
 import type { Trigger } from './composer-trigger.ts'
 import { ChipTarget } from './message-draft.ts'
+import type { MessageDraft } from './message-draft.ts'
 
 export type FileSearch = AsyncResult.AsyncResult<ReadonlyArray<string>, WorkspaceError>
 
@@ -63,8 +65,20 @@ export const fileChip = (path: string) => ({
   target: ChipTarget.File({ path }),
 })
 
+const searchable = (query: string) => query.length <= fileQueryLength
+
+const isFile = ChipTarget.is('File')
+
+export const withoutFileChips = (message: MessageDraft): MessageDraft =>
+  message.mentions.some(({ target }) => isFile(target))
+    ? { ...message, mentions: message.mentions.filter(({ target }) => !isFile(target)) }
+    : message
+
 export const fileQuery = (draft: { readonly trigger: Trigger; readonly sending: boolean }) =>
-  draft.trigger._tag === 'Open' && draft.trigger.character === '@' && !draft.sending
+  draft.trigger._tag === 'Open' &&
+  draft.trigger.character === '@' &&
+  !draft.sending &&
+  searchable(draft.trigger.query)
     ? draft.trigger.query
     : undefined
 
@@ -77,9 +91,14 @@ const searchLine = (search: FileSearch) => {
 }
 
 export const fileDrawer = <M>(
+  query: string,
   search: FileSearch,
   picked: (path: string) => M,
 ): DrawerContent<M> => {
+  if (!searchable(query)) {
+    return { groups: [], empty: 'The path is too long to search' }
+  }
+
   const settled = AsyncResult.isSuccess(search) && !search.waiting ? search.value : []
 
   return {
@@ -91,6 +110,7 @@ export const fileDrawer = <M>(
           icon: fileIcon(path),
           label: fileName(path),
           description: fileFolder(path),
+          title: path,
           picked: picked(path),
         })),
       },

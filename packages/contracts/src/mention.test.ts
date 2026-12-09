@@ -13,6 +13,7 @@ const screen = { id: AttachmentId.make('a'.repeat(64)), name: 'screen.png' }
 const diagram = { id: AttachmentId.make('b'.repeat(64)), name: 'diagram.png' }
 const lowHalf = { id: AttachmentId.make('c'.repeat(64)), name: '\uDE00 map.png' }
 const highHalf = { id: AttachmentId.make('d'.repeat(64)), name: 'map.png \uD83D' }
+const overlapping = { id: AttachmentId.make('e'.repeat(64)), name: 'png then' }
 
 const image = (start: number, end: number, attachmentId = screen.id): Mention => ({
   start,
@@ -33,12 +34,12 @@ test.each([
   ['an empty range', [image(5, 5)]],
   ['a reversed range', [image(15, 5)]],
   ['a range past the end', [image(21, 33, diagram.id)]],
-  ['an overlap', [image(5, 15), image(14, 32, diagram.id)]],
+  ['an overlap', [image(5, 15), image(12, 20, overlapping.id)]],
   ['ranges out of order', [image(21, 32, diagram.id), image(5, 15)]],
   ['a label that differs from the name', [image(4, 15)]],
   ['an image outside the input', [image(5, 15, lowHalf.id)]],
 ] as const)('rejects %s', (_, mentions) => {
-  expect(mentionsFit(text, mentions, [screen, diagram, lowHalf])).toBe(false)
+  expect(mentionsFit(text, mentions, [screen, diagram, lowHalf, overlapping])).toBe(false)
 })
 
 test('rejects a range that splits a surrogate pair even when the label matches', () => {
@@ -88,6 +89,9 @@ test.each([
   ['only the @', '@'],
   ['a space after the @', '@ Quote'],
   ['a line break', '@Quote\nreopen'],
+  ['a carriage return', '@Quote\rreopen'],
+  ['a line separator', '@Quote\u2028reopen'],
+  ['a paragraph separator', '@Quote\u2029reopen'],
 ])('rejects a worker mention with %s', (_, label) => {
   expect(mentionsFit(label, [worker(label)], [])).toBe(false)
 })

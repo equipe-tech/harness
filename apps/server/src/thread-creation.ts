@@ -72,7 +72,7 @@ export const threadCreationLayer = <E>(
       const reclaim = yield* WorktreeReclaim
       const pending = new Map<InputId, Deferred.Deferred<ThreadId, WorkspaceError>>()
 
-      const checkout = (project: string, choice: Checkout, text: string) =>
+      const checkout = (project: string, choice: Checkout, text: string, inputId: InputId) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
             return project
@@ -95,7 +95,7 @@ export const threadCreationLayer = <E>(
               project,
               base: choice.base,
               root: worktrees(project),
-              slug: worktreeSlug(text.split('\n', 1)[0] ?? ''),
+              slug: worktreeSlug(text.trimStart().split('\n', 1)[0] ?? '', inputId),
               reserved: reclaim.reserved,
             }).pipe(Effect.mapError(rejected('Unavailable')))
 
@@ -169,7 +169,12 @@ export const threadCreationLayer = <E>(
               request.mentions ?? [],
             )
 
-            const cwd = yield* checkout(request.project, request.checkout, request.text)
+            const cwd = yield* checkout(
+              request.project,
+              request.checkout,
+              request.text,
+              request.inputId,
+            )
 
             const mentions = yield* located(cwd)
 

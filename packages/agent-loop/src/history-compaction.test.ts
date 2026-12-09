@@ -204,6 +204,34 @@ test('measures the context from the last usage of the same model', () => {
   expect(estimate('other')).toEqual({ tokens: 87, charactersPerToken: 4 })
 })
 
+test('counts the worker note of a measured request as sent, not as new text', () => {
+  const usage = { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }
+  const worker = { _tag: 'Worker', thread: ThreadId.make('worker-1') } as const
+
+  const mentioned = turn(1, 0, usage).map((event): ThreadEventData =>
+    event._tag === 'InputQueued'
+      ? { ...event, text: 'Ask @Quote', mentions: [{ start: 4, end: 10, target: worker }] }
+      : event,
+  )
+
+  const [next, accepted] = turn(2, 0)
+
+  const events = sequenced([
+    ...turn(0, 0),
+    ...mentioned,
+    ...(next && accepted ? [next, accepted] : []),
+  ])
+
+  expect(
+    estimateContext({
+      events,
+      model: { id: 'stub', imageInput: false, contextWindow: 1000 },
+      systemPrompt: 'prompt',
+      tools: [],
+    }),
+  ).toEqual({ tokens: 914, charactersPerToken: 591 / 900 })
+})
+
 test('adds the change of the prompt since the measured response to the estimate', () => {
   const [queued, accepted] = turn(2, 0)
 

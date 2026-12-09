@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import { threadInputLength } from '@harness/contracts/workspace-rpc'
+
 import type { ChipText } from './chip-text.ts'
 import {
   closedTrigger,
@@ -113,4 +115,42 @@ test('replaces the typed trigger with a chip and one separating space', () => {
     { text: 'Read @src/quote.ts ', mentions: [{ start: 5, end: 18, target: 'q' }] },
     { text: 'Read @src/quote.ts now', mentions: [{ start: 5, end: 18, target: 'q' }] },
   ])
+})
+
+test('keeps the typed query when the chip does not fit the message limit', () => {
+  const full = plain(`${'x'.repeat(threadInputLength - 5)} @quo`)
+
+  const found = Trigger.Open({
+    character: '@',
+    start: threadInputLength - 4,
+    query: 'quo',
+    active: 0,
+  })
+
+  expect(withTriggerChip(full, found, { label: '@src/quote.ts', target: 'q' })).toEqual(full)
+})
+
+test('removes the rest of the typed word after the caret, up to a space or a chip', () => {
+  const chipped: ChipText<string> = {
+    text: '/modela.png',
+    mentions: [{ start: 6, end: 11, target: 'a' }],
+  }
+
+  expect([
+    withoutTriggerText(plain('Use /model now'), open(4, 'mo')),
+    withoutTriggerText(chipped, open(0, 'mo')),
+  ]).toEqual([plain('Use  now'), { text: 'a.png', mentions: [{ start: 0, end: 5, target: 'a' }] }])
+})
+
+test('removes nothing when the text moved under an open trigger', () => {
+  const covered: ChipText<string> = {
+    text: '/mo bug',
+    mentions: [{ start: 0, end: 3, target: 'a' }],
+  }
+
+  expect([
+    withoutTriggerText(plain('Fix /mo bug'), open(6, 'mo')),
+    withoutTriggerText(plain('Fixa/mo bug'), open(4, 'mo')),
+    withoutTriggerText(covered, open(0, 'mo')),
+  ]).toEqual([undefined, undefined, undefined])
 })
