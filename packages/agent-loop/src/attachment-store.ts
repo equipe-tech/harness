@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import type { FileHandle } from 'node:fs/promises'
+import { basename, dirname, join, parse } from 'node:path'
 
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import {
@@ -37,25 +38,65 @@ export class AttachmentStore extends Context.Service<
 
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
 
+const sharedWritable = 0o022
+const sticky = 0o1000
+
+const assertProtectedAncestors = async (path: string) => {
+  const { root } = parse(path)
+  const uid = process.getuid?.()
+
+  for (let ancestor = dirname(path); ; ancestor = dirname(ancestor)) {
+    const info = await lstat(ancestor)
+
+    if (
+      !info.isDirectory() ||
+      (uid !== undefined && info.uid !== uid && info.uid !== 0) ||
+      ((info.mode & sharedWritable) !== 0 && (info.mode & sticky) === 0)
+    ) {
+      throw unavailable()
+    }
+
+    if (ancestor === root) {
+      return
+    }
+  }
+}
+
+const ownedDirectory = (
+  path: string,
+  adjust: (directory: FileHandle, mode: number) => Promise<void>,
+) =>
+  Effect.tryPromise({
+    try: async () => {
+      await assertProtectedAncestors(path)
+
+      const directory = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY,
+      )
+
+      try {
+        const { mode, uid } = await directory.stat()
+
+        if (process.getuid && uid !== process.getuid()) {
+          throw unavailable()
+        }
+
+        await adjust(directory, mode)
+      } finally {
+        await directory.close()
+      }
+    },
+    catch: (cause) =>
+      cause instanceof Error && 'code' in cause && cause.code === 'ENOENT'
+        ? missing()
+        : unavailable(),
+  })
+
 const privateDirectory = (path: string) =>
-  Effect.tryPromise(async () => {
-    const directory = await open(
-      path,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY,
-    )
-
-    try {
-      const { mode, uid } = await directory.stat()
-
-      if (process.getuid && uid !== process.getuid()) {
-        throw unavailable()
-      }
-
-      if ((mode & 0o777) !== 0o700) {
-        await directory.chmod(0o700)
-      }
-    } finally {
-      await directory.close()
+  ownedDirectory(path, async (directory, mode) => {
+    if ((mode & 0o777) !== 0o700) {
+      await directory.chmod(0o700)
     }
   })
 
@@ -101,14 +142,25 @@ const verifiedBytes = (path: string, size: number, digest: string) =>
     catch: missing,
   })
 
+const attachmentDirectory = (filename: string) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) => fs.realPath(filename)).pipe(
+    Effect.map((database) => join(dirname(database), `${basename(database)}.attachments`)),
+  )
+
+export const readSavedAttachment = (filename: string, { sha256: hash, size }: InputAttachment) =>
+  attachmentDirectory(filename).pipe(
+    Effect.mapError(unavailable),
+    Effect.tap((directory) => ownedDirectory(directory, async () => undefined)),
+    Effect.flatMap((directory) => verifiedBytes(join(directory, hash), size, hash)),
+  )
+
 const storeLayer = (filename: string) =>
   Layer.effect(
     AttachmentStore,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const sql = yield* SqlClient.SqlClient
-      const database = yield* fs.realPath(filename)
-      const directory = join(dirname(database), `${basename(database)}.attachments`)
+      const directory = yield* attachmentDirectory(filename)
 
       if ((yield* Effect.tryPromise(() => lstat(directory)).pipe(Effect.option))._tag === 'Some') {
         yield* privateDirectory(directory)

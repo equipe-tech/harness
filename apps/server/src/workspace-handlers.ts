@@ -37,7 +37,7 @@ export const workspaceHandlers = (live: boolean) =>
           UpdateThreadSettings: (request) =>
             execution.updateSettings(request).pipe(Effect.tap(changed(request.id))),
           UploadAttachment: execution.uploadAttachment,
-          GetThreadAttachment: ({ id, attachmentId }) => execution.getAttachment(id, attachmentId),
+          GetThreadAttachment: reader.GetThreadAttachment,
           SubmitThreadInput: (request) =>
             execution.acceptedInput(request).pipe(
               Effect.flatMap(

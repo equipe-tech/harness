@@ -2,10 +2,13 @@ import { BunRuntime, BunServices } from '@effect/platform-bun'
 import { Console, Effect } from 'effect'
 
 import { runLocalServer, serverPort } from './local-server.ts'
-import { previewGitHub, previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
 
 const preview = Effect.gen(function* () {
+  const { previewGitHub, previewProjectFolders, previewWorkspace } = yield* Effect.promise(
+    () => import('./preview-workspace.ts'),
+  )
+
   const server = yield* serveWorkspace({
     port: yield* serverPort,
     workspace: previewWorkspace,

@@ -1,6 +1,7 @@
 import type { Question } from '@harness/contracts/question'
 import type { RunFailure, ThreadEvent } from '@harness/contracts/thread-event'
 
+import { previewImage } from './preview-images.ts'
 import { exited, record } from './preview-recorder.ts'
 import type { PreviewCase } from './preview-recorder.ts'
 
@@ -136,7 +137,8 @@ const dossierPatch = [
 export const previewDossier = (now: number): ReadonlyArray<ThreadEvent> =>
   record('dossier', now - 2 * 60_000)
     .input(
-      'When a dossier is reopened the progress resets to zero. Keep the saved progress and add a regression test.',
+      'The bar in quote-draft.ts goes back to 0% when I reopen a saved quote. Run the tests and cover the reopen path.',
+      [previewImage('reopen-0.png')],
     )
     .after(3)
     .say(
@@ -158,6 +160,11 @@ export const previewDossier = (now: number): ReadonlyArray<ThreadEvent> =>
     .after(2)
     .say(
       'Reopen now reads the saved progress instead of the draft. The new test fails on the old code and passes now.',
+    )
+    .after(30)
+    .input(
+      'All four saved quotes show the bar at 0%.',
+      [1, 2, 3, 4].map((quote) => previewImage(`reopen-${quote}.png`)),
     ).events
 
 export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
@@ -328,6 +335,19 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     cmd: 'bun run test',
   })
 
+  const images = settled('images', now - 100 * minute)
+    .say('The progress bar reads the completed steps from the draft.')
+    .after(30)
+    .input('Here is the reopen screen.', [previewImage('reopen-0.png')])
+    .withhold()
+    .after(2)
+    .say('I could not read the image. Can you send it again?')
+    .after(30)
+    .input('', [previewImage('reopen-screen.png')])
+    .after(2)
+    .say('I see the bar at 0% on the reopened quote.')
+    .end()
+
   return [
     {
       id: 'case-awaiting',
@@ -397,6 +417,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     { id: 'case-answered', title: 'Answered questions', status: 'Done', events: answered.events },
     { id: 'case-no-reply', title: 'Ended without a reply', status: 'Done', events: silent.events },
     { id: 'case-turns', title: 'Several turns', status: 'Done', events: turns.events },
+    { id: 'case-images', title: 'Images in messages', status: 'Done', events: images.events },
     {
       id: 'case-interrupted',
       title: 'Interrupted by a restart',

@@ -538,6 +538,49 @@ test('opens the conversation at its start time and follows each new user turn', 
     .toExist()
 })
 
+const holdsImages = (node: Locator.Node): boolean =>
+  node.props?.['attachments'] !== undefined || (node.children ?? []).some(holdsImages)
+
+test('shows sent images outside the bubble and leaves out the bubble of an image-only message', () => {
+  const bubble = Locator.className('message-user')
+  const sent = HtmlLocator.role('group', { name: 'User' })
+
+  const view = scene({
+    ...thread,
+    timeline: [
+      {
+        _tag: 'Message',
+        sequence: 2,
+        role: 'User',
+        text: 'Here is the reopen screen.',
+        sentAt: null,
+        attachments: [imageAttachment],
+      },
+      {
+        _tag: 'Message',
+        sequence: 4,
+        role: 'User',
+        text: ' ',
+        sentAt: null,
+        attachments: [imageAttachment],
+      },
+    ],
+  })
+    .expect(sent)
+    .toHaveCount(2)
+    .expect(bubble)
+    .toHaveCount(1)
+    .expect(bubble)
+    .toHaveText('Here is the reopen screen.')
+
+  expect(view.all(sent).map(({ children = [] }) => children.map(holdsImages))).toEqual([
+    [true, false],
+    [true],
+  ])
+
+  expect(view.all(bubble).map(holdsImages)).toEqual([false])
+})
+
 test('renders an assistant message as Markdown and keeps unsupported syntax as text', () => {
   const text = [
     '## Progress restored',

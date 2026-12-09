@@ -83,7 +83,6 @@ export class ThreadExecution extends Context.Service<
     changes: makeThreadChanges(),
     tail: () => undefined,
     uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    getAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     validateAttachments: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     acceptedInput: () => Effect.succeed(Option.none()),
