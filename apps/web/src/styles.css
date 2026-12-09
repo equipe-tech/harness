@@ -3071,8 +3071,9 @@ textarea:focus-visible {
   grid-row: 2 / -1;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: safe center;
   min-height: 0;
+  overflow-y: auto;
 }
 .new-chat .composer-area {
   padding-block-end: 0;
