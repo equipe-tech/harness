@@ -9,7 +9,7 @@ import { Array as Arr, Effect, FileSystem, Option, Schema, Stream } from 'effect
 
 import { git, gitOutput, readCheckout } from './git-checkout.ts'
 
-type FoundSkill = SkillSummary & { readonly entry: string }
+type FoundSkill = SkillSummary & { readonly entry: string; readonly modelInvocation: boolean }
 
 const skillsFolder = join('.agents', 'skills')
 
@@ -18,6 +18,7 @@ const current: Checkout = { _tag: 'Current' }
 const FrontMatter = Schema.Struct({
   name: SkillName,
   description: Schema.NonEmptyString,
+  'disable-model-invocation': Schema.optionalKey(Schema.Unknown),
 })
 
 const decodeFrontMatter = Schema.decodeUnknownEffect(FrontMatter)
@@ -60,7 +61,15 @@ const foundSkill = <E>(content: Effect.Effect<string, E>, source: SkillSource, e
   content.pipe(
     Effect.flatMap(frontMatter),
     Effect.flatMap(decodeFrontMatter),
-    Effect.map(({ name, description }): FoundSkill => ({ name, description, source, entry })),
+    Effect.map((header): FoundSkill => ({
+      name: header.name,
+      description: header.description,
+      source,
+      entry,
+      modelInvocation:
+        header['disable-model-invocation'] === undefined ||
+        header['disable-model-invocation'] === false,
+    })),
     Effect.option,
   )
 
@@ -146,6 +155,12 @@ export const listSkills = (
     return [...project, ...(yield* directorySkills(fs, home, 'Personal'))]
   })
 
+export const skillPath = (
+  { source, entry }: Pick<FoundSkill, 'source' | 'entry'>,
+  directory: string,
+  home: string,
+) => join(source === 'Project' ? directory : home, skillsFolder, entry, 'SKILL.md')
+
 const isSkill = ({ target }: SubmittedMention) => target._tag === 'Skill'
 
 const skillLocator = (
@@ -171,15 +186,7 @@ const skillLocator = (
         ? Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
         : Effect.succeed((checkoutDirectory: string): Mention => ({
             ...range,
-            target: {
-              ...target,
-              path: join(
-                found.source === 'Project' ? checkoutDirectory : home,
-                skillsFolder,
-                found.entry,
-                'SKILL.md',
-              ),
-            },
+            target: { ...target, path: skillPath(found, checkoutDirectory, home) },
           }))
     })
 

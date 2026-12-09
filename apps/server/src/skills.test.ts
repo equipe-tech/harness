@@ -16,14 +16,17 @@ import { git, readCheckout } from './git-checkout.ts'
 
 const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
-const skillFile = (name: string, description?: string) =>
+const skillFile = (name: string, description?: string, ...fields: ReadonlyArray<string>) =>
   [
     '---',
     `name: ${name}`,
     ...(description ? [`description: ${description}`] : []),
+    ...fields,
     '---',
     'Body',
   ].join('\n')
+
+const location = (root: string, entry: string) => join(root, '.agents', 'skills', entry, 'SKILL.md')
 
 const oversized = skillFile('oversized', 'x'.repeat(16 * 1024))
 
@@ -73,6 +76,11 @@ const scenario = Effect.gen(function* () {
     write(directory, 'oversized', oversized),
     write(home, 'unslop', skillFile('unslop', 'Cut AI tells')),
     write(home, 'testing', skillFile('testing', 'Personal testing')),
+    write(
+      home,
+      'manual',
+      skillFile('manual', 'Only on <request>', 'disable-model-invocation: true'),
+    ),
   ])
 
   const text = 'Run /testing on the reopen path'
@@ -155,7 +163,25 @@ const scenario = Effect.gen(function* () {
     mentions: [skill('Project', 'review')],
   })
 
-  const worktree = Option.getOrThrow(yield* threads.find(worktreeThread)).cwd
+  const { cwd: worktree, systemPrompt } = Option.getOrThrow(yield* threads.find(worktreeThread))
+
+  const currentThread = yield* rpc.CreateThread({
+    ...create,
+    inputId: InputId.make('current-catalog'),
+    text: 'Hello',
+    mentions: [],
+  })
+
+  const currentPrompt = Option.getOrThrow(yield* threads.find(currentThread)).systemPrompt
+
+  const manualThread = yield* rpc.CreateThread({
+    ...create,
+    inputId: InputId.make('manual-skilled'),
+    text: 'Run /manual now',
+    mentions: [skill('Personal', 'manual')],
+  })
+
+  const manualHistory = yield* store.read(manualThread)
 
   yield* fs.remove(join(directory, '.agents'), { recursive: true })
 
@@ -174,6 +200,10 @@ const scenario = Effect.gen(function* () {
     branchAfterRejection,
     sourceRetry,
     worktree,
+    systemPrompt,
+    currentPrompt,
+    manualHistory,
+    home,
     worktreeHistory: yield* store.read(worktreeThread),
   }
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
@@ -187,6 +217,7 @@ beforeAll(async () => {
 test('lists the valid skills of the thread directory and of the user, first directory per name', () => {
   expect(observed.listed).toEqual([
     { name: 'testing', description: 'Choose test layers', source: 'Project' },
+    { name: 'manual', description: 'Only on <request>', source: 'Personal' },
     { name: 'testing', description: 'Personal testing', source: 'Personal' },
     { name: 'unslop', description: 'Cut AI tells', source: 'Personal' },
   ])
@@ -195,6 +226,7 @@ test('lists the valid skills of the thread directory and of the user, first dire
 test('lists the project skills of the chosen branch or worktree base without switching', () => {
   const fromBranch = [
     { name: 'review', description: 'Review a change', source: 'Project' as const },
+    { name: 'manual', description: 'Only on <request>', source: 'Personal' as const },
     { name: 'testing', description: 'Personal testing', source: 'Personal' as const },
     { name: 'unslop', description: 'Cut AI tells', source: 'Personal' as const },
   ]
@@ -219,6 +251,66 @@ test('stores the skill path inside the new worktree for a skill that only its ba
             name: 'review',
             source: 'Project',
             path: join(worktree, '.agents', 'skills', 'review', 'SKILL.md'),
+          },
+        },
+      ],
+    },
+  ])
+})
+
+test('lists the model-invocable skills of a new thread with their locations in its system prompt', () => {
+  const { systemPrompt, worktree, home } = observed
+
+  expect(
+    systemPrompt.endsWith(
+      [
+        'The following skills provide specialized instructions for specific tasks.',
+        "Use the read tool to load a skill's file when the task matches its description.",
+        "Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.",
+        '',
+        '<available_skills>',
+        '  <skill>',
+        '    <name>review</name>',
+        '    <description>Review a change</description>',
+        `    <location>${location(worktree, 'review')}</location>`,
+        '  </skill>',
+        '  <skill>',
+        '    <name>testing</name>',
+        '    <description>Personal testing</description>',
+        `    <location>${location(home, 'testing')}</location>`,
+        '  </skill>',
+        '  <skill>',
+        '    <name>unslop</name>',
+        '    <description>Cut AI tells</description>',
+        `    <location>${location(home, 'unslop')}</location>`,
+        '  </skill>',
+        '</available_skills>',
+      ].join('\n'),
+    ),
+  ).toBe(true)
+})
+
+test('lists a project skill instead of a personal skill with the same name', () => {
+  const { currentPrompt, path, home } = observed
+
+  expect(currentPrompt).toContain(`<location>${path}</location>`)
+  expect(currentPrompt).not.toContain(join(home, '.agents', 'skills', 'testing'))
+})
+
+test('stores the path of a mentioned skill that the catalog leaves out', () => {
+  const { currentPrompt, manualHistory, home } = observed
+
+  expect(currentPrompt).not.toContain('<name>manual</name>')
+
+  expect(manualHistory.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([
+    {
+      mentions: [
+        {
+          target: {
+            _tag: 'Skill',
+            name: 'manual',
+            source: 'Personal',
+            path: location(home, 'manual'),
           },
         },
       ],

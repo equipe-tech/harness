@@ -18,6 +18,7 @@ import {
   switchBranch,
   worktreeSlug,
 } from './git-checkout.ts'
+import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
@@ -180,9 +181,13 @@ export const threadCreationLayer = <E>(
 
             const mentions = yield* located(cwd)
 
-            const systemPrompt = yield* projectPrompt(cwd).pipe(
+            const instructions = yield* projectPrompt(cwd).pipe(
               Effect.mapError(rejected('InvalidSettings')),
             )
+
+            const skills = yield* skillCatalog(fs, cwd, home)
+
+            const systemPrompt = [instructions, skills].filter(Boolean).join('\n\n')
 
             const id = yield* catalog
               .create({
@@ -206,10 +211,7 @@ export const threadCreationLayer = <E>(
             return { id, mentions }
           })
 
-          return yield* request.checkout._tag === 'Worktree' ||
-          request.checkout._tag === 'NewWorktree'
-            ? reclaim.exclusive(placed)
-            : placed
+          return yield* reclaim.exclusive(placed)
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
       const create = (request: CreateThread) =>
