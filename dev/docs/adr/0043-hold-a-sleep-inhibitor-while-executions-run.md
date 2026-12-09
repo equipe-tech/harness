@@ -23,15 +23,16 @@ The server holds an operating system sleep inhibitor while at least one executio
 ## Alternatives considered
 
 - **Project active runs from the database and follow an event cursor.** T3 Code reads a run projection and replays events after a cursor. Harness has no such projection, and the server already knows each execution in memory, so a database read would add a second source of truth and a retry loop for reads.
-- **A user setting to turn the hold off.** The inhibitor blocks only idle sleep, so closing the lid and choosing Sleep still sleep the machine. A setting would add a stored preference and a stream to watch for a choice with no remaining need.
+- **A user setting to turn the hold off.** On macOS the inhibitor blocks only idle sleep, so closing the lid and choosing Sleep still sleep the machine. On Linux, closing the lid still sleeps the machine, and stopping the server ends the hold. A setting would add a stored preference and a stream to watch.
+- **An idle-only lock on Linux.** logind applies an `idle` lock only to its own `IdleAction`, which is off by default. A desktop environment suspends the machine through a logind sleep request, so an `idle` lock would not keep most desktops awake.
 
 ## Consequences
 
-A machine with active agent work stays awake while the user is away. Closing the lid or choosing Sleep still sleeps the machine and pauses the work.
+A machine with active agent work stays awake while the user is away. On macOS, closing the lid or choosing Sleep still sleeps the machine and pauses the work. On Linux, logind refuses a sleep request that does not override inhibitors, including Sleep from a desktop menu, until the hold ends. Closing the lid still sleeps the machine, because logind ignores inhibitors for the lid switch by default.
 
 The hold lasts up to 60 seconds after the last execution ends, so a run that queues another run does not let the machine sleep in between.
 
-On Linux the inhibitor needs systemd-logind. Without it, the server logs a warning and retries at most every 10 minutes, and the machine can sleep. Windows and WSL hold nothing, because Harness supports only macOS and Linux.
+On Linux the inhibitor needs systemd-logind. Without it, the server logs a warning and retries at most every 10 minutes, and the machine can sleep. Under WSL, `process.platform` is `linux`, so the server runs the Linux command inside the WSL guest. That lock cannot keep the Windows host awake. Windows holds nothing, because Harness supports only macOS and Linux.
 
 ## References
 
