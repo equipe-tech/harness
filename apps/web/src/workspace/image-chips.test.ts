@@ -3,7 +3,14 @@ import { expect, test } from 'bun:test'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 
 import { imageAttachment } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
-import { addedImages, ImageKey, removedImage, uploadedImage } from './attachment-draft.ts'
+import {
+  addedImages,
+  failedImage,
+  ImageKey,
+  removedImage,
+  uploadedImage,
+} from './attachment-draft.ts'
+import { Trigger, withoutTriggerText } from './composer-trigger.ts'
 import {
   editedChips,
   submittedMentions,
@@ -61,6 +68,28 @@ test('removes the chip of a thumbnail the user removes, with its label', () => {
   })
 
   expect(withChipsOfImages(draft)).toBe(draft)
+})
+
+test('moves an open command trigger after the chip of a failed upload', () => {
+  const { draft } = editedChips(blankDraft, {
+    text: 'chart.png /mo next /model',
+    mentions: [{ start: 0, end: 9, target: ChipTarget.Image(chart) }],
+  })
+
+  const open = Trigger.Open({ character: '/', start: 10, query: 'mo', active: 0 })
+
+  const failed = withChipsOfImages(
+    failedImage({ ...draft, trigger: open }, chart.key, 'Unavailable'),
+  )
+
+  expect(failed.trigger).toEqual({ ...open, start: 1 })
+
+  expect(
+    failed.trigger._tag === 'Open' && withoutTriggerText(failed.message, failed.trigger),
+  ).toEqual({
+    text: '  next /model',
+    mentions: [],
+  })
 })
 
 test('keeps no chip for an image the draft rejects', () => {

@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, parse } from 'node:path'
 
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import {
@@ -38,12 +38,38 @@ export class AttachmentStore extends Context.Service<
 
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
 
+const sharedWritable = 0o022
+const sticky = 0o1000
+
+const assertProtectedAncestors = async (path: string) => {
+  const { root } = parse(path)
+  const uid = process.getuid?.()
+
+  for (let ancestor = dirname(path); ; ancestor = dirname(ancestor)) {
+    const info = await lstat(ancestor)
+
+    if (
+      !info.isDirectory() ||
+      (uid !== undefined && info.uid !== uid && info.uid !== 0) ||
+      ((info.mode & sharedWritable) !== 0 && (info.mode & sticky) === 0)
+    ) {
+      throw unavailable()
+    }
+
+    if (ancestor === root) {
+      return
+    }
+  }
+}
+
 const ownedDirectory = (
   path: string,
   adjust: (directory: FileHandle, mode: number) => Promise<void>,
 ) =>
   Effect.tryPromise({
     try: async () => {
+      await assertProtectedAncestors(path)
+
       const directory = await open(
         path,
         constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY,
