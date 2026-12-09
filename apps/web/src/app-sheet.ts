@@ -9,6 +9,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
+import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import { AppMessage, idleStop } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
@@ -32,6 +33,7 @@ import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { workerBadge, workersOpener, workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
+import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
@@ -275,21 +277,7 @@ const threadArea = (
     return questionArea(h, data, question, live, stop, slots, archive)
   }
 
-  return composer(
-    h,
-    data,
-    images &&
-      renderDraft(
-        data,
-        state.drafts[data.id] ?? blankDraft,
-        stop,
-        state.settingsSaves[data.id] ?? idleSettingsSave,
-        archive,
-        state.preferences.models.picker,
-        images,
-      ),
-    slots,
-  )
+  return composer(h, data, images && renderDraft(data, state, images), slots)
 }
 
 const threadView = (
@@ -315,7 +303,7 @@ const threadView = (
   ]
 }
 
-const homeSheet = (h: H, state: AppModel, project: string | null) => {
+const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
   const { background } = state.preferences
   const image = state.backgroundImage
   const home = h.main.class('sheet sheet-home')
@@ -325,7 +313,7 @@ const homeSheet = (h: H, state: AppModel, project: string | null) => {
   ).children(
     backdrop(h, background, image),
     sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, project, state.preferences.models),
+    newChat(h, state.chatProject ?? listed ?? null, state.preferences.models),
   )
 }
 
@@ -335,7 +323,7 @@ export const sheet = (h: H, workspace: WorkspaceResult, thread: ThreadResult, st
     : undefined
 
   if (isComposing(workspace, state.composing, state.selected)) {
-    return homeSheet(h, state, summary?.project ?? null)
+    return homeSheet(h, state, summary?.project)
   }
 
   const detail = openThread(thread, state.selected)
@@ -377,14 +365,14 @@ const draftNotice = (
 
 const renderDraft = (
   thread: ThreadDetail,
-  draft: ThreadDraft,
-  stop: typeof Stop.Type,
-  save: typeof SettingsSave.Type,
-  archive: ArchiveChange,
-  picker: ReadonlyArray<string> | null,
+  state: AppModel,
   images: ImageControls<typeof AppMessage.Type>,
 ) => {
   const { id, runId } = thread
+  const draft = state.drafts[id] ?? blankDraft
+  const save = state.settingsSaves[id] ?? idleSettingsSave
+  const context = threadCommandContext(thread, state)
+  const { stop, archive } = context
 
   return {
     message: draft.message,
@@ -392,9 +380,13 @@ const renderDraft = (
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,
-    picker,
+    picker: state.preferences.models.picker,
     notice: draftNotice(thread, draft, stop, save, archive),
-    edit: (message: MessageDraft) => AppMessage.EditedDraft({ id: thread.id, message }),
+    edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),
+    moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
+    drawer: threadDrawer(draft, context),
+    modelMenu: state.modelMenu === id,
+    changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
     submit: () =>
       AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),

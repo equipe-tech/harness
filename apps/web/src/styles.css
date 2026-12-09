@@ -1711,6 +1711,32 @@ textarea:focus-visible {
   color: var(--ink-text);
   font-weight: var(--type-weight-medium);
 }
+.composer-drawer {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--control-height-sm) * 9);
+  overflow-y: auto;
+  padding: var(--space-1) var(--space-1) 0;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  scrollbar-width: thin;
+}
+.composer-drawer .composer-drawer-row {
+  gap: var(--space-3);
+}
+.composer-drawer-name {
+  flex: none;
+  min-width: calc(var(--space-20) + var(--space-2));
+  font-family: var(--type-mono);
+  white-space: nowrap;
+}
+.composer-drawer-empty {
+  flex-direction: row;
+  align-items: center;
+  min-height: var(--control-height-sm);
+  padding-inline: var(--space-3);
+  color: var(--ink-text-muted);
+}
 .composer-notice {
   margin-block-end: var(--space-2);
   color: var(--ink-text-muted);

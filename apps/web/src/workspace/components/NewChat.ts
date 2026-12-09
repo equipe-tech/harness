@@ -25,6 +25,14 @@ import {
   uploadFailureText,
 } from '../attachment-draft.ts'
 import type { PickedImage } from '../attachment-draft.ts'
+import { commandMessage } from '../composer-commands.ts'
+import {
+  closedTrigger,
+  dismissedTrigger,
+  highlightedRow,
+  nextTrigger,
+  withoutTriggerText,
+} from '../composer-trigger.ts'
 import {
   editedChips,
   submittedMentions,
@@ -42,6 +50,8 @@ import {
   failureCopy,
   isPath,
   modelSettings,
+  newChatCommands,
+  newChatDrawer,
   newChatModel,
   retriedCreate,
   sendBlocked,
@@ -59,6 +69,7 @@ import {
   UploadImage,
 } from './Composer.ts'
 import type { ImageControls } from './Composer.ts'
+import { fieldDrawer } from './ComposerDrawer.ts'
 import { usageMeter } from './UsageMeter.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({ Created: { id: ThreadId } })
@@ -243,6 +254,23 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   )
 })
 
+const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { menu }) =>
+  $.evolve({ open: menu, search: '' }),
+)
+
+const ranCommand = NewChatDef.update('RanCommand', ($, { name }) => {
+  const { trigger } = $.model
+  const message = commandMessage(newChatCommands, $.model, name)
+  const kept = trigger._tag === 'Open' ? withoutTriggerText($.model.message, trigger) : undefined
+
+  return kept === undefined || message === undefined
+    ? $.model
+    : $.combine(
+        ($) => $.evolve({ message: kept, trigger: closedTrigger }),
+        ($) => requestedOpenMenu($, message),
+      )
+})
+
 const uploadImages = (uploads: ReadonlyArray<PickedImage>) =>
   uploads.map(({ key, file }) =>
     UploadImage.make({ file }).pipe(
@@ -279,6 +307,8 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
     draggedOut: NewChatMessage.DraggedFilesOut(),
   }
 
+  const drawer = newChatDrawer(model)
+
   const { area, overlay } = imageDropArea(h, h.div.class('new-chat'), {
     images,
     dragging: model.draggingFiles,
@@ -288,6 +318,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
 
   return area.children(
     composerFrame(h, {
+      drawer,
       label: 'New chat',
       live: h.props.live,
       notice: composerNotice(model),
@@ -298,9 +329,11 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           message: model.message,
           placeholder: 'Ask anything, @ to mention, / for actions',
           readOnly: model.sending,
-          edit: (message) => NewChatMessage.EditedDraft({ message }),
+          edit: (message, caret) => NewChatMessage.EditedDraft({ message, caret }),
+          moved: (caret) => NewChatMessage.MovedCaret({ caret }),
           submit,
           drop: fieldDrop(images),
+          drawer: fieldDrawer(h, drawer),
         }),
         composerToolbar(h, modelChoiceMenu(h, data, model, chosen), images, [
           settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),
@@ -329,6 +362,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
 export const NewChatNoDeps = NewChatDef.make({
   init: () => ({
     message: emptyMessage,
+    trigger: closedTrigger,
     submitted: null,
     sending: false,
     ...emptyAttachments,
@@ -344,11 +378,19 @@ export const NewChatNoDeps = NewChatDef.make({
     settings: null,
   }),
   update: {
-    EditedDraft: ($, { message }) => {
+    EditedDraft: ($, { message, caret }) => {
       const { draft, uploads } = editedChips($.model, message)
 
-      return $.evolve(draft).run(...uploadImages(uploads))
+      return $.evolve({ ...draft, trigger: nextTrigger($.model.trigger, message, caret) }).run(
+        ...uploadImages(uploads),
+      )
     },
+    MovedCaret: ($, { caret }) =>
+      $.evolve({ trigger: nextTrigger($.model.trigger, $.model.message, caret) }),
+    HighlightedDrawerRow: ($, { row }) =>
+      $.evolve({ trigger: highlightedRow($.model.trigger, row) }),
+    ClosedDrawer: ($) => $.evolve({ trigger: dismissedTrigger($.model.trigger) }),
+    RanCommand: ranCommand,
     AddedImages: ($, { images }) => {
       const { draft, uploads } = addedImages($.model, images)
 
@@ -366,6 +408,7 @@ export const NewChatNoDeps = NewChatDef.make({
       $.model.submitted?.inputId === inputId
         ? $.evolve({
             message: emptyMessage,
+            trigger: closedTrigger,
             submitted: null,
             sending: false,
             ...emptyAttachments,
@@ -375,7 +418,7 @@ export const NewChatNoDeps = NewChatDef.make({
       $.model.submitted?.inputId === inputId
         ? $.evolve({ sending: false, error: reason })
         : $.model,
-    RequestedOpenMenu: ($, { menu }) => $.evolve({ open: menu, search: '' }),
+    RequestedOpenMenu: requestedOpenMenu,
     RequestedCloseMenu: ($, { menu }) => ($.model.open === menu ? $.evolve(closedMenu) : $.model),
     EditedMenuSearch: ($, { menu, text }) =>
       $.model.open === menu ? $.evolve({ search: text }) : $.model,

@@ -12,6 +12,8 @@ import { SidebarView } from './workspace/components/Sidebar.ts'
 import { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
+import { CommandName } from './workspace/composer-commands.ts'
+import { Caret } from './workspace/composer-trigger.ts'
 import { MessageDraft } from './workspace/message-draft.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
@@ -19,7 +21,7 @@ import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
-  StartedChat: {},
+  StartedChat: { project: Schema.optionalKey(Schema.NonEmptyString) },
   CreatedThread: { id: ThreadId },
   ListedCreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
@@ -30,7 +32,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   ClosedSidebar: {},
   PressedEscape: {},
-  EditedDraft: { id: ThreadId, message: MessageDraft },
+  EditedDraft: { id: ThreadId, message: MessageDraft, caret: Caret },
+  MovedCaret: { id: ThreadId, caret: Caret },
+  HighlightedDrawerRow: { id: ThreadId, row: Schema.Int },
+  ClosedDrawer: { id: ThreadId },
+  RanCommand: { id: ThreadId, name: CommandName },
+  ChangedModelMenu: { id: ThreadId, open: Schema.Boolean },
   AddedImages: { id: ThreadId, images: PickedImages },
   UploadedImage: { id: ThreadId, key: ImageKey, attachment: InputAttachment },
   FailedImage: { id: ThreadId, key: ImageKey, reason: WorkspaceError.fields.reason },
@@ -99,10 +106,12 @@ export const AppModel = Schema.Struct({
   search: Schema.NullOr(Schema.String),
   panelOpen: Schema.Boolean,
   composing: Schema.Boolean,
+  chatProject: Schema.NullOr(Schema.String),
   draggingFiles: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
   stops: Schema.Record(Schema.String, Stop),
   settingsSaves: Schema.Record(Schema.String, SettingsSave),
+  modelMenu: Schema.NullOr(ThreadId),
   archives: Schema.Record(Schema.String, ArchiveChange),
   threadOptions: Schema.Boolean,
   deletion: Schema.NullOr(DeletionPrompt),
@@ -127,10 +136,12 @@ export const initialModel = (preferences: Preferences, backgroundImage: Blob | n
   search: null,
   panelOpen: false,
   composing: false,
+  chatProject: null,
   draggingFiles: false,
   drafts: {},
   stops: {},
   settingsSaves: {},
+  modelMenu: null,
   archives: {},
   threadOptions: false,
   deletion: null,

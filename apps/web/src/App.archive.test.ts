@@ -271,7 +271,11 @@ test('replaces a failed archive notice with the rejection of an image pasted int
     .fail(ArchiveThread, new WorkspaceError({ reason: 'OpenRun' }))
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Stop the run before you archive this thread.')
-    .mounted(ChipEditor, { text: 'note.txt ', mentions: [{ start: 0, end: 8, target: pasted }] })
+    .mounted(ChipEditor, {
+      _tag: 'Edited',
+      message: { text: 'note.txt ', mentions: [{ start: 0, end: 8, target: pasted }] },
+      caret: null,
+    })
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Attach a PNG, JPEG, GIF, or WebP image.')
 })

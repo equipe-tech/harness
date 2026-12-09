@@ -1,0 +1,120 @@
+import { describe, expect, test } from 'bun:test'
+
+import type { ChipText } from './chip-text.ts'
+import {
+  closedTrigger,
+  dismissedTrigger,
+  foundTrigger,
+  highlightedRow,
+  nextTrigger,
+  Trigger,
+  withoutTriggerText,
+} from './composer-trigger.ts'
+
+const plain = (text: string): ChipText<string> => ({ text, mentions: [] })
+
+const at = (offset: number) => ({ start: offset, end: offset })
+
+const open = (start: number, query: string, active = 0) =>
+  Trigger.Open({ character: '/', start, query, active })
+
+describe('foundTrigger', () => {
+  test('opens at the start of the text and after whitespace, with the query up to the caret', () => {
+    expect([
+      foundTrigger(plain('/'), at(1)),
+      foundTrigger(plain('Fix it /mo'), at(10)),
+      foundTrigger(plain('Fix it\n/st'), at(10)),
+      foundTrigger(plain('Then /model the rest'), at(8)),
+    ]).toEqual([
+      { character: '/', start: 0, query: '' },
+      { character: '/', start: 7, query: 'mo' },
+      { character: '/', start: 7, query: 'st' },
+      { character: '/', start: 5, query: 'mo' },
+    ])
+  })
+
+  test('stays closed inside a word, after a space past the query, over a selection, and without focus', () => {
+    expect([
+      foundTrigger(plain('and/or'), at(6)),
+      foundTrigger(plain('path/'), at(5)),
+      foundTrigger(plain('/stop now'), at(9)),
+      foundTrigger(plain('/stop'), { start: 1, end: 5 }),
+      foundTrigger(plain('/stop'), null),
+    ]).toEqual([undefined, undefined, undefined, undefined, undefined])
+  })
+
+  test('stays closed inside or right after a chip', () => {
+    const spaced: ChipText<string> = { text: 'a /b', mentions: [{ start: 0, end: 2, target: 'a' }] }
+    const named: ChipText<string> = { text: 'x /b', mentions: [{ start: 2, end: 4, target: 'b' }] }
+
+    expect([foundTrigger(spaced, at(4)), foundTrigger(named, at(4))]).toEqual([
+      undefined,
+      undefined,
+    ])
+  })
+})
+
+describe('nextTrigger', () => {
+  test('keeps the active row while the query stays and starts at the first row when it changes', () => {
+    const moved = nextTrigger(open(0, 'st', 1), plain('/st'), at(3))
+    const typed = nextTrigger(open(0, 'st', 1), plain('/sto'), at(4))
+
+    expect([moved, typed]).toEqual([open(0, 'st', 1), open(0, 'sto', 0)])
+  })
+
+  test('closes when the caret leaves the trigger', () => {
+    expect(nextTrigger(open(4, 'mo'), plain('Fix /mo'), at(2))).toEqual(closedTrigger)
+  })
+
+  test('keeps a dismissed trigger closed while the user types the same word and opens the next one', () => {
+    const dismissed = dismissedTrigger(open(0, 'mo'))
+    const typing = nextTrigger(dismissed, plain('/mod'), at(4))
+    const next = nextTrigger(typing, plain('/mod /'), at(6))
+
+    expect([typing, next]).toEqual([Trigger.Dismissed({ start: 0 }), open(5, '')])
+  })
+
+  test('moves the active row only of an open trigger', () => {
+    expect([highlightedRow(open(0, ''), 2), highlightedRow(closedTrigger, 2)]).toEqual([
+      open(0, '', 2),
+      closedTrigger,
+    ])
+  })
+})
+
+test('removes the typed trigger and moves the chips after it', () => {
+  const value: ChipText<string> = {
+    text: 'Fix /sto a.png',
+    mentions: [{ start: 9, end: 14, target: 'a' }],
+  }
+
+  expect(withoutTriggerText(value, open(4, 'sto'))).toEqual({
+    text: 'Fix  a.png',
+    mentions: [{ start: 5, end: 10, target: 'a' }],
+  })
+})
+
+test('removes the rest of the typed word after the caret, up to a space or a chip', () => {
+  const chipped: ChipText<string> = {
+    text: '/modela.png',
+    mentions: [{ start: 6, end: 11, target: 'a' }],
+  }
+
+  expect([
+    withoutTriggerText(plain('Use /model now'), open(4, 'mo')),
+    withoutTriggerText(chipped, open(0, 'mo')),
+  ]).toEqual([plain('Use  now'), { text: 'a.png', mentions: [{ start: 0, end: 5, target: 'a' }] }])
+})
+
+test('removes nothing when the text moved under an open trigger', () => {
+  const covered: ChipText<string> = {
+    text: '/mo bug',
+    mentions: [{ start: 0, end: 3, target: 'a' }],
+  }
+
+  expect([
+    withoutTriggerText(plain('Fix /mo bug'), open(6, 'mo')),
+    withoutTriggerText(plain('Fixa/mo bug'), open(4, 'mo')),
+    withoutTriggerText(covered, open(0, 'mo')),
+  ]).toEqual([undefined, undefined, undefined])
+})

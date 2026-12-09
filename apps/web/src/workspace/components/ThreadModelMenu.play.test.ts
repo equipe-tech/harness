@@ -56,10 +56,9 @@ test('keeps the account controls of a thread model that is absent from the picke
       thinking: 'high',
       speed: 'ultrafast',
       editable: true,
+      open: true,
       picker: ['astra'],
     })
-
-    yield* play.click(HtmlLocator.role('combobox'))
 
     yield* play.expect(HtmlLocator.role('option', { name: 'Sol' })).toHaveCount(0)
 

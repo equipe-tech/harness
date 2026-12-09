@@ -8,9 +8,10 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { InsetTimeline } from './app-sheet.ts'
+import { threadScene } from './app-scene.test-utils.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { PreviewImage } from './workspace/components/PreviewImage.ts'
@@ -54,13 +55,7 @@ const workspace: Workspace = {
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 
-const scene = (detail: ThreadDetail) =>
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .loaded('thread', detail)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
+const scene = threadScene(workspace)
 
 const titleStatus = Locator.and(HtmlLocator.role('status'), Locator.className('title-status'))
 
@@ -103,7 +98,11 @@ test('names the project, branch, and host of the thread in the title bar', () =>
     .toHaveAttribute('title', '/work/harness')
 })
 
-const typed = (text: string) => ({ text, mentions: [] })
+const typed = (text: string): FieldChange => ({
+  _tag: 'Edited',
+  message: { text, mentions: [] },
+  caret: null,
+})
 
 const editor = (value: MessageDraft, readOnly: boolean, acceptsImages = false) =>
   ChipEditor({ value, readOnly, acceptsImages })

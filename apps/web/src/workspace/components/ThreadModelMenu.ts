@@ -111,7 +111,10 @@ export const SettingsSave = Schema.Struct({
 
 export const idleSettingsSave: typeof SettingsSave.Type = { saving: false, failure: null }
 
-export const ThreadModelMenuEvents = UiSchema.TaggedEnum({ ChangedSave: SettingsSave.fields })
+export const ThreadModelMenuEvents = UiSchema.TaggedEnum({
+  ChangedSave: SettingsSave.fields,
+  RequestedOpen: { open: Schema.Boolean },
+})
 
 const queries = { choices: { query: GetNewChat, args: () => ({}) } }
 
@@ -122,10 +125,10 @@ const ThreadModelMenuDef = Html.component({
     provider: ThreadSummary.fields.provider,
     ...ModelSettings.fields,
     editable: Schema.Boolean,
+    open: Schema.Boolean,
     picker: Schema.NullOr(Schema.Array(Schema.String)),
   }),
   model: Schema.Struct({
-    open: Schema.Boolean,
     search: Schema.String,
     saving: Schema.Number,
     revision: Schema.Number,
@@ -181,12 +184,14 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
 
 export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
   init: ($) =>
-    $.set({ open: false, search: '', saving: 0, revision: 0, failure: null }).emit(
+    $.set({ search: '', saving: 0, revision: 0, failure: null }).emit(
       ThreadModelMenuEvents.ChangedSave({ saving: false, failure: null }),
     ),
   update: {
-    RequestedOpenMenu: ($) => $.evolve({ open: true, search: '' }),
-    RequestedCloseMenu: ($) => $.evolve({ open: false, search: '' }),
+    RequestedOpenMenu: ($) =>
+      $.evolve({ search: '' }).emit(ThreadModelMenuEvents.RequestedOpen({ open: true })),
+    RequestedCloseMenu: ($) =>
+      $.evolve({ search: '' }).emit(ThreadModelMenuEvents.RequestedOpen({ open: false })),
     EditedMenuSearch: ($, { text }) => $.evolve({ search: text }),
     PickedModelSettings: picked,
     SettledModelSettings: ($, { revision, failure }) => {
@@ -213,7 +218,7 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
       accounts: choices.value.accounts,
       chosen,
       summary: modelSummary(chosen, h.props.provider),
-      open: model.open && h.props.editable,
+      open: h.props.open && h.props.editable,
       search: model.search,
       disabled: !h.props.editable,
       picked: (settings) => ThreadModelMenuMessage.PickedModelSettings({ settings }),

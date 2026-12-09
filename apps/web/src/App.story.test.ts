@@ -30,7 +30,7 @@ const submit = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>, newInpu
 test('reuses the unconfirmed input ID until the sent text changes', () => {
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
-  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null }))
 
   const sent = submit(story, first)
 
@@ -40,14 +40,20 @@ test('reuses the unconfirmed input ID until the sent text changes', () => {
 
   story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
 
-  story.send(AppMessage.EditedDraft({ id, message: { text: `  ${text} `, mentions: [] } }))
+  story.send(
+    AppMessage.EditedDraft({ id, message: { text: `  ${text} `, mentions: [] }, caret: null }),
+  )
 
   const padded = submit(story, 'third-input')
 
   story.fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
 
   story.send(
-    AppMessage.EditedDraft({ id, message: { text: 'A different message.', mentions: [] } }),
+    AppMessage.EditedDraft({
+      id,
+      message: { text: 'A different message.', mentions: [] },
+      caret: null,
+    }),
   )
 
   const changed = submit(story, 'fourth-input')
@@ -65,7 +71,7 @@ test('keeps the receipt ID when an upload adds no new attachment', () => {
 
   const file = new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType })
 
-  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null }))
 
   story.send(AppMessage.AddedImages({ id, images: [{ key: ImageKey.make('first'), file }] }))
 
@@ -93,7 +99,7 @@ const addImage = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>, key: 
 test('reuses the input ID when a replacement upload restores the sent attachments', () => {
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
-  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null }))
 
   addImage(story, 'first').resolve(UploadImage, imageAttachment)
 
@@ -114,7 +120,7 @@ test('takes a fresh input ID after an image of the sent message is removed', () 
   const second = { ...imageAttachment, id: AttachmentId.make('b'.repeat(64)) }
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
-  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null }))
 
   addImage(story, 'first').resolve(UploadImage, imageAttachment)
 
@@ -142,7 +148,7 @@ test('takes a fresh input ID when a removed image returns in the last slot', () 
   const second = { ...imageAttachment, id: AttachmentId.make('b'.repeat(64)) }
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
-  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null }))
 
   addImage(story, 'first').resolve(UploadImage, imageAttachment)
 
@@ -170,7 +176,7 @@ test('takes a fresh input ID when a removed image returns in the last slot', () 
 test('sends a reply only after the thread model change is saved', () => {
   const story = Story.start(AppNoDeps, { selected: id }).keepPending('workspace')
 
-  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] } }))
+  story.send(AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null }))
 
   story.send(AppMessage.ChangedSettingsSave({ id, saving: true, failure: null }))
 
@@ -210,6 +216,7 @@ test('sends an image chip as a mention and retries it with the same input ID', (
           { start: 4, end: label.length, target: ChipTarget.Image({ key, file: imageFile }) },
         ],
       },
+      caret: null,
     }),
   )
 
@@ -246,6 +253,7 @@ test('sends a fresh input ID when a retry moves only the image mention', () => {
     AppMessage.EditedDraft({
       id,
       message: { text: label, mentions: [{ start, end: start + name.length, target: chip }] },
+      caret: null,
     })
 
   story.send(chipAt(0))
