@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 import { ProjectCreation as CreationEvent } from '@harness/contracts/project-creation'
 import type { CreateProject, GitHubRefusal } from '@harness/contracts/project-creation'
@@ -107,6 +107,17 @@ export class ProjectCreation extends Context.Service<
             ),
           )
 
+        const realOrSelf = (path: string) =>
+          fs.realPath(path).pipe(Effect.orElseSucceed(() => path))
+
+        const insideState = (location: string, name: string) =>
+          Effect.gen(function* () {
+            const state = yield* realOrSelf(join(home, '.harness'))
+            const target = join(yield* realOrSelf(location), name)
+
+            return target === state || target.startsWith(`${state}${sep}`)
+          })
+
         const create = (request: CreateProject) =>
           Stream.callback<CreationEvent, WorkspaceError>((queue) =>
             Effect.gen(function* () {
@@ -114,7 +125,12 @@ export class ProjectCreation extends Context.Service<
                 return yield* new WorkspaceError({ reason: 'InvalidInput' })
               }
 
-              const target = join(expandPath(request.location, home), request.name)
+              const location = expandPath(request.location, home)
+              const target = join(location, request.name)
+
+              if (yield* insideState(location, request.name)) {
+                return yield* new WorkspaceError({ reason: 'InvalidInput' })
+              }
 
               yield* createFolder(target)
 
