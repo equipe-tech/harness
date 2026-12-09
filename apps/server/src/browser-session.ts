@@ -1,0 +1,103 @@
+import { Duration, Effect, Layer, Result } from 'effect'
+import { Mac, SecureRandom } from 'effect/crypto'
+import { Base64Url } from 'effect/encoding'
+
+type SessionKey = Mac.Key
+
+export const sessionKeyLength = 32
+
+const pairingLifetime = Duration.toMillis(Duration.minutes(5))
+
+const sessionLifetime = Duration.days(30)
+
+export const sessionCrypto = Mac.layerWebCrypto.pipe(
+  Layer.provideMerge(SecureRandom.layerWebCrypto),
+)
+
+export const sessionKey = (bytes: Uint8Array) => Effect.orDie(Mac.key(Mac.hmacSha256, bytes))
+
+const encoder = new TextEncoder()
+
+const message = (fields: ReadonlyArray<string>) => encoder.encode(fields.join('.'))
+
+const sign = (key: SessionKey, fields: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const mac = yield* Mac.Mac
+
+    return Base64Url.encode(yield* mac.sign(key, message(fields)))
+  }).pipe(Effect.orDie)
+
+const signs = (key: SessionKey, tag: string, fields: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const mac = yield* Mac.Mac
+    const bytes = Base64Url.decode(tag)
+
+    return Result.isSuccess(bytes) && (yield* mac.verify(key, bytes.success, message(fields)))
+  }).pipe(Effect.orDie)
+
+const expiry = (text: string, now: number) => {
+  const instant = /^\d{1,15}$/u.test(text) ? Number(text) : 0
+
+  return instant > now ? instant : undefined
+}
+
+export const pairingLink = (server: URL, code: string) => {
+  const link = new URL('/pair', server)
+
+  link.hash = new URLSearchParams({ token: code }).toString()
+
+  return link.href
+}
+
+export const pairingCodes = () => {
+  const open = new Map<string, number>()
+
+  const prune = (now: number) => {
+    for (const [code, until] of open) {
+      if (until <= now) {
+        open.delete(code)
+      }
+    }
+  }
+
+  const mint = (now: number) =>
+    Effect.gen(function* () {
+      const random = yield* SecureRandom.SecureRandom
+      const code = Base64Url.encode(yield* random.randomBytes(32))
+
+      prune(now)
+
+      open.set(code, now + pairingLifetime)
+
+      return code
+    }).pipe(Effect.orDie)
+
+  const redeem = (code: string, now: number) =>
+    Effect.sync(() => {
+      const until = open.get(code)
+
+      open.delete(code)
+
+      return until !== undefined && until > now
+    })
+
+  return { mint, redeem }
+}
+
+export const mintSession = (key: SessionKey, now: number) =>
+  Effect.gen(function* () {
+    const expiresAt = String(now + Duration.toMillis(sessionLifetime))
+
+    return `${expiresAt}.${yield* sign(key, ['session', expiresAt])}`
+  })
+
+export const verifySession = (key: SessionKey, session: string, now: number) =>
+  Effect.gen(function* () {
+    const [expiresAt = '', tag = '', ...rest] = session.split('.')
+
+    return (
+      expiry(expiresAt, now) !== undefined &&
+      rest.length === 0 &&
+      (yield* signs(key, tag, ['session', expiresAt]))
+    )
+  })

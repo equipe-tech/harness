@@ -2,6 +2,8 @@ import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import {
+  chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -169,7 +171,7 @@ const serve = async (stateDirectory: string, env: Readonly<Record<string, string
 
   const ending = result(child, {
     stdout: collect(child.stdout, (text) => {
-      if (text.includes('Access token file: ')) {
+      if (text.includes('Pairing link: ')) {
         ready.resolve()
       }
     }),
@@ -1122,8 +1124,134 @@ describe('server ownership', () => {
     })
   })
 
-  test('removes the server address and the access token when the server stops', () => {
+  test('removes the server address and the access token but keeps the session key on stop', () => {
     expect(stateFiles).not.toContain('threads.sqlite.server.json')
     expect(stateFiles).not.toContain('threads.sqlite.access-token')
+    expect(stateFiles).toContain('threads.sqlite.session-key')
+  })
+})
+
+describe('browser pairing', () => {
+  const state = join(home, 'pairing')
+  const openers = join(state, 'openers')
+  const serverFile = join(state, '.harness', 'threads.sqlite.server.json')
+  let opened: Awaited<ReturnType<typeof result>>
+  let paired: number
+  let restarted: number
+
+  const serverUrl = async () => new URL(JSON.parse(await readFile(serverFile, 'utf8')).url)
+
+  const commandStatus = async (session: string) => {
+    const url = await serverUrl()
+
+    const response = await fetch(new URL('/rpc/', url), {
+      method: 'POST',
+      headers: { Origin: url.origin, Authorization: `Bearer ${session}` },
+    })
+
+    return response.status
+  }
+
+  beforeAll(async () => {
+    await mkdir(openers, { recursive: true })
+
+    await Promise.all(
+      ['open', 'xdg-open'].map((name) =>
+        writeFile(join(openers, name), '#!/bin/sh\nexit 1\n', { mode: 0o700 }),
+      ),
+    )
+
+    const session = await withServer(state, {}, async () => {
+      opened = await result(
+        start(state, home, ['open'], {
+          PATH: `${openers}${delimiter}${process.env.PATH ?? ''}`,
+        }),
+      )
+
+      const link = new URL(opened.out.trim())
+
+      const response = await fetch(new URL('/session', link), {
+        method: 'POST',
+        headers: { Origin: link.origin },
+        body: new URLSearchParams(link.hash.slice(1)).get('token') ?? '',
+      })
+
+      paired = response.status
+
+      return response.text()
+    })
+
+    restarted = await withServer(state, {}, () => commandStatus(session))
+  })
+
+  test('prints a pairing link when no browser opens it', () => {
+    expect(opened.code).toBe(0)
+    expect(opened.out).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/pair#token=\S+\n$/u)
+    expect(paired).toBe(200)
+  })
+
+  test('keeps the browser session across a server restart', () => {
+    expect(restarted).toBe(200)
+  })
+})
+
+const keyFile = (state: string) => join(state, '.harness', 'threads.sqlite.session-key')
+
+const keyFileState = async (state: string) => {
+  const info = await lstat(keyFile(state))
+
+  return {
+    link: info.isSymbolicLink(),
+    mode: info.mode & 0o777,
+    key: await readFile(keyFile(state)),
+  }
+}
+
+describe('session key file', () => {
+  const linked = join(home, 'linked-key')
+  const shared = join(home, 'shared-key')
+  const foreignKey = new Uint8Array(32).fill(7)
+  let replaced: Awaited<ReturnType<typeof keyFileState>>
+  let target: Buffer
+  let refusal: string
+
+  beforeAll(async () => {
+    await mkdir(join(linked, '.harness'), { recursive: true, mode: 0o700 })
+
+    await writeFile(join(linked, 'foreign-key'), foreignKey, { mode: 0o600 })
+
+    await symlink(join(linked, 'foreign-key'), keyFile(linked))
+
+    await withServer(linked, {}, async () => undefined)
+
+    replaced = await keyFileState(linked)
+
+    target = await readFile(join(linked, 'foreign-key'))
+
+    await mkdir(join(shared, '.harness'), { recursive: true })
+
+    await chmod(join(shared, '.harness'), 0o755)
+
+    await writeFile(keyFile(shared), foreignKey)
+
+    await chmod(keyFile(shared), 0o644)
+
+    refusal = await serve(shared).then(async (server) => {
+      await server.close()
+
+      return 'started'
+    }, String)
+  })
+
+  test('replaces a linked session key in a private directory with a new private key', () => {
+    expect(replaced.link).toBe(false)
+    expect(replaced.mode).toBe(0o600)
+    expect(replaced.key).toHaveLength(32)
+    expect(replaced.key.equals(foreignKey)).toBe(false)
+    expect(target.equals(foreignKey)).toBe(true)
+  })
+
+  test('refuses to start with a readable session key in a shared directory', () => {
+    expect(refusal).toContain(`Harness does not trust ${JSON.stringify(keyFile(shared))}`)
   })
 })

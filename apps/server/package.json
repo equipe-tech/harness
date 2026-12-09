@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./local-server": "./src/local-server.ts"
+    "./local-server": "./src/local-server.ts",
+    "./private-file": "./src/private-file.ts"
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",

@@ -3551,23 +3551,19 @@ textarea:focus-visible {
   padding: var(--space-6);
   place-items: center;
 }
-.access-form {
-  display: grid;
-  gap: var(--space-3);
-  width: min(100%, 360px);
+.access-panel {
+  max-width: 440px;
   padding: var(--space-6);
   border-radius: var(--rounded-2xl);
   background: var(--surface-sheet);
   box-shadow: 0 0 0 var(--edge-hairline-width) var(--edge-default);
 }
-.access-form h1 {
-  margin-block-end: var(--space-1-5);
-  font-size: var(--type-title3-size);
-  font-weight: var(--type-weight-semibold);
-  line-height: var(--type-title3-leading);
-}
-.access-form .button {
-  justify-self: start;
+.access-panel code {
+  padding: 1px var(--space-1);
+  border-radius: var(--rounded-xs);
+  background: var(--control-badge);
+  font-family: var(--type-mono);
+  font-size: var(--type-small-size);
 }
 
 @media (min-width: 761px) {

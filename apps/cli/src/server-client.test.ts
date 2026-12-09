@@ -141,6 +141,6 @@ test('refuses a link at the path of the server address file', async () => {
     }),
   )
 
-  expect(result.refused._tag).toBe('ServerNotRunning')
+  expect(result.refused._tag).toBe('UntrustedServerFile')
   expect(result.requests).toEqual({ socket: [], loopback: [] })
 })

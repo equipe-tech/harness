@@ -19,4 +19,6 @@ export const serverStateFile = (database: string) => `${database}.server.json`
 
 export const accessTokenFile = (database: string) => `${database}.access-token`
 
+export const sessionKeyFile = (database: string) => `${database}.session-key`
+
 export const serverOwnerFile = (database: string) => `${database}.server-owner`

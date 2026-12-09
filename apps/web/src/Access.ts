@@ -1,55 +1,17 @@
 import { Redacted } from 'effect'
 
-const tokenKey = 'harness/access-token'
+const sessionKey = 'harness/session'
 
 export const accessToken = () => {
-  const value = sessionStorage.getItem(tokenKey)
+  const value = localStorage.getItem(sessionKey)
 
   return value === null ? undefined : Redacted.make(value)
 }
 
+export const storeAccess = (session: string) => localStorage.setItem(sessionKey, session)
+
 export const lockAccess = () => {
-  sessionStorage.removeItem(tokenKey)
+  localStorage.removeItem(sessionKey)
 
-  location.assign('/')
-}
-
-export const bindAccess = (form: HTMLFormElement) => {
-  const input = form.querySelector('input')
-  const alert = document.getElementById('access-error')
-
-  if (!input || !alert) {
-    return
-  }
-
-  form.addEventListener('submit', (event) => {
-    event.preventDefault()
-
-    const token = input.value.trim()
-
-    input.value = ''
-
-    fetch('/session', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-      redirect: 'error',
-    }).then(
-      (response) => {
-        if (response.ok) {
-          sessionStorage.setItem(tokenKey, token)
-
-          location.assign('/app')
-        } else {
-          alert.textContent = 'The token was not accepted.'
-          alert.hidden = false
-
-          input.focus()
-        }
-      },
-      () => {
-        alert.textContent = 'Could not reach Harness.'
-        alert.hidden = false
-      },
-    )
-  })
+  location.replace('/locked')
 }

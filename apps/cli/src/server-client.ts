@@ -17,13 +17,18 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import type { FollowThread } from '@harness/contracts/workspace-rpc'
+import {
+  readPrivateFile,
+  requirePrivateDirectory,
+  UntrustedServerFile,
+} from '@harness/server/private-file'
 import { canonicalDatabase } from '@harness/thread-runtime/thread-runtime'
 import { Context, Data, Effect, FileSystem, Layer, Option, Schema, Stream } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 
-import { CommandError } from './terminal-output.ts'
+import { CommandError, reportError } from './terminal-output.ts'
 
 class ServerNotRunning extends Data.TaggedError('ServerNotRunning') {}
 
@@ -31,51 +36,13 @@ const decodeState = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerState
 
 const localDatabase = Effect.flatMap(harnessDatabase, canonicalDatabase)
 
-class UntrustedServerFile extends Data.TaggedError('UntrustedServerFile')<{
-  readonly path: string
-}> {}
-
-const privateFileSize = 4096
-
-const belongsToUser = ({ uid }: FileSystem.File.Info) => {
-  const user = process.getuid?.()
-
-  return user === undefined || Option.getOrUndefined(uid) === user
-}
-
-const requirePrivateDirectory = Effect.fnUntraced(function* (path: string) {
-  const fs = yield* FileSystem.FileSystem
-  const info = yield* fs.stat(path)
-
-  if (info.type !== 'Directory' || (info.mode & 0o077) !== 0 || !belongsToUser(info)) {
-    return yield* new UntrustedServerFile({ path })
-  }
-})
-
-const readPrivateFile = (path: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const file = yield* fs.open(path, { flag: 'r', noFollow: true })
-    const info = yield* file.stat
-
-    if (
-      info.type !== 'File' ||
-      Number(info.size) > privateFileSize ||
-      (info.mode & 0o022) !== 0 ||
-      !belongsToUser(info)
-    ) {
-      return yield* new UntrustedServerFile({ path })
-    }
-
-    const bytes = yield* file.readAlloc(privateFileSize)
-
-    return new TextDecoder().decode(Option.getOrElse(bytes, () => new Uint8Array()))
-  }).pipe(Effect.scoped)
+const readPrivateText = (path: string) =>
+  Effect.map(readPrivateFile(path), (bytes) => new TextDecoder().decode(bytes))
 
 const publishedServer = (database: string) =>
   Effect.gen(function* () {
     const path = serverStateFile(database)
-    const { pid, url: address, socket } = yield* decodeState(yield* readPrivateFile(path))
+    const { pid, url: address, socket } = yield* decodeState(yield* readPrivateText(path))
     const url = yield* Effect.try(() => new URL(address))
 
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') {
@@ -95,10 +62,19 @@ const publishedServer = (database: string) =>
 
 export const readServerState = (database: string) => Effect.option(publishedServer(database))
 
-const connect = Effect.gen(function* () {
+export const serverFileErrors = {
+  UntrustedServerFile: (error: UntrustedServerFile) =>
+    Effect.sync(() => reportError(error.message)),
+  ServerNotRunning: () =>
+    Effect.sync(() =>
+      reportError('The Harness server is not running. Start it with `harness server`.'),
+    ),
+}
+
+const localServer = Effect.gen(function* () {
   const database = yield* localDatabase
   const { url, socket } = yield* publishedServer(database)
-  const token = yield* readPrivateFile(accessTokenFile(database))
+  const token = yield* readPrivateText(accessTokenFile(database))
   const authorization = `Bearer ${token.trim()}`
   const transport: BunFetchRequestInit = { unix: socket, redirect: 'error' }
 
@@ -111,6 +87,26 @@ const connect = Effect.gen(function* () {
       ),
     ),
   ).pipe(Layer.provide(FetchHttpClient.layer))
+
+  return { url, socket, authorization, http }
+})
+
+export const requestPairingLink = Effect.gen(function* () {
+  const { url, http } = yield* localServer
+
+  return yield* HttpClient.post(new URL('/pairing', url)).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.text),
+    Effect.provide(http),
+  )
+}).pipe(
+  Effect.mapError((error) =>
+    error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
+  ),
+)
+
+const connect = Effect.gen(function* () {
+  const { url, socket, authorization, http } = yield* localServer
 
   const protocol = (path: string) =>
     RpcClient.layerProtocolHttp({ url: new URL(path, url).href }).pipe(

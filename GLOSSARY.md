@@ -118,6 +118,10 @@ A Harness process currently executing a run. A process that retains a paused run
 The one Harness process per database that owns every run. The browser and the CLI are its clients.
 _Avoid_: Daemon, backend, host
 
+**Pairing link**:
+A short-lived link that signs one browser in to the server. It works once.
+_Avoid_: Access token, unlock link, login link
+
 **Thread output**:
 The committed thread events and text deltas that the server streams to a client after a sequence. A client follows a thread to receive it.
 _Avoid_: Watch, which names the browser's thread view stream. Follow-up, which names an input delivery

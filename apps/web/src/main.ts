@@ -7,8 +7,9 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
-import { accessToken, bindAccess, lockAccess } from './Access.ts'
+import { accessToken, lockAccess } from './Access.ts'
 import { App } from './App.ts'
+import { pairBrowser } from './Pairing.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -25,10 +26,10 @@ const rememberThread = RememberThread.toLayer(({ id }) =>
 )
 
 const container = document.getElementById('app')
-const access = document.querySelector<HTMLFormElement>('form#access-form')
+const pairing = document.getElementById('pairing')
 
-if (access) {
-  bindAccess(access)
+if (pairing) {
+  pairBrowser(pairing)
 }
 
 if (container) {

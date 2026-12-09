@@ -99,7 +99,13 @@ export const workspaceWatches = (
 
         return request(client, headers)
       }),
-    ).pipe(Stream.provide(socketProtocol), Stream.mapError(workspaceFailure))
+    ).pipe(
+      Stream.provide(socketProtocol),
+      Stream.mapError(workspaceFailure),
+      Stream.tapError(({ reason }) =>
+        reason === 'Unauthorized' ? Effect.sync(access.lock) : Effect.void,
+      ),
+    )
 
   const watch = <A, E extends { readonly _tag: string }>(
     request: (
@@ -114,13 +120,6 @@ export const workspaceWatches = (
             ({ input }: { readonly input: WorkspaceError }) => input.reason === 'Unavailable',
           ),
         ),
-      ),
-      Stream.tapError(({ reason }) =>
-        Effect.sync(() => {
-          if (reason === 'Unauthorized' && access.token() !== undefined) {
-            access.lock()
-          }
-        }),
       ),
     )
 

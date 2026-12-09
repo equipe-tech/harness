@@ -9,6 +9,7 @@ import {
   ServerState,
   serverOwnerFile,
   serverStateFile,
+  sessionKeyFile,
 } from '@harness/contracts/server-state'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { liveProviders } from '@harness/thread-runtime/provider-runtime'
@@ -17,10 +18,23 @@ import {
   runtimeToolDefinitions,
   threadCatalogLayer,
 } from '@harness/thread-runtime/thread-runtime'
-import { Config, Console, Context, Data, Effect, FileSystem, Layer, Redacted, Schema } from 'effect'
+import {
+  Config,
+  Console,
+  Context,
+  Data,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+} from 'effect'
 
+import { sessionKeyLength } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
+import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { serveWorkspace } from './server.ts'
@@ -79,8 +93,37 @@ const publish = Effect.fnUntraced(function* (
   )
 
   yield* fs.rename(draft, stateFile)
+})
 
-  return tokenFile
+const loadSessionKey = Effect.fnUntraced(function* (database: string) {
+  const fs = yield* FileSystem.FileSystem
+  const file = sessionKeyFile(database)
+
+  const saved = yield* readPrivateFile(file).pipe(
+    Effect.map(Option.some),
+    Effect.catchTag('UntrustedServerFile', (untrusted) =>
+      requirePrivateDirectory(dirname(file)).pipe(
+        Effect.mapError(() => untrusted),
+        Effect.as(Option.none<Uint8Array>()),
+      ),
+    ),
+    Effect.catchIf(
+      (error) => error._tag === 'PlatformError' && error.reason._tag === 'NotFound',
+      () => Effect.succeedNone,
+    ),
+  )
+
+  if (Option.isSome(saved) && saved.value.length === sessionKeyLength) {
+    return saved.value
+  }
+
+  const created = crypto.getRandomValues(new Uint8Array(sessionKeyLength))
+
+  yield* fs.remove(file, { force: true })
+
+  yield* fs.writeFile(file, created, { mode: 0o600, flag: 'wx' })
+
+  return created
 })
 
 const serve = Effect.fnUntraced(function* (database: string) {
@@ -88,6 +131,7 @@ const serve = Effect.fnUntraced(function* (database: string) {
   const port = yield* serverPort
   const socket = join(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-' }), 'server.sock')
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
+  const key = yield* loadSessionKey(database)
   const provider = Context.get(yield* Layer.build(liveProviders(homedir())), ModelProvider)
   const { models } = provider
 
@@ -115,6 +159,7 @@ const serve = Effect.fnUntraced(function* (database: string) {
   const server = yield* serveWorkspace({
     port,
     token: Redacted.make(token),
+    sessionKey: key,
     workspace: localWorkspace(database, catalog, { models, tools, accounts }),
     folders: localProjectFolders(models, accounts).pipe(
       Layer.provide([catalog, BunServices.layer]),
@@ -135,9 +180,13 @@ const serve = Effect.fnUntraced(function* (database: string) {
     socket,
   })
 
-  const tokenFile = yield* publish(database, { url: server.url, socket }, token)
+  yield* publish(database, { url: server.url, socket }, token)
 
-  yield* Console.log(`Harness: ${server.url}\nAccess token file: ${tokenFile}`)
+  yield* Console.log(`Harness: ${server.url}`)
+
+  if (server.pairingLink !== undefined) {
+    yield* Console.log(`Pairing link: ${yield* server.pairingLink}`)
+  }
 
   return yield* Effect.never
 })

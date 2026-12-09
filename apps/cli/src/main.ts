@@ -15,7 +15,13 @@ import { Deferred, Effect, Exit, Option, Schema } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
 
 import { uploadPaths } from './cli-attachments.ts'
-import { explainThreadErrors, ServerClient, workspaceErrorMessage } from './server-client.ts'
+import { openCommand } from './open-command.ts'
+import {
+  explainThreadErrors,
+  ServerClient,
+  serverFileErrors,
+  workspaceErrorMessage,
+} from './server-client.ts'
 import { serverCommand } from './server-command.ts'
 import { CommandError, reportError } from './terminal-output.ts'
 import { followThread } from './thread-session.ts'
@@ -289,23 +295,14 @@ const run = Command.make('harness', parameters, (args) =>
                 : workspaceErrorMessage({ reason: 'InvalidSettings' }),
           ),
         ),
-      UntrustedServerFile: ({ path }) =>
-        Effect.sync(() =>
-          reportError(
-            `Harness does not trust ${JSON.stringify(path)}. Another user owns the file or can change it.`,
-          ),
-        ),
-      ServerNotRunning: () =>
-        Effect.sync(() =>
-          reportError('The Harness server is not running. Start it with `harness server`.'),
-        ),
+      ...serverFileErrors,
       RpcClientError: () =>
         Effect.sync(() => reportError('Lost the connection to the Harness server.')),
     }),
   ),
 ).pipe(Command.withDescription('Run or resume a Harness thread.'))
 
-const command = run.pipe(Command.withSubcommands([serverCommand]))
+const command = run.pipe(Command.withSubcommands([serverCommand, openCommand]))
 
 const exit = await Effect.runPromiseExit(
   Command.runWith(command, { version: '0.1.0' })(process.argv.slice(2)).pipe(
