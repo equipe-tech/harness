@@ -12,7 +12,7 @@ import { Data, Effect, Schema } from 'effect'
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
 import { submittedInput } from './thread-projections.ts'
-import { projectPendingQuestion } from './thread-status.ts'
+import { delegatedWorkers, projectPendingQuestion } from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 
@@ -148,14 +148,18 @@ const commitAnswer = Effect.fnUntraced(function* (
   ])
 })
 
+const ownWorkers = (mentions: ReadonlyArray<Mention>, workers: ReadonlyArray<ThreadId>) =>
+  mentions.every(({ target }) => target._tag !== 'Worker' || workers.includes(target.thread))
+
 export const resolveSubmission = Effect.fnUntraced(function* (
   { text, attachmentIds, mentions }: Submission,
   imageInput: boolean,
   store: AttachmentStore['Service'] | undefined,
+  workers: ReadonlyArray<ThreadId>,
 ) {
   const attachments = yield* resolveInputAttachments(attachmentIds, imageInput, store)
 
-  if (!mentionsFit(text, mentions, attachments)) {
+  if (!mentionsFit(text, mentions, attachments) || !ownWorkers(mentions, workers)) {
     return yield* new InvalidMentions()
   }
 
@@ -194,7 +198,12 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     return { inputId, interrupt: false }
   }
 
-  const attachments = yield* resolveSubmission(submission, imageInput, attachmentStore)
+  const attachments = yield* resolveSubmission(
+    submission,
+    imageInput,
+    attachmentStore,
+    delegatedWorkers(events),
+  )
 
   yield* store.append(threadId, {
     _tag: 'InputQueued',

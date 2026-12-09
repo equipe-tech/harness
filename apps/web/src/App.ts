@@ -11,7 +11,7 @@ import {
   editedDraft,
   highlightedDrawerRow,
   movedCaret,
-  pickedFile,
+  pickedMention,
   ranCommand,
   requestedArchive,
   requestedStop,
@@ -134,7 +134,7 @@ export const AppNoDeps = AppDef.make({
     HighlightedDrawerRow: highlightedDrawerRow,
     ClosedDrawer: closedDrawer,
     RanCommand: ranCommand,
-    PickedFile: pickedFile,
+    PickedMention: pickedMention,
     ChangedModelMenu: changedModelMenu,
     AddedImages: ($, { id, images }) => {
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)

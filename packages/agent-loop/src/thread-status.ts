@@ -75,6 +75,10 @@ export const projectPendingQuestion = (
 
 export type DelegatedTask = Extract<ThreadEvent, { _tag: 'TaskDelegated' }>
 
+export const delegatedWorkers = (events: ReadonlyArray<ThreadEvent>) => [
+  ...new Set(events.flatMap((event) => (event._tag === 'TaskDelegated' ? [event.worker] : []))),
+]
+
 export type WorkerCall = Extract<ThreadEvent, { _tag: 'TaskDelegated' | 'WorkerMessaged' }>
 
 export type OpenTask = {

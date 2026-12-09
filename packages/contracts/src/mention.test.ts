@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { Schema } from 'effect'
 
+import { ThreadId } from './ids.ts'
 import { AttachmentId } from './input-attachment.ts'
 import { mentionsFit } from './mention.ts'
 import type { Mention } from './mention.ts'
@@ -71,6 +72,28 @@ test.each([
   ['a label for another path', '@src/b.ts', 'src/a.ts'],
 ] as const)('rejects a file mention with %s', (_, label, path) => {
   expect(mentionsFit(label, [file(0, label.length, path)], [])).toBe(false)
+})
+
+const worker = (label: string): Mention => ({
+  start: 0,
+  end: label.length,
+  target: { _tag: 'Worker', thread: ThreadId.make('worker') },
+})
+
+test('accepts a worker range whose text is @ and a name on one line', () => {
+  expect(mentionsFit('@Quote reopen test', [worker('@Quote reopen test')], [])).toBe(true)
+})
+
+test.each([
+  ['no @', 'Quote reopen test'],
+  ['only the @', '@'],
+  ['a space after the @', '@ Quote'],
+  ['a line break', '@Quote\nreopen'],
+  ['a carriage return', '@Quote\rreopen'],
+  ['a line separator', '@Quote\u2028reopen'],
+  ['a paragraph separator', '@Quote\u2029reopen'],
+])('rejects a worker mention with %s', (_, label) => {
+  expect(mentionsFit(label, [worker(label)], [])).toBe(false)
 })
 
 test('reads input saved before mentions existed with no mentions', () => {

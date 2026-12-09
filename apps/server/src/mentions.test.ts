@@ -90,6 +90,14 @@ const scenario = Effect.gen(function* () {
       .pipe(Effect.flip),
     creation: rpc.CreateThread({ ...create, mentions: [image(4, 20)] }).pipe(Effect.flip),
     creationWithoutImage: rpc.CreateThread({ ...create, attachmentIds: [] }).pipe(Effect.flip),
+    creationWithWorker: rpc
+      .CreateThread({
+        ...create,
+        text: '@Quote',
+        attachmentIds: [],
+        mentions: [{ start: 0, end: 6, target: { _tag: 'Worker', thread: id } }],
+      })
+      .pipe(Effect.flip),
   })
 
   const before = { history: yield* store.read(id), waiting: yield* store.read(waiting) }
@@ -127,7 +135,7 @@ test('rejects an invalid mention or a mention in an answer as invalid input with
   const { rejected, before, noThread } = observed
 
   expect(Object.values(rejected).map(({ reason }) => reason)).toEqual(
-    Array.from({ length: 7 }, () => 'InvalidInput'),
+    Array.from({ length: 8 }, () => 'InvalidInput'),
   )
 
   expect(before.history).toEqual([])

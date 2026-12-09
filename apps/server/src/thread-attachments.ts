@@ -36,7 +36,7 @@ export const threadAttachments = (database: string, fs: FileSystem.FileSystem) =
     submission.attachmentIds.length === 0 && submission.mentions.length === 0
       ? Effect.void
       : Effect.flatMap(AttachmentStore, (store) =>
-          resolveSubmission(submission, imageInput, store),
+          resolveSubmission(submission, imageInput, store, []),
         ).pipe(Effect.provide(attachmentStore), Effect.mapError(submissionRejection), Effect.asVoid)
 
   return { uploadAttachment, validateSubmission }

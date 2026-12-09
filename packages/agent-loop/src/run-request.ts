@@ -12,7 +12,7 @@ import type {
   ModelSettings,
   ProviderError,
 } from './model-provider.ts'
-import { projectRequestAttachments, withheldThrough } from './request-attachments.ts'
+import { projectRequestInput, withheldThrough } from './request-attachments.ts'
 import type { AccountChoice } from './run-account.ts'
 import {
   contextMessages,
@@ -79,7 +79,7 @@ export const makeModelRequest = (
       : current
 
     const messages = contextMessages(
-      projectRequestAttachments(
+      projectRequestInput(
         context,
         Option.getOrElse(model, () => ({ imageInput: false as const })),
         withheldThrough(events),

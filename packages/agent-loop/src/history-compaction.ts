@@ -5,7 +5,7 @@ import { Option } from 'effect'
 import { compileSummary } from './history-summary.ts'
 import type { FileOperations } from './history-summary.ts'
 import type { ModelCapability } from './model-provider.ts'
-import { projectRequestAttachments, withheldThrough } from './request-attachments.ts'
+import { projectRequestInput, withheldThrough } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
 import { promptCharacters } from './run-response.ts'
 import {
@@ -62,7 +62,7 @@ const measuredMessages = (
 ) => {
   const measuredEvents = events.filter(({ sequence }) => sequence <= measured.sequence)
 
-  const context = projectRequestAttachments(
+  const context = projectRequestInput(
     modelContext(measuredEvents),
     model,
     withheldThrough(measuredEvents),
@@ -109,7 +109,7 @@ export const estimateContext = (
   const prompt = promptCharacters({ systemPrompt, tools })
 
   const request = requestSize(
-    contextMessages(projectRequestAttachments(context, model, withheldThrough(events))),
+    contextMessages(projectRequestInput(context, model, withheldThrough(events))),
   )
 
   if (!measured) {
@@ -187,7 +187,7 @@ export const planCompaction = (
 
   const held = heldBeforeCut(events, runId)
   const through = withheldThrough(events)
-  const projected = projectRequestAttachments(context, model, through)
+  const projected = projectRequestInput(context, model, through)
 
   const contextCharacters = (value: typeof context) => {
     const size = requestSize(contextMessages(value))
@@ -211,7 +211,7 @@ export const planCompaction = (
   const before = contextCharacters(projected)
 
   const projectedCut = (cut: Parameters<typeof modelContext>[1]) =>
-    projectRequestAttachments(modelContext(events, cut), model, through)
+    projectRequestInput(modelContext(events, cut), model, through)
 
   const windowBudget = Math.min(
     summaryBudget.maximum,

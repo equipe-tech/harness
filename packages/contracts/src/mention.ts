@@ -1,11 +1,13 @@
 import { Effect, Schema } from 'effect'
 
+import { ThreadId } from './ids.ts'
 import { AttachmentId } from './input-attachment.ts'
 import type { InputAttachment } from './input-attachment.ts'
 
 export const MentionTarget = Schema.TaggedUnion({
   Image: { attachmentId: AttachmentId },
   File: { path: Schema.NonEmptyString },
+  Worker: { thread: ThreadId },
 })
 
 export type MentionTarget = typeof MentionTarget.Type
@@ -27,15 +29,22 @@ export const sameMentions = Schema.toEquivalence(Schema.Array(Mention))
 const splitsPair = (text: string, offset: number) =>
   offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xff_ff
 
+const lineBreaks = /[\n\r\u2028\u2029]+/gu
+
+export const workerMentionLabel = (title: string) => `@${title.replaceAll(lineBreaks, ' ').trim()}`
+
 const relativePath = (path: string) => !path.startsWith('/') && !path.split('/').includes('..')
 
-const targetLabel = (
+const labelFits = (
   target: MentionTarget,
+  label: string,
   attachments: ReadonlyArray<Pick<InputAttachment, 'id' | 'name'>>,
 ) =>
   MentionTarget.match(target, {
-    Image: ({ attachmentId }) => attachments.find(({ id }) => id === attachmentId)?.name,
-    File: ({ path }) => (relativePath(path) ? `@${path}` : undefined),
+    Image: ({ attachmentId }) =>
+      attachments.some(({ id, name }) => id === attachmentId && name === label),
+    File: ({ path }) => relativePath(path) && label === `@${path}`,
+    Worker: () => /^@\S/u.test(label) && label.search(lineBreaks) === -1,
   })
 
 export const mentionsFit = (
@@ -50,5 +59,5 @@ export const mentionsFit = (
       start >= (mentions[index - 1]?.end ?? 0) &&
       !splitsPair(text, start) &&
       !splitsPair(text, end) &&
-      text.slice(start, end) === targetLabel(target, attachments),
+      labelFits(target, text.slice(start, end), attachments),
   )

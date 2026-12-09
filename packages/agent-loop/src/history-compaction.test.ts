@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
@@ -87,6 +88,28 @@ const estimatedTokens = (events: ReadonlyArray<ThreadEvent>) =>
     systemPrompt: 'prompt',
     tools: [],
   }).tokens
+
+test('counts the note of a worker mention in the context estimate', () => {
+  const inputId = InputId.make('mentioned')
+  const worker = { _tag: 'Worker', thread: ThreadId.make('worker-1') } as const
+
+  const estimate = (mentions: ReadonlyArray<Mention>) =>
+    estimatedTokens(
+      sequenced([
+        {
+          _tag: 'InputQueued',
+          attachments: [],
+          mentions,
+          inputId,
+          text: 'Ask @Quote',
+          delivery: 'Interrupt',
+        },
+        { _tag: 'InputAccepted', inputId, runId },
+      ]),
+    )
+
+  expect(estimate([{ start: 4, end: 10, target: worker }])).toBeGreaterThan(estimate([]))
+})
 
 test('leaves the history alone below the trigger', () => {
   expect(plan(sequenced(turns(0, 5, 400)))).toEqual(Option.none())
@@ -179,6 +202,34 @@ test('measures the context from the last usage of the same model', () => {
 
   expect(estimate('stub')).toEqual({ tokens: 926, charactersPerToken: 503 / 900 })
   expect(estimate('other')).toEqual({ tokens: 87, charactersPerToken: 4 })
+})
+
+test('counts the worker note of a measured request as sent, not as new text', () => {
+  const usage = { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }
+  const worker = { _tag: 'Worker', thread: ThreadId.make('worker-1') } as const
+
+  const mentioned = turn(1, 0, usage).map((event): ThreadEventData =>
+    event._tag === 'InputQueued'
+      ? { ...event, text: 'Ask @Quote', mentions: [{ start: 4, end: 10, target: worker }] }
+      : event,
+  )
+
+  const [next, accepted] = turn(2, 0)
+
+  const events = sequenced([
+    ...turn(0, 0),
+    ...mentioned,
+    ...(next && accepted ? [next, accepted] : []),
+  ])
+
+  expect(
+    estimateContext({
+      events,
+      model: { id: 'stub', imageInput: false, contextWindow: 1000 },
+      systemPrompt: 'prompt',
+      tools: [],
+    }),
+  ).toEqual({ tokens: 914, charactersPerToken: 591 / 900 })
 })
 
 test('adds the change of the prompt since the measured response to the estimate', () => {

@@ -1,6 +1,11 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type {
+  ThreadDetail,
+  ThreadSummary,
+  Workspace,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component, Mount } from 'effect/ui'
@@ -90,6 +95,8 @@ export type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
 
 export type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
 
+type Mentionable = { readonly files: FileSearch; readonly workers: ReadonlyArray<ThreadSummary> }
+
 export const isComposing = (
   workspace: WorkspaceResult,
   composing: boolean,
@@ -159,9 +166,7 @@ const newChat = (h: H, project: string | null, models: ModelPreferences) =>
 export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
   AsyncResult.isSuccess(thread) && thread.value.id === selected ? thread.value : undefined
 
-const workerSlots = (h: H, workspace: WorkspaceResult, thread: ThreadDetail, state: AppModel) => {
-  const workers = AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, thread) : []
-
+const workerSlots = (h: H, workers: ReadonlyArray<ThreadSummary>, state: AppModel) => {
   if (!workers.some(isActiveWorker)) {
     return {}
   }
@@ -262,14 +267,14 @@ const threadArea = (
   data: ThreadDetail,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
-  files: FileSearch,
+  mentions: Mentionable,
 ) => {
   const live = isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
 
   const slots =
     data.archivedAt === undefined
-      ? workerSlots(h, workspace, data, state)
+      ? workerSlots(h, mentions.workers, state)
       : { above: archivedNotice(h, archive) }
 
   const question = pendingQuestion(data)
@@ -279,7 +284,7 @@ const threadArea = (
     return questionArea(h, data, question, live, stop, slots, archive)
   }
 
-  return composer(h, data, images && renderDraft(data, state, images, files), slots)
+  return composer(h, data, images && renderDraft(data, state, images, mentions), slots)
 }
 
 const threadView = (
@@ -297,10 +302,11 @@ const threadView = (
   }
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
-  const area = threadArea(h, workspace, data, state, images, files)
+  const workers = AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, data) : []
+  const area = threadArea(h, workspace, data, state, images, { files, workers })
 
   return [
-    conversation(h, data, isLive(workspace) && !covered),
+    conversation(h, data, isLive(workspace) && !covered, workers),
     turnNavigator(h, data),
     area.onMount(InsetTimeline()),
   ]
@@ -376,7 +382,7 @@ const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type>,
-  files: FileSearch,
+  { files, workers }: Mentionable,
 ) => {
   const { id, runId } = thread
   const draft = state.drafts[id] ?? blankDraft
@@ -394,7 +400,7 @@ const renderDraft = (
     notice: draftNotice(thread, draft, stop, save, archive),
     edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
-    drawer: threadDrawer(draft, context, files),
+    drawer: threadDrawer(draft, context, files, workers),
     modelMenu: state.modelMenu === id,
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
     submit: () =>

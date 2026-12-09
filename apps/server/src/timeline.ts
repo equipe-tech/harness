@@ -1,4 +1,5 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
+import { delegatedWorkers } from '@harness/agent-loop/thread-status'
 import { CellId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
@@ -382,9 +383,7 @@ export const projectWork = (
 export const projectWorkers = (
   history: ReadonlyArray<ThreadEvent>,
 ): Pick<ThreadDetail, 'workers'> => {
-  const workers = [
-    ...new Set(history.flatMap((event) => (event._tag === 'TaskDelegated' ? [event.worker] : []))),
-  ]
+  const workers = delegatedWorkers(history)
 
   return workers.length === 0 ? {} : { workers }
 }

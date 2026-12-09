@@ -100,13 +100,39 @@ export const iconElement = (document: Document, name: IconName) => {
   return svg
 }
 
-export const providerIcon = <M>(h: Html.H<M>, provider: keyof typeof marks) =>
+type ProviderMark = keyof typeof marks
+
+const providerAttributes = (provider: ProviderMark) =>
+  ({
+    viewBox: '0 0 24 24',
+    fill: 'currentColor',
+    'fill-rule': provider === 'Claude' ? 'evenodd' : undefined,
+    'aria-hidden': 'true',
+  }) as const
+
+const providerClass = (provider: ProviderMark) => `icon provider-${provider.toLowerCase()}`
+
+export const providerIcon = <M>(h: Html.H<M>, provider: ProviderMark) =>
   h.svg
-    .class(`icon provider-${provider.toLowerCase()}`)
-    .attrs({
-      viewBox: '0 0 24 24',
-      fill: 'currentColor',
-      'fill-rule': provider === 'Claude' ? 'evenodd' : undefined,
-      'aria-hidden': 'true',
-    })
+    .class(providerClass(provider))
+    .attrs(providerAttributes(provider))
     .children(h.path.attr('d', marks[provider]))
+
+export const providerIconElement = (document: Document, provider: ProviderMark) => {
+  const svg = document.createElementNS(svgNamespace, 'svg')
+  const path = document.createElementNS(svgNamespace, 'path')
+
+  svg.setAttribute('class', providerClass(provider))
+
+  for (const [attribute, value] of Object.entries(providerAttributes(provider))) {
+    if (value !== undefined) {
+      svg.setAttribute(attribute, value)
+    }
+  }
+
+  path.setAttribute('d', marks[provider])
+
+  svg.append(path)
+
+  return svg
+}

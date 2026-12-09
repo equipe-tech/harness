@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { RunId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import { Option } from 'effect'
 
 import { imageAttachment } from './attachment.fixture.ts'
-import { projectRequestAttachments } from './request-attachments.ts'
+import { projectRequestInput } from './request-attachments.ts'
 
 test('sends only the omission note for an image without text that the request withholds', () => {
-  const context = projectRequestAttachments(
+  const context = projectRequestInput(
     {
       summary: Option.none(),
       held: [],
@@ -29,6 +29,47 @@ test('sends only the omission note for an image without text that the request wi
       message: {
         attachments: [],
         text: '[Image not sent: "calibration.png" (model does not accept images).]',
+      },
+    },
+  ])
+})
+
+test('adds one note per worker thread ID after the text and before the omission notes', () => {
+  const text = 'Ask @Quote reopen test for the failing case and tell @Quote reopen test to rerun'
+
+  const context = projectRequestInput(
+    {
+      summary: Option.none(),
+      held: [],
+      tail: [
+        {
+          _tag: 'Message',
+          sequence: 1,
+          runId: RunId.make('run'),
+          message: {
+            _tag: 'UserMessage',
+            text,
+            attachments: [imageAttachment],
+            mentions: [
+              { start: 4, end: 22, target: { _tag: 'Worker', thread: ThreadId.make('worker-1') } },
+              { start: 53, end: 71, target: { _tag: 'Worker', thread: ThreadId.make('worker-1') } },
+            ],
+          },
+        },
+      ],
+    },
+    { imageInput: false },
+    0,
+  )
+
+  expect(context.tail).toMatchObject([
+    {
+      message: {
+        text: [
+          text,
+          '["@Quote reopen test" is your worker worker-1. Call message_worker with this ID to reach it.]',
+          '[Image not sent: "calibration.png" (model does not accept images).]',
+        ].join('\n\n'),
       },
     },
   ])

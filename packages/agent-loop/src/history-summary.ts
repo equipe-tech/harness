@@ -220,7 +220,9 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
     case 'InputAccepted': {
       const input = sources.inputs.get(event.inputId)
 
-      return input ? [{ category: 'Request', source: input.sequence, text: inputText(input) }] : []
+      return input
+        ? [{ category: 'Request', source: input.sequence, text: inputText(input, excerptLimit) }]
+        : []
     }
     case 'ItemCompleted':
       return event.item._tag === 'AssistantText'
@@ -262,7 +264,9 @@ const eventExcerpts = (
     .flatMap((event) => eventExcerpt(event, sources))
     .flatMap((excerpt) => {
       const text =
-        excerpt.category === 'File' ? excerpt.text : clipExcerpt(excerpt.text, excerptLimit)
+        excerpt.category === 'File' || excerpt.category === 'Request'
+          ? excerpt.text
+          : clipExcerpt(excerpt.text, excerptLimit)
 
       return text ? [{ ...excerpt, text }] : []
     })

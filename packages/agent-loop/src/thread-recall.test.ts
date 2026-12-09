@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Option, Result } from 'effect'
 
@@ -186,6 +186,37 @@ test('leaves out input that no run accepted', () => {
         'Snippets are parts of stored events. Pass a sequence to read the full text.',
         '[1] user input\nfirst parser task',
       ].join('\n\n'),
+    ),
+  )
+})
+
+test('reads the worker thread ID of a mention in the recalled input', () => {
+  const inputId = InputId.make('mentioned')
+
+  const mentioned = sequenced([
+    {
+      _tag: 'InputQueued',
+      attachments: [],
+      mentions: [
+        { start: 4, end: 10, target: { _tag: 'Worker', thread: ThreadId.make('worker-1') } },
+      ],
+      inputId,
+      text: 'Ask @Quote',
+      delivery: 'Interrupt',
+    },
+    { _tag: 'InputAccepted', inputId, runId },
+  ])
+
+  expect(recallEvents(mentioned, { sequence: 1 })).toEqual(
+    Result.succeed(
+      [
+        '[1] user input',
+        'Characters 0-93 of 93. End of the event.',
+        '',
+        'Ask @Quote',
+        '',
+        '["@Quote" is your worker worker-1. Call message_worker with this ID to reach it.]',
+      ].join('\n'),
     ),
   )
 })

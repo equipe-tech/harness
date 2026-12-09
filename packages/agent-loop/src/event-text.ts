@@ -1,7 +1,10 @@
 import type { InputAttachment } from '@harness/contracts/input-attachment'
+import type { Mention } from '@harness/contracts/mention'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
+
+import { appendNotes, mentionNotes } from './mention-notes.ts'
 
 const omission = '\n[excerpt omitted]\n'
 
@@ -18,16 +21,28 @@ export const clipExcerpt = (text: string, limit: number) => {
   return `${normalized.slice(0, head)}${omission}${normalized.slice(normalized.length - (room - head))}`
 }
 
-export const inputText = ({
-  text,
-  attachments,
-}: {
-  readonly text: string
-  readonly attachments: ReadonlyArray<InputAttachment>
-}) =>
-  attachments.length === 0
-    ? text
-    : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${text}`
+export const inputText = (
+  {
+    text,
+    attachments,
+    mentions,
+  }: {
+    readonly text: string
+    readonly attachments: ReadonlyArray<InputAttachment>
+    readonly mentions: ReadonlyArray<Mention>
+  },
+  limit?: number,
+) => {
+  const body =
+    attachments.length === 0
+      ? text
+      : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${text}`
+
+  return appendNotes(
+    limit === undefined ? body : clipExcerpt(body, limit),
+    mentionNotes(text, mentions),
+  )
+}
 
 export const jsonText = (value: Schema.Json) =>
   typeof value === 'string' ? value : JSON.stringify(value)

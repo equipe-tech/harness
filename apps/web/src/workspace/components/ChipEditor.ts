@@ -2,7 +2,7 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { iconElement } from '#components/Icon'
+import { iconElement, providerIconElement } from '#components/Icon'
 
 import { ImageKey, pickedImages } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
@@ -33,21 +33,27 @@ const imagePreview = (document: Document, file: File) => {
   return thumbnail
 }
 
+const chipFace = (document: Document, target: ChipTarget, label: string) =>
+  ChipTarget.match(target, {
+    Image: ({ file }) => ({ mark: imagePreview(document, file), name: label }),
+    File: ({ path }) => ({ mark: iconElement(document, 'fileCode'), name: fileName(path) }),
+    Worker: ({ provider }) => ({
+      mark: providerIconElement(document, provider),
+      name: label.slice(1),
+    }),
+  })
+
 const chipNodes = (document: Document): ChipNodes<ChipTarget> => ({
   make: (target, label) => {
     const chip = document.createElement('span')
     const name = document.createElement('span')
+    const face = chipFace(document, target, label)
 
     chip.className = mentionChipClass
 
-    name.textContent = target._tag === 'File' ? fileName(target.path) : label
+    name.textContent = face.name
 
-    chip.append(
-      target._tag === 'File'
-        ? iconElement(document, 'fileCode')
-        : imagePreview(document, target.file),
-      name,
-    )
+    chip.append(face.mark, name)
 
     return chip
   },

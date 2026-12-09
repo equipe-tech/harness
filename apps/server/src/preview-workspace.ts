@@ -7,7 +7,7 @@ import { Effect, Layer } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
 import { MentionSources } from './mention-sources.ts'
-import { previewCases, previewDossier } from './preview-cases.ts'
+import { previewCases, previewDossier, previewDossierWorker } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
 import { previewImageBytes } from './preview-images.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
@@ -42,7 +42,12 @@ const dossier = thread(
   'Running',
 )
 
-const cases = [...previewCases(previewTime), ...previewDelegation(previewTime)]
+const cases = [
+  ...previewCases(previewTime),
+  ...previewDelegation(previewTime),
+  previewDossierWorker(previewTime),
+]
+
 const dossierEvents = previewDossier(previewTime)
 
 const threads = [
@@ -96,8 +101,8 @@ const threads = [
     ),
     archivedAt: previewTime - 120 * hour,
   },
-  ...cases.map(({ id, title, status, events, coordinator }) => ({
-    ...thread(id, 'transcript-cases', title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
+  ...cases.map(({ id, title, status, events, coordinator, project = 'transcript-cases' }) => ({
+    ...thread(id, project, title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
     ...(coordinator !== undefined && { coordinator: ThreadId.make(coordinator) }),
   })),
 ]
@@ -178,6 +183,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
     ? {
         ...threadDetail,
         ...projectWork(dossierEvents),
+        ...projectWorkers(dossierEvents),
         sequence: dossierEvents.length,
         runStartedAt: previewTime - 2 * 60 * 1000,
         branch: 'fix/dossier-progress',

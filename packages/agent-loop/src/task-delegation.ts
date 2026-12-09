@@ -66,7 +66,8 @@ export const delegateTool = (models: ReadonlyArray<ModelCapability>) =>
 
 const MessageArguments = Schema.Struct({
   worker: Schema.String.annotate({
-    description: 'The worker ID from a delegate or message_worker result.',
+    description:
+      'The worker ID from a delegate or message_worker result, or from a worker that the user mentions.',
   }),
   text: Schema.String.annotate({
     description: 'The answer, the instruction, or the new task for the worker.',
