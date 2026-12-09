@@ -30,6 +30,11 @@ const enlarge = (name: string) => HtmlLocator.role('button', { name: `Enlarge ${
 
 const thumbnail = (name: string) => Locator.inside(enlarge(name), Locator.tag('img'))
 
+const copy = (locator: Locator.Locator, index: number) =>
+  Locator.make(`${locator.description} #${index}`, (root) =>
+    locator.all(root).slice(index, index + 1),
+  )
+
 test('enlarges the sent image that the user clicks once the browser loads it', async () => {
   const fetched: Array<unknown> = []
 
@@ -56,6 +61,8 @@ test('enlarges the sent image that the user clicks once the browser loads it', a
     yield* play.expect(enlarge(second.name)).toBeDisabled()
 
     yield* play.fire(thumbnail(second.name), 'load')
+
+    yield* play.expect(enlarge(imageAttachment.name)).toBeDisabled()
 
     yield* play.expect(dialog).toHaveCount(0)
 
@@ -103,5 +110,28 @@ test('names a sent image that cannot be read or decoded and offers no enlargemen
     yield* play.expect(enlarge(second.name)).toHaveCount(0)
 
     yield* play.expect(Locator.text(second.name)).toHaveCount(1)
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+})
+
+test('waits for each copy of an image sent twice to load before offering its enlargement', async () => {
+  const images = SentImagesNoDeps.pipe(
+    Component.provide(
+      GetThreadAttachment.toLayer(
+        Effect.succeed(({ attachmentId }) => Effect.succeed(bytes.get(attachmentId) ?? new Blob())),
+      ),
+    ),
+  )
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(images, {
+      thread,
+      attachments: [imageAttachment, imageAttachment],
+    })
+
+    yield* play.fire(copy(thumbnail(imageAttachment.name), 0), 'load')
+
+    yield* play.expect(copy(enlarge(imageAttachment.name), 0)).toBeDisabled(false)
+
+    yield* play.expect(copy(enlarge(imageAttachment.name), 1)).toBeDisabled()
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
