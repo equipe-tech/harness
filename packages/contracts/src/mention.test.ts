@@ -88,6 +88,9 @@ test.each([
   ['only the @', '@'],
   ['a space after the @', '@ Quote'],
   ['a line break', '@Quote\nreopen'],
+  ['a carriage return', '@Quote\rreopen'],
+  ['a line separator', '@Quote\u2028reopen'],
+  ['a paragraph separator', '@Quote\u2029reopen'],
 ])('rejects a worker mention with %s', (_, label) => {
   expect(mentionsFit(label, [worker(label)], [])).toBe(false)
 })

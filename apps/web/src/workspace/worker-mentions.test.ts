@@ -110,3 +110,20 @@ test('shows every worker for an empty query and keeps the Files line while files
     'No matching file',
   ])
 })
+
+test('puts a worker title with line breaks on one line in its chip', () => {
+  const titled = [worker('worker-split', 'Quote\rreopen\u2028test', 'Codex', 'Done')]
+
+  expect(shown(AsyncResult.success([]), 'reopen', titled).rows).toEqual([
+    [
+      'Agents',
+      { provider: 'Codex' },
+      'Quote\rreopen\u2028test',
+      'Worker of this thread, done',
+      {
+        label: '@Quote reopen test',
+        target: { _tag: 'Worker', thread: ThreadId.make('worker-split'), provider: 'Codex' },
+      },
+    ],
+  ])
+})

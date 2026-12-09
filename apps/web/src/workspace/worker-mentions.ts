@@ -1,3 +1,4 @@
+import { workerMentionLabel } from '@harness/contracts/mention'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
@@ -10,7 +11,7 @@ import type { FileSearch } from './file-mentions.ts'
 import { ChipTarget } from './message-draft.ts'
 
 const workerChip = (worker: ThreadSummary): ChipLabel<ChipTarget> => ({
-  label: `@${worker.title}`,
+  label: workerMentionLabel(worker.title),
   target: ChipTarget.Worker({ thread: worker.id, provider: worker.provider }),
 })
 
