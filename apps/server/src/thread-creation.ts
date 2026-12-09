@@ -181,7 +181,7 @@ export const threadCreationLayer = <E>(
 
             const mentions = yield* located(cwd)
 
-            const instructions = yield* projectPrompt(cwd).pipe(
+            const instructions = yield* projectPrompt(cwd, home).pipe(
               Effect.mapError(rejected('InvalidSettings')),
             )
 

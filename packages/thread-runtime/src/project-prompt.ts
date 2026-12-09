@@ -27,29 +27,39 @@ const gitRoot = (cwd: string) =>
     return code === 0 ? output.replace(/\n$/u, '') : cwd
   }).pipe(Effect.orElseSucceed(() => cwd))
 
-export const projectPrompt = (cwd: string) =>
+const instructionsFile = (fs: FileSystem.FileSystem, file: string, heading: string) =>
+  fs.readFileString(file).pipe(
+    Effect.map((text) => `# ${heading}\n\n${text}`),
+    Effect.catchTag('PlatformError', ({ reason }) =>
+      reason._tag === 'NotFound'
+        ? Effect.succeed('')
+        : new ProjectPromptError({ file, reason: reason._tag }),
+    ),
+  )
+
+export const projectPrompt = (cwd: string, home: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const root = yield* gitRoot(cwd)
-    const directories = relative(root, cwd).split(sep).filter(Boolean)
+    const real = yield* fs.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd))
+    const root = yield* gitRoot(real)
+    const directories = relative(root, real).split(sep).filter(Boolean)
 
     const paths = [
       root,
       ...directories.map((_, index) => join(root, ...directories.slice(0, index + 1))),
     ]
 
+    const personal = yield* instructionsFile(
+      fs,
+      join(home, '.harness', 'AGENTS.md'),
+      '~/.harness/AGENTS.md',
+    )
+
     const sections = yield* Effect.forEach(paths, (directory) => {
       const file = join(directory, 'AGENTS.md')
 
-      return fs.readFileString(file).pipe(
-        Effect.map((text) => `# ${relative(root, file)}\n\n${text}`),
-        Effect.catchTag('PlatformError', ({ reason }) =>
-          reason._tag === 'NotFound'
-            ? Effect.succeed('')
-            : new ProjectPromptError({ file, reason: reason._tag }),
-        ),
-      )
+      return instructionsFile(fs, file, relative(root, file))
     })
 
-    return [basePrompt, ...sections.filter(Boolean)].join('\n\n')
+    return [basePrompt, personal, ...sections].filter(Boolean).join('\n\n')
   })
