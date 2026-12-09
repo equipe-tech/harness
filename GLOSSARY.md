@@ -162,7 +162,7 @@ A typed reference inside user input, stored as a range over the exact text. The 
 _Avoid_: Tag, marker, token
 
 **Skill**:
-A directory with a `SKILL.md` file whose front matter has a `name` and a `description`. A project skill lives in `.agents/skills` under the working directory, and a personal skill lives in `~/.agents/skills` on the server machine. A skill mention tells the model to read that file and follow it.
+A directory with a `SKILL.md` file whose front matter has a `name` and a `description`. A project skill lives in `.agents/skills` under the working directory, and a personal skill lives in `~/.agents/skills` on the server machine. A skill mention tells the model to read that file and follow it. The system prompt of a new thread lists each skill that does not set `disable-model-invocation`, so the model can read one without a mention.
 _Avoid_: Command, prompt, recipe
 
 **Attachment withholding**:
