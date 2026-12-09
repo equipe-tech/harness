@@ -14,7 +14,7 @@ The pi coding agent reads `~/.pi/agent/AGENTS.md`, and Codex reads `~/.codex/AGE
 
 Thread creation reads `~/.harness/AGENTS.md` of the server user and puts it after the base instruction and before the project files, under the heading `# ~/.harness/AGENTS.md`.
 
-1. A missing file adds no section. Any other read failure rejects thread creation as `InvalidSettings`, like a project file.
+1. Thread creation reads the file before it switches a branch or creates a worktree. A missing file adds no section. Any other read failure rejects thread creation as `InvalidSettings`, like a project file, and the server logs the file and the reason.
 2. The project files come later, so a more specific rule follows the personal rule.
 3. The thread catalog stores the prompt, so a later edit reaches only new threads.
 
@@ -25,7 +25,7 @@ Thread creation reads `~/.harness/AGENTS.md` of the server user and puts it afte
 
 ## Consequences
 
-Every new thread on the server carries the personal rules, including worker threads, which inherit the prompt of their coordinator. The file size has no limit, as for the project files.
+Every new thread on the server carries the personal rules. A worker thread copies the saved prompt of its coordinator, so it carries the personal rules from the creation of the coordinator, or none for a coordinator created earlier. The file size has no limit, as for the project files.
 
 ## References
 

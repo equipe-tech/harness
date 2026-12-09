@@ -5,7 +5,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
-import { projectPrompt } from '@harness/thread-runtime/project-prompt'
+import { personalInstructions, projectPrompt } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
 import { Context, Deferred, Effect, FileSystem, Layer, Option } from 'effect'
@@ -163,7 +163,16 @@ export const threadCreationLayer = <E>(
             ),
           )
 
+          const unreadable = Effect.tapError((error: unknown) =>
+            Effect.logWarning('Could not read instructions for a new thread.', { error }),
+          )
+
           const placed = Effect.gen(function* () {
+            const personal = yield* personalInstructions(home).pipe(
+              unreadable,
+              Effect.mapError(rejected('InvalidSettings')),
+            )
+
             const located = yield* skillMentionsBeforeCheckout(
               fs,
               request.project,
@@ -181,7 +190,8 @@ export const threadCreationLayer = <E>(
 
             const mentions = yield* located(cwd)
 
-            const instructions = yield* projectPrompt(cwd, home).pipe(
+            const instructions = yield* projectPrompt(cwd, personal).pipe(
+              unreadable,
               Effect.mapError(rejected('InvalidSettings')),
             )
 

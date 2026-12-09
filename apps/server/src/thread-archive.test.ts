@@ -92,6 +92,7 @@ const archiveScenario = <A, E>(
       threadCreationLayer(
         () => provider.layer,
         () => root,
+        directory,
       ),
       threadArchiveLayer(database),
       threadDeletionLayer(database),
@@ -283,6 +284,7 @@ const servedScenario = <A, E>(
       creation: threadCreationLayer(
         () => provider.layer,
         () => root,
+        directory,
       ).pipe(Layer.provide(commands)),
       archive: threadArchiveLayer(database).pipe(Layer.provide(commands)),
       deletion: threadDeletionLayer(database).pipe(Layer.provide(commands)),

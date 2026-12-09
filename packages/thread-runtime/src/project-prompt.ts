@@ -37,7 +37,12 @@ const instructionsFile = (fs: FileSystem.FileSystem, file: string, heading: stri
     ),
   )
 
-export const projectPrompt = (cwd: string, home: string) =>
+export const personalInstructions = (home: string) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) =>
+    instructionsFile(fs, join(home, '.harness', 'AGENTS.md'), '~/.harness/AGENTS.md'),
+  )
+
+export const projectPrompt = (cwd: string, personal: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const real = yield* fs.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd))
@@ -48,12 +53,6 @@ export const projectPrompt = (cwd: string, home: string) =>
       root,
       ...directories.map((_, index) => join(root, ...directories.slice(0, index + 1))),
     ]
-
-    const personal = yield* instructionsFile(
-      fs,
-      join(home, '.harness', 'AGENTS.md'),
-      '~/.harness/AGENTS.md',
-    )
 
     const sections = yield* Effect.forEach(paths, (directory) => {
       const file = join(directory, 'AGENTS.md')
