@@ -83,5 +83,12 @@ const triggerRange = (trigger: OpenTrigger) => ({
 export const withoutTriggerText = <T>(value: ChipText<T>, trigger: OpenTrigger) =>
   applyEdit(value, triggerRange(trigger)).value
 
-export const withTriggerChip = <T>(value: ChipText<T>, trigger: OpenTrigger, chip: ChipLabel<T>) =>
-  insertedChips(value, triggerRange(trigger), [chip]).value
+export const withTriggerChip = <T>(
+  value: ChipText<T>,
+  trigger: OpenTrigger,
+  chip: ChipLabel<T>,
+) => {
+  const placed = insertedChips(value, triggerRange(trigger), [chip]).value
+
+  return placed.mentions.some(({ target }) => target === chip.target) ? placed : value
+}

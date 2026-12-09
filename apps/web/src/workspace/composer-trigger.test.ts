@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import { threadInputLength } from '@harness/contracts/workspace-rpc'
+
 import type { ChipText } from './chip-text.ts'
 import {
   closedTrigger,
@@ -113,4 +115,17 @@ test('replaces the typed trigger with a chip and one separating space', () => {
     { text: 'Read @src/quote.ts ', mentions: [{ start: 5, end: 18, target: 'q' }] },
     { text: 'Read @src/quote.ts now', mentions: [{ start: 5, end: 18, target: 'q' }] },
   ])
+})
+
+test('keeps the typed query when the chip does not fit the message limit', () => {
+  const full = plain(`${'x'.repeat(threadInputLength - 5)} @quo`)
+
+  const found = Trigger.Open({
+    character: '@',
+    start: threadInputLength - 4,
+    query: 'quo',
+    active: 0,
+  })
+
+  expect(withTriggerChip(full, found, { label: '@src/quote.ts', target: 'q' })).toEqual(full)
 })
