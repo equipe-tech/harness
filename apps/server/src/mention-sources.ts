@@ -2,7 +2,7 @@ import type { SearchFiles } from '@harness/contracts/mention-sources'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { makeFileSearch, rankedPathList } from '@harness/tools/files'
-import { Context, Effect, Layer, Option } from 'effect'
+import { Context, Effect, Layer, Option, Semaphore } from 'effect'
 
 import { branchExists, branchFiles } from './git-checkout.ts'
 import { existingWorktree, listedProject } from './thread-creation.ts'
@@ -10,6 +10,8 @@ import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
 const fileSearchLimit = 50
+
+const fileSearchConcurrency = 2
 
 export class MentionSources extends Context.Service<
   MentionSources,
@@ -41,6 +43,8 @@ export const mentionSourcesLayer = Layer.effect(
     const catalog = yield* ThreadCatalog
     const reclaim = yield* WorktreeReclaim
     const search = yield* makeFileSearch
+
+    const searches = yield* Semaphore.make(fileSearchConcurrency)
 
     const inDirectory = (directory: string, query: string) =>
       search(directory, query, fileSearchLimit).pipe(Effect.mapError(unavailable))
@@ -85,7 +89,7 @@ export const mentionSourcesLayer = Layer.effect(
       })
 
     return MentionSources.of({
-      searchFiles: selected,
+      searchFiles: (request) => searches.withPermits(1)(selected(request)),
     })
   }),
 )
