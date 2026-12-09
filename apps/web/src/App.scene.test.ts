@@ -394,6 +394,17 @@ test('drops an image anywhere over the open thread and removes it once uploaded'
     .toBeAbsent()
 })
 
+test('leaves a file dropped inside the draft to the editor instead of the thread drop area', () => {
+  imageScene()
+    .fire(draft, 'dragenter')
+    .expect(Locator.text('Drop images to attach'))
+    .toExist()
+    .drop(draft, { files: [png('inside.png')] })
+    .expect(Locator.text('Drop images to attach'))
+    .toBeAbsent()
+    .expectNone()
+})
+
 test('offers no image picker, paste, or drop on a worker thread opened directly', () => {
   const title = HtmlLocator.role('heading', { name: thread.title })
   const worker = { ...thread, imageInput: true, coordinator: ThreadId.make('coordinator') }
