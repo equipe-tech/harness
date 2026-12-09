@@ -61,9 +61,9 @@ export const keepAwake = Effect.fnUntraced(function* (working: Stream.Stream<boo
 
   yield* holdWhileWorking(
     working,
-    Effect.logInfo('Holding a sleep inhibitor while agents work.').pipe(
+    Effect.logInfo('Starting the sleep inhibitor while agents work.').pipe(
       Effect.andThen(inhibit),
-      Effect.ensuring(Effect.logInfo('Released the sleep inhibitor.')),
+      Effect.ensuring(Effect.logInfo('Stopped the sleep inhibitor.')),
     ),
   )
 })
