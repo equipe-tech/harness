@@ -102,6 +102,7 @@ export const fileDrawer = <M>(
           icon: fileIcon(path),
           label: fileName(path),
           description: fileFolder(path),
+          title: path,
           picked: picked(path),
         })),
       },

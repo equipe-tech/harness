@@ -1728,7 +1728,13 @@ textarea:focus-visible {
   stroke-width: 2;
 }
 .composer-drawer[data-trigger='@'] .composer-drawer-name {
-  min-width: calc(var(--space-20) * 2 + var(--space-2));
+  flex-shrink: 1;
+  min-width: min(calc(var(--space-20) * 2 + var(--space-2)), 50%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-drawer[data-trigger='@'] .composer-drawer-row > .truncate {
+  min-width: min(var(--space-20), 30%);
 }
 .composer-drawer-name {
   flex: none;

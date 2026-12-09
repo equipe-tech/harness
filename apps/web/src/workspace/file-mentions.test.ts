@@ -19,7 +19,7 @@ const shown = (search: Parameters<typeof fileDrawer>[1], query = 'quote') => {
 
   return {
     rows: groups.flatMap(({ label, rows }) =>
-      rows.map((row) => [label, row.icon, row.label, row.description, row.picked]),
+      rows.map((row) => [label, row.icon, row.label, row.description, row.title, row.picked]),
     ),
     empty,
     searching,
@@ -29,8 +29,15 @@ const shown = (search: Parameters<typeof fileDrawer>[1], query = 'quote') => {
 test('lists the found paths as Files rows with the name and its folder', () => {
   expect(shown(AsyncResult.success(['apps/web/quote-draft.ts', 'schema.sql']))).toEqual({
     rows: [
-      ['Files', 'fileCode', 'quote-draft.ts', 'apps/web', 'apps/web/quote-draft.ts'],
-      ['Files', 'database', 'schema.sql', '', 'schema.sql'],
+      [
+        'Files',
+        'fileCode',
+        'quote-draft.ts',
+        'apps/web',
+        'apps/web/quote-draft.ts',
+        'apps/web/quote-draft.ts',
+      ],
+      ['Files', 'database', 'schema.sql', '', 'schema.sql', 'schema.sql'],
     ],
     empty: 'No matching file',
     searching: false,

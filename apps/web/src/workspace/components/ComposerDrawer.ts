@@ -10,6 +10,7 @@ export type DrawerRow<M> = {
   readonly icon?: IconName
   readonly label: string
   readonly description: string
+  readonly title?: string
   readonly picked: M
 }
 
@@ -116,6 +117,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
       role: 'option',
       'aria-selected': `${active}`,
       'data-highlighted': active ? '' : undefined,
+      title: row.title,
     })
     .on('mousedown', () => drawer.highlighted(index), { preventDefault: true })
     .on('pointermove', () => (active ? undefined : drawer.highlighted(index)))
