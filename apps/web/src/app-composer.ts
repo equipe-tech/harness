@@ -96,6 +96,7 @@ export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
   $.evolve({
     composing: true,
     chatProject: project ?? null,
+    chatStart: (start) => (project === undefined ? start : start + 1),
     panelOpen: false,
     search: null,
     workerPanel: closedPanel,

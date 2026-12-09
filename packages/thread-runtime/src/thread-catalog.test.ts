@@ -480,3 +480,39 @@ test('deletes a coordinator with its workers and their events only when no worke
   expect(result.removed).toContain(ThreadId.make('worker'))
   expect(result.erased).toEqual({ rows: [false, false], events: [0, 0] })
 })
+
+test('adds workspace settings to a current catalog and keeps its saved threads', async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-' })
+      const filename = join(directory, 'threads.sqlite')
+      const id = ThreadId.make('saved-before-settings')
+
+      yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.projects).pipe(
+        Effect.provide(threadCatalogLayer(filename)),
+      )
+
+      {
+        using db = new Database(filename)
+
+        db.run('DROP TABLE workspace_settings')
+
+        db.run(`INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, project)
+          VALUES ('${id}', '/project', 'Prompt.', 'test', 'low', 'standard', '/project')`)
+      }
+
+      yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.saveDefaultFolder('/work')).pipe(
+        Effect.provide(threadCatalogLayer(filename)),
+      )
+
+      return yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+        Effect.all({ folder: catalog.defaultFolder, thread: catalog.find(id) }),
+      ).pipe(Effect.provide(threadCatalogLayer(filename)))
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  )
+
+  expect(Option.getOrThrow(result.folder)).toBe('/work')
+
+  expect(Option.getOrThrow(result.thread)).toMatchObject({ cwd: '/project' })
+})

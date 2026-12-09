@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectFolder } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 import { Component } from 'effect/ui'
@@ -80,4 +81,32 @@ test('adds the folder that the typed name starts and refuses a path without fold
   expect(emitted).toEqual([
     ProjectDialogEvents.Added({ project: { name: 'ledger', path: '/home/ana/Workspaces/ledger' } }),
   ])
+})
+
+test('asks for a typed path when the default folder is unreadable and browses the typed path', async () => {
+  const dialog = OpenFolderDialogNoDeps.pipe(
+    Component.provide(
+      Layer.mergeAll(
+        GetProjectDefaults.toLayer(
+          Effect.succeed(() => Effect.fail(WorkspaceError.make({ reason: 'Unavailable' }))),
+        ),
+        BrowseFolders.toLayer(Effect.succeed(() => Effect.succeed(folders))),
+        AddProject.toLayer(Effect.succeed(() => Effect.never)),
+      ),
+    ),
+  )
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(dialog, {})
+
+    yield* play
+      .expect(HtmlLocator.role('alert'))
+      .toHaveText('Could not read the default folder. Type a folder path on the server.')
+
+    yield* play.type(field, '/home/ana/Workspaces/')
+
+    yield* play.expect(HtmlLocator.role('alert')).toHaveCount(0)
+
+    yield* play.expect(HtmlLocator.role('option')).toHaveCount(2)
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })

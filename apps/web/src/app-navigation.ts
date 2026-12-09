@@ -25,7 +25,8 @@ const sidebarActions = (preview: boolean) => ({
   unarchivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedUnarchive({ id })),
   openedSettings: AppMessage.OpenedSettings(),
   changedProjectMenu: (open: boolean) => AppMessage.ChangedProjectMenu({ open }),
-  pickedProjectSource: (source: ProjectSource) => AppMessage.PickedProjectSource({ source }),
+  pickedProjectSource:
+    !preview && ((source: ProjectSource) => AppMessage.PickedProjectSource({ source })),
 })
 
 type Queries = {
@@ -57,7 +58,7 @@ export const navigation = (
       {
         ...state,
         ...(isComposing(workspace, state.composing, state.selected) && { selected: null }),
-        hasProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length > 0,
+        noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
       },
       sidebarActions(workspace.value.preview),
     )

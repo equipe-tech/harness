@@ -29,7 +29,7 @@ type SidebarState = {
   readonly search: string | null
   readonly panelOpen: boolean
   readonly projectMenu: boolean
-  readonly hasProjects: boolean
+  readonly noProjects: boolean
 }
 
 type Actions<M> = {
@@ -44,7 +44,7 @@ type Actions<M> = {
   readonly unarchivedThread: ((id: ThreadId) => M) | false
   readonly openedSettings: M
   readonly changedProjectMenu: (open: boolean) => M
-  readonly pickedProjectSource: (source: ProjectSource) => M
+  readonly pickedProjectSource: ((source: ProjectSource) => M) | false
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -190,15 +190,17 @@ const projects = <M>(
       .children(
         h.p
           .class('sidebar-empty-title')
-          .children(state.hasProjects ? 'No threads yet' : 'No projects yet'),
+          .children(state.noProjects ? 'No projects yet' : 'No threads yet'),
         h.p
           .class('sidebar-empty-detail')
           .children(
-            state.hasProjects
-              ? 'Start a chat in a project, or add another one.'
-              : 'A project is a folder on this machine that agents work in.',
+            state.noProjects
+              ? 'A project is a folder on this machine that agents work in.'
+              : 'Start a chat in a project, or add another one.',
           ),
-        ...sourceButtons(h, actions.pickedProjectSource),
+        ...(actions.pickedProjectSource === false
+          ? []
+          : sourceButtons(h, actions.pickedProjectSource)),
       )
   }
 
@@ -373,12 +375,13 @@ export const sidebar = <M>(
                   h.span.class(glyphBadge).children(String(waiting)),
               ),
           ),
-          sourcesMenu(h, {
-            key: 'sidebar-project-sources',
-            open: state.projectMenu,
-            changedOpen: actions.changedProjectMenu,
-            picked: actions.pickedProjectSource,
-          }),
+          actions.pickedProjectSource !== false &&
+            sourcesMenu(h, {
+              key: 'sidebar-project-sources',
+              open: state.projectMenu,
+              changedOpen: actions.changedProjectMenu,
+              picked: actions.pickedProjectSource,
+            }),
         ),
       state.search === null
         ? views[state.view]()

@@ -180,7 +180,7 @@ export const localProjectFolders = (
 
             yield* catalog.saveDefaultFolder(real).pipe(Effect.mapError(unavailable))
 
-            return yield* defaults
+            return { host: machineName(), folder: shownPath(real) }
           }),
         checkout: (project) =>
           local(

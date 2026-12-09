@@ -21,7 +21,7 @@ const Reason = WorkspaceError.fields.reason
 const OpenFolderMessage = UiSchema.TaggedEnum({
   EditedPath: { path: Schema.String },
   SelectedFolder: { path: Schema.String },
-  EnteredFolder: { name: Schema.String },
+  EnteredFolder: { path: Schema.String },
   MovedSelection: { step: Schema.Int },
   RequestedAdd: {},
   AddedProject: { project: ProjectChoice },
@@ -106,7 +106,7 @@ const folderRow = (h: Html.H<Message>, id: string, folder: ProjectFolder, select
     .class('folder-row')
     .attrs({ role: 'option', 'aria-selected': `${selected}`, id })
     .on('click', OpenFolderMessage.SelectedFolder({ path: folder.path }))
-    .on('dblclick', OpenFolderMessage.EnteredFolder({ name: folder.name }))
+    .on('dblclick', OpenFolderMessage.EnteredFolder({ path: folder.path }))
     .children(
       icon(h, 'folder'),
       h.span.class('truncate').children(folder.name),
@@ -117,8 +117,16 @@ const folderList = (
   h: Html.H<Message>,
   folders: AsyncResult.AsyncResult<ReadonlyArray<ProjectFolder>, WorkspaceError>,
   target: ProjectFolder | undefined,
+  noDefault: boolean,
 ) => {
   const loaded = listed(folders)
+
+  if (noDefault) {
+    return h.div
+      .class('folder-list folder-list-empty')
+      .attr('role', 'alert')
+      .children('Could not read the default folder. Type a folder path on the server.')
+  }
 
   if (loaded === undefined) {
     return h.div
@@ -159,7 +167,7 @@ const pathKey = (
     case 'Tab':
       return target === undefined
         ? undefined
-        : OpenFolderMessage.EnteredFolder({ name: target.name })
+        : OpenFolderMessage.EnteredFolder({ path: target.path })
     default:
       return undefined
   }
@@ -211,18 +219,17 @@ const dialogActions = (h: Html.H<Message>, adding: boolean, target: ProjectFolde
 export const OpenFolderDialogNoDeps = OpenFolderDef.make({
   init: () => ({ path: null, selected: null, adding: false, error: null }),
   update: {
-    EditedPath: ($, { path }) => $.evolve({ path, selected: null, error: null }),
-    SelectedFolder: ($, { path }) => $.evolve({ selected: path, error: null }),
-    EnteredFolder: ($, { name }) => {
-      const path = typedPath($.model, $.queries.defaults) ?? ''
-
-      return $.evolve({
-        path: `${path.slice(0, path.lastIndexOf('/') + 1)}${name}/`,
-        selected: null,
-        error: null,
-      })
-    },
+    EditedPath: ($, { path }) =>
+      $.model.adding ? $.model : $.evolve({ path, selected: null, error: null }),
+    SelectedFolder: ($, { path }) =>
+      $.model.adding ? $.model : $.evolve({ selected: path, error: null }),
+    EnteredFolder: ($, { path }) =>
+      $.model.adding ? $.model : $.evolve({ path: folderOf(path), selected: null, error: null }),
     MovedSelection: ($, { step }) => {
+      if ($.model.adding) {
+        return $.model
+      }
+
       const folders = listed($.queries.folders) ?? []
       const target = targetOf($.model, folders, typedPath($.model, $.queries.defaults))
       const next = nextFolder(folders, target, step)
@@ -266,7 +273,7 @@ export const OpenFolderDialogNoDeps = OpenFolderDef.make({
           host: AsyncResult.isSuccess(defaults) ? defaults.value.host : undefined,
           folders: listed(folders) ?? [],
         }),
-        folderList(h, folders, target),
+        folderList(h, folders, target, path === undefined && AsyncResult.isFailure(defaults)),
       ],
       status: model.error === null ? undefined : { text: addFailureText(model.error), alert: true },
       actions: dialogActions(h, model.adding, target),

@@ -145,7 +145,7 @@ const ProjectsPageNoDeps = Html.component({
       }
 
       return $.evolve({ saving: true, error: null }).run(
-        SetDefaultFolder.make({ path: ($.model.draft ?? '').trim() }).pipe(
+        SetDefaultFolder.make({ path: $.model.draft ?? '' }).pipe(
           Command.match({
             onSuccess: () => ProjectsPageMessage.SavedFolder(),
             onFailure: ({ reason }) => ProjectsPageMessage.FailedSave({ reason }),
