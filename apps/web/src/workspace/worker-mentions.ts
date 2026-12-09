@@ -43,7 +43,7 @@ export const mentionDrawer = <M>(
   query: string,
   picked: (chip: ChipLabel<ChipTarget>) => M,
 ): DrawerContent<M> => {
-  const content = fileDrawer(files, (path) => picked(fileChip(path)))
+  const content = fileDrawer(query, files, (path) => picked(fileChip(path)))
 
   if (workers.length === 0 || content.searching === true) {
     return content

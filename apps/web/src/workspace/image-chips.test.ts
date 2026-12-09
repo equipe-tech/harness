@@ -4,7 +4,12 @@ import { AttachmentId } from '@harness/contracts/input-attachment'
 
 import { imageAttachment } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { addedImages, ImageKey, removedImage, uploadedImage } from './attachment-draft.ts'
-import { editedChips, submittedMentions, withChipsOfImages } from './image-chips.ts'
+import {
+  editedChips,
+  submittedMentions,
+  uploadedChipImage,
+  withChipsOfImages,
+} from './image-chips.ts'
 import { ChipTarget } from './message-draft.ts'
 import { blankDraft } from './thread-draft.ts'
 
@@ -66,6 +71,37 @@ test('keeps no chip for an image the draft rejects', () => {
   expect(uploads).toEqual([])
   expect(draft.message).toEqual({ text: 'Compare  now', mentions: [] })
   expect(draft.uploadErrors).toEqual(['TooManyAttachments'])
+})
+
+test('keeps the replaced text when the draft rejects every image pasted over it', () => {
+  const full = addedImages(blankDraft, ['a', 'b', 'c', 'd'].map(picked)).draft
+  const written = editedChips(full, { text: 'Compare the old chart now', mentions: [] }).draft
+
+  const { draft, uploads } = editedChips(written, withChart)
+
+  expect(uploads).toEqual([])
+  expect(draft.message).toEqual({ text: 'Compare the old chart now', mentions: [] })
+  expect(keys(draft)).toEqual(['a', 'b', 'c', 'd'].map((key) => ImageKey.make(key)))
+  expect(draft.uploadErrors).toEqual(['TooManyAttachments'])
+})
+
+test('links a pasted chip to the thumbnail whose upload it duplicates', () => {
+  const named = { ...imageAttachment, name: 'chart.png' }
+  const button = ImageKey.make('button')
+
+  const attached = uploadedChipImage(
+    addedImages(blankDraft, [picked('button')]).draft,
+    button,
+    named,
+  )
+
+  const ready = uploadedChipImage(editedChips(attached, withChart).draft, chart.key, named)
+
+  expect(keys(ready)).toEqual([button])
+
+  expect(submittedMentions(ready)).toEqual([
+    { start: 8, end: 17, target: { _tag: 'Image', attachmentId: named.id } },
+  ])
 })
 
 test('sends each uploaded chip as a mention whose label matches its attachment', () => {

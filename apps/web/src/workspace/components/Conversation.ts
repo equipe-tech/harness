@@ -111,7 +111,7 @@ const userText = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry
               key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
               props: { thread: thread.id, attachmentId, label: part.label },
             }),
-          File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path)),
+          File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path), path),
           Worker: ({ thread: worker }) =>
             mentionChip(h, workerIcon(h, workers, worker), part.label.slice(1)),
         }),
@@ -134,7 +134,7 @@ const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, en
         key: `sent-images-${thread.id}-${entry.sequence}`,
         props: { thread: thread.id, attachments },
       }),
-      entry.text.trim().length > 0 && bubble,
+      (entry.text.trim().length > 0 || (entry.mentions ?? []).length > 0) && bubble,
     )
 }
 

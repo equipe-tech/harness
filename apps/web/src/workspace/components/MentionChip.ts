@@ -31,8 +31,12 @@ export const mentionChipClass = `${badgeClass({})} mention-chip`
 
 export const mentionThumbnailClass = 'mention-thumbnail'
 
-export const mentionChip = <M, I extends View.Input<M>>(h: Html.H<M>, icon: I, label: string) =>
-  h.span.class(mentionChipClass).children(icon, h.span.children(label))
+export const mentionChip = <M, I extends View.Input<M>>(
+  h: Html.H<M>,
+  icon: I,
+  label: string,
+  title?: string,
+) => h.span.class(mentionChipClass).attrs({ title }).children(icon, h.span.children(label))
 
 export const mentionThumbnail = <M>(h: Html.H<M>, file: Blob | undefined, failed: M) =>
   h.span

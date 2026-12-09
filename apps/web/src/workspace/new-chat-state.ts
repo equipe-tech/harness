@@ -22,7 +22,7 @@ import { openDrawer } from './components/ComposerDrawer.ts'
 import { CommandName, commandRows } from './composer-commands.ts'
 import type { ComposerCommand } from './composer-commands.ts'
 import { Caret, closedTrigger, Trigger } from './composer-trigger.ts'
-import { fileDrawer, fileQuery } from './file-mentions.ts'
+import { fileDrawer, fileQuery, withoutFileChips } from './file-mentions.ts'
 import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
 import { MessageDraft } from './message-draft.ts'
@@ -173,6 +173,48 @@ export const newChatFileSearch = (
 
 export const closedMenu = { open: null, search: '' }
 
+const unchipped = (model: NewChatModel, moved: boolean) =>
+  moved ? { message: withoutFileChips(model.message) } : {}
+
+export const projectPick = (
+  model: NewChatModel,
+  shown: string | null | undefined,
+  project: string,
+) => ({
+  ...unchipped(model, project !== shown),
+  project,
+  base: null,
+  worktree: null,
+})
+
+export const checkoutPick = (model: NewChatModel, value: string | null) => {
+  if (value === 'worktree:new') {
+    return {
+      ...unchipped(model, true),
+      newWorktree: !model.newWorktree || model.worktree !== null,
+      worktree: null,
+    }
+  }
+
+  if (value?.startsWith('existing:')) {
+    const worktree = value.slice('existing:'.length)
+
+    return { ...unchipped(model, worktree !== model.worktree), worktree }
+  }
+
+  if (value?.startsWith('branch:')) {
+    const base = value.slice('branch:'.length)
+
+    return {
+      ...unchipped(model, base !== model.base || model.worktree !== null),
+      base,
+      worktree: null,
+    }
+  }
+
+  return {}
+}
+
 type MenuState = { readonly open: boolean; readonly search: string }
 
 export const menuState = (model: NewChatModel, menu: Menu): MenuState => ({
@@ -252,7 +294,7 @@ export const newChatDrawer = (model: NewChatModel, files: FileSearch) =>
         ],
         empty: 'No matching command',
       }),
-      '@': () => fileDrawer(files, (path) => NewChatMessage.PickedFile({ path })),
+      '@': (query) => fileDrawer(query, files, (path) => NewChatMessage.PickedFile({ path })),
     },
     {
       highlighted: (row) => NewChatMessage.HighlightedDrawerRow({ row }),

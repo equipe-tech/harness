@@ -1,14 +1,17 @@
-import type { MentionScope, SearchFiles } from '@harness/contracts/mention-sources'
+import type { SearchFiles } from '@harness/contracts/mention-sources'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { makeFileSearch } from '@harness/tools/files'
-import { Context, Effect, Layer, Option } from 'effect'
+import { makeFileSearch, rankedPathList } from '@harness/tools/files'
+import { Context, Effect, Layer, Option, Semaphore } from 'effect'
 
+import { branchExists, branchFiles } from './git-checkout.ts'
 import { existingWorktree, listedProject } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
 const fileSearchLimit = 50
+
+const fileSearchConcurrency = 2
 
 export class MentionSources extends Context.Service<
   MentionSources,
@@ -23,6 +26,17 @@ export class MentionSources extends Context.Service<
   })
 }
 
+const inBranch = (project: string, branch: string, query: string) =>
+  Effect.gen(function* () {
+    if (!(yield* branchExists(project, branch))) {
+      return yield* new WorkspaceError({ reason: 'NotFound' })
+    }
+
+    const files = yield* branchFiles(project, branch).pipe(Effect.mapError(unavailable))
+
+    return rankedPathList(files, query, fileSearchLimit)
+  })
+
 export const mentionSourcesLayer = Layer.effect(
   MentionSources,
   Effect.gen(function* () {
@@ -30,31 +44,52 @@ export const mentionSourcesLayer = Layer.effect(
     const reclaim = yield* WorktreeReclaim
     const search = yield* makeFileSearch
 
-    const selectedDirectory = (scope: MentionScope) =>
+    const searches = yield* Semaphore.make(fileSearchConcurrency)
+
+    const inDirectory = (directory: string, query: string) =>
+      search(directory, query, fileSearchLimit).pipe(Effect.mapError(unavailable))
+
+    const inWorktree = (project: string, path: string, query: string) =>
+      reclaim.exclusive(
+        existingWorktree(catalog, reclaim, project, path).pipe(
+          Effect.flatMap((directory) => inDirectory(directory, query)),
+        ),
+      )
+
+    const selected = ({ scope, query }: SearchFiles) =>
       Effect.gen(function* () {
         if (scope._tag === 'Thread') {
-          const thread = yield* catalog.find(scope.id).pipe(Effect.mapError(unavailable))
+          const found = yield* catalog.find(scope.id).pipe(Effect.mapError(unavailable))
 
-          return yield* Option.match(thread, {
-            onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-            onSome: ({ cwd }) => Effect.succeed(cwd),
-          })
+          if (Option.isNone(found)) {
+            return yield* new WorkspaceError({ reason: 'NotFound' })
+          }
+
+          const { cwd, project } = found.value
+
+          return project === null || project === cwd
+            ? yield* inDirectory(cwd, query)
+            : yield* inWorktree(project, cwd, query)
         }
 
-        yield* listedProject(catalog, scope.project)
+        const { project, checkout } = scope
 
-        return scope.checkout._tag === 'Worktree'
-          ? yield* existingWorktree(catalog, reclaim, scope.project, scope.checkout.path)
-          : scope.project
+        yield* listedProject(catalog, project)
+
+        switch (checkout._tag) {
+          case 'Current':
+            return yield* inDirectory(project, query)
+          case 'Worktree':
+            return yield* inWorktree(project, checkout.path, query)
+          case 'Branch':
+            return yield* inBranch(project, checkout.branch, query)
+          case 'NewWorktree':
+            return yield* inBranch(project, checkout.base, query)
+        }
       })
 
     return MentionSources.of({
-      searchFiles: ({ scope, query }) =>
-        selectedDirectory(scope).pipe(
-          Effect.flatMap((directory) =>
-            search(directory, query, fileSearchLimit).pipe(Effect.mapError(unavailable)),
-          ),
-        ),
+      searchFiles: (request) => searches.withPermits(1)(selected(request)),
     })
   }),
 )

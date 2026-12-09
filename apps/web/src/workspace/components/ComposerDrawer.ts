@@ -11,6 +11,7 @@ export type DrawerRow<M> = {
   readonly icon?: IconName | { readonly provider: ProviderName }
   readonly label: string
   readonly description: string
+  readonly title?: string
   readonly picked: M
 }
 
@@ -38,10 +39,9 @@ export type Drawer<M> = DrawerContent<M> &
 type KeyPress = { readonly key: string; readonly shift: boolean }
 
 export type FieldDrawer<M> = {
-  readonly list: string
+  readonly list: string | undefined
   readonly active: string | undefined
   readonly pressed: (press: KeyPress) => M | undefined
-  readonly released: (press: KeyPress) => M | undefined
 }
 
 export const openDrawer = <M>(
@@ -91,19 +91,20 @@ const pressedKey =
     const waits =
       drawer.searching === true && rows.length === 0 && choices.has(press.key) && !press.shift
 
-    return chosenRow(drawer, press) !== undefined || waits ? drawer.highlighted(active) : undefined
+    return chosenRow(drawer, press)?.picked ?? (waits ? drawer.highlighted(active) : undefined)
   }
 
 const listId = <M>(h: Html.H<M>) => h.id('composer-drawer')
 
 const rowId = <M>(h: Html.H<M>, index: number) => h.id('composer-drawer-row', index)
 
+const listed = <M>(drawer: Drawer<M>) => rowsOf(drawer).length > 0
+
 export const fieldDrawer = <M>(h: Html.H<M>, drawer: Drawer<M> | undefined) =>
   drawer && {
-    list: listId(h),
-    active: rowsOf(drawer).length === 0 ? undefined : rowId(h, activeIndex(drawer)),
+    list: listed(drawer) ? listId(h) : undefined,
+    active: listed(drawer) ? rowId(h, activeIndex(drawer)) : undefined,
     pressed: pressedKey(drawer),
-    released: (press: KeyPress) => chosenRow(drawer, press)?.picked,
   }
 
 const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index: number) => {
@@ -117,6 +118,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
       role: 'option',
       'aria-selected': `${active}`,
       'data-highlighted': active ? '' : undefined,
+      title: row.title,
     })
     .on('mousedown', () => drawer.highlighted(index), { preventDefault: true })
     .on('pointermove', () => (active ? undefined : drawer.highlighted(index)))
@@ -133,7 +135,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
 export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
   const groups = drawer.groups.filter(({ rows }) => rows.length > 0)
 
-  if (groups.length === 0) {
+  if (!listed(drawer)) {
     return h.p
       .key('composer-drawer-empty')
       .class('composer-drawer composer-drawer-empty')

@@ -22,7 +22,7 @@ User input keeps its `text` and adds an ordered list of mentions. A mention is a
 6. A repeated input ID returns its receipt only when the ordered submitted mentions also match. The concurrent attempt, the saved receipt, and the loop's own prior-input check compare them.
 7. Both browser composers send the exact text. They trim only to test for blank text, because a trimmed string would move every range.
 8. A chip never comes from parsing text. Typing `@name` produces no mention.
-9. The bubble renders the text around each range as text and each range as one chip. The chip component is shared with the composer.
+9. The bubble renders the text around each range as text and each range as one chip. Only sent messages render the chip today. The composer can reuse the same chip component later.
 
 ## Alternatives considered
 
