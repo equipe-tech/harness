@@ -137,9 +137,6 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       },
       { preventDefault: true },
     )
-    .on('keyup', ({ key, shift, composing }) =>
-      composing ? undefined : field.drawer?.released({ key, shift }),
-    )
     .onMount(
       ChipEditor({
         value: field.message,

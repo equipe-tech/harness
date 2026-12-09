@@ -34,7 +34,6 @@ export type FieldDrawer<M> = {
   readonly list: string
   readonly active: string | undefined
   readonly pressed: (press: KeyPress) => M | undefined
-  readonly released: (press: KeyPress) => M | undefined
 }
 
 export const openDrawer = <M>(
@@ -76,7 +75,7 @@ const pressedKey =
       return drawer.highlighted((active + step + rows.length) % rows.length)
     }
 
-    return chosenRow(drawer, press) && drawer.highlighted(active)
+    return chosenRow(drawer, press)?.picked
   }
 
 const listId = <M>(h: Html.H<M>) => h.id('composer-drawer')
@@ -88,7 +87,6 @@ export const fieldDrawer = <M>(h: Html.H<M>, drawer: Drawer<M> | undefined) =>
     list: listId(h),
     active: rowsOf(drawer).length === 0 ? undefined : rowId(h, activeIndex(drawer)),
     pressed: pressedKey(drawer),
-    released: (press: KeyPress) => chosenRow(drawer, press)?.picked,
   }
 
 const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index: number) => {

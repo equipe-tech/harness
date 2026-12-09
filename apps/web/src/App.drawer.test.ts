@@ -66,7 +66,6 @@ const commands = HtmlLocator.role('listbox', { name: 'Commands' })
 const rows = HtmlLocator.role('option')
 const active = Locator.and(rows, Locator.attr('aria-selected', 'true'))
 const row = (name: string) => Locator.inside(rows, Locator.text(name, { exact: true }))
-const release = (key: string) => ({ key, shift: false, composing: false })
 const emptied = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false })
 
 test('opens Commands on a slash, moves with the arrows, and runs the active row on Enter', () => {
@@ -90,9 +89,9 @@ test('opens Commands on a slash, moves with the arrows, and runs the active row 
     .expect(active)
     .toHaveText(/^\/new/)
     .keydown(draft, 'ArrowUp')
+    .keydown(draft, 'Enter', { composing: true })
+    .expectIgnored()
     .keydown(draft, 'Enter')
-    .expectNone()
-    .fire(draft, 'keyup', release('Enter'))
     .expectExact(CancelThreadRun)
 
   expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
@@ -123,7 +122,6 @@ test('runs the active row on Tab and any row on a click that keeps the focus in 
     .mounted(ChipEditor, edited('Fix it /'))
     .keydown(draft, 'ArrowDown')
     .keydown(draft, 'Tab')
-    .fire(draft, 'keyup', release('Tab'))
     .expectExact(ArchiveThread)
 
   expect(tabbed.pending.at(-1)?.command.args).toEqual({ id })
