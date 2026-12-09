@@ -15,6 +15,9 @@ const workerChip = (worker: ThreadSummary): ChipLabel<ChipTarget> => ({
   target: ChipTarget.Worker({ thread: worker.id, provider: worker.provider }),
 })
 
+const workerStatus = ({ status }: ThreadSummary) =>
+  status === 'Waiting' ? 'waiting for the coordinator' : threadStatusLabel[status].toLowerCase()
+
 const workerRows = <M>(
   workers: ReadonlyArray<ThreadSummary>,
   query: string,
@@ -27,7 +30,7 @@ const workerRows = <M>(
             key: worker.id,
             icon: { provider: worker.provider },
             label: worker.title,
-            description: `Worker of this thread, ${threadStatusLabel[worker.status].toLowerCase()}`,
+            description: `Worker of this thread, ${workerStatus(worker)}`,
             picked: picked(workerChip(worker)),
           },
         ]

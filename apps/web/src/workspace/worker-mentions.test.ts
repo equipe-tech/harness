@@ -100,7 +100,7 @@ test('shows every worker for an empty query and keeps the Files line while files
         'Agents',
         { provider: 'Claude' },
         'Audit rounding',
-        'Worker of this thread, waiting for you',
+        'Worker of this thread, waiting for the coordinator',
       ],
       ['Agents', { provider: 'Codex' }, 'Quota report', 'Worker of this thread, done'],
     ],
