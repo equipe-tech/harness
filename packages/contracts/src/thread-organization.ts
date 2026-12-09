@@ -5,6 +5,7 @@ export const threadTitleLimit = 120
 export const ThreadTitle = Schema.NonEmptyString.check(
   Schema.isTrimmed(),
   Schema.isMaxLength(threadTitleLimit),
+  Schema.isPattern(/^[^\r\n]*$/u),
 )
 
 export const ThreadLocation = Schema.Struct({

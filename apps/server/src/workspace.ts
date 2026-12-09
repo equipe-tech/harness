@@ -81,6 +81,7 @@ const SavedRevision = Schema.Struct({
   archivedAt: Schema.NullOr(Schema.Natural),
   savedTitle: Schema.NullOr(Schema.String),
   pinnedAt: Schema.NullOr(Schema.Natural),
+  projectName: Schema.NullOr(Schema.String),
 })
 
 export type ThreadRevision = typeof SavedRevision.Type & {
@@ -129,6 +130,7 @@ const emptyRevision: ThreadRevision = {
   account: null,
   archivedAt: null,
   savedTitle: null,
+  projectName: null,
   pinnedAt: null,
   live: false,
   quota: undefined,
@@ -312,7 +314,8 @@ const makeReader = Effect.fnUntraced(function* (
     execute: (id) =>
       sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking,
         t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
-        ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt
+        ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
+        ${projectName} AS projectName
         FROM threads t WHERE t.id = ${id}`,
   })
 

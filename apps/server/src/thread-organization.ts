@@ -90,10 +90,11 @@ export const threadOrganizationLayer = Layer.effect(
       reveal: (id) =>
         folder(id).pipe(
           Effect.tap((path) =>
-            fs.exists(path).pipe(
-              Effect.mapError(unavailable),
-              Effect.flatMap((exists) =>
-                exists ? Effect.void : Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
+            fs.stat(path).pipe(
+              Effect.map((info) => info.type === 'Directory'),
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((directory) =>
+                directory ? Effect.void : Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
               ),
             ),
           ),
