@@ -186,6 +186,22 @@ test('opens the model menu of the thread and removes the typed command', () => {
   expect([story.model.modelMenu, story.model.drafts[id]?.message.text]).toEqual([id, 'Use '])
 })
 
+test('starts New chat in the project of the thread that ran /new', () => {
+  const story = Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', { ...thread, project: '/work/other' })
+    .send(
+      AppMessage.EditedDraft({
+        id,
+        message: { text: '/new', mentions: [] },
+        caret: { start: 4, end: 4 },
+      }),
+    )
+    .send(AppMessage.RanCommand({ id, name: 'new' }))
+
+  expect([story.model.composing, story.model.chatProject]).toEqual([true, '/work/other'])
+})
+
 const withModelMenu = () =>
   Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
@@ -194,7 +210,7 @@ const withModelMenu = () =>
 
 test('closes the thread model menu when New chat or another thread replaces the composer', () => {
   expect([
-    withModelMenu().send(AppMessage.StartedChat()).model.modelMenu,
+    withModelMenu().send(AppMessage.StartedChat({})).model.modelMenu,
     withModelMenu().send(AppMessage.PickedThread({ id: ThreadId.make('thread-other') })).model
       .modelMenu,
   ]).toEqual([null, null])

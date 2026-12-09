@@ -300,7 +300,7 @@ const threadView = (
   ]
 }
 
-const homeSheet = (h: H, state: AppModel, project: string | null) => {
+const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
   const { background } = state.preferences
   const image = state.backgroundImage
   const home = h.main.class('sheet sheet-home')
@@ -310,7 +310,7 @@ const homeSheet = (h: H, state: AppModel, project: string | null) => {
   ).children(
     backdrop(h, background, image),
     sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, project, state.preferences.models),
+    newChat(h, state.chatProject ?? listed ?? null, state.preferences.models),
   )
 }
 
@@ -320,7 +320,7 @@ export const sheet = (h: H, workspace: WorkspaceResult, thread: ThreadResult, st
     : undefined
 
   if (isComposing(workspace, state.composing, state.selected)) {
-    return homeSheet(h, state, summary?.project ?? null)
+    return homeSheet(h, state, summary?.project)
   }
 
   const detail = openThread(thread, state.selected)

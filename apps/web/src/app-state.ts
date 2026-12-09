@@ -21,7 +21,7 @@ import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
-  StartedChat: {},
+  StartedChat: { project: Schema.optionalKey(Schema.NonEmptyString) },
   CreatedThread: { id: ThreadId },
   ListedCreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
@@ -106,6 +106,7 @@ export const AppModel = Schema.Struct({
   search: Schema.NullOr(Schema.String),
   panelOpen: Schema.Boolean,
   composing: Schema.Boolean,
+  chatProject: Schema.NullOr(Schema.String),
   draggingFiles: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
   stops: Schema.Record(Schema.String, Stop),
@@ -135,6 +136,7 @@ export const initialModel = (preferences: Preferences, backgroundImage: Blob | n
   search: null,
   panelOpen: false,
   composing: false,
+  chatProject: null,
   draggingFiles: false,
   drafts: {},
   stops: {},

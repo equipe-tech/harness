@@ -75,9 +75,10 @@ export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open
   $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),
 )
 
-export const startedChat = AppDef.update('StartedChat', ($) =>
+export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
   $.evolve({
     composing: true,
+    chatProject: project ?? null,
     panelOpen: false,
     search: null,
     workerPanel: closedPanel,

@@ -383,7 +383,7 @@ export const AppNoDeps = AppDef.make({
     threadStatusSubscription(queries.workspace),
     HtmlSubscription.shortcuts([
       { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
-      { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat() },
+      { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat({}) },
       ...(model.search !== null || model.panelOpen
         ? [{ key: 'Escape', whileTyping: true, message: AppMessage.PressedEscape() }]
         : []),
