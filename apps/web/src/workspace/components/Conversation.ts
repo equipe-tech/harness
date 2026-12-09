@@ -1,18 +1,22 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
+import { MentionTarget } from '@harness/contracts/mention'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { icon } from '#components/Icon'
+
+import { fileName } from '../file-mentions.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
 import { answerCard } from './AnswerCard.ts'
-import { mentionParts } from './MentionChip.ts'
+import { mentionChip, mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
 import { workBlock } from './WorkBlock.ts'
@@ -94,13 +98,13 @@ const userText = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
   mentionParts(entry.text, entry.mentions ?? []).map((part) =>
     typeof part === 'string'
       ? part
-      : SentImageMention(h, {
-          key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
-          props: {
-            thread: thread.id,
-            attachmentId: part.mention.target.attachmentId,
-            label: part.label,
-          },
+      : MentionTarget.match(part.mention.target, {
+          Image: ({ attachmentId }) =>
+            SentImageMention(h, {
+              key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
+              props: { thread: thread.id, attachmentId, label: part.label },
+            }),
+          File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path), path),
         }),
   )
 

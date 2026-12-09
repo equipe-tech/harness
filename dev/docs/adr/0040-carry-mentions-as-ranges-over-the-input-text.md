@@ -39,3 +39,7 @@ Readers that clip, prefix, or join the text keep producing plain text and need n
 - [ADR-0028](0028-store-input-attachments-by-content.md) defines input attachments and their receipt rule.
 - [`mention.ts`](../../../packages/contracts/src/mention.ts) owns the schema and the range check.
 - [`thread-input.ts`](../../../packages/agent-loop/src/thread-input.ts) applies the check and compares a repeated input.
+
+## Notes
+
+- 2026-12-08: The second target is `File { path }`. The path is relative to the working directory that the server selects and has no `..` segment. Its text is `@` plus the path. The check is lexical, so a file mention opens no file, resolves no symlink, requires no existing file, and grants no access. `SearchFiles` lists candidate paths for the composer from a directory that the server selects, never from a root that the client sends.

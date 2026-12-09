@@ -7,6 +7,7 @@ import type {
   ProjectCheckout,
 } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 
 import {
@@ -21,6 +22,8 @@ import { openDrawer } from './components/ComposerDrawer.ts'
 import { CommandName, commandRows } from './composer-commands.ts'
 import type { ComposerCommand } from './composer-commands.ts'
 import { Caret, closedTrigger, Trigger } from './composer-trigger.ts'
+import { fileDrawer, fileQuery, withoutFileChips } from './file-mentions.ts'
+import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
 import { MessageDraft } from './message-draft.ts'
 import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
@@ -38,6 +41,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   HighlightedDrawerRow: { row: Schema.Int },
   ClosedDrawer: {},
   RanCommand: { name: CommandName },
+  PickedFile: { path: Schema.NonEmptyString },
   AddedImages: { images: PickedImages },
   UploadedImage: { key: ImageKey, attachment: InputAttachment },
   FailedImage: { key: ImageKey, reason: Reason },
@@ -143,7 +147,73 @@ export const checkoutChoice = (
   return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
 }
 
+export const newChatFileSearch = (
+  model: NewChatModel,
+  loaded: {
+    readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
+    readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
+  },
+  initial: string | null,
+) => {
+  const query = fileQuery(model)
+
+  const project = AsyncResult.isSuccess(loaded.newChat)
+    ? chosenProject(loaded.newChat.value, model, initial)
+    : undefined
+
+  const checkout = checkoutChoice(
+    AsyncResult.isSuccess(loaded.checkout) ? loaded.checkout.value : undefined,
+    model,
+  )
+
+  return query === undefined || project === undefined || checkout === undefined
+    ? undefined
+    : { scope: { _tag: 'NewChat' as const, project, checkout }, query }
+}
+
 export const closedMenu = { open: null, search: '' }
+
+const unchipped = (model: NewChatModel, moved: boolean) =>
+  moved ? { message: withoutFileChips(model.message) } : {}
+
+export const projectPick = (
+  model: NewChatModel,
+  shown: string | null | undefined,
+  project: string,
+) => ({
+  ...unchipped(model, project !== shown),
+  project,
+  base: null,
+  worktree: null,
+})
+
+export const checkoutPick = (model: NewChatModel, value: string | null) => {
+  if (value === 'worktree:new') {
+    return {
+      ...unchipped(model, true),
+      newWorktree: !model.newWorktree || model.worktree !== null,
+      worktree: null,
+    }
+  }
+
+  if (value?.startsWith('existing:')) {
+    const worktree = value.slice('existing:'.length)
+
+    return { ...unchipped(model, worktree !== model.worktree), worktree }
+  }
+
+  if (value?.startsWith('branch:')) {
+    const base = value.slice('branch:'.length)
+
+    return {
+      ...unchipped(model, base !== model.base || model.worktree !== null),
+      base,
+      worktree: null,
+    }
+  }
+
+  return {}
+}
 
 type MenuState = { readonly open: boolean; readonly search: string }
 
@@ -209,7 +279,7 @@ export const newChatCommands: ReadonlyArray<
   },
 ]
 
-export const newChatDrawer = (model: NewChatModel) =>
+export const newChatDrawer = (model: NewChatModel, files: FileSearch) =>
   openDrawer<NewChatMessage>(
     model.sending ? closedTrigger : model.trigger,
     {
@@ -224,6 +294,7 @@ export const newChatDrawer = (model: NewChatModel) =>
         ],
         empty: 'No matching command',
       }),
+      '@': (query) => fileDrawer(query, files, (path) => NewChatMessage.PickedFile({ path })),
     },
     {
       highlighted: (row) => NewChatMessage.HighlightedDrawerRow({ row }),

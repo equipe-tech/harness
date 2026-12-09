@@ -264,6 +264,49 @@ test('creates the chat with a fresh input ID after the project changes', () => {
   ])
 })
 
+test('turns file chips into plain text when the project or the checkout changes', () => {
+  const label = '@src/schema.sql'
+  const text = `Check ${label}`
+
+  const chipped = {
+    text,
+    mentions: [
+      { start: 6, end: 6 + label.length, target: ChipTarget.File({ path: 'src/schema.sql' }) },
+    ],
+  }
+
+  const story = Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
+    .loaded('newChat', {
+      ...choices,
+      projects: [...choices.projects, { name: 'other', path: '/other' }],
+    })
+    .loaded('checkout', checkout)
+
+  const edited = NewChatMessage.EditedDraft({ message: chipped, caret: null })
+
+  const same = story.send(edited).send(NewChatMessage.PickedProject({ value: 'project:/fixture' }))
+    .model.message
+
+  const otherProject = story
+    .send(edited)
+    .send(NewChatMessage.PickedProject({ value: 'project:/other' }))
+    .loaded('checkout', { ...checkout, project: '/other' }).model.message
+
+  const newWorktree = story
+    .send(edited)
+    .send(NewChatMessage.PickedCheckout({ value: 'worktree:new' })).model.message
+
+  expect([same, otherProject, newWorktree]).toEqual([
+    chipped,
+    { text, mentions: [] },
+    { text, mentions: [] },
+  ])
+})
+
 test('creates the chat with a fresh input ID after only the branch changes', () => {
   const story = startedChat({ ...checkout, current: 'main', branches: ['main', 'audit', 'fix'] })
 

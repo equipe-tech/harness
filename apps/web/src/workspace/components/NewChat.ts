@@ -4,7 +4,7 @@ import {
   ProjectChoice,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
+import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -13,6 +13,7 @@ import { Html } from 'effect/ui/html'
 import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
+import { fileSearchDebounce, SearchFiles } from '../../queries/SearchFiles.ts'
 import { ModelPreferences, preferredNewChat } from '../../settings/model-preferences.ts'
 import {
   addedImages,
@@ -32,7 +33,9 @@ import {
   highlightedRow,
   nextTrigger,
   withoutTriggerText,
+  withTriggerChip,
 } from '../composer-trigger.ts'
+import { fileChip } from '../file-mentions.ts'
 import {
   editedChips,
   submittedMentions,
@@ -45,6 +48,7 @@ import {
   NewChatMessage,
   NewChatModel,
   checkoutChoice,
+  checkoutPick,
   chosenProject,
   closedMenu,
   failureCopy,
@@ -52,7 +56,9 @@ import {
   modelSettings,
   newChatCommands,
   newChatDrawer,
+  newChatFileSearch,
   newChatModel,
+  projectPick,
   retriedCreate,
   sendBlocked,
 } from '../new-chat-state.ts'
@@ -133,6 +139,22 @@ const queries = {
       return project === undefined ? undefined : { project }
     },
   },
+  files: {
+    query: SearchFiles,
+    debounce: fileSearchDebounce,
+    args: ({
+      model,
+      props,
+      queries: loaded,
+    }: {
+      readonly model: NewChatModel
+      readonly props: { readonly project: string | null }
+      readonly queries: {
+        readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
+        readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
+      }
+    }) => newChatFileSearch(model, loaded, props.project),
+  },
 }
 
 const NewChatDef = Html.component({
@@ -148,6 +170,11 @@ const NewChatDef = Html.component({
   queries,
 })
 
+const shownProject = ($: Parameters<typeof pickedFile>[0]) =>
+  AsyncResult.isSuccess($.queries.newChat)
+    ? chosenProject($.queries.newChat.value, $.model, $.props.project)
+    : $.model.project
+
 const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   if (value === 'add') {
     return $.evolve({ open: 'Project', search: '~/' })
@@ -162,7 +189,7 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
       : undefined
 
     if (folder?.added) {
-      return $.evolve({ ...closedMenu, project: path, base: null, worktree: null })
+      return $.evolve({ ...closedMenu, ...projectPick($.model, shownProject($), path) })
     }
 
     return $.evolve(closedMenu).run(
@@ -176,32 +203,9 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   }
 
   if (value?.startsWith('project:')) {
-    return $.evolve({
-      ...closedMenu,
-      project: value.slice('project:'.length),
-      base: null,
-      worktree: null,
-    })
-  }
+    const project = value.slice('project:'.length)
 
-  return $.evolve(closedMenu)
-})
-
-const pickedCheckout = NewChatDef.update('PickedCheckout', ($, { value }) => {
-  if (value === 'worktree:new') {
-    return $.evolve({
-      ...closedMenu,
-      newWorktree: (current) => !current || $.model.worktree !== null,
-      worktree: null,
-    })
-  }
-
-  if (value?.startsWith('existing:')) {
-    return $.evolve({ ...closedMenu, worktree: value.slice('existing:'.length) })
-  }
-
-  if (value?.startsWith('branch:')) {
-    return $.evolve({ ...closedMenu, base: value.slice('branch:'.length), worktree: null })
+    return $.evolve({ ...closedMenu, ...projectPick($.model, shownProject($), project) })
   }
 
   return $.evolve(closedMenu)
@@ -271,6 +275,17 @@ const ranCommand = NewChatDef.update('RanCommand', ($, { name }) => {
       )
 })
 
+const pickedFile = NewChatDef.update('PickedFile', ($, { path }) => {
+  const { trigger } = $.model
+
+  return trigger._tag !== 'Open' || $.model.sending
+    ? $.model
+    : $.evolve({
+        message: withTriggerChip($.model.message, trigger, fileChip(path)),
+        trigger: closedTrigger,
+      })
+})
+
 const uploadImages = (uploads: ReadonlyArray<PickedImage>) =>
   uploads.map(({ key, file }) =>
     UploadImage.make({ file }).pipe(
@@ -307,7 +322,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
     draggedOut: NewChatMessage.DraggedFilesOut(),
   }
 
-  const drawer = newChatDrawer(model)
+  const drawer = newChatDrawer(model, h.queries.files)
 
   const { area, overlay } = imageDropArea(h, h.div.class('new-chat'), {
     images,
@@ -391,6 +406,7 @@ export const NewChatNoDeps = NewChatDef.make({
       $.evolve({ trigger: highlightedRow($.model.trigger, row) }),
     ClosedDrawer: ($) => $.evolve({ trigger: dismissedTrigger($.model.trigger) }),
     RanCommand: ranCommand,
+    PickedFile: pickedFile,
     AddedImages: ($, { images }) => {
       const { draft, uploads } = addedImages($.model, images)
 
@@ -425,14 +441,12 @@ export const NewChatNoDeps = NewChatDef.make({
     PickedProject: pickedProject,
     AddedProject: ($, { project }) =>
       $.evolve({
-        project: project.path,
+        ...projectPick($.model, shownProject($), project.path),
         added: (added) => [...added.filter(({ path }) => path !== project.path), project],
-        base: null,
-        worktree: null,
         error: null,
       }),
     FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
-    PickedCheckout: pickedCheckout,
+    PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
     PickedModelSettings: ($, { settings }) =>
       $.model.sending ? $.model : $.evolve({ settings, error: null }),
   },
@@ -460,6 +474,7 @@ export const NewChat = NewChatNoDeps.pipe(
       GetNewChat.layer,
       BrowseFolders.layer,
       GetProjectCheckout.layer,
+      SearchFiles.layer,
       CreateThread.layer,
       AddProject.layer,
       UploadImage.layer,

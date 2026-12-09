@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import { threadInputLength } from '@harness/contracts/workspace-rpc'
+
 import type { ChipText } from './chip-text.ts'
 import {
   closedTrigger,
@@ -9,6 +11,7 @@ import {
   nextTrigger,
   Trigger,
   withoutTriggerText,
+  withTriggerChip,
 } from './composer-trigger.ts'
 
 const plain = (text: string): ChipText<string> => ({ text, mentions: [] })
@@ -31,6 +34,13 @@ describe('foundTrigger', () => {
       { character: '/', start: 7, query: 'st' },
       { character: '/', start: 5, query: 'mo' },
     ])
+  })
+
+  test('opens an @ the same way and stays closed inside an address', () => {
+    expect([
+      foundTrigger(plain('Read @src/quo'), at(13)),
+      foundTrigger(plain('mail me@host'), at(12)),
+    ]).toEqual([{ character: '@', start: 5, query: 'src/quo' }, undefined])
   })
 
   test('stays closed inside a word, after a space past the query, over a selection, and without focus', () => {
@@ -92,6 +102,32 @@ test('removes the typed trigger and moves the chips after it', () => {
     text: 'Fix  a.png',
     mentions: [{ start: 5, end: 10, target: 'a' }],
   })
+})
+
+test('replaces the typed trigger with a chip and one separating space', () => {
+  const chip = { label: '@src/quote.ts', target: 'q' }
+  const found = Trigger.Open({ character: '@', start: 5, query: 'quo', active: 0 })
+
+  expect([
+    withTriggerChip(plain('Read @quo'), found, chip),
+    withTriggerChip(plain('Read @quo now'), found, chip),
+  ]).toEqual([
+    { text: 'Read @src/quote.ts ', mentions: [{ start: 5, end: 18, target: 'q' }] },
+    { text: 'Read @src/quote.ts now', mentions: [{ start: 5, end: 18, target: 'q' }] },
+  ])
+})
+
+test('keeps the typed query when the chip does not fit the message limit', () => {
+  const full = plain(`${'x'.repeat(threadInputLength - 5)} @quo`)
+
+  const found = Trigger.Open({
+    character: '@',
+    start: threadInputLength - 4,
+    query: 'quo',
+    active: 0,
+  })
+
+  expect(withTriggerChip(full, found, { label: '@src/quote.ts', target: 'q' })).toEqual(full)
 })
 
 test('removes the rest of the typed word after the caret, up to a space or a chip', () => {

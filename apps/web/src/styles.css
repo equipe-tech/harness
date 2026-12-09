@@ -1063,6 +1063,10 @@ textarea:focus-visible {
   font: var(--type-weight-regular) var(--type-small-size) / 1 var(--type-sans);
   vertical-align: middle;
 }
+.mention-chip > .icon {
+  color: var(--ink-text-muted);
+  stroke-width: 2;
+}
 .mention-thumbnail {
   flex: none;
   width: var(--badge-icon);
@@ -1707,6 +1711,9 @@ textarea:focus-visible {
   background: var(--control-primary);
   color: var(--control-on-primary);
 }
+.message-field .mention-chip[data-selected] > .icon {
+  color: inherit;
+}
 .archived-notice strong {
   color: var(--ink-text);
   font-weight: var(--type-weight-medium);
@@ -1723,6 +1730,19 @@ textarea:focus-visible {
 }
 .composer-drawer .composer-drawer-row {
   gap: var(--space-3);
+}
+.composer-drawer .composer-drawer-row > .icon {
+  margin-inline-end: calc(-1 * var(--space-1));
+  stroke-width: 2;
+}
+.composer-drawer[data-trigger='@'] .composer-drawer-name {
+  flex-shrink: 1;
+  min-width: min(calc(var(--space-20) * 2 + var(--space-2)), 50%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-drawer[data-trigger='@'] .composer-drawer-row > .truncate {
+  min-width: min(var(--space-20), 30%);
 }
 .composer-drawer-name {
   flex: none;

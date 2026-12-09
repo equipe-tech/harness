@@ -4,6 +4,7 @@ import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
+import type { Steps } from 'effect/ui/testing'
 
 import { threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
@@ -12,7 +13,7 @@ import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
+import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
 
 const id = ThreadId.make('thread-drawer')
 const runId = RunId.make('run-drawer')
@@ -184,6 +185,118 @@ test('opens the model menu of the thread and removes the typed command', () => {
     .send(AppMessage.RanCommand({ id, name: 'model' }))
 
   expect([story.model.modelMenu, story.model.drafts[id]?.message.text]).toEqual([id, 'Use '])
+})
+
+const quoteDraft = 'apps/web/src/quotes/quote-draft.ts'
+const quoteLabel = `@${quoteDraft}`
+
+const withQuoteChip = (before: string) => ({
+  text: `${before}${quoteLabel} `,
+  mentions: [
+    {
+      start: before.length,
+      end: before.length + quoteLabel.length,
+      target: ChipTarget.File({ path: quoteDraft }),
+    },
+  ],
+})
+
+const filesArgs = (view: { readonly queryInfo: ReadonlyArray<Steps.QueryInfo> }) =>
+  view.queryInfo.find(({ name }) => name === 'files')?.args
+
+test('hides the files of the previous query while the edited query searches', () => {
+  const view = scene(thread)
+    .mounted(ChipEditor, edited('Read @quo'))
+    .loaded('files', [quoteDraft, 'packages/db/migrations/quotes.sql'])
+    .expect(rows)
+    .toHaveCount(2)
+    .mounted(ChipEditor, edited('Read @quotes.s'))
+    .expect(rows)
+    .toBeAbsent()
+    .expect(Locator.text('Searching files…'))
+    .toExist()
+
+  expect(filesArgs(view)).toEqual({ scope: { _tag: 'Thread', id }, query: 'quotes.s' })
+
+  view.loaded('files', ['packages/db/migrations/quotes.sql']).expect(rows).toHaveCount(1)
+})
+
+test('searches the files of the thread on @, holds Enter while searching, and sends the picked chip', () => {
+  const view = scene(thread)
+    .mounted(ChipEditor, edited('Read @quo'))
+    .expect(Locator.text('Searching files…'))
+    .toExist()
+
+  expect(filesArgs(view)).toEqual({ scope: { _tag: 'Thread', id }, query: 'quo' })
+
+  view
+    .keepPending('files')
+    .keydown(draft, 'Enter')
+    .expectNone()
+    .loaded('files', [quoteDraft, 'packages/db/migrations/quotes.sql'])
+    .expect(rows)
+    .toHaveCount(2)
+    .expect(active)
+    .toHaveText('quote-draft.tsapps/web/src/quotes')
+    .expect(Locator.and(rows, Locator.text('quotes.sqlpackages/db/migrations')))
+    .toExist()
+    .keydown(draft, 'Enter')
+    .expectMount(
+      ChipEditor({ value: withQuoteChip('Read '), readOnly: false, acceptsImages: false }),
+    )
+    .expect(HtmlLocator.role('listbox', { name: 'Files' }))
+    .toBeAbsent()
+    .keydown(draft, 'Enter')
+    .expectExact(SendThreadInput)
+
+  expect(filesArgs(view)).toBeUndefined()
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({
+    id,
+    text: `Read ${quoteLabel} `,
+    mentions: [
+      { start: 5, end: 5 + quoteLabel.length, target: { _tag: 'File', path: quoteDraft } },
+    ],
+  })
+})
+
+test('picks a file by click and shows one line when no file matches', () => {
+  scene(thread)
+    .mounted(ChipEditor, edited('@'))
+    .loaded('files', [quoteDraft])
+    .click(row('quote-draft.ts'))
+    .expectMount(ChipEditor({ value: withQuoteChip(''), readOnly: false, acceptsImages: false }))
+
+  scene(thread)
+    .mounted(ChipEditor, edited('@zz'))
+    .loaded('files', [])
+    .expect(rows)
+    .toHaveCount(0)
+    .expect(Locator.text('No matching file'))
+    .toExist()
+})
+
+test('shows a sent file mention as a chip with the file name and its full path as the title', () => {
+  scene({
+    ...thread,
+    sequence: 1,
+    timeline: [
+      {
+        _tag: 'Message',
+        sequence: 1,
+        role: 'User',
+        text: `Compare ${quoteLabel} now`,
+        mentions: [
+          { start: 8, end: 8 + quoteLabel.length, target: { _tag: 'File', path: quoteDraft } },
+        ],
+        sentAt: null,
+      },
+    ],
+  })
+    .expect(HtmlLocator.role('paragraph'))
+    .toHaveText('Compare quote-draft.ts now')
+    .expect(Locator.attr('title', quoteDraft))
+    .toHaveText('quote-draft.ts')
 })
 
 test('starts New chat in the project of the thread that ran /new', () => {

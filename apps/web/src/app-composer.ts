@@ -21,8 +21,10 @@ import {
   highlightedRow,
   nextTrigger,
   withoutTriggerText,
+  withTriggerChip,
 } from './workspace/composer-trigger.ts'
 import type { Trigger } from './workspace/composer-trigger.ts'
+import { fileChip } from './workspace/file-mentions.ts'
 import { editedChips } from './workspace/image-chips.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -71,6 +73,21 @@ export const highlightedDrawerRow = AppDef.update('HighlightedDrawerRow', ($, { 
 export const closedDrawer = AppDef.update('ClosedDrawer', ($, { id }) =>
   withTrigger($, id, (draft) => dismissedTrigger(draft.trigger)),
 )
+
+export const pickedFile = AppDef.update('PickedFile', ($, { id, path }) => {
+  const draft = $.model.drafts[id] ?? blankDraft
+  const { trigger } = draft
+
+  if (trigger._tag !== 'Open' || draft.sending) {
+    return $.model
+  }
+
+  const message = withTriggerChip(draft.message, trigger, fileChip(path))
+
+  return $.evolve({
+    drafts: (drafts) => ({ ...drafts, [id]: { ...draft, message, trigger: closedTrigger } }),
+  })
+})
 
 export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open }) =>
   $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),

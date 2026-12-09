@@ -1,10 +1,10 @@
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
-import { applyEdit, editBetween } from './chip-text.ts'
-import type { ChipText } from './chip-text.ts'
+import { applyEdit, editBetween, insertedChips } from './chip-text.ts'
+import type { ChipLabel, ChipText } from './chip-text.ts'
 
-export const TriggerCharacter = Schema.Literals(['/'])
+export const TriggerCharacter = Schema.Literals(['/', '@'])
 
 export type TriggerCharacter = typeof TriggerCharacter.Type
 
@@ -121,3 +121,22 @@ export const withoutTriggerText = <T>(value: ChipText<T>, trigger: OpenTrigger) 
         end: tokenEnd(value, trigger.start + 1 + trigger.query.length),
       }).value
     : undefined
+
+export const withTriggerChip = <T>(
+  value: ChipText<T>,
+  trigger: OpenTrigger,
+  chip: ChipLabel<T>,
+) => {
+  if (!typedAt(value, trigger)) {
+    return value
+  }
+
+  const range = {
+    start: trigger.start,
+    end: tokenEnd(value, trigger.start + 1 + trigger.query.length),
+  }
+
+  const placed = insertedChips(value, range, [chip]).value
+
+  return placed.mentions.some(({ target }) => target === chip.target) ? placed : value
+}

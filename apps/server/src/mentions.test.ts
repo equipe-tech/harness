@@ -13,7 +13,8 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { selection, setup, upload } from './attachments.fixture.ts'
 
-const text = '  😀 calibration.png is the screen.'
+const fileLabel = '@docs/screen notes.md'
+const text = `  😀 calibration.png is the screen from ${fileLabel}.`
 const dismissed = { _tag: 'Dismissed' } as const
 
 const scenario = Effect.gen(function* () {
@@ -35,14 +36,23 @@ const scenario = Effect.gen(function* () {
     target: { _tag: 'Image', attachmentId },
   })
 
-  const mention = image(5, 20)
+  const fileStart = text.indexOf(fileLabel)
+
+  const mentions: ReadonlyArray<Mention> = [
+    image(5, 20),
+    {
+      start: fileStart,
+      end: fileStart + fileLabel.length,
+      target: { _tag: 'File', path: 'docs/screen notes.md' },
+    },
+  ]
 
   const request = {
     id,
     inputId: InputId.make('mentioned'),
     text,
     attachmentIds: [attachment.id],
-    mentions: [mention],
+    mentions,
   }
 
   const create = {
@@ -52,7 +62,7 @@ const scenario = Effect.gen(function* () {
     inputId: InputId.make('new-mentioned'),
     text,
     attachmentIds: [attachment.id],
-    mentions: [mention],
+    mentions,
   }
 
   const rejected = yield* Effect.all({
@@ -100,7 +110,7 @@ const scenario = Effect.gen(function* () {
     sent,
     sameReceipt,
     changed,
-    mention,
+    mentions,
     detail: yield* rpc.GetThread({ id }),
     history: yield* store.read(id),
     createdHistory: yield* store.read(created),
@@ -125,19 +135,15 @@ test('rejects an invalid mention or a mention in an answer as invalid input with
   expect(Option.isNone(noThread)).toBe(true)
 })
 
-test('records the exact text with its mentions and sends the model that plain text', () => {
-  const { sent, mention, detail, history, createdHistory } = observed
+test('records the exact text with its image and file mentions and sends the model that plain text', () => {
+  const { sent, mentions, detail, history, createdHistory } = observed
 
   expect(sent.messages[0]).toMatchObject({ _tag: 'UserMessage', text })
 
-  expect(detail.timeline).toContainEqual(
-    expect.objectContaining({ role: 'User', text, mentions: [mention] }),
-  )
+  expect(detail.timeline).toContainEqual(expect.objectContaining({ role: 'User', text, mentions }))
 
   for (const events of [history, createdHistory]) {
-    expect(events.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([
-      { text, mentions: [mention] },
-    ])
+    expect(events.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([{ text, mentions }])
   }
 })
 

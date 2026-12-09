@@ -29,6 +29,31 @@ export class ThreadCreation extends Context.Service<
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
 
+export const listedProject = (catalog: ThreadCatalog['Service'], project: string) =>
+  Effect.gen(function* () {
+    const projects = yield* catalog.projects.pipe(Effect.mapError(rejected('Unavailable')))
+
+    if (!projects.includes(project)) {
+      return yield* new WorkspaceError({ reason: 'NotFound' })
+    }
+  })
+
+export const existingWorktree = (
+  catalog: ThreadCatalog['Service'],
+  reclaim: WorktreeReclaim['Service'],
+  project: string,
+  path: string,
+) =>
+  Effect.gen(function* () {
+    const known = yield* catalog.worktrees(project).pipe(Effect.mapError(rejected('Unavailable')))
+
+    if (!known.includes(path) || !(yield* reclaim.linked(project, path))) {
+      return yield* new WorkspaceError({ reason: 'NotFound' })
+    }
+
+    return path
+  })
+
 export const threadCreationLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   worktrees: (project: string) => string = worktreeRoot,
@@ -42,19 +67,6 @@ export const threadCreationLayer = <E>(
       const reclaim = yield* WorktreeReclaim
       const pending = new Map<InputId, Deferred.Deferred<ThreadId, WorkspaceError>>()
 
-      const existingWorktree = (project: string, path: string) =>
-        Effect.gen(function* () {
-          const known = yield* catalog
-            .worktrees(project)
-            .pipe(Effect.mapError(rejected('Unavailable')))
-
-          if (!known.includes(path) || !(yield* reclaim.linked(project, path))) {
-            return yield* new WorkspaceError({ reason: 'NotFound' })
-          }
-
-          return path
-        })
-
       const checkout = (project: string, choice: Checkout, text: string, inputId: InputId) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
@@ -62,7 +74,7 @@ export const threadCreationLayer = <E>(
           }
 
           if (choice._tag === 'Worktree') {
-            return yield* existingWorktree(project, choice.path)
+            return yield* existingWorktree(catalog, reclaim, project, choice.path)
           }
 
           const branches = yield* localBranches(project).pipe(
@@ -110,11 +122,7 @@ export const threadCreationLayer = <E>(
 
       const make = (request: CreateThread) =>
         Effect.gen(function* () {
-          const projects = yield* catalog.projects.pipe(Effect.mapError(rejected('Unavailable')))
-
-          if (!projects.includes(request.project)) {
-            return yield* new WorkspaceError({ reason: 'NotFound' })
-          }
+          yield* listedProject(catalog, request.project)
 
           const chosen = yield* Effect.gen(function* () {
             const selection = yield* resolveModelSettings(request).pipe(

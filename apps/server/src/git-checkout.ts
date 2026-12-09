@@ -72,6 +72,11 @@ export const localBranches = (directory: string) =>
     'refs/heads',
   ]).pipe(Effect.map((output) => output.split('\n').filter(Boolean)))
 
+export const branchFiles = (directory: string, branch: string) =>
+  git(directory, ['ls-tree', '-r', '-z', '--name-only', `refs/heads/${branch}`]).pipe(
+    Effect.map((output) => output.split('\0').filter(Boolean)),
+  )
+
 export const branchExists = (directory: string, branch: string) =>
   git(directory, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).pipe(
     Effect.as(true),

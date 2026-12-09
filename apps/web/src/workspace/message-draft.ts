@@ -3,7 +3,10 @@ import { UiSchema } from 'effect/ui'
 
 import { PickedImage } from './attachment-draft.ts'
 
-export const ChipTarget = UiSchema.TaggedEnum({ Image: PickedImage.fields })
+export const ChipTarget = UiSchema.TaggedEnum({
+  Image: PickedImage.fields,
+  File: { path: Schema.NonEmptyString },
+})
 
 export type ChipTarget = typeof ChipTarget.Type
 

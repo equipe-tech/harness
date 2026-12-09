@@ -3,11 +3,12 @@ import { Effect, Schema } from 'effect'
 import { AttachmentId } from './input-attachment.ts'
 import type { InputAttachment } from './input-attachment.ts'
 
-const MentionTarget = Schema.TaggedUnion({
+export const MentionTarget = Schema.TaggedUnion({
   Image: { attachmentId: AttachmentId },
+  File: { path: Schema.NonEmptyString },
 })
 
-type MentionTarget = typeof MentionTarget.Type
+export type MentionTarget = typeof MentionTarget.Type
 
 export const Mention = Schema.Struct({
   start: Schema.Natural,
@@ -26,10 +27,16 @@ export const sameMentions = Schema.toEquivalence(Schema.Array(Mention))
 const splitsPair = (text: string, offset: number) =>
   offset > 0 && (text.codePointAt(offset - 1) ?? 0) > 0xff_ff
 
+const relativePath = (path: string) => !path.startsWith('/') && !path.split('/').includes('..')
+
 const targetLabel = (
   target: MentionTarget,
   attachments: ReadonlyArray<Pick<InputAttachment, 'id' | 'name'>>,
-) => attachments.find(({ id }) => id === target.attachmentId)?.name
+) =>
+  MentionTarget.match(target, {
+    Image: ({ attachmentId }) => attachments.find(({ id }) => id === attachmentId)?.name,
+    File: ({ path }) => (relativePath(path) ? `@${path}` : undefined),
+  })
 
 export const mentionsFit = (
   text: string,

@@ -93,7 +93,7 @@ const resolveRipgrepTarget = Effect.fnUntraced(function* (
 export const formatRipgrepPath = (path: string) =>
   /\r|\n/.test(path) ? JSON.stringify(path) : path
 
-type RipgrepTarget = Effect.Success<ReturnType<typeof resolveRipgrepTarget>>
+export type RipgrepTarget = Effect.Success<ReturnType<typeof resolveRipgrepTarget>>
 
 type RunRipgrep = <A>(
   target: RipgrepTarget,

@@ -34,6 +34,7 @@ import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { workerBadge, workersOpener, workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
+import type { FileSearch } from './workspace/file-mentions.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
@@ -261,6 +262,7 @@ const threadArea = (
   data: ThreadDetail,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
+  files: FileSearch,
 ) => {
   const live = isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
@@ -277,7 +279,7 @@ const threadArea = (
     return questionArea(h, data, question, live, stop, slots, archive)
   }
 
-  return composer(h, data, images && renderDraft(data, state, images), slots)
+  return composer(h, data, images && renderDraft(data, state, images, files), slots)
 }
 
 const threadView = (
@@ -286,6 +288,7 @@ const threadView = (
   thread: ThreadResult,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
+  files: FileSearch,
 ) => {
   const data = openThread(thread, state.selected)
 
@@ -294,7 +297,7 @@ const threadView = (
   }
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
-  const area = threadArea(h, workspace, data, state, images)
+  const area = threadArea(h, workspace, data, state, images, files)
 
   return [
     conversation(h, data, isLive(workspace) && !covered),
@@ -317,7 +320,13 @@ const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
   )
 }
 
-export const sheet = (h: H, workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
+export const sheet = (
+  h: H,
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  state: AppModel,
+  files: FileSearch,
+) => {
   const summary = AsyncResult.isSuccess(workspace)
     ? workspace.value.threads.find(({ id }) => id === state.selected)
     : undefined
@@ -344,7 +353,7 @@ export const sheet = (h: H, workspace: WorkspaceResult, thread: ThreadResult, st
       detail !== undefined && AsyncResult.isSuccess(workspace),
       isLive(workspace),
     ),
-    threadView(h, workspace, thread, state, images),
+    threadView(h, workspace, thread, state, images, files),
     overlay,
   )
 }
@@ -367,6 +376,7 @@ const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type>,
+  files: FileSearch,
 ) => {
   const { id, runId } = thread
   const draft = state.drafts[id] ?? blankDraft
@@ -384,7 +394,7 @@ const renderDraft = (
     notice: draftNotice(thread, draft, stop, save, archive),
     edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
-    drawer: threadDrawer(draft, context),
+    drawer: threadDrawer(draft, context, files),
     modelMenu: state.modelMenu === id,
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
     submit: () =>

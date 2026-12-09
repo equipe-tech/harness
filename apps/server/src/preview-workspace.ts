@@ -6,6 +6,7 @@ import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contra
 import { Effect, Layer } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
+import { MentionSources } from './mention-sources.ts'
 import { previewCases, previewDossier } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
 import { previewImageBytes } from './preview-images.ts'
@@ -342,3 +343,16 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
 export const previewGitHub = GitHubConnection.readOnly(
   GitHubStatus.cases.SignedIn.make({ login: 'octocat', ready: true }),
 )
+
+const previewFiles = [
+  'apps/web/src/dossier/quote-draft.ts',
+  'apps/web/src/dossier/progress.ts',
+  'apps/web/src/dossier/progress.test.ts',
+  'packages/db/migrations/quotes.sql',
+  'packages/db/migrations/dossiers.sql',
+]
+
+export const previewMentionSources = Layer.succeed(MentionSources, {
+  searchFiles: ({ query }) =>
+    Effect.succeed(previewFiles.filter((path) => path.includes(query.toLowerCase()))),
+})

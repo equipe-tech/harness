@@ -136,16 +136,27 @@ const dossierPatch = [
 
 const reopenScreen = previewImage('reopen-0.png')
 
+const quoteDraft = 'apps/web/src/dossier/quote-draft.ts'
+
+const dossierText = `${reopenScreen.name} The bar in @${quoteDraft} goes back to 0% when I reopen a saved quote. Run the tests and cover the reopen path.`
+
+const quoteDraftStart = dossierText.indexOf(`@${quoteDraft}`)
+
 export const previewDossier = (now: number): ReadonlyArray<ThreadEvent> =>
   record('dossier', now - 2 * 60_000)
     .input(
-      `${reopenScreen.name} The bar in quote-draft.ts goes back to 0% when I reopen a saved quote. Run the tests and cover the reopen path.`,
+      dossierText,
       [reopenScreen],
       [
         {
           start: 0,
           end: reopenScreen.name.length,
           target: { _tag: 'Image', attachmentId: reopenScreen.id },
+        },
+        {
+          start: quoteDraftStart,
+          end: quoteDraftStart + quoteDraft.length + 1,
+          target: { _tag: 'File', path: quoteDraft },
         },
       ],
     )
