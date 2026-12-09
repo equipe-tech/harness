@@ -3,11 +3,11 @@ import { test } from 'bun:test'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
+import { issued } from './app-scene.test-utils.ts'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
@@ -133,10 +133,6 @@ const deletionDialog = HtmlLocator.role('alertdialog', { name: 'Delete this thre
 const deleteButton = HtmlLocator.role('button', { name: 'Delete thread' })
 const confirmDelete = Locator.inside(deletionDialog, deleteButton)
 const worktreePath = '/work/worktrees/fix-the-composer'
-const noop = Component.noop
-
-const issued = <A, E, R>(command: Command.Unmatched<A, E, R, 'Effect'>) =>
-  command.pipe(Command.match({ onSuccess: () => noop, onFailure: () => noop }))
 
 const openDeletion = () =>
   scene(id)

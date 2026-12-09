@@ -19,8 +19,41 @@ export type ThreadAction = typeof ThreadAction.Type
 
 export const ThreadMenu = Schema.Struct({
   id: ThreadId,
+  opening: Schema.Natural,
   location: Schema.NullOr(ThreadLocation),
 })
+
+export const ThreadActionFailure = Schema.Struct({
+  id: ThreadId,
+  action: ThreadAction,
+  reason: Schema.NullOr(WorkspaceError.fields.reason),
+})
+
+export type ThreadActionFailure = typeof ThreadActionFailure.Type
+
+export const threadActionFailureText = ({ action, reason }: ThreadActionFailure) => {
+  if (reason === 'ReadOnly') {
+    return 'This workspace is read-only.'
+  }
+
+  switch (action) {
+    case 'CopyPath':
+    case 'CopyBranch':
+      return 'Could not copy to the clipboard.'
+    case 'Reveal':
+      return reason === 'NotFound'
+        ? 'The thread folder no longer exists.'
+        : 'Could not open the thread folder.'
+    case 'MarkUnread':
+      return 'Could not mark the thread as unread.'
+    case 'Pin':
+      return 'Could not pin the thread.'
+    case 'Unpin':
+      return 'Could not unpin the thread.'
+    default:
+      return 'Could not change the thread.'
+  }
+}
 
 export type ThreadMenu = typeof ThreadMenu.Type
 
@@ -93,9 +126,13 @@ export class RevealThreadFolder extends Command.Service<RevealThreadFolder>()(
 
 export class CopyText extends Command.Service<CopyText>()('workspace/CopyText', {
   args: { text: Schema.String },
+  error: Schema.Literal('Denied'),
 }) {
   static readonly layer = this.toLayer(({ text }) =>
-    Effect.tryPromise(() => navigator.clipboard.writeText(text)).pipe(Effect.ignore),
+    Effect.tryPromise({
+      try: () => navigator.clipboard.writeText(text),
+      catch: () => 'Denied' as const,
+    }),
   )
 }
 

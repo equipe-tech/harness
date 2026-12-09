@@ -622,7 +622,8 @@ textarea:focus-visible {
 .inline-rename-input:disabled {
   opacity: 0.6;
 }
-.inline-rename-error {
+.inline-rename-error,
+.thread-row-error {
   padding-inline: var(--space-2);
   color: var(--control-destructive-ink);
   font-size: var(--type-mini-size);
@@ -673,7 +674,8 @@ textarea:focus-visible {
 }
 .row-actions {
   position: absolute;
-  inset-block: 0;
+  inset-block-start: 0;
+  height: var(--control-height-sm);
   inset-inline-end: var(--space-1);
   display: none;
   align-items: center;
@@ -712,6 +714,19 @@ textarea:focus-visible {
     display: none;
   }
 }
+@media (hover: none) {
+  .thread-item:has(> .thread-row[aria-current='true']) > .row-actions {
+    display: flex;
+  }
+  .thread-item:has(> .row-actions) > .thread-row[aria-current='true'] {
+    padding-inline-end: calc(var(--space-1) + 2 * var(--control-height-xs));
+  }
+  .thread-item:has(> .row-actions)
+    > .thread-row[aria-current='true']
+    > :is(.row-age, .thread-status, .avatar) {
+    display: none;
+  }
+}
 .thread-menu {
   display: flex;
 }
@@ -732,6 +747,11 @@ textarea:focus-visible {
 }
 .tree-row .thread-row {
   padding-inline-start: calc(var(--space-2) + var(--space-5) / 2 - 1px);
+}
+.tree-row > .thread-row-error {
+  padding-inline-start: calc(
+    var(--space-2) + var(--space-5) / 2 - 1px + var(--space-3) + var(--space-1-5)
+  );
 }
 .tree-branch {
   position: relative;

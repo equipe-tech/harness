@@ -25,7 +25,7 @@ import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
-import { ThreadAction, ThreadMenu } from './workspace/thread-organization.ts'
+import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/thread-organization.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
@@ -45,7 +45,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedProjectSettings: { project: Schema.String },
   PickedSettingsProject: { project: Schema.NullOr(Schema.String) },
   ChangedThreadMenu: { id: ThreadId, open: Schema.Boolean },
-  LoadedThreadLocation: { id: ThreadId, location: ThreadLocation },
+  LoadedThreadLocation: { id: ThreadId, opening: Schema.Natural, location: ThreadLocation },
+  FailedThreadAction: { failure: ThreadActionFailure },
   PickedThreadAction: { id: ThreadId, action: ThreadAction },
   EditedThreadTitle: { title: Schema.String },
   SubmittedThreadTitle: {},
@@ -144,6 +145,8 @@ export const AppModel = Schema.Struct({
   projectOptions: Schema.NullOr(Schema.String),
   projectRename: Schema.NullOr(InlineRename),
   threadMenu: Schema.NullOr(ThreadMenu),
+  threadMenuOpenings: Schema.Natural,
+  threadActionFailure: Schema.NullOr(ThreadActionFailure),
   threadRename: Schema.NullOr(InlineRename),
   draggingFiles: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
@@ -182,6 +185,8 @@ export const initialModel = (preferences: Preferences, backgroundImage: Blob | n
   projectOptions: null,
   projectRename: null,
   threadMenu: null,
+  threadMenuOpenings: 0,
+  threadActionFailure: null,
   threadRename: null,
   draggingFiles: false,
   drafts: {},

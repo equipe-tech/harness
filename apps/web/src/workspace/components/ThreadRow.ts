@@ -9,7 +9,8 @@ import { icon } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import type { InlineRename } from '../inline-rename.ts'
-import type { ThreadAction, ThreadMenu } from '../thread-organization.ts'
+import { threadActionFailureText } from '../thread-organization.ts'
+import type { ThreadAction, ThreadActionFailure, ThreadMenu } from '../thread-organization.ts'
 import { activityAge, isArchived } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
@@ -19,6 +20,7 @@ export type ThreadRowState = {
   readonly selected: ThreadId | null
   readonly threadMenu: ThreadMenu | null
   readonly threadRename: InlineRename | null
+  readonly threadActionFailure: ThreadActionFailure | null
 }
 
 export type ThreadRowActions<M> = {
@@ -125,6 +127,14 @@ const renameRow = <M>(
       ),
     )
 
+const actionFailure = <M>(
+  h: Html.H<M>,
+  thread: ThreadSummary,
+  failure: ThreadActionFailure | null,
+) =>
+  failure?.id === thread.id &&
+  h.p.class('thread-row-error').attr('role', 'alert').children(threadActionFailureText(failure))
+
 export const threadRow = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
@@ -163,5 +173,6 @@ export const threadRow = <M>(
             : [rowAge(h, thread, state.sidebarNow), avatar(h, thread)]),
         ),
       rowActions(h, thread, state, actions),
+      actionFailure(h, thread, state.threadActionFailure),
     )
 }
