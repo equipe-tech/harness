@@ -2,7 +2,12 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { WorkspaceError, WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import {
+  WorkspaceError,
+  WorkspaceRpc,
+  workspaceRpcPath,
+  workspaceSocketPath,
+} from '@harness/contracts/workspace-rpc'
 import { Effect, Exit, FileSystem, Layer, Option, Redacted, Scope, Stream } from 'effect'
 import type { Mac, SecureRandom } from 'effect/crypto'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
@@ -80,6 +85,23 @@ const pair = (token: string, origin = url.origin) =>
 
 const signIn = async () => (await pair(await pairingToken())).text()
 
+const upgrade = (origin: string) =>
+  new Promise<'Open' | 'Refused'>((resolve) => {
+    const address = new URL(workspaceSocketPath, url)
+
+    address.protocol = 'ws:'
+
+    const socket = new WebSocket(address, { headers: { Origin: origin } })
+
+    socket.addEventListener('open', () => {
+      socket.close()
+
+      resolve('Open')
+    })
+
+    socket.addEventListener('error', () => resolve('Refused'))
+  })
+
 const readWorkspace = (credential?: string) =>
   Effect.gen(function* () {
     const headers = credential === undefined ? {} : { authorization: `Bearer ${credential}` }
@@ -110,7 +132,9 @@ const readWorkspace = (credential?: string) =>
     ).pipe(Stream.runHead, Effect.exit)
 
     const socket = Exit.isSuccess(live)
-      ? 'Authorized'
+      ? Option.isSome(live.value)
+        ? 'Authorized'
+        : 'Empty'
       : Option.match(Exit.findErrorOption(live), {
           onNone: () => 'Failed',
           onSome: (error) => (error instanceof WorkspaceError ? error.reason : 'Failed'),
@@ -226,6 +250,13 @@ test('rejects a request from another origin that carries a valid session', async
 
   const pairing = await pair(await pairingToken(), 'http://localhost:3000')
 
+  const [foreignSocket, ownSocket] = await Promise.all([
+    upgrade('http://localhost:3000'),
+    upgrade(url.origin),
+  ])
+
   expect(command.status).toBe(403)
   expect(pairing.status).toBe(403)
+  expect(foreignSocket).toBe('Refused')
+  expect(ownSocket).toBe('Open')
 })
