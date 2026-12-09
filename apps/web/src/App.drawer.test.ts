@@ -204,6 +204,23 @@ const withQuoteChip = (before: string) => ({
 const filesArgs = (view: { readonly queryInfo: ReadonlyArray<Steps.QueryInfo> }) =>
   view.queryInfo.find(({ name }) => name === 'files')?.args
 
+test('hides the files of the previous query while the edited query searches', () => {
+  const view = scene(thread)
+    .mounted(ChipEditor, edited('Read @quo'))
+    .loaded('files', [quoteDraft, 'packages/db/migrations/quotes.sql'])
+    .expect(rows)
+    .toHaveCount(2)
+    .mounted(ChipEditor, edited('Read @quotes.s'))
+    .expect(rows)
+    .toBeAbsent()
+    .expect(Locator.text('Searching files…'))
+    .toExist()
+
+  expect(filesArgs(view)).toEqual({ scope: { _tag: 'Thread', id }, query: 'quotes.s' })
+
+  view.loaded('files', ['packages/db/migrations/quotes.sql']).expect(rows).toHaveCount(1)
+})
+
 test('searches the files of the thread on @, holds Enter while searching, and sends the picked chip', () => {
   const view = scene(thread)
     .mounted(ChipEditor, edited('Read @quo'))
