@@ -30,6 +30,9 @@ const paths = {
   chevronDown: 'm7 10 5 5 5-5',
   chevronUp: 'm7 14 5-5 5 5',
   chevronLeft: 'm14 7-5 5 5 5',
+  chevronRight: 'm10 7 5 5-5 5',
+  copy: 'M9 9h11v11H9V9Zm-4 6V4h11',
+  pin: 'M9 4h6l-1 6 3 3v1H7v-1l3-3-1-6Zm3 10v6',
   sliders: 'M4 7h16M4 17h16M15 4.5v5M9 14.5v5',
   play: 'M7 4.5v15L19 12 7 4.5Z',
   bellOff:

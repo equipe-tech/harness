@@ -2,6 +2,7 @@ import { homedir, hostname } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
+import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   ModelChoice,
@@ -10,11 +11,12 @@ import type {
   ProjectChoice,
   ProjectDefaults,
   ProjectFolder,
+  ProjectSummary,
   ProjectTarget,
 } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
-import { Context, Effect, FileSystem, Layer, Option } from 'effect'
+import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { localBranches, readCheckout } from './git-checkout.ts'
 import { expandPath, shownPath } from './home-paths.ts'
@@ -28,6 +30,10 @@ export class ProjectFolders extends Context.Service<
     readonly newChat: Effect.Effect<Omit<NewChat, 'quotas'>, WorkspaceError>
     readonly browse: (path: string) => Effect.Effect<ReadonlyArray<ProjectFolder>, WorkspaceError>
     readonly add: (path: string) => Effect.Effect<ProjectChoice, WorkspaceError>
+    readonly list: Effect.Effect<ReadonlyArray<ProjectSummary>, WorkspaceError>
+    readonly rename: (path: string, name: string) => Effect.Effect<ProjectChoice, WorkspaceError>
+    readonly remove: (path: string) => Effect.Effect<void, WorkspaceError>
+    readonly restoreThreadProject: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
     readonly defaults: Effect.Effect<ProjectDefaults, WorkspaceError>
     readonly setDefaultFolder: (path: string) => Effect.Effect<ProjectDefaults, WorkspaceError>
     readonly inspect: (path: string) => Effect.Effect<ProjectTarget, WorkspaceError>
@@ -37,9 +43,9 @@ export class ProjectFolders extends Context.Service<
 
 export const machineName = () => hostname().replace(/\.local$/u, '') || 'local'
 
-export const projectChoice = (path: string): ProjectChoice => ({
+export const projectChoice = (path: string, name: string | null = null): ProjectChoice => ({
   path,
-  name: basename(path) || path,
+  name: name ?? (basename(path) || path),
 })
 
 const modelChoice = (model: ModelCapability): ModelChoice => ({
@@ -71,6 +77,7 @@ export const localProjectFolders = (
       const fs = yield* FileSystem.FileSystem
       const catalog = yield* ThreadCatalog
       const projects = catalog.projects.pipe(Effect.mapError(unavailable))
+      const saved = catalog.savedProjects.pipe(Effect.mapError(unavailable))
 
       const directory = (path: string) =>
         fs.stat(path).pipe(
@@ -125,10 +132,10 @@ export const localProjectFolders = (
       })
 
       return ProjectFolders.of({
-        newChat: Effect.all({ paths: projects, connected: accounts }).pipe(
-          Effect.map(({ paths, connected }) => ({
+        newChat: Effect.all({ listed: saved, connected: accounts }).pipe(
+          Effect.map(({ listed, connected }) => ({
             host: machineName(),
-            projects: paths.map(projectChoice),
+            projects: listed.map(({ path, name }) => projectChoice(path, name)),
             models: models.flatMap((model) => (model.retired ? [] : [modelChoice(model)])),
             accounts: connected.map(({ provider, id, label }) => ({ provider, id, label })),
             model: newThreadDefaults.model,
@@ -147,10 +154,41 @@ export const localProjectFolders = (
 
             const real = yield* fs.realPath(path).pipe(Effect.mapError(unavailable))
 
-            yield* catalog.addProject(real).pipe(Effect.mapError(unavailable))
+            const name = yield* catalog.addProject(real).pipe(Effect.mapError(unavailable))
 
-            return projectChoice(real)
+            return projectChoice(real, name)
           }),
+        list: Effect.map(saved, (listed) =>
+          listed.map(({ path, name }) => ({
+            ...projectChoice(path, name),
+            shown: shownPath(path, home),
+          })),
+        ),
+        rename: (path, name) =>
+          Effect.gen(function* () {
+            if (!(yield* projects).includes(path)) {
+              return yield* new WorkspaceError({ reason: 'NotFound' })
+            }
+
+            yield* catalog.renameProject(path, name).pipe(Effect.mapError(unavailable))
+
+            return projectChoice(path, name)
+          }),
+        remove: (path) =>
+          Effect.gen(function* () {
+            if (!(yield* projects).includes(path)) {
+              return yield* new WorkspaceError({ reason: 'NotFound' })
+            }
+
+            yield* catalog.removeProject(path, yield* Clock.currentTimeMillis).pipe(
+              Effect.catchTags({
+                ThreadSettingsOpenRun: () => Effect.fail(new WorkspaceError({ reason: 'OpenRun' })),
+                ThreadCatalogError: () => Effect.fail(unavailable()),
+              }),
+            )
+          }),
+        restoreThreadProject: (id) =>
+          catalog.restoreThreadProject(id).pipe(Effect.mapError(unavailable)),
         defaults,
         setDefaultFolder: (input) =>
           Effect.gen(function* () {

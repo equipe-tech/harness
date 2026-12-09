@@ -1,4 +1,5 @@
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import { Command, Component } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 
 import { InsetTimeline } from './app-sheet.ts'
@@ -12,3 +13,6 @@ export const threadScene = (workspace: Workspace) => (detail: ThreadDetail) =>
     .loaded('thread', detail)
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+
+export const issued = <A, E, R>(command: Command.Unmatched<A, E, R, 'Effect'>) =>
+  command.pipe(Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }))

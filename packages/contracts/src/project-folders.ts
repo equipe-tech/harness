@@ -17,6 +17,20 @@ export const ProjectChoice = Schema.Struct({
 
 export type ProjectChoice = typeof ProjectChoice.Type
 
+export const projectNameLimit = 80
+
+export const ProjectName = Schema.NonEmptyString.check(
+  Schema.isTrimmed(),
+  Schema.isMaxLength(projectNameLimit),
+)
+
+export const ProjectSummary = Schema.Struct({
+  ...ProjectChoice.fields,
+  shown: Schema.NonEmptyString,
+})
+
+export type ProjectSummary = typeof ProjectSummary.Type
+
 export const ProjectDefaults = Schema.Struct({
   host: Schema.NonEmptyString,
   folder: Schema.NonEmptyString,

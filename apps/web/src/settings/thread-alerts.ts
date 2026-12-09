@@ -6,7 +6,7 @@ import { Command } from 'effect/ui'
 
 import { threadStatusLabel } from '#components/ThreadStatus'
 
-import { isArchived, isWorker } from '../workspace/components/Sidebar.ts'
+import { isArchived, isWorker } from '../workspace/thread-summary.ts'
 import { playCompletionSound } from './completion-sound.ts'
 import { CompletionSound } from './preferences.ts'
 import type { Preferences } from './preferences.ts'
@@ -21,12 +21,20 @@ type ThreadAlert = typeof ThreadAlert.Type
 export const ObservedThread = Schema.Struct({
   id: ThreadId,
   status: ThreadSummary.fields.status,
+  activity: ThreadSummary.fields.lastActivityAt,
   archived: Schema.Boolean,
 })
 
 export type ObservedThread = typeof ObservedThread.Type
 
-export const ThreadStatuses = Schema.Record(Schema.String, ThreadSummary.fields.status)
+const ObservedStatus = Schema.Struct({
+  status: ThreadSummary.fields.status,
+  activity: ThreadSummary.fields.lastActivityAt,
+})
+
+type ObservedStatus = typeof ObservedStatus.Type
+
+export const ThreadStatuses = Schema.Record(Schema.String, ObservedStatus)
 
 export type ThreadStatuses = typeof ThreadStatuses.Type
 
@@ -34,30 +42,44 @@ export const observedThreads = ({ threads }: Workspace): ReadonlyArray<ObservedT
   threads.flatMap((thread) =>
     isWorker(thread)
       ? []
-      : [{ id: thread.id, status: thread.status, archived: isArchived(thread) }],
+      : [
+          {
+            id: thread.id,
+            status: thread.status,
+            activity: thread.lastActivityAt,
+            archived: isArchived(thread),
+          },
+        ],
   )
 
 export const observedThreadsKey = (threads: ReadonlyArray<ObservedThread>) =>
-  `thread-statuses-${threads.map(({ id, status, archived }) => `${id}:${status}:${archived}`).join(',')}`
+  `thread-statuses-${threads.map(({ id, status, activity, archived }) => `${id}:${status}:${activity}:${archived}`).join(',')}`
 
-export const threadStatuses = (threads: ReadonlyArray<ObservedThread>): ThreadStatuses =>
-  Object.fromEntries(threads.map(({ id, status }) => [id, status]))
+export const threadStatuses = (
+  threads: ReadonlyArray<ObservedThread>,
+  previous: ThreadStatuses | null,
+): ThreadStatuses => ({
+  ...previous,
+  ...Object.fromEntries(threads.map(({ id, status, activity }) => [id, { status, activity }])),
+})
+
+const attention = (status: ThreadSummary['status']): ThreadAlert['status'] | undefined =>
+  status === 'Done' || status === 'Waiting' || status === 'Failed' ? status : undefined
+
+const unreadAgain = (previous: ObservedStatus | undefined, current: ObservedStatus) =>
+  previous?.status === 'Idle' && current.status === 'Done' && previous.activity === current.activity
 
 const alertStatus = (
-  previous: ThreadSummary['status'] | undefined,
-  current: ThreadSummary['status'],
+  previous: ObservedStatus | undefined,
+  current: ObservedStatus,
 ): ThreadAlert['status'] | undefined => {
-  if (previous === current) {
+  if (previous?.status === current.status || unreadAgain(previous, current)) {
     return undefined
   }
 
-  if (current === 'Done' || current === 'Waiting' || current === 'Failed') {
-    return current
-  }
+  const ended = previous?.status === 'Running' || previous?.status === 'Waiting'
 
-  return current === 'Idle' && (previous === 'Running' || previous === 'Waiting')
-    ? 'Done'
-    : undefined
+  return attention(current.status) ?? (current.status === 'Idle' && ended ? 'Done' : undefined)
 }
 
 export const threadAlerts = (
@@ -70,8 +92,8 @@ export const threadAlerts = (
     return []
   }
 
-  return threads.flatMap(({ id, status, archived }) => {
-    const alert = archived ? undefined : alertStatus(previous[id], status)
+  return threads.flatMap(({ id, status, activity, archived }) => {
+    const alert = archived ? undefined : alertStatus(previous[id], { status, activity })
 
     return alert === undefined ? [] : [{ id, status: alert }]
   })

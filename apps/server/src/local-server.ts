@@ -45,6 +45,7 @@ import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { threadOrganizationLayer } from './thread-organization.ts'
 import { localWorkspace } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -183,6 +184,7 @@ const serve = Effect.fnUntraced(function* (database: string) {
     ),
     archive,
     deletion,
+    organization: threadOrganizationLayer.pipe(Layer.provide([catalog, BunServices.layer])),
     accounts: ProviderAccounts.fromControls(provider.accountControls ?? []),
     github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),
     repositories: GitHubRepositories.layer.pipe(

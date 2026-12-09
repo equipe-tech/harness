@@ -5,9 +5,9 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { providerIcon } from '#components/Icon'
 
-import { activityAge } from '../../workspace/components/Sidebar.ts'
 import { threadChangeFailureText } from '../../workspace/components/ThreadArchive.ts'
 import type { ArchiveChange } from '../../workspace/components/ThreadArchive.ts'
+import { activityAge } from '../../workspace/thread-summary.ts'
 
 type ThreadsPage = {
   readonly threads: ReadonlyArray<ThreadSummary>

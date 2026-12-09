@@ -23,9 +23,17 @@ import { content, navigation } from './app-navigation.ts'
 import {
   addedProject,
   appProjectDialog,
+  cancelledProjectRename,
   changedProjectMenu,
+  changedProjectOptions,
   closedProjectSource,
+  editedProjectName,
+  failedProjectRename,
+  openedProjectSettings,
   pickedProjectSource,
+  renamedProject,
+  startedProjectRename,
+  submittedProjectName,
 } from './app-projects.ts'
 import { createdThreadListed, deletionThread, selectedId } from './app-queries.ts'
 import {
@@ -37,6 +45,8 @@ import {
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
+import { threadOrganizationUpdates } from './app-thread-organization.ts'
+import { RenameProject } from './projects/project-commands.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
@@ -83,6 +93,7 @@ import {
   retriedThreadInput,
   updateDraft,
 } from './workspace/thread-draft.ts'
+import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { ownsDrag } from './workspace/width-drag.ts'
 import {
   cancelledResize,
@@ -119,6 +130,16 @@ export const AppNoDeps = AppDef.make({
     PickedProjectSource: pickedProjectSource,
     ClosedProjectSource: closedProjectSource,
     AddedProject: addedProject,
+    ChangedProjectOptions: changedProjectOptions,
+    StartedProjectRename: startedProjectRename,
+    EditedProjectName: editedProjectName,
+    SubmittedProjectName: submittedProjectName,
+    RenamedProject: renamedProject,
+    FailedProjectRename: failedProjectRename,
+    CancelledProjectRename: cancelledProjectRename,
+    OpenedProjectSettings: openedProjectSettings,
+    PickedSettingsProject: ($, { project }) => $.evolve({ settingsProject: project }),
+    ...threadOrganizationUpdates,
     CreatedThread: ($, { id }) =>
       $.evolve({ selected: id, created: id, composing: false, workerPanel: closedPanel }).run(
         RememberThread.make({ id }).pipe(Command.asNoop),
@@ -252,9 +273,10 @@ export const AppNoDeps = AppDef.make({
       }),
     RequestedUnarchive: ($, { id }) =>
       $.model.archives[id]?.sending === true
-        ? $.evolve({ threadOptions: false })
+        ? $.evolve({ threadOptions: false, threadMenu: null })
         : $.evolve({
             threadOptions: false,
+            threadMenu: null,
             archives: (archives) => changedArchive(archives, id, { sending: true, error: null }),
           }).run(
             UnarchiveThread.make({ id }).pipe(
@@ -276,8 +298,8 @@ export const AppNoDeps = AppDef.make({
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
     RequestedDelete: ($, { id }) =>
       $.model.deletion !== null
-        ? $.evolve({ threadOptions: false })
-        : $.evolve({ threadOptions: false, deletion: openedDeletion(id) }).run(
+        ? $.evolve({ threadOptions: false, threadMenu: null })
+        : $.evolve({ threadOptions: false, threadMenu: null, deletion: openedDeletion(id) }).run(
             GetThreadDeletion.make({ id }).pipe(
               Command.match({
                 onSuccess: (impact) => AppMessage.LoadedDeletion({ id, impact }),
@@ -362,13 +384,14 @@ export const AppNoDeps = AppDef.make({
     NudgedRailWidth: ($, { steps }) => $.evolve({ rail: (rail) => nudgedRail(rail, steps) }),
     ChangedPanelOverlay: ($, { overlaid }) => $.evolve({ overlaidPanel: overlaid }),
     OpenedSettings: ($) => $.evolve(openedSettings),
-    PickedSettingsArea: ($, { area }) => $.evolve({ settings: area, panelOpen: false }),
+    PickedSettingsArea: ($, { area }) =>
+      $.evolve({ settings: area, settingsProject: null, panelOpen: false }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedPreferences: ($, { preferences }) =>
       $.evolve({ preferences }).run(...savedPreferences($.model.preferences, preferences)),
     SettledPreferences: ($, { saved }) => $.evolve({ preferencesSaved: saved }),
     ObservedThreads: ($, { threads, preview }) =>
-      $.evolve({ threadStatuses: threadStatuses(threads) }).run(
+      $.evolve({ threadStatuses: threadStatuses(threads, $.model.threadStatuses) }).run(
         ...alertCommands($.model, threads, preview),
       ),
     ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
@@ -459,6 +482,8 @@ export const App = AppNoDeps.pipe(
       UnarchiveThread.layer,
       GetThreadDeletion.layer,
       DeleteThread.layer,
+      RenameProject.layer,
+      ...threadOrganizationLayers,
       settingsLayer,
     ).pipe(Layer.provideMerge(WorkspaceClient.layer)),
   ),

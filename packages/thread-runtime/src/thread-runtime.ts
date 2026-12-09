@@ -23,12 +23,16 @@ import { Context, Data, Effect, FileSystem, Layer, Option, Schema } from 'effect
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
+import { storedProjects } from './saved-projects.ts'
+import type { SavedProject } from './saved-projects.ts'
 import { storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
 import { onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
 import { migrateThreadCatalog } from './thread-catalog-schema.ts'
 import { storedThreadDeletions } from './thread-deletions.ts'
 import type { ThreadDeletions } from './thread-deletions.ts'
+import { storedThreadOrganization } from './thread-organization.ts'
+import type { ThreadOrganization } from './thread-organization.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 import type { ThreadSettingsOpenRun } from './thread-settings.ts'
@@ -75,8 +79,15 @@ export class ThreadCatalog extends Context.Service<
     readonly createdBy: (
       origin: InputId,
     ) => Effect.Effect<Option.Option<ThreadId>, ThreadCatalogError>
-    readonly addProject: (path: string) => Effect.Effect<void, ThreadCatalogError>
+    readonly addProject: (path: string) => Effect.Effect<string | null, ThreadCatalogError>
     readonly projects: Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
+    readonly savedProjects: Effect.Effect<ReadonlyArray<SavedProject>, ThreadCatalogError>
+    readonly renameProject: (path: string, name: string) => Effect.Effect<void, ThreadCatalogError>
+    readonly restoreThreadProject: (id: ThreadId) => Effect.Effect<void, ThreadCatalogError>
+    readonly removeProject: (
+      path: string,
+      at: number,
+    ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
     readonly defaultFolder: Effect.Effect<Option.Option<string>, ThreadCatalogError>
     readonly saveDefaultFolder: (path: string) => Effect.Effect<void, ThreadCatalogError>
     readonly worktrees: (
@@ -96,6 +107,7 @@ export class ThreadCatalog extends Context.Service<
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
     readonly archives: ThreadArchives
     readonly deletions: ThreadDeletions
+    readonly organization: ThreadOrganization
   }
 >()('@harness/thread-runtime/ThreadCatalog') {}
 
@@ -181,6 +193,7 @@ const makeThreadCatalog = Effect.gen(function* () {
 
   const settings = storedThreadSettings(sql)
   const workspaceSettings = storedWorkspaceSettings(sql)
+  const savedProjects = storedProjects(sql)
 
   return ThreadCatalog.of({
     create: ({ project, origin, account, ...thread }) => {
@@ -214,12 +227,11 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.map(Option.map(({ id }) => id)),
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
-    projects: sql<{ readonly path: string }>`
-      SELECT path FROM projects UNION SELECT COALESCE(project, cwd) FROM threads ORDER BY 1
-    `.pipe(
-      Effect.map((rows) => rows.map(({ path }) => path)),
-      Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
-    ),
+    projects: savedProjects.list.pipe(Effect.map((rows) => rows.map(({ path }) => path))),
+    savedProjects: savedProjects.list,
+    renameProject: savedProjects.rename,
+    removeProject: savedProjects.remove,
+    restoreThreadProject: savedProjects.restoreThreadProject,
     defaultFolder: workspaceSettings.defaultFolder,
     saveDefaultFolder: workspaceSettings.saveDefaultFolder,
     worktrees: (project) =>
@@ -231,11 +243,7 @@ const makeThreadCatalog = Effect.gen(function* () {
         Effect.map((rows) => rows.map(({ cwd }) => cwd)),
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
-    addProject: (path) =>
-      sql`INSERT INTO projects (path) VALUES (${path}) ON CONFLICT DO NOTHING`.pipe(
-        Effect.asVoid,
-        Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
-      ),
+    addProject: savedProjects.add,
     markRead: (id, sequence) =>
       markSavedThreadRead(sql, id, sequence).pipe(Effect.mapError(onUpdateError)),
     find: (id) =>
@@ -247,6 +255,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     updateSettings: (id, next) => settings.update(id, next).pipe(Effect.mapError(onSettingsError)),
     archives: storedThreadArchives(sql),
     deletions: storedThreadDeletions(sql),
+    organization: storedThreadOrganization(sql),
   })
 })
 

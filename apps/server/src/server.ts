@@ -34,6 +34,7 @@ import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { ThreadOrganization } from './thread-organization.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
@@ -176,6 +177,7 @@ type ServeOptions = {
   readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
   readonly archive?: Layer.Layer<ThreadArchive, never, ThreadExecution>
   readonly deletion?: Layer.Layer<ThreadDeletion, never, ThreadExecution>
+  readonly organization?: Layer.Layer<ThreadOrganization>
   readonly accounts?: Layer.Layer<ProviderAccounts>
   readonly github?: Layer.Layer<GitHubConnection>
   readonly repositories?: Layer.Layer<GitHubRepositories>
@@ -192,6 +194,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     creation: choose(options.creation, ThreadCreation.readOnly),
     archive: choose(options.archive, ThreadArchive.readOnly),
     deletion: choose(options.deletion, ThreadDeletion.readOnly),
+    organization: choose(options.organization, ThreadOrganization.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
     repositories:
@@ -243,11 +246,20 @@ export const serveWorkspace = (options: ServeOptions) =>
 
     const live = expected !== undefined && options.execution !== undefined
 
-    const { execution, creation, archive, deletion, accounts, github, repositories, projects } =
-      commandLayers(options, live)
+    const layers = commandLayers(options, live)
+    const { execution, creation, archive, deletion, accounts, github, repositories } = layers
 
     const runtime = workspaceHandlers(live).pipe(
-      Layer.provide([creation, archive, deletion, accounts, github, repositories, projects]),
+      Layer.provide([
+        creation,
+        archive,
+        deletion,
+        layers.organization,
+        accounts,
+        github,
+        repositories,
+        layers.projects,
+      ]),
       Layer.provideMerge(execution),
       Layer.provide([
         options.workspace,

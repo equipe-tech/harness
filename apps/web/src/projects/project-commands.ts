@@ -1,4 +1,9 @@
-import { ProjectChoice, ProjectDefaults, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import {
+  ProjectChoice,
+  ProjectDefaults,
+  ProjectName,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 
@@ -16,6 +21,36 @@ export class AddProject extends Command.Service<AddProject>()('projects/AddProje
       const client = yield* WorkspaceClient
 
       return ({ path }) => client.AddProject({ path }).pipe(Effect.mapError(workspaceFailure))
+    }),
+  )
+}
+
+export class RenameProject extends Command.Service<RenameProject>()('projects/RenameProject', {
+  args: { path: Schema.NonEmptyString, name: ProjectName },
+  success: ProjectChoice,
+  error: WorkspaceError,
+  invalidates: () => [ProjectsTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return ({ path, name }) =>
+        client.RenameProject({ path, name }).pipe(Effect.mapError(workspaceFailure))
+    }),
+  )
+}
+
+export class RemoveProject extends Command.Service<RemoveProject>()('projects/RemoveProject', {
+  args: { path: Schema.NonEmptyString },
+  error: WorkspaceError,
+  invalidates: () => [ProjectsTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return ({ path }) => client.RemoveProject({ path }).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }

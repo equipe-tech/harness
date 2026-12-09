@@ -91,6 +91,9 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
           speed: 'standard',
           account: null,
           archivedAt: null,
+          savedTitle: null,
+          projectName: null,
+          pinnedAt: null,
           live: true,
           quota: undefined,
         }

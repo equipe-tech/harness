@@ -21,6 +21,8 @@ import {
   ProjectChoice,
   ProjectDefaults,
   ProjectFolder,
+  ProjectName,
+  ProjectSummary,
   ProjectTarget,
 } from './project-folders.ts'
 import {
@@ -32,6 +34,7 @@ import {
 } from './provider-account.ts'
 import { MeterPercent, Quota } from './provider-quota.ts'
 import { QuestionReply, Questions } from './question.ts'
+import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import {
   RecordedAt,
   RetriedFailure,
@@ -40,6 +43,7 @@ import {
   ThreadSequence,
 } from './thread-event.ts'
 import { inputContent, SubmitThreadInput } from './thread-input.ts'
+import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
 
@@ -69,6 +73,7 @@ export const ThreadSummary = Schema.Struct({
   lastActivityAt: RecordedAt,
   coordinator: Schema.optionalKey(ThreadId),
   archivedAt: Schema.optionalKey(Schema.Natural),
+  pinnedAt: Schema.optionalKey(Schema.Natural),
 })
 
 export type ThreadSummary = typeof ThreadSummary.Type
@@ -212,31 +217,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
   ]),
 }) {}
 
-export const WorktreeOutcome = Schema.TaggedUnion({
-  None: {},
-  Removed: { path: Schema.NonEmptyString },
-  Kept: {
-    path: Schema.NonEmptyString,
-    reason: Schema.Literals(['Shared', 'UncommittedChanges', 'UnreachableCommits', 'Unavailable']),
-  },
-})
-
-export type WorktreeOutcome = typeof WorktreeOutcome.Type
-
-export const WorktreeLoss = Schema.Literals(['UncommittedChanges', 'UnreachableCommits'])
-
-export const ThreadDeletion = Schema.Struct({
-  workers: Schema.Natural,
-  worktree: Schema.NullOr(
-    Schema.Struct({
-      path: Schema.NonEmptyString,
-      state: Schema.Literals(['Removable', 'Shared', 'Unavailable']),
-      losses: Schema.Array(WorktreeLoss),
-    }),
-  ),
-})
-
-export type ThreadDeletion = typeof ThreadDeletion.Type
+export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 
 export class ThreadSettingsError extends Schema.TaggedError<ThreadSettingsError>()(
   'ThreadSettingsError',
@@ -262,6 +243,8 @@ export const UpdateThreadSettings = Schema.Struct({
 export type UpdateThreadSettings = typeof UpdateThreadSettings.Type
 
 export { hasInputContent, SubmitThreadInput, threadInputLength } from './thread-input.ts'
+
+export { ThreadLocation, threadTitleLimit } from './thread-organization.ts'
 
 export const ModelChoice = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -305,7 +288,15 @@ export type CreateThread = typeof CreateThread.Type
 
 export { Checkout, ProjectCheckout } from './checkout.ts'
 
-export { ProjectChoice, ProjectDefaults, ProjectFolder, ProjectTarget } from './project-folders.ts'
+export {
+  ProjectChoice,
+  ProjectDefaults,
+  ProjectFolder,
+  ProjectName,
+  ProjectSummary,
+  ProjectTarget,
+  projectNameLimit,
+} from './project-folders.ts'
 
 export const ThreadOutput = Schema.TaggedUnion({
   EventAppended: { event: ThreadEvent },
@@ -393,6 +384,16 @@ export const WorkspaceRpc = RpcGroup.make(
     success: ProjectChoice,
     error: WorkspaceError,
   }),
+  Rpc.make('ListProjects', { success: Schema.Array(ProjectSummary), error: WorkspaceError }),
+  Rpc.make('RenameProject', {
+    payload: { path: Schema.NonEmptyString, name: ProjectName },
+    success: ProjectChoice,
+    error: WorkspaceError,
+  }),
+  Rpc.make('RemoveProject', {
+    payload: { path: Schema.NonEmptyString },
+    error: WorkspaceError,
+  }),
   Rpc.make('GetProjectDefaults', { success: ProjectDefaults, error: WorkspaceError }),
   Rpc.make('SetDefaultFolder', {
     payload: { path: FolderPath },
@@ -425,6 +426,27 @@ export const WorkspaceRpc = RpcGroup.make(
     error: WorkspaceError,
   }),
   Rpc.make('UnarchiveThread', {
+    payload: { id: ThreadId },
+    error: WorkspaceError,
+  }),
+  Rpc.make('RenameThread', {
+    payload: { id: ThreadId, title: ThreadTitle },
+    error: WorkspaceError,
+  }),
+  Rpc.make('PinThread', {
+    payload: { id: ThreadId, pinned: Schema.Boolean },
+    error: WorkspaceError,
+  }),
+  Rpc.make('MarkThreadUnread', {
+    payload: { id: ThreadId },
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetThreadLocation', {
+    payload: { id: ThreadId },
+    success: ThreadLocation,
+    error: WorkspaceError,
+  }),
+  Rpc.make('RevealThreadFolder', {
     payload: { id: ThreadId },
     error: WorkspaceError,
   }),

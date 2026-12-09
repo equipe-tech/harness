@@ -27,8 +27,8 @@ import {
   threadAlerts,
 } from './settings/thread-alerts.ts'
 import type { ObservedThread } from './settings/thread-alerts.ts'
-import { isArchived, isWorker } from './workspace/components/Sidebar.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
+import { isArchived, isWorker } from './workspace/thread-summary.ts'
 
 const changedPreferences = (preferences: Preferences) =>
   AppMessage.ChangedPreferences({ preferences })
@@ -41,6 +41,7 @@ export const settingsLayer = Layer.mergeAll(
 
 export const openedSettings = {
   settings: 'Appearance',
+  settingsProject: null,
   search: null,
   panelOpen: false,
   threadOptions: false,
@@ -109,7 +110,10 @@ const workspacePage = (
 ) => {
   switch (area) {
     case 'Projects':
-      return ProjectsPage(h, { props: { live } })
+      return ProjectsPage(h, {
+        props: { live, project: state.settingsProject },
+        onEmit: { OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }) },
+      })
     case 'Usage':
       return UsagePage(h, { props: { now: state.sidebarNow } })
     case 'Threads':

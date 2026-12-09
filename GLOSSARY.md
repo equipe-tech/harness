@@ -67,6 +67,14 @@ _Avoid_: Feature flag
 A workspace that Harness manages, rooted at one directory on the machine.
 _Avoid_: Repository, workspace
 
+**Project name**:
+The label of a project in the sidebar, New chat, and Settings. It defaults to the folder name, and renaming it never moves the folder.
+_Avoid_: Folder name, alias
+
+**Project removal**:
+Hiding a project and its threads from Harness without changing the folder. Adding the folder again restores both.
+_Avoid_: Project deletion
+
 **Project source**:
 A way to add a project: create a new folder, clone a GitHub repository, or open a folder on the server machine.
 _Avoid_: Import, origin
@@ -117,7 +125,11 @@ _Avoid_: Survey, questionnaire
 The thread's current state projected from its history, live run owner, and read sequence. The states are running, waiting, failed, done, and idle.
 
 **Read sequence**:
-The highest thread event sequence a client has acknowledged seeing. It does not move backward.
+The highest thread event sequence a client has acknowledged seeing. Only Mark as unread moves it backward, to zero.
+
+**Pinned thread**:
+A coordinator that the sidebar lists first in its project, ordered by pin time.
+_Avoid_: Favorite, starred thread
 
 **Live run owner**:
 A Harness process currently executing a run. A process that retains a paused run is not a live run owner.

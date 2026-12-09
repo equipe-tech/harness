@@ -1,17 +1,20 @@
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { migrateSavedProjects } from './saved-projects.ts'
 import { migrateThreadArchives } from './thread-archives.ts'
+import { migrateThreadOrganization } from './thread-organization.ts'
 import { migrateWorkspaceSettings } from './workspace-settings.ts'
 
 export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const schemaReady = sql`
       SELECT 1
-      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at')) = 6
+      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at')) = 8
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'workspace_settings')) = 4
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
+        AND (SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('name', 'removed_at')) = 2
     `.pipe(Effect.map((rows) => rows.length > 0))
 
     if (!(yield* schemaReady)) {
@@ -32,7 +35,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
             ) WITHOUT ROWID
           `
 
-          yield* sql`CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID`
+          yield* migrateSavedProjects(sql)
 
           const columns = yield* sql<{
             readonly name: string
@@ -63,6 +66,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           yield* migrateThreadArchives(sql, named('archived_at'))
 
           yield* migrateWorkspaceSettings(sql)
+
+          yield* migrateThreadOrganization(sql, named)
 
           if (named('tool_mode')) {
             yield* sql`ALTER TABLE threads DROP COLUMN tool_mode`

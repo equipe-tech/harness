@@ -1,17 +1,20 @@
-import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Clock, Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { badgeClass } from '#components/Badge'
-import { buttonClass } from '#components/Button'
-import { icon, providerIcon } from '#components/Icon'
+import { icon } from '#components/Icon'
 import { inputClass } from '#components/Input'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
+import { projectHeading } from '../../projects/components/ProjectHeading.ts'
 import { sourceButtons, sourcesMenu } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
+import type { InlineRename } from '../inline-rename.ts'
+import { isArchived, isWorker, pinnedFirst } from '../thread-summary.ts'
+import { threadRow } from './ThreadRow.ts'
+import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
 
 export const SidebarView = Schema.Literals(['Threads', 'Activity', 'Archived'])
 
@@ -21,30 +24,34 @@ export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
   Stream.repeat(Schedule.spaced('2 seconds')),
 )
 
-type SidebarState = {
+type SidebarState = ThreadRowState & {
   readonly view: SidebarView
-  readonly sidebarNow: number | null
-  readonly selected: ThreadId | null
   readonly collapsed: ReadonlyArray<string>
   readonly search: string | null
   readonly panelOpen: boolean
   readonly projectMenu: boolean
   readonly noProjects: boolean
+  readonly projectOptions: string | null
+  readonly projectRename: InlineRename | null
 }
 
-type Actions<M> = {
-  readonly pickedThread: (id: ThreadId) => M
+type Actions<M> = ThreadRowActions<M> & {
   readonly switchedView: (view: SidebarView) => M
   readonly toggledProject: (project: string) => M
   readonly changedSearch: (search: string) => M
   readonly toggledSearch: M
   readonly closedSidebar: M
   readonly startedChat: M | false
-  readonly archivedThread: ((id: ThreadId) => M) | false
-  readonly unarchivedThread: ((id: ThreadId) => M) | false
   readonly openedSettings: M
   readonly changedProjectMenu: (open: boolean) => M
   readonly pickedProjectSource: ((source: ProjectSource) => M) | false
+  readonly startedProjectChat: ((project: string) => M) | false
+  readonly changedProjectOptions: (project: string, open: boolean) => M
+  readonly startedProjectRename: ((project: string, name: string) => M) | false
+  readonly openedProjectSettings: (project: string) => M
+  readonly editedProjectName: (name: string) => M
+  readonly submittedProjectName: M
+  readonly cancelledProjectRename: M
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -56,39 +63,6 @@ const statuses: ReadonlyArray<ThreadSummary['status']> = [
   'Done',
   'Idle',
 ]
-
-export const isWorker = (thread: ThreadSummary) => thread.coordinator !== undefined
-
-export const isArchived = (thread: ThreadSummary) => thread.archivedAt !== undefined
-
-export const activityAge = (timestamp: number, now: number) => {
-  const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
-
-  if (seconds < 60) {
-    return `${seconds}s`
-  }
-
-  const minutes = Math.floor(seconds / 60)
-
-  if (minutes < 60) {
-    return `${minutes}m`
-  }
-
-  const hours = Math.floor(minutes / 60)
-
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
-}
-
-const rowAge = <M>(h: Html.H<M>, thread: ThreadSummary, now: number | null) =>
-  thread.lastActivityAt !== null &&
-  now !== null &&
-  h.span.class('row-age').children(activityAge(thread.lastActivityAt, now))
-
-const avatar = <M>(h: Html.H<M>, thread: ThreadSummary) =>
-  h.span
-    .class('avatar')
-    .attr('aria-hidden', 'true')
-    .children(thread.projectName.slice(0, 1).toUpperCase())
 
 const shortcut = <M>(h: Html.H<M>, name: 'New chat' | 'Search', enabled: false | M) => {
   const search = name === 'Search'
@@ -115,66 +89,17 @@ const shortcut = <M>(h: Html.H<M>, name: 'New chat' | 'Search', enabled: false |
   )
 }
 
-const openRun = (thread: ThreadSummary) =>
-  thread.status === 'Running' || thread.status === 'Waiting'
-
-const rowAction = <M>(h: Html.H<M>, thread: ThreadSummary, actions: Actions<M>) => {
-  const archived = isArchived(thread)
-  const change = archived ? actions.unarchivedThread : actions.archivedThread
-
-  if (change === false || (!archived && openRun(thread))) {
-    return null
-  }
-
-  const label = archived ? 'Unarchive thread' : 'Archive thread'
-
-  return h.span.class('row-actions').children(
-    h.button
-      .class(`row-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`)
-      .attrs({
-        type: 'button',
-        'aria-label': `${archived ? 'Unarchive' : 'Archive'} ${thread.title}`,
-        title: label,
-      })
-      .on('click', change(thread.id))
-      .children(icon(h, archived ? 'unarchive' : 'archive')),
-  )
-}
-
-const threadRow = <M>(
-  h: Html.H<M>,
-  thread: ThreadSummary,
-  state: SidebarState,
-  actions: Actions<M>,
-  tree: boolean,
-) =>
-  h.li
-    .key(thread.id)
-    .class(tree ? 'tree-row' : 'activity-row')
-    .children(
-      h.button
-        .class('thread-row')
-        .attrs({
-          type: 'button',
-          'aria-current': state.selected === thread.id ? 'true' : 'false',
-          'data-status': thread.status,
-          title: `${thread.title} (${thread.projectName}, ${threadStatusLabel[thread.status]})`,
-        })
-        .on('click', actions.pickedThread(thread.id))
-        .children(
-          tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
-          providerIcon(h, thread.provider),
-          h.span.class('thread-title').children(thread.title),
-          ...(tree
-            ? [
-                thread.status === 'Idle'
-                  ? rowAge(h, thread, state.sidebarNow)
-                  : threadStatus(h, thread.status),
-              ]
-            : [rowAge(h, thread, state.sidebarNow), avatar(h, thread)]),
-        ),
-      rowAction(h, thread, actions),
-    )
+const projectHeadingActions = <M>(actions: Actions<M>, project: string, name: string) => ({
+  toggled: actions.toggledProject(project),
+  startedChat: actions.startedProjectChat !== false && actions.startedProjectChat(project),
+  changedMenu: (open: boolean) => actions.changedProjectOptions(project, open),
+  startedRename:
+    actions.startedProjectRename !== false && actions.startedProjectRename(project, name),
+  openedSettings: actions.openedProjectSettings(project),
+  editedName: actions.editedProjectName,
+  submittedName: actions.submittedProjectName,
+  cancelledRename: actions.cancelledProjectRename,
+})
 
 const projects = <M>(
   h: Html.H<M>,
@@ -219,16 +144,20 @@ const projects = <M>(
         .key(project)
         .class('project')
         .children(
-          h.button
-            .class('project-row')
-            .attrs({ type: 'button', 'aria-expanded': `${!collapsed}`, title: first.projectName })
-            .on('click', actions.toggledProject(project))
-            .children(
-              avatar(h, first),
-              h.span.class('thread-title').children(first.projectName),
-              collapsed && h.span.class('sidebar-count').children(String(threads.length)),
-            ),
-          !collapsed && h.ul(threads.map((thread) => threadRow(h, thread, state, actions, true))),
+          projectHeading(
+            h,
+            {
+              project,
+              name: first.projectName,
+              collapsed,
+              count: threads.length,
+              menuOpen: state.projectOptions === project,
+              rename: state.projectRename?.target === project ? state.projectRename : null,
+            },
+            projectHeadingActions(actions, project, first.projectName),
+          ),
+          !collapsed &&
+            h.ul(pinnedFirst(threads).map((thread) => threadRow(h, thread, state, actions, true))),
         )
     }),
   )

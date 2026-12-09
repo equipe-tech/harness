@@ -3,11 +3,11 @@ import { test } from 'bun:test'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
+import { issued } from './app-scene.test-utils.ts'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
@@ -73,7 +73,6 @@ const heading = (name: string) => HtmlLocator.role('heading', { name })
 const archiveOption = HtmlLocator.role('menuitem', { name: 'Archive' })
 const unarchiveOption = HtmlLocator.role('menuitem', { name: 'Unarchive' })
 const openOptions = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
-const archivedStatus = Locator.and(HtmlLocator.role('status'), Locator.className('archived-notice'))
 
 test('lists an archived thread only in the Archived view and keeps its composer to unarchive it', () => {
   scene(archivedId)
@@ -84,8 +83,6 @@ test('lists an archived thread only in the Archived view and keeps its composer 
     .toExist()
     .expect(sidebarRow('Fix the composer'))
     .toBeAbsent()
-    .expect(archivedStatus)
-    .toHaveText('This thread is archived. Send a message to unarchive it.')
     .expect(draft)
     .toExist()
     .childEmit(Menu, 'thread-options', openOptions)
@@ -97,7 +94,7 @@ test('lists an archived thread only in the Archived view and keeps its composer 
     .expectExact(UnarchiveThread)
 })
 
-test('archives the selected thread from Thread options and states that its worktree was removed', () => {
+test('archives the selected thread from Thread options', () => {
   scene(id)
     .childEmit(Menu, 'thread-options', openOptions)
     .expect(archiveOption)
@@ -106,10 +103,8 @@ test('archives the selected thread from Thread options and states that its workt
     .expectExact(ArchiveThread)
     .resolve(ArchiveThread, { _tag: 'Removed', path: '/work/worktrees/fix-the-composer' })
     .loaded('thread', detail({ ...summary, archivedAt: 2000 }))
-    .expect(archivedStatus)
-    .toHaveText(
-      'This thread is archived. Send a message to unarchive it. Harness removed its worktree and restores it when you send a message.',
-    )
+    .expect(draft)
+    .toExist()
 })
 
 test('archives a sidebar row in place and opens the thread when the server refuses', () => {
@@ -138,10 +133,6 @@ const deletionDialog = HtmlLocator.role('alertdialog', { name: 'Delete this thre
 const deleteButton = HtmlLocator.role('button', { name: 'Delete thread' })
 const confirmDelete = Locator.inside(deletionDialog, deleteButton)
 const worktreePath = '/work/worktrees/fix-the-composer'
-const noop = Component.noop
-
-const issued = <A, E, R>(command: Command.Unmatched<A, E, R, 'Effect'>) =>
-  command.pipe(Command.match({ onSuccess: () => noop, onFailure: () => noop }))
 
 const openDeletion = () =>
   scene(id)

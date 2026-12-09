@@ -54,6 +54,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0044](0044-add-projects-from-sources-with-a-server-default-folder.md) | Add projects from sources with a server default folder | Accepted |
 | [0045](0045-clone-github-repositories-through-the-gh-cli.md) | Clone GitHub repositories through the gh CLI | Accepted |
 | [0046](0046-create-projects-with-an-optional-github-repository.md) | Create projects with an optional GitHub repository | Accepted |
+| [0047](0047-name-and-remove-projects-and-organize-threads.md) | Name and remove projects and organize threads from the sidebar | Accepted |
 
 ## When to write an ADR
 

@@ -26,11 +26,7 @@ import type { ImageControls } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
-import {
-  archivedNotice,
-  threadChangeFailureText,
-  idleArchiveChange,
-} from './workspace/components/ThreadArchive.ts'
+import { threadChangeFailureText, idleArchiveChange } from './workspace/components/ThreadArchive.ts'
 import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { idleSettingsSave, settingsFailureText } from './workspace/components/ThreadModelMenu.ts'
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
@@ -276,10 +272,7 @@ const threadArea = (
   const live = isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
 
-  const slots =
-    data.archivedAt === undefined
-      ? workerSlots(h, mentions.workers, state)
-      : { above: archivedNotice(h, archive) }
+  const slots = data.archivedAt === undefined ? workerSlots(h, mentions.workers, state) : {}
 
   const question = pendingQuestion(data)
   const stop = state.stops[data.id] ?? idleStop

@@ -1,0 +1,26 @@
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+
+export const isWorker = (thread: ThreadSummary) => thread.coordinator !== undefined
+
+export const isArchived = (thread: ThreadSummary) => thread.archivedAt !== undefined
+
+export const activityAge = (timestamp: number, now: number) => {
+  const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
+
+  if (seconds < 60) {
+    return `${seconds}s`
+  }
+
+  const minutes = Math.floor(seconds / 60)
+
+  if (minutes < 60) {
+    return `${minutes}m`
+  }
+
+  const hours = Math.floor(minutes / 60)
+
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
+}
+
+export const pinnedFirst = (threads: ReadonlyArray<ThreadSummary>) =>
+  threads.toSorted((left, right) => (right.pinnedAt ?? -1) - (left.pinnedAt ?? -1))

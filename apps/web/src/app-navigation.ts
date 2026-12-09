@@ -12,6 +12,7 @@ import type { AppModel } from './app-state.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarView } from './workspace/components/Sidebar.ts'
+import type { ThreadAction } from './workspace/thread-organization.ts'
 
 const sidebarActions = (preview: boolean) => ({
   pickedThread: (id: ThreadId) => AppMessage.PickedThread({ id }),
@@ -27,6 +28,24 @@ const sidebarActions = (preview: boolean) => ({
   changedProjectMenu: (open: boolean) => AppMessage.ChangedProjectMenu({ open }),
   pickedProjectSource:
     !preview && ((source: ProjectSource) => AppMessage.PickedProjectSource({ source })),
+  startedProjectChat: !preview && ((project: string) => AppMessage.StartedChat({ project })),
+  changedProjectOptions: (project: string, open: boolean) =>
+    AppMessage.ChangedProjectOptions({ project, open }),
+  startedProjectRename:
+    !preview &&
+    ((project: string, name: string) => AppMessage.StartedProjectRename({ project, name })),
+  openedProjectSettings: (project: string) => AppMessage.OpenedProjectSettings({ project }),
+  editedProjectName: (name: string) => AppMessage.EditedProjectName({ name }),
+  submittedProjectName: AppMessage.SubmittedProjectName(),
+  cancelledProjectRename: AppMessage.CancelledProjectRename(),
+  deletedThread: !preview && ((id: ThreadId) => AppMessage.RequestedDelete({ id })),
+  changedThreadMenu:
+    !preview && ((id: ThreadId, open: boolean) => AppMessage.ChangedThreadMenu({ id, open })),
+  pickedThreadAction: (id: ThreadId, action: ThreadAction) =>
+    AppMessage.PickedThreadAction({ id, action }),
+  editedThreadTitle: (title: string) => AppMessage.EditedThreadTitle({ title }),
+  submittedThreadTitle: AppMessage.SubmittedThreadTitle(),
+  cancelledThreadRename: AppMessage.CancelledThreadRename(),
 })
 
 type Queries = {

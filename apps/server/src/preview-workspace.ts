@@ -217,6 +217,9 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
       speed: null,
       account: null,
       archivedAt: null,
+      savedTitle: null,
+      projectName: null,
+      pinnedAt: null,
       live: false,
       quota: undefined,
     }),
@@ -242,7 +245,9 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   },
 })
 
-const previewProjects = ['serra-corretora', 'vetor-jurimetria', 'atlas-api'].map(projectChoice)
+const previewProjects = ['serra-corretora', 'vetor-jurimetria', 'atlas-api'].map((path) =>
+  projectChoice(path),
+)
 
 const previewFolders: ReadonlyArray<ProjectFolder> = [
   { name: 'billing-svc', path: '~/repos/billing-svc', git: true, branch: 'main', added: false },
@@ -339,6 +344,12 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
     )
   },
   add: (path) => Effect.succeed(projectChoice(path.replace(/\/+$/u, ''))),
+  list: Effect.succeed(
+    previewProjects.map((project) => ({ ...project, shown: `~/Workspaces/${project.name}` })),
+  ),
+  rename: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+  remove: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+  restoreThreadProject: () => Effect.void,
   defaults: Effect.succeed({ host: 'nothing', folder: '~/Workspaces' }),
   setDefaultFolder: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   inspect: (path) =>

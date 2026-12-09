@@ -516,3 +516,45 @@ test('adds workspace settings to a current catalog and keeps its saved threads',
 
   expect(Option.getOrThrow(result.thread)).toMatchObject({ cwd: '/project' })
 })
+
+test('upgrades a catalog saved before project names and keeps its saved projects', async () => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-' })
+      const filename = join(directory, 'threads.sqlite')
+      const catalog = threadCatalogLayer(filename)
+
+      yield* Effect.flatMap(ThreadCatalog, (threads) => threads.projects).pipe(
+        Effect.provide(catalog),
+      )
+
+      {
+        using db = new Database(filename)
+
+        for (const statement of [
+          'ALTER TABLE projects DROP COLUMN name',
+          'ALTER TABLE projects DROP COLUMN removed_at',
+          'ALTER TABLE threads DROP COLUMN title',
+          'ALTER TABLE threads DROP COLUMN pinned_at',
+          "INSERT INTO projects (path) VALUES ('/kept'), ('/removed')",
+        ]) {
+          db.run(statement)
+        }
+      }
+
+      yield* Effect.flatMap(ThreadCatalog, (threads) =>
+        Effect.andThen(
+          threads.renameProject('/kept', 'Kept'),
+          threads.removeProject('/removed', 1),
+        ),
+      ).pipe(Effect.provide(catalog))
+
+      return yield* Effect.flatMap(ThreadCatalog, (threads) => threads.savedProjects).pipe(
+        Effect.provide(catalog),
+      )
+    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
+  )
+
+  expect(result).toEqual([{ path: '/kept', name: 'Kept' }])
+})

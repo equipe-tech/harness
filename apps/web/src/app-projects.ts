@@ -1,11 +1,21 @@
 import type { ProjectChoice } from '@harness/contracts/workspace-rpc'
+import { Command } from 'effect/ui'
 
 import { startedChat } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import { openedSettings } from './app-settings.ts'
 import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { projectSourceDialog } from './projects/components/ProjectSourceDialog.ts'
+import { RenameProject } from './projects/project-commands.ts'
+import {
+  editedRename,
+  failedRename,
+  renamedTo,
+  settledRename,
+  startedRename,
+} from './workspace/inline-rename.ts'
 
 export const changedProjectMenu = AppDef.update('ChangedProjectMenu', ($, { open }) =>
   $.evolve({ projectMenu: open }),
@@ -24,6 +34,68 @@ export const addedProject = AppDef.update('AddedProject', ($, { project }) =>
     ($) => $.evolve({ projectSource: null }),
     ($) => startedChat($, AppMessage.StartedChat({ project: project.path })),
   ),
+)
+
+export const changedProjectOptions = AppDef.update(
+  'ChangedProjectOptions',
+  ($, { project, open }) =>
+    $.evolve({
+      projectOptions: (current) => (open ? project : current === project ? null : current),
+    }),
+)
+
+export const startedProjectRename = AppDef.update('StartedProjectRename', ($, { project, name }) =>
+  $.evolve({ projectOptions: null, projectRename: startedRename(project, name) }),
+)
+
+export const editedProjectName = AppDef.update('EditedProjectName', ($, { name }) =>
+  $.evolve({ projectRename: (rename) => editedRename(rename, name) }),
+)
+
+export const submittedProjectName = AppDef.update('SubmittedProjectName', ($) => {
+  const rename = $.model.projectRename
+
+  if (rename === null || rename.saving) {
+    return $.model
+  }
+
+  const name = renamedTo(rename)
+
+  if (name === null) {
+    return $.evolve({ projectRename: null })
+  }
+
+  const project = rename.target
+
+  return $.evolve({ projectRename: { ...rename, saving: true, error: null } }).run(
+    RenameProject.make({ path: project, name }).pipe(
+      Command.match({
+        onSuccess: () => AppMessage.RenamedProject({ project }),
+        onFailure: ({ reason }) => AppMessage.FailedProjectRename({ project, reason }),
+      }),
+    ),
+  )
+})
+
+export const renamedProject = AppDef.update('RenamedProject', ($, { project }) =>
+  $.evolve({ projectRename: (rename) => settledRename(rename, project) }),
+)
+
+export const failedProjectRename = AppDef.update('FailedProjectRename', ($, { project, reason }) =>
+  $.evolve({ projectRename: (rename) => failedRename(rename, project, reason) }),
+)
+
+export const cancelledProjectRename = AppDef.update('CancelledProjectRename', ($) =>
+  $.model.projectRename?.saving === true ? $.model : $.evolve({ projectRename: null }),
+)
+
+export const openedProjectSettings = AppDef.update('OpenedProjectSettings', ($, { project }) =>
+  $.evolve({
+    ...openedSettings,
+    settings: 'Projects',
+    settingsProject: project,
+    projectOptions: null,
+  }),
 )
 
 export const appProjectDialog = (h: H, state: Pick<AppModel, 'projectSource'>) =>
