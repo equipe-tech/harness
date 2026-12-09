@@ -1,4 +1,4 @@
-import type { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
@@ -105,7 +105,7 @@ export const clientInputRejection = (
   return thread.value.archivedAt === null ? undefined : new WorkspaceError({ reason: 'Archived' })
 }
 
-export const workerAccount = (
+const workerAccount = (
   database: string,
   thread: Pick<SavedThread, 'coordinator' | 'model'>,
   account: string | undefined,
@@ -177,7 +177,7 @@ export const acceptedInput = (database: string, request: SubmitThreadInput) =>
 
 const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
 
-export const attemptMentions = (
+const attemptMentions = (
   fs: FileSystem.FileSystem,
   home: string,
   thread: SavedThread,
@@ -187,7 +187,7 @@ export const attemptMentions = (
     ? resolveSkillMentions(fs, thread.cwd, home, request.mentions ?? [])
     : Effect.succeed(mentions)
 
-export const submitInput = (
+const submitInput = (
   loop: AgentLoop['Service'],
   request: SubmitThreadInput,
   {
@@ -214,3 +214,45 @@ export const submitInput = (
         AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
       }),
     )
+
+export const runAttempt =
+  (database: string, fs: FileSystem.FileSystem, home: string) =>
+  (current: Attempt, thread: SavedThread) =>
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      if (current._tag === 'Continuation') {
+        yield* Deferred.succeed(current.started, undefined)
+
+        yield* loop.run(current.id)
+
+        return
+      }
+
+      const { request, accepted, account } = current
+
+      if (thread.archivedAt !== null) {
+        return yield* new WorkspaceError({ reason: 'Archived' })
+      }
+
+      const prior = yield* savedReceipt(database, request)
+
+      if (Option.isSome(prior)) {
+        yield* Deferred.succeed(accepted, prior.value.inputId)
+
+        if (prior.value.resumesAnswer) {
+          yield* loop.run(request.id)
+        }
+
+        return
+      }
+
+      const id = yield* submitInput(loop, request, {
+        account: yield* workerAccount(database, thread, account),
+        mentions: yield* attemptMentions(fs, home, thread, current),
+      })
+
+      yield* Deferred.succeed(accepted, id)
+
+      yield* loop.run(request.id)
+    })

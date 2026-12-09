@@ -38,25 +38,24 @@ import {
   Option,
   Queue,
   Stream,
+  SubscriptionRef,
 } from 'effect'
 
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   acceptedInput,
-  attemptMentions,
   cancelledBy,
   clientInputRejection,
   isAnswered,
   joinAttempt,
   reject,
   rejection,
+  runAttempt,
   savedEvents,
   savedReceipt,
   storedThread,
-  submitInput,
   threadOf,
-  workerAccount,
 } from './thread-attempt.ts'
 import type { Attempt } from './thread-attempt.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
@@ -85,6 +84,7 @@ export class ThreadExecution extends Context.Service<
       request: UpdateThreadSettings,
     ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
     readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
+    readonly working: Stream.Stream<boolean>
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
@@ -99,6 +99,7 @@ export class ThreadExecution extends Context.Service<
     follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     closeCommandSessions: () => Effect.void,
+    working: Stream.make(false),
   })
 }
 
@@ -129,6 +130,15 @@ export const threadExecutionLayer = <E>(
       const wakes = new Set<ThreadId>()
       const outputs = makeThreadOutputs()
       const changes = makeThreadChanges()
+      const attempt = runAttempt(database, fs, home)
+      const executions = yield* SubscriptionRef.make(0)
+
+      const counted = <A, E, R>(execution: Effect.Effect<A, E, R>) =>
+        Effect.acquireUseRelease(
+          SubscriptionRef.update(executions, (count) => count + 1),
+          () => execution,
+          () => SubscriptionRef.update(executions, (count) => count - 1),
+        )
 
       const observe: RunObserver['Service'] = (output) => {
         outputs.observe(output)
@@ -176,46 +186,6 @@ export const threadExecutionLayer = <E>(
           )
 
           return Context.merge(built, provider)
-        })
-
-      const attempt = (current: Attempt, thread: SavedThread) =>
-        Effect.gen(function* () {
-          const loop = yield* AgentLoop
-
-          if (current._tag === 'Continuation') {
-            yield* Deferred.succeed(current.started, undefined)
-
-            yield* loop.run(current.id)
-
-            return
-          }
-
-          const { request, accepted, account } = current
-
-          if (thread.archivedAt !== null) {
-            return yield* new WorkspaceError({ reason: 'Archived' })
-          }
-
-          const prior = yield* savedReceipt(database, request)
-
-          if (Option.isSome(prior)) {
-            yield* Deferred.succeed(accepted, prior.value.inputId)
-
-            if (prior.value.resumesAnswer) {
-              yield* loop.run(request.id)
-            }
-
-            return
-          }
-
-          const id = yield* submitInput(loop, request, {
-            account: yield* workerAccount(database, thread, account),
-            mentions: yield* attemptMentions(fs, home, thread, current),
-          })
-
-          yield* Deferred.succeed(accepted, id)
-
-          yield* loop.run(request.id)
         })
 
       const settle = (
@@ -285,6 +255,7 @@ export const threadExecutionLayer = <E>(
                 Effect.provideContext(context),
                 Effect.exit,
                 Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
+                counted,
               ),
             ).pipe(
               Effect.catchTag('ThreadLockError', () =>
@@ -494,6 +465,10 @@ export const threadExecutionLayer = <E>(
           Effect.forEach(ids, Context.get(tools, CommandSessions).closeThread, {
             discard: true,
           }),
+        working: SubscriptionRef.changes(executions).pipe(
+          Stream.map((count) => count > 0),
+          Stream.changes,
+        ),
       })
     }),
   )

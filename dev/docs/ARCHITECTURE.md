@@ -39,6 +39,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0036](adr/0036-connect-several-accounts-per-provider.md) | Each provider connects several accounts, and a run moves to another account at the usage limit | Accepted |
 | [0040](adr/0040-carry-mentions-as-ranges-over-the-input-text.md) | User input carries typed mentions as ranges over its exact text | Accepted |
 | [0041](adr/0041-mention-skills-by-name-and-store-the-resolved-path.md) | A skill mention stores the `SKILL.md` path that the server resolves at submission | Accepted |
+| [0043](adr/0043-hold-a-sleep-inhibitor-while-executions-run.md) | The server holds a sleep inhibitor while executions run | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018.
 
@@ -56,7 +57,7 @@ harness CLI ─────────socket RPC────┘        │     
 | Component | Responsibility |
 | --- | --- |
 | `packages/contracts` | Shared thread identifiers, turn items, thread events, RPC schemas, and the paths of the server state files |
-| `apps/server` | Serves the web app and the RPC surface over loopback for the browser and over a private Unix socket for the CLI, reads saved threads, and owns every execution. Holds the ownership lock of its database and publishes the server state files. Authenticates the CLI by its access token and each browser by a signed session from a pairing link. Streams the events and text deltas of a thread to followers. Reconciles delegated tasks from thread histories: creates a worker thread for each new task, submits the input of each worker call, continues a coordinator when a worker replies, and stops workers with their coordinator |
+| `apps/server` | Serves the web app and the RPC surface over loopback for the browser and over a private Unix socket for the CLI, reads saved threads, and owns every execution. Holds the ownership lock of its database and publishes the server state files. Authenticates the CLI by its access token and each browser by a signed session from a pairing link. Streams the events and text deltas of a thread to followers. Reconciles delegated tasks from thread histories: creates a worker thread for each new task, submits the input of each worker call, continues a coordinator when a worker replies, and stops workers with their coordinator. Holds a sleep inhibitor while executions run |
 | `packages/agent-loop` | Builds model requests from the SQLite event log, runs tool calls as their items close, delivers input, and recovers after restart. Parks a run for a question or for worker calls, and collects each worker reply from the worker's history. Compacts the history before a model request with a compiled summary. Retries a model request that fails for a transient reason |
 | Code mode | Runs each `exec` cell in a QuickJS worker. The agent loop owns the cell across requests and dispatches nested calls through the same tool pipeline |
 | `packages/tools` | File and command operations that run without approvals or an OS sandbox. `read`, `search`, and `files` share the run lock. `apply_patch`, `exec_command`, and nonempty `write_stdin` calls take it exclusively. Empty polls take no lock. `recall` reads the stored events of the calling thread and takes no lock. A file mutation service coordinates patches across threads and across Harness processes. `CommandSessions` owns thread-scoped processes across runs and records their opening and closure in the thread history. Orchestration tools are a later step |
@@ -83,6 +84,10 @@ The server writes a new access token for the CLI to `threads.sqlite.access-token
 The server takes a per-thread file lock for each execution. The lock file sits next to the canonical database path, so a symlinked database shares the same lock. Harness leaves the file in place after release so later processes always lock the same file.
 
 The server takes patch locks through lock files in `patch-locks`, next to the canonical database path. A patch waits up to 30 seconds for a patch in another process that shares a path or file identity, then fails. See [ADR-0029](adr/0029-share-patch-locks-across-processes.md).
+
+### Keeping the machine awake
+
+`ThreadExecution` counts the executions that run inside `trackThreadRun` and exposes `working`, which is true while the count is above zero. A pending user question, the hold after a provider failure, and command sessions that outlive a run do not count. When `working` turns true, `harness server` starts `caffeinate -i -w <pid>` on macOS or `systemd-inhibit --what=sleep` around `tail --pid=<pid>` on Linux. It stops the process 60 seconds after `working` turns false, and a run that starts inside that grace keeps the same process. The process exits on its own when the server dies. On Linux, the lock also refuses a Sleep request that does not override inhibitors until the hold ends. A failed or exited inhibitor logs a warning and restarts with a backoff from 5 seconds up to 10 minutes. The preview server holds nothing. See [ADR-0043](adr/0043-hold-a-sleep-inhibitor-while-executions-run.md).
 
 ### A terminal run
 
@@ -306,6 +311,7 @@ The [Effect UI practices](best_practices/effect-ui.md#project-structure) define 
 ## Reference implementations
 
 - [T3 Code at `0353e27`](https://github.com/pingdotgg/t3code/tree/0353e276be35d8ab1a84d0d009db8c5bb7388cdd): the run timeline, the transactional outbox that ADR-0031 rejects, and the pairing link of ADR-0042.
+- [T3 Code at `c4c0b71`](https://github.com/pingdotgg/t3code/blob/c4c0b716c2e144c3f8a0ddedd4dbe8a0d19fd616/apps/server/src/background/KeepAwake.ts) (MIT): the release grace of the sleep inhibitor and the `caffeinate` and `systemd-inhibit` commands that ADR-0043 adopts.
 - [Orca at `594fe53`](https://github.com/stablyai/orca/tree/594fe53b6e3afc3cdab79367dbd6e4c0ef7834b1): worktrees, and the tasks, dispatches, and mailboxes that ADR-0031 rejects. Also the route of worker questions and messages through the coordinator.
 - [pi at `d1b37c4`](https://github.com/earendil-works/pi/tree/d1b37c4a9e473203244dec74d1beb49cf35bf85a): the agent loop, compaction, and the Codex provider.
 - [Codex at `d67d903`](https://github.com/openai/codex/tree/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd): tool dispatch during the stream, interrupts, phased compaction, and code mode.

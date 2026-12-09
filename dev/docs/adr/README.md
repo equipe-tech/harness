@@ -50,6 +50,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0040](0040-carry-mentions-as-ranges-over-the-input-text.md) | Carry mentions as ranges over the input text | Accepted |
 | [0041](0041-mention-skills-by-name-and-store-the-resolved-path.md) | Mention skills by name and store the resolved path | Accepted |
 | [0042](0042-pair-the-browser-with-a-one-time-link.md) | Pair the browser with a one-time link | Accepted |
+| [0043](0043-hold-a-sleep-inhibitor-while-executions-run.md) | Hold a sleep inhibitor while executions run | Accepted |
 
 ## When to write an ADR
 

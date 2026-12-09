@@ -33,6 +33,7 @@ import {
 
 import { sessionKeyLength } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
+import { keepAwake } from './keep-awake.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { localProjectFolders } from './project-folders.ts'
@@ -41,7 +42,7 @@ import { serveWorkspace } from './server.ts'
 import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
-import { threadExecutionLayer } from './thread-execution.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { localWorkspace } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -168,6 +169,9 @@ const serve = Effect.fnUntraced(function* (database: string) {
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     execution: threadExecutionLayer(database, liveProviders, catalog).pipe(
+      Layer.tap((execution) =>
+        Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),
+      ),
       Layer.provide(BunServices.layer),
     ),
     creation: threadCreationLayer(liveProviders).pipe(
