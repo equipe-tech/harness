@@ -218,6 +218,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
       account: null,
       archivedAt: null,
       savedTitle: null,
+      projectName: null,
       pinnedAt: null,
       live: false,
       quota: undefined,
@@ -348,6 +349,7 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
   ),
   rename: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   remove: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+  restoreThreadProject: () => Effect.void,
   defaults: Effect.succeed({ host: 'nothing', folder: '~/Workspaces' }),
   setDefaultFolder: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   inspect: (path) =>

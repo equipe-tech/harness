@@ -2,6 +2,7 @@ import { homedir, hostname } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
+import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   ModelChoice,
@@ -32,6 +33,7 @@ export class ProjectFolders extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<ProjectSummary>, WorkspaceError>
     readonly rename: (path: string, name: string) => Effect.Effect<ProjectChoice, WorkspaceError>
     readonly remove: (path: string) => Effect.Effect<void, WorkspaceError>
+    readonly restoreThreadProject: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
     readonly defaults: Effect.Effect<ProjectDefaults, WorkspaceError>
     readonly setDefaultFolder: (path: string) => Effect.Effect<ProjectDefaults, WorkspaceError>
     readonly inspect: (path: string) => Effect.Effect<ProjectTarget, WorkspaceError>
@@ -185,6 +187,8 @@ export const localProjectFolders = (
               }),
             )
           }),
+        restoreThreadProject: (id) =>
+          catalog.restoreThreadProject(id).pipe(Effect.mapError(unavailable)),
         defaults,
         setDefaultFolder: (input) =>
           Effect.gen(function* () {

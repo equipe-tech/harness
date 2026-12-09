@@ -169,3 +169,59 @@ test('renames a project, refuses removal during a run, and restores it when adde
   expect(result.added.name).toBe('Harness app')
   expect(result.restored).toEqual(['Harness app'])
 })
+
+test('removes a project known only from a thread folder and restores it from one of its threads', async () => {
+  const result = await withCatalog(({ project, filename, catalog }) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadCatalog.pipe(Effect.provide(catalog))
+
+      const id = yield* threads.create({
+        cwd: project,
+        systemPrompt: '',
+        model: 'm',
+        thinking: 'low',
+        speed: 'standard',
+      })
+
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
+
+      yield* store.appendBatch(id, finishedRun)
+
+      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename, catalog)))
+
+      const listed = () =>
+        reader.readWorkspace().pipe(Effect.map(({ threads: shown }) => shown.map(({ id }) => id)))
+
+      const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
+
+      return yield* ProjectFolders.use((service) =>
+        Effect.gen(function* () {
+          const before = yield* service.list
+
+          yield* service.remove(project)
+
+          const removed = { listed: yield* service.list, sidebar: yield* listed() }
+          const history = yield* reader.readThread(id)
+
+          yield* service.restoreThreadProject(id)
+
+          return {
+            before: before.map(({ path }) => path),
+            removed,
+            title: history.detail.title,
+            restored: {
+              listed: (yield* service.list).map(({ path }) => path),
+              sidebar: yield* listed(),
+            },
+          }
+        }),
+      ).pipe(Effect.provide(folders))
+    }).pipe(Effect.map((value) => ({ ...value, project }))),
+  )
+
+  expect(result.before).toEqual([result.project])
+  expect(result.removed).toEqual({ listed: [], sidebar: [] })
+  expect(result.title).toBe('Fix the sidebar')
+  expect(result.restored.listed).toEqual([result.project])
+  expect(result.restored.sidebar).toHaveLength(1)
+})

@@ -53,7 +53,10 @@ export const workspaceHandlers = (live: boolean) =>
                 Option.match({
                   onSome: Effect.succeed,
                   onNone: () =>
-                    archive.reopen(request.id).pipe(Effect.andThen(execution.submit(request))),
+                    archive.reopen(request.id).pipe(
+                      Effect.andThen(execution.submit(request)),
+                      Effect.tap(() => folders.restoreThreadProject(request.id)),
+                    ),
                 }),
               ),
               Effect.tap(changed(request.id)),
@@ -92,7 +95,11 @@ export const workspaceHandlers = (live: boolean) =>
           GetProjectCheckout: ({ project }) => folders.checkout(project),
           SearchFiles: sources.searchFiles,
           ListSkills: sources.listSkills,
-          CreateThread: (request) => creation.create(request).pipe(Effect.tap(changed)),
+          CreateThread: (request) =>
+            creation.create(request).pipe(
+              Effect.tap((id) => folders.restoreThreadProject(id)),
+              Effect.tap(changed),
+            ),
           ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.tap(changed(id))),
           UnarchiveThread: ({ id }) => archive.unarchive(id).pipe(Effect.tap(changed(id))),
           RenameThread: ({ id, title }) =>

@@ -50,6 +50,12 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
         INSERT INTO projects (path, name) VALUES (${path}, ${name})
         ON CONFLICT (path) DO UPDATE SET name = excluded.name
       `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
+    restoreThreadProject: (id: ThreadId) =>
+      sql`
+        UPDATE projects SET removed_at = NULL
+        WHERE removed_at IS NOT NULL
+          AND path = (SELECT COALESCE(project, cwd) FROM threads WHERE id = ${id})
+      `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
     remove: (path: string, at: number) =>
       sql
         .withTransaction(

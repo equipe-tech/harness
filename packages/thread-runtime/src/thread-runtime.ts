@@ -83,6 +83,7 @@ export class ThreadCatalog extends Context.Service<
     readonly projects: Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
     readonly savedProjects: Effect.Effect<ReadonlyArray<SavedProject>, ThreadCatalogError>
     readonly renameProject: (path: string, name: string) => Effect.Effect<void, ThreadCatalogError>
+    readonly restoreThreadProject: (id: ThreadId) => Effect.Effect<void, ThreadCatalogError>
     readonly removeProject: (
       path: string,
       at: number,
@@ -230,6 +231,7 @@ const makeThreadCatalog = Effect.gen(function* () {
     savedProjects: savedProjects.list,
     renameProject: savedProjects.rename,
     removeProject: savedProjects.remove,
+    restoreThreadProject: savedProjects.restoreThreadProject,
     defaultFolder: workspaceSettings.defaultFolder,
     saveDefaultFolder: workspaceSettings.saveDefaultFolder,
     worktrees: (project) =>
