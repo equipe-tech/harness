@@ -91,6 +91,8 @@ const eventLine = (now: () => number) =>
       ProviderAccountChanged: () => 'Provider account changed.',
       HistoryCompacted: () => 'History compacted.',
       AttachmentsWithheld: () => undefined,
+      InstructionsLoaded: ({ files }) =>
+        `Loaded instructions: ${files.map(({ path }) => path).join(', ')}.`,
       RunPaused: () => undefined,
       RunCancelled: () => 'Run cancelled.',
       RunEnded: () => undefined,

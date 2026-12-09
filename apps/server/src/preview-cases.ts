@@ -202,6 +202,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .call('exec_command', { cmd: 'bun test ./src/billing' })
     .after(6)
     .finish(exited(0))
+    .instructions('src/billing/AGENTS.md')
     .after(2)
     .say('The billing tests pass.')
     .end()

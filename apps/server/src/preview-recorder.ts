@@ -206,6 +206,15 @@ export const record = (name: string, startedAt: number) => {
 
       return recorder
     },
+    instructions: (...paths: ReadonlyArray<string>) => {
+      const [first, ...rest] = paths.map((path) => ({ path, text: 'Rules.', changed: false }))
+
+      if (first) {
+        add({ _tag: 'InstructionsLoaded', runId, files: [first, ...rest] })
+      }
+
+      return recorder
+    },
     pause: (failure: RunFailure) => {
       add({ _tag: 'RunPaused', runId, ...failure })
 

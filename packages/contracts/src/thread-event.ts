@@ -79,6 +79,14 @@ export const RunFailure = Schema.Struct({
 
 export type RunFailure = typeof RunFailure.Type
 
+export const InstructionFile = Schema.Struct({
+  path: Schema.NonEmptyString,
+  text: Schema.String,
+  changed: Schema.Boolean,
+})
+
+export type InstructionFile = typeof InstructionFile.Type
+
 const CommandSessionId = Schema.Int.check(Schema.isGreaterThan(0))
 
 const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
@@ -179,6 +187,10 @@ export const ThreadEventData = Schema.Union([
     dropped: Schema.Natural,
   }),
   Schema.TaggedStruct('AttachmentsWithheld', { runId: RunId, through: ThreadSequence }),
+  Schema.TaggedStruct('InstructionsLoaded', {
+    runId: RunId,
+    files: Schema.NonEmptyArray(InstructionFile),
+  }),
   Schema.TaggedStruct('RunPaused', { runId: RunId, ...RunFailure.fields }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
   Schema.TaggedStruct('RunEnded', { runId: RunId, failure: Schema.optionalKey(RunFailure) }),

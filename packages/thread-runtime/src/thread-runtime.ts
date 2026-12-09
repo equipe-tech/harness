@@ -5,6 +5,7 @@ import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
 import { modelToolDefinitions } from '@harness/agent-loop/code-mode-tools'
+import { DirectoryInstructions } from '@harness/agent-loop/directory-instructions'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
@@ -444,6 +445,7 @@ export const harnessRuntimeLayer = (
       ),
       Layer.succeed(ModelSettings, configuration),
       ToolWorkingDirectory.layer(cwd),
+      DirectoryInstructions.layer.pipe(Layer.provide(BunServices.layer)),
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
     ]),
     Layer.provideMerge(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename)))),

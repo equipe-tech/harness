@@ -1,0 +1,161 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Effect, Layer, Schema, Stream } from 'effect'
+
+import {
+  exec,
+  responseEnded,
+  runWithLoop,
+  scriptedProvider,
+  stop,
+  thread,
+} from './agent-loop.fixture.ts'
+import { AgentLoop } from './agent-loop.ts'
+import { DirectoryInstructions } from './directory-instructions.ts'
+import type { ModelCapability } from './model-provider.ts'
+import { ThreadStore } from './thread-store.ts'
+import { defineTool, ToolFailure, ToolWorkingDirectory } from './tool-registry.ts'
+
+const wideModel: ModelCapability = {
+  id: 'stub',
+  name: 'Fixture',
+  provider: 'Codex',
+  thinkingLevels: ['low'],
+  speeds: ['standard', 'fast'],
+  imageInput: false,
+  contextWindow: 1_000_000,
+}
+
+const note = (path: string, text: string, changed = false) =>
+  [
+    'Directory instructions for paths that tools touched. Each file applies to its directory and below and adds to the project instructions. It does not approve actions that already ran.',
+    `## ${path}${changed ? ' (changed since it was loaded)' : ''}\n\n${text}`,
+  ].join('\n\n')
+
+let root = ''
+let outside = ''
+
+const scenario = async () => {
+  root = await mkdtemp(join(tmpdir(), 'harness-instructions-'))
+
+  outside = await mkdtemp(join(tmpdir(), 'harness-outside-'))
+
+  await mkdir(join(root, 'packages', 'app', 'src'), { recursive: true })
+
+  await writeFile(join(root, 'AGENTS.md'), 'Root rule\n')
+
+  await writeFile(join(root, 'packages', 'app', 'AGENTS.md'), 'App rule\n')
+
+  await writeFile(join(outside, 'AGENTS.md'), 'Outside rule\n')
+
+  await symlink(outside, join(root, 'linked'))
+
+  await symlink(join(outside, 'AGENTS.md'), join(root, 'packages', 'app', 'src', 'AGENTS.md'))
+
+  const look = defineTool({
+    name: 'look',
+    description: 'Look at a file.',
+    inputSchema: Schema.Struct({ path: Schema.String, rewrite: Schema.optionalKey(Schema.String) }),
+    lockMode: 'shared',
+    fileOperations: ({ path }) => [{ operation: 'Read', path }],
+    run: ({ rewrite }) =>
+      rewrite === undefined
+        ? Effect.succeed('seen')
+        : Effect.tryPromise({
+            try: () => writeFile(join(root, 'packages', 'app', 'AGENTS.md'), rewrite),
+            catch: () => new ToolFailure({ message: 'Could not rewrite' }),
+          }).pipe(Effect.as('rewritten')),
+  })
+
+  const provider = scriptedProvider(
+    [
+      () =>
+        Stream.make(
+          exec(
+            'first',
+            "await tools.look({ path: 'packages/app/src/main.ts' }); await tools.look({ path: 'linked/file.ts' })",
+          ),
+          responseEnded('ToolUse'),
+        ),
+      () =>
+        Stream.make(
+          exec('second', "await tools.look({ path: 'packages/app/other.ts' })"),
+          responseEnded('ToolUse'),
+        ),
+      () =>
+        Stream.make(
+          exec(
+            'third',
+            String.raw`await tools.look({ path: 'packages/app/src/main.ts', rewrite: 'New rule\n' })`,
+          ),
+          responseEnded('ToolUse'),
+        ),
+      stop,
+    ],
+    [wideModel],
+  )
+
+  const loaded = await runWithLoop(
+    provider.layer,
+    [look],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Inspect the app', 'FollowUp')
+
+      yield* loop.run(thread)
+
+      return (yield* store.read(thread)).filter(
+        (event): event is Extract<ThreadEvent, { _tag: 'InstructionsLoaded' }> =>
+          event._tag === 'InstructionsLoaded',
+      )
+    }),
+    undefined,
+    ToolWorkingDirectory.layer(root),
+    undefined,
+    DirectoryInstructions.layer.pipe(Layer.provide(BunServices.layer)),
+  )
+
+  return { loaded, requests: provider.requests }
+}
+
+let observed: Awaited<ReturnType<typeof scenario>>
+
+beforeAll(async () => {
+  observed = await scenario()
+})
+
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true })
+
+  await rm(outside, { recursive: true, force: true })
+})
+
+test('loads the instructions of a touched subdirectory once and again after a change', () => {
+  expect(observed.loaded.map(({ files }) => files)).toEqual([
+    [{ path: 'packages/app/AGENTS.md', text: 'App rule\n', changed: false }],
+    [{ path: 'packages/app/AGENTS.md', text: 'New rule\n', changed: true }],
+  ])
+})
+
+test('sends loaded instructions as a note after the tool results', () => {
+  const [, second, third, fourth] = observed.requests
+
+  expect(second?.messages.at(-1)).toEqual({
+    _tag: 'RunNote',
+    text: note('packages/app/AGENTS.md', 'App rule'),
+  })
+
+  expect(third?.messages.at(-1)?._tag).toBe('ToolResult')
+
+  expect(fourth?.messages.at(-1)).toEqual({
+    _tag: 'RunNote',
+    text: note('packages/app/AGENTS.md', 'New rule', true),
+  })
+})

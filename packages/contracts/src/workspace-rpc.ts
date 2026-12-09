@@ -121,6 +121,7 @@ const WorkStep = Schema.TaggedUnion({
     retryAt: Schema.Natural,
   },
   Compaction: { sequence: ThreadSequence },
+  Instructions: { sequence: ThreadSequence, paths: Schema.Array(Schema.NonEmptyString) },
   WorkerQuestion: { sequence: ThreadSequence, text: Schema.String },
 })
 

@@ -8,7 +8,7 @@ import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools, modelToolDefinitions, parkingToolNames } from './code-mode-tools.ts'
-import type { FileOperations } from './history-summary.ts'
+import { instructionLoader } from './directory-instructions.ts'
 import type { ProviderError } from './model-provider.ts'
 import { ModelProvider, ModelSettings } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
@@ -33,7 +33,7 @@ import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
-import { ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
+import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
 type AgentLoopError = ProviderError | ThreadStoreError
 
@@ -89,11 +89,8 @@ export class AgentLoop extends Context.Service<
 
       const nested = makeToolPipeline(store, workTools, directories)
 
-      const fileOperations: FileOperations = ({ name, arguments: input, nested: inCell }) =>
-        Option.match(workTools.get(name), {
-          onNone: () => [],
-          onSome: (tool) => tool.fileOperations(input, inCell),
-        })
+      const fileOperations = registryFileOperations(workTools)
+      const loadInstructions = yield* instructionLoader(store, directories, fileOperations)
 
       const accounts = makeAccountChoice(provider, quota, model, settings.preferredAccount)
 
@@ -302,7 +299,9 @@ export class AgentLoop extends Context.Service<
                 })
 
                 if (step._tag === 'Continue') {
-                  return yield* openResponse(run, history, step.input, {
+                  const loaded = yield* loadInstructions(threadId, run.id, history)
+
+                  return yield* openResponse(run, [...history, ...loaded], step.input, {
                     ...firstRequest,
                     retries: retriesAfter(ended, phase.retries),
                   })

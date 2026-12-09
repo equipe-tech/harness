@@ -6,6 +6,7 @@
     "./agent-loop": "./src/agent-loop.ts",
     "./attachment-store": "./src/attachment-store.ts",
     "./code-mode-tools": "./src/code-mode-tools.ts",
+    "./directory-instructions": "./src/directory-instructions.ts",
     "./history-compaction": "./src/history-compaction.ts",
     "./model-provider": "./src/model-provider.ts",
     "./quota-ledger": "./src/quota-ledger.ts",
