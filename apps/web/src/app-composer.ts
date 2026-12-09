@@ -147,15 +147,13 @@ export const ranCommand = AppDef.update('RanCommand', ($, { id, name }) => {
       ? commandMessage(threadCommands, threadCommandContext(thread.value, $.model), name)
       : undefined
 
-  if (trigger._tag !== 'Open' || message === undefined) {
+  const kept = trigger._tag === 'Open' ? withoutTriggerText(draft.message, trigger) : undefined
+
+  if (kept === undefined || message === undefined) {
     return $.model
   }
 
-  const removed = {
-    ...draft,
-    message: withoutTriggerText(draft.message, trigger),
-    trigger: closedTrigger,
-  }
+  const removed = { ...draft, message: kept, trigger: closedTrigger }
 
   return $.combine(
     ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: removed }) }),

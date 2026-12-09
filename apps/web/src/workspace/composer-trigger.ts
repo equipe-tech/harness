@@ -86,8 +86,21 @@ const tokenEnd = <T>(value: ChipText<T>, from: number) => {
   return from + (wordRest.exec(value.text.slice(from, limit))?.[0].length ?? 0)
 }
 
+const typedAt = <T>(value: ChipText<T>, trigger: OpenTrigger) => {
+  const typed = trigger.character + trigger.query
+  const end = trigger.start + typed.length
+
+  return (
+    value.text.startsWith(typed, trigger.start) &&
+    (trigger.start === 0 || /\s/u.test(value.text.charAt(trigger.start - 1))) &&
+    !value.mentions.some((chip) => chip.end > trigger.start && chip.start < end)
+  )
+}
+
 export const withoutTriggerText = <T>(value: ChipText<T>, trigger: OpenTrigger) =>
-  applyEdit(value, {
-    start: trigger.start,
-    end: tokenEnd(value, trigger.start + 1 + trigger.query.length),
-  }).value
+  typedAt(value, trigger)
+    ? applyEdit(value, {
+        start: trigger.start,
+        end: tokenEnd(value, trigger.start + 1 + trigger.query.length),
+      }).value
+    : undefined

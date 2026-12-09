@@ -105,3 +105,16 @@ test('removes the rest of the typed word after the caret, up to a space or a chi
     withoutTriggerText(chipped, open(0, 'mo')),
   ]).toEqual([plain('Use  now'), { text: 'a.png', mentions: [{ start: 0, end: 5, target: 'a' }] }])
 })
+
+test('removes nothing when the text moved under an open trigger', () => {
+  const covered: ChipText<string> = {
+    text: '/mo bug',
+    mentions: [{ start: 0, end: 3, target: 'a' }],
+  }
+
+  expect([
+    withoutTriggerText(plain('Fix /mo bug'), open(6, 'mo')),
+    withoutTriggerText(plain('Fixa/mo bug'), open(4, 'mo')),
+    withoutTriggerText(covered, open(0, 'mo')),
+  ]).toEqual([undefined, undefined, undefined])
+})

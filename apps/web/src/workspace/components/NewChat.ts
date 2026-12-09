@@ -257,15 +257,12 @@ const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { menu }) =
 const ranCommand = NewChatDef.update('RanCommand', ($, { name }) => {
   const { trigger } = $.model
   const message = commandMessage(newChatCommands, $.model, name)
+  const kept = trigger._tag === 'Open' ? withoutTriggerText($.model.message, trigger) : undefined
 
-  return trigger._tag !== 'Open' || message === undefined
+  return kept === undefined || message === undefined
     ? $.model
     : $.combine(
-        ($) =>
-          $.evolve({
-            message: withoutTriggerText($.model.message, trigger),
-            trigger: closedTrigger,
-          }),
+        ($) => $.evolve({ message: kept, trigger: closedTrigger }),
         ($) => requestedOpenMenu($, message),
       )
 })
