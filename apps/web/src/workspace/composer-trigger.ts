@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
-import { applyEdit } from './chip-text.ts'
+import { applyEdit, editBetween } from './chip-text.ts'
 import type { ChipText } from './chip-text.ts'
 
 export const TriggerCharacter = Schema.Literals(['/'])
@@ -67,6 +67,23 @@ export const nextTrigger = <T>(previous: Trigger, value: ChipText<T>, caret: Car
   }
 
   return keepsRow(previous, found) ? previous : Trigger.Open({ ...found, active: 0 })
+}
+
+export const movedTrigger = <T>(trigger: Trigger, before: ChipText<T>, after: ChipText<T>) => {
+  if (trigger._tag === 'Closed' || before === after) {
+    return trigger
+  }
+
+  const { range, insert } = editBetween(before, after)
+  const typedEnd = trigger.start + (trigger._tag === 'Open' ? 1 + trigger.query.length : 1)
+
+  if (typedEnd <= range.start) {
+    return trigger
+  }
+
+  return trigger.start >= range.end
+    ? { ...trigger, start: trigger.start + insert.text.length - (range.end - range.start) }
+    : closedTrigger
 }
 
 export const highlightedRow = (trigger: Trigger, row: number): Trigger =>
