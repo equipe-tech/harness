@@ -49,6 +49,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0039](0039-keep-interface-preferences-in-the-browser.md) | Keep interface preferences in the browser | Accepted |
 | [0040](0040-carry-mentions-as-ranges-over-the-input-text.md) | Carry mentions as ranges over the input text | Accepted |
 | [0041](0041-mention-skills-by-name-and-store-the-resolved-path.md) | Mention skills by name and store the resolved path | Accepted |
+| [0042](0042-pair-the-browser-with-a-one-time-link.md) | Pair the browser with a one-time link | Accepted |
 
 ## When to write an ADR
 
