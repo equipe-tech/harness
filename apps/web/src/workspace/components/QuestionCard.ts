@@ -62,7 +62,6 @@ type Reason = WorkspaceError['reason']
 const failureCopy = new Map<Reason, string>([
   ['InvalidInput', 'This answer could not be accepted. The question may be closed.'],
   ['NotFound', 'This thread no longer exists.'],
-  ['Unauthorized', 'Unlock Harness again to answer.'],
   ['ReadOnly', 'This workspace is read-only.'],
 ])
 

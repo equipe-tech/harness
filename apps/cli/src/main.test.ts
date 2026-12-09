@@ -169,7 +169,7 @@ const serve = async (stateDirectory: string, env: Readonly<Record<string, string
 
   const ending = result(child, {
     stdout: collect(child.stdout, (text) => {
-      if (text.includes('Access token file: ')) {
+      if (text.includes('Pairing link: ')) {
         ready.resolve()
       }
     }),

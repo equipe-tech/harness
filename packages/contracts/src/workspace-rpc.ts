@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
+import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { Checkout, ProjectCheckout } from './checkout.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
@@ -188,7 +188,6 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
   reason: Schema.Literals([
     'Unavailable',
     'NotFound',
-    'Unauthorized',
     'Busy',
     'InvalidSettings',
     'InvalidAccount',
@@ -362,17 +361,13 @@ export const workspaceRpcPath = '/rpc/'
 export const workspaceUploadPath = '/rpc/upload-attachment/'
 export const workspaceSocketPath = '/live'
 
-export class WorkspaceAccess extends RpcMiddleware.Service<WorkspaceAccess>()('WorkspaceAccess', {
-  error: WorkspaceError,
-}) {}
-
 const UploadAttachment = Rpc.make('UploadAttachment', {
   payload: AttachmentUpload,
   success: InputAttachment,
   error: WorkspaceError,
 })
 
-export const WorkspaceUploadRpc = RpcGroup.make(UploadAttachment).middleware(WorkspaceAccess)
+export const WorkspaceUploadRpc = RpcGroup.make(UploadAttachment)
 
 export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetThread', {
@@ -461,7 +456,7 @@ export const WorkspaceRpc = RpcGroup.make(
     success: WorktreeOutcome,
     error: WorkspaceError,
   }),
-).middleware(WorkspaceAccess)
+)
 
 export const WorkspaceLiveRpc = RpcGroup.make(
   Rpc.make('WatchWorkspace', { success: Workspace, error: WorkspaceError, stream: true }),
@@ -484,4 +479,4 @@ export const WorkspaceLiveRpc = RpcGroup.make(
     stream: true,
   }),
   Rpc.make('ConnectGitHub', { success: GitHubSignIn, error: WorkspaceError, stream: true }),
-).middleware(WorkspaceAccess)
+)

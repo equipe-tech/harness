@@ -89,7 +89,6 @@ export const failureCopy = {
   ...attachmentFailureCopy,
   Unavailable: 'Could not start the chat. Try again to send the same message.',
   NotFound: 'This project or worktree is no longer available.',
-  Unauthorized: 'Unlock Harness again to start a chat.',
   Busy: 'This thread is already running.',
   InvalidSettings: 'The model, branch, or project folder is unavailable.',
   InvalidAccount: 'This account is no longer connected. Choose another account.',

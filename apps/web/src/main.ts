@@ -1,14 +1,14 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Option, Schema } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import { FetchHttpClient, HttpClient } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
-import { accessToken, bindAccess, lockAccess } from './Access.ts'
 import { App } from './App.ts'
+import { pairBrowser } from './Pairing.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -25,28 +25,27 @@ const rememberThread = RememberThread.toLayer(({ id }) =>
 )
 
 const container = document.getElementById('app')
-const access = document.querySelector<HTMLFormElement>('form#access-form')
+const pairing = document.getElementById('pairing')
 
-if (access) {
-  bindAccess(access)
+if (pairing) {
+  pairBrowser(pairing)
 }
 
 if (container) {
-  const token = accessToken()
-
   const http = Layer.effect(
     HttpClient.HttpClient,
-    Effect.map(HttpClient.HttpClient, (client) =>
-      (token === undefined
-        ? client
-        : HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token))
-      ).pipe(
-        HttpClient.tap((response) =>
-          response.status === 401 ? Effect.sync(lockAccess) : Effect.void,
-        ),
+    Effect.map(
+      HttpClient.HttpClient,
+      HttpClient.tap((response) =>
+        response.status === 401 ? Effect.sync(() => location.assign('/')) : Effect.void,
       ),
     ),
   ).pipe(Layer.provide(FetchHttpClient.layer))
+
+  const checkSession = HttpClient.get(new URL('/session', location.origin)).pipe(
+    Effect.ignore,
+    Effect.provide(http),
+  )
 
   const query = new URLSearchParams(location.search)
   const selected = Option.getOrNull(Schema.decodeUnknownOption(ThreadId)(query.get('thread')))
@@ -77,12 +76,7 @@ if (container) {
       { selected, initialPreferences, initialBackground },
       container,
     ).pipe(
-      Layer.provide([
-        http,
-        rememberThread,
-        preferences,
-        workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
-      ]),
+      Layer.provide([http, rememberThread, preferences, workspaceWatches(socket, checkSession)]),
       Layer.launch,
     )
   }).pipe(Effect.provide(preferences), Effect.runFork)

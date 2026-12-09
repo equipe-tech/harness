@@ -114,9 +114,7 @@ test('emits the replacement workspace after the watch reconnects', async () => {
       yield* TestClock.adjust('1 second')
 
       return [first, yield* Fiber.join(next)]
-    }).pipe(
-      Effect.provide(workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })),
-    )
+    }).pipe(Effect.provide(workspaceWatches(protocol, Effect.void)))
   }).pipe(
     Effect.scoped,
     Effect.provide(TestClock.layer()),

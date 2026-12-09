@@ -89,7 +89,6 @@ const failureCopy = new Map<SettingsFailure, string>([
   ['InvalidSettings', 'This thread folder is no longer available.'],
   ['NotFound', 'This thread is no longer available.'],
   ['Busy', 'This thread is busy. Try again.'],
-  ['Unauthorized', 'Unlock Harness again to change the model.'],
   ['ReadOnly', 'This workspace is read-only.'],
 ])
 

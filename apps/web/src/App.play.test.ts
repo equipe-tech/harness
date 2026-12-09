@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream } from 'effect'
 import type { HttpClientError } from 'effect/http'
@@ -127,7 +127,6 @@ const app = (
           Effect.succeed({ project, current: null, branches: [], worktrees: [] }),
         CreateThread: create,
       }),
-      Layer.succeed(WorkspaceAccess, (next) => next),
       RpcSerialization.layerJson,
     ]),
   )

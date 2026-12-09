@@ -84,8 +84,6 @@ export const threadChangeFailureText = (
       return 'This thread changed. Review it and confirm again.'
     case 'Busy':
       return 'This thread is busy. Try again in a moment.'
-    case 'Unauthorized':
-      return 'Unlock Harness again to change this thread.'
     case 'ReadOnly':
       return 'This workspace is read-only.'
     default:

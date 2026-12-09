@@ -31,6 +31,7 @@ import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
+import { serverAccess } from './workspace-rpc.fixture.ts'
 import { localWorkspace } from './workspace.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -96,19 +97,15 @@ export const watch = (url: URL, id: ThreadId) => {
   address.protocol = 'ws:'
 
   return Stream.unwrap(
-    RpcClient.make(WorkspaceLiveRpc).pipe(
-      Effect.map((rpc) =>
-        rpc.WatchThread({ id }, { headers: { authorization: `Bearer ${Redacted.value(access)}` } }),
-      ),
-    ),
+    RpcClient.make(WorkspaceLiveRpc).pipe(Effect.map((rpc) => rpc.WatchThread({ id }))),
   ).pipe(
     Stream.provide(
       RpcClient.layerProtocolSocket().pipe(
         Layer.provide([
           RpcSerialization.layerJson,
-          Socket.layerWebSocket(address.href, { headers: { Origin: url.origin } }).pipe(
-            Layer.provide(BunSocket.layerWebSocketConstructor),
-          ),
+          Socket.layerWebSocket(address.href, {
+            headers: { Origin: url.origin, Authorization: `Bearer ${Redacted.value(access)}` },
+          }).pipe(Layer.provide(BunSocket.layerWebSocketConstructor)),
         ]),
       ),
     ),
@@ -178,7 +175,7 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
 
   const { url } = yield* serveWorkspace({
     port: 0,
-    token: access,
+    access: serverAccess(access),
     workspace: localWorkspace(database),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
     execution: threadExecutionLayer(database, providers, catalog, home).pipe(

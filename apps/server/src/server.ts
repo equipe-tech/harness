@@ -2,8 +2,6 @@ import { BunHttpServer } from '@effect/platform-bun'
 import { GitHubStatus } from '@harness/contracts/github-connection'
 import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
 import {
-  WorkspaceAccess,
-  WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
   WorkspaceUploadRpc,
@@ -11,10 +9,19 @@ import {
   workspaceSocketPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { ByteSize, Effect, Layer, Redacted } from 'effect'
+import { ByteSize, Clock, Effect, Layer, Redacted } from 'effect'
+import type { Mac } from 'effect/crypto'
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
+import {
+  mintSessionCookie,
+  pairingRedemptions,
+  sessionCrypto,
+  sessionKey,
+  sessionLifetime,
+  verifySessionCookie,
+} from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { MentionSources } from './mention-sources.ts'
 import type { ProjectFolders } from './project-folders.ts'
@@ -49,11 +56,71 @@ const browserClient = Effect.promise(() =>
   }),
 ).pipe(Effect.map(({ outputs: [script] }) => script))
 
-const pages = (preview: boolean, client: typeof browserClient) =>
+type Authorize = (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<boolean>
+
+type ServerAccess = {
+  readonly token: Redacted.Redacted<string>
+  readonly sessionKey: Uint8Array
+}
+
+const sessionPath = '/session'
+
+const browserAccess = (access: ServerAccess, url: URL) =>
+  Effect.gen(function* () {
+    const key = yield* sessionKey(access.sessionKey)
+    const crypto = yield* Effect.context<Mac.Mac>()
+    const bearer = `Bearer ${Redacted.value(access.token)}`
+    const cookie = `harness-session-${url.port}`
+    const redeem = pairingRedemptions(key, yield* Clock.currentTimeMillis)
+
+    const authorize: Authorize = (request) =>
+      request.headers.authorization === bearer
+        ? Effect.succeed(true)
+        : Clock.currentTimeMillis.pipe(
+            Effect.flatMap((now) => verifySessionCookie(key, request.cookies[cookie] ?? '', now)),
+            Effect.provideContext(crypto),
+          )
+
+    const pair = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const token = yield* Effect.orElseSucceed(request.text, () => '')
+      const now = yield* Clock.currentTimeMillis
+
+      if (!(yield* redeem(token, now))) {
+        return denied(401)
+      }
+
+      return yield* HttpServerResponse.setCookie(
+        HttpServerResponse.empty({ status: 204 }),
+        cookie,
+        yield* mintSessionCookie(key, now),
+        { httpOnly: true, sameSite: 'strict', path: '/', maxAge: sessionLifetime },
+      )
+    }).pipe(Effect.orDie, Effect.provideContext(crypto))
+
+    return { authorize, pair }
+  }).pipe(Effect.provide(sessionCrypto))
+
+type Pairing = Effect.Success<ReturnType<typeof browserAccess>>['pair']
+
+const pages = (authorize: Authorize, pair: Pairing | undefined, client: typeof browserClient) =>
   Layer.mergeAll(
-    HttpRouter.add('GET', '/', fileResponse(preview ? 'index.html' : 'access.html')),
-    HttpRouter.add('GET', '/app', fileResponse('index.html')),
-    HttpRouter.add('POST', '/session', HttpServerResponse.empty({ status: 204 })),
+    HttpRouter.add('GET', '/', (request) =>
+      Effect.flatMap(authorize(request), (signedIn) =>
+        fileResponse(signedIn ? 'index.html' : 'locked.html'),
+      ),
+    ),
+    HttpRouter.add('GET', sessionPath, (request) =>
+      Effect.map(authorize(request), (signedIn) =>
+        signedIn ? HttpServerResponse.empty({ status: 204 }) : denied(401),
+      ),
+    ),
+    pair === undefined
+      ? Layer.empty
+      : Layer.mergeAll(
+          HttpRouter.add('GET', '/pair', fileResponse('pair.html')),
+          HttpRouter.add('POST', sessionPath, pair),
+        ),
     HttpRouter.add(
       'GET',
       '/main.js',
@@ -70,35 +137,35 @@ const pages = (preview: boolean, client: typeof browserClient) =>
     HttpRouter.add('GET', '/grain.svg', fileResponse('assets/grain.svg')),
   )
 
-const requestGuard = (url: URL, expected: string | undefined) =>
+const requiredChecks = (request: HttpServerRequest.HttpServerRequest, path: string) => {
+  const upgrade = request.headers.upgrade !== undefined
+  const post = request.method === 'POST'
+
+  return { origin: post || upgrade, access: upgrade || (post && path !== sessionPath) }
+}
+
+const requestGuard = (url: URL, authorize: Authorize) =>
   HttpRouter.middleware(
     (next) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        const { headers: incoming } = request
+        const path = new URL(request.originalUrl, url).pathname
+        const required = requiredChecks(request, path)
 
-        if (incoming.host !== url.host) {
+        if (request.headers.host !== url.host) {
           return denied(403)
         }
 
-        if (
-          (request.method === 'POST' || incoming.upgrade !== undefined) &&
-          incoming.origin !== url.origin
-        ) {
+        if (required.origin && request.headers.origin !== url.origin) {
           return denied(403)
         }
 
-        if (
-          request.method === 'POST' &&
-          expected !== undefined &&
-          incoming.authorization !== expected
-        ) {
+        if (required.access && !(yield* authorize(request))) {
           return denied(401)
         }
 
         const response =
-          request.method === 'POST' &&
-          new URL(request.originalUrl, url).pathname !== workspaceUploadPath
+          request.method === 'POST' && path !== workspaceUploadPath
             ? next.pipe(
                 Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(64)),
               )
@@ -111,7 +178,7 @@ const requestGuard = (url: URL, expected: string | undefined) =>
 
 type ServeOptions = {
   readonly port: number
-  readonly token?: Redacted.Redacted<string>
+  readonly access?: ServerAccess
   readonly workspace: Layer.Layer<WorkspaceReader>
   readonly folders: Layer.Layer<ProjectFolders>
   readonly sources?: Layer.Layer<MentionSources>
@@ -158,16 +225,12 @@ export const serveWorkspace = (options: ServeOptions) =>
 
     const url = new URL(`http://127.0.0.1:${server.address.port}`)
 
-    const expected =
-      options.token === undefined ? undefined : `Bearer ${Redacted.value(options.token)}`
+    const access =
+      options.access === undefined ? undefined : yield* browserAccess(options.access, url)
 
-    const authorization = Layer.succeed(WorkspaceAccess, (next, { headers: incoming }) =>
-      expected === undefined || incoming.authorization === expected
-        ? next
-        : Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
-    )
+    const authorize: Authorize = access?.authorize ?? (() => Effect.succeed(true))
 
-    const live = expected !== undefined && options.execution !== undefined
+    const live = access !== undefined && options.execution !== undefined
 
     const { execution, creation, archive, deletion, accounts, github } = commandLayers(
       options,
@@ -203,12 +266,12 @@ export const serveWorkspace = (options: ServeOptions) =>
         protocol: 'websocket',
         disableTracing: true,
       }),
-    ).pipe(Layer.provide([runtime, authorization, RpcSerialization.layerJson]))
+    ).pipe(Layer.provide([runtime, RpcSerialization.layerJson]))
 
     const client = yield* Effect.cached(browserClient)
 
-    const routes = Layer.mergeAll(rpc, pages(expected === undefined, client)).pipe(
-      Layer.provide(requestGuard(url, expected)),
+    const routes = Layer.mergeAll(rpc, pages(authorize, access?.pair, client)).pipe(
+      Layer.provide(requestGuard(url, authorize)),
     )
 
     const app = yield* HttpRouter.toHttpEffect(routes)
