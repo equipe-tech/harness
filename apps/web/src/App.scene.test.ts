@@ -331,6 +331,19 @@ test('drops an image anywhere over the open thread and removes it once uploaded'
     .toBeAbsent()
 })
 
+test('offers no image picker, paste, or drop on a worker thread opened directly', () => {
+  const title = HtmlLocator.role('heading', { name: thread.title })
+  const worker = { ...thread, imageInput: true, coordinator: ThreadId.make('coordinator') }
+
+  const view = scene(worker)
+    .expect(HtmlLocator.label('Add attachment'))
+    .toBeDisabled()
+    .fire(draft, 'paste', { text: '', files: [png('pasted.png')] })
+    .expectIgnored()
+
+  expect(() => view.drop(title, { files: [png('dropped.png')] })).toThrow('accepts "Files"')
+})
+
 test('shows a placeholder until the detail of the selected thread arrives', () => {
   HtmlScene.start(AppNoDeps, { selected: id })
     .mounted(RailWidth)
