@@ -297,7 +297,7 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
   })
 })
 
-test('sends an image without text on Enter and offers Send instead of Stop for an open run', () => {
+test('keeps Stop for an open run until an image without text uploads, then sends it on Enter', () => {
   const image = png('chart.png')
   const stop = HtmlLocator.role('button', { name: 'Stop run' })
   const send = HtmlLocator.role('button', { name: 'Send message' })
@@ -309,12 +309,14 @@ test('sends an image without text on Enter and offers Send instead of Stop for a
     .expectMount(PreviewImage({ file: image }))
     .expectExact(UploadImage)
     .expect(stop)
-    .toBeAbsent()
+    .toBeDisabled(false)
     .expect(send)
-    .toBeDisabled()
+    .toBeAbsent()
     .resolve(UploadImage, uploaded(image.name, 'd'))
     .expect(send)
     .toBeDisabled(false)
+    .expect(stop)
+    .toBeAbsent()
     .keydown(draft, 'Enter')
     .expectExact(SendThreadInput)
 
@@ -324,6 +326,26 @@ test('sends an image without text on Enter and offers Send instead of Stop for a
     text: '',
     attachmentIds: [uploaded(image.name, 'd').id],
   })
+})
+
+test('brings Stop back for an open run after the only image of a blank reply is removed', () => {
+  const image = png('chart.png')
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+
+  const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
+    .fire(draft, 'paste', { text: '', files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .resolve(UploadImage, uploaded(image.name, 'e'))
+    .expect(send)
+    .toBeDisabled(false)
+    .click(HtmlLocator.role('button', { name: 'Remove chart.png' }))
+    .expect(send)
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expectExact(CancelThreadRun)
+
+  expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 })
 
 test('leaves a paste of text and an image to the message field', () => {
@@ -358,6 +380,19 @@ test('drops an image anywhere over the open thread and removes it once uploaded'
     .click(remove)
     .expect(HtmlLocator.role('img', { name: 'shot.png' }))
     .toBeAbsent()
+})
+
+test('offers no image picker, paste, or drop on a worker thread opened directly', () => {
+  const title = HtmlLocator.role('heading', { name: thread.title })
+  const worker = { ...thread, imageInput: true, coordinator: ThreadId.make('coordinator') }
+
+  const view = scene(worker)
+    .expect(HtmlLocator.label('Add attachment'))
+    .toBeDisabled()
+    .fire(draft, 'paste', { text: '', files: [png('pasted.png')] })
+    .expectIgnored()
+
+  expect(() => view.drop(title, { files: [png('dropped.png')] })).toThrow('accepts "Files"')
 })
 
 test('shows a placeholder until the detail of the selected thread arrives', () => {
@@ -597,7 +632,12 @@ test('shows sent images outside the bubble and keeps a bubble only for text or m
     .expect(bubble)
     .toHaveCount(2)
 
-  expect(view.all(sent).map(holdsImages)).toEqual([true, true, true])
+  expect(view.all(sent).map(({ children = [] }) => children.map(holdsImages))).toEqual([
+    [true, false],
+    [true],
+    [true, false],
+  ])
+
   expect(view.all(bubble).map(holdsImages)).toEqual([false, false])
 
   expect(

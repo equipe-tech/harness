@@ -78,14 +78,15 @@ export const branchExists = (directory: string, branch: string) =>
     Effect.orElseSucceed(() => false),
   )
 
-export const worktreeSlug = (text: string) =>
+export const worktreeSlug = (text: string, inputId: string) =>
   text
     .toLowerCase()
     .normalize('NFKD')
     .replaceAll(/[^a-z0-9]+/gu, '-')
     .replaceAll(/^-+|-+$/gu, '')
     .slice(0, 40)
-    .replace(/-+$/u, '') || 'thread'
+    .replace(/-+$/u, '') ||
+  `thread-${new Bun.CryptoHasher('sha256').update(inputId).digest('hex').slice(0, 12)}`
 
 export const cleanCheckout = (directory: string) =>
   git(directory, ['status', '--porcelain', '--untracked-files=no']).pipe(
