@@ -6,7 +6,6 @@ import {
   harnessDatabase,
   ServerState,
   serverStateFile,
-  sessionKeyFile,
 } from '@harness/contracts/server-state'
 import {
   WorkspaceError,
@@ -25,7 +24,7 @@ import {
 } from '@harness/server/private-file'
 import { canonicalDatabase } from '@harness/thread-runtime/thread-runtime'
 import { Context, Data, Effect, FileSystem, Layer, Option, Schema, Stream } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 
@@ -63,17 +62,6 @@ const publishedServer = (database: string) =>
 
 export const readServerState = (database: string) => Effect.option(publishedServer(database))
 
-export const pairingServer = Effect.gen(function* () {
-  const database = yield* localDatabase
-  const { url } = yield* publishedServer(database)
-
-  return { url, key: yield* readPrivateFile(sessionKeyFile(database)) }
-}).pipe(
-  Effect.mapError((error) =>
-    error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
-  ),
-)
-
 export const serverFileErrors = {
   UntrustedServerFile: (error: UntrustedServerFile) =>
     Effect.sync(() => reportError(error.message)),
@@ -83,7 +71,7 @@ export const serverFileErrors = {
     ),
 }
 
-const connect = Effect.gen(function* () {
+const localServer = Effect.gen(function* () {
   const database = yield* localDatabase
   const { url, socket } = yield* publishedServer(database)
   const token = yield* readPrivateText(accessTokenFile(database))
@@ -99,6 +87,26 @@ const connect = Effect.gen(function* () {
       ),
     ),
   ).pipe(Layer.provide(FetchHttpClient.layer))
+
+  return { url, socket, authorization, http }
+})
+
+export const requestPairingLink = Effect.gen(function* () {
+  const { url, http } = yield* localServer
+
+  return yield* HttpClient.post(new URL('/pairing', url)).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.text),
+    Effect.provide(http),
+  )
+}).pipe(
+  Effect.mapError((error) =>
+    error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
+  ),
+)
+
+const connect = Effect.gen(function* () {
+  const { url, socket, authorization, http } = yield* localServer
 
   const protocol = (path: string) =>
     RpcClient.layerProtocolHttp({ url: new URL(path, url).href }).pipe(

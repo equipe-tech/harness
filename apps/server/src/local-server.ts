@@ -19,7 +19,6 @@ import {
   threadCatalogLayer,
 } from '@harness/thread-runtime/thread-runtime'
 import {
-  Clock,
   Config,
   Console,
   Context,
@@ -32,13 +31,7 @@ import {
   Schema,
 } from 'effect'
 
-import {
-  mintPairingToken,
-  pairingLink,
-  sessionCrypto,
-  sessionKey,
-  sessionKeyLength,
-} from './browser-session.ts'
+import { sessionKeyLength } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
@@ -189,12 +182,11 @@ const serve = Effect.fnUntraced(function* (database: string) {
 
   yield* publish(database, { url: server.url, socket }, token)
 
-  const pairing = yield* mintPairingToken(
-    yield* sessionKey(key),
-    yield* Clock.currentTimeMillis,
-  ).pipe(Effect.provide(sessionCrypto))
+  yield* Console.log(`Harness: ${server.url}`)
 
-  yield* Console.log(`Harness: ${server.url}\nPairing link: ${pairingLink(server.url, pairing)}`)
+  if (server.pairingLink !== undefined) {
+    yield* Console.log(`Pairing link: ${yield* server.pairingLink}`)
+  }
 
   return yield* Effect.never
 })

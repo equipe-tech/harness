@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./browser-session": "./src/browser-session.ts",
     "./local-server": "./src/local-server.ts",
     "./private-file": "./src/private-file.ts"
   },

@@ -9,9 +9,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import {
-  mintPairingToken,
   mintSession,
-  pairingRedemptions,
+  pairingCodes,
   sessionCrypto,
   sessionKey,
   verifySession,
@@ -67,7 +66,14 @@ beforeAll(async () => {
 
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
-const pairingToken = () => withKeys((key) => mintPairingToken(key, Date.now()))
+const pairingToken = async () => {
+  const response = await fetch(new URL('/pairing', url), {
+    method: 'POST',
+    headers: { Origin: url.origin, Authorization: `Bearer ${Redacted.value(bearer)}` },
+  })
+
+  return new URLSearchParams(new URL(await response.text()).hash.slice(1)).get('token') ?? ''
+}
 
 const pair = (token: string, origin = url.origin) =>
   fetch(new URL('/session', url), { method: 'POST', headers: { Origin: origin }, body: token })
@@ -113,58 +119,39 @@ const readWorkspace = (credential?: string) =>
     return { http: statuses, socket }
   }).pipe(Effect.scoped, Effect.runPromise)
 
-test('redeems a pairing token once', async () => {
-  const redeemed = await withKeys((key) =>
+test('redeems a pairing code once and only before it expires', async () => {
+  const redeemed = await withKeys(() =>
     Effect.gen(function* () {
-      const redeem = pairingRedemptions(key, minted)
-      const token = yield* mintPairingToken(key, minted)
-
-      return [yield* redeem(token, minted + minute), yield* redeem(token, minted + 2 * minute)]
-    }),
-  )
-
-  expect(redeemed).toEqual([true, false])
-})
-
-test('rejects a pairing token after five minutes', async () => {
-  const redeemed = await withKeys((key) =>
-    Effect.gen(function* () {
-      const token = yield* mintPairingToken(key, minted)
-
-      return yield* pairingRedemptions(key, minted)(token, minted + 5 * minute)
-    }),
-  )
-
-  expect(redeemed).toBe(false)
-})
-
-test('rejects a pairing token minted before the server started', async () => {
-  const redeemed = await withKeys((key) =>
-    Effect.gen(function* () {
-      const token = yield* mintPairingToken(key, minted)
-
-      return yield* pairingRedemptions(key, minted + 1)(token, minted + minute)
-    }),
-  )
-
-  expect(redeemed).toBe(false)
-})
-
-test('rejects a pairing token with a changed expiry or another key', async () => {
-  const redeemed = await withKeys((key, other) =>
-    Effect.gen(function* () {
-      const token = yield* mintPairingToken(key, minted)
-      const foreign = yield* mintPairingToken(other, minted)
-      const redeem = pairingRedemptions(key, minted)
+      const codes = pairingCodes()
+      const once = yield* codes.mint(minted)
+      const late = yield* codes.mint(minted)
 
       return [
-        yield* redeem(replaceExpiry(token, minted + day), minted + minute),
-        yield* redeem(foreign, minted + minute),
+        yield* codes.redeem(once, minted + minute),
+        yield* codes.redeem(once, minted + 2 * minute),
+        yield* codes.redeem(late, minted + 5 * minute),
+        yield* codes.redeem(`${once}x`, minted + minute),
       ]
     }),
   )
 
-  expect(redeemed).toEqual([false, false])
+  expect(redeemed).toEqual([true, false, false, false])
+})
+
+const requestPairingLink = (headers: Record<string, string>) =>
+  fetch(new URL('/pairing', url), { method: 'POST', headers: { Origin: url.origin, ...headers } })
+
+test('mints a pairing link only for an authorized caller', async () => {
+  const [withBearer, without] = await Promise.all([
+    requestPairingLink({ Authorization: `Bearer ${Redacted.value(bearer)}` }),
+    requestPairingLink({}),
+  ])
+
+  const link = await withBearer.text()
+
+  expect(withBearer.status).toBe(200)
+  expect(link).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/pair#token=[\w-]{43}$/u)
+  expect(without.status).toBe(401)
 })
 
 test('accepts a session for thirty days and only with its own key and expiry', async () => {

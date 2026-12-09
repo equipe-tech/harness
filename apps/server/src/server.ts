@@ -12,13 +12,14 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { ByteSize, Clock, Effect, Layer, Redacted } from 'effect'
-import type { Mac } from 'effect/crypto'
+import type { Mac, SecureRandom } from 'effect/crypto'
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import {
   mintSession,
-  pairingRedemptions,
+  pairingCodes,
+  pairingLink,
   sessionCrypto,
   sessionKey,
   verifySession,
@@ -59,11 +60,15 @@ const browserClient = Effect.promise(() =>
 
 const sessionPath = '/session'
 
-const browserSessions = (bytes: Uint8Array) =>
+const pairingPath = '/pairing'
+
+const monotonicMillis = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n))
+
+const browserSessions = (bytes: Uint8Array, url: URL) =>
   Effect.gen(function* () {
     const key = yield* sessionKey(bytes)
-    const crypto = yield* Effect.context<Mac.Mac>()
-    const redeem = pairingRedemptions(key, yield* Clock.currentTimeMillis)
+    const crypto = yield* Effect.context<Mac.Mac | SecureRandom.SecureRandom>()
+    const codes = pairingCodes()
 
     const verify = (session: string) =>
       Clock.currentTimeMillis.pipe(
@@ -73,15 +78,19 @@ const browserSessions = (bytes: Uint8Array) =>
 
     const pair = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
-      const token = yield* Effect.orElseSucceed(request.text, () => '')
-      const now = yield* Clock.currentTimeMillis
+      const code = yield* Effect.orElseSucceed(request.text, () => '')
 
-      return (yield* redeem(token, now))
-        ? HttpServerResponse.text(yield* mintSession(key, now))
+      return (yield* codes.redeem(code, yield* monotonicMillis))
+        ? HttpServerResponse.text(yield* mintSession(key, yield* Clock.currentTimeMillis))
         : denied(401)
     }).pipe(Effect.provideContext(crypto))
 
-    return { verify, pair }
+    const link = Effect.flatMap(monotonicMillis, codes.mint).pipe(
+      Effect.map((code) => pairingLink(url, code)),
+      Effect.provideContext(crypto),
+    )
+
+    return { verify, pair, link }
   }).pipe(Effect.provide(sessionCrypto))
 
 type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
@@ -97,6 +106,7 @@ const pages = (sessions: BrowserSessions | undefined, client: typeof browserClie
       : Layer.mergeAll(
           HttpRouter.add('GET', '/pair', fileResponse('pair.html')),
           HttpRouter.add('POST', sessionPath, sessions.pair),
+          HttpRouter.add('POST', pairingPath, Effect.map(sessions.link, HttpServerResponse.text)),
         ),
     HttpRouter.add(
       'GET',
@@ -209,7 +219,7 @@ export const serveWorkspace = (options: ServeOptions) =>
     const sessions =
       expected === undefined || options.sessionKey === undefined
         ? undefined
-        : yield* browserSessions(options.sessionKey)
+        : yield* browserSessions(options.sessionKey, url)
 
     const authorize: Authorize = (header = '') =>
       expected === undefined || header === expected
@@ -278,5 +288,5 @@ export const serveWorkspace = (options: ServeOptions) =>
       yield* local.serve(app)
     }
 
-    return { url }
+    return { url, pairingLink: sessions?.link }
   })

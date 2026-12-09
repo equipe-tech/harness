@@ -41,61 +41,47 @@ const expiry = (text: string, now: number) => {
   return instant > now ? instant : undefined
 }
 
-export const mintPairingToken = (key: SessionKey, now: number) =>
-  Effect.gen(function* () {
-    const random = yield* SecureRandom.SecureRandom
-    const nonce = Base64Url.encode(yield* random.randomBytes(16))
-    const expiresAt = String(now + pairingLifetime)
-
-    return [expiresAt, nonce, yield* sign(key, ['pair', expiresAt, nonce])].join('.')
-  })
-
-export const pairingLink = (server: URL, token: string) => {
+export const pairingLink = (server: URL, code: string) => {
   const link = new URL('/pair', server)
 
-  link.hash = new URLSearchParams({ token }).toString()
+  link.hash = new URLSearchParams({ token: code }).toString()
 
   return link.href
 }
 
-export const pairingRedemptions = (key: SessionKey, startedAt: number) => {
-  const redeemed = new Map<string, number>()
+export const pairingCodes = () => {
+  const open = new Map<string, number>()
 
-  const claim = (nonce: string, expiresAt: number, now: number) =>
-    Effect.sync(() => {
-      for (const [spent, until] of redeemed) {
-        if (until <= now) {
-          redeemed.delete(spent)
-        }
+  const prune = (now: number) => {
+    for (const [code, until] of open) {
+      if (until <= now) {
+        open.delete(code)
       }
+    }
+  }
 
-      if (redeemed.has(nonce)) {
-        return false
-      }
-
-      redeemed.set(nonce, expiresAt)
-
-      return true
-    })
-
-  return (token: string, now: number) =>
+  const mint = (now: number) =>
     Effect.gen(function* () {
-      const [expiresAt = '', nonce = '', tag = '', ...rest] = token.split('.')
-      const until = expiry(expiresAt, now)
+      const random = yield* SecureRandom.SecureRandom
+      const code = Base64Url.encode(yield* random.randomBytes(32))
 
-      if (
-        until === undefined ||
-        until - pairingLifetime < startedAt ||
-        nonce === '' ||
-        rest.length > 0
-      ) {
-        return false
-      }
+      prune(now)
 
-      return (
-        (yield* signs(key, tag, ['pair', expiresAt, nonce])) && (yield* claim(nonce, until, now))
-      )
+      open.set(code, now + pairingLifetime)
+
+      return code
+    }).pipe(Effect.orDie)
+
+  const redeem = (code: string, now: number) =>
+    Effect.sync(() => {
+      const until = open.get(code)
+
+      open.delete(code)
+
+      return until !== undefined && until > now
     })
+
+  return { mint, redeem }
 }
 
 export const mintSession = (key: SessionKey, now: number) =>
