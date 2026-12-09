@@ -9,6 +9,8 @@ import { icon } from '#components/Icon'
 import {
   CloneMessage,
   destinationOf,
+  tooLongPath,
+  usablePath,
   selectedRepository,
   shownRepositories,
 } from '../clone-state.ts'
@@ -98,6 +100,26 @@ const repositoryList = (
   })
 }
 
+const destinationProblem = ({
+  tooLong,
+  taken,
+  unreadable,
+}: {
+  readonly tooLong: boolean
+  readonly taken: boolean
+  readonly unreadable: boolean
+}) => {
+  if (tooLong) {
+    return 'This path is longer than 1,024 characters. Choose a shorter folder.'
+  }
+
+  if (taken) {
+    return 'This folder already exists. Choose another folder or name.'
+  }
+
+  return unreadable ? 'Harness can’t use this folder. Choose another folder.' : undefined
+}
+
 const destination = (
   h: H,
   model: CloneModel,
@@ -109,34 +131,29 @@ const destination = (
     return [h.p.class('clone-path').children(`${repository.project.shown} on ${host}`)]
   }
 
-  const taken = AsyncResult.isSuccess(queries.target) && queries.target.value.exists
-  const unreadable = AsyncResult.isFailure(queries.target)
+  const path = destinationOf(model, queries.defaults, repository)
+  const tooLong = tooLongPath(path)
+  const taken = !tooLong && AsyncResult.isSuccess(queries.target) && queries.target.value.exists
+  const unreadable = !tooLong && AsyncResult.isFailure(queries.target)
+  const problem = destinationProblem({ tooLong, taken, unreadable })
 
   return [
     h.div.class('clone-destination').children(
       h.span.class('clone-destination-label').attr('id', 'clone-to').children('Clone to'),
       h.label
         .class('path-field clone-path-field')
-        .attr('aria-invalid', taken || unreadable ? 'true' : undefined)
+        .attr('aria-invalid', problem === undefined ? undefined : 'true')
         .children(
           icon(h, 'folder'),
           h.input
             .class('path-input')
             .attrs({ 'aria-labelledby': 'clone-to', spellcheck: 'false', autocomplete: 'off' })
-            .value(destinationOf(model, queries.defaults, repository) ?? '')
+            .value(path ?? '')
             .on('input', ({ value }) => CloneMessage.EditedPath({ path: value })),
         ),
       h.span.class('clone-machine').children(icon(h, 'screen'), h.span.children(host)),
     ),
-    (taken || unreadable) &&
-      h.p
-        .class('clone-error')
-        .attr('role', 'alert')
-        .children(
-          taken
-            ? 'This folder already exists. Choose another folder or name.'
-            : 'Harness can’t use this folder. Choose another folder.',
-        ),
+    problem !== undefined && h.p.class('clone-error').attr('role', 'alert').children(problem),
   ]
 }
 
@@ -227,7 +244,10 @@ const primaryAction = (h: H, model: CloneModel, queries: CloneQueries) => {
   }
 
   const free =
-    AsyncResult.isSuccess(queries.target) && !queries.target.waiting && !queries.target.value.exists
+    usablePath(destinationOf(model, queries.defaults, repository)) &&
+    AsyncResult.isSuccess(queries.target) &&
+    !queries.target.waiting &&
+    !queries.target.value.exists
 
   return button(
     h,

@@ -190,6 +190,35 @@ test('starts no clone until the edited destination passes inspection', async () 
   expect(requests).toEqual([])
 })
 
+test('explains a destination longer than the folder path limit and starts no clone', async () => {
+  const requests: Array<CloneRepository> = []
+
+  await run(
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(
+        dialog((request) => {
+          requests.push(request)
+
+          return Stream.never
+        }),
+        {},
+      )
+
+      yield* play.type(HtmlLocator.role('textbox', { name: 'Clone to' }), `~/${'a'.repeat(1023)}`)
+
+      yield* play
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText('This path is longer than 1,024 characters. Choose a shorter folder.')
+
+      yield* play.expect(button('Clone and add project')).toBeDisabled()
+
+      yield* play.keydown(search, 'Enter')
+    }),
+  )
+
+  expect(requests).toEqual([])
+})
+
 test('opens an added repository and refuses a destination that exists', async () => {
   const emitted = await run(
     Effect.gen(function* () {

@@ -1,5 +1,6 @@
+import { FolderPath } from '@harness/contracts/project-folders'
 import { ProjectTarget, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect } from 'effect'
 import { Query } from 'effect/ui'
 
 import { ProjectsTag } from '../workspace/projects-tag.ts'
@@ -8,7 +9,7 @@ import { WorkspaceClient, workspaceFailure } from '../workspace/services/Workspa
 export class InspectProjectTarget extends Query.Service<InspectProjectTarget>()(
   'projects/InspectProjectTarget',
   {
-    args: { path: Schema.NonEmptyString },
+    args: { path: FolderPath },
     success: ProjectTarget,
     error: WorkspaceError,
     staleTime: 0,

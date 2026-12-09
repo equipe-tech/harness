@@ -20,6 +20,7 @@ import {
   initialClone,
   isReady,
   movedSelection,
+  usablePath,
   selectedRepository,
 } from '../clone-state.ts'
 import type { CloneJob, CloneQueries } from '../clone-state.ts'
@@ -47,7 +48,7 @@ const queries = {
       const repository = selectedRepository(model, loaded.repositories)
       const path = destinationOf(model, loaded.defaults, repository)
 
-      return repository !== undefined && repository.project === null && path?.trim()
+      return repository !== undefined && repository.project === null && usablePath(path)
         ? { path }
         : undefined
     },
@@ -115,7 +116,7 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
       }
 
       if (
-        path === undefined ||
+        !usablePath(path) ||
         !AsyncResult.isSuccess(target) ||
         target.waiting ||
         target.value.exists

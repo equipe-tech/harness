@@ -2,6 +2,7 @@ import { GitHubSignIn } from '@harness/contracts/github-connection'
 import type { GitHubStatus } from '@harness/contracts/github-connection'
 import { CloneProgress } from '@harness/contracts/github-repositories'
 import type { GitHubRepository, GitHubRepositoryList } from '@harness/contracts/github-repositories'
+import { FolderPath } from '@harness/contracts/project-folders'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectDefaults, ProjectTarget } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
@@ -111,6 +112,14 @@ export const destinationOf = (
   (repository === undefined || !AsyncResult.isSuccess(defaults)
     ? undefined
     : `${folderOf(defaults.value.folder)}${repository.name}`)
+
+const isFolderPath = Schema.is(FolderPath)
+
+export const usablePath = (path: string | undefined): path is string =>
+  path !== undefined && path.trim() !== '' && isFolderPath(path)
+
+export const tooLongPath = (path: string | undefined) =>
+  path !== undefined && path.trim() !== '' && !isFolderPath(path)
 
 export const cloneFailureText = (reason: WorkspaceError['reason']) => {
   switch (reason) {
