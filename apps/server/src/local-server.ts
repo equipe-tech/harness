@@ -119,7 +119,7 @@ const serve = Effect.fnUntraced(function* (database: string) {
     folders: localProjectFolders(models, accounts).pipe(
       Layer.provide([catalog, BunServices.layer]),
     ),
-    sources: mentionSourcesLayer.pipe(
+    sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     execution: threadExecutionLayer(database, liveProviders, catalog).pipe(

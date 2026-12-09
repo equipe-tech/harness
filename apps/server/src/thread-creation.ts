@@ -1,5 +1,8 @@
+import { homedir } from 'node:os'
+
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
@@ -15,6 +18,7 @@ import {
   switchBranch,
   worktreeSlug,
 } from './git-checkout.ts'
+import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
@@ -26,6 +30,8 @@ export class ThreadCreation extends Context.Service<
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 }
+
+type CreatedThread = { readonly id: ThreadId; readonly mentions?: ReadonlyArray<Mention> }
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
 
@@ -57,6 +63,7 @@ export const existingWorktree = (
 export const threadCreationLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   worktrees: (project: string) => string = worktreeRoot,
+  home = homedir(),
 ) => {
   return Layer.effect(
     ThreadCreation,
@@ -65,7 +72,7 @@ export const threadCreationLayer = <E>(
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
       const reclaim = yield* WorktreeReclaim
-      const pending = new Map<InputId, Deferred.Deferred<ThreadId, WorkspaceError>>()
+      const pending = new Map<InputId, Deferred.Deferred<CreatedThread, WorkspaceError>>()
 
       const checkout = (project: string, choice: Checkout, text: string, inputId: InputId) =>
         Effect.gen(function* () {
@@ -156,6 +163,14 @@ export const threadCreationLayer = <E>(
           )
 
           const placed = Effect.gen(function* () {
+            const located = yield* skillMentionsBeforeCheckout(
+              fs,
+              request.project,
+              request.checkout,
+              home,
+              request.mentions ?? [],
+            )
+
             const cwd = yield* checkout(
               request.project,
               request.checkout,
@@ -163,11 +178,13 @@ export const threadCreationLayer = <E>(
               request.inputId,
             )
 
+            const mentions = yield* located(cwd)
+
             const systemPrompt = yield* projectPrompt(cwd).pipe(
               Effect.mapError(rejected('InvalidSettings')),
             )
 
-            return yield* catalog
+            const id = yield* catalog
               .create({
                 cwd,
                 systemPrompt,
@@ -185,6 +202,8 @@ export const threadCreationLayer = <E>(
                     ),
                 ),
               )
+
+            return { id, mentions }
           })
 
           return yield* request.checkout._tag === 'Worktree' ||
@@ -199,8 +218,8 @@ export const threadCreationLayer = <E>(
             .createdBy(request.inputId)
             .pipe(Effect.mapError(rejected('Unavailable')))
 
-          const id = Option.isSome(saved)
-            ? saved.value
+          const created: CreatedThread = Option.isSome(saved)
+            ? { id: saved.value }
             : yield* Effect.suspend(() => {
                 const current = pending.get(request.inputId)
 
@@ -209,7 +228,7 @@ export const threadCreationLayer = <E>(
                 }
 
                 return Effect.gen(function* () {
-                  const done = yield* Deferred.make<ThreadId, WorkspaceError>()
+                  const done = yield* Deferred.make<CreatedThread, WorkspaceError>()
 
                   pending.set(request.inputId, done)
 
@@ -224,13 +243,17 @@ export const threadCreationLayer = <E>(
                 })
               })
 
-          yield* execution.submit({
+          const { id, mentions } = created
+
+          const input = {
             id,
             inputId: request.inputId,
             text: request.text,
             attachmentIds: request.attachmentIds ?? [],
             ...(request.mentions !== undefined && { mentions: request.mentions }),
-          })
+          }
+
+          yield* execution.submit(input, mentions)
 
           return id
         })

@@ -53,12 +53,13 @@ test('lists only the commands that apply to a new chat and runs one at once', ()
     .loaded('checkout', checkout)
     .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
     .mounted(ChipEditor, edited('/'))
+    .loaded('skills', [])
     .expect(rows)
     .toHaveCount(1)
     .expect(rows)
     .toHaveText('/modelSwitch the model of this chat')
     .mounted(ChipEditor, edited('/st'))
-    .expect(Locator.text('No matching command'))
+    .expect(Locator.text('No matching command or skill'))
     .toExist()
     .mounted(ChipEditor, edited('/mo'))
     .keydown(draft, 'Enter')
@@ -103,5 +104,59 @@ test('searches the files of the chosen project on @ and creates the chat with th
   expect(view.pending.at(-1)?.command.args).toMatchObject({
     text: `Check ${label} `,
     mentions: [{ start: 6, end: 6 + label.length, target: { _tag: 'File', path } }],
+  })
+})
+
+test('lists the skills of the chosen project after Commands and creates the chat with the picked skill', () => {
+  const label = '/testing'
+
+  const view = HtmlScene.start(NewChatNoDeps, props)
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
+    .mounted(ChipEditor, edited('Use /te'))
+
+  expect(view.queryInfo.find(({ name }) => name === 'skills')?.args).toEqual({
+    scope: { _tag: 'NewChat', project: '/fixture', checkout: { _tag: 'Current' } },
+  })
+
+  view
+    .loaded('skills', [
+      { name: 'testing', description: 'Choose test layers', source: 'Project' },
+      { name: 'technical-writing', description: 'Write clear docs', source: 'Personal' },
+    ])
+    .expect(rows)
+    .toHaveCount(2)
+    .expect(Locator.and(rows, Locator.attr('aria-selected', 'true')))
+    .toHaveText('/testingChoose test layersProject')
+    .keydown(draft, 'Tab')
+    .expectMount(
+      ChipEditor({
+        value: {
+          text: `Use ${label} `,
+          mentions: [
+            {
+              start: 4,
+              end: 4 + label.length,
+              target: ChipTarget.Skill({ name: 'testing', source: 'Project' }),
+            },
+          ],
+        },
+        readOnly: false,
+        acceptsImages: false,
+      }),
+    )
+    .keydown(draft, 'Enter')
+    .expectExact(CreateThread)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({
+    text: `Use ${label} `,
+    mentions: [
+      {
+        start: 4,
+        end: 4 + label.length,
+        target: { _tag: 'Skill', name: 'testing', source: 'Project' },
+      },
+    ],
   })
 })

@@ -1,6 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { AsyncResult } from 'effect/reactivity'
 
+import type { MentionSources } from './app-commands.ts'
 import { liveSidebar } from './app-queries.ts'
 import { appSettingsMenu, settingsSheet } from './app-settings.ts'
 import { isComposing, sheet } from './app-sheet.ts'
@@ -9,7 +10,6 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarView } from './workspace/components/Sidebar.ts'
-import type { FileSearch } from './workspace/file-mentions.ts'
 
 const sidebarActions = (preview: boolean) => ({
   pickedThread: (id: ThreadId) => AppMessage.PickedThread({ id }),
@@ -54,14 +54,14 @@ export const navigation = (h: H, { workspace, thread }: Queries, state: AppModel
 
 export const content = (
   h: H,
-  { workspace, thread, files }: Queries & { readonly files: FileSearch },
+  { workspace, thread, ...sources }: Queries & MentionSources,
   state: AppModel,
   maximized: boolean,
 ) => {
   const settings = settingsArea(workspace, state)
 
   return [
-    sheet(h, workspace, thread, state, files)
+    sheet(h, workspace, thread, state, sources)
       .key('sheet')
       .attr('hidden', maximized || settings !== null ? '' : undefined),
     settings !== null && settingsSheet(h, settings, workspace, state).key('settings'),

@@ -7,8 +7,9 @@ import { Effect, Layer } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
 import { MentionSources } from './mention-sources.ts'
-import { previewCases, previewDossier, previewDossierWorker } from './preview-cases.ts'
+import { previewCases } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
+import { previewDossier, previewDossierWorker } from './preview-dossier.ts'
 import { previewImageBytes } from './preview-images.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
@@ -358,7 +359,18 @@ const previewFiles = [
   'packages/db/migrations/dossiers.sql',
 ]
 
+const previewSkills = [
+  {
+    name: 'testing',
+    description: 'Choose test layers and write regression proof',
+    source: 'Project' as const,
+  },
+  { name: 'fix-ci', description: 'Diagnose and fix failed checks', source: 'Project' as const },
+  { name: 'unslop', description: 'Cut AI tells from any writing', source: 'Personal' as const },
+]
+
 export const previewMentionSources = Layer.succeed(MentionSources, {
   searchFiles: ({ query }) =>
     Effect.succeed(previewFiles.filter((path) => path.includes(query.toLowerCase()))),
+  listSkills: () => Effect.succeed(previewSkills),
 })

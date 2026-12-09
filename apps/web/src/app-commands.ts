@@ -2,6 +2,7 @@ import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-r
 
 import { AppMessage, idleStop } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
+import type { ChipLabel } from './workspace/chip-text.ts'
 import { modelEditable } from './workspace/components/Composer.ts'
 import { openDrawer } from './workspace/components/ComposerDrawer.ts'
 import { idleArchiveChange } from './workspace/components/ThreadArchive.ts'
@@ -10,6 +11,9 @@ import { commandRows } from './workspace/composer-commands.ts'
 import type { ComposerCommand } from './workspace/composer-commands.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
 import type { FileSearch } from './workspace/file-mentions.ts'
+import type { ChipTarget } from './workspace/message-draft.ts'
+import { slashDrawer } from './workspace/skill-mentions.ts'
+import type { SkillList } from './workspace/skill-mentions.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { mentionDrawer } from './workspace/worker-mentions.ts'
 
@@ -68,30 +72,31 @@ export const threadCommandContext = (
   archive: model.archives[thread.id] ?? idleArchiveChange,
 })
 
+export type MentionSources = { readonly files: FileSearch; readonly skills: SkillList }
+
+export type Mentionable = MentionSources & { readonly workers: ReadonlyArray<ThreadSummary> }
+
 export const threadDrawer = (
   draft: ThreadDraft,
   context: ThreadCommandContext,
-  files: FileSearch,
-  workers: ReadonlyArray<ThreadSummary>,
+  { files, workers, skills }: Mentionable,
 ) => {
   const { id } = context.thread
+  const picked = (chip: ChipLabel<ChipTarget>) => AppMessage.PickedMention({ id, ...chip })
 
   return openDrawer<typeof AppMessage.Type>(
     draft.sending ? closedTrigger : draft.trigger,
     {
-      '/': (query) => ({
-        groups: [
-          {
-            label: 'Commands',
-            rows: commandRows(threadCommands, context, query, (name) =>
-              AppMessage.RanCommand({ id, name }),
-            ),
-          },
-        ],
-        empty: 'No matching command',
-      }),
-      '@': (query) =>
-        mentionDrawer(files, workers, query, (chip) => AppMessage.PickedMention({ id, ...chip })),
+      '/': (query) =>
+        slashDrawer<typeof AppMessage.Type>(
+          commandRows(threadCommands, context, query, (name) =>
+            AppMessage.RanCommand({ id, name }),
+          ),
+          skills,
+          query,
+          picked,
+        ),
+      '@': (query) => mentionDrawer(files, workers, query, picked),
     },
     {
       highlighted: (row) => AppMessage.HighlightedDrawerRow({ id, row }),

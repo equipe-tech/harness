@@ -1,27 +1,31 @@
 import { MentionTarget } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 
-const workerThreads = (target: MentionTarget) =>
+const mentionNote = (label: string, target: MentionTarget) =>
   MentionTarget.match(target, {
     Image: () => [],
     File: () => [],
-    Worker: ({ thread }) => [thread],
+    Worker: ({ thread }) => [
+      {
+        key: `worker ${thread}`,
+        note: `[${label} is your worker ${thread}. Call message_worker with this ID to reach it.]`,
+      },
+    ],
+    Skill: ({ path }) => [
+      {
+        key: `skill ${path}`,
+        note: `[${label} is the skill at ${JSON.stringify(path)}. Read that file and follow it.]`,
+      },
+    ],
   })
 
 export const mentionNotes = (text: string, mentions: ReadonlyArray<Mention>) => {
-  const references = mentions.flatMap(({ start, end, target }) =>
-    workerThreads(target).map((thread) => ({
-      thread,
-      label: JSON.stringify(text.slice(start, end)),
-    })),
+  const notes = mentions.flatMap(({ start, end, target }) =>
+    mentionNote(JSON.stringify(text.slice(start, end)), target),
   )
 
-  return [...Map.groupBy(references, ({ thread }) => thread).values()].flatMap(([first]) =>
-    first
-      ? [
-          `[${first.label} is your worker ${first.thread}. Call message_worker with this ID to reach it.]`,
-        ]
-      : [],
+  return [...Map.groupBy(notes, ({ key }) => key).values()].flatMap(([first]) =>
+    first ? [first.note] : [],
   )
 }
 

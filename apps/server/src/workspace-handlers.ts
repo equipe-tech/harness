@@ -68,6 +68,7 @@ export const workspaceHandlers = (live: boolean) =>
           AddProject: ({ path }) => folders.add(path),
           GetProjectCheckout: ({ project }) => folders.checkout(project),
           SearchFiles: sources.searchFiles,
+          ListSkills: sources.listSkills,
           CreateThread: (request) => creation.create(request).pipe(Effect.tap(changed)),
           ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.tap(changed(id))),
           UnarchiveThread: ({ id }) => archive.unarchive(id).pipe(Effect.tap(changed(id))),

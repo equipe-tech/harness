@@ -1,9 +1,12 @@
+import { homedir } from 'node:os'
+
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { projectPendingCalls, projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSettingsError } from '@harness/contracts/workspace-rpc'
 import type {
@@ -38,9 +41,10 @@ import {
 } from 'effect'
 
 import { makeDelegatedTasks } from './delegated-tasks.ts'
-import { attachmentRejection, threadAttachments } from './thread-attachments.ts'
+import { threadAttachments } from './thread-attachments.ts'
 import {
   acceptedInput,
+  attemptMentions,
   cancelledBy,
   clientInputRejection,
   isAnswered,
@@ -50,6 +54,7 @@ import {
   savedEvents,
   savedReceipt,
   storedThread,
+  submitInput,
   threadOf,
   workerAccount,
 } from './thread-attempt.ts'
@@ -68,7 +73,10 @@ export class ThreadExecution extends Context.Service<
   ReturnType<typeof threadAttachments> & {
     readonly changes: ThreadChanges
     readonly tail: (id: ThreadId) => ThreadTail | undefined
-    readonly submit: (request: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
+    readonly submit: (
+      request: SubmitThreadInput,
+      mentions?: ReadonlyArray<Mention>,
+    ) => Effect.Effect<InputId, WorkspaceError>
     readonly acceptedInput: (request: SubmitThreadInput) => ReturnType<typeof acceptedInput>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
     readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
@@ -106,6 +114,7 @@ export const threadExecutionLayer = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   catalogLayer = threadCatalogLayer(database),
+  home = homedir(),
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -199,25 +208,10 @@ export const threadExecutionLayer = <E>(
             return
           }
 
-          const id = yield* loop
-            .submit(
-              request.id,
-              request.text,
-              'Interrupt',
-              request.inputId,
-              request.attachmentIds,
-              yield* workerAccount(database, thread, account),
-              request.answer,
-              request.mentions,
-            )
-            .pipe(
-              Effect.catchTags({
-                InputIdConflict: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
-                AnswerRejected: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
-                InvalidMentions: () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
-                AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
-              }),
-            )
+          const id = yield* submitInput(loop, request, {
+            account: yield* workerAccount(database, thread, account),
+            mentions: yield* attemptMentions(fs, home, thread, current),
+          })
 
           yield* Deferred.succeed(accepted, id)
 
@@ -392,7 +386,11 @@ export const threadExecutionLayer = <E>(
           return Effect.asVoid(continuation(id))
         })
 
-      const submit = (request: SubmitThreadInput, account?: string) =>
+      const submit = (
+        request: SubmitThreadInput,
+        account?: string,
+        mentions?: ReadonlyArray<Mention>,
+      ) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             if (Option.isNone(yield* storedThread(database, request.id))) {
@@ -413,7 +411,7 @@ export const threadExecutionLayer = <E>(
 
             const accepted = yield* Deferred.make<InputId, WorkspaceError>()
 
-            yield* schedule({ _tag: 'Input', request, account, accepted })
+            yield* schedule({ _tag: 'Input', request, account, mentions, accepted })
 
             return Option.isSome(saved)
               ? saved.value.inputId
@@ -421,12 +419,14 @@ export const threadExecutionLayer = <E>(
           }),
         )
 
-      const submitFromClient = (request: SubmitThreadInput) =>
+      const submitFromClient = (request: SubmitThreadInput, mentions?: ReadonlyArray<Mention>) =>
         storedThread(database, request.id).pipe(
           Effect.flatMap((found) => {
             const rejected = clientInputRejection(found)
 
-            return rejected === undefined ? submit(request) : Effect.fail(rejected)
+            return rejected === undefined
+              ? submit(request, undefined, mentions)
+              : Effect.fail(rejected)
           }),
         )
 

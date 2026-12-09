@@ -11,6 +11,7 @@ export type DrawerRow<M> = {
   readonly icon?: IconName | { readonly provider: ProviderName }
   readonly label: string
   readonly description: string
+  readonly aside?: string
   readonly title?: string
   readonly picked: M
 }
@@ -129,6 +130,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
         : row.icon && providerIcon(h, row.icon.provider),
       h.span.class('composer-drawer-name').children(row.label),
       h.span.class('truncate muted').children(row.description),
+      row.aside !== undefined && h.span.class('composer-drawer-aside').children(row.aside),
     )
 }
 

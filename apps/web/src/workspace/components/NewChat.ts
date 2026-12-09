@@ -4,7 +4,7 @@ import {
   ProjectChoice,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
+import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -13,7 +13,8 @@ import { Html } from 'effect/ui/html'
 import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
-import { fileSearchDebounce, SearchFiles } from '../../queries/SearchFiles.ts'
+import { ListSkills } from '../../queries/ListSkills.ts'
+import { SearchFiles } from '../../queries/SearchFiles.ts'
 import { ModelPreferences, preferredNewChat } from '../../settings/model-preferences.ts'
 import {
   addedImages,
@@ -35,7 +36,6 @@ import {
   withoutTriggerText,
   withTriggerChip,
 } from '../composer-trigger.ts'
-import { fileChip } from '../file-mentions.ts'
 import {
   editedChips,
   submittedMentions,
@@ -44,6 +44,7 @@ import {
 } from '../image-chips.ts'
 import { emptyMessage } from '../message-draft.ts'
 import { branchMenu, machineMenu, modelChoiceMenu, projectMenu } from '../new-chat-menus.ts'
+import { newChatQueries } from '../new-chat-queries.ts'
 import {
   NewChatMessage,
   NewChatModel,
@@ -52,11 +53,9 @@ import {
   chosenProject,
   closedMenu,
   failureCopy,
-  isPath,
   modelSettings,
   newChatCommands,
   newChatDrawer,
-  newChatFileSearch,
   newChatModel,
   projectPick,
   retriedCreate,
@@ -110,53 +109,6 @@ class AddProject extends Command.Service<AddProject>()('workspace/AddProject', {
   )
 }
 
-const queries = {
-  newChat: { query: GetNewChat, args: () => ({}) },
-  folders: {
-    query: BrowseFolders,
-    args: ({ model }: { readonly model: NewChatModel }) =>
-      model.open === 'Project' && isPath(model.search) ? { path: model.search } : undefined,
-  },
-  checkout: {
-    query: GetProjectCheckout,
-    args: ({
-      model,
-      props,
-      queries: loaded,
-    }: {
-      readonly model: NewChatModel
-      readonly props: { readonly project: string | null }
-      readonly queries: {
-        readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
-      }
-    }) => {
-      if (!AsyncResult.isSuccess(loaded.newChat)) {
-        return undefined
-      }
-
-      const project = chosenProject(loaded.newChat.value, model, props.project)
-
-      return project === undefined ? undefined : { project }
-    },
-  },
-  files: {
-    query: SearchFiles,
-    debounce: fileSearchDebounce,
-    args: ({
-      model,
-      props,
-      queries: loaded,
-    }: {
-      readonly model: NewChatModel
-      readonly props: { readonly project: string | null }
-      readonly queries: {
-        readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
-        readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
-      }
-    }) => newChatFileSearch(model, loaded, props.project),
-  },
-}
-
 const NewChatDef = Html.component({
   name: 'NewChat',
   props: Schema.Struct({
@@ -167,10 +119,10 @@ const NewChatDef = Html.component({
   model: NewChatModel,
   message: NewChatMessage,
   events: NewChatEvents,
-  queries,
+  queries: newChatQueries,
 })
 
-const shownProject = ($: Parameters<typeof pickedFile>[0]) =>
+const shownProject = ($: Parameters<typeof pickedMention>[0]) =>
   AsyncResult.isSuccess($.queries.newChat)
     ? chosenProject($.queries.newChat.value, $.model, $.props.project)
     : $.model.project
@@ -275,13 +227,13 @@ const ranCommand = NewChatDef.update('RanCommand', ($, { name }) => {
       )
 })
 
-const pickedFile = NewChatDef.update('PickedFile', ($, { path }) => {
+const pickedMention = NewChatDef.update('PickedMention', ($, { label, target }) => {
   const { trigger } = $.model
 
   return trigger._tag !== 'Open' || $.model.sending
     ? $.model
     : $.evolve({
-        message: withTriggerChip($.model.message, trigger, fileChip(path)),
+        message: withTriggerChip($.model.message, trigger, { label, target }),
         trigger: closedTrigger,
       })
 })
@@ -322,7 +274,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
     draggedOut: NewChatMessage.DraggedFilesOut(),
   }
 
-  const drawer = newChatDrawer(model, h.queries.files)
+  const drawer = newChatDrawer(model, h.queries.files, h.queries.skills)
 
   const { area, overlay } = imageDropArea(h, h.div.class('new-chat'), {
     images,
@@ -406,7 +358,7 @@ export const NewChatNoDeps = NewChatDef.make({
       $.evolve({ trigger: highlightedRow($.model.trigger, row) }),
     ClosedDrawer: ($) => $.evolve({ trigger: dismissedTrigger($.model.trigger) }),
     RanCommand: ranCommand,
-    PickedFile: pickedFile,
+    PickedMention: pickedMention,
     AddedImages: ($, { images }) => {
       const { draft, uploads } = addedImages($.model, images)
 
@@ -475,6 +427,7 @@ export const NewChat = NewChatNoDeps.pipe(
       BrowseFolders.layer,
       GetProjectCheckout.layer,
       SearchFiles.layer,
+      ListSkills.layer,
       CreateThread.layer,
       AddProject.layer,
       UploadImage.layer,

@@ -1,10 +1,11 @@
-import type { SearchFiles } from '@harness/contracts/mention-sources'
+import type { ListSkills, SearchFiles, SkillSummary } from '@harness/contracts/mention-sources'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { makeFileSearch, rankedPathList } from '@harness/tools/files'
-import { Context, Effect, Layer, Option, Semaphore } from 'effect'
+import { Context, Effect, FileSystem, Layer, Option, Semaphore } from 'effect'
 
 import { branchExists, branchFiles } from './git-checkout.ts'
+import { listSkills } from './skills.ts'
 import { existingWorktree, listedProject } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -19,10 +20,14 @@ export class MentionSources extends Context.Service<
     readonly searchFiles: (
       request: SearchFiles,
     ) => Effect.Effect<ReadonlyArray<string>, WorkspaceError>
+    readonly listSkills: (
+      request: ListSkills,
+    ) => Effect.Effect<ReadonlyArray<SkillSummary>, WorkspaceError>
   }
 >()('@harness/server/MentionSources') {
   static readonly unavailable = Layer.succeed(MentionSources, {
     searchFiles: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+    listSkills: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
   })
 }
 
@@ -37,59 +42,93 @@ const inBranch = (project: string, branch: string, query: string) =>
     return rankedPathList(files, query, fileSearchLimit)
   })
 
-export const mentionSourcesLayer = Layer.effect(
-  MentionSources,
-  Effect.gen(function* () {
-    const catalog = yield* ThreadCatalog
-    const reclaim = yield* WorktreeReclaim
-    const search = yield* makeFileSearch
+export const mentionSourcesLayer = (home: string) =>
+  Layer.effect(
+    MentionSources,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const catalog = yield* ThreadCatalog
+      const reclaim = yield* WorktreeReclaim
+      const search = yield* makeFileSearch
 
-    const searches = yield* Semaphore.make(fileSearchConcurrency)
+      const searches = yield* Semaphore.make(fileSearchConcurrency)
 
-    const inDirectory = (directory: string, query: string) =>
-      search(directory, query, fileSearchLimit).pipe(Effect.mapError(unavailable))
+      const inDirectory = (directory: string, query: string) =>
+        search(directory, query, fileSearchLimit).pipe(Effect.mapError(unavailable))
 
-    const inWorktree = (project: string, path: string, query: string) =>
-      reclaim.exclusive(
-        existingWorktree(catalog, reclaim, project, path).pipe(
-          Effect.flatMap((directory) => inDirectory(directory, query)),
-        ),
-      )
+      const inWorktree = (project: string, path: string, query: string) =>
+        reclaim.exclusive(
+          existingWorktree(catalog, reclaim, project, path).pipe(
+            Effect.flatMap((directory) => inDirectory(directory, query)),
+          ),
+        )
 
-    const selected = ({ scope, query }: SearchFiles) =>
-      Effect.gen(function* () {
-        if (scope._tag === 'Thread') {
-          const found = yield* catalog.find(scope.id).pipe(Effect.mapError(unavailable))
+      const selected = ({ scope, query }: SearchFiles) =>
+        Effect.gen(function* () {
+          if (scope._tag === 'Thread') {
+            const found = yield* catalog.find(scope.id).pipe(Effect.mapError(unavailable))
 
-          if (Option.isNone(found)) {
-            return yield* new WorkspaceError({ reason: 'NotFound' })
+            if (Option.isNone(found)) {
+              return yield* new WorkspaceError({ reason: 'NotFound' })
+            }
+
+            const { cwd, project } = found.value
+
+            return project === null || project === cwd
+              ? yield* inDirectory(cwd, query)
+              : yield* inWorktree(project, cwd, query)
           }
 
-          const { cwd, project } = found.value
+          const { project, checkout } = scope
 
-          return project === null || project === cwd
-            ? yield* inDirectory(cwd, query)
-            : yield* inWorktree(project, cwd, query)
-        }
+          yield* listedProject(catalog, project)
 
-        const { project, checkout } = scope
+          switch (checkout._tag) {
+            case 'Current':
+              return yield* inDirectory(project, query)
+            case 'Worktree':
+              return yield* inWorktree(project, checkout.path, query)
+            case 'Branch':
+              return yield* inBranch(project, checkout.branch, query)
+            case 'NewWorktree':
+              return yield* inBranch(project, checkout.base, query)
+          }
+        })
 
-        yield* listedProject(catalog, project)
+      const skillDirectory = (scope: ListSkills['scope']) =>
+        Effect.gen(function* () {
+          if (scope._tag === 'Thread') {
+            const found = yield* catalog.find(scope.id).pipe(Effect.mapError(unavailable))
 
-        switch (checkout._tag) {
-          case 'Current':
-            return yield* inDirectory(project, query)
-          case 'Worktree':
-            return yield* inWorktree(project, checkout.path, query)
-          case 'Branch':
-            return yield* inBranch(project, checkout.branch, query)
-          case 'NewWorktree':
-            return yield* inBranch(project, checkout.base, query)
-        }
+            return yield* Option.match(found, {
+              onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
+              onSome: ({ cwd }) => Effect.succeed(cwd),
+            })
+          }
+
+          yield* listedProject(catalog, scope.project)
+
+          return scope.checkout._tag === 'Worktree'
+            ? yield* existingWorktree(catalog, reclaim, scope.project, scope.checkout.path)
+            : scope.project
+        })
+
+      return MentionSources.of({
+        searchFiles: (request) => searches.withPermits(1)(selected(request)),
+        listSkills: ({ scope }) =>
+          skillDirectory(scope).pipe(
+            Effect.flatMap((directory) =>
+              listSkills(
+                fs,
+                directory,
+                home,
+                scope._tag === 'NewChat' ? scope.checkout : undefined,
+              ),
+            ),
+            Effect.map((skills) =>
+              skills.map(({ name, description, source }) => ({ name, description, source })),
+            ),
+          ),
       })
-
-    return MentionSources.of({
-      searchFiles: (request) => searches.withPermits(1)(selected(request)),
-    })
-  }),
-)
+    }),
+  )

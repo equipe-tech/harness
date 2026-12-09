@@ -15,6 +15,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
+import type { Mentionable, MentionSources } from './app-commands.ts'
 import { AppMessage, idleStop } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
@@ -39,7 +40,6 @@ import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { workerBadge, workersOpener, workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
-import type { FileSearch } from './workspace/file-mentions.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
@@ -94,8 +94,6 @@ export const InsetTimeline = Mount.make('InsetTimeline', {}, (area: HTMLElement)
 export type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
 
 export type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
-
-type Mentionable = { readonly files: FileSearch; readonly workers: ReadonlyArray<ThreadSummary> }
 
 export const isComposing = (
   workspace: WorkspaceResult,
@@ -293,7 +291,7 @@ const threadView = (
   thread: ThreadResult,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
-  files: FileSearch,
+  sources: MentionSources,
 ) => {
   const data = openThread(thread, state.selected)
 
@@ -303,7 +301,7 @@ const threadView = (
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
   const workers = AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, data) : []
-  const area = threadArea(h, workspace, data, state, images, { files, workers })
+  const area = threadArea(h, workspace, data, state, images, { ...sources, workers })
 
   return [
     conversation(h, data, isLive(workspace) && !covered, workers),
@@ -331,7 +329,7 @@ export const sheet = (
   workspace: WorkspaceResult,
   thread: ThreadResult,
   state: AppModel,
-  files: FileSearch,
+  sources: MentionSources,
 ) => {
   const summary = AsyncResult.isSuccess(workspace)
     ? workspace.value.threads.find(({ id }) => id === state.selected)
@@ -359,7 +357,7 @@ export const sheet = (
       detail !== undefined && AsyncResult.isSuccess(workspace),
       isLive(workspace),
     ),
-    threadView(h, workspace, thread, state, images, files),
+    threadView(h, workspace, thread, state, images, sources),
     overlay,
   )
 }
@@ -382,7 +380,7 @@ const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type>,
-  { files, workers }: Mentionable,
+  mentionable: Mentionable,
 ) => {
   const { id, runId } = thread
   const draft = state.drafts[id] ?? blankDraft
@@ -400,7 +398,7 @@ const renderDraft = (
     notice: draftNotice(thread, draft, stop, save, archive),
     edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
-    drawer: threadDrawer(draft, context, files, workers),
+    drawer: threadDrawer(draft, context, mentionable),
     modelMenu: state.modelMenu === id,
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
     submit: () =>

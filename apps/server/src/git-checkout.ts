@@ -1,22 +1,42 @@
 import { dirname, isAbsolute, join } from 'node:path'
 
-import { Data, Effect, FileSystem } from 'effect'
+import { Data, Effect, FileSystem, Stream } from 'effect'
 
 class GitFailure extends Data.TaggedError('GitFailure')<{
   readonly args: ReadonlyArray<string>
   readonly output: string
 }> {}
 
+const gitProcess = (cwd: string) =>
+  ({
+    cwd,
+    stdin: 'ignore',
+    stdout: 'pipe',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  }) as const
+
+export const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
+  Stream.unwrap(
+    Effect.acquireRelease(
+      Effect.try({
+        try: () => Bun.spawn(['git', ...args], { ...gitProcess(cwd), stderr: 'ignore' }),
+        catch: (cause) => new GitFailure({ args, output: String(cause) }),
+      }),
+      (child) => Effect.sync(() => child.kill()),
+    ).pipe(
+      Effect.map((child) =>
+        Stream.fromReadableStream({
+          evaluate: () => child.stdout,
+          onError: (cause) => new GitFailure({ args, output: String(cause) }),
+        }),
+      ),
+    ),
+  )
+
 export const git = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.tryPromise({
     try: async () => {
-      const child = Bun.spawn(['git', ...args], {
-        cwd,
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-      })
+      const child = Bun.spawn(['git', ...args], { ...gitProcess(cwd), stderr: 'pipe' })
 
       const [code, stdout, stderr] = await Promise.all([
         child.exited,

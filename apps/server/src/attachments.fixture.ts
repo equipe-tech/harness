@@ -129,6 +129,8 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
   )
 
   const worktrees = (project: string) => join(worktreeHome, basename(project))
+
+  const home = join(directory, 'home')
   const database = join(directory, 'threads.sqlite')
   const images = `${database}.attachments`
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
@@ -179,13 +181,13 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     token: access,
     workspace: localWorkspace(database),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
-    execution: threadExecutionLayer(database, providers, catalog).pipe(
+    execution: threadExecutionLayer(database, providers, catalog, home).pipe(
       Layer.provide(BunServices.layer),
     ),
-    creation: threadCreationLayer(providers, worktrees).pipe(
+    creation: threadCreationLayer(providers, worktrees, home).pipe(
       Layer.provide([catalog, reclaim, BunServices.layer]),
     ),
-    sources: mentionSourcesLayer.pipe(Layer.provide([catalog, reclaim, BunServices.layer])),
+    sources: mentionSourcesLayer(home).pipe(Layer.provide([catalog, reclaim, BunServices.layer])),
   })
 
   const rpc = yield* workspaceClient(url)
@@ -194,6 +196,7 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     fs,
     database,
     directory,
+    home,
     images,
     threads,
     store,
