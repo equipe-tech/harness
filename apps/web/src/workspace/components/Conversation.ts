@@ -104,7 +104,7 @@ const userText = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
               key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
               props: { thread: thread.id, attachmentId, label: part.label },
             }),
-          File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path)),
+          File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path), path),
         }),
   )
 

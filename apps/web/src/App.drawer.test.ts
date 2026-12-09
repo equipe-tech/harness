@@ -260,7 +260,7 @@ test('picks a file by click and shows one line when no file matches', () => {
     .toExist()
 })
 
-test('shows a sent file mention as a chip with the file name', () => {
+test('shows a sent file mention as a chip with the file name and its full path as the title', () => {
   scene({
     ...thread,
     sequence: 1,
@@ -279,4 +279,6 @@ test('shows a sent file mention as a chip with the file name', () => {
   })
     .expect(HtmlLocator.role('paragraph'))
     .toHaveText('Compare quote-draft.ts now')
+    .expect(Locator.attr('title', quoteDraft))
+    .toHaveText('quote-draft.ts')
 })
