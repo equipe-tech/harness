@@ -117,27 +117,23 @@ const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
     : [...controls.images.map(({ key }) => key), ...controls.uploadErrors].join(' ')
 
 const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
-  h.label
-    .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }), 'add-attachment')
-    .children(
-      icon(h, 'plus'),
-      h.input
-        .key(pickerKey(controls))
-        .class('attachment-input')
-        .attrs({
-          type: 'file',
-          multiple: '',
-          accept: ImageMediaType.literals.join(','),
-          'aria-label': 'Add attachment',
-        })
-        .disabled(
-          controls === undefined ||
-            !controls.accepting ||
-            isUploading(controls) ||
-            isFull(controls),
-        )
-        .on('change', ({ files }) => (files.length === 0 ? undefined : controls?.add(files))),
-    )
+  h.label.class(buttonClass({ variant: 'ghost', iconOnly: true }), 'add-attachment').children(
+    icon(h, 'plus'),
+    h.input
+      .key(pickerKey(controls))
+      .class('attachment-input')
+      .attrs({
+        type: 'file',
+        multiple: '',
+        accept: ImageMediaType.literals.join(','),
+        'aria-label': 'Add attachment',
+        title: '',
+      })
+      .disabled(
+        controls === undefined || !controls.accepting || isUploading(controls) || isFull(controls),
+      )
+      .on('change', ({ files }) => (files.length === 0 ? undefined : controls?.add(files))),
+  )
 
 const imageThumbnail = <M>(h: Html.H<M>, image: DraftImage, controls: ImageControls<M>) =>
   h.li

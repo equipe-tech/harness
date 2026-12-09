@@ -2294,15 +2294,18 @@ textarea:focus-visible {
   pointer-events: auto;
 }
 .composer {
+  --composer-gap: var(--space-1-5);
+  --composer-inset: var(--space-2);
+  --composer-radius: calc(var(--control-height-sm) / 2 + var(--composer-inset));
   display: flex;
   flex-direction: column;
-  gap: var(--space-1-5);
-  padding: var(--space-1-5);
-  border-radius: var(--rounded-2xl);
+  gap: var(--composer-gap);
+  padding: var(--composer-gap);
+  border-radius: calc(var(--composer-radius) + var(--composer-gap));
   background: var(--surface-tray);
 }
 .composer-raised {
-  border-radius: var(--rounded-xl);
+  border-radius: var(--composer-radius);
   background: var(--surface-sheet);
   box-shadow: 0 0 0 var(--edge-hairline-width) var(--edge-default);
 }
@@ -2423,10 +2426,11 @@ textarea:focus-visible {
 }
 .composer-toolbar {
   gap: var(--space-1);
-  padding: 0 var(--space-2) var(--space-2);
+  padding: 0 var(--composer-inset) var(--composer-inset);
 }
 .add-attachment {
   position: relative;
+  border-radius: var(--rounded-full);
 }
 .add-attachment:has(:focus-visible) {
   outline: var(--control-focus-width) solid var(--control-focus-ring);
@@ -2451,7 +2455,7 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-3) 0;
+  padding: var(--space-4) var(--space-4) 0;
 }
 .composer-image {
   position: relative;
@@ -2565,7 +2569,7 @@ textarea:focus-visible {
   padding-inline-end: var(--space-2);
 }
 .send {
-  border-radius: var(--rounded-xl);
+  border-radius: var(--rounded-full);
 }
 .send.stop .icon {
   fill: currentcolor;
@@ -3082,7 +3086,7 @@ textarea:focus-visible {
 }
 .composer-context {
   gap: var(--space-1);
-  padding-inline-start: var(--space-2);
+  padding: 0 var(--composer-inset) var(--composer-inset);
 }
 .composer-context > .send {
   margin-inline-start: var(--space-1);
