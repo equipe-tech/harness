@@ -8,7 +8,7 @@ import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
 import { projectPrompt } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
-import { Context, Deferred, Effect, Exit, FileSystem, Layer, Option } from 'effect'
+import { Context, Deferred, Effect, FileSystem, Layer, Option } from 'effect'
 
 import {
   addWorktree,
@@ -30,6 +30,8 @@ export class ThreadCreation extends Context.Service<
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 }
+
+type CreatedThread = { readonly id: ThreadId; readonly mentions?: ReadonlyArray<Mention> }
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
 
@@ -70,7 +72,7 @@ export const threadCreationLayer = <E>(
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
       const reclaim = yield* WorktreeReclaim
-      const pending = new Map<InputId, Deferred.Deferred<ThreadId, WorkspaceError>>()
+      const pending = new Map<InputId, Deferred.Deferred<CreatedThread, WorkspaceError>>()
 
       const checkout = (project: string, choice: Checkout, text: string, inputId: InputId) =>
         Effect.gen(function* () {
@@ -216,34 +218,30 @@ export const threadCreationLayer = <E>(
             .createdBy(request.inputId)
             .pipe(Effect.mapError(rejected('Unavailable')))
 
-          const created: { readonly id: ThreadId; readonly mentions?: ReadonlyArray<Mention> } =
-            Option.isSome(saved)
-              ? { id: saved.value }
-              : yield* Effect.suspend(() => {
-                  const current = pending.get(request.inputId)
+          const created: CreatedThread = Option.isSome(saved)
+            ? { id: saved.value }
+            : yield* Effect.suspend(() => {
+                const current = pending.get(request.inputId)
 
-                  if (current) {
-                    return Effect.map(Deferred.await(current), (id) => ({ id }))
-                  }
+                if (current) {
+                  return Deferred.await(current)
+                }
 
-                  return Effect.gen(function* () {
-                    const done = yield* Deferred.make<ThreadId, WorkspaceError>()
+                return Effect.gen(function* () {
+                  const done = yield* Deferred.make<CreatedThread, WorkspaceError>()
 
-                    pending.set(request.inputId, done)
+                  pending.set(request.inputId, done)
 
-                    return yield* make(request).pipe(
-                      Effect.onExit((exit) =>
-                        Effect.andThen(
-                          Deferred.done(
-                            done,
-                            Exit.map(exit, ({ id }) => id),
-                          ),
-                          Effect.sync(() => pending.delete(request.inputId)),
-                        ),
+                  return yield* make(request).pipe(
+                    Effect.onExit((exit) =>
+                      Effect.andThen(
+                        Deferred.done(done, exit),
+                        Effect.sync(() => pending.delete(request.inputId)),
                       ),
-                    )
-                  })
+                    ),
+                  )
                 })
+              })
 
           const { id, mentions } = created
 
