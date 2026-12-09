@@ -91,7 +91,7 @@ test('shows every worker for an empty query and keeps the Files line while files
     ]),
     shown(AsyncResult.initial(true), 'quo'),
     shown(AsyncResult.success([]), 'zz'),
-    shown(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })), 'audit').empty,
+    shown(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })), 'audit'),
     shown(AsyncResult.success([]), 'zz', []).empty,
   ]).toEqual([
     [
@@ -106,7 +106,22 @@ test('shows every worker for an empty query and keeps the Files line while files
     ],
     { rows: [], empty: 'Searching files…', searching: true },
     { rows: [], empty: 'No matching file or agent', searching: undefined },
-    'Could not search the files',
+    {
+      rows: [
+        [
+          'Agents',
+          { provider: 'Claude' },
+          'Audit rounding',
+          'Worker of this thread, waiting for the coordinator',
+          {
+            label: '@Audit rounding',
+            target: { _tag: 'Worker', thread: ThreadId.make('worker-audit'), provider: 'Claude' },
+          },
+        ],
+      ],
+      empty: 'Could not search the files',
+      searching: undefined,
+    },
     'No matching file',
   ])
 })
