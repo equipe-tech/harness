@@ -391,7 +391,7 @@ export const AppNoDeps = AppDef.make({
       $.evolve({ preferences }).run(...savedPreferences($.model.preferences, preferences)),
     SettledPreferences: ($, { saved }) => $.evolve({ preferencesSaved: saved }),
     ObservedThreads: ($, { threads, preview }) =>
-      $.evolve({ threadStatuses: threadStatuses(threads) }).run(
+      $.evolve({ threadStatuses: threadStatuses(threads, $.model.threadStatuses) }).run(
         ...alertCommands($.model, threads, preview),
       ),
     ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
