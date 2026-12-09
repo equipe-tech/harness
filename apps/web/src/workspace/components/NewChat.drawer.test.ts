@@ -160,3 +160,38 @@ test('lists the skills of the chosen project after Commands and creates the chat
     ],
   })
 })
+
+test('lists only the skills of the chosen project on $ and picks the active one', () => {
+  const label = '/testing'
+
+  HtmlScene.start(NewChatNoDeps, props)
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
+    .mounted(ChipEditor, edited('$'))
+    .loaded('skills', [
+      { name: 'testing', description: 'Choose test layers', source: 'Project' },
+      { name: 'technical-writing', description: 'Write clear docs', source: 'Personal' },
+    ])
+    .expect(HtmlLocator.role('listbox', { name: 'Skills' }))
+    .toExist()
+    .expect(rows)
+    .toHaveCount(2)
+    .keydown(draft, 'Enter')
+    .expectMount(
+      ChipEditor({
+        value: {
+          text: `${label} `,
+          mentions: [
+            {
+              start: 0,
+              end: label.length,
+              target: ChipTarget.Skill({ name: 'testing', source: 'Project' }),
+            },
+          ],
+        },
+        readOnly: false,
+        acceptsImages: false,
+      }),
+    )
+})

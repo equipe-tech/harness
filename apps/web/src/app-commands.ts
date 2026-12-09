@@ -12,7 +12,7 @@ import type { ComposerCommand } from './workspace/composer-commands.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
 import type { FileSearch } from './workspace/file-mentions.ts'
 import type { ChipTarget } from './workspace/message-draft.ts'
-import { slashDrawer } from './workspace/skill-mentions.ts'
+import { skillDrawer, slashDrawer } from './workspace/skill-mentions.ts'
 import type { SkillList } from './workspace/skill-mentions.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { mentionDrawer } from './workspace/worker-mentions.ts'
@@ -97,6 +97,7 @@ export const threadDrawer = (
           picked,
         ),
       '@': (query) => mentionDrawer(files, workers, query, picked),
+      $: (query) => skillDrawer(skills, query, picked),
     },
     {
       highlighted: (row) => AppMessage.HighlightedDrawerRow({ id, row }),

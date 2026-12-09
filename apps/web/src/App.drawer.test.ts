@@ -508,6 +508,31 @@ test('lists the skills of the thread after Commands, filters both, and picks the
     .toBeAbsent()
 })
 
+test('lists only the skills of the thread on $, filters them by name, and picks the same chip as /', () => {
+  const view = scene({ ...thread, status: 'Running', runId })
+    .mounted(ChipEditor, edited('Run $'))
+    .loaded('skills', skills)
+
+  expect(view.queryInfo.find(({ name }) => name === 'skills')?.args).toEqual({
+    scope: { _tag: 'Thread', id },
+  })
+
+  view
+    .expect(HtmlLocator.role('listbox', { name: 'Skills' }))
+    .toExist()
+    .expect(rows)
+    .toHaveCount(2)
+    .mounted(ChipEditor, edited('Run $tes'))
+    .expect(rows)
+    .toHaveCount(1)
+    .expect(active)
+    .toHaveText('/testingChoose test layersProject')
+    .keydown(draft, 'Enter')
+    .expectMount(
+      ChipEditor({ value: withTestingChip('Run '), readOnly: false, acceptsImages: false }),
+    )
+})
+
 test('picks a skill by click and shows a sent skill mention as a chip with its name', () => {
   const sent = scene(thread)
     .mounted(ChipEditor, edited('/'))

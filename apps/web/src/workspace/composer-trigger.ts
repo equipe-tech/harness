@@ -4,7 +4,7 @@ import { UiSchema } from 'effect/ui'
 import { applyEdit, editBetween, insertedChips } from './chip-text.ts'
 import type { ChipLabel, ChipText } from './chip-text.ts'
 
-export const TriggerCharacter = Schema.Literals(['/', '@'])
+export const TriggerCharacter = Schema.Literals(['/', '@', '$'])
 
 export type TriggerCharacter = typeof TriggerCharacter.Type
 
@@ -33,6 +33,8 @@ const isTriggerCharacter = Schema.is(TriggerCharacter)
 
 const lastWord = new RegExp(`(?:^|\\s)([${TriggerCharacter.literals.join('')}])(\\S*)$`, 'u')
 
+const amount = /^\d/u
+
 export const foundTrigger = <T>(value: ChipText<T>, caret: Caret) => {
   if (caret === null || caret.start !== caret.end) {
     return undefined
@@ -44,6 +46,7 @@ export const foundTrigger = <T>(value: ChipText<T>, caret: Caret) => {
   const start = caret.end - query.length - 1
 
   return isTriggerCharacter(character) &&
+    !(character === '$' && amount.test(query)) &&
     !value.mentions.some((chip) => chip.end >= start && chip.start < caret.end)
     ? { character, start, query }
     : undefined

@@ -43,6 +43,22 @@ describe('foundTrigger', () => {
     ]).toEqual([{ character: '@', start: 5, query: 'src/quo' }, undefined])
   })
 
+  test('opens a $ at the start of a word and stays closed on an amount or inside a word', () => {
+    expect([
+      foundTrigger(plain('$'), at(1)),
+      foundTrigger(plain('Use $tes'), at(8)),
+      foundTrigger(plain('$100'), at(4)),
+      foundTrigger(plain('Costs $5k'), at(9)),
+      foundTrigger(plain('a$b'), at(3)),
+    ]).toEqual([
+      { character: '$', start: 0, query: '' },
+      { character: '$', start: 4, query: 'tes' },
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
   test('stays closed inside a word, after a space past the query, over a selection, and without focus', () => {
     expect([
       foundTrigger(plain('and/or'), at(6)),

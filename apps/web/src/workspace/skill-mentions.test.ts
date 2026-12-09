@@ -4,7 +4,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
 import { commandRows } from './composer-commands.ts'
-import { slashDrawer } from './skill-mentions.ts'
+import { skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
 
 const commands = [
@@ -106,5 +106,31 @@ test('holds Enter while skills load and no command matches, and names a failed s
     [1, 'Loading skills…', true],
     [0, 'Could not load the skills', false],
     [0, 'No matching command or skill', false],
+  ])
+})
+
+const skillsOnly = (list: SkillList, query: string) => {
+  const { groups, empty, searching } = skillDrawer<unknown>(list, query, (chip) => chip)
+
+  return [
+    groups.flatMap(({ label, rows }) => rows.map((row) => `${label} ${row.label}`)),
+    empty,
+    searching,
+  ]
+}
+
+test('lists only Skills on $, filtered by name, with skill copy while loading, failed, or unmatched', () => {
+  expect([
+    skillsOnly(skills, ''),
+    skillsOnly(skills, 'TES'),
+    skillsOnly(AsyncResult.initial(true), 'tes'),
+    skillsOnly(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })), ''),
+    skillsOnly(skills, 'stop'),
+  ]).toEqual([
+    [['Skills /testing', 'Skills /fix-ci', 'Skills /Unslop'], 'No matching skill', false],
+    [['Skills /testing'], 'No matching skill', false],
+    [[], 'Loading skills…', true],
+    [[], 'Could not load the skills', false],
+    [[], 'No matching skill', false],
   ])
 })

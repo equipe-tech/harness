@@ -28,7 +28,7 @@ import { inputRetry } from './input-retry.ts'
 import { ChipTarget, MessageDraft } from './message-draft.ts'
 import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
-import { listsSkills, slashDrawer } from './skill-mentions.ts'
+import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
 
 const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
@@ -311,6 +311,7 @@ export const newChatDrawer = (model: NewChatModel, files: FileSearch, skills: Sk
         ),
       '@': (query) =>
         fileDrawer(query, files, (path) => NewChatMessage.PickedMention(fileChip(path))),
+      $: (query) => skillDrawer(skills, query, NewChatMessage.PickedMention),
     },
     {
       highlighted: (row) => NewChatMessage.HighlightedDrawerRow({ row }),
