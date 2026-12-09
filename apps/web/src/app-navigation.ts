@@ -18,7 +18,7 @@ const sidebarActions = (preview: boolean) => ({
   changedSearch: (text: string) => AppMessage.ChangedSearch({ text }),
   toggledSearch: AppMessage.ToggledSearch(),
   closedSidebar: AppMessage.ClosedSidebar(),
-  startedChat: !preview && AppMessage.StartedChat(),
+  startedChat: !preview && AppMessage.StartedChat({}),
   archivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedArchive({ id })),
   unarchivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedUnarchive({ id })),
   openedSettings: AppMessage.OpenedSettings(),

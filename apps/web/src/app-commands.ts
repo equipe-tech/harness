@@ -55,7 +55,7 @@ export const threadCommands: ReadonlyArray<
   {
     name: 'new',
     description: 'Start a new chat in this project',
-    run: () => AppMessage.StartedChat(),
+    run: ({ thread }) => AppMessage.StartedChat({ project: thread.project }),
   },
 ]
 

@@ -126,11 +126,11 @@ export const addedImages = <D extends AttachmentDraft>(
     }
   }
 
+  const added = withImages(draft, [...draft.images, ...uploads.map(DraftImage.Uploading)])
+  const earlier = isUploading(draft) ? added.uploadErrors : []
+
   return {
-    draft: {
-      ...withImages(draft, [...draft.images, ...uploads.map(DraftImage.Uploading)]),
-      uploadErrors: Array.dedupe(rejections),
-    },
+    draft: { ...added, uploadErrors: Array.dedupe([...earlier, ...rejections]) },
     uploads,
   }
 }

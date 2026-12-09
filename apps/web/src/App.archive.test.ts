@@ -11,13 +11,14 @@ import { Locator } from 'effect/ui/testing'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
+import { ImageKey } from './workspace/attachment-draft.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { NewChat, NewChatEvents } from './workspace/components/NewChat.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
+import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
 const blankEditor = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false })
@@ -251,6 +252,32 @@ test('replaces a failed archive notice with the result of a later Stop', () => {
     .fail(CancelThreadRun, new WorkspaceError({ reason: 'Busy' }))
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Another process is changing this run. Try again in a moment.')
+})
+
+test('replaces a failed archive notice with the rejection of an image pasted into the draft', () => {
+  const note = new File(['note'], 'note.txt', { type: 'text/plain' })
+  const pasted = ChipTarget.Image({ key: ImageKey.make('note'), file: note })
+
+  HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
+    .loaded('workspace', { threads: [summary], preview: false })
+    .loaded('thread', { ...detail(summary), imageInput: true })
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: true }))
+    .childEmit(Menu, 'thread-options', openOptions)
+    .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
+    .expectExact(ArchiveThread)
+    .fail(ArchiveThread, new WorkspaceError({ reason: 'OpenRun' }))
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Stop the run before you archive this thread.')
+    .mounted(ChipEditor, {
+      _tag: 'Edited',
+      message: { text: 'note.txt ', mentions: [{ start: 0, end: 8, target: pasted }] },
+      caret: null,
+    })
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Attach a PNG, JPEG, GIF, or WebP image.')
 })
 
 test('leaves a thread that another tab deleted and keeps a new thread until the list shows it', () => {

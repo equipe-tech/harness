@@ -75,20 +75,51 @@ export const highlightedRow = (trigger: Trigger, row: number): Trigger =>
 export const dismissedTrigger = (trigger: Trigger): Trigger =>
   trigger._tag === 'Open' ? Trigger.Dismissed({ start: trigger.start }) : trigger
 
-const triggerRange = (trigger: OpenTrigger) => ({
-  start: trigger.start,
-  end: trigger.start + 1 + trigger.query.length,
-})
+const wordRest = /^\S*/u
+
+const tokenEnd = <T>(value: ChipText<T>, from: number) => {
+  const limit = value.mentions.reduce(
+    (end, chip) => (chip.start >= from ? Math.min(end, chip.start) : end),
+    value.text.length,
+  )
+
+  return from + (wordRest.exec(value.text.slice(from, limit))?.[0].length ?? 0)
+}
+
+const typedAt = <T>(value: ChipText<T>, trigger: OpenTrigger) => {
+  const typed = trigger.character + trigger.query
+  const end = trigger.start + typed.length
+
+  return (
+    value.text.startsWith(typed, trigger.start) &&
+    (trigger.start === 0 || /\s/u.test(value.text.charAt(trigger.start - 1))) &&
+    !value.mentions.some((chip) => chip.end > trigger.start && chip.start < end)
+  )
+}
 
 export const withoutTriggerText = <T>(value: ChipText<T>, trigger: OpenTrigger) =>
-  applyEdit(value, triggerRange(trigger)).value
+  typedAt(value, trigger)
+    ? applyEdit(value, {
+        start: trigger.start,
+        end: tokenEnd(value, trigger.start + 1 + trigger.query.length),
+      }).value
+    : undefined
 
 export const withTriggerChip = <T>(
   value: ChipText<T>,
   trigger: OpenTrigger,
   chip: ChipLabel<T>,
 ) => {
-  const placed = insertedChips(value, triggerRange(trigger), [chip]).value
+  if (!typedAt(value, trigger)) {
+    return value
+  }
+
+  const range = {
+    start: trigger.start,
+    end: tokenEnd(value, trigger.start + 1 + trigger.query.length),
+  }
+
+  const placed = insertedChips(value, range, [chip]).value
 
   return placed.mentions.some(({ target }) => target === chip.target) ? placed : value
 }

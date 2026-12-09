@@ -44,12 +44,13 @@ export const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) 
 
 export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret }) => {
   const current = $.model.drafts[id] ?? blankDraft
-  const { draft, uploads } = editedChips(current, message)
+  const { draft, uploads, attempted } = editedChips(current, message)
   const trigger = nextTrigger(current.trigger, message, caret)
 
-  return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger } }) }).run(
-    ...uploadImages(id, uploads),
-  )
+  return $.evolve({
+    drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger } }),
+    archives: (archives) => (attempted ? withoutArchiveError(archives, id) : archives),
+  }).run(...uploadImages(id, uploads))
 })
 
 const withTrigger = ($: Update, id: ThreadId, next: (draft: ThreadDraft) => Trigger) => {
@@ -92,13 +93,15 @@ export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open
   $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),
 )
 
-export const startedChat = AppDef.update('StartedChat', ($) =>
+export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
   $.evolve({
     composing: true,
+    chatProject: project ?? null,
     panelOpen: false,
     search: null,
     workerPanel: closedPanel,
     settings: null,
+    modelMenu: null,
   }),
 )
 
@@ -164,15 +167,13 @@ export const ranCommand = AppDef.update('RanCommand', ($, { id, name }) => {
       ? commandMessage(threadCommands, threadCommandContext(thread.value, $.model), name)
       : undefined
 
-  if (trigger._tag !== 'Open' || message === undefined) {
+  const kept = trigger._tag === 'Open' ? withoutTriggerText(draft.message, trigger) : undefined
+
+  if (kept === undefined || message === undefined) {
     return $.model
   }
 
-  const removed = {
-    ...draft,
-    message: withoutTriggerText(draft.message, trigger),
-    trigger: closedTrigger,
-  }
+  const removed = { ...draft, message: kept, trigger: closedTrigger }
 
   return $.combine(
     ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: removed }) }),

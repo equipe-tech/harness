@@ -171,14 +171,40 @@ export const insertedChips = <T>(
   )
 
   const after = startsWithSpace(value.text.slice(end)) ? '' : ' '
+  const insert = { ...placed, text: placed.text + after }
+  const room = threadInputLength - (value.text.length - (end - start))
 
-  return applyEdit(value, { start, end }, { ...placed, text: placed.text + after })
+  return fitted(insert, room).mentions.length === 0
+    ? { value, caret: end }
+    : applyEdit(value, { start, end }, insert)
 }
 
 export const withoutChips = <T>(value: ChipText<T>, drop: (target: T) => boolean): ChipText<T> =>
   value.mentions
     .filter(({ target }) => drop(target))
     .reduceRight((current, chip) => applyEdit(current, chip).value, value)
+
+export const restoredChips = <T>(
+  current: ChipText<T>,
+  restored: ChipText<T>,
+  renewed: ((target: T) => T) | undefined,
+): ChipText<T> => {
+  const present = new Set(current.mentions.map(({ target }) => target))
+  const arrived = (target: T) => !present.has(target)
+
+  if (!restored.mentions.some(({ target }) => arrived(target))) {
+    return restored
+  }
+
+  return renewed === undefined
+    ? withoutChips(restored, arrived)
+    : {
+        ...restored,
+        mentions: restored.mentions.map((chip) =>
+          arrived(chip.target) ? { ...chip, target: renewed(chip.target) } : chip,
+        ),
+      }
+}
 
 type Edge = { readonly near: number; readonly far: number }
 

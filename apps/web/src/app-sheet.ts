@@ -223,6 +223,14 @@ const isLive = (workspace: WorkspaceResult) =>
 const pendingQuestion = (thread: ThreadDetail) =>
   thread.coordinator === undefined ? thread.pendingQuestion : undefined
 
+const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>
+  thread.imageInput === true &&
+  thread.coordinator === undefined &&
+  thread.status !== 'Waiting' &&
+  thread.status !== 'Running' &&
+  !draft.sending &&
+  !saving
+
 const imageControls = (
   workspace: WorkspaceResult,
   thread: ThreadDetail | undefined,
@@ -240,12 +248,7 @@ const imageControls = (
     images: draft.images,
     uploadErrors: draft.uploadErrors,
     sending: draft.sending,
-    accepting:
-      thread.imageInput === true &&
-      thread.status !== 'Waiting' &&
-      thread.status !== 'Running' &&
-      !draft.sending &&
-      !saving,
+    accepting: acceptsImages(thread, draft, saving),
     add: (files) => AppMessage.AddedImages({ id, images: pickedImages(files) }),
     remove: (key) => AppMessage.RemovedImage({ id, key }),
     draggedIn: AppMessage.DraggedFilesIn(),
@@ -303,7 +306,7 @@ const threadView = (
   ]
 }
 
-const homeSheet = (h: H, state: AppModel, project: string | null) => {
+const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
   const { background } = state.preferences
   const image = state.backgroundImage
   const home = h.main.class('sheet sheet-home')
@@ -313,7 +316,7 @@ const homeSheet = (h: H, state: AppModel, project: string | null) => {
   ).children(
     backdrop(h, background, image),
     sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, project, state.preferences.models),
+    newChat(h, state.chatProject ?? listed ?? null, state.preferences.models),
   )
 }
 
@@ -329,7 +332,7 @@ export const sheet = (
     : undefined
 
   if (isComposing(workspace, state.composing, state.selected)) {
-    return homeSheet(h, state, summary?.project ?? null)
+    return homeSheet(h, state, summary?.project)
   }
 
   const detail = openThread(thread, state.selected)

@@ -7,6 +7,7 @@ import {
   insertedChips,
   mappedSelection,
   nextStop,
+  restoredChips,
   snappedSelection,
 } from './chip-text.ts'
 import type { ChipLabel, ChipText, Edited, Selection, TextRange } from './chip-text.ts'
@@ -21,6 +22,7 @@ type FieldOptions<T> = {
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
   readonly chips: ChipNodes<T>
   readonly fileChips: (files: ReadonlyArray<File>) => ReadonlyArray<ChipLabel<T>>
+  readonly renewed: (target: T) => T
   readonly changed: (value: ChipText<T>, caret: FieldCaret) => void
   readonly moved: (caret: FieldCaret) => void
 }
@@ -153,9 +155,19 @@ export const attachChipField = <T>(
     const moved = flags.readOnly ? undefined : step(history, { value, selection })
 
     if (moved !== undefined) {
+      const { state } = moved
+      const renewed = flags.acceptsFiles ? options.renewed : undefined
+      const restored = restoredChips(value, state.value, renewed)
+
       history = moved.history
 
-      show(moved.state)
+      show({
+        value: restored,
+        selection:
+          restored.text === state.value.text
+            ? state.selection
+            : mappedSelection(state.value, restored, state.selection),
+      })
 
       emit()
     }
@@ -236,9 +248,15 @@ export const attachChipField = <T>(
       : caretAt(direction < 0 ? at.start : at.end)
   }
 
+  const touchesChip = (at: Selection) => {
+    const focus = at.direction === 'backward' ? at.start : at.end
+
+    return value.mentions.some(({ start, end }) => start === focus || end === focus)
+  }
+
   const keyCommand = (event: KeyboardEvent) => {
     const key = event.key.toLowerCase()
-    const arrow = arrows.get(event.key)
+    const arrow = touchesChip(current()) ? arrows.get(event.key) : undefined
 
     if (isModified(event) && key === 'z') {
       return () => travel(event.shiftKey ? redone : undone)
@@ -310,14 +328,21 @@ export const attachChipField = <T>(
     }
   }
 
-  const dropOffset = (event: DragEvent) => {
-    const position = document.caretPositionFromPoint(event.clientX, event.clientY)
+  const pointOffset = (x: number, y: number) => {
+    if (typeof document.caretPositionFromPoint === 'function') {
+      const position = document.caretPositionFromPoint(x, y)
 
-    const offset =
-      position === null ? undefined : surface.offsetOf(position.offsetNode, position.offset)
+      return position === null ? undefined : surface.offsetOf(position.offsetNode, position.offset)
+    }
 
-    return caretAt(offset ?? value.text.length)
+    const range =
+      typeof document.caretRangeFromPoint === 'function' ? document.caretRangeFromPoint(x, y) : null
+
+    return range === null ? undefined : surface.offsetOf(range.startContainer, range.startOffset)
   }
+
+  const dropOffset = (event: DragEvent) =>
+    caretAt(pointOffset(event.clientX, event.clientY) ?? value.text.length)
 
   const onDrop = (event: DragEvent) => {
     event.preventDefault()
@@ -385,11 +410,16 @@ export const attachChipField = <T>(
 
     held = undefined
 
-    commitRead({ typedAt: event.timeStamp })
+    const base = value
+    const { range, insert } = editBetween(base, surface.read())
 
     if (waiting !== undefined) {
       adopt(waiting.value, waiting.wasReadOnly)
     }
+
+    const rebased = mappedSelection(base, value, { ...range, direction: 'none' })
+
+    commit(rebased, insert, { typedAt: event.timeStamp })
   }
 
   const listening = new AbortController()
