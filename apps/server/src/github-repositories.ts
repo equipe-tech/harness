@@ -8,6 +8,7 @@ import type {
   GitHubRepositoryList,
 } from '@harness/contracts/github-repositories'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ProjectChoice } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, FileSystem, Layer, Option, Queue, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
@@ -39,7 +40,12 @@ const decodePage = Schema.decodeUnknownOption(Schema.fromJsonString(RepositoryPa
 
 const isSegment = Schema.is(GitHubSegment)
 
-const remoteRepository = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/u
+const remoteRepository =
+  /^(?:(?:https?|ssh|git):\/\/(?:[^@/\s]+@)?github\.com(?::\d+)?\/|(?:[^@/:\s]+@)?github\.com:)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/u
+
+type CloneOutcome =
+  | { readonly _tag: 'Failed'; readonly message: string }
+  | { readonly _tag: 'Added'; readonly project: ProjectChoice }
 
 const repositoryKey = (owner: string, name: string) => `${owner}/${name}`.toLowerCase()
 
@@ -143,16 +149,21 @@ export class GitHubRepositories extends Context.Service<
           const remotes = yield* Effect.forEach(
             paths,
             (path) =>
-              git(path, ['remote', 'get-url', 'origin']).pipe(
-                Effect.map((url) => {
-                  const match = remoteRepository.exec(url)
+              Effect.gen(function* () {
+                const root = yield* git(path, ['rev-parse', '--show-toplevel'])
 
-                  return match?.[1] === undefined || match[2] === undefined
-                    ? []
-                    : [[repositoryKey(match[1], match[2]), path] as const]
-                }),
-                Effect.orElseSucceed(() => []),
-              ),
+                if (root !== path) {
+                  return []
+                }
+
+                const match = remoteRepository.exec(
+                  yield* git(path, ['remote', 'get-url', 'origin']),
+                )
+
+                return match?.[1] === undefined || match[2] === undefined
+                  ? []
+                  : [[repositoryKey(match[1], match[2]), path] as const]
+              }).pipe(Effect.orElseSucceed(() => [])),
             { concurrency: 8 },
           )
 
@@ -185,8 +196,37 @@ export class GitHubRepositories extends Context.Service<
             ),
           )
 
-        const release = (target: string) =>
-          fs.remove(target, { recursive: true }).pipe(Effect.ignore)
+        const removed = (path: string, recursive: boolean) =>
+          fs.remove(path, { recursive, force: true }).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          )
+
+        const cleanUp = (staging: string, target: string) =>
+          Effect.gen(function* () {
+            const stagingRemoved = yield* removed(staging, true)
+            const targetRemoved = yield* removed(target, false)
+            const left = !stagingRemoved || !targetRemoved
+
+            if (left) {
+              yield* Effect.logWarning('A failed clone left files behind', { staging, target })
+            }
+
+            return left
+          })
+
+        const publish = (staging: string, target: string) =>
+          fs.stat(target).pipe(
+            Effect.flatMap(({ mode }) => fs.chmod(staging, mode & 0o777)),
+            Effect.andThen(fs.rename(staging, target)),
+            Effect.mapError(unavailable),
+            Effect.andThen(
+              folders
+                .add(target)
+                .pipe(Effect.onError(() => fs.rename(target, staging).pipe(Effect.ignore))),
+            ),
+            Effect.uninterruptible,
+          )
 
         const runClone = (
           request: CloneRepository,
@@ -203,6 +243,7 @@ export class GitHubRepositories extends Context.Service<
                 command,
                 ['repo', 'clone', `${request.owner}/${request.name}`, target, '--', '--progress'],
                 'stderr',
+                { processGroup: true },
               ),
             )
 
@@ -251,26 +292,36 @@ export class GitHubRepositories extends Context.Service<
 
               yield* claim(target)
 
-              const failure = yield* runClone(request, target, queue).pipe(
+              const staging = yield* fs
+                .makeTempDirectory({ directory: dirname(target), prefix: `.${basename(target)}-` })
+                .pipe(
+                  Effect.mapError(unavailable),
+                  Effect.onError(() => removed(target, false)),
+                )
+
+              const outcome = yield* runClone(request, staging, queue).pipe(
+                Effect.flatMap((message): Effect.Effect<CloneOutcome, WorkspaceError> =>
+                  Option.isSome(message)
+                    ? Effect.succeed({ _tag: 'Failed', message: message.value })
+                    : Effect.map(publish(staging, target), (project) => ({
+                        _tag: 'Added',
+                        project,
+                      })),
+                ),
                 Effect.onExit((exit) =>
-                  exit._tag === 'Success' && Option.isNone(exit.value)
-                    ? Effect.void
-                    : release(target),
+                  exit._tag === 'Failure' ? cleanUp(staging, target) : Effect.void,
                 ),
               )
 
-              if (Option.isSome(failure)) {
-                yield* Queue.offer(
-                  queue,
-                  CloneProgress.cases.Failed.make({ message: failure.value }),
-                )
+              const event =
+                outcome._tag === 'Failed'
+                  ? CloneProgress.cases.Failed.make({
+                      message: outcome.message,
+                      left: yield* cleanUp(staging, target),
+                    })
+                  : CloneProgress.cases.Added.make({ project: outcome.project })
 
-                return yield* Queue.end(queue)
-              }
-
-              const project = yield* folders.add(target)
-
-              yield* Queue.offer(queue, CloneProgress.cases.Added.make({ project }))
+              yield* Queue.offer(queue, event)
 
               yield* Queue.end(queue)
             }).pipe(Effect.catch((error) => Queue.fail(queue, error))),

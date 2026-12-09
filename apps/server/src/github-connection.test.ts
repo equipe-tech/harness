@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { Effect, Layer, Stream } from 'effect'
 
+import { running } from './child-processes.test-utils.ts'
 import { GitHubConnection } from './github-connection.ts'
 
 const stub = `#!/bin/sh
@@ -118,16 +119,6 @@ test('fails a sign-in whose login is not the ready active account', async () => 
 
   expect(signIns.map(({ signIn }) => signIn)).toEqual(['Unavailable', 'Unavailable'])
 })
-
-const running = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-
-    return true
-  } catch {
-    return false
-  }
-}
 
 test('stops the gh sign-in when the stream closes after the prompt', async () => {
   const observed = await withStub(

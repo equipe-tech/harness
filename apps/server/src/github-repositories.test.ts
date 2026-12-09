@@ -1,5 +1,15 @@
 import { expect, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -7,19 +17,30 @@ import { BunServices } from '@effect/platform-bun'
 import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Layer, Stream } from 'effect'
 
+import { running } from './child-processes.test-utils.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { ProjectFolders, localProjectFolders } from './project-folders.ts'
 
 const stub = `#!/bin/sh
 dir="$(dirname "$0")"
 case "$1" in
-  api) cat "$dir/repos.json" ;;
+  api)
+    page=1
+    for argument in "$@"; do
+      case "$argument" in page=*) page="\${argument#page=}" ;; esac
+    done
+    if [ -f "$dir/repos-$page.json" ]; then cat "$dir/repos-$page.json"; else cat "$dir/repos.json"; fi
+    ;;
   repo)
     target="$4"
     printf 'Cloning into %s...\\n' "$target" >&2
     printf 'Receiving objects:  10%% (1/10)\\rReceiving objects:  60%% (6/10)\\r' >&2
     printf 'Receiving objects: 100%% (10/10), done.\\n' >&2
-    if [ -f "$dir/hang" ]; then exec sleep 30; fi
+    if [ -f "$dir/hang" ]; then
+      sleep 30 &
+      printf '%s' "$!" > "$dir/child"
+      wait
+    fi
     if [ -f "$dir/fail" ]; then
       printf 'remote: Repository not found.\\nfatal: repository not found\\n' >&2
       exit 128
@@ -87,8 +108,12 @@ test('lists repositories and marks the one that an added project tracks', async 
     (directory) =>
       Effect.gen(function* () {
         const project = join(directory, 'serra')
+        const nested = join(project, 'docs')
+        const mirror = join(directory, 'mirror')
 
-        yield* Effect.promise(() => mkdir(project))
+        yield* Effect.promise(() => mkdir(nested, { recursive: true }))
+
+        yield* Effect.promise(() => mkdir(mirror))
 
         yield* Effect.promise(() =>
           Bun.$`git init -q && git remote add origin git@github.com:Equipe-Tech/Serra-Corretora.git`
@@ -96,9 +121,19 @@ test('lists repositories and marks the one that an added project tracks', async 
             .quiet(),
         )
 
+        yield* Effect.promise(() =>
+          Bun.$`git init -q && git remote add origin https://notgithub.com/octocat/.github.git`
+            .cwd(mirror)
+            .quiet(),
+        )
+
         const folders = yield* ProjectFolders
 
+        yield* folders.add(nested)
+
         yield* folders.add(project)
+
+        yield* folders.add(mirror)
 
         const repositories = yield* GitHubRepositories
 
@@ -131,18 +166,48 @@ const cloneLedger = (path: string) =>
     return yield* Stream.runCollect(repositories.clone({ owner: 'octocat', name: 'ledger', path }))
   }).pipe(Effect.match({ onSuccess: (events) => events, onFailure: ({ reason }) => reason }))
 
+const page = (count: number, prefix: string) =>
+  JSON.stringify(
+    Array.from({ length: count }, (_, index) => row('octocat', `${prefix}-${index}`, null)),
+  )
+
+test('reads every page of repositories until a short page', async () => {
+  const names = await withRepositories(
+    { 'repos-1.json': page(100, 'first'), 'repos-2.json': page(1, 'second') },
+    () =>
+      Effect.gen(function* () {
+        const repositories = yield* GitHubRepositories
+
+        return (yield* repositories.list).repositories.map(({ name }) => name)
+      }),
+  )
+
+  expect(names).toHaveLength(101)
+
+  expect(names.at(-1)).toBe('second-0')
+})
+
 test('clones into a new folder with progress and adds it as a project', async () => {
   const observed = await withRepositories({}, (directory) =>
     Effect.gen(function* () {
       const target = join(directory, 'work', 'ledger')
       const events = yield* cloneLedger(target)
       const readme = yield* Effect.promise(() => readFile(join(target, 'README.md'), 'utf8'))
+      const { projects } = yield* (yield* ProjectFolders).newChat
+      const work = yield* Effect.promise(() => readdir(join(directory, 'work')))
+      const mode = (yield* Effect.promise(() => stat(target))).mode & 0o777
 
-      return { events, readme, target }
+      return { events, readme, target, projects: projects.map(({ path }) => path), work, mode }
     }),
   )
 
   expect(observed.readme).toBe('cloned')
+
+  expect(observed.projects).toEqual([observed.target])
+
+  expect(observed.work).toEqual(['ledger'])
+
+  expect(observed.mode).toBe(0o777 & ~process.umask())
 
   expect(observed.events).toEqual([
     { _tag: 'Cloning', phase: 'Receiving objects', percent: 10, done: 1, total: 10 },
@@ -164,7 +229,11 @@ test('reports the git failure and removes the folder that the clone created', as
 
   expect(observed.left).toBe(false)
 
-  expect(observed.events).toContainEqual({ _tag: 'Failed', message: 'repository not found' })
+  expect(observed.events).toContainEqual({
+    _tag: 'Failed',
+    message: 'repository not found',
+    left: false,
+  })
 })
 
 test('refuses an existing folder and leaves its files', async () => {
@@ -188,7 +257,7 @@ test('refuses an existing folder and leaves its files', async () => {
   expect(observed).toEqual({ result: 'InvalidInput', notes: 'mine' })
 })
 
-test('removes the partial folder when the client stops the clone', async () => {
+test('stops gh and its git child and removes the partial folder when the client stops the clone', async () => {
   const observed = await withRepositories({ hang: '' }, (directory) =>
     Effect.gen(function* () {
       const target = join(directory, 'ledger')
@@ -199,12 +268,19 @@ test('removes the partial folder when the client stops the clone', async () => {
         repositories.clone({ owner: 'octocat', name: 'ledger', path: target }).pipe(Stream.take(1)),
       )
 
-      return { first, left: yield* Effect.promise(() => exists(target)) }
+      const child = Number(yield* Effect.promise(() => readFile(join(directory, 'child'), 'utf8')))
+
+      return {
+        first,
+        left: yield* Effect.promise(() => readdir(directory)),
+        running: running(child),
+      }
     }),
   )
 
   expect(observed).toEqual({
     first: [{ _tag: 'Cloning', phase: 'Receiving objects', percent: 10, done: 1, total: 10 }],
-    left: false,
+    left: expect.not.arrayContaining([expect.stringMatching(/ledger/u)]),
+    running: false,
   })
 })

@@ -44,7 +44,7 @@ export const CloneProgress = Schema.TaggedUnion({
     done: Schema.Int,
     total: Schema.Int,
   },
-  Failed: { message: Schema.String },
+  Failed: { message: Schema.String, left: Schema.Boolean },
   Added: { project: ProjectChoice },
 })
 

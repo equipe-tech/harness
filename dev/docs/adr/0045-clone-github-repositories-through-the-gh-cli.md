@@ -14,21 +14,22 @@ The server already reads the GitHub CLI login for Connections through `gh auth s
 
 1. Clone from GitHub is a project source. It uses the Connections login and its sign-in dialog, with no other GitHub identity.
 2. `ListGitHubRepositories` calls `gh api user/repos` with the owner, collaborator, and organization member affiliations, sorted by the last push. It reads at most five pages of 100 repositories.
-3. The server marks a repository as added when the `origin` remote of a project points to it. The dialog then offers Open project instead of a clone.
-4. `InspectProjectTarget` reports whether a destination exists, so the dialog refuses an existing folder before the clone starts.
-5. `CloneRepository` is a stream on the live socket. The server creates the destination folder itself, then runs `gh repo clone <owner>/<name> <folder> -- --progress`. It streams the git progress, then adds the folder as a project.
-6. When git fails, the stream reports the last git error line. When the clone fails or the client stops the stream, the server kills `gh` and removes the destination folder.
-7. The preview lists fixed repositories and refuses `CloneRepository` as read-only.
+3. The server marks a repository as added when a project is the root of its Git checkout and its `origin` remote points to the repository on `github.com`. The dialog then offers Open project instead of a clone.
+4. `InspectProjectTarget` reports whether a destination exists, so the dialog refuses an existing folder before the clone starts. The dialog starts no clone while the inspection of the current destination runs.
+5. `CloneRepository` is a stream on the live socket. The server reserves the destination with an empty folder and clones into a private staging folder beside it with `gh repo clone <owner>/<name> <staging> -- --progress`.
+6. After git succeeds, the server renames the staging folder onto the empty destination and adds the project in one uninterruptible step. When the project add fails, the server moves the checkout back to staging.
+7. When git fails, the stream reports the last git error line and whether files remain. When the clone fails or the client stops the stream, the server kills the `gh` process group, removes the staging folder, and removes the destination only when it is still empty.
+8. The preview lists fixed repositories and refuses `CloneRepository` as read-only.
 
 ## Invariants
 
-- The server removes only a destination folder that it created for the current clone. An existing folder fails with `InvalidInput` and stays unchanged.
+- The server removes recursively only its private staging folder. It removes the destination only when the destination is still empty. An existing folder fails with `InvalidInput` and stays unchanged.
 - Repository owners and names match `[A-Za-z0-9_.][A-Za-z0-9_.-]*`, and are not `.` or `..`. The destination is an absolute path. No argument starts with `-`.
 
 ## Contract
 
 - `ListGitHubRepositories` returns `{ listedAt, repositories }`. Each repository has `owner`, `name`, `private`, `language`, `pushedAt`, and `project`, which is the added project or `null`.
-- `CloneRepository` takes `{ owner, name, path }` and streams `Cloning { phase, percent, done, total }`, then `Added { project }` or `Failed { message }`.
+- `CloneRepository` takes `{ owner, name, path }` and streams `Cloning { phase, percent, done, total }`, then `Added { project }` or `Failed { message, left }`.
 
 ## Alternatives considered
 
