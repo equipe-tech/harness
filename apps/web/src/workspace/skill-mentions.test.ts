@@ -18,10 +18,11 @@ const skills: SkillList = AsyncResult.success([
   { name: 'Unslop', description: 'Cut AI tells from any writing', source: 'Personal' },
 ])
 
-const shown = (list: SkillList, query: string) => {
+const shown = (list: SkillList, query: string, skillsInSlashMenu = true) => {
   const { groups, empty } = slashDrawer<unknown>(
     commandRows(commands, undefined, query, (name) => name),
     list,
+    skillsInSlashMenu,
     query,
     (chip) => chip,
   )
@@ -84,10 +85,11 @@ test('filters Commands and Skills by one query, ignoring case, and lists no skil
   ]).toEqual([['Commands /stop', 'Skills /testing'], ['Skills /Unslop'], ['Commands /stop'], 2])
 })
 
-const state = (list: SkillList, query: string) => {
+const state = (list: SkillList, query: string, skillsInSlashMenu = true) => {
   const { groups, empty, searching } = slashDrawer<unknown>(
     commandRows(commands, undefined, query, (name) => name),
     list,
+    skillsInSlashMenu,
     query,
     (chip) => chip,
   )
@@ -106,6 +108,20 @@ test('holds Enter while skills load and no command matches, and names a failed s
     [1, 'Loading skills…', true],
     [0, 'Could not load the skills', false],
     [0, 'No matching command or skill', false],
+  ])
+})
+
+test('lists only Commands when skills are off the slash menu, with command copy whatever the skills state', () => {
+  expect([
+    shown(skills, 'st', false).rows.map(([group, , name]) => `${group} ${name}`),
+    state(skills, 'zz', false),
+    state(AsyncResult.initial(true), 'tes', false),
+    state(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })), 'tes', false),
+  ]).toEqual([
+    ['Commands /stop'],
+    [0, 'No matching command', undefined],
+    [0, 'No matching command', undefined],
+    [0, 'No matching command', undefined],
   ])
 })
 

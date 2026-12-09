@@ -125,13 +125,15 @@ export const workspaceQueries = {
 }
 
 const threadSkillList = (
-  model: Pick<AppModel, 'drafts'>,
+  model: Pick<AppModel, 'drafts' | 'preferences'>,
   thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
 ) => {
   const id = shownThread(thread)
   const draft = id === null ? undefined : model.drafts[id]
 
-  return id !== null && draft !== undefined && listsSkills(draft)
+  return id !== null &&
+    draft !== undefined &&
+    listsSkills(draft, model.preferences.skillsInSlashMenu)
     ? { scope: { _tag: 'Thread' as const, id } }
     : undefined
 }

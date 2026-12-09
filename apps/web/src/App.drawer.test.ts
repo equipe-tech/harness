@@ -9,6 +9,7 @@ import type { Steps } from 'effect/ui/testing'
 import { threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { SavePreferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
@@ -531,6 +532,33 @@ test('lists only the skills of the thread on $, filters them by name, and picks 
     .expectMount(
       ChipEditor({ value: withTestingChip('Run '), readOnly: false, acceptsImages: false }),
     )
+})
+
+test('lists only Commands on / once the Composer switch takes skills off the slash menu', () => {
+  const view = scene({ ...thread, status: 'Running', runId })
+    .expectMount(emptied)
+    .click(HtmlLocator.role('button', { name: 'Settings' }))
+    .click(HtmlLocator.role('button', { name: 'Composer' }))
+    .click(HtmlLocator.role('switch', { name: 'Show skills in slash menu' }))
+    .expectExact(SavePreferences)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({ skillsInSlashMenu: false })
+
+  view
+    .click(HtmlLocator.role('button', { name: 'Close Settings' }))
+    .mounted(ChipEditor, edited('Run /'))
+    .expect(HtmlLocator.role('listbox', { name: 'Commands' }))
+    .toExist()
+    .expect(rows)
+    .toHaveCount(2)
+
+  expect(view.queryInfo.find(({ name }) => name === 'skills')?.args).toBeUndefined()
+
+  view
+    .mounted(ChipEditor, edited('Run $'))
+    .loaded('skills', skills)
+    .expect(HtmlLocator.role('listbox', { name: 'Skills' }))
+    .toExist()
 })
 
 test('picks a skill by click and shows a sent skill mention as a chip with its name', () => {

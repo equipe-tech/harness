@@ -36,7 +36,7 @@ const checkout: ProjectCheckout = {
   worktrees: [],
 }
 
-const props = { project: null, live: true, models: noModelPreferences }
+const props = { project: null, live: true, models: noModelPreferences, skillsInSlashMenu: true }
 
 const edited = (text: string): FieldChange => ({
   _tag: 'Edited',
@@ -68,6 +68,18 @@ test('lists only the commands that apply to a new chat and runs one at once', ()
     .toBeAbsent()
     .expect(HtmlLocator.role('dialog'))
     .toExist()
+})
+
+test('lists only commands on / and loads no skills when skills are off the slash menu', () => {
+  const view = HtmlScene.start(NewChatNoDeps, { ...props, skillsInSlashMenu: false })
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
+    .mounted(ChipEditor, edited('/st'))
+    .expect(Locator.text('No matching command', { exact: true }))
+    .toExist()
+
+  expect(view.queryInfo.find(({ name }) => name === 'skills')?.args).toBeUndefined()
 })
 
 test('searches the files of the chosen project on @ and creates the chat with the picked file', () => {

@@ -183,9 +183,14 @@ export const newChatFileSearch = (
 export const newChatSkillList = (
   model: NewChatModel,
   loaded: NewChatLoaded,
-  initial: string | null,
+  {
+    project,
+    skillsInSlashMenu,
+  }: { readonly project: string | null; readonly skillsInSlashMenu: boolean },
 ) => {
-  const scope = listsSkills(model) ? newChatScope(model, loaded, initial) : undefined
+  const scope = listsSkills(model, skillsInSlashMenu)
+    ? newChatScope(model, loaded, project)
+    : undefined
 
   return scope === undefined ? undefined : { scope }
 }
@@ -298,7 +303,12 @@ export const newChatCommands: ReadonlyArray<
   },
 ]
 
-export const newChatDrawer = (model: NewChatModel, files: FileSearch, skills: SkillList) =>
+export const newChatDrawer = (
+  model: NewChatModel,
+  files: FileSearch,
+  skills: SkillList,
+  skillsInSlashMenu: boolean,
+) =>
   openDrawer<NewChatMessage>(
     model.sending ? closedTrigger : model.trigger,
     {
@@ -306,6 +316,7 @@ export const newChatDrawer = (model: NewChatModel, files: FileSearch, skills: Sk
         slashDrawer<NewChatMessage>(
           commandRows(newChatCommands, model, query, (name) => NewChatMessage.RanCommand({ name })),
           skills,
+          skillsInSlashMenu,
           query,
           NewChatMessage.PickedMention,
         ),

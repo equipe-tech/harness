@@ -80,6 +80,7 @@ export const threadDrawer = (
   draft: ThreadDraft,
   context: ThreadCommandContext,
   { files, workers, skills }: Mentionable,
+  skillsInSlashMenu: boolean,
 ) => {
   const { id } = context.thread
   const picked = (chip: ChipLabel<ChipTarget>) => AppMessage.PickedMention({ id, ...chip })
@@ -93,6 +94,7 @@ export const threadDrawer = (
             AppMessage.RanCommand({ id, name }),
           ),
           skills,
+          skillsInSlashMenu,
           query,
           picked,
         ),

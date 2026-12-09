@@ -8,6 +8,7 @@ import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
+import { composerPage } from './settings/components/ComposerPage.ts'
 import { ConnectionsPage } from './settings/components/ConnectionsPage.ts'
 import { DefaultModelsPage } from './settings/components/DefaultModelsPage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
@@ -115,6 +116,10 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
         props: { preferences: state.preferences },
         onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
       })
+    case 'Composer':
+      return composerPage(h, state.preferences.skillsInSlashMenu, (skillsInSlashMenu) =>
+        changedPreferences({ ...state.preferences, skillsInSlashMenu }),
+      )
     case 'Providers':
       return ProvidersPage(h, {
         props: {

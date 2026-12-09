@@ -46,6 +46,7 @@ test('opens the created chat after a model pick while the chat is created', () =
   const story = Story.start(NewChatNoDeps, {
     project: null,
     live: true,
+    skillsInSlashMenu: true,
     models: noModelPreferences,
   })
     .loaded('newChat', choices)
@@ -74,6 +75,7 @@ test('creates the chat at the saved Fast speed when the server default is Standa
   const story = Story.start(NewChatNoDeps, {
     project: null,
     live: true,
+    skillsInSlashMenu: true,
     models: { picker: null, default: { model: 'sol', thinking: 'low', speed: 'fast' } },
   })
     .loaded('newChat', choices)
@@ -97,6 +99,7 @@ test('waits for the last upload after another fails and creates the chat with th
   const story = Story.start(NewChatNoDeps, {
     project: null,
     live: true,
+    skillsInSlashMenu: true,
     models: noModelPreferences,
   })
     .loaded('newChat', choices)
@@ -137,6 +140,7 @@ test('creates the chat from an image without text', () => {
   const story = Story.start(NewChatNoDeps, {
     project: null,
     live: true,
+    skillsInSlashMenu: true,
     models: noModelPreferences,
   })
     .loaded('newChat', choices)
@@ -166,6 +170,7 @@ test('creates the chat with an image chip as a mention of its attachment', () =>
   const story = Story.start(NewChatNoDeps, {
     project: null,
     live: true,
+    skillsInSlashMenu: true,
     models: noModelPreferences,
   })
     .loaded('newChat', choices)
@@ -206,6 +211,7 @@ const startedChat = (loaded: ProjectCheckout) =>
   Story.start(NewChatNoDeps, {
     project: null,
     live: true,
+    skillsInSlashMenu: true,
     models: noModelPreferences,
   })
     .loaded('newChat', choices)
@@ -278,6 +284,7 @@ test('turns file chips into plain text when the project or the checkout changes'
   const story = Story.start(NewChatNoDeps, {
     project: null,
     live: true,
+    skillsInSlashMenu: true,
     models: noModelPreferences,
   })
     .loaded('newChat', {
@@ -329,6 +336,7 @@ test('ends the drag over the new chat when the images drop', () => {
   const story = Story.start(NewChatNoDeps, {
     project: null,
     live: true,
+    skillsInSlashMenu: true,
     models: noModelPreferences,
   })
     .loaded('newChat', choices)

@@ -19,7 +19,7 @@ import type { Mentionable, MentionSources } from './app-commands.ts'
 import { AppMessage, idleStop } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
-import type { ModelPreferences } from './settings/model-preferences.ts'
+import type { Preferences } from './settings/preferences.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
@@ -150,9 +150,9 @@ const sheetHeader = (
     workers && !state.workerPanel.open && workersOpener(h, workerActions),
   )
 
-const newChat = (h: H, project: string | null, models: ModelPreferences) =>
+const newChat = (h: H, project: string | null, { models, skillsInSlashMenu }: Preferences) =>
   NewChat(h, {
-    props: { project, live: true, models },
+    props: { project, live: true, models, skillsInSlashMenu },
     onEmit: { Created: ({ id }) => AppMessage.CreatedThread({ id }) },
     fallback: () =>
       h.div
@@ -320,7 +320,7 @@ const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
   ).children(
     backdrop(h, background, image),
     sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, state.chatProject ?? listed ?? null, state.preferences.models),
+    newChat(h, state.chatProject ?? listed ?? null, state.preferences),
   )
 }
 
@@ -398,7 +398,7 @@ const renderDraft = (
     notice: draftNotice(thread, draft, stop, save, archive),
     edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
-    drawer: threadDrawer(draft, context, mentionable),
+    drawer: threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu),
     modelMenu: state.modelMenu === id,
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
     submit: () =>
