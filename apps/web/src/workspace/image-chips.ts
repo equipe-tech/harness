@@ -6,11 +6,14 @@ import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { addedImages, removedImage, uploadedImage } from './attachment-draft.ts'
 import type { DraftImage, ImageKey, PickedImage } from './attachment-draft.ts'
 import { editBetween, withoutChips } from './chip-text.ts'
+import { movedTrigger } from './composer-trigger.ts'
+import type { Trigger } from './composer-trigger.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 
 type ChipDraft = {
   readonly message: MessageDraft
+  readonly trigger: Trigger
   readonly images: ReadonlyArray<DraftImage>
   readonly uploadErrors: ReadonlyArray<WorkspaceError['reason']>
   readonly sending: boolean
@@ -28,7 +31,9 @@ export const withChipsOfImages = <D extends ChipDraft>(draft: D): D => {
   const kept = new Set(draft.images.map(({ key }) => key))
   const message = withoutChips(draft.message, (target) => isImage(target) && !kept.has(target.key))
 
-  return message === draft.message ? draft : { ...draft, message }
+  return message === draft.message
+    ? draft
+    : { ...draft, message, trigger: movedTrigger(draft.trigger, draft.message, message) }
 }
 
 export const editedChips = <D extends ChipDraft>(draft: D, message: MessageDraft) => {
