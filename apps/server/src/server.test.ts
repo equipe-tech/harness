@@ -414,6 +414,13 @@ test('reads a sent image only through its thread and leaves the saved files unch
       after: schema(),
       mode: (yield* fs.stat(images)).mode & 0o777,
       staging: yield* fs.exists(staging),
+      sharedParent: yield* fs
+        .chmod(directory, 0o777)
+        .pipe(
+          Effect.andThen(reader.GetThreadAttachment({ id, attachmentId: imageAttachment.id })),
+          Effect.flip,
+          Effect.ensuring(fs.chmod(directory, 0o700).pipe(Effect.orDie)),
+        ),
       redirected: yield* fs
         .rename(images, `${images}.moved`)
         .pipe(
@@ -434,6 +441,7 @@ test('reads a sent image only through its thread and leaves the saved files unch
   expect(result.after).toEqual(result.saved)
   expect(result.mode).toBe(0o755)
   expect(result.staging).toBe(true)
+  expect(result.sharedParent.reason).toBe('Unavailable')
   expect(result.redirected.reason).toBe('Unavailable')
 })
 
