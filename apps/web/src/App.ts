@@ -20,6 +20,13 @@ import {
 } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { content, navigation } from './app-navigation.ts'
+import {
+  addedProject,
+  appProjectDialog,
+  changedProjectMenu,
+  closedProjectSource,
+  pickedProjectSource,
+} from './app-projects.ts'
 import { createdThreadListed, deletionThread, selectedId } from './app-queries.ts'
 import {
   alertCommands,
@@ -30,6 +37,7 @@ import {
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
+import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
@@ -107,6 +115,10 @@ export const AppNoDeps = AppDef.make({
         modelMenu: null,
       }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
     StartedChat: startedChat,
+    ChangedProjectMenu: changedProjectMenu,
+    PickedProjectSource: pickedProjectSource,
+    ClosedProjectSource: closedProjectSource,
+    AddedProject: addedProject,
     CreatedThread: ($, { id }) =>
       $.evolve({ selected: id, created: id, composing: false, workerPanel: closedPanel }).run(
         RememberThread.make({ id }).pipe(Command.asNoop),
@@ -411,7 +423,7 @@ export const AppNoDeps = AppDef.make({
       .class(...shellClass(dock !== undefined, model))
       .onMount(RailWidth({ width: model.rail.width }))
       .children(
-        navigation(h, { workspace, thread }, state),
+        navigation(h, { workspace, thread, projects: h.queries.projects }, state),
         model.panelOpen && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
         content(
@@ -425,6 +437,7 @@ export const AppNoDeps = AppDef.make({
           closed: AppMessage.ClosedDeletion(),
           confirmed: AppMessage.ConfirmedDelete(),
         }),
+        appProjectDialog(h, model),
       )
   },
 })
@@ -435,6 +448,7 @@ export const App = AppNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       WatchWorkspace.layer,
+      GetNewChat.layer,
       GetThread.layer,
       SearchFiles.layer,
       ListSkills.layer,

@@ -8,11 +8,12 @@ import type {
   NewChat,
   ProjectCheckout,
   ProjectChoice,
+  ProjectDefaults,
   ProjectFolder,
 } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
-import { Context, Effect, FileSystem, Layer } from 'effect'
+import { Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { localBranches, readCheckout } from './git-checkout.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -25,6 +26,8 @@ export class ProjectFolders extends Context.Service<
     readonly newChat: Effect.Effect<Omit<NewChat, 'quotas'>, WorkspaceError>
     readonly browse: (path: string) => Effect.Effect<ReadonlyArray<ProjectFolder>, WorkspaceError>
     readonly add: (path: string) => Effect.Effect<ProjectChoice, WorkspaceError>
+    readonly defaults: Effect.Effect<ProjectDefaults, WorkspaceError>
+    readonly setDefaultFolder: (path: string) => Effect.Effect<ProjectDefaults, WorkspaceError>
     readonly checkout: (project: string) => Effect.Effect<ProjectCheckout, WorkspaceError>
   }
 >()('@harness/server/ProjectFolders') {}
@@ -54,6 +57,16 @@ const expandPath = (input: string) => {
   }
 
   return resolve(home, input)
+}
+
+const shownPath = (path: string) => {
+  const home = homedir()
+
+  if (path === home) {
+    return '~'
+  }
+
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
 }
 
 const browseTarget = (input: string) => {
@@ -119,6 +132,14 @@ export const localProjectFolders = (
       const local = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         Effect.provideService(effect, FileSystem.FileSystem, fs)
 
+      const defaults = Effect.gen(function* () {
+        const saved = yield* catalog.defaultFolder.pipe(Effect.mapError(unavailable))
+        const candidates = [...Option.toArray(saved), join(homedir(), 'Workspaces')]
+        const existing = yield* Effect.filter(candidates, directory)
+
+        return { host: machineName(), folder: shownPath(existing[0] ?? homedir()) }
+      })
+
       return ProjectFolders.of({
         newChat: Effect.all({ paths: projects, connected: accounts }).pipe(
           Effect.map(({ paths, connected }) => ({
@@ -145,6 +166,21 @@ export const localProjectFolders = (
             yield* catalog.addProject(real).pipe(Effect.mapError(unavailable))
 
             return projectChoice(real)
+          }),
+        defaults,
+        setDefaultFolder: (input) =>
+          Effect.gen(function* () {
+            const path = expandPath(input)
+
+            if (!(yield* directory(path))) {
+              return yield* new WorkspaceError({ reason: 'InvalidInput' })
+            }
+
+            const real = yield* fs.realPath(path).pipe(Effect.mapError(unavailable))
+
+            yield* catalog.saveDefaultFolder(real).pipe(Effect.mapError(unavailable))
+
+            return yield* defaults
           }),
         checkout: (project) =>
           local(

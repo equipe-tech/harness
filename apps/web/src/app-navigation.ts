@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { NewChat, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { MentionSources } from './app-commands.ts'
@@ -8,6 +9,7 @@ import { isComposing, sheet } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import type { ProjectSource } from './projects/project-sources.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarView } from './workspace/components/Sidebar.ts'
 
@@ -22,6 +24,8 @@ const sidebarActions = (preview: boolean) => ({
   archivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedArchive({ id })),
   unarchivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedUnarchive({ id })),
   openedSettings: AppMessage.OpenedSettings(),
+  changedProjectMenu: (open: boolean) => AppMessage.ChangedProjectMenu({ open }),
+  pickedProjectSource: (source: ProjectSource) => AppMessage.PickedProjectSource({ source }),
 })
 
 type Queries = {
@@ -29,10 +33,16 @@ type Queries = {
   readonly thread: ThreadResult
 }
 
+type Projects = AsyncResult.AsyncResult<NewChat, WorkspaceError>
+
 const settingsArea = (workspace: WorkspaceResult, state: AppModel) =>
   AsyncResult.isSuccess(workspace) ? state.settings : null
 
-export const navigation = (h: H, { workspace, thread }: Queries, state: AppModel) => {
+export const navigation = (
+  h: H,
+  { workspace, thread, projects }: Queries & { readonly projects: Projects },
+  state: AppModel,
+) => {
   const settings = settingsArea(workspace, state)
 
   if (settings !== null) {
@@ -44,9 +54,11 @@ export const navigation = (h: H, { workspace, thread }: Queries, state: AppModel
     sidebar(
       h,
       liveSidebar(workspace.value, thread, state.selected),
-      isComposing(workspace, state.composing, state.selected)
-        ? { ...state, selected: null }
-        : state,
+      {
+        ...state,
+        ...(isComposing(workspace, state.composing, state.selected) && { selected: null }),
+        hasProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length > 0,
+      },
       sidebarActions(workspace.value.preview),
     )
   )

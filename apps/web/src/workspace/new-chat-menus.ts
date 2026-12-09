@@ -9,6 +9,9 @@ import { Combobox } from 'effect/ui/kit'
 import { badgeClass } from '#components/Badge'
 import { icon } from '#components/Icon'
 
+import { projectSourceDialog } from '../projects/components/ProjectSourceDialog.ts'
+import { folderMeta } from '../projects/folder-meta.ts'
+import { sourcesMenu } from '../projects/project-sources.ts'
 import { contextLabel } from './components/Composer.ts'
 import { modelMenu } from './model-menu.ts'
 import type { ChosenModel } from './model-settings.ts'
@@ -29,17 +32,22 @@ type H = Html.H<typeof NewChatMessage.Type>
 
 const placement = { side: 'top', align: 'start', sideOffset: 8 } as const
 
-const folderMeta = (h: H, folder: ProjectFolder) => {
-  if (folder.added) {
-    return h.span.class('menu-meta').children('added')
-  }
+const projectSelectorId = 'new-chat-project'
 
-  if (!folder.git) {
-    return h.span.class('menu-meta').children('no git')
-  }
-
-  return h.span.class('menu-meta').children(icon(h, 'branch'), folder.branch ?? 'detached')
-}
+export const projectSources = (h: H, model: NewChatModel) => [
+  sourcesMenu(h, {
+    key: 'new-chat-project-sources',
+    open: model.sourceMenu,
+    anchor: projectSelectorId,
+    changedOpen: (open) => NewChatMessage.ChangedSourceMenu({ open }),
+    picked: (source) => NewChatMessage.PickedSource({ source }),
+  }),
+  model.source !== null &&
+    projectSourceDialog(h, model.source, {
+      added: (project) => NewChatMessage.AddedProject({ project }),
+      closed: NewChatMessage.ClosedSource(),
+    }),
+]
 
 export const projectMenu = (
   h: H,
@@ -76,72 +84,77 @@ export const projectMenu = (
     },
     onEmit: menuEvents('Project', (value) => NewChatMessage.PickedProject({ value })),
     view: (combobox) =>
-      h.div.class('selector-menu').children(
-        combobox
-          .trigger(h.button.class('selector').attr('type', 'button'))
-          .children(
-            ...contextLabel(h, 'folder', current?.name ?? 'Choose project'),
-            combobox.icon(h.span.class('selector-chevron')).children(icon(h, 'chevronDown')),
-          ),
-        combobox.positioner(h.div.class('menu-positioner')).children(
-          combobox.popup(h.div.class('menu menu-project')).children(
-            h.div
-              .class('menu-search')
-              .children(
-                icon(h, pathMode ? 'folder' : 'search'),
-                combobox.input(
-                  h.input
-                    .class(pathMode ? 'path-input' : undefined)
-                    .attrs({ spellcheck: 'false', placeholder: 'Search projects' }),
+      h.div
+        .class('selector-menu selector-anchor')
+        .attr('id', projectSelectorId)
+        .children(
+          combobox
+            .trigger(h.button.class('selector').attr('type', 'button'))
+            .children(
+              ...contextLabel(h, 'folder', current?.name ?? 'Choose project'),
+              combobox.icon(h.span.class('selector-chevron')).children(icon(h, 'chevronDown')),
+            ),
+          combobox.positioner(h.div.class('menu-positioner')).children(
+            combobox.popup(h.div.class('menu menu-project')).children(
+              h.div
+                .class('menu-search')
+                .children(
+                  icon(h, pathMode ? 'folder' : 'search'),
+                  combobox.input(
+                    h.input
+                      .class(pathMode ? 'path-input' : undefined)
+                      .attrs({ spellcheck: 'false', placeholder: 'Search projects' }),
+                  ),
+                  pathMode && h.span.class('menu-host').children(icon(h, 'screen'), data.host),
                 ),
-                pathMode && h.span.class('menu-host').children(icon(h, 'screen'), data.host),
+              h.div.class('menu-divider'),
+              combobox
+                .empty(h.div.class('menu-empty'))
+                .children(
+                  pathMode ? 'No folders match this path.' : 'Type ~/ or / to add a folder.',
+                ),
+              combobox.list(h.div.class('menu-list')).children(
+                ...combobox.items.flatMap(({ value, label }) => {
+                  if (value === 'add') {
+                    return [
+                      h.div.class('menu-divider'),
+                      combobox
+                        .item({ element: h.div.class('menu-item'), value })
+                        .children(icon(h, 'plus'), h.span.class('truncate').children(label)),
+                    ]
+                  }
+
+                  const folder = browsed.find((entry) => `folder:${entry.path}` === value)
+                  const choice = projects.find(({ path }) => `project:${path}` === value)
+                  const hint = choice && projectHint(projects, choice)
+
+                  return combobox
+                    .item({ element: h.div.class('menu-item'), value })
+                    .children(
+                      icon(h, 'folder'),
+                      h.span.class('truncate').children(label),
+                      ...(folder
+                        ? [
+                            folderMeta(h, folder),
+                            h.kbd
+                              .class(
+                                badgeClass({ variant: 'outline', size: 'sm', glyph: true }),
+                                'menu-enter',
+                              )
+                              .children(icon(h, 'enter')),
+                          ]
+                        : [
+                            hint && h.span.class('menu-meta').children(hint),
+                            combobox
+                              .itemIndicator({ element: h.span.class('menu-check'), value })
+                              ?.children(icon(h, 'check')),
+                          ]),
+                    )
+                }),
               ),
-            h.div.class('menu-divider'),
-            combobox
-              .empty(h.div.class('menu-empty'))
-              .children(pathMode ? 'No folders match this path.' : 'Type ~/ or / to add a folder.'),
-            combobox.list(h.div.class('menu-list')).children(
-              ...combobox.items.flatMap(({ value, label }) => {
-                if (value === 'add') {
-                  return [
-                    h.div.class('menu-divider'),
-                    combobox
-                      .item({ element: h.div.class('menu-item'), value })
-                      .children(icon(h, 'plus'), h.span.class('truncate').children(label)),
-                  ]
-                }
-
-                const folder = browsed.find((entry) => `folder:${entry.path}` === value)
-                const choice = projects.find(({ path }) => `project:${path}` === value)
-                const hint = choice && projectHint(projects, choice)
-
-                return combobox
-                  .item({ element: h.div.class('menu-item'), value })
-                  .children(
-                    icon(h, 'folder'),
-                    h.span.class('truncate').children(label),
-                    ...(folder
-                      ? [
-                          folderMeta(h, folder),
-                          h.kbd
-                            .class(
-                              badgeClass({ variant: 'outline', size: 'sm', glyph: true }),
-                              'menu-enter',
-                            )
-                            .children(icon(h, 'enter')),
-                        ]
-                      : [
-                          hint && h.span.class('menu-meta').children(hint),
-                          combobox
-                            .itemIndicator({ element: h.span.class('menu-check'), value })
-                            ?.children(icon(h, 'check')),
-                        ]),
-                  )
-              }),
             ),
           ),
         ),
-      ),
   })
 }
 

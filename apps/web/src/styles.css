@@ -464,6 +464,30 @@ textarea:focus-visible {
 .views .badge {
   font-family: var(--type-mono);
 }
+.views > .project-sources {
+  display: flex;
+  margin-inline: auto calc(var(--space-1) * -1);
+}
+.menu.project-sources-menu {
+  width: min(232px, calc(100vw - 2 * var(--space-2)));
+}
+.sidebar-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.sidebar-empty-title {
+  padding: var(--space-2) var(--space-2) 0;
+  font-size: var(--type-small-size);
+  font-weight: var(--type-weight-medium);
+  line-height: var(--type-small-leading);
+}
+.sidebar-empty-detail {
+  padding: 0 var(--space-2) var(--space-2);
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
 
 .projects,
 .activity,
@@ -830,6 +854,109 @@ textarea:focus-visible {
   display: flex;
   flex: none;
   gap: var(--space-2);
+}
+.dialog.project-dialog {
+  width: min(560px, 100%);
+}
+.project-dialog .dialog-footer {
+  padding-block: var(--space-3);
+}
+.path-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height-sm);
+  padding-inline: 10px;
+  border-radius: var(--rounded-md);
+  background: var(--control-field);
+  color: var(--ink-text-faint);
+  transition: box-shadow 150ms var(--ease-out);
+}
+.path-field:hover,
+.path-field:focus-within {
+  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--control-field-ring);
+}
+.path-field[aria-invalid='true'] {
+  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--control-destructive);
+}
+.path-field > .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.path-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink-text);
+  font: var(--type-weight-regular) var(--type-mini-size) / var(--type-mini-leading) var(--type-mono);
+}
+.path-input:disabled {
+  opacity: 0.5;
+}
+.path-host {
+  flex: none;
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+.folder-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 248px;
+  padding: var(--space-1);
+  overflow-y: auto;
+  border-radius: var(--rounded-lg);
+  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--edge-default);
+  scrollbar-width: thin;
+}
+.folder-list-empty {
+  display: grid;
+  place-items: center;
+  min-height: 96px;
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.folder-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--space-8);
+  padding-inline: 10px;
+  border-radius: var(--rounded-md);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  cursor: pointer;
+  user-select: none;
+}
+.folder-row > .icon:first-child {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-text-muted);
+}
+.folder-row > .truncate {
+  flex: 1;
+}
+.folder-row:hover {
+  background: var(--state-hover);
+}
+.folder-row[aria-selected='true'] {
+  background: var(--state-selected);
+}
+.folder-row .menu-meta {
+  color: var(--ink-text-faint);
+}
+.settings-folder-row .settings-row-control {
+  flex: 0 1 300px;
+  min-width: 0;
+}
+.settings-path-field {
+  flex: 1;
+  min-width: 0;
 }
 @media (max-width: 640px) {
   .dialog-viewport {
@@ -2473,6 +2600,10 @@ textarea:focus-visible {
 }
 .selector-menu {
   display: contents;
+}
+.selector-menu.selector-anchor {
+  display: flex;
+  min-width: 0;
 }
 .selector {
   display: flex;

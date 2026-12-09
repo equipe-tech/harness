@@ -1,0 +1,81 @@
+import { Schema } from 'effect'
+import type { Html } from 'effect/ui/html'
+import { Menu } from 'effect/ui/kit'
+
+import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
+import type { IconName } from '#components/Icon'
+
+export const ProjectSource = Schema.Literals(['OpenFolder'])
+
+export type ProjectSource = typeof ProjectSource.Type
+
+const isSource = Schema.is(ProjectSource)
+
+const sources: ReadonlyArray<{
+  readonly value: ProjectSource
+  readonly label: string
+  readonly icon: IconName
+}> = [{ value: 'OpenFolder', label: 'Open folder', icon: 'folder' }]
+
+type SourcesMenu<M> = {
+  readonly key: string
+  readonly open: boolean
+  readonly changedOpen: (open: boolean) => M
+  readonly picked: (source: ProjectSource) => M
+  readonly anchor?: string
+}
+
+export const sourcesMenu = <M>(h: Html.H<M>, options: SourcesMenu<M>) =>
+  Menu(h, {
+    key: options.key,
+    props: {
+      open: options.open,
+      items: sources.map(({ value, label }) => ({ value, label })),
+      side: options.anchor === undefined ? 'bottom' : 'top',
+      align: options.anchor === undefined ? 'end' : 'start',
+      sideOffset: options.anchor === undefined ? 6 : 8,
+      ...(options.anchor !== undefined && { anchor: options.anchor }),
+    },
+    onEmit: {
+      RequestedOpen: () => options.changedOpen(true),
+      RequestedClose: () => options.changedOpen(false),
+      Picked: ({ value }) => (isSource(value) ? options.picked(value) : undefined),
+      Highlighted: () => undefined,
+      RequestedQuery: () => undefined,
+      Settled: () => undefined,
+    },
+    view: (menu) =>
+      h.div.class('project-sources').children(
+        options.anchor === undefined &&
+          menu
+            .trigger({
+              element: h.button
+                .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+                .attrs({ 'aria-label': 'Add project', title: 'Add project' }),
+            })
+            .children(icon(h, 'folderPlus')),
+        menu.positioner(h.div.class('menu-positioner')).children(
+          menu.popup(h.div.class('menu project-sources-menu')).children(
+            sources.map((source) =>
+              menu
+                .item({
+                  element: h.div.key(source.value).class('menu-item'),
+                  value: source.value,
+                })
+                .children(icon(h, source.icon), h.span.class('truncate').children(source.label)),
+            ),
+          ),
+        ),
+      ),
+  })
+
+export const sourceButtons = <M>(h: Html.H<M>, picked: (source: ProjectSource) => M) =>
+  sources.map((source) =>
+    h.button
+      .key(source.value)
+      .class('shortcut')
+      .attr('type', 'button')
+      .on('click', picked(source.value))
+      .children(icon(h, source.icon), h.span.class('shortcut-label').children(source.label)),
+  )
