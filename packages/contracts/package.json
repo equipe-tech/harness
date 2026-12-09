@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./github-connection": "./src/github-connection.ts",
+    "./github-repositories": "./src/github-repositories.ts",
     "./ids": "./src/ids.ts",
     "./input-attachment": "./src/input-attachment.ts",
     "./mention": "./src/mention.ts",

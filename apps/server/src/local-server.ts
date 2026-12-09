@@ -33,6 +33,7 @@ import {
 
 import { sessionKeyLength } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
+import { GitHubRepositories } from './github-repositories.ts'
 import { keepAwake } from './keep-awake.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
@@ -157,14 +158,16 @@ const serve = Effect.fnUntraced(function* (database: string) {
     Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
   )
 
+  const folders = localProjectFolders(models, accounts).pipe(
+    Layer.provide([catalog, BunServices.layer]),
+  )
+
   const server = yield* serveWorkspace({
     port,
     token: Redacted.make(token),
     sessionKey: key,
     workspace: localWorkspace(database, catalog, { models, tools, accounts }),
-    folders: localProjectFolders(models, accounts).pipe(
-      Layer.provide([catalog, BunServices.layer]),
-    ),
+    folders,
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
@@ -181,6 +184,9 @@ const serve = Effect.fnUntraced(function* (database: string) {
     deletion,
     accounts: ProviderAccounts.fromControls(provider.accountControls ?? []),
     github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),
+    repositories: GitHubRepositories.layer.pipe(
+      Layer.provide([folders, catalog, BunServices.layer]),
+    ),
     socket,
   })
 

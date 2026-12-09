@@ -1,0 +1,51 @@
+import { Schema } from 'effect'
+
+import { FolderPath, ProjectChoice } from './project-folders.ts'
+
+export const GitHubSegment = Schema.String.check(
+  Schema.isPattern(/^(?!\.{1,2}$)[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/u),
+)
+
+const AddedRepository = Schema.Struct({
+  ...ProjectChoice.fields,
+  shown: Schema.NonEmptyString,
+})
+
+export const GitHubRepository = Schema.Struct({
+  owner: GitHubSegment,
+  name: GitHubSegment,
+  private: Schema.Boolean,
+  language: Schema.NullOr(Schema.String),
+  pushedAt: Schema.NullOr(Schema.Number),
+  project: Schema.NullOr(AddedRepository),
+})
+
+export type GitHubRepository = typeof GitHubRepository.Type
+
+export const GitHubRepositoryList = Schema.Struct({
+  listedAt: Schema.Number,
+  repositories: Schema.Array(GitHubRepository),
+})
+
+export type GitHubRepositoryList = typeof GitHubRepositoryList.Type
+
+export const CloneRepository = Schema.Struct({
+  owner: GitHubSegment,
+  name: GitHubSegment,
+  path: FolderPath,
+})
+
+export type CloneRepository = typeof CloneRepository.Type
+
+export const CloneProgress = Schema.TaggedUnion({
+  Cloning: {
+    phase: Schema.String,
+    percent: Schema.Int,
+    done: Schema.Int,
+    total: Schema.Int,
+  },
+  Failed: { message: Schema.String },
+  Added: { project: ProjectChoice },
+})
+
+export type CloneProgress = typeof CloneProgress.Type

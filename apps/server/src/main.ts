@@ -5,8 +5,13 @@ import { runLocalServer, serverPort } from './local-server.ts'
 import { serveWorkspace } from './server.ts'
 
 const preview = Effect.gen(function* () {
-  const { previewGitHub, previewMentionSources, previewProjectFolders, previewWorkspace } =
-    yield* Effect.promise(() => import('./preview-workspace.ts'))
+  const {
+    previewGitHub,
+    previewGitHubRepositories,
+    previewMentionSources,
+    previewProjectFolders,
+    previewWorkspace,
+  } = yield* Effect.promise(() => import('./preview-workspace.ts'))
 
   const server = yield* serveWorkspace({
     port: yield* serverPort,
@@ -14,6 +19,7 @@ const preview = Effect.gen(function* () {
     folders: previewProjectFolders,
     sources: previewMentionSources,
     github: previewGitHub,
+    repositories: previewGitHubRepositories,
   })
 
   yield* Console.log(`Harness preview: ${server.url}`)

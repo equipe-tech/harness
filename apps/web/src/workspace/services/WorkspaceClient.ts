@@ -1,4 +1,5 @@
 import type { GitHubSignIn } from '@harness/contracts/github-connection'
+import type { CloneProgress, CloneRepository } from '@harness/contracts/github-repositories'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
 import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
@@ -77,6 +78,11 @@ export class GitHubSignInStream extends Context.Service<
   Stream.Stream<GitHubSignIn, WorkspaceError>
 >()('web/GitHubSignInStream') {}
 
+export class CloneRepositoryStream extends Context.Service<
+  CloneRepositoryStream,
+  (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>
+>()('web/CloneRepositoryStream') {}
+
 export const workspaceWatches = (
   socketProtocol: Layer.Layer<RpcClient.Protocol>,
   access: {
@@ -134,6 +140,9 @@ export const workspaceWatches = (
     Layer.succeed(
       GitHubSignInStream,
       open((client, headers) => client.ConnectGitHub(undefined, { headers })),
+    ),
+    Layer.succeed(CloneRepositoryStream, (request) =>
+      open((client, headers) => client.CloneRepository(request, { headers })),
     ),
     Layer.succeed(ThreadWatch, (id) =>
       watch((client, headers) =>

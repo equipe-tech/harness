@@ -3,6 +3,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { Checkout, ProjectCheckout } from './checkout.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
+import { CloneProgress, CloneRepository, GitHubRepositoryList } from './github-repositories.ts'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
   attachmentCountLimit,
@@ -15,7 +16,13 @@ import {
 } from './input-attachment.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
 import { Mention, SubmittedMention } from './mention.ts'
-import { FolderPath, ProjectChoice, ProjectDefaults, ProjectFolder } from './project-folders.ts'
+import {
+  FolderPath,
+  ProjectChoice,
+  ProjectDefaults,
+  ProjectFolder,
+  ProjectTarget,
+} from './project-folders.ts'
 import {
   AccountChoice,
   AccountSignIn,
@@ -327,7 +334,7 @@ export type CreateThread = typeof CreateThread.Type
 
 export { Checkout, ProjectCheckout } from './checkout.ts'
 
-export { ProjectChoice, ProjectDefaults, ProjectFolder } from './project-folders.ts'
+export { ProjectChoice, ProjectDefaults, ProjectFolder, ProjectTarget } from './project-folders.ts'
 
 export const ThreadOutput = Schema.TaggedUnion({
   EventAppended: { event: ThreadEvent },
@@ -398,6 +405,12 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('MakeDefaultAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('GetGitHubStatus', { success: GitHubStatus, error: WorkspaceError }),
+  Rpc.make('ListGitHubRepositories', { success: GitHubRepositoryList, error: WorkspaceError }),
+  Rpc.make('InspectProjectTarget', {
+    payload: { path: FolderPath },
+    success: ProjectTarget,
+    error: WorkspaceError,
+  }),
   Rpc.make('BrowseFolders', {
     payload: { path: Schema.String.check(Schema.isMaxLength(1024)) },
     success: Schema.Array(ProjectFolder),
@@ -476,4 +489,10 @@ export const WorkspaceLiveRpc = RpcGroup.make(
     stream: true,
   }),
   Rpc.make('ConnectGitHub', { success: GitHubSignIn, error: WorkspaceError, stream: true }),
+  Rpc.make('CloneRepository', {
+    payload: CloneRepository,
+    success: CloneProgress,
+    error: WorkspaceError,
+    stream: true,
+  }),
 ).middleware(WorkspaceAccess)

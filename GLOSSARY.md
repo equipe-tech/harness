@@ -67,6 +67,14 @@ _Avoid_: Feature flag
 A workspace that Harness manages, rooted at one directory on the machine.
 _Avoid_: Repository, workspace
 
+**Project source**:
+A way to add a project: open a folder on the server machine or clone a GitHub repository.
+_Avoid_: Import, origin
+
+**Default folder**:
+The folder on the server machine where Open folder starts and where a clone goes unless the person picks another destination.
+_Avoid_: Workspace root, home folder
+
 **Worktree**:
 A separate Git checkout of a project that one or more threads use instead of the main checkout.
 

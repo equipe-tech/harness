@@ -24,4 +24,11 @@ export const ProjectDefaults = Schema.Struct({
 
 export type ProjectDefaults = typeof ProjectDefaults.Type
 
+export const ProjectTarget = Schema.Struct({
+  shown: Schema.NonEmptyString,
+  exists: Schema.Boolean,
+})
+
+export type ProjectTarget = typeof ProjectTarget.Type
+
 export const FolderPath = Schema.NonEmptyString.check(Schema.isMaxLength(1024))
