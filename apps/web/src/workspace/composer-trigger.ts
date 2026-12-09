@@ -33,7 +33,7 @@ const isTriggerCharacter = Schema.is(TriggerCharacter)
 
 const lastWord = new RegExp(`(?:^|\\s)([${TriggerCharacter.literals.join('')}])(\\S*)$`, 'u')
 
-const amount = /^\.?\d[\d,._]*(?:[kmbt]|e\d+)?[.,;:!?)]*$/iu
+const amount = /^\.?\d[\d_]*(?:[.,][\d_]+)*(?:[kmbt]|e\d+)?[.,;:!?)]*$/iu
 
 const wordRest = /^\S*/u
 

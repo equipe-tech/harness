@@ -69,6 +69,14 @@ describe('foundTrigger', () => {
     ]).toEqual([undefined, undefined, undefined, undefined, undefined])
   })
 
+  test('decides a long pasted $ word in linear time', () => {
+    const pasted = `$1${'.'.repeat(50_000)}x`
+    const started = performance.now()
+    const found = foundTrigger(plain(pasted), at(pasted.length))
+
+    expect([found?.character, performance.now() - started < 500]).toEqual(['$', true])
+  })
+
   test('opens a $ on a skill name that starts with a digit', () => {
     expect([
       foundTrigger(plain('$3d'), at(3)),
