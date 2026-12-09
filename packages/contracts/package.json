@@ -9,6 +9,7 @@
     "./input-attachment": "./src/input-attachment.ts",
     "./mention": "./src/mention.ts",
     "./mention-sources": "./src/mention-sources.ts",
+    "./project-creation": "./src/project-creation.ts",
     "./project-folders": "./src/project-folders.ts",
     "./provider-account": "./src/provider-account.ts",
     "./provider-quota": "./src/provider-quota.ts",

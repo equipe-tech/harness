@@ -5,6 +5,7 @@ import { Effect, Layer, Option, Stream } from 'effect'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
+import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -67,6 +68,7 @@ export const workspaceHandlers = (live: boolean) =>
           SignOutAccount: accounts.signOut,
           GetGitHubStatus: () => github.status,
           ListGitHubRepositories: () => repositories.list,
+          ListGitHubOrganizations: () => repositories.organizations,
           InspectProjectTarget: ({ path }) => folders.inspect(path),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live
@@ -96,6 +98,7 @@ export const workspaceHandlers = (live: boolean) =>
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
         const repositories = yield* GitHubRepositories
+        const projects = yield* ProjectCreation
 
         return {
           WatchWorkspace: () => workspace,
@@ -105,6 +108,9 @@ export const workspaceHandlers = (live: boolean) =>
           ConnectGitHub: () => github.connect,
           CloneRepository: live
             ? repositories.clone
+            : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+          CreateProject: live
+            ? projects.create
             : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
         }
       }),

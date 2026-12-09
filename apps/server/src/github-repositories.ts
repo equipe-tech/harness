@@ -13,6 +13,7 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, FileSystem, Layer, Option, Queue, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
+import { claimFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
 import { cloneFailure, cloneStep, splitOutput } from './git-clone-output.ts'
 import { gh } from './github-cli.ts'
@@ -37,6 +38,10 @@ const RepositoryPage = Schema.Array(
 type RepositoryRow = (typeof RepositoryPage.Type)[number]
 
 const decodePage = Schema.decodeUnknownOption(Schema.fromJsonString(RepositoryPage))
+
+const decodeOrganizations = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ login: Schema.String }))),
+)
 
 const isSegment = Schema.is(GitHubSegment)
 
@@ -79,12 +84,17 @@ export class GitHubRepositories extends Context.Service<
   GitHubRepositories,
   {
     readonly list: Effect.Effect<GitHubRepositoryList, WorkspaceError>
+    readonly organizations: Effect.Effect<ReadonlyArray<string>, WorkspaceError>
     readonly clone: (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>
   }
 >()('@harness/server/GitHubRepositories') {
-  static readonly readOnly = (list: GitHubRepositoryList) =>
+  static readonly readOnly = (
+    list: GitHubRepositoryList,
+    organizations: ReadonlyArray<string> = [],
+  ) =>
     Layer.succeed(GitHubRepositories, {
       list: Effect.succeed(list),
+      organizations: Effect.succeed(organizations),
       clone: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     })
 
@@ -97,25 +107,16 @@ export class GitHubRepositories extends Context.Service<
         const catalog = yield* ThreadCatalog
         const folders = yield* ProjectFolders
 
-        const page = (index: number) =>
+        const api = <A>(
+          path: string,
+          fields: ReadonlyArray<string>,
+          decode: (output: string) => Option.Option<A>,
+        ) =>
           Effect.gen(function* () {
             const child = yield* spawner.spawn(
               gh(
                 command,
-                [
-                  'api',
-                  '--method',
-                  'GET',
-                  'user/repos',
-                  '-f',
-                  `per_page=${pageSize}`,
-                  '-f',
-                  'sort=pushed',
-                  '-f',
-                  'affiliation=owner,collaborator,organization_member',
-                  '-f',
-                  `page=${index}`,
-                ],
+                ['api', '--method', 'GET', path, ...fields.flatMap((field) => ['-f', field])],
                 'stdout',
               ),
             )
@@ -123,16 +124,32 @@ export class GitHubRepositories extends Context.Service<
             const output = yield* Stream.mkString(child.stdout.pipe(Stream.decodeText()))
             const code = yield* child.exitCode
 
-            return code === 0 ? decodePage(output) : Option.none()
+            return code === 0 ? decode(output) : Option.none()
           }).pipe(
             Effect.scoped,
             Effect.mapError(unavailable),
-            Effect.flatMap((rows) => Effect.fromOption(rows).pipe(Effect.mapError(unavailable))),
+            Effect.flatMap((value) => Effect.fromOption(value).pipe(Effect.mapError(unavailable))),
             Effect.timeoutOrElse({
               duration: '30 seconds',
               orElse: () => Effect.fail(unavailable()),
             }),
           )
+
+        const page = (index: number) =>
+          api(
+            'user/repos',
+            [
+              `per_page=${pageSize}`,
+              'sort=pushed',
+              'affiliation=owner,collaborator,organization_member',
+              `page=${index}`,
+            ],
+            decodePage,
+          )
+
+        const organizations = api('user/orgs', [`per_page=${pageSize}`], decodeOrganizations).pipe(
+          Effect.map((rows) => rows.map(({ login }) => login).filter(isSegment)),
+        )
 
         const pages = (
           index: number,
@@ -185,16 +202,6 @@ export class GitHubRepositories extends Context.Service<
               .map((row) => repository(row, added, home)),
           }
         })
-
-        const claim = (target: string) =>
-          fs.makeDirectory(dirname(target), { recursive: true }).pipe(
-            Effect.andThen(fs.makeDirectory(target)),
-            Effect.mapError((error) =>
-              error.reason._tag === 'AlreadyExists'
-                ? new WorkspaceError({ reason: 'InvalidInput' })
-                : unavailable(),
-            ),
-          )
 
         const removed = (path: string, recursive: boolean) =>
           fs.remove(path, { recursive, force: true }).pipe(
@@ -290,7 +297,7 @@ export class GitHubRepositories extends Context.Service<
             Effect.gen(function* () {
               const target = expandPath(request.path, home)
 
-              yield* claim(target)
+              yield* claimFolder(fs, target)
 
               const staging = yield* fs
                 .makeTempDirectory({ directory: dirname(target), prefix: `.${basename(target)}-` })
@@ -327,7 +334,7 @@ export class GitHubRepositories extends Context.Service<
             }).pipe(Effect.catch((error) => Queue.fail(queue, error))),
           )
 
-        return { list, clone }
+        return { list, organizations, clone }
       }),
     )
 

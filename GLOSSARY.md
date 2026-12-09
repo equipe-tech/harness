@@ -68,7 +68,7 @@ A workspace that Harness manages, rooted at one directory on the machine.
 _Avoid_: Repository, workspace
 
 **Project source**:
-A way to add a project: open a folder on the server machine or clone a GitHub repository.
+A way to add a project: create a new folder, clone a GitHub repository, or open a folder on the server machine.
 _Avoid_: Import, origin
 
 **Default folder**:

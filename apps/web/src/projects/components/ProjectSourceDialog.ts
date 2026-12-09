@@ -3,6 +3,7 @@ import type { Html } from 'effect/ui/html'
 
 import type { ProjectSource } from '../project-sources.ts'
 import { CloneRepositoryDialog } from './CloneRepositoryDialog.ts'
+import { NewProjectDialog } from './NewProjectDialog.ts'
 import { OpenFolderDialog } from './OpenFolderDialog.ts'
 
 type SourceEvents<M> = {
@@ -21,6 +22,8 @@ export const projectSourceDialog = <M>(
   }
 
   switch (source) {
+    case 'NewProject':
+      return NewProjectDialog(h, { key: source, onEmit })
     case 'CloneRepository':
       return CloneRepositoryDialog(h, { key: source, onEmit })
     case 'OpenFolder':

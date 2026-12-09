@@ -4,6 +4,8 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
 
+import { buttonClass } from '#components/Button'
+
 export const ProjectDialogEvents = UiSchema.TaggedEnum({
   Added: { project: ProjectChoice },
   Closed: {},
@@ -17,7 +19,22 @@ type ProjectDialog<M, R> = {
   readonly body: View.Children<M, R>
   readonly status?: { readonly text: string; readonly alert: boolean } | undefined
   readonly actions: View.Children<M, R>
+  readonly footer?: boolean
 }
+
+export const dialogButton = <M>(
+  h: Html.H<M>,
+  variant: 'primary' | 'ghost' | 'secondary',
+  label: string,
+  message: M,
+  disabled = false,
+) =>
+  h.button
+    .class(buttonClass({ variant, size: 'xs' }))
+    .attr('type', 'button')
+    .disabled(disabled)
+    .on('click', message)
+    .children(label)
 
 export const projectDialog = <M, R = never>(h: Html.H<M>, frame: ProjectDialog<M, R>) =>
   Dialog(h, {
@@ -42,13 +59,14 @@ export const projectDialog = <M, R = never>(h: Html.H<M>, frame: ProjectDialog<M
                     dialog.description(h.p.class('dialog-description')).children(frame.description),
                 ),
               h.div.class('dialog-body').children(...frame.body),
-              h.div.class('dialog-footer').children(
-                h.p
-                  .class(frame.status?.alert === true ? 'dialog-status' : 'dialog-note')
-                  .attr('role', frame.status?.alert === true ? 'alert' : undefined)
-                  .children(frame.status?.text ?? ''),
-                h.div.class('dialog-actions').children(...frame.actions),
-              ),
+              frame.footer !== false &&
+                h.div.class('dialog-footer').children(
+                  h.p
+                    .class(frame.status?.alert === true ? 'dialog-status' : 'dialog-note')
+                    .attr('role', frame.status?.alert === true ? 'alert' : undefined)
+                    .children(frame.status?.text ?? ''),
+                  h.div.class('dialog-actions').children(...frame.actions),
+                ),
             ),
           ),
         ),

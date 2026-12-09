@@ -1,0 +1,145 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+import { ProjectCreation as CreationEvent } from '@harness/contracts/project-creation'
+import type { CreateProject, GitHubRefusal } from '@harness/contracts/project-creation'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Context, Effect, FileSystem, Layer, Queue, Stream } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
+
+import { claimFolder, releaseFolder } from './claimed-folders.ts'
+import { git } from './git-checkout.ts'
+import { gh } from './github-cli.ts'
+import { expandPath, shownPath } from './home-paths.ts'
+import { ProjectFolders } from './project-folders.ts'
+import { unavailable } from './workspace-unavailable.ts'
+
+const messageLimit = 300
+
+type Refusal = { readonly reason: GitHubRefusal; readonly message: string }
+
+const refusalOf = (output: string): Refusal => {
+  const message =
+    output
+      .split(/\r?\n/u)
+      .map((line) => line.replace(/^(?:GraphQL|HTTP \d{3}|X|error|ERROR):?\s*/u, '').trim())
+      .findLast((line) => line !== '') ?? ''
+
+  const short = message.length > messageLimit ? `${message.slice(0, messageLimit - 1)}…` : message
+
+  if (/already exists/iu.test(output)) {
+    return { reason: 'Taken', message: short }
+  }
+
+  return /permission|forbidden|not accessible|HTTP 403/iu.test(output)
+    ? { reason: 'Forbidden', message: short }
+    : { reason: 'Failed', message: short }
+}
+
+export class ProjectCreation extends Context.Service<
+  ProjectCreation,
+  {
+    readonly create: (request: CreateProject) => Stream.Stream<CreationEvent, WorkspaceError>
+  }
+>()('@harness/server/ProjectCreation') {
+  static readonly readOnly = Layer.succeed(ProjectCreation, {
+    create: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+  })
+
+  static readonly make = (command: string, home = homedir()) =>
+    Layer.effect(
+      ProjectCreation,
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        const fs = yield* FileSystem.FileSystem
+        const folders = yield* ProjectFolders
+
+        const createRepository = (
+          name: string,
+          github: NonNullable<CreateProject['github']>,
+          target: string,
+        ) =>
+          Effect.gen(function* () {
+            const child = yield* spawner.spawn(
+              gh(
+                command,
+                [
+                  'repo',
+                  'create',
+                  `${github.owner}/${name}`,
+                  github.visibility === 'Private' ? '--private' : '--public',
+                  '--source',
+                  target,
+                  '--remote',
+                  'origin',
+                ],
+                'stderr',
+                { processGroup: true },
+              ),
+            )
+
+            const output = yield* Stream.mkString(child.stderr.pipe(Stream.decodeText()))
+            const code = yield* child.exitCode
+
+            return code === 0 ? undefined : refusalOf(output)
+          }).pipe(
+            Effect.scoped,
+            Effect.timeoutOrElse({
+              duration: '1 minute',
+              orElse: () =>
+                Effect.succeed<Refusal>({ reason: 'Failed', message: 'GitHub did not answer.' }),
+            }),
+            Effect.orElseSucceed((): Refusal => ({ reason: 'Failed', message: '' })),
+          )
+
+        const createFolder = (target: string) =>
+          claimFolder(fs, target).pipe(
+            Effect.andThen(
+              git(target, ['init', '--quiet']).pipe(
+                Effect.mapError(unavailable),
+                Effect.onError(() => releaseFolder(fs, target)),
+              ),
+            ),
+          )
+
+        const create = (request: CreateProject) =>
+          Stream.callback<CreationEvent, WorkspaceError>((queue) =>
+            Effect.gen(function* () {
+              const target = join(expandPath(request.location, home), request.name)
+
+              yield* createFolder(target)
+
+              yield* Queue.offer(
+                queue,
+                CreationEvent.cases.FolderCreated.make({
+                  path: target,
+                  shown: shownPath(target, home),
+                }),
+              )
+
+              if (request.github !== null) {
+                const refusal = yield* createRepository(request.name, request.github, target)
+
+                if (refusal !== undefined) {
+                  yield* Queue.offer(queue, CreationEvent.cases.GitHubFailed.make(refusal))
+
+                  return yield* Queue.end(queue)
+                }
+
+                yield* Queue.offer(queue, CreationEvent.cases.GitHubCreated.make({}))
+              }
+
+              const project = yield* folders.add(target)
+
+              yield* Queue.offer(queue, CreationEvent.cases.Added.make({ project }))
+
+              yield* Queue.end(queue)
+            }).pipe(Effect.catch((error) => Queue.fail(queue, error))),
+          )
+
+        return { create }
+      }),
+    )
+
+  static readonly layer = ProjectCreation.make('gh')
+}
