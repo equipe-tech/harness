@@ -33,14 +33,14 @@ case "$1" in
     ;;
   repo)
     target="$4"
-    printf 'Cloning into %s...\\n' "$target" >&2
-    printf 'Receiving objects:  10%% (1/10)\\rReceiving objects:  60%% (6/10)\\r' >&2
-    printf 'Receiving objects: 100%% (10/10), done.\\n' >&2
     if [ -f "$dir/hang" ]; then
       sleep 30 &
       printf '%s' "$!" > "$dir/child"
-      wait
     fi
+    printf 'Cloning into %s...\\n' "$target" >&2
+    printf 'Receiving objects:  10%% (1/10)\\rReceiving objects:  60%% (6/10)\\r' >&2
+    printf 'Receiving objects: 100%% (10/10), done.\\n' >&2
+    if [ -f "$dir/hang" ]; then wait; fi
     if [ -f "$dir/fail" ]; then
       printf 'remote: Repository not found.\\nfatal: repository not found\\n' >&2
       exit 128
