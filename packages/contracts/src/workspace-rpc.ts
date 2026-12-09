@@ -15,6 +15,7 @@ import {
 } from './input-attachment.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
 import { Mention, SubmittedMention } from './mention.ts'
+import { FolderPath, ProjectChoice, ProjectDefaults, ProjectFolder } from './project-folders.ts'
 import {
   AccountChoice,
   AccountSignIn,
@@ -284,23 +285,6 @@ export const SubmitThreadInput = Schema.Struct({
 
 export type SubmitThreadInput = typeof SubmitThreadInput.Type
 
-export const ProjectFolder = Schema.Struct({
-  name: Schema.NonEmptyString,
-  path: Schema.NonEmptyString,
-  branch: Schema.NullOr(Schema.String),
-  git: Schema.Boolean,
-  added: Schema.Boolean,
-})
-
-export type ProjectFolder = typeof ProjectFolder.Type
-
-export const ProjectChoice = Schema.Struct({
-  name: Schema.NonEmptyString,
-  path: Schema.NonEmptyString,
-})
-
-export type ProjectChoice = typeof ProjectChoice.Type
-
 export const ModelChoice = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
@@ -342,6 +326,8 @@ export const CreateThread = Schema.Struct({
 export type CreateThread = typeof CreateThread.Type
 
 export { Checkout, ProjectCheckout } from './checkout.ts'
+
+export { ProjectChoice, ProjectDefaults, ProjectFolder } from './project-folders.ts'
 
 export const ThreadOutput = Schema.TaggedUnion({
   EventAppended: { event: ThreadEvent },
@@ -418,8 +404,14 @@ export const WorkspaceRpc = RpcGroup.make(
     error: WorkspaceError,
   }),
   Rpc.make('AddProject', {
-    payload: { path: Schema.NonEmptyString.check(Schema.isMaxLength(1024)) },
+    payload: { path: FolderPath },
     success: ProjectChoice,
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetProjectDefaults', { success: ProjectDefaults, error: WorkspaceError }),
+  Rpc.make('SetDefaultFolder', {
+    payload: { path: FolderPath },
+    success: ProjectDefaults,
     error: WorkspaceError,
   }),
   Rpc.make('GetProjectCheckout', {

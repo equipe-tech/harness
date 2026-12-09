@@ -10,6 +10,7 @@ import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 
+import { ProjectSource } from '../projects/project-sources.ts'
 import {
   attachmentDraftFields,
   attachmentFailureCopy,
@@ -59,6 +60,9 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   PickedProject: { value: Schema.NullOr(Schema.String) },
   AddedProject: { project: ProjectChoice },
   FailedAddProject: { reason: Reason },
+  ChangedSourceMenu: { open: Schema.Boolean },
+  PickedSource: { source: ProjectSource },
+  ClosedSource: {},
   PickedCheckout: { value: Schema.NullOr(Schema.String) },
   PickedModelSettings: { settings: ModelSettings },
 })
@@ -76,7 +80,10 @@ export const NewChatModel = Schema.Struct({
   open: Schema.NullOr(Menu),
   search: Schema.String,
   project: Schema.NullOr(Schema.String),
+  pickedFor: Schema.NullOr(Schema.String),
   added: Schema.Array(ProjectChoice),
+  sourceMenu: Schema.Boolean,
+  source: Schema.NullOr(ProjectSource),
   base: Schema.NullOr(Schema.String),
   newWorktree: Schema.Boolean,
   worktree: Schema.NullOr(Schema.String),
@@ -104,19 +111,22 @@ export const failureCopy = {
 
 export const isPath = (text: string) => text.startsWith('~') || text.startsWith('/')
 
-export const projectsOf = (data: NewChatData, model: NewChatModel) => [
+type ProjectPick = Pick<NewChatModel, 'project' | 'pickedFor' | 'added'>
+
+export const projectsOf = (data: NewChatData, model: Pick<NewChatModel, 'added'>) => [
   ...data.projects,
   ...model.added.filter(({ path }) => !data.projects.some((project) => project.path === path)),
 ]
 
 export const chosenProject = (
   data: NewChatData,
-  model: NewChatModel,
+  model: ProjectPick,
   initial: string | null,
 ): string | undefined => {
   const paths = projectsOf(data, model).map(({ path }) => path)
+  const picked = model.pickedFor === initial ? model.project : null
 
-  return [model.project, initial].find((path) => path !== null && paths.includes(path)) ?? paths[0]
+  return [picked, initial].find((path) => path !== null && paths.includes(path)) ?? paths[0]
 }
 
 export const baseBranch = (checkout: ProjectCheckout, model: NewChatModel) =>
@@ -204,9 +214,11 @@ export const projectPick = (
   model: NewChatModel,
   shown: string | null | undefined,
   project: string,
+  initial: string | null,
 ) => ({
   ...unchipped(model, project !== shown),
   project,
+  pickedFor: initial,
   base: null,
   worktree: null,
 })

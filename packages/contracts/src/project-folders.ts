@@ -1,0 +1,27 @@
+import { Schema } from 'effect'
+
+export const ProjectFolder = Schema.Struct({
+  name: Schema.NonEmptyString,
+  path: Schema.NonEmptyString,
+  branch: Schema.NullOr(Schema.String),
+  git: Schema.Boolean,
+  added: Schema.Boolean,
+})
+
+export type ProjectFolder = typeof ProjectFolder.Type
+
+export const ProjectChoice = Schema.Struct({
+  name: Schema.NonEmptyString,
+  path: Schema.NonEmptyString,
+})
+
+export type ProjectChoice = typeof ProjectChoice.Type
+
+export const ProjectDefaults = Schema.Struct({
+  host: Schema.NonEmptyString,
+  folder: Schema.NonEmptyString,
+})
+
+export type ProjectDefaults = typeof ProjectDefaults.Type
+
+export const FolderPath = Schema.NonEmptyString.check(Schema.isMaxLength(1024))

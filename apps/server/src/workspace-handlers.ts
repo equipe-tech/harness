@@ -65,7 +65,13 @@ export const workspaceHandlers = (live: boolean) =>
           SignOutAccount: accounts.signOut,
           GetGitHubStatus: () => github.status,
           BrowseFolders: ({ path }) => folders.browse(path),
-          AddProject: ({ path }) => folders.add(path),
+          AddProject: live
+            ? ({ path }) => folders.add(path)
+            : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+          GetProjectDefaults: () => folders.defaults,
+          SetDefaultFolder: live
+            ? ({ path }) => folders.setDefaultFolder(path)
+            : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           GetProjectCheckout: ({ project }) => folders.checkout(project),
           SearchFiles: sources.searchFiles,
           ListSkills: sources.listSkills,

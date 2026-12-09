@@ -1,7 +1,6 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import {
   CreateThread as CreateThreadRequest,
-  ProjectChoice,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
@@ -10,6 +9,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { AddProject } from '../../projects/project-commands.ts'
 import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
@@ -43,7 +43,13 @@ import {
   withChipsOfImages,
 } from '../image-chips.ts'
 import { emptyMessage } from '../message-draft.ts'
-import { branchMenu, machineMenu, modelChoiceMenu, projectMenu } from '../new-chat-menus.ts'
+import {
+  branchMenu,
+  machineMenu,
+  modelChoiceMenu,
+  projectMenu,
+  projectSources,
+} from '../new-chat-menus.ts'
 import { newChatQueries } from '../new-chat-queries.ts'
 import {
   NewChatMessage,
@@ -94,21 +100,6 @@ export class CreateThread extends Command.Service<CreateThread>()('workspace/Cre
   )
 }
 
-class AddProject extends Command.Service<AddProject>()('workspace/AddProject', {
-  args: { path: Schema.NonEmptyString },
-  success: ProjectChoice,
-  error: WorkspaceError,
-  invalidates: () => [ProjectsTag],
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return ({ path }) => client.AddProject({ path }).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
-}
-
 const NewChatDef = Html.component({
   name: 'NewChat',
   props: Schema.Struct({
@@ -130,7 +121,7 @@ const shownProject = ($: Parameters<typeof pickedMention>[0]) =>
 
 const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   if (value === 'add') {
-    return $.evolve({ open: 'Project', search: '~/' })
+    return $.evolve({ ...closedMenu, sourceMenu: true })
   }
 
   if (value?.startsWith('folder:')) {
@@ -142,7 +133,10 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
       : undefined
 
     if (folder?.added) {
-      return $.evolve({ ...closedMenu, ...projectPick($.model, shownProject($), path) })
+      return $.evolve({
+        ...closedMenu,
+        ...projectPick($.model, shownProject($), path, $.props.project),
+      })
     }
 
     return $.evolve(closedMenu).run(
@@ -158,7 +152,10 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   if (value?.startsWith('project:')) {
     const project = value.slice('project:'.length)
 
-    return $.evolve({ ...closedMenu, ...projectPick($.model, shownProject($), project) })
+    return $.evolve({
+      ...closedMenu,
+      ...projectPick($.model, shownProject($), project, $.props.project),
+    })
   }
 
   return $.evolve(closedMenu)
@@ -324,6 +321,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       ],
     }),
     overlay,
+    ...projectSources(h, model),
   )
 })
 
@@ -339,7 +337,10 @@ export const NewChatNoDeps = NewChatDef.make({
     open: null,
     search: '',
     project: null,
+    pickedFor: null,
     added: [],
+    sourceMenu: false,
+    source: null,
     base: null,
     newWorktree: true,
     worktree: null,
@@ -394,11 +395,15 @@ export const NewChatNoDeps = NewChatDef.make({
     PickedProject: pickedProject,
     AddedProject: ($, { project }) =>
       $.evolve({
-        ...projectPick($.model, shownProject($), project.path),
+        ...projectPick($.model, shownProject($), project.path, $.props.project),
         added: (added) => [...added.filter(({ path }) => path !== project.path), project],
+        source: null,
         error: null,
       }),
     FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
+    ChangedSourceMenu: ($, { open }) => $.evolve({ sourceMenu: open }),
+    PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
+    ClosedSource: ($) => $.evolve({ source: null }),
     PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
     PickedModelSettings: ($, { settings }) =>
       $.model.sending ? $.model : $.evolve({ settings, error: null }),

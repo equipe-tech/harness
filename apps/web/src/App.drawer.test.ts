@@ -323,6 +323,29 @@ test('starts New chat in the project of the thread that ran /new', () => {
   expect([story.model.composing, story.model.chatProject]).toEqual([true, '/work/other'])
 })
 
+test('starts a fresh New chat for every sidebar project handoff, even to the same project', () => {
+  const project = { name: 'atlas', path: '/work/atlas' }
+
+  const story = Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+    .send(AppMessage.AddedProject({ project }))
+
+  const first = story.model.chatStart
+
+  story.send(AppMessage.StartedChat({}))
+
+  const kept = story.model.chatStart
+
+  story.send(AppMessage.AddedProject({ project }))
+
+  expect([kept - first, story.model.chatStart - first, story.model.chatProject]).toEqual([
+    0,
+    1,
+    '/work/atlas',
+  ])
+})
+
 const withModelMenu = () =>
   Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)

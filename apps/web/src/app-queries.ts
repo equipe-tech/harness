@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
+import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
@@ -46,8 +47,21 @@ export const deletionThread = (
 export const shownThread = (thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>) =>
   AsyncResult.isSuccess(thread) ? thread.value.id : null
 
+const hasNoThreads = (workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>) =>
+  AsyncResult.isSuccess(workspace) &&
+  !workspace.value.preview &&
+  workspace.value.threads.every((thread) => isWorker(thread) || isArchived(thread))
+
 export const workspaceQueries = {
   workspace: { query: WatchWorkspace, args: () => ({}) },
+  projects: {
+    query: GetNewChat,
+    args: ({
+      queries,
+    }: {
+      readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
+    }) => (hasNoThreads(queries.workspace) ? {} : undefined),
+  },
   thread: {
     query: GetThread,
     dropPrevious: true as const,

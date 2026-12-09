@@ -1,9 +1,15 @@
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
-import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
+import {
+  ProjectChoice,
+  ThreadDeletion,
+  WorkspaceError,
+  WorktreeOutcome,
+} from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
+import { ProjectSource } from './projects/project-sources.ts'
 import { Preferences } from './settings/preferences.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
@@ -22,6 +28,10 @@ import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
   StartedChat: { project: Schema.optionalKey(Schema.NonEmptyString) },
+  ChangedProjectMenu: { open: Schema.Boolean },
+  PickedProjectSource: { source: ProjectSource },
+  ClosedProjectSource: {},
+  AddedProject: { project: ProjectChoice },
   CreatedThread: { id: ThreadId },
   ListedCreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
@@ -108,6 +118,9 @@ export const AppModel = Schema.Struct({
   panelOpen: Schema.Boolean,
   composing: Schema.Boolean,
   chatProject: Schema.NullOr(Schema.String),
+  chatStart: Schema.Int,
+  projectMenu: Schema.Boolean,
+  projectSource: Schema.NullOr(ProjectSource),
   draggingFiles: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
   stops: Schema.Record(Schema.String, Stop),
@@ -138,6 +151,9 @@ export const initialModel = (preferences: Preferences, backgroundImage: Blob | n
   panelOpen: false,
   composing: false,
   chatProject: null,
+  chatStart: 0,
+  projectMenu: false,
+  projectSource: null,
   draggingFiles: false,
   drafts: {},
   stops: {},

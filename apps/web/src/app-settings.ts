@@ -12,6 +12,7 @@ import { composerPage } from './settings/components/ComposerPage.ts'
 import { ConnectionsPage } from './settings/components/ConnectionsPage.ts'
 import { DefaultModelsPage } from './settings/components/DefaultModelsPage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
+import { ProjectsPage } from './settings/components/ProjectsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
@@ -99,6 +100,35 @@ const archivedThreads = (workspace: WorkspaceResult) =>
         .toSorted((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
     : []
 
+const workspacePage = (
+  h: H,
+  area: 'Projects' | 'Threads' | 'Usage',
+  workspace: WorkspaceResult,
+  state: AppModel,
+  live: boolean,
+) => {
+  switch (area) {
+    case 'Projects':
+      return ProjectsPage(h, { props: { live } })
+    case 'Usage':
+      return UsagePage(h, { props: { now: state.sidebarNow } })
+    case 'Threads':
+      return threadsPage(
+        h,
+        {
+          threads: archivedThreads(workspace),
+          archives: state.archives,
+          now: state.sidebarNow,
+          live,
+        },
+        {
+          unarchived: (id) => AppMessage.RequestedUnarchive({ id }),
+          deleted: (id) => AppMessage.RequestedDelete({ id }),
+        },
+      )
+  }
+}
+
 const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, state: AppModel) => {
   const live = AsyncResult.isSuccess(workspace) && !workspace.value.preview
 
@@ -136,22 +166,8 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
       return ConnectionsPage(h, {
         props: { live },
       })
-    case 'Usage':
-      return UsagePage(h, { props: { now: state.sidebarNow } })
-    case 'Threads':
-      return threadsPage(
-        h,
-        {
-          threads: archivedThreads(workspace),
-          archives: state.archives,
-          now: state.sidebarNow,
-          live,
-        },
-        {
-          unarchived: (id) => AppMessage.RequestedUnarchive({ id }),
-          deleted: (id) => AppMessage.RequestedDelete({ id }),
-        },
-      )
+    default:
+      return workspacePage(h, area, workspace, state, live)
   }
 }
 

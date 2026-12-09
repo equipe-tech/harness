@@ -10,6 +10,9 @@ import { icon, providerIcon } from '#components/Icon'
 import { inputClass } from '#components/Input'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
+import { sourceButtons, sourcesMenu } from '../../projects/project-sources.ts'
+import type { ProjectSource } from '../../projects/project-sources.ts'
+
 export const SidebarView = Schema.Literals(['Threads', 'Activity', 'Archived'])
 
 export type SidebarView = typeof SidebarView.Type
@@ -25,6 +28,8 @@ type SidebarState = {
   readonly collapsed: ReadonlyArray<string>
   readonly search: string | null
   readonly panelOpen: boolean
+  readonly projectMenu: boolean
+  readonly noProjects: boolean
 }
 
 type Actions<M> = {
@@ -38,6 +43,8 @@ type Actions<M> = {
   readonly archivedThread: ((id: ThreadId) => M) | false
   readonly unarchivedThread: ((id: ThreadId) => M) | false
   readonly openedSettings: M
+  readonly changedProjectMenu: (open: boolean) => M
+  readonly pickedProjectSource: ((source: ProjectSource) => M) | false
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -176,6 +183,26 @@ const projects = <M>(
   actions: Actions<M>,
 ) => {
   const groups = Map.groupBy(workspace.threads, (thread) => thread.project)
+
+  if (groups.size === 0) {
+    return h.div
+      .class('sidebar-empty')
+      .children(
+        h.p
+          .class('sidebar-empty-title')
+          .children(state.noProjects ? 'No projects yet' : 'No threads yet'),
+        h.p
+          .class('sidebar-empty-detail')
+          .children(
+            state.noProjects
+              ? 'A project is a folder on this machine that agents work in.'
+              : 'Start a chat in a project, or add another one.',
+          ),
+        ...(actions.pickedProjectSource === false
+          ? []
+          : sourceButtons(h, actions.pickedProjectSource)),
+      )
+  }
 
   return h.div.class('projects').children(
     Array.from(groups, ([project, threads]) => {
@@ -348,6 +375,13 @@ export const sidebar = <M>(
                   h.span.class(glyphBadge).children(String(waiting)),
               ),
           ),
+          actions.pickedProjectSource !== false &&
+            sourcesMenu(h, {
+              key: 'sidebar-project-sources',
+              open: state.projectMenu,
+              changedOpen: actions.changedProjectMenu,
+              picked: actions.pickedProjectSource,
+            }),
         ),
       state.search === null
         ? views[state.view]()

@@ -8,11 +8,12 @@ import type {
   NewChat,
   ProjectCheckout,
   ProjectChoice,
+  ProjectDefaults,
   ProjectFolder,
 } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
-import { Context, Effect, FileSystem, Layer } from 'effect'
+import { Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { localBranches, readCheckout } from './git-checkout.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -25,6 +26,8 @@ export class ProjectFolders extends Context.Service<
     readonly newChat: Effect.Effect<Omit<NewChat, 'quotas'>, WorkspaceError>
     readonly browse: (path: string) => Effect.Effect<ReadonlyArray<ProjectFolder>, WorkspaceError>
     readonly add: (path: string) => Effect.Effect<ProjectChoice, WorkspaceError>
+    readonly defaults: Effect.Effect<ProjectDefaults, WorkspaceError>
+    readonly setDefaultFolder: (path: string) => Effect.Effect<ProjectDefaults, WorkspaceError>
     readonly checkout: (project: string) => Effect.Effect<ProjectCheckout, WorkspaceError>
   }
 >()('@harness/server/ProjectFolders') {}
@@ -46,9 +49,7 @@ const modelChoice = (model: ModelCapability): ModelChoice => ({
   contextWindow: model.contextWindow,
 })
 
-const expandPath = (input: string) => {
-  const home = homedir()
-
+const expandPath = (input: string, home: string) => {
   if (input === '~' || input.startsWith('~/')) {
     return join(home, input.slice(1))
   }
@@ -56,8 +57,16 @@ const expandPath = (input: string) => {
   return resolve(home, input)
 }
 
-const browseTarget = (input: string) => {
-  const expanded = expandPath(input)
+const shownPath = (path: string, home: string) => {
+  if (path === home) {
+    return '~'
+  }
+
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
+}
+
+const browseTarget = (input: string, home: string) => {
+  const expanded = expandPath(input, home)
 
   return input.endsWith('/') || input === '~'
     ? { directory: expanded, prefix: '' }
@@ -67,6 +76,7 @@ const browseTarget = (input: string) => {
 export const localProjectFolders = (
   models: ReadonlyArray<ModelCapability>,
   accounts: Effect.Effect<ReadonlyArray<ProviderAccount>> = Effect.succeed([]),
+  home = homedir(),
 ) =>
   Layer.effect(
     ProjectFolders,
@@ -83,7 +93,7 @@ export const localProjectFolders = (
 
       const browse = (input: string) =>
         Effect.gen(function* () {
-          const target = browseTarget(input)
+          const target = browseTarget(input, home)
           const prefix = target.prefix.toLowerCase()
           const added = new Set(yield* projects)
 
@@ -119,6 +129,14 @@ export const localProjectFolders = (
       const local = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         Effect.provideService(effect, FileSystem.FileSystem, fs)
 
+      const defaults = Effect.gen(function* () {
+        const saved = yield* catalog.defaultFolder.pipe(Effect.mapError(unavailable))
+        const candidates = [...Option.toArray(saved), join(home, 'Workspaces')]
+        const existing = yield* Effect.filter(candidates, directory)
+
+        return { host: machineName(), folder: shownPath(existing[0] ?? home, home) }
+      })
+
       return ProjectFolders.of({
         newChat: Effect.all({ paths: projects, connected: accounts }).pipe(
           Effect.map(({ paths, connected }) => ({
@@ -134,7 +152,7 @@ export const localProjectFolders = (
         browse: (input) => local(browse(input)),
         add: (input) =>
           Effect.gen(function* () {
-            const path = expandPath(input)
+            const path = expandPath(input, home)
 
             if (!(yield* directory(path))) {
               return yield* new WorkspaceError({ reason: 'InvalidInput' })
@@ -145,6 +163,21 @@ export const localProjectFolders = (
             yield* catalog.addProject(real).pipe(Effect.mapError(unavailable))
 
             return projectChoice(real)
+          }),
+        defaults,
+        setDefaultFolder: (input) =>
+          Effect.gen(function* () {
+            const path = expandPath(input, home)
+
+            if (!(yield* directory(path))) {
+              return yield* new WorkspaceError({ reason: 'InvalidInput' })
+            }
+
+            const real = yield* fs.realPath(path).pipe(Effect.mapError(unavailable))
+
+            yield* catalog.saveDefaultFolder(real).pipe(Effect.mapError(unavailable))
+
+            return { host: machineName(), folder: shownPath(real, home) }
           }),
         checkout: (project) =>
           local(

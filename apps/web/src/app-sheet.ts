@@ -150,8 +150,14 @@ const sheetHeader = (
     workers && !state.workerPanel.open && workersOpener(h, workerActions),
   )
 
-const newChat = (h: H, project: string | null, { models, skillsInSlashMenu }: Preferences) =>
+const newChat = (
+  h: H,
+  project: string | null,
+  start: number,
+  { models, skillsInSlashMenu }: Preferences,
+) =>
   NewChat(h, {
+    key: `new-chat-${start}`,
     props: { project, live: true, models, skillsInSlashMenu },
     onEmit: { Created: ({ id }) => AppMessage.CreatedThread({ id }) },
     fallback: () =>
@@ -320,7 +326,7 @@ const homeSheet = (h: H, state: AppModel, listed: string | undefined) => {
   ).children(
     backdrop(h, background, image),
     sheetHeader(h, state, { title: 'New chat', summary: undefined, detail: undefined }),
-    newChat(h, state.chatProject ?? listed ?? null, state.preferences),
+    newChat(h, state.chatProject ?? listed ?? null, state.chatStart, state.preferences),
   )
 }
 

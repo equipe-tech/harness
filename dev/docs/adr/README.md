@@ -51,6 +51,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0041](0041-mention-skills-by-name-and-store-the-resolved-path.md) | Mention skills by name and store the resolved path | Accepted |
 | [0042](0042-pair-the-browser-with-a-one-time-link.md) | Pair the browser with a one-time link | Accepted |
 | [0043](0043-hold-a-sleep-inhibitor-while-executions-run.md) | Hold a sleep inhibitor while executions run | Accepted |
+| [0044](0044-add-projects-from-sources-with-a-server-default-folder.md) | Add projects from sources with a server default folder | Accepted |
 
 ## When to write an ADR
 

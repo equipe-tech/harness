@@ -13,6 +13,7 @@ const paths = {
   search: 'M21 21l-5-5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',
   plus: 'M12 4v16M4 12h16',
   folder: 'M3 6h7l2 2h9v12H3V6Z',
+  folderPlus: 'M3 6h7l2 2h9v12H3V6Zm9 5v6m-3-3h6',
   branch:
     'M6 7v10m0-10a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm0 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4ZM18 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4Zm0 0v2a4 4 0 0 1-4 4H6',
   lock: 'M7 11h10v9H7v-9Zm2 0V8a3 3 0 0 1 6 0v3',

@@ -338,6 +338,8 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
     )
   },
   add: (path) => Effect.succeed(projectChoice(path.replace(/\/+$/u, ''))),
+  defaults: Effect.succeed({ host: 'nothing', folder: '~/Workspaces' }),
+  setDefaultFolder: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   checkout: (project) =>
     Effect.succeed({
       project,
