@@ -6,6 +6,7 @@ import {
   harnessDatabase,
   ServerState,
   serverStateFile,
+  sessionKeyFile,
 } from '@harness/contracts/server-state'
 import {
   WorkspaceError,
@@ -23,7 +24,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 
-import { CommandError } from './terminal-output.ts'
+import { CommandError, reportError } from './terminal-output.ts'
 
 class ServerNotRunning extends Data.TaggedError('ServerNotRunning') {}
 
@@ -69,13 +70,16 @@ const readPrivateFile = (path: string) =>
 
     const bytes = yield* file.readAlloc(privateFileSize)
 
-    return new TextDecoder().decode(Option.getOrElse(bytes, () => new Uint8Array()))
+    return Option.getOrElse(bytes, () => new Uint8Array())
   }).pipe(Effect.scoped)
+
+const readPrivateText = (path: string) =>
+  Effect.map(readPrivateFile(path), (bytes) => new TextDecoder().decode(bytes))
 
 const publishedServer = (database: string) =>
   Effect.gen(function* () {
     const path = serverStateFile(database)
-    const { pid, url: address, socket } = yield* decodeState(yield* readPrivateFile(path))
+    const { pid, url: address, socket } = yield* decodeState(yield* readPrivateText(path))
     const url = yield* Effect.try(() => new URL(address))
 
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') {
@@ -95,10 +99,34 @@ const publishedServer = (database: string) =>
 
 export const readServerState = (database: string) => Effect.option(publishedServer(database))
 
+export const pairingServer = Effect.gen(function* () {
+  const database = yield* localDatabase
+  const { url } = yield* publishedServer(database)
+
+  return { url, key: yield* readPrivateFile(sessionKeyFile(database)) }
+}).pipe(
+  Effect.mapError((error) =>
+    error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
+  ),
+)
+
+export const serverFileErrors = {
+  UntrustedServerFile: ({ path }: UntrustedServerFile) =>
+    Effect.sync(() =>
+      reportError(
+        `Harness does not trust ${JSON.stringify(path)}. Another user owns the file or can change it.`,
+      ),
+    ),
+  ServerNotRunning: () =>
+    Effect.sync(() =>
+      reportError('The Harness server is not running. Start it with `harness server`.'),
+    ),
+}
+
 const connect = Effect.gen(function* () {
   const database = yield* localDatabase
   const { url, socket } = yield* publishedServer(database)
-  const token = yield* readPrivateFile(accessTokenFile(database))
+  const token = yield* readPrivateText(accessTokenFile(database))
   const authorization = `Bearer ${token.trim()}`
   const transport: BunFetchRequestInit = { unix: socket, redirect: 'error' }
 

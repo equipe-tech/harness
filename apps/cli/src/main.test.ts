@@ -1122,8 +1122,72 @@ describe('server ownership', () => {
     })
   })
 
-  test('removes the server address and the access token when the server stops', () => {
+  test('removes the server address and the access token but keeps the session key on stop', () => {
     expect(stateFiles).not.toContain('threads.sqlite.server.json')
     expect(stateFiles).not.toContain('threads.sqlite.access-token')
+    expect(stateFiles).toContain('threads.sqlite.session-key')
+  })
+})
+
+describe('browser pairing', () => {
+  const state = join(home, 'pairing')
+  const openers = join(state, 'openers')
+  const serverFile = join(state, '.harness', 'threads.sqlite.server.json')
+  let opened: Awaited<ReturnType<typeof result>>
+  let paired: number
+  let restarted: number
+
+  const serverUrl = async () => new URL(JSON.parse(await readFile(serverFile, 'utf8')).url)
+
+  const sessionStatus = async (cookie: string) => {
+    const url = await serverUrl()
+
+    const response = await fetch(new URL('/session', url), {
+      headers: { Cookie: `harness-session-${url.port}=${cookie}` },
+    })
+
+    return response.status
+  }
+
+  beforeAll(async () => {
+    await mkdir(openers, { recursive: true })
+
+    await Promise.all(
+      ['open', 'xdg-open'].map((name) =>
+        writeFile(join(openers, name), '#!/bin/sh\nexit 1\n', { mode: 0o700 }),
+      ),
+    )
+
+    const cookie = await withServer(state, {}, async () => {
+      opened = await result(
+        start(state, home, ['open'], {
+          PATH: `${openers}${delimiter}${process.env.PATH ?? ''}`,
+        }),
+      )
+
+      const link = new URL(opened.out.trim())
+
+      const response = await fetch(new URL('/session', link), {
+        method: 'POST',
+        headers: { Origin: link.origin },
+        body: new URLSearchParams(link.hash.slice(1)).get('token') ?? '',
+      })
+
+      paired = response.status
+
+      return /^[^=]+=([^;]*)/u.exec(response.headers.get('set-cookie') ?? '')?.[1] ?? ''
+    })
+
+    restarted = await withServer(state, {}, () => sessionStatus(cookie))
+  })
+
+  test('prints a pairing link when no browser opens it', () => {
+    expect(opened.code).toBe(0)
+    expect(opened.out).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/pair#token=\S+\n$/u)
+    expect(paired).toBe(204)
+  })
+
+  test('keeps the browser session across a server restart', () => {
+    expect(restarted).toBe(204)
   })
 })
