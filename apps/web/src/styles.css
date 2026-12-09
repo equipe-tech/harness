@@ -1052,6 +1052,12 @@ textarea:focus-visible {
   line-height: 1.55;
 }
 .mention-chip {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--badge-size);
+  padding-block: var(--space-0-5);
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding-inline: var(--space-1-5);
   border-radius: var(--rounded-sm);
   font: var(--type-weight-regular) var(--type-small-size) / 1 var(--type-sans);
@@ -1106,6 +1112,8 @@ textarea:focus-visible {
 .sent-image-unavailable {
   display: grid;
   place-items: center;
+  height: auto;
+  min-height: var(--space-24);
   padding: var(--space-2);
   color: var(--ink-text-muted);
   font-size: var(--type-mini-size);

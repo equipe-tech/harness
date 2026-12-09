@@ -222,6 +222,14 @@ const isLive = (workspace: WorkspaceResult) =>
 const pendingQuestion = (thread: ThreadDetail) =>
   thread.coordinator === undefined ? thread.pendingQuestion : undefined
 
+const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>
+  thread.imageInput === true &&
+  thread.coordinator === undefined &&
+  thread.status !== 'Waiting' &&
+  thread.status !== 'Running' &&
+  !draft.sending &&
+  !saving
+
 const imageControls = (
   workspace: WorkspaceResult,
   thread: ThreadDetail | undefined,
@@ -239,12 +247,7 @@ const imageControls = (
     images: draft.images,
     uploadErrors: draft.uploadErrors,
     sending: draft.sending,
-    accepting:
-      thread.imageInput === true &&
-      thread.status !== 'Waiting' &&
-      thread.status !== 'Running' &&
-      !draft.sending &&
-      !saving,
+    accepting: acceptsImages(thread, draft, saving),
     add: (files) => AppMessage.AddedImages({ id, images: pickedImages(files) }),
     remove: (key) => AppMessage.RemovedImage({ id, key }),
     draggedIn: AppMessage.DraggedFilesIn(),

@@ -39,6 +39,7 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
   const document = node.ownerDocument
   const chipNodes = new Map<T, HTMLElement>()
   const painted = new WeakMap<Node, Painted<T>>()
+  const spacers = new WeakSet<Node>()
   let pieces: ReadonlyArray<Piece<T>> = []
   let length = 0
 
@@ -59,7 +60,13 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
 
   const pieceNode = (value: ChipText<T>, piece: Piece<T>, live: Set<T>) => {
     if (piece._tag === 'Text') {
-      return document.createTextNode(piece.data)
+      const text = document.createTextNode(piece.data)
+
+      if (piece.spacer) {
+        spacers.add(text)
+      }
+
+      return text
     }
 
     const label = value.text.slice(piece.chip.start, piece.chip.end)
@@ -191,7 +198,9 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
 
       read.text += chip.label
     } else if (child.nodeType === Node.TEXT_NODE) {
-      read.text += (child.textContent ?? '').replaceAll(spacer, '')
+      const data = child.textContent ?? ''
+
+      read.text += spacers.has(child) ? data.replace(spacer, '') : data
     } else if (child.nodeName === 'BR') {
       read.text += last ? '' : '\n'
     } else {

@@ -42,12 +42,13 @@ export const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) 
 
 export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret }) => {
   const current = $.model.drafts[id] ?? blankDraft
-  const { draft, uploads } = editedChips(current, message)
+  const { draft, uploads, attempted } = editedChips(current, message)
   const trigger = nextTrigger(current.trigger, message, caret)
 
-  return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger } }) }).run(
-    ...uploadImages(id, uploads),
-  )
+  return $.evolve({
+    drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger } }),
+    archives: (archives) => (attempted ? withoutArchiveError(archives, id) : archives),
+  }).run(...uploadImages(id, uploads))
 })
 
 const withTrigger = ($: Update, id: ThreadId, next: (draft: ThreadDraft) => Trigger) => {

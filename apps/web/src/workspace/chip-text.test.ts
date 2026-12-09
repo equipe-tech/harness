@@ -9,6 +9,7 @@ import {
   insertedChips,
   mappedSelection,
   nextStop,
+  restoredChips,
   snappedSelection,
   withoutChips,
 } from './chip-text.ts'
@@ -140,6 +141,34 @@ describe('insertedChips', () => {
     ).toEqual({
       value: { text: 'See a.png ', mentions: [chip(4, 9, 'a')] },
       caret: 10,
+    })
+  })
+
+  test('keeps the selected text when no chip fits the input limit', () => {
+    const full = { text: `${'x'.repeat(threadInputLength - 2)} y`, mentions: [] }
+
+    expect(
+      insertedChips(full, { start: threadInputLength - 1, end: threadInputLength }, [
+        { label: 'a.png', target: 'a' },
+      ]).value,
+    ).toBe(full)
+  })
+})
+
+describe('restoredChips', () => {
+  const current = { text: 'Compare a.png', mentions: [chip(8, 13, 'a')] }
+
+  test('renews each chip that the restored text brings back and keeps the others', () => {
+    expect(restoredChips(current, compare, (target) => `${target}-renewed`)).toEqual({
+      text: compare.text,
+      mentions: [chip(8, 13, 'a'), chip(19, 24, 'b-renewed')],
+    })
+  })
+
+  test('drops each chip that the restored text brings back when chips cannot be renewed', () => {
+    expect(restoredChips(current, compare, undefined)).toEqual({
+      text: 'Compare a.png with  now',
+      mentions: [chip(8, 13, 'a')],
     })
   })
 })
