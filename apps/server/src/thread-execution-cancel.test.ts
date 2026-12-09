@@ -6,7 +6,12 @@ import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { threadRunIsLive, withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  threadRunIsLive,
+  withThreadLock,
+} from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option, Queue, Result, Stream } from 'effect'
 
 import {
@@ -83,10 +88,10 @@ test('cancels the displayed running run and ignores a stale run ID', async () =>
   expect(result.live).toBe(false)
 })
 
-test('reports work only while a run executes, including after a cancel', async () => {
+test('reports work until the last of two overlapping runs ends', async () => {
   const entered = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()
-  const restarted = Deferred.makeUnsafe<void>()
+  const held = Deferred.makeUnsafe<void>()
 
   const provider = scriptedProvider([
     () =>
@@ -94,13 +99,23 @@ test('reports work only while a run executes, including after a cancel', async (
         Stream.drain,
         Stream.concat(Stream.make(assistantText('Finished.'), responseEnded())),
       ),
-    () => hold(restarted),
+    () => hold(held),
   ])
 
   const states = await run(
     Effect.gen(function* () {
-      const { id, execution, openRun } = yield* fixture(provider)
+      const { database, cwd, id, execution, live } = yield* fixture(provider)
       const working = yield* Queue.unbounded<boolean>()
+
+      const other = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+        catalog.create({
+          cwd,
+          systemPrompt: 'Fixture system prompt.',
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        }),
+      ).pipe(Effect.provide(threadCatalogLayer(database)))
 
       yield* execution.working.pipe(
         Stream.runForEach((state) => Queue.offer(working, state)),
@@ -115,23 +130,28 @@ test('reports work only while a run executes, including after a cancel', async (
 
       const during = yield* Queue.take(working)
 
+      yield* execution.submit({ id: other, inputId: InputId.make('hold'), text: 'Run on.' })
+
+      yield* Deferred.await(held)
+
       yield* Deferred.succeed(release, undefined)
 
-      const ended = yield* Queue.take(working)
+      yield* pollUntil(live, (active) => !active)
 
-      yield* execution.submit({ id, inputId: InputId.make('hold'), text: 'Run until stopped.' })
+      const afterFirst = yield* Queue.poll(working)
 
-      yield* Deferred.await(restarted)
+      const otherRun = yield* Effect.flatMap(ThreadStore, (store) => store.read(other)).pipe(
+        Effect.provide(ThreadStore.sqlite(database)),
+        Effect.map((saved) => Option.getOrThrow(activeRun(saved))),
+      )
 
-      const again = yield* Queue.take(working)
+      yield* execution.cancel(other, otherRun)
 
-      yield* execution.cancel(id, yield* openRun)
-
-      return [before, during, ended, again, yield* Queue.take(working)]
+      return [before, during, afterFirst, yield* Queue.take(working)]
     }),
   )
 
-  expect(states).toEqual([false, true, false, true, false])
+  expect(states).toEqual([false, true, Option.none(), false])
 })
 
 test('cancels a failed run that the server still holds and stops its cells', async () => {
