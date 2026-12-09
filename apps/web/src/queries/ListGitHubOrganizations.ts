@@ -1,6 +1,6 @@
 import { GitHubOrganizations } from '@harness/contracts/project-creation'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Effect, Schema } from 'effect'
 import { Query } from 'effect/ui'
 
 import { ConnectionsTag } from '../settings/github-connection.ts'
@@ -9,7 +9,7 @@ import { WorkspaceClient, workspaceFailure } from '../workspace/services/Workspa
 export class ListGitHubOrganizations extends Query.Service<ListGitHubOrganizations>()(
   'projects/ListGitHubOrganizations',
   {
-    args: {},
+    args: { login: Schema.String },
     success: GitHubOrganizations,
     error: WorkspaceError,
     staleTime: '5 minutes',

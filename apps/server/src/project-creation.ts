@@ -3,11 +3,12 @@ import { join } from 'node:path'
 
 import { ProjectCreation as CreationEvent } from '@harness/contracts/project-creation'
 import type { CreateProject, GitHubRefusal } from '@harness/contracts/project-creation'
+import { FolderPath } from '@harness/contracts/project-folders'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, FileSystem, Layer, Queue, Stream } from 'effect'
+import { Context, Effect, FileSystem, Layer, Queue, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
-import { claimFolder, releaseFolder } from './claimed-folders.ts'
+import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
 import { gh } from './github-cli.ts'
 import { expandPath, shownPath } from './home-paths.ts'
@@ -15,6 +16,8 @@ import { ProjectFolders } from './project-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const messageLimit = 300
+
+const isFolderPath = Schema.is(FolderPath)
 
 type Refusal = { readonly reason: GitHubRefusal; readonly message: string }
 
@@ -87,18 +90,20 @@ export class ProjectCreation extends Context.Service<
             Effect.timeoutOrElse({
               duration: '1 minute',
               orElse: () =>
-                Effect.succeed<Refusal>({ reason: 'Failed', message: 'GitHub did not answer.' }),
+                Effect.succeed<Refusal>({
+                  reason: 'Unanswered',
+                  message: 'GitHub did not answer in time.',
+                }),
             }),
             Effect.orElseSucceed((): Refusal => ({ reason: 'Failed', message: '' })),
           )
 
         const createFolder = (target: string) =>
-          claimFolder(fs, target).pipe(
-            Effect.andThen(
-              git(target, ['init', '--quiet']).pipe(
-                Effect.mapError(unavailable),
-                Effect.onError(() => releaseFolder(fs, target)),
-              ),
+          Effect.flatMap(stageFolder(fs, target), (staging) =>
+            git(staging, ['init', '--quiet']).pipe(
+              Effect.mapError(unavailable),
+              Effect.andThen(publishStaging(fs, staging, target)),
+              Effect.onError(() => discardStaging(fs, staging, target)),
             ),
           )
 
@@ -106,6 +111,10 @@ export class ProjectCreation extends Context.Service<
           Stream.callback<CreationEvent, WorkspaceError>((queue) =>
             Effect.gen(function* () {
               const target = join(expandPath(request.location, home), request.name)
+
+              if (!isFolderPath(target)) {
+                return yield* new WorkspaceError({ reason: 'InvalidInput' })
+              }
 
               yield* createFolder(target)
 

@@ -13,8 +13,10 @@ import {
   creationJob,
   locationOf,
   nameProblem,
+  ownerOf,
   ownersOf,
   signedInLogin,
+  targetTooLong,
 } from '../new-project-state.ts'
 import type { NewProjectJob, NewProjectModel, NewProjectQueries } from '../new-project-state.ts'
 import { dialogButton, projectDialog } from '../project-dialog.ts'
@@ -142,17 +144,23 @@ const repositoryRows = (h: H, model: NewProjectModel, queries: NewProjectQueries
     return []
   }
 
+  const owner = ownerOf(model, login, queries.organizations)
+
   return [
     formRow(h, {
       id: 'new-project-owner',
       label: 'Owner',
+      error:
+        owner === undefined && AsyncResult.isSuccess(queries.organizations)
+          ? `${login} can’t use ${model.owner ?? ''}. Choose another owner.`
+          : undefined,
       control: [
         ownerSelect(h, {
           key: 'new-project-owner',
           label: 'Owner',
           mark: false,
           open: model.ownerMenu,
-          value: model.owner ?? login,
+          value: owner ?? model.owner ?? login,
           items: ownersOf(login, queries.organizations).map((owner) => ({
             value: owner,
             label: owner,
@@ -179,17 +187,26 @@ const nameError = (model: NewProjectModel, queries: NewProjectQueries, host: str
 
   const { target } = queries
 
-  if (AsyncResult.isFailure(target)) {
-    return 'Harness can’t use this location. Choose another folder.'
+  return !targetTooLong(model, queries.defaults) &&
+    AsyncResult.isSuccess(target) &&
+    target.value.exists
+    ? `${target.value.shown} already exists on ${host}.`
+    : undefined
+}
+
+const locationError = (model: NewProjectModel, queries: NewProjectQueries) => {
+  if (targetTooLong(model, queries.defaults)) {
+    return 'The location and name are longer than 1,024 characters. Choose a shorter location.'
   }
 
-  return AsyncResult.isSuccess(target) && target.value.exists
-    ? `${target.value.shown} already exists on ${host}.`
+  return AsyncResult.isFailure(queries.target)
+    ? 'Harness can’t use this location. Choose another folder.'
     : undefined
 }
 
 const editingDialog = (h: H, model: NewProjectModel, queries: NewProjectQueries, host: string) => {
   const error = nameError(model, queries, host)
+  const misplaced = locationError(model, queries)
 
   return projectDialog(h, {
     key: 'new-project',
@@ -213,11 +230,12 @@ const editingDialog = (h: H, model: NewProjectModel, queries: NewProjectQueries,
         formRow(h, {
           id: 'new-project-location',
           label: 'Location',
+          error: misplaced,
           control: [
             textField(h, {
               labelledBy: 'new-project-location',
               value: locationOf(model, queries.defaults) ?? '',
-              invalid: false,
+              invalid: misplaced !== undefined,
               icon: 'screen',
               edited: (location) => NewProjectMessage.EditedLocation({ location }),
             }),
@@ -298,12 +316,14 @@ const refusalText = (model: NewProjectModel, job: NewProjectJob, login: string |
       return `${owner}/${job.name} already exists on GitHub.`
     case 'Forbidden':
       return `${login ?? 'This account'} can’t create repositories in ${owner}.`
+    case 'Unanswered':
+      return `GitHub didn’t answer in time, so ${owner}/${job.name} may exist. Check GitHub before you create it again.`
     default:
       return sentence(model.refusal?.message || 'GitHub refused the repository')
   }
 }
 
-const refusedBody = (h: H, job: NewProjectJob, detail: string) =>
+const failedBody = (h: H, heading: string, detail: string) =>
   h.div
     .class('clone-failed creation-failed')
     .attr('role', 'alert')
@@ -312,12 +332,39 @@ const refusedBody = (h: H, job: NewProjectJob, detail: string) =>
       h.div
         .class('clone-step-text')
         .children(
-          h.span
-            .class('clone-step-title')
-            .children(`GitHub didn’t create ${job.github?.owner ?? ''}/${job.name}`),
+          h.span.class('clone-step-title').children(heading),
           h.span.class('clone-step-detail').children(detail),
         ),
     )
+
+const refusedHeading = (model: NewProjectModel, job: NewProjectJob) =>
+  model.refusal?.reason === 'Unanswered'
+    ? 'GitHub didn’t answer'
+    : `GitHub didn’t create ${job.github?.owner ?? ''}/${job.name}`
+
+const recoveryDialog = (
+  h: H,
+  model: NewProjectModel,
+  body: { readonly heading: string; readonly detail: string; readonly action: string },
+) =>
+  projectDialog(h, {
+    key: 'new-project',
+    title,
+    closed: model.adding ? undefined : NewProjectMessage.RequestedClose(),
+    body: [failedBody(h, body.heading, body.detail)],
+    status: model.failure === null ? undefined : { text: model.failure, alert: true },
+    actions: [
+      model.stage === 'Refused' &&
+        dialogButton(h, 'ghost', 'Back', NewProjectMessage.ReturnedToForm(), model.adding),
+      dialogButton(
+        h,
+        'primary',
+        model.adding ? 'Adding…' : body.action,
+        NewProjectMessage.RequestedLocalProject(),
+        model.adding,
+      ),
+    ],
+  })
 
 export const newProjectDialog = (h: H, model: NewProjectModel, queries: NewProjectQueries) => {
   const host = AsyncResult.isSuccess(queries.defaults)
@@ -341,22 +388,17 @@ export const newProjectDialog = (h: H, model: NewProjectModel, queries: NewProje
     })
   }
 
-  const detail = `${refusalText(model, job, signedInLogin(queries.github))} ${job.shown} is ready on ${host}.`
+  if (model.stage === 'Unadded') {
+    return recoveryDialog(h, model, {
+      heading: `Harness didn’t add ${job.name}`,
+      detail: `${job.shown} is ready on ${host}. Add it as a project to finish.`,
+      action: 'Add project',
+    })
+  }
 
-  return projectDialog(h, {
-    key: 'new-project',
-    title,
-    closed: NewProjectMessage.RequestedClose(),
-    body: [refusedBody(h, job, detail)],
-    status: model.failure === null ? undefined : { text: model.failure, alert: true },
-    actions: [
-      dialogButton(h, 'ghost', 'Back', NewProjectMessage.ReturnedToForm()),
-      dialogButton(
-        h,
-        'primary',
-        'Create without GitHub',
-        NewProjectMessage.RequestedLocalProject(),
-      ),
-    ],
+  return recoveryDialog(h, model, {
+    heading: refusedHeading(model, job),
+    detail: `${refusalText(model, job, signedInLogin(queries.github))} ${job.shown} is ready on ${host}.`,
+    action: model.refusal?.reason === 'Unanswered' ? 'Add project' : 'Create without GitHub',
   })
 }

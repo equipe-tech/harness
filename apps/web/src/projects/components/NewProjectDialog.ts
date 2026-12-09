@@ -32,8 +32,11 @@ const queries = {
   defaults: { query: GetProjectDefaults, args: () => ({}) },
   organizations: {
     query: ListGitHubOrganizations,
-    args: ({ queries: loaded }: { readonly queries: Pick<NewProjectQueries, 'github'> }) =>
-      signedInLogin(loaded.github) === undefined ? undefined : {},
+    args: ({ queries: loaded }: { readonly queries: Pick<NewProjectQueries, 'github'> }) => {
+      const login = signedInLogin(loaded.github)
+
+      return login === undefined ? undefined : { login }
+    },
   },
   target: {
     query: InspectProjectTarget,
@@ -120,20 +123,29 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
           return $.emit(ProjectDialogEvents.Added({ project: event.project }))
       }
     },
-    FailedCreate: ($, { reason }) =>
-      $.model.stage === 'Creating'
+    FailedCreate: ($, { reason }) => {
+      if ($.model.stage !== 'Creating') {
+        return $.model
+      }
+
+      return $.model.job?.path === null || $.model.job?.path === undefined
         ? $.evolve({ stage: 'Editing', job: null, failure: creationFailureText(reason) })
-        : $.model,
+        : $.evolve({ stage: 'Unadded', failure: addFailureText(reason) })
+    },
     RequestedLocalProject: ($) => {
       const path = $.model.job?.path
 
-      return path === null || path === undefined
+      return path === null || path === undefined || $.model.adding
         ? $.model
-        : $.evolve({ failure: null }).run(addLocal(path))
+        : $.evolve({ adding: true, failure: null }).run(addLocal(path))
     },
-    AddedProject: ($, { project }) => $.emit(ProjectDialogEvents.Added({ project })),
-    FailedAdd: ($, { reason }) => $.evolve({ failure: addFailureText(reason) }),
-    ReturnedToForm: ($) => $.evolve({ stage: 'Editing', job: null, refusal: null, failure: null }),
+    AddedProject: ($, { project }) =>
+      $.model.adding ? $.emit(ProjectDialogEvents.Added({ project })) : $.model,
+    FailedAdd: ($, { reason }) => $.evolve({ adding: false, failure: addFailureText(reason) }),
+    ReturnedToForm: ($) =>
+      $.model.adding || $.model.stage !== 'Refused'
+        ? $.model
+        : $.evolve({ stage: 'Editing', job: null, refusal: null, failure: null }),
     RequestedRefresh: ($) => $.run(RefreshGitHub.make().pipe(Command.asNoop)),
     ClickedConnect: ($) => $.evolve({ signIn: opened }).run(startSignIn),
     SignInProgressed: ($, { event }) =>
@@ -147,7 +159,9 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
       $.evolve({ signIn: (prompt) => (prompt === null ? prompt : { ...prompt, failed: true }) }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }).run(Command.interrupt(ConnectGitHub)),
     RequestedClose: ($) =>
-      $.model.stage === 'Creating' ? $.model : $.emit(ProjectDialogEvents.Closed()),
+      $.model.stage === 'Creating' || $.model.adding
+        ? $.model
+        : $.emit(ProjectDialogEvents.Closed()),
   },
   view: (h, model) =>
     h.div.class('dialog-host').children(

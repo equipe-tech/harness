@@ -6,6 +6,7 @@ import {
   ProjectCreation,
   RepositoryVisibility,
 } from '@harness/contracts/project-creation'
+import { FolderPath } from '@harness/contracts/project-folders'
 import { ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectDefaults, ProjectTarget } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
@@ -18,6 +19,8 @@ import { folderOf } from './project-paths.ts'
 const Reason = WorkspaceError.fields.reason
 
 const isName = Schema.is(GitHubSegment)
+
+const isFolderPath = Schema.is(FolderPath)
 
 export const NewProjectMessage = UiSchema.TaggedEnum({
   EditedName: { name: Schema.String },
@@ -62,7 +65,8 @@ export const NewProjectModel = Schema.Struct({
   owner: Schema.NullOr(Schema.String),
   ownerMenu: Schema.Boolean,
   visibility: RepositoryVisibility,
-  stage: Schema.Literals(['Editing', 'Creating', 'Refused']),
+  stage: Schema.Literals(['Editing', 'Creating', 'Refused', 'Unadded']),
+  adding: Schema.Boolean,
   job: Schema.NullOr(NewProjectJob),
   step: Schema.Literals(['Folder', 'GitHub', 'Project']),
   refusal: Schema.NullOr(Schema.Struct({ reason: GitHubRefusal, message: Schema.String })),
@@ -95,7 +99,7 @@ export const nameProblem = (name: string) =>
     ? undefined
     : 'Use letters, numbers, dots, dashes, or underscores.'
 
-export const targetOf = (
+const joinedTarget = (
   model: Pick<NewProjectModel, 'name' | 'location'>,
   defaults: NewProjectQueries['defaults'],
 ) => {
@@ -107,12 +111,51 @@ export const targetOf = (
     : undefined
 }
 
+export const targetOf = (
+  model: Pick<NewProjectModel, 'name' | 'location'>,
+  defaults: NewProjectQueries['defaults'],
+) => {
+  const target = joinedTarget(model, defaults)
+
+  return target !== undefined && isFolderPath(target) ? target : undefined
+}
+
+export const targetTooLong = (
+  model: Pick<NewProjectModel, 'name' | 'location'>,
+  defaults: NewProjectQueries['defaults'],
+) => {
+  const target = joinedTarget(model, defaults)
+
+  return target !== undefined && !isFolderPath(target)
+}
+
 export const ownersOf = (login: string, organizations: NewProjectQueries['organizations']) => [
   login,
   ...(AsyncResult.isSuccess(organizations)
     ? organizations.value.filter((owner) => owner !== login)
     : []),
 ]
+
+export const ownerOf = (
+  model: Pick<NewProjectModel, 'owner'>,
+  login: string,
+  organizations: NewProjectQueries['organizations'],
+) =>
+  model.owner === null || ownersOf(login, organizations).includes(model.owner)
+    ? (model.owner ?? login)
+    : undefined
+
+const repositoryTarget = (model: NewProjectModel, queries: NewProjectQueries) => {
+  const login = signedInLogin(queries.github)
+
+  if (!model.github || login === undefined) {
+    return null
+  }
+
+  const owner = ownerOf(model, login, queries.organizations)
+
+  return owner === undefined ? undefined : { owner, visibility: model.visibility }
+}
 
 export const creationJob = (
   model: NewProjectModel,
@@ -131,15 +174,16 @@ export const creationJob = (
     return undefined
   }
 
-  const login = signedInLogin(queries.github)
+  const github = repositoryTarget(model, queries)
+
+  if (github === undefined) {
+    return undefined
+  }
 
   return {
     name: model.name.trim(),
     location: location.trim(),
-    github:
-      model.github && login !== undefined
-        ? { owner: model.owner ?? login, visibility: model.visibility }
-        : null,
+    github,
     shown: target.value.shown,
     path: null,
   }
@@ -166,6 +210,7 @@ export const initialNewProject: NewProjectModel = {
   ownerMenu: false,
   visibility: 'Private',
   stage: 'Editing',
+  adding: false,
   job: null,
   step: 'Folder',
   refusal: null,

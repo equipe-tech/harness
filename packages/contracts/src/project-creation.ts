@@ -15,7 +15,7 @@ export const CreateProject = Schema.Struct({
 
 export type CreateProject = typeof CreateProject.Type
 
-export const GitHubRefusal = Schema.Literals(['Taken', 'Forbidden', 'Failed'])
+export const GitHubRefusal = Schema.Literals(['Taken', 'Forbidden', 'Failed', 'Unanswered'])
 
 export type GitHubRefusal = typeof GitHubRefusal.Type
 
