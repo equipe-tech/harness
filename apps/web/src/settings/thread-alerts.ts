@@ -6,7 +6,7 @@ import { Command } from 'effect/ui'
 
 import { threadStatusLabel } from '#components/ThreadStatus'
 
-import { isArchived, isWorker } from '../workspace/components/Sidebar.ts'
+import { isArchived, isWorker } from '../workspace/thread-summary.ts'
 import { playCompletionSound } from './completion-sound.ts'
 import { CompletionSound } from './preferences.ts'
 import type { Preferences } from './preferences.ts'
@@ -47,7 +47,7 @@ const alertStatus = (
   previous: ThreadSummary['status'] | undefined,
   current: ThreadSummary['status'],
 ): ThreadAlert['status'] | undefined => {
-  if (previous === current) {
+  if (previous === current || (previous === 'Idle' && current === 'Done')) {
     return undefined
   }
 

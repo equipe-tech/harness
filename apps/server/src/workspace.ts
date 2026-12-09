@@ -40,12 +40,14 @@ const ThreadRow = Schema.Struct({
   id: ThreadId,
   cwd: Schema.NonEmptyString,
   project: Schema.NonEmptyString,
+  projectName: Schema.NullOr(Schema.NonEmptyString),
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
   title: Schema.NullOr(Schema.String),
   readSequence: Schema.Natural,
   coordinator: Schema.NullOr(ThreadId),
   archivedAt: Schema.NullOr(Schema.Natural),
+  pinnedAt: Schema.NullOr(Schema.Natural),
 })
 
 const EventRow = Schema.Struct({
@@ -77,6 +79,8 @@ const SavedRevision = Schema.Struct({
   speed: Schema.NullOr(Schema.String),
   account: Schema.NullOr(Schema.String),
   archivedAt: Schema.NullOr(Schema.Natural),
+  savedTitle: Schema.NullOr(Schema.String),
+  pinnedAt: Schema.NullOr(Schema.Natural),
 })
 
 export type ThreadRevision = typeof SavedRevision.Type & {
@@ -124,6 +128,8 @@ const emptyRevision: ThreadRevision = {
   speed: null,
   account: null,
   archivedAt: null,
+  savedTitle: null,
+  pinnedAt: null,
   live: false,
   quota: undefined,
 }
@@ -144,13 +150,14 @@ const toSummary = (
 ): ThreadSummary => ({
   id: row.id,
   project: row.project,
-  projectName: basename(row.project) || row.project,
+  projectName: row.projectName ?? (basename(row.project) || row.project),
   provider: modelProvider(sources, row.model),
   title: row.title?.trim().split('\n', 1)[0]?.slice(0, 120) || 'Untitled thread',
   status,
   lastActivityAt,
   ...(row.coordinator !== null && { coordinator: row.coordinator }),
   ...(row.archivedAt !== null && { archivedAt: row.archivedAt }),
+  ...(row.pinnedAt !== null && { pinnedAt: row.pinnedAt }),
 })
 
 const toEvent = ({ sequence, recordedAt, data }: typeof EventRow.Type): ThreadEvent => ({
@@ -221,10 +228,10 @@ const makeReader = Effect.fnUntraced(function* (
     Effect.orElseSucceed(() => undefined),
   )
 
-  const { project, readSequence, coordinator, account, archivedAt, recordedAt } = savedColumns(
-    sql,
-    tables,
-  )
+  const columns = savedColumns(sql, tables)
+
+  const { project, projectName, readSequence, coordinator, account, archivedAt, recordedAt } =
+    columns
 
   const lastSequence = tables.events
     ? sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = t.id)`
@@ -233,7 +240,7 @@ const makeReader = Effect.fnUntraced(function* (
   const queuedPayload = sql`CASE WHEN json_valid(q.payload) THEN q.payload END`
   const acceptedPayload = sql`CASE WHEN json_valid(a.payload) THEN a.payload END`
 
-  const title = tables.events
+  const derivedTitle = tables.events
     ? sql`
     (SELECT json_extract(${queuedPayload}, '$.text') FROM thread_events q
       WHERE q.thread_id = t.id AND json_extract(${queuedPayload}, '$._tag') = 'InputQueued'
@@ -245,9 +252,12 @@ const makeReader = Effect.fnUntraced(function* (
   `
     : sql`NULL`
 
+  const title = sql`COALESCE(${columns.savedTitle}, ${derivedTitle})`
+
   const threadFields = sql`
-    t.id, t.cwd, ${project} AS project, t.model, t.thinking, ${title} AS title,
-    ${readSequence} AS readSequence, ${coordinator} AS coordinator, ${archivedAt} AS archivedAt
+    t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
+    ${readSequence} AS readSequence, ${coordinator} AS coordinator, ${archivedAt} AS archivedAt,
+    ${columns.pinnedAt} AS pinnedAt
   `
 
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
@@ -278,7 +288,8 @@ const makeReader = Effect.fnUntraced(function* (
     Request: Schema.Void,
     Result: ActivityRow,
     execute: () =>
-      sql`SELECT ${threadFields}, ${activityFields} FROM threads t ORDER BY ${project}, t.id`,
+      sql`SELECT ${threadFields}, ${activityFields} FROM threads t WHERE ${columns.listed}
+        ORDER BY ${project}, t.id`,
   })
 
   const findActivity = SqlSchema.findOne({
@@ -300,7 +311,9 @@ const makeReader = Effect.fnUntraced(function* (
     Result: SavedRevision,
     execute: (id) =>
       sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking,
-        t.speed, ${account} AS account, ${archivedAt} AS archivedAt FROM threads t WHERE t.id = ${id}`,
+        t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
+        ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt
+        FROM threads t WHERE t.id = ${id}`,
   })
 
   const events = SqlSchema.findAll({

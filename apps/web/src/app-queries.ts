@@ -9,9 +9,9 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
-import { isArchived, isWorker } from './workspace/components/Sidebar.ts'
 import { fileQuery } from './workspace/file-mentions.ts'
 import { listsSkills } from './workspace/skill-mentions.ts'
+import { isArchived, isWorker } from './workspace/thread-summary.ts'
 import { shownWorker } from './workspace/worker-panel.ts'
 
 const listed = (workspace: Workspace, id: ThreadId | null) =>

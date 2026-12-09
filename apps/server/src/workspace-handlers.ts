@@ -12,6 +12,7 @@ import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { ThreadOrganization } from './thread-organization.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeWorkspaceWatch } from './workspace-watch.ts'
 import { WorkspaceReader } from './workspace.ts'
@@ -26,6 +27,7 @@ export const workspaceHandlers = (live: boolean) =>
         const creation = yield* ThreadCreation
         const archive = yield* ThreadArchive
         const deletion = yield* ThreadDeletion
+        const organization = yield* ThreadOrganization
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
         const repositories = yield* GitHubRepositories
@@ -33,6 +35,8 @@ export const workspaceHandlers = (live: boolean) =>
 
         const changed = (id: ThreadId) =>
           Effect.sync(() => execution.changes.publish(id, 'Durable'))
+
+        const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
         return {
           GetThread: reader.GetThread,
@@ -72,7 +76,14 @@ export const workspaceHandlers = (live: boolean) =>
           InspectProjectTarget: ({ path }) => folders.inspect(path),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live
-            ? ({ path }) => folders.add(path)
+            ? ({ path }) => folders.add(path).pipe(Effect.tap(published))
+            : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+          ListProjects: () => folders.list,
+          RenameProject: live
+            ? ({ path, name }) => folders.rename(path, name).pipe(Effect.tap(published))
+            : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+          RemoveProject: live
+            ? ({ path }) => folders.remove(path).pipe(Effect.tap(published))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           GetProjectDefaults: () => folders.defaults,
           SetDefaultFolder: live
@@ -84,6 +95,12 @@ export const workspaceHandlers = (live: boolean) =>
           CreateThread: (request) => creation.create(request).pipe(Effect.tap(changed)),
           ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.tap(changed(id))),
           UnarchiveThread: ({ id }) => archive.unarchive(id).pipe(Effect.tap(changed(id))),
+          RenameThread: ({ id, title }) =>
+            organization.rename(id, title).pipe(Effect.tap(changed(id))),
+          PinThread: ({ id, pinned }) => organization.pin(id, pinned).pipe(Effect.tap(changed(id))),
+          MarkThreadUnread: ({ id }) => organization.markUnread(id).pipe(Effect.tap(changed(id))),
+          GetThreadLocation: ({ id }) => organization.location(id),
+          RevealThreadFolder: ({ id }) => organization.reveal(id),
           GetThreadDeletion: ({ id }) => deletion.impact(id),
           DeleteThread: ({ id, confirmed }) =>
             deletion.remove(id, confirmed).pipe(Effect.tap(changed(id))),

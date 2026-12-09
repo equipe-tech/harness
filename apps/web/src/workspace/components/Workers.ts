@@ -10,11 +10,11 @@ import type { ResizerActions } from '#components/Resizer'
 import { styleLength } from '#components/StyleLength'
 import { threadStatus } from '#components/ThreadStatus'
 
+import { activityAge } from '../thread-summary.ts'
 import { panelWidthLimits, shownWorker } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { conversation } from './Conversation.ts'
-import { activityAge } from './Sidebar.ts'
 
 type Status = ThreadSummary['status']
 

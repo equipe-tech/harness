@@ -80,6 +80,11 @@ export const makeThreadChanges = () => {
         }
       }
     },
+    publishWorkspace: () => {
+      for (const inbox of workspaceWatchers) {
+        inbox.wake('Durable')
+      }
+    },
     subscribeWorkspace: () =>
       Effect.acquireRelease(
         Effect.tap(makeInbox, (inbox) => Effect.sync(() => workspaceWatchers.add(inbox))),

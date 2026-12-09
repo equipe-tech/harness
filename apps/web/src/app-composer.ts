@@ -128,10 +128,11 @@ export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =
 
 export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) =>
   $.model.archives[id]?.sending === true
-    ? $.evolve({ threadOptions: false })
+    ? $.evolve({ threadOptions: false, threadMenu: null })
     : $.evolve({
         selected: (selected) => selected ?? shownThread($.queries.thread),
         threadOptions: false,
+        threadMenu: null,
         archives: (archives) =>
           changedArchive(archives, id, { sending: true, worktree: null, error: null }),
       }).run(

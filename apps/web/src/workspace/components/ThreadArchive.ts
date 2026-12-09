@@ -2,7 +2,6 @@ import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
 
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 
@@ -55,24 +54,6 @@ export const withoutArchiveError = (
 ) =>
   (archives[id]?.error ?? null) === null ? archives : changedArchive(archives, id, { error: null })
 
-const keptCopy: Record<Extract<WorktreeOutcome, { _tag: 'Kept' }>['reason'], string> = {
-  Shared: 'Its worktree stayed because another thread was using it.',
-  UncommittedChanges: 'Its worktree stayed because it had uncommitted changes.',
-  UnreachableCommits: 'Its worktree stayed because it had commits that no branch held.',
-  Unavailable: 'Harness could not remove its worktree.',
-}
-
-const worktreeCopy = (worktree: WorktreeOutcome | null) => {
-  switch (worktree?._tag) {
-    case 'Removed':
-      return 'Harness removed its worktree and restores it when you send a message.'
-    case 'Kept':
-      return keptCopy[worktree.reason]
-    default:
-      return undefined
-  }
-}
-
 export const threadChangeFailureText = (
   reason: WorkspaceError['reason'],
   change: 'archive' | 'delete',
@@ -91,17 +72,4 @@ export const threadChangeFailureText = (
     default:
       return 'Could not change this thread. Try again.'
   }
-}
-
-export const archivedNotice = <M>(h: Html.H<M>, change: ArchiveChange) => {
-  const detail = worktreeCopy(change.worktree)
-
-  return h.div
-    .class('composer-notice archived-notice')
-    .attr('role', 'status')
-    .children(
-      h.strong('This thread is archived.'),
-      ' Send a message to unarchive it.',
-      detail !== undefined && ` ${detail}`,
-    )
 }

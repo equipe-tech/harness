@@ -28,6 +28,7 @@ const previous: ThreadStatuses = {
   repeated: 'Done',
   acknowledged: 'Done',
   archived: 'Running',
+  unread: 'Idle',
 }
 
 const threads = observedThreads({
@@ -42,6 +43,7 @@ const threads = observedThreads({
     thread('archived', { status: 'Done', archivedAt: 2500 }),
     thread('worker', { status: 'Done', coordinator: ThreadId.make('finished') }),
     thread('new', { status: 'Waiting' }),
+    thread('unread', { status: 'Done' }),
   ],
 })
 

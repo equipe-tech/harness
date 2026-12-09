@@ -3,6 +3,7 @@ import { InputAttachment } from '@harness/contracts/input-attachment'
 import {
   ProjectChoice,
   ThreadDeletion,
+  ThreadLocation,
   WorkspaceError,
   WorktreeOutcome,
 } from '@harness/contracts/workspace-rpc'
@@ -20,9 +21,11 @@ import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { CommandName } from './workspace/composer-commands.ts'
 import { Caret } from './workspace/composer-trigger.ts'
+import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
+import { ThreadAction, ThreadMenu } from './workspace/thread-organization.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
@@ -32,6 +35,23 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedProjectSource: { source: ProjectSource },
   ClosedProjectSource: {},
   AddedProject: { project: ProjectChoice },
+  ChangedProjectOptions: { project: Schema.String, open: Schema.Boolean },
+  StartedProjectRename: { project: Schema.String, name: Schema.String },
+  EditedProjectName: { name: Schema.String },
+  SubmittedProjectName: {},
+  RenamedProject: { project: Schema.String },
+  FailedProjectRename: { project: Schema.String, reason: WorkspaceError.fields.reason },
+  CancelledProjectRename: {},
+  OpenedProjectSettings: { project: Schema.String },
+  PickedSettingsProject: { project: Schema.NullOr(Schema.String) },
+  ChangedThreadMenu: { id: ThreadId, open: Schema.Boolean },
+  LoadedThreadLocation: { id: ThreadId, location: ThreadLocation },
+  PickedThreadAction: { id: ThreadId, action: ThreadAction },
+  EditedThreadTitle: { title: Schema.String },
+  SubmittedThreadTitle: {},
+  RenamedThread: { id: ThreadId },
+  FailedThreadRename: { id: ThreadId, reason: WorkspaceError.fields.reason },
+  CancelledThreadRename: {},
   CreatedThread: { id: ThreadId },
   ListedCreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
@@ -121,6 +141,10 @@ export const AppModel = Schema.Struct({
   chatStart: Schema.Int,
   projectMenu: Schema.Boolean,
   projectSource: Schema.NullOr(ProjectSource),
+  projectOptions: Schema.NullOr(Schema.String),
+  projectRename: Schema.NullOr(InlineRename),
+  threadMenu: Schema.NullOr(ThreadMenu),
+  threadRename: Schema.NullOr(InlineRename),
   draggingFiles: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
   stops: Schema.Record(Schema.String, Stop),
@@ -133,6 +157,7 @@ export const AppModel = Schema.Struct({
   overlaidPanel: Schema.Boolean,
   rail: SidebarRail,
   settings: Schema.NullOr(SettingsArea),
+  settingsProject: Schema.NullOr(Schema.String),
   preferences: Preferences,
   preferencesSaved: Schema.Boolean,
   threadStatuses: Schema.NullOr(ThreadStatuses),
@@ -154,6 +179,10 @@ export const initialModel = (preferences: Preferences, backgroundImage: Blob | n
   chatStart: 0,
   projectMenu: false,
   projectSource: null,
+  projectOptions: null,
+  projectRename: null,
+  threadMenu: null,
+  threadRename: null,
   draggingFiles: false,
   drafts: {},
   stops: {},
@@ -166,6 +195,7 @@ export const initialModel = (preferences: Preferences, backgroundImage: Blob | n
   overlaidPanel: false,
   rail: openRail,
   settings: null,
+  settingsProject: null,
   preferences,
   preferencesSaved: true,
   threadStatuses: null,
