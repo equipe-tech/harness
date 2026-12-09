@@ -129,6 +129,7 @@ const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
           multiple: '',
           accept: ImageMediaType.literals.join(','),
           'aria-label': 'Add attachment',
+          title: '',
         })
         .disabled(
           controls === undefined ||
