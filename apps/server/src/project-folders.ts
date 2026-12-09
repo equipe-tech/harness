@@ -49,9 +49,7 @@ const modelChoice = (model: ModelCapability): ModelChoice => ({
   contextWindow: model.contextWindow,
 })
 
-const expandPath = (input: string) => {
-  const home = homedir()
-
+const expandPath = (input: string, home: string) => {
   if (input === '~' || input.startsWith('~/')) {
     return join(home, input.slice(1))
   }
@@ -59,9 +57,7 @@ const expandPath = (input: string) => {
   return resolve(home, input)
 }
 
-const shownPath = (path: string) => {
-  const home = homedir()
-
+const shownPath = (path: string, home: string) => {
   if (path === home) {
     return '~'
   }
@@ -69,8 +65,8 @@ const shownPath = (path: string) => {
   return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
 }
 
-const browseTarget = (input: string) => {
-  const expanded = expandPath(input)
+const browseTarget = (input: string, home: string) => {
+  const expanded = expandPath(input, home)
 
   return input.endsWith('/') || input === '~'
     ? { directory: expanded, prefix: '' }
@@ -80,6 +76,7 @@ const browseTarget = (input: string) => {
 export const localProjectFolders = (
   models: ReadonlyArray<ModelCapability>,
   accounts: Effect.Effect<ReadonlyArray<ProviderAccount>> = Effect.succeed([]),
+  home = homedir(),
 ) =>
   Layer.effect(
     ProjectFolders,
@@ -96,7 +93,7 @@ export const localProjectFolders = (
 
       const browse = (input: string) =>
         Effect.gen(function* () {
-          const target = browseTarget(input)
+          const target = browseTarget(input, home)
           const prefix = target.prefix.toLowerCase()
           const added = new Set(yield* projects)
 
@@ -134,10 +131,10 @@ export const localProjectFolders = (
 
       const defaults = Effect.gen(function* () {
         const saved = yield* catalog.defaultFolder.pipe(Effect.mapError(unavailable))
-        const candidates = [...Option.toArray(saved), join(homedir(), 'Workspaces')]
+        const candidates = [...Option.toArray(saved), join(home, 'Workspaces')]
         const existing = yield* Effect.filter(candidates, directory)
 
-        return { host: machineName(), folder: shownPath(existing[0] ?? homedir()) }
+        return { host: machineName(), folder: shownPath(existing[0] ?? home, home) }
       })
 
       return ProjectFolders.of({
@@ -155,7 +152,7 @@ export const localProjectFolders = (
         browse: (input) => local(browse(input)),
         add: (input) =>
           Effect.gen(function* () {
-            const path = expandPath(input)
+            const path = expandPath(input, home)
 
             if (!(yield* directory(path))) {
               return yield* new WorkspaceError({ reason: 'InvalidInput' })
@@ -170,7 +167,7 @@ export const localProjectFolders = (
         defaults,
         setDefaultFolder: (input) =>
           Effect.gen(function* () {
-            const path = expandPath(input)
+            const path = expandPath(input, home)
 
             if (!(yield* directory(path))) {
               return yield* new WorkspaceError({ reason: 'InvalidInput' })
@@ -180,7 +177,7 @@ export const localProjectFolders = (
 
             yield* catalog.saveDefaultFolder(real).pipe(Effect.mapError(unavailable))
 
-            return { host: machineName(), folder: shownPath(real) }
+            return { host: machineName(), folder: shownPath(real, home) }
           }),
         checkout: (project) =>
           local(

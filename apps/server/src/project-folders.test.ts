@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -45,17 +43,20 @@ test('keeps the default folder across restarts and rejects a path that is not a 
   expect(result.reopened.folder).toBe(result.real)
 })
 
-test('falls back from a removed default folder to ~/Workspaces or the home folder', async () => {
+test('falls back from a removed default folder to ~/Workspaces and then to the home folder', async () => {
   const result = await Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-folders-' })
-    const directory = yield* fs.realPath(scratch)
-    const chosen = join(directory, 'projects')
+    const home = yield* fs.realPath(scratch)
+    const chosen = join(home, 'projects')
+    const workspaces = join(home, 'Workspaces')
 
     yield* fs.makeDirectory(chosen)
 
-    const folders = localProjectFolders([]).pipe(
-      Layer.provide([threadCatalogLayer(join(directory, 'threads.sqlite')), BunServices.layer]),
+    yield* fs.makeDirectory(workspaces)
+
+    const folders = localProjectFolders([], Effect.succeed([]), home).pipe(
+      Layer.provide([threadCatalogLayer(join(home, 'threads.sqlite')), BunServices.layer]),
     )
 
     return yield* ProjectFolders.use((service) =>
@@ -64,12 +65,16 @@ test('falls back from a removed default folder to ~/Workspaces or the home folde
 
         yield* fs.remove(chosen)
 
-        return { saved: saved.folder, chosen, fallback: (yield* service.defaults).folder }
+        const withWorkspaces = yield* service.defaults
+
+        yield* fs.remove(workspaces)
+
+        const withoutWorkspaces = yield* service.defaults
+
+        return [saved.folder, withWorkspaces.folder, withoutWorkspaces.folder]
       }),
     ).pipe(Effect.provide(folders))
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
 
-  expect(result.saved).toBe(result.chosen)
-
-  expect(result.fallback).toBe(existsSync(join(homedir(), 'Workspaces')) ? '~/Workspaces' : '~')
+  expect(result).toEqual(['~/projects', '~/Workspaces', '~'])
 })
