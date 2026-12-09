@@ -255,9 +255,9 @@ export const threadExecutionLayer = <E>(
                 Effect.provideContext(context),
                 Effect.exit,
                 Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
+                counted,
               ),
             ).pipe(
-              counted,
               Effect.catchTag('ThreadLockError', () =>
                 Effect.gen(function* () {
                   if (attempts.get(id) === current) {
