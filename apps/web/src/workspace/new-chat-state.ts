@@ -129,14 +129,16 @@ export const chosenProject = (
   return [picked, initial].find((path) => path !== null && paths.includes(path)) ?? paths[0]
 }
 
-export const baseBranch = (checkout: ProjectCheckout, model: NewChatModel) =>
-  model.base !== null && checkout.branches.includes(model.base)
-    ? model.base
-    : (checkout.current ?? checkout.branches[0] ?? null)
+export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 'base'>) =>
+  [model.base, checkout.current].find(
+    (branch): branch is string => branch !== null && checkout.branches.includes(branch),
+  ) ??
+  checkout.branches[0] ??
+  null
 
 export const checkoutChoice = (
   checkout: ProjectCheckout | undefined,
-  model: NewChatModel,
+  model: Pick<NewChatModel, 'base' | 'newWorktree' | 'worktree'>,
 ): Checkout | undefined => {
   if (checkout === undefined) {
     return undefined
