@@ -1,3 +1,4 @@
+import { fileQueryLength } from '@harness/contracts/mention-sources'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
@@ -63,8 +64,13 @@ export const fileChip = (path: string) => ({
   target: ChipTarget.File({ path }),
 })
 
+const searchable = (query: string) => query.length <= fileQueryLength
+
 export const fileQuery = (draft: { readonly trigger: Trigger; readonly sending: boolean }) =>
-  draft.trigger._tag === 'Open' && draft.trigger.character === '@' && !draft.sending
+  draft.trigger._tag === 'Open' &&
+  draft.trigger.character === '@' &&
+  !draft.sending &&
+  searchable(draft.trigger.query)
     ? draft.trigger.query
     : undefined
 
@@ -77,9 +83,14 @@ const searchLine = (search: FileSearch) => {
 }
 
 export const fileDrawer = <M>(
+  query: string,
   search: FileSearch,
   picked: (path: string) => M,
 ): DrawerContent<M> => {
+  if (!searchable(query)) {
+    return { groups: [], empty: 'The path is too long to search' }
+  }
+
   const settled = AsyncResult.isSuccess(search) && !search.waiting ? search.value : []
 
   return {

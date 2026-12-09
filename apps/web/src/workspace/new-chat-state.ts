@@ -252,7 +252,7 @@ export const newChatDrawer = (model: NewChatModel, files: FileSearch) =>
         ],
         empty: 'No matching command',
       }),
-      '@': () => fileDrawer(files, (path) => NewChatMessage.PickedFile({ path })),
+      '@': (query) => fileDrawer(query, files, (path) => NewChatMessage.PickedFile({ path })),
     },
     {
       highlighted: (row) => NewChatMessage.HighlightedDrawerRow({ row }),

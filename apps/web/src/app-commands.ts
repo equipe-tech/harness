@@ -89,7 +89,7 @@ export const threadDrawer = (
         ],
         empty: 'No matching command',
       }),
-      '@': () => fileDrawer(files, (path) => AppMessage.PickedFile({ id, path })),
+      '@': (query) => fileDrawer(query, files, (path) => AppMessage.PickedFile({ id, path })),
     },
     {
       highlighted: (row) => AppMessage.HighlightedDrawerRow({ id, row }),
