@@ -1139,11 +1139,12 @@ describe('browser pairing', () => {
 
   const serverUrl = async () => new URL(JSON.parse(await readFile(serverFile, 'utf8')).url)
 
-  const sessionStatus = async (cookie: string) => {
+  const commandStatus = async (session: string) => {
     const url = await serverUrl()
 
-    const response = await fetch(new URL('/session', url), {
-      headers: { Cookie: `harness-session-${url.port}=${cookie}` },
+    const response = await fetch(new URL('/rpc/', url), {
+      method: 'POST',
+      headers: { Origin: url.origin, Authorization: `Bearer ${session}` },
     })
 
     return response.status
@@ -1158,7 +1159,7 @@ describe('browser pairing', () => {
       ),
     )
 
-    const cookie = await withServer(state, {}, async () => {
+    const session = await withServer(state, {}, async () => {
       opened = await result(
         start(state, home, ['open'], {
           PATH: `${openers}${delimiter}${process.env.PATH ?? ''}`,
@@ -1175,19 +1176,19 @@ describe('browser pairing', () => {
 
       paired = response.status
 
-      return /^[^=]+=([^;]*)/u.exec(response.headers.get('set-cookie') ?? '')?.[1] ?? ''
+      return response.text()
     })
 
-    restarted = await withServer(state, {}, () => sessionStatus(cookie))
+    restarted = await withServer(state, {}, () => commandStatus(session))
   })
 
   test('prints a pairing link when no browser opens it', () => {
     expect(opened.code).toBe(0)
     expect(opened.out).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/pair#token=\S+\n$/u)
-    expect(paired).toBe(204)
+    expect(paired).toBe(200)
   })
 
   test('keeps the browser session across a server restart', () => {
-    expect(restarted).toBe(204)
+    expect(restarted).toBe(200)
   })
 })

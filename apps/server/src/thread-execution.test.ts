@@ -40,7 +40,7 @@ import { previewProjectFolders } from './preview-workspace.ts'
 import { failure } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
-import { serverAccess, workspaceStream } from './workspace-rpc.fixture.ts'
+import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
@@ -70,10 +70,10 @@ const httpClient = (url: URL) => {
   )
 }
 
-const watch = (url: URL, id: ThreadId) =>
-  workspaceStream(url, (client) => client.WatchThread({ id }), {
-    Authorization: authorization,
-  }).pipe(
+const watch = (url: URL, id: ThreadId, credential: string) =>
+  workspaceStream(url, (client) =>
+    client.WatchThread({ id }, { headers: { authorization: credential } }),
+  ).pipe(
     Stream.filter((frame) => frame._tag === 'Detail'),
     Stream.map(({ thread }) => thread),
   )
@@ -186,7 +186,7 @@ const start = Effect.gen(function* () {
 
   const { url } = yield* serveWorkspace({
     port: 0,
-    access: serverAccess(access),
+    token: access,
     workspace: localWorkspace(database),
     folders: previewProjectFolders,
     execution: threadExecutionLayer(database, (cwd) =>
@@ -219,7 +219,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const fs = yield* FileSystem.FileSystem
     const rpc = yield* httpClient(url)
     const request = { id, inputId: originalInput, text: 'Read the saved note.' }
-    const stream = watch(url, id)
+    const stream = watch(url, id, authorization)
     const initial = yield* stream.pipe(Stream.runHead, Effect.map(Option.getOrThrow))
 
     const blocked = yield* withThreadLock(
@@ -285,6 +285,11 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const repeated = yield* rpc.SubmitThreadInput(request)
 
+    const unauthorized = yield* watch(url, id, 'Bearer incorrect').pipe(
+      Stream.runHead,
+      Effect.result,
+    )
+
     yield* Deferred.succeed(release, undefined)
 
     const restored = yield* stream.pipe(
@@ -318,9 +323,9 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const read = Option.getOrThrow(yield* Fiber.join(readObserver))
 
-    const workspace = yield* workspaceStream(url, (live) => live.WatchWorkspace(), {
-      Authorization: authorization,
-    }).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
+    const workspace = yield* workspaceStream(url, (live) =>
+      live.WatchWorkspace(undefined, { headers: { authorization } }),
+    ).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
 
     const readSummary = workspace.threads.find((thread) => thread.id === id)
 
@@ -350,7 +355,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     const freshServer = yield* serveWorkspace({
       port: 0,
-      access: serverAccess(access),
+      token: access,
       workspace: localWorkspace(database),
       folders: previewProjectFolders,
     })
@@ -377,7 +382,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     )
 
     const settled = (text: string) =>
-      watch(url, commandThread).pipe(
+      watch(url, commandThread, authorization).pipe(
         Stream.filter(
           (snapshot) =>
             snapshot.status === 'Done' &&
@@ -435,6 +440,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       active,
       busy,
       repeated,
+      unauthorized,
       restored,
       saved,
       read,
@@ -571,7 +577,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
   const serve = () =>
     serveWorkspace({
       port: 0,
-      access: serverAccess(access),
+      token: access,
       workspace: localWorkspace(database, catalog),
       folders: previewProjectFolders,
       execution: threadExecutionLayer(database, () => providers, catalog).pipe(
@@ -620,7 +626,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
       text: 'Ask me for a color.',
     })
 
-    yield* watch(url, id).pipe(
+    yield* watch(url, id, authorization).pipe(
       Stream.filter(({ status }) => status === 'Waiting'),
       Stream.runHead,
     )
@@ -740,7 +746,7 @@ const terminalFailure = (reason: 'BillingRestricted' | 'AccountChanged') =>
     const serve = () =>
       serveWorkspace({
         port: 0,
-        access: serverAccess(access),
+        token: access,
         workspace,
         folders: previewProjectFolders,
         execution: threadExecutionLayer(database, () => provider.layer).pipe(
@@ -754,7 +760,7 @@ const terminalFailure = (reason: 'BillingRestricted' | 'AccountChanged') =>
 
       yield* rpc.SubmitThreadInput({ id, inputId: InputId.make('fail'), text: 'Start the run.' })
 
-      yield* watch(url, id).pipe(
+      yield* watch(url, id, authorization).pipe(
         Stream.filter((snapshot) => snapshot.status === 'Failed' && snapshot.runId === undefined),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
@@ -842,4 +848,11 @@ test('marks the observed sequence read in the list and live detail despite a sta
 
 test('keeps a command session open for the next browser run in the same thread', () => {
   expect(observed.commandOutput).toContain('collected:payload')
+})
+
+test('requires a valid access token inside the WebSocket RPC', () => {
+  expect(failure(observed.unauthorized)).toMatchObject({
+    _tag: 'WorkspaceError',
+    reason: 'Unauthorized',
+  })
 })

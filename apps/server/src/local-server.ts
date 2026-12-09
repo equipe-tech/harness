@@ -151,7 +151,8 @@ const serve = Effect.fnUntraced(function* (database: string) {
 
   const server = yield* serveWorkspace({
     port,
-    access: { token: Redacted.make(token), sessionKey: key },
+    token: Redacted.make(token),
+    sessionKey: key,
     workspace: localWorkspace(database, catalog, { models, tools, accounts }),
     folders: localProjectFolders(models, accounts).pipe(
       Layer.provide([catalog, BunServices.layer]),

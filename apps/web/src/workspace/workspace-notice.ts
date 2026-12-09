@@ -13,7 +13,9 @@ const threadFailure = (thread: Result) => {
     return 'This thread no longer exists.'
   }
 
-  return 'Could not load the thread. Refresh to try again.'
+  return reason === 'Unauthorized'
+    ? 'Unlock Harness again to open this thread.'
+    : 'Could not load the thread. Refresh to try again.'
 }
 
 const notice = (workspace: Result, thread: Result, id: ThreadId | null) => {

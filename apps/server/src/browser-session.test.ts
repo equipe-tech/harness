@@ -2,19 +2,19 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
-import { Effect, Exit, FileSystem, Layer, Redacted, Scope, Stream } from 'effect'
+import { WorkspaceError, WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import { Effect, Exit, FileSystem, Layer, Option, Redacted, Scope, Stream } from 'effect'
 import type { Mac, SecureRandom } from 'effect/crypto'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import {
   mintPairingToken,
-  mintSessionCookie,
+  mintSession,
   pairingRedemptions,
   sessionCrypto,
   sessionKey,
-  verifySessionCookie,
+  verifySession,
 } from './browser-session.ts'
 import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
@@ -51,7 +51,8 @@ beforeAll(async () => {
 
     const server = yield* serveWorkspace({
       port: 0,
-      access: { token: bearer, sessionKey: keyBytes },
+      token: bearer,
+      sessionKey: keyBytes,
       workspace: localWorkspace(join(directory, 'threads.sqlite')),
       folders: previewProjectFolders,
     })
@@ -71,19 +72,20 @@ const pairingToken = () => withKeys((key) => mintPairingToken(key, Date.now()))
 const pair = (token: string, origin = url.origin) =>
   fetch(new URL('/session', url), { method: 'POST', headers: { Origin: origin }, body: token })
 
-const signIn = async () => {
-  const response = await pair(await pairingToken())
+const signIn = async () => (await pair(await pairingToken())).text()
 
-  return response.headers.get('set-cookie')?.split(';')[0] ?? ''
-}
-
-const readWorkspace = (headers: Record<string, string>) =>
+const readWorkspace = (credential?: string) =>
   Effect.gen(function* () {
+    const headers = credential === undefined ? {} : { authorization: `Bearer ${credential}` }
+    const statuses: Array<number> = []
+
     const http = Layer.effect(
       HttpClient.HttpClient,
-      Effect.map(
-        HttpClient.HttpClient,
-        HttpClient.mapRequest(HttpClientRequest.setHeaders({ Origin: url.origin, ...headers })),
+      Effect.map(HttpClient.HttpClient, (client) =>
+        client.pipe(
+          HttpClient.mapRequest(HttpClientRequest.setHeaders({ Origin: url.origin, ...headers })),
+          HttpClient.tap((response) => Effect.sync(() => statuses.push(response.status))),
+        ),
       ),
     ).pipe(Layer.provide(FetchHttpClient.layer))
 
@@ -95,14 +97,20 @@ const readWorkspace = (headers: Record<string, string>) =>
       ),
     )
 
-    const settings = yield* Effect.exit(client.GetNewChat())
+    yield* Effect.exit(client.GetNewChat())
 
-    const live = yield* workspaceStream(url, (socket) => socket.WatchWorkspace(), headers).pipe(
-      Stream.runHead,
-      Effect.exit,
-    )
+    const live = yield* workspaceStream(url, (socket) =>
+      socket.WatchWorkspace(undefined, { headers }),
+    ).pipe(Stream.runHead, Effect.exit)
 
-    return { http: Exit.isSuccess(settings), socket: Exit.isSuccess(live) }
+    const socket = Exit.isSuccess(live)
+      ? 'Authorized'
+      : Option.match(Exit.findErrorOption(live), {
+          onNone: () => 'Failed',
+          onSome: (error) => (error instanceof WorkspaceError ? error.reason : 'Failed'),
+        })
+
+    return { http: statuses, socket }
   }).pipe(Effect.scoped, Effect.runPromise)
 
 test('redeems a pairing token once', async () => {
@@ -159,16 +167,16 @@ test('rejects a pairing token with a changed expiry or another key', async () =>
   expect(redeemed).toEqual([false, false])
 })
 
-test('accepts a session cookie for thirty days and only with its own key and expiry', async () => {
+test('accepts a session for thirty days and only with its own key and expiry', async () => {
   const accepted = await withKeys((key, other) =>
     Effect.gen(function* () {
-      const cookie = yield* mintSessionCookie(key, minted)
+      const session = yield* mintSession(key, minted)
 
       return [
-        yield* verifySessionCookie(key, cookie, minted + 29 * day),
-        yield* verifySessionCookie(key, cookie, minted + 30 * day),
-        yield* verifySessionCookie(key, replaceExpiry(cookie, minted + 60 * day), minted + day),
-        yield* verifySessionCookie(other, cookie, minted + day),
+        yield* verifySession(key, session, minted + 29 * day),
+        yield* verifySession(key, session, minted + 30 * day),
+        yield* verifySession(key, replaceExpiry(session, minted + 60 * day), minted + day),
+        yield* verifySession(other, session, minted + day),
       ]
     }),
   )
@@ -176,50 +184,57 @@ test('accepts a session cookie for thirty days and only with its own key and exp
   expect(accepted).toEqual([true, false, false, false])
 })
 
-test('pairs the browser once with an HttpOnly session cookie that unlocks the app page', async () => {
+test('pairs the browser once and returns the session in the body without a cookie', async () => {
   const token = await pairingToken()
-
-  const locked = await fetch(new URL('/', url)).then((response) => response.text())
 
   const paired = await pair(token)
 
+  const session = await paired.text()
+
   const reused = await pair(token)
 
-  const cookie = paired.headers.get('set-cookie') ?? ''
-
-  const app = await fetch(new URL('/', url), {
-    headers: { Cookie: cookie.split(';')[0] ?? '' },
-  }).then((response) => response.text())
-
-  expect(locked).not.toContain('id="app"')
-  expect(paired.status).toBe(204)
-  expect(cookie).toContain(`harness-session-${url.port}=`)
-  expect(cookie).toContain('HttpOnly')
-  expect(cookie).toContain('SameSite=Strict')
+  expect(paired.status).toBe(200)
+  expect(paired.headers.get('set-cookie')).toBeNull()
+  expect(session).toMatch(/^\d+\.[\w-]{43}$/u)
   expect(reused.status).toBe(401)
-  expect(app).toContain('id="app"')
 })
 
-test('authorizes workspace RPC and the live socket with the session cookie or the bearer', async () => {
-  const cookie = await signIn()
+test('authorizes workspace RPC and the live socket with the redeemed session or the CLI bearer', async () => {
+  const session = await signIn()
 
-  const [withCookie, withBearer, without] = await Promise.all([
-    readWorkspace({ Cookie: cookie }),
-    readWorkspace({ Authorization: `Bearer ${Redacted.value(bearer)}` }),
-    readWorkspace({}),
+  const [withSession, withBearer, without] = await Promise.all([
+    readWorkspace(session),
+    readWorkspace(Redacted.value(bearer)),
+    readWorkspace(),
   ])
 
-  expect(withCookie).toEqual({ http: true, socket: true })
-  expect(withBearer).toEqual({ http: true, socket: true })
-  expect(without).toEqual({ http: false, socket: false })
+  expect(withSession).toEqual({ http: [200], socket: 'Authorized' })
+  expect(withBearer).toEqual({ http: [200], socket: 'Authorized' })
+  expect(without).toEqual({ http: [401], socket: 'Unauthorized' })
 })
 
-test('rejects a request from another origin that carries a valid session cookie', async () => {
-  const cookie = await signIn()
+test('rejects an expired or tampered session', async () => {
+  const [expired, valid] = await withKeys((key) =>
+    Effect.all([mintSession(key, Date.now() - 31 * day), mintSession(key, Date.now())]),
+  )
+
+  const results = await Promise.all([
+    readWorkspace(expired),
+    readWorkspace(replaceExpiry(valid, Date.now() + 60 * day)),
+  ])
+
+  expect(results).toEqual([
+    { http: [401], socket: 'Unauthorized' },
+    { http: [401], socket: 'Unauthorized' },
+  ])
+})
+
+test('rejects a request from another origin that carries a valid session', async () => {
+  const session = await signIn()
 
   const command = await fetch(new URL(workspaceRpcPath, url), {
     method: 'POST',
-    headers: { Origin: 'http://localhost:3000', Cookie: cookie },
+    headers: { Origin: 'http://localhost:3000', Authorization: `Bearer ${session}` },
   })
 
   const pairing = await pair(await pairingToken(), 'http://localhost:3000')

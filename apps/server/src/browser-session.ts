@@ -8,7 +8,7 @@ export const sessionKeyLength = 32
 
 const pairingLifetime = Duration.toMillis(Duration.minutes(5))
 
-export const sessionLifetime = Duration.days(30)
+const sessionLifetime = Duration.days(30)
 
 export const sessionCrypto = Mac.layerWebCrypto.pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto),
@@ -98,16 +98,16 @@ export const pairingRedemptions = (key: SessionKey, startedAt: number) => {
     })
 }
 
-export const mintSessionCookie = (key: SessionKey, now: number) =>
+export const mintSession = (key: SessionKey, now: number) =>
   Effect.gen(function* () {
     const expiresAt = String(now + Duration.toMillis(sessionLifetime))
 
     return `${expiresAt}.${yield* sign(key, ['session', expiresAt])}`
   })
 
-export const verifySessionCookie = (key: SessionKey, cookie: string, now: number) =>
+export const verifySession = (key: SessionKey, session: string, now: number) =>
   Effect.gen(function* () {
-    const [expiresAt = '', tag = '', ...rest] = cookie.split('.')
+    const [expiresAt = '', tag = '', ...rest] = session.split('.')
 
     return (
       expiry(expiresAt, now) !== undefined &&

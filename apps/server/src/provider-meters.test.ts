@@ -35,7 +35,6 @@ import { serveWorkspace } from './server.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { watchThread } from './thread-watch.ts'
 import { noMeterSources } from './workspace-meters.ts'
-import { serverAccess } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 test('revisions select the latest saved binding and ignore unrelated unreadable history', async () => {
@@ -230,7 +229,7 @@ test('runs and reads threads and New Chat when optional quota storage fails', as
 
     const server = yield* serveWorkspace({
       port: 0,
-      access: serverAccess(access),
+      token: access,
       workspace,
       folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
     })
@@ -334,7 +333,7 @@ const quotaScenario = Effect.gen(function* () {
 
   const server = yield* serveWorkspace({
     port: 0,
-    access: serverAccess(access),
+    token: access,
     workspace: localWorkspace(database, catalog, { models, tools, accounts }),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
   })

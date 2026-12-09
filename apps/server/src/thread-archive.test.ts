@@ -23,7 +23,6 @@ import { savedEvents } from './thread-attempt.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-import { serverAccess } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -275,7 +274,7 @@ const servedScenario = <A, E>(
 
     const { url } = yield* serveWorkspace({
       port: 0,
-      access: serverAccess(access),
+      token: access,
       workspace: localWorkspace(database),
       folders: localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer])),
       execution: threadExecutionLayer(database, () => provider.layer, catalog).pipe(

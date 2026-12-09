@@ -149,7 +149,7 @@ const connect = Effect.gen(function* () {
     Layer.provide([
       RpcSerialization.layerJson,
       Socket.layerWebSocket(`ws+unix://${socket}:${workspaceSocketPath}`, {
-        headers: { origin: url.origin, host: url.host, authorization },
+        headers: { origin: url.origin, host: url.host },
       }).pipe(Layer.provide(BunSocket.layerWebSocketConstructor)),
     ]),
   )
@@ -167,7 +167,9 @@ const connect = Effect.gen(function* () {
     ...uploads,
     FollowThread: (request: FollowThread) =>
       Stream.unwrap(
-        Effect.map(RpcClient.make(WorkspaceLiveRpc), (rpc) => rpc.FollowThread(request)),
+        Effect.map(RpcClient.make(WorkspaceLiveRpc), (rpc) =>
+          rpc.FollowThread(request, { headers: { authorization } }),
+        ),
       ).pipe(Stream.provide(live)),
   }
 }).pipe(
@@ -185,6 +187,7 @@ export class ServerClient extends Context.Service<ServerClient, Effect.Success<t
 const reasons: Record<WorkspaceError['reason'], string> = {
   Unavailable: 'The Harness server could not complete the request.',
   NotFound: 'The Harness server did not find the thread.',
+  Unauthorized: 'The Harness server rejected the access token.',
   Busy: 'The thread is busy with another run.',
   InvalidSettings: 'The Harness server rejected the thread settings.',
   InvalidAccount: 'The account is no longer connected to the provider of the model.',

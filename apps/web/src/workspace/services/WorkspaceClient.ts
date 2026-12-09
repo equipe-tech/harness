@@ -10,7 +10,8 @@ import {
   workspaceRpcPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Schedule, Stream } from 'effect'
+import { Context, Effect, Layer, Redacted, Schedule, Stream } from 'effect'
+import type { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 const protocol = (url: string) =>
@@ -78,19 +79,39 @@ export class GitHubSignInStream extends Context.Service<
 
 export const workspaceWatches = (
   socketProtocol: Layer.Layer<RpcClient.Protocol>,
-  checkSession: Effect.Effect<void>,
+  access: {
+    readonly token: () => Redacted.Redacted<string> | undefined
+    readonly lock: () => void
+  },
 ) => {
   const open = <A, E extends { readonly _tag: string }>(
-    request: (client: Effect.Success<typeof watchClient>) => Stream.Stream<A, E>,
+    request: (
+      client: Effect.Success<typeof watchClient>,
+      headers: Headers.Input | undefined,
+    ) => Stream.Stream<A, E>,
   ) =>
-    Stream.unwrap(Effect.map(watchClient, request)).pipe(
+    Stream.unwrap(
+      Effect.map(watchClient, (client) => {
+        const token = access.token()
+
+        const headers =
+          token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(token)}` }
+
+        return request(client, headers)
+      }),
+    ).pipe(
       Stream.provide(socketProtocol),
       Stream.mapError(workspaceFailure),
-      Stream.tapError(() => checkSession),
+      Stream.tapError(({ reason }) =>
+        reason === 'Unauthorized' ? Effect.sync(access.lock) : Effect.void,
+      ),
     )
 
   const watch = <A, E extends { readonly _tag: string }>(
-    request: (client: Effect.Success<typeof watchClient>) => Stream.Stream<A, E>,
+    request: (
+      client: Effect.Success<typeof watchClient>,
+      headers: Headers.Input | undefined,
+    ) => Stream.Stream<A, E>,
   ) =>
     open(request).pipe(
       Stream.retry(
@@ -105,18 +126,18 @@ export const workspaceWatches = (
   return Layer.mergeAll(
     Layer.succeed(
       WorkspaceWatch,
-      watch((client) => client.WatchWorkspace()),
+      watch((client, headers) => client.WatchWorkspace(undefined, { headers })),
     ),
     Layer.succeed(AccountSignInStream, (provider) =>
-      open((client) => client.AddAccount({ provider })),
+      open((client, headers) => client.AddAccount({ provider }, { headers })),
     ),
     Layer.succeed(
       GitHubSignInStream,
-      open((client) => client.ConnectGitHub()),
+      open((client, headers) => client.ConnectGitHub(undefined, { headers })),
     ),
     Layer.succeed(ThreadWatch, (id) =>
-      watch((client) =>
-        client.WatchThread({ id }).pipe(
+      watch((client, headers) =>
+        client.WatchThread({ id }, { headers }).pipe(
           Stream.scan((): ThreadDetail | undefined => undefined, applyThreadFrame),
           Stream.filter((thread) => thread !== undefined),
         ),

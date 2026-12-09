@@ -1,3 +1,5 @@
+import { storeAccess } from './Access.ts'
+
 const explain = (status: HTMLElement, ...content: ReadonlyArray<Node | string>) => {
   status.replaceChildren(...content)
 
@@ -18,8 +20,10 @@ export const pairBrowser = (status: HTMLElement) => {
   history.replaceState(null, '', location.pathname)
 
   fetch('/session', { method: 'POST', body: token, redirect: 'error' }).then(
-    (response) => {
+    async (response) => {
       if (response.ok) {
+        storeAccess(await response.text())
+
         location.replace('/')
       } else {
         explain(

@@ -17,7 +17,7 @@ import {
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
-import { serverAccess, workspaceStream } from './workspace-rpc.fixture.ts'
+import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
@@ -142,7 +142,7 @@ beforeAll(async () => {
 
     const server = yield* serveWorkspace({
       port: 0,
-      access: serverAccess(access),
+      token: access,
       workspace: localWorkspace(database),
       folders: previewProjectFolders,
     })
@@ -205,9 +205,11 @@ test('reads saved thread history without pending input or tool outputs', async (
 
     const client = yield* RpcClient.make(WorkspaceRpc).pipe(Effect.provide(protocol))
 
-    const workspace = yield* workspaceStream(url, (live) => live.WatchWorkspace(), {
-      Authorization: `Bearer ${Redacted.value(access)}`,
-    }).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
+    const workspace = yield* workspaceStream(url, (live) =>
+      live.WatchWorkspace(undefined, {
+        headers: { authorization: `Bearer ${Redacted.value(access)}` },
+      }),
+    ).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
 
     return { workspace, thread: yield* client.GetThread({ id }) }
   }).pipe(Effect.scoped, Effect.runPromise)
