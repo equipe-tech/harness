@@ -38,6 +38,7 @@ import {
   Option,
   Queue,
   Stream,
+  SubscriptionRef,
 } from 'effect'
 
 import { makeDelegatedTasks } from './delegated-tasks.ts'
@@ -83,6 +84,7 @@ export class ThreadExecution extends Context.Service<
       request: UpdateThreadSettings,
     ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
     readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
+    readonly working: Stream.Stream<boolean>
   }
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
@@ -97,6 +99,7 @@ export class ThreadExecution extends Context.Service<
     follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     closeCommandSessions: () => Effect.void,
+    working: Stream.make(false),
   })
 }
 
@@ -128,6 +131,14 @@ export const threadExecutionLayer = <E>(
       const outputs = makeThreadOutputs()
       const changes = makeThreadChanges()
       const attempt = runAttempt(database, fs, home)
+      const executions = yield* SubscriptionRef.make(0)
+
+      const counted = <A, E, R>(execution: Effect.Effect<A, E, R>) =>
+        Effect.acquireUseRelease(
+          SubscriptionRef.update(executions, (count) => count + 1),
+          () => execution,
+          () => SubscriptionRef.update(executions, (count) => count - 1),
+        )
 
       const observe: RunObserver['Service'] = (output) => {
         outputs.observe(output)
@@ -246,6 +257,7 @@ export const threadExecutionLayer = <E>(
                 Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
               ),
             ).pipe(
+              counted,
               Effect.catchTag('ThreadLockError', () =>
                 Effect.gen(function* () {
                   if (attempts.get(id) === current) {
@@ -453,6 +465,10 @@ export const threadExecutionLayer = <E>(
           Effect.forEach(ids, Context.get(tools, CommandSessions).closeThread, {
             discard: true,
           }),
+        working: SubscriptionRef.changes(executions).pipe(
+          Stream.map((count) => count > 0),
+          Stream.changes,
+        ),
       })
     }),
   )

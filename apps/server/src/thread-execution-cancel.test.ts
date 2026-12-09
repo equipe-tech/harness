@@ -7,9 +7,11 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { threadRunIsLive, withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Option, Result, Stream } from 'effect'
+import { Deferred, Effect, Option, Queue, Result, Stream } from 'effect'
 
 import {
+  assistantText,
+  hold,
   responseEnded,
   scriptedProvider,
   signal,
@@ -79,6 +81,57 @@ test('cancels the displayed running run and ignores a stale run ID', async () =>
   expect(result.afterStale.some((event) => event._tag === 'RunCancelled')).toBe(false)
   expect(cancelled(result.events)).toBe(true)
   expect(result.live).toBe(false)
+})
+
+test('reports work only while a run executes, including after a cancel', async () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+  const restarted = Deferred.makeUnsafe<void>()
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.fromEffect(signal(entered).pipe(Effect.andThen(Deferred.await(release)))).pipe(
+        Stream.drain,
+        Stream.concat(Stream.make(assistantText('Finished.'), responseEnded())),
+      ),
+    () => hold(restarted),
+  ])
+
+  const states = await run(
+    Effect.gen(function* () {
+      const { id, execution, openRun } = yield* fixture(provider)
+      const working = yield* Queue.unbounded<boolean>()
+
+      yield* execution.working.pipe(
+        Stream.runForEach((state) => Queue.offer(working, state)),
+        Effect.forkScoped,
+      )
+
+      const before = yield* Queue.take(working)
+
+      yield* execution.submit({ id, inputId: InputId.make('finish'), text: 'Finish soon.' })
+
+      yield* Deferred.await(entered)
+
+      const during = yield* Queue.take(working)
+
+      yield* Deferred.succeed(release, undefined)
+
+      const ended = yield* Queue.take(working)
+
+      yield* execution.submit({ id, inputId: InputId.make('hold'), text: 'Run until stopped.' })
+
+      yield* Deferred.await(restarted)
+
+      const again = yield* Queue.take(working)
+
+      yield* execution.cancel(id, yield* openRun)
+
+      return [before, during, ended, again, yield* Queue.take(working)]
+    }),
+  )
+
+  expect(states).toEqual([false, true, false, true, false])
 })
 
 test('cancels a failed run that the server still holds and stops its cells', async () => {
