@@ -17,10 +17,11 @@ The thread catalog stores the system prompt when it creates a thread, and the Co
 Thread creation appends an `<available_skills>` block after the project instructions, and the model reads a listed file with the `read` tool. Harness adds no skill tool.
 
 1. The block lists the skills that `ListSkills` returns for the working directory of the new thread: project skills, then personal skills.
-2. A skill whose front matter sets `disable-model-invocation: true` stays out of the block. `ListSkills` still returns it, so a person can mention it.
+2. A skill stays in the block only when its front matter omits `disable-model-invocation` or sets it to `false`. Any other value keeps the skill out of the block. `ListSkills` still returns the skill, so a person can mention it.
 3. A name that appears in both sources lists only the project skill.
 4. Each entry has the name, the description, and the absolute `SKILL.md` path, escaped as XML text. The block uses the wording of the pi coding agent.
-5. Without a visible skill, the system prompt has no block.
+5. A description longer than 1024 characters is cut with an ellipsis. Entries stop at 32 KiB, and a closing line counts the skills that the block leaves out.
+6. Without a visible skill, the system prompt has no block.
 
 ## Alternatives considered
 
@@ -31,7 +32,9 @@ Thread creation appends an `<available_skills>` block after the project instruct
 
 The model can choose a skill without a mention. The block adds roughly one line of description per skill to every request, and the prompt cache absorbs it after the first request.
 
-The catalog is fixed when the thread is created, like the project instructions. A skill created, renamed, or removed later does not change the block of an existing thread, and a listed path can stop existing. A worker thread inherits the block of its coordinator. A failure to list skills fails thread creation as `Unavailable`, the same failure as `ListSkills`.
+The catalog is fixed when the thread is created, like the project instructions. A skill created, renamed, or removed later does not change the block of an existing thread, and a listed path can stop existing. A worker thread inherits the block of its coordinator. A failure to list skills leaves the block out, so thread creation never fails or leaves a new worktree behind because of the catalog. The block freezes names, descriptions, and paths only. A read opens the file that is at the saved path at that time.
+
+Skill descriptions come from the repository and from the home directory of the server user. They have the same trust as the `AGENTS.md` files that the prompt already carries.
 
 A skill read is a normal tool call, so its text enters the history only after the model reads it, as [ADR-0041](0041-mention-skills-by-name-and-store-the-resolved-path.md) states for mentions.
 

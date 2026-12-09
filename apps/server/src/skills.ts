@@ -18,7 +18,7 @@ const current: Checkout = { _tag: 'Current' }
 const FrontMatter = Schema.Struct({
   name: SkillName,
   description: Schema.NonEmptyString,
-  'disable-model-invocation': Schema.optionalKey(Schema.Boolean),
+  'disable-model-invocation': Schema.optionalKey(Schema.Unknown),
 })
 
 const decodeFrontMatter = Schema.decodeUnknownEffect(FrontMatter)
@@ -66,7 +66,9 @@ const foundSkill = <E>(content: Effect.Effect<string, E>, source: SkillSource, e
       description: header.description,
       source,
       entry,
-      modelInvocation: header['disable-model-invocation'] !== true,
+      modelInvocation:
+        header['disable-model-invocation'] === undefined ||
+        header['disable-model-invocation'] === false,
     })),
     Effect.option,
   )
