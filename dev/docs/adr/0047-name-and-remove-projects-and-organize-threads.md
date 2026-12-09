@@ -16,12 +16,12 @@ The server stores a project name, a project removal time, and a thread title, pi
 
 1. The `projects` table gains a nullable `name` column. `RenameProject` saves a name for a project that the thread database knows. The workspace list, New chat, and `ListProjects` show the saved name, or the last folder segment when no name is saved.
 2. Settings has a Projects list from `ListProjects`. Each row opens a project page with the name field, the folder path, and a Remove action behind a confirmation dialog.
-3. The `projects` table gains a nullable `removed_at` column. `RemoveProject` sets it and keeps the name and every thread. The workspace list, New chat, and `ListProjects` omit a removed project and its threads. `AddProject` on the same real path clears `removed_at`, so the name and threads come back. The folder on disk never changes.
+3. The `projects` table gains a nullable `removed_at` column. `RemoveProject` sets it and keeps the name and every thread. The workspace list, New chat, and `ListProjects` omit a removed project and its threads. `AddProject` on the same real path clears `removed_at`, so the name and threads come back. The folder on disk never changes. New input to a thread of a removed project also clears `removed_at`.
 4. A project row in the sidebar shows a collapse chevron, a New chat action, and an options menu on hover. The menu renames the project inline or opens its Settings page.
 5. The `threads` table gains nullable `title` and `pinned_at` columns. A saved title replaces the title from the first input.
-6. A coordinator row in the sidebar shows an options menu next to the archive action on hover. The menu copies the folder path, copies the branch name, renames the thread inline, marks the thread unread, pins or unpins it, opens its folder in the file manager, archives it, and deletes it.
+6. A coordinator row in the sidebar shows an options menu next to the archive action on hover, and on the selected row of a touch screen. The menu copies the folder path, copies the branch name, renames the thread inline, marks the thread unread, pins or unpins it, opens its folder in the file manager, archives it, and deletes it. A failed action shows its reason under the row.
 7. The sidebar lists pinned threads first in each project, the latest pin first, then the other threads by activity.
-8. `MarkThreadUnread` resets the read sequence to zero, so a finished thread shows as done again until a person opens it.
+8. `MarkThreadUnread` resets the read sequence to zero, so a finished thread shows as done again until a person opens it. Browser alerts ignore that change, because the last activity time stays the same.
 9. `RevealThreadFolder` opens the thread working directory on the server machine with `open`, `explorer`, or `xdg-open`.
 10. The archived thread view no longer shows a notice above the composer. A sent message still unarchives the thread.
 
@@ -29,7 +29,7 @@ The server stores a project name, a project removal time, and a thread title, pi
 
 - Rename, pin, and unread changes apply only to coordinators. A worker thread returns `NotFound`.
 - `RemoveProject` refuses a project while any of its threads has an open run.
-- A project name and a thread title are trimmed and non-empty. A project name has at most 80 characters, and a thread title has at most 120.
+- A project name and a thread title are trimmed and non-empty, and a thread title has one line. A project name has at most 80 characters, and a thread title has at most 120.
 - The preview refuses every change with `ReadOnly`.
 
 ## Contract
@@ -53,7 +53,7 @@ The server stores a project name, a project removal time, and a thread title, pi
 
 ## Consequences
 
-The read sequence can move backward only through `MarkThreadUnread`. Copy actions read the path and branch from the server, so they work for a browser on another machine. A removed project keeps its threads in the database. A new thread cannot start in a removed project until the person adds its folder again. A thread view that stays open after removal keeps working until the person leaves it.
+The read sequence can move backward only through `MarkThreadUnread`. Copy actions read the path and branch from the server, so they work for a browser on another machine. A removed project keeps its threads in the database. A new thread cannot start in a removed project until the person adds its folder again. The browser leaves an open thread of a removed project and selects a listed thread. Browser alerts keep the last status of a hidden thread, so a restored project announces no old completion.
 
 ## References
 
