@@ -1,6 +1,16 @@
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -29,6 +39,7 @@ type Setup = {
   readonly files?: Readonly<Record<string, string>>
   readonly existing?: boolean
   readonly failedAdd?: boolean
+  readonly locationInState?: boolean
 }
 
 const failingAdd = Layer.effect(
@@ -44,7 +55,7 @@ const failingAdd = Layer.effect(
 )
 
 const create = async (
-  { files = {}, existing = false, failedAdd = false }: Setup,
+  { files = {}, existing = false, failedAdd = false, locationInState = false }: Setup,
   request: CreateProject,
 ) => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'harness-create-')))
@@ -67,12 +78,20 @@ const create = async (
     const creationFolders = failedAdd ? failingAdd.pipe(Layer.provide(folders)) : folders
 
     const layer = Layer.mergeAll(
-      ProjectCreation.make(command).pipe(Layer.provide([creationFolders, BunServices.layer])),
+      ProjectCreation.make(command, directory).pipe(
+        Layer.provide([creationFolders, BunServices.layer]),
+      ),
       folders,
     )
 
     const location = join(directory, 'work')
     const target = join(location, request.name)
+
+    if (locationInState) {
+      await mkdir(join(directory, '.harness'))
+
+      await symlink(join(directory, '.harness'), location)
+    }
 
     if (existing) {
       await mkdir(target, { recursive: true })
@@ -172,6 +191,15 @@ test('refuses an existing destination and leaves its files', async () => {
     ['ledger'],
     [],
   ])
+})
+
+test('refuses a destination inside the Harness state folder through a symlinked location', async () => {
+  const observed = await create(
+    { locationInState: true },
+    { name: 'AGENTS.md', location: '', github: null },
+  )
+
+  expect([observed.failure, observed.entries, observed.projects]).toEqual(['InvalidInput', [], []])
 })
 
 test('removes the claimed destination and its staging folder when Git init fails', async () => {

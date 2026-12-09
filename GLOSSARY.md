@@ -165,6 +165,9 @@ _Avoid_: Tag, marker, token
 A directory with a `SKILL.md` file whose front matter has a `name` and a `description`. A project skill lives in `.agents/skills` under the working directory, and a personal skill lives in `~/.agents/skills` on the server machine. A skill mention tells the model to read that file and follow it. The system prompt of a new thread lists each skill whose front matter omits `disable-model-invocation` or sets it to `false`, so the model can read one without a mention. `disable-model-invocation: true` opts a skill out of that list.
 _Avoid_: Command, prompt, recipe
 
+**Personal instructions**:
+The `~/.harness/AGENTS.md` file of the server user. Thread creation puts it in the system prompt of every new thread, before the project instructions.
+
 **Directory instructions**:
 An `AGENTS.md` file in a directory below the working directory of a thread. The loop sends it to the model after a tool first reads or changes a file under that directory, and again after the file changes or a compaction removes it.
 _Avoid_: Subdirectory context, nested prompt

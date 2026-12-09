@@ -49,6 +49,7 @@ const scenario = Effect.gen(function* () {
     threadCreationLayer(
       () => provider.layer,
       () => root,
+      directory,
     ).pipe(
       Layer.provide([
         catalog,
@@ -104,6 +105,20 @@ const scenario = Effect.gen(function* () {
 
     const projectCheckout = yield* readCheckout(project)
 
+    yield* fs.writeFileString(join(project, 'note.txt'), 'First version.\n')
+
+    yield* fs.makeDirectory(join(directory, '.harness', 'AGENTS.md'), { recursive: true })
+
+    const unreadablePersonal = yield* creation
+      .create({
+        ...request,
+        inputId: InputId.make('personal-input'),
+        checkout: { _tag: 'Branch', branch: 'feature' },
+      })
+      .pipe(Effect.flip)
+
+    const checkoutAfterPersonal = yield* readCheckout(project)
+
     return {
       browsed,
       added,
@@ -115,6 +130,8 @@ const scenario = Effect.gen(function* () {
       dirty,
       unknownAccount,
       projectCheckout,
+      unreadablePersonal,
+      checkoutAfterPersonal,
       listed,
       detail,
       root,
@@ -165,4 +182,15 @@ test('creates a thread in a new worktree and keeps the project checkout', async 
   expect(observed.detail).toMatchObject({ branch: 'harness/fix-the-login-form' })
   expect(observed.dirty).toMatchObject({ reason: 'UncommittedChanges' })
   expect(observed.projectCheckout).toEqual({ git: true, branch: 'main' })
+})
+
+test('rejects an unreadable personal instructions file before it switches the branch', async () => {
+  const observed = await Effect.runPromise(scenario)
+
+  expect(observed.unreadablePersonal).toMatchObject({
+    _tag: 'WorkspaceError',
+    reason: 'InvalidSettings',
+  })
+
+  expect(observed.checkoutAfterPersonal).toEqual({ git: true, branch: 'main' })
 })

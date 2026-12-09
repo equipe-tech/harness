@@ -57,6 +57,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0047](0047-name-and-remove-projects-and-organize-threads.md) | Name and remove projects and organize threads from the sidebar | Accepted |
 | [0048](0048-list-model-invocable-skills-in-the-system-prompt.md) | List model-invocable skills in the system prompt | Accepted |
 | [0049](0049-load-directory-instructions-when-tools-touch-a-subdirectory.md) | Load directory instructions when tools touch a subdirectory | Accepted |
+| [0050](0050-load-personal-instructions-from-the-harness-home.md) | Load personal instructions from the Harness home | Accepted |
 
 ## When to write an ADR
 
