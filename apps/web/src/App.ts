@@ -27,12 +27,14 @@ import { GetThread } from './queries/GetThread.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences, Preferences } from './settings/preferences.ts'
 import { threadStatuses } from './settings/thread-alerts.ts'
-import { uploadedImages } from './workspace/attachment-draft.ts'
 import {
-  CancelThreadRun,
-  SendThreadInput,
-  UploadAttachments,
-} from './workspace/components/Composer.ts'
+  addedImages,
+  attachmentIds,
+  failedImage,
+  removedImage,
+  uploadedImage,
+} from './workspace/attachment-draft.ts'
+import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import {
   ArchiveThread,
@@ -62,7 +64,7 @@ import {
   blankDraft,
   draftBlocked,
   editedText,
-  removedImage,
+  retriedThreadInput,
   updateDraft,
 } from './workspace/thread-draft.ts'
 import { ownsDrag } from './workspace/width-drag.ts'
@@ -138,39 +140,39 @@ export const AppNoDeps = Html.component({
     PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
     EditedDraft: ($, { id, text }) =>
       $.evolve({ drafts: (drafts) => updateDraft(drafts, id, (draft) => editedText(draft, text)) }),
-    PickedAttachments: ($, { id, files }) => {
-      const draft = $.model.drafts[id] ?? blankDraft
-
-      if (draft.sending || draft.uploading) {
-        return $.model
-      }
+    AddedImages: ($, { id, images }) => {
+      const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
 
       return $.evolve({
-        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, uploading: true, uploadError: null } }),
+        drafts: (drafts) => ({ ...drafts, [id]: draft }),
+        draggingFiles: false,
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(
-        UploadAttachments.make({ files }).pipe(
-          Command.match({
-            onSuccess: (attachments) => AppMessage.UploadedAttachments({ id, attachments }),
-            onFailure: ({ reason }) => AppMessage.FailedAttachments({ id, reason }),
-          }),
+        ...uploads.map(({ key, file }) =>
+          UploadImage.make({ file }).pipe(
+            Command.match({
+              onSuccess: (attachment) => AppMessage.UploadedImage({ id, key, attachment }),
+              onFailure: ({ reason }) => AppMessage.FailedImage({ id, key, reason }),
+            }),
+          ),
         ),
       )
     },
-    UploadedAttachments: ($, { id, attachments }) =>
+    UploadedImage: ($, { id, key, attachment }) =>
       $.evolve({
         drafts: (drafts) =>
-          updateDraft(drafts, id, (draft) => ({ ...draft, ...uploadedImages(draft, attachments) })),
+          updateDraft(drafts, id, (draft) => uploadedImage(draft, key, attachment)),
       }),
-    FailedAttachments: ($, { id, reason }) =>
+    FailedImage: ($, { id, key, reason }) =>
       $.evolve({
-        drafts: (drafts) =>
-          updateDraft(drafts, id, (draft) => ({ ...draft, uploading: false, uploadError: reason })),
+        drafts: (drafts) => updateDraft(drafts, id, (draft) => failedImage(draft, key, reason)),
       }),
-    RemovedAttachment: ($, { id, attachmentId }) =>
+    RemovedImage: ($, { id, key }) =>
       $.evolve({
-        drafts: (drafts) => updateDraft(drafts, id, (draft) => removedImage(draft, attachmentId)),
+        drafts: (drafts) => updateDraft(drafts, id, (draft) => removedImage(draft, key)),
       }),
+    DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
+    DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
     SubmittedDraft: ($, { id, newInputId }) => {
       const draft = $.model.drafts[id] ?? blankDraft
       const thread = $.queries.thread
@@ -180,28 +182,28 @@ export const AppNoDeps = Html.component({
         return $.model
       }
 
-      const inputId = draft.inputId ?? newInputId
+      const input = retriedThreadInput(draft.submitted, {
+        id,
+        inputId: newInputId,
+        text: draft.text.trim(),
+        ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
+      })
+
+      const { inputId } = input
 
       return $.evolve({
         drafts: (drafts) =>
           updateDraft(drafts, id, () => ({
             ...draft,
-            inputId,
+            submitted: input,
             sending: true,
             error: null,
-            uploadError: null,
+            uploadErrors: [],
           })),
         stops: (stops) => ({ ...stops, [id]: idleStop }),
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(
-        SendThreadInput.make({
-          id,
-          inputId,
-          text: draft.text.trim(),
-          ...(draft.attachments.length > 0 && {
-            attachmentIds: draft.attachments.map((attachment) => attachment.id),
-          }),
-        }).pipe(
+        SendThreadInput.make(input).pipe(
           Command.match({
             onSuccess: () => AppMessage.AcceptedDraft({ id, inputId }),
             onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
@@ -212,14 +214,14 @@ export const AppNoDeps = Html.component({
     AcceptedDraft: ($, { id, inputId }) =>
       $.evolve({
         drafts: (drafts) =>
-          drafts[id]?.inputId === inputId ? { ...drafts, [id]: blankDraft } : drafts,
+          drafts[id]?.submitted?.inputId === inputId ? { ...drafts, [id]: blankDraft } : drafts,
       }),
     RejectedDraft: ($, { id, inputId, reason }) =>
       $.evolve({
         drafts: (drafts) => {
           const draft = drafts[id]
 
-          return draft?.inputId === inputId
+          return draft?.submitted?.inputId === inputId
             ? { ...drafts, [id]: { ...draft, sending: false, error: reason } }
             : drafts
         },
@@ -471,7 +473,7 @@ export const App = AppNoDeps.pipe(
       GetThread.layer,
       SendThreadInput.layer,
       CancelThreadRun.layer,
-      UploadAttachments.layer,
+      UploadImage.layer,
       ArchiveThread.layer,
       UnarchiveThread.layer,
       GetThreadDeletion.layer,

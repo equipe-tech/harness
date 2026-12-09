@@ -615,6 +615,7 @@ textarea:focus-visible {
 
 .sheet {
   container: sheet / inline-size;
+  position: relative;
   grid-column: 2;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1615,12 +1616,11 @@ textarea:focus-visible {
   outline: var(--control-focus-width) solid var(--control-focus-ring);
   outline-offset: var(--control-focus-width);
 }
-.add-attachment:has(:disabled) {
-  cursor: not-allowed;
-}
+.add-attachment:has(:disabled),
 .add-attachment:has(:disabled):hover {
   background: none;
-  color: var(--ink-text-muted);
+  color: var(--ink-text-faint);
+  cursor: not-allowed;
 }
 .attachment-input {
   position: absolute;
@@ -1631,12 +1631,106 @@ textarea:focus-visible {
 .attachment-input:not(:disabled) {
   cursor: pointer;
 }
-.attachment-list {
-  margin: 0 var(--space-3);
-  padding-inline-start: var(--space-4);
+.composer-images {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) 0;
 }
-.attachment-list button {
-  margin-inline-start: var(--space-2);
+.composer-images + textarea {
+  padding-block-start: var(--space-3);
+}
+.composer-image {
+  position: relative;
+  flex: none;
+  width: var(--space-10);
+  height: var(--space-10);
+  border-radius: var(--rounded-md);
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+.composer-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.composer-image-upload {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface-sheet);
+  opacity: 0.8;
+}
+.composer-image-upload .thread-status {
+  color: var(--ink-text);
+}
+.composer-image-remove {
+  position: absolute;
+  top: var(--space-0-5);
+  right: var(--space-0-5);
+  display: grid;
+  place-items: center;
+  width: var(--space-4);
+  height: var(--space-4);
+  padding: 0;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: var(--surface-popover);
+  color: var(--ink-text);
+  cursor: pointer;
+}
+.composer-image-remove:disabled {
+  cursor: not-allowed;
+}
+.composer-image-remove .icon {
+  width: var(--badge-icon);
+  height: var(--badge-icon);
+  stroke-width: 2;
+}
+.image-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.image-drop::before,
+.image-drop::after {
+  content: '';
+  position: absolute;
+}
+.image-drop::before {
+  inset: 0;
+  background: var(--surface-sheet);
+  opacity: 0.8;
+}
+.image-drop::after {
+  inset: var(--space-2);
+  border: 1px dashed var(--ink-text-faint);
+  border-radius: var(--rounded-xl);
+}
+.image-drop-label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-height-sm);
+  padding-inline: var(--space-3);
+  border-radius: var(--rounded-full);
+  background: var(--surface-popover);
+  box-shadow:
+    0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
+    0 1px 2px var(--elevation-2-contact),
+    0 12px 32px -8px var(--elevation-2-drop);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.image-drop-label .icon {
+  color: var(--ink-text-muted);
+  stroke-width: 2;
 }
 .model-label {
   min-width: 0;
@@ -2160,6 +2254,7 @@ textarea:focus-visible {
 }
 
 .new-chat {
+  position: relative;
   grid-row: 2 / -1;
   display: flex;
   flex-direction: column;

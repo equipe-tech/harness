@@ -97,7 +97,7 @@ The server orders the stream. Each execution reports its committed events and te
 
 ### A browser run
 
-1. The browser sends input for a saved thread with a stable input ID.
+1. The browser uploads each image through `UploadAttachment` as soon as the user adds it with the + button, a paste, or a drop over the chat area. It sends input for a saved thread after every upload finishes. A retry reuses the input ID of the last send only when the text and attachment IDs are the same.
 2. The server rejects an unknown thread or returns a saved receipt before it takes the shared thread lock. It then loads the thread's saved settings.
 3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID, text, and attachment IDs returns the same receipt.
 4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page, or exiting the CLI, does not stop or restart it.

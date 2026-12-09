@@ -1,5 +1,4 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import type { AttachmentId } from '@harness/contracts/input-attachment'
 import {
   CreateThread as CreateThreadRequest,
   ProjectChoice,
@@ -15,7 +14,17 @@ import { BrowseFolders } from '../../queries/BrowseFolders.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { ModelPreferences, preferredNewChat } from '../../settings/model-preferences.ts'
-import { emptyAttachments, uploadedImages, uploadFailureText } from '../attachment-draft.ts'
+import {
+  addedImages,
+  attachmentIds,
+  emptyAttachments,
+  failedImage,
+  limitNotice,
+  pickedImages,
+  removedImage,
+  uploadedImage,
+  uploadFailureText,
+} from '../attachment-draft.ts'
 import { branchMenu, machineMenu, modelChoiceMenu, projectMenu } from '../new-chat-menus.ts'
 import {
   NewChatMessage,
@@ -27,18 +36,21 @@ import {
   isPath,
   modelSettings,
   newChatModel,
+  retriedCreate,
   sendBlocked,
 } from '../new-chat-state.ts'
 import { ProjectsTag } from '../projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import {
-  attachmentList,
   composerFrame,
+  composerImages,
   composerToolbar,
+  imageDropArea,
   messageField,
   sendButton,
-  UploadAttachments,
+  UploadImage,
 } from './Composer.ts'
+import type { ImageControls } from './Composer.ts'
 import { usageMeter } from './UsageMeter.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({ Created: { id: ThreadId } })
@@ -176,7 +188,7 @@ const pickedCheckout = NewChatDef.update('PickedCheckout', ($, { value }) => {
   return $.evolve(closedMenu)
 })
 
-const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
+const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
   const text = $.model.text.trim()
   const data = $.queries.newChat
   const loaded = $.queries.checkout
@@ -192,27 +204,27 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
     return $.model
   }
 
-  const inputId = $.model.inputId ?? newInputId
-
   const { model, thinking, speed, account } = newChatModel(
     preferredNewChat(data.value, $.props.models),
     $.model,
   )
 
-  return $.evolve({ inputId, sending: true, error: null, uploadError: null }).run(
-    CreateThread.make({
-      inputId,
-      text,
-      ...($.model.attachments.length > 0 && {
-        attachmentIds: $.model.attachments.map(({ id }) => id),
-      }),
-      project,
-      checkout,
-      model,
-      thinking,
-      speed,
-      ...(account !== null && { account }),
-    }).pipe(
+  const input = retriedCreate($.model.submitted, {
+    inputId: newInputId,
+    text,
+    ...($.model.images.length > 0 && { attachmentIds: attachmentIds($.model) }),
+    project,
+    checkout,
+    model,
+    thinking,
+    speed,
+    ...(account !== null && { account }),
+  })
+
+  const { inputId } = input
+
+  return $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] }).run(
+    CreateThread.make(input).pipe(
       Command.match({
         onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
         onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
@@ -224,8 +236,10 @@ const submitted = NewChatDef.update('SubmittedDraft', ($, { newInputId }) => {
 const submit = () =>
   NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) })
 
-const composerNotice = ({ uploadError, error }: NewChatModel) =>
-  uploadFailureText(uploadError) ?? (error === null ? undefined : failureCopy[error])
+const composerNotice = (model: NewChatModel) =>
+  uploadFailureText(model.uploadErrors) ??
+  (model.error === null ? undefined : failureCopy[model.error]) ??
+  limitNotice(model)
 
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
@@ -234,22 +248,30 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const chosen = newChatModel(data, model)
   const settings = modelSettings(data, chosen)
 
-  const attachments = {
-    attachments: model.attachments,
-    uploading: model.uploading,
-    locked: model.sending || model.uploading,
-    canAttach: h.props.live && settings.imageInput,
-    pick: (files: ReadonlyArray<File>) => NewChatMessage.PickedAttachments({ files }),
-    remove: (attachmentId: AttachmentId) => NewChatMessage.RemovedAttachment({ attachmentId }),
+  const images: ImageControls<typeof NewChatMessage.Type> = {
+    images: model.images,
+    uploadErrors: model.uploadErrors,
+    sending: model.sending,
+    accepting: h.props.live && settings.imageInput && !model.sending,
+    add: (files) => NewChatMessage.AddedImages({ images: pickedImages(files) }),
+    remove: (key) => NewChatMessage.RemovedImage({ key }),
   }
 
-  return h.div.class('new-chat').children(
+  const { area, overlay } = imageDropArea(h, h.div.class('new-chat'), {
+    images,
+    dragging: model.draggingFiles,
+    draggedIn: NewChatMessage.DraggedFilesIn(),
+    draggedOut: NewChatMessage.DraggedFilesOut(),
+  })
+
+  return area.children(
     composerFrame(h, {
       label: 'New chat',
       live: h.props.live,
       notice: composerNotice(model),
       submit,
       raised: [
+        composerImages(h, images),
         messageField(h, {
           rows: 2,
           text: model.text,
@@ -257,9 +279,9 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           readOnly: model.sending,
           edit: (text) => NewChatMessage.EditedDraft({ text }),
           submit,
+          images,
         }),
-        attachmentList(h, attachments),
-        composerToolbar(h, modelChoiceMenu(h, data, model, chosen), attachments, [
+        composerToolbar(h, modelChoiceMenu(h, data, model, chosen), images, [
           settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),
         ]),
       ],
@@ -279,16 +301,18 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
         }),
       ],
     }),
+    overlay,
   )
 })
 
 export const NewChatNoDeps = NewChatDef.make({
   init: () => ({
     text: '',
-    inputId: null,
+    submitted: null,
     sending: false,
     ...emptyAttachments,
     error: null,
+    draggingFiles: false,
     open: null,
     search: '',
     project: null,
@@ -299,39 +323,37 @@ export const NewChatNoDeps = NewChatDef.make({
     settings: null,
   }),
   update: {
-    EditedDraft: ($, { text }) => $.evolve({ text, inputId: null, error: null }),
-    PickedAttachments: ($, { files }) => {
-      if ($.model.sending || $.model.uploading) {
-        return $.model
-      }
+    EditedDraft: ($, { text }) => $.evolve({ text, error: null }),
+    AddedImages: ($, { images }) => {
+      const { draft, uploads } = addedImages($.model, images)
 
-      return $.evolve({ uploading: true, uploadError: null }).run(
-        UploadAttachments.make({ files }).pipe(
-          Command.match({
-            onSuccess: (attachments) => NewChatMessage.UploadedAttachments({ attachments }),
-            onFailure: ({ reason }) => NewChatMessage.FailedAttachments({ reason }),
-          }),
+      return $.evolve({ ...draft, draggingFiles: false }).run(
+        ...uploads.map(({ key, file }) =>
+          UploadImage.make({ file }).pipe(
+            Command.match({
+              onSuccess: (attachment) => NewChatMessage.UploadedImage({ key, attachment }),
+              onFailure: ({ reason }) => NewChatMessage.FailedImage({ key, reason }),
+            }),
+          ),
         ),
       )
     },
-    UploadedAttachments: ($, { attachments }) => $.evolve(uploadedImages($.model, attachments)),
-    FailedAttachments: ($, { reason }) => $.evolve({ uploading: false, uploadError: reason }),
-    RemovedAttachment: ($, { attachmentId }) =>
-      $.evolve({
-        attachments: (current) => current.filter(({ id }) => id !== attachmentId),
-        inputId: null,
-        error: null,
-        uploadError: null,
-      }),
-    SubmittedDraft: submitted,
+    UploadedImage: ($, { key, attachment }) => $.evolve(uploadedImage($.model, key, attachment)),
+    FailedImage: ($, { key, reason }) => $.evolve(failedImage($.model, key, reason)),
+    RemovedImage: ($, { key }) => $.evolve(removedImage($.model, key)),
+    DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
+    DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
+    SubmittedDraft: submittedDraft,
     SucceededCreate: ($, { id, inputId }) =>
-      $.model.inputId === inputId
-        ? $.evolve({ text: '', inputId: null, sending: false, ...emptyAttachments }).emit(
+      $.model.submitted?.inputId === inputId
+        ? $.evolve({ text: '', submitted: null, sending: false, ...emptyAttachments }).emit(
             NewChatEvents.Created({ id }),
           )
         : $.model,
     FailedCreate: ($, { inputId, reason }) =>
-      $.model.inputId === inputId ? $.evolve({ sending: false, error: reason }) : $.model,
+      $.model.submitted?.inputId === inputId
+        ? $.evolve({ sending: false, error: reason })
+        : $.model,
     RequestedOpenMenu: ($, { menu }) => $.evolve({ open: menu, search: '' }),
     RequestedCloseMenu: ($, { menu }) => ($.model.open === menu ? $.evolve(closedMenu) : $.model),
     EditedMenuSearch: ($, { menu, text }) =>
@@ -348,7 +370,7 @@ export const NewChatNoDeps = NewChatDef.make({
     FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
     PickedCheckout: pickedCheckout,
     PickedModelSettings: ($, { settings }) =>
-      $.model.sending ? $.model : $.evolve({ settings, inputId: null, error: null }),
+      $.model.sending ? $.model : $.evolve({ settings, error: null }),
   },
   view: (h, model) => {
     const { newChat } = h.queries
@@ -376,7 +398,7 @@ export const NewChat = NewChatNoDeps.pipe(
       GetProjectCheckout.layer,
       CreateThread.layer,
       AddProject.layer,
-      UploadAttachments.layer,
+      UploadImage.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )

@@ -1,6 +1,6 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { AttachmentId, InputAttachment } from '@harness/contracts/input-attachment'
-import { ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { InputAttachment } from '@harness/contracts/input-attachment'
+import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   Checkout,
   NewChat as NewChatData,
@@ -9,7 +9,14 @@ import type {
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
-import { attachmentDraftFields, attachmentFailureCopy, SelectedFiles } from './attachment-draft.ts'
+import {
+  attachmentDraftFields,
+  attachmentFailureCopy,
+  ImageKey,
+  isUploading,
+  PickedImages,
+} from './attachment-draft.ts'
+import { inputRetry } from './input-retry.ts'
 import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
 
@@ -21,10 +28,12 @@ const Reason = WorkspaceError.fields.reason
 
 export const NewChatMessage = UiSchema.TaggedEnum({
   EditedDraft: { text: Schema.String },
-  PickedAttachments: { files: SelectedFiles },
-  UploadedAttachments: { attachments: Schema.Array(InputAttachment) },
-  FailedAttachments: { reason: Reason },
-  RemovedAttachment: { attachmentId: AttachmentId },
+  AddedImages: { images: PickedImages },
+  UploadedImage: { key: ImageKey, attachment: InputAttachment },
+  FailedImage: { key: ImageKey, reason: Reason },
+  RemovedImage: { key: ImageKey },
+  DraggedFilesIn: {},
+  DraggedFilesOut: {},
   SubmittedDraft: { newInputId: InputId },
   SucceededCreate: { id: ThreadId, inputId: InputId },
   FailedCreate: { inputId: InputId, reason: Reason },
@@ -40,10 +49,11 @@ export const NewChatMessage = UiSchema.TaggedEnum({
 
 export const NewChatModel = Schema.Struct({
   text: Schema.String,
-  inputId: Schema.NullOr(InputId),
+  submitted: Schema.NullOr(CreateThread),
   sending: Schema.Boolean,
   ...attachmentDraftFields,
   error: Schema.NullOr(Reason),
+  draggingFiles: Schema.Boolean,
   open: Schema.NullOr(Menu),
   search: Schema.String,
   project: Schema.NullOr(Schema.String),
@@ -157,8 +167,10 @@ export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
   }
 }
 
+export const retriedCreate = inputRetry(CreateThread)
+
 export const sendBlocked = (model: NewChatModel, available: boolean) =>
-  !available || model.sending || model.uploading || model.text.trim().length === 0
+  !available || model.sending || isUploading(model) || model.text.trim().length === 0
 
 export const orderedBranches = (checkout: ProjectCheckout, base: string | null) =>
   base === null

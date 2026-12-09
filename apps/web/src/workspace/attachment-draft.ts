@@ -1,18 +1,45 @@
-import type { InputId } from '@harness/contracts/ids'
-import { attachmentCountLimit, InputAttachment } from '@harness/contracts/input-attachment'
-import { AttachmentRejection } from '@harness/contracts/input-attachment'
+import {
+  AttachmentRejection,
+  attachmentCountLimit,
+  attachmentSizeLimit,
+  ImageMediaType,
+  InputAttachment,
+} from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Array, Equivalence, Schema } from 'effect'
+import { UiSchema } from 'effect/ui'
+
+type Reason = WorkspaceError['reason']
+
+export const ImageKey = Schema.NonEmptyString.pipe(Schema.brand('ImageKey'))
+
+export type ImageKey = typeof ImageKey.Type
+
+const PickedImage = Schema.Struct({
+  key: ImageKey,
+  file: Schema.instanceOf(File),
+})
+
+type PickedImage = typeof PickedImage.Type
+
+export const PickedImages = Schema.Array(PickedImage)
+
+export const DraftImage = UiSchema.TaggedEnum({
+  Uploading: PickedImage.fields,
+  Uploaded: { ...PickedImage.fields, attachment: InputAttachment },
+})
+
+export type DraftImage = typeof DraftImage.Type
 
 export const attachmentDraftFields = {
-  attachments: Schema.Array(InputAttachment),
-  uploading: Schema.Boolean,
-  uploadError: Schema.NullOr(WorkspaceError.fields.reason),
+  images: Schema.Array(DraftImage),
+  uploadErrors: Schema.Array(WorkspaceError.fields.reason),
 }
 
-export const SelectedFiles = Schema.Array(Schema.instanceOf(File))
+export const emptyAttachments = { images: [], uploadErrors: [] }
 
-export const emptyAttachments = { attachments: [], uploading: false, uploadError: null }
+export const pickedImages = (files: ReadonlyArray<File>): ReadonlyArray<PickedImage> =>
+  files.map((file) => ({ key: ImageKey.make(crypto.randomUUID()), file }))
 
 export const attachmentFailureCopy: Record<AttachmentRejection, string> = {
   InvalidAttachmentType: 'Attach a PNG, JPEG, GIF, or WebP image.',
@@ -23,34 +50,123 @@ export const attachmentFailureCopy: Record<AttachmentRejection, string> = {
   QuestionAttachmentsUnsupported: 'Answer the pending question without attachments.',
 }
 
-export const uploadFailureText = (reason: WorkspaceError['reason'] | null) => {
-  if (reason === null) {
-    return undefined
-  }
-
-  return Schema.is(AttachmentRejection)(reason)
+const uploadFailureCopy = (reason: Reason) =>
+  Schema.is(AttachmentRejection)(reason)
     ? attachmentFailureCopy[reason]
     : 'Could not upload the images. Select them again to retry.'
+
+export const uploadFailureText = (reasons: ReadonlyArray<Reason>) =>
+  reasons.length === 0 ? undefined : Array.dedupe(reasons.map(uploadFailureCopy)).join(' ')
+
+type AttachmentDraft = {
+  readonly images: ReadonlyArray<DraftImage>
+  readonly uploadErrors: ReadonlyArray<Reason>
+  readonly sending: boolean
+  readonly error: Reason | null
 }
 
-export const uploadedImages = (
-  draft: { readonly attachments: ReadonlyArray<InputAttachment>; readonly inputId: InputId | null },
-  uploaded: ReadonlyArray<InputAttachment>,
-) => {
-  const attachments = Array.from(
-    new Map(
-      [...draft.attachments, ...uploaded].map((attachment) => [attachment.id, attachment]),
-    ).values(),
-  )
+export const isUploading = (draft: Pick<AttachmentDraft, 'images'>) =>
+  draft.images.some(DraftImage.is('Uploading'))
 
-  if (attachments.length > attachmentCountLimit) {
-    return { ...draft, uploading: false, uploadError: 'TooManyAttachments' as const }
+export const isFull = (draft: Pick<AttachmentDraft, 'images'>) =>
+  draft.images.length >= attachmentCountLimit
+
+export const attachmentIds = (draft: Pick<AttachmentDraft, 'images'>) =>
+  draft.images.flatMap((image) => (image._tag === 'Uploaded' ? [image.attachment.id] : []))
+
+export const limitNotice = (draft: Pick<AttachmentDraft, 'images'>) =>
+  isFull(draft) ? attachmentFailureCopy.TooManyAttachments : undefined
+
+const rejection = (file: File, count: number): AttachmentRejection | undefined => {
+  if (file.type !== '' && !Schema.is(ImageMediaType)(file.type)) {
+    return 'InvalidAttachmentType'
   }
+
+  if (file.size > attachmentSizeLimit) {
+    return 'AttachmentTooLarge'
+  }
+
+  return count >= attachmentCountLimit ? 'TooManyAttachments' : undefined
+}
+
+const sameAttachments = Array.makeEquivalence(Equivalence.String)
+
+const withImages = <D extends AttachmentDraft>(draft: D, images: ReadonlyArray<DraftImage>): D => ({
+  ...draft,
+  images,
+  error: sameAttachments(attachmentIds(draft), attachmentIds({ images })) ? draft.error : null,
+  uploadErrors: isFull({ images })
+    ? draft.uploadErrors
+    : draft.uploadErrors.filter((reason) => reason !== 'TooManyAttachments'),
+})
+
+export const addedImages = <D extends AttachmentDraft>(
+  draft: D,
+  picked: ReadonlyArray<PickedImage>,
+) => {
+  if (draft.sending || picked.length === 0) {
+    return { draft, uploads: [] }
+  }
+
+  const uploads: Array<PickedImage> = []
+  const rejections: Array<AttachmentRejection> = []
+
+  for (const image of picked) {
+    const rejected = rejection(image.file, draft.images.length + uploads.length)
+
+    if (rejected === undefined) {
+      uploads.push(image)
+    } else {
+      rejections.push(rejected)
+    }
+  }
+
+  const added = withImages(draft, [...draft.images, ...uploads.map(DraftImage.Uploading)])
+  const earlier = isUploading(draft) ? added.uploadErrors : []
 
   return {
-    attachments,
-    inputId: attachments.length === draft.attachments.length ? draft.inputId : null,
-    uploading: false,
-    uploadError: null,
+    draft: { ...added, uploadErrors: Array.dedupe([...earlier, ...rejections]) },
+    uploads,
   }
+}
+
+export const uploadedImage = <D extends AttachmentDraft>(
+  draft: D,
+  key: ImageKey,
+  attachment: InputAttachment,
+): D =>
+  draft.images.some((image) => image.key === key)
+    ? withImages(
+        draft,
+        Array.dedupeWith(
+          draft.images.map((image) =>
+            image.key === key ? DraftImage.Uploaded({ key, file: image.file, attachment }) : image,
+          ),
+          (first, second) =>
+            first.key === second.key ||
+            (first._tag === 'Uploaded' &&
+              second._tag === 'Uploaded' &&
+              first.attachment.id === second.attachment.id),
+        ),
+      )
+    : draft
+
+export const removedImage = <D extends AttachmentDraft>(draft: D, key: ImageKey): D =>
+  withImages(
+    draft,
+    draft.images.filter((image) => image.key !== key),
+  )
+
+export const failedImage = <D extends AttachmentDraft>(
+  draft: D,
+  key: ImageKey,
+  reason: Reason,
+): D => {
+  if (!draft.images.some((image) => image.key === key)) {
+    return draft
+  }
+
+  const failed = removedImage(draft, key)
+
+  return { ...failed, uploadErrors: Array.dedupe([...failed.uploadErrors, reason]) }
 }

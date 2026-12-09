@@ -1,11 +1,15 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
+import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { noModelPreferences } from '../../settings/model-preferences.ts'
+import { ImageKey } from '../attachment-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
+import { UploadImage } from './Composer.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
 
 const choices: NewChat = {
@@ -83,4 +87,127 @@ test('creates the chat at the saved Fast speed when the server default is Standa
   expect(story.pending.map(({ command }) => command.args)).toMatchObject([
     { model: 'sol', thinking: 'low', speed: 'fast' },
   ])
+})
+
+test('waits for the last upload after another fails and creates the chat with the uploaded image', () => {
+  const failed = new File(['failed'], 'failed.png', { type: 'image/png' })
+  const kept = new File(['kept'], 'kept.png', { type: 'image/png' })
+
+  const story = Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+
+  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+
+  story.send(
+    NewChatMessage.AddedImages({
+      images: [
+        { key: ImageKey.make('failed'), file: failed },
+        { key: ImageKey.make('kept'), file: kept },
+      ],
+    }),
+  )
+
+  story
+    .expectExact(UploadImage, UploadImage)
+    .fail(UploadImage, new WorkspaceError({ reason: 'Unavailable' }))
+    .keepPending(UploadImage)
+
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('blocked') }))
+
+  story.expectExact(UploadImage).resolve(UploadImage, imageAttachment)
+
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
+
+  story.expectExact(CreateThread)
+
+  expect(story.pending.map(({ command }) => command.args)).toMatchObject([
+    { attachmentIds: [imageAttachment.id] },
+  ])
+})
+
+const startedChat = (loaded: ProjectCheckout) =>
+  Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
+    .loaded('newChat', choices)
+    .loaded('checkout', loaded)
+
+const failedCreate = (story: ReturnType<typeof startedChat>, newInputId: string) => {
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make(newInputId) }))
+
+  story.expectExact(CreateThread)
+
+  const args = story.pending.at(-1)?.command.args
+
+  story.fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+
+  return args
+}
+
+test('creates the chat with a fresh input ID after the project changes', () => {
+  const story = startedChat(checkout)
+  const create = (newInputId: string) => failedCreate(story, newInputId)
+
+  story.send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+
+  const sent = create('first')
+  const retried = create('second')
+
+  story
+    .send(NewChatMessage.AddedProject({ project: { name: 'other', path: '/other' } }))
+    .loaded('checkout', { ...checkout, project: '/other' })
+
+  const moved = create('third')
+
+  expect([sent, retried, moved]).toMatchObject([
+    { inputId: 'first', project: '/fixture' },
+    { inputId: 'first', project: '/fixture' },
+    { inputId: 'third', project: '/other' },
+  ])
+})
+
+test('creates the chat with a fresh input ID after only the branch changes', () => {
+  const story = startedChat({ ...checkout, current: 'main', branches: ['main', 'audit', 'fix'] })
+
+  story
+    .send(NewChatMessage.EditedDraft({ text: 'Hello' }))
+    .send(NewChatMessage.PickedCheckout({ value: 'worktree:new' }))
+    .send(NewChatMessage.PickedCheckout({ value: 'branch:audit' }))
+
+  const sent = failedCreate(story, 'first')
+
+  story.send(NewChatMessage.PickedCheckout({ value: 'branch:fix' }))
+
+  expect([sent, failedCreate(story, 'second')]).toMatchObject([
+    { inputId: 'first', checkout: { _tag: 'Branch', branch: 'audit' } },
+    { inputId: 'second', checkout: { _tag: 'Branch', branch: 'fix' } },
+  ])
+})
+
+test('ends the drag over the new chat when the images drop', () => {
+  const story = Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+    .send(NewChatMessage.DraggedFilesIn())
+    .send(
+      NewChatMessage.AddedImages({
+        images: [
+          { key: ImageKey.make('dropped'), file: new File(['d'], 'd.png', { type: 'image/png' }) },
+        ],
+      }),
+    )
+    .keepPending(UploadImage)
+
+  expect(story.model.draggingFiles).toBe(false)
 })
