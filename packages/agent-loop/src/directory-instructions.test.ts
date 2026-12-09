@@ -5,10 +5,13 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, Layer, Schema, Stream } from 'effect'
+import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 
 import {
+  assistantText,
   exec,
+  hold,
+  loopScenario,
   responseEnded,
   runWithLoop,
   scriptedProvider,
@@ -17,6 +20,7 @@ import {
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { DirectoryInstructions } from './directory-instructions.ts'
+import { ProviderError } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
 import { defineTool, ToolFailure, ToolWorkingDirectory } from './tool-registry.ts'
@@ -52,6 +56,10 @@ const scenario = async () => {
   await writeFile(join(root, 'packages', 'app', 'AGENTS.md'), 'App rule\n')
 
   await writeFile(join(outside, 'AGENTS.md'), 'Outside rule\n')
+
+  await mkdir(join(root, 'packages', 'large'), { recursive: true })
+
+  await writeFile(join(root, 'packages', 'large', 'AGENTS.md'), `${'a'.repeat(32 * 1024)}tail`)
 
   await symlink(outside, join(root, 'linked'))
 
@@ -158,4 +166,151 @@ test('sends loaded instructions as a note after the tool results', () => {
     _tag: 'RunNote',
     text: note('packages/app/AGENTS.md', 'New rule', true),
   })
+})
+
+test('truncates an instruction file at 32 KiB and points to the full file', async () => {
+  const found = await Effect.runPromise(
+    Effect.flatMap(DirectoryInstructions, (instructions) =>
+      instructions.find(root, ['packages/large/index.ts']),
+    ).pipe(Effect.provide(DirectoryInstructions.layer), Effect.provide(BunServices.layer)),
+  )
+
+  expect(found).toEqual([
+    {
+      path: 'packages/large/AGENTS.md',
+      text: `${'a'.repeat(32 * 1024)}\n\n[Truncated at 32 KiB. Read packages/large/AGENTS.md for the rest.]`,
+    },
+  ])
+})
+
+test('loads instructions for tool results that a resumed run sends after a restart', async () => {
+  const database = join(root, 'resume.sqlite')
+  const waiting = Deferred.makeUnsafe<void>()
+
+  await mkdir(join(root, 'packages', 'resumed'), { recursive: true })
+
+  await writeFile(join(root, 'packages', 'resumed', 'AGENTS.md'), 'Resumed rule\n')
+
+  const look = defineTool({
+    name: 'look',
+    description: 'Look at a file.',
+    inputSchema: Schema.Struct({ path: Schema.String }),
+    lockMode: 'shared',
+    fileOperations: ({ path }) => [{ operation: 'Read', path }],
+    run: () => Effect.succeed('seen'),
+  })
+
+  const before = scriptedProvider(
+    [
+      () =>
+        Stream.make(
+          exec('first', "await tools.look({ path: 'packages/resumed/main.ts' })"),
+          responseEnded('ToolUse'),
+        ),
+      () => hold(waiting),
+    ],
+    [wideModel],
+  )
+
+  await Effect.runPromise(
+    loopScenario(
+      before.layer,
+      [look],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+
+        yield* loop.submit(thread, 'Inspect the app', 'FollowUp')
+
+        yield* Effect.forkScoped(loop.run(thread))
+
+        yield* Deferred.await(waiting)
+      }),
+      database,
+      ToolWorkingDirectory.layer(root),
+    ).pipe(Effect.timeout('30 seconds')),
+  )
+
+  const after = scriptedProvider([stop], [wideModel])
+
+  await Effect.runPromise(
+    loopScenario(
+      after.layer,
+      [look],
+      Effect.flatMap(AgentLoop, (loop) => loop.run(thread)),
+      database,
+      ToolWorkingDirectory.layer(root),
+      undefined,
+      DirectoryInstructions.layer.pipe(Layer.provide(BunServices.layer)),
+    ).pipe(Effect.timeout('30 seconds')),
+  )
+
+  expect(after.requests[0]?.messages.at(-1)).toEqual({
+    _tag: 'RunNote',
+    text: note('packages/resumed/AGENTS.md', 'Resumed rule'),
+  })
+})
+
+test('sends the instructions again when an overflow compaction cuts their delivery', async () => {
+  await mkdir(join(root, 'packages', 'compact'), { recursive: true })
+
+  await writeFile(join(root, 'packages', 'compact', 'AGENTS.md'), 'Compact rule\n')
+
+  const look = defineTool({
+    name: 'look',
+    description: 'Look at a file.',
+    inputSchema: Schema.Struct({ path: Schema.String }),
+    lockMode: 'shared',
+    fileOperations: ({ path }) => [{ operation: 'Read', path }],
+    run: () => Effect.succeed('seen'),
+  })
+
+  const provider = scriptedProvider(
+    [
+      () =>
+        Stream.make(
+          exec('first', "await tools.look({ path: 'packages/compact/a.ts' })"),
+          responseEnded('ToolUse'),
+        ),
+      () =>
+        Stream.make(
+          assistantText(`long answer ${'x'.repeat(4000)}`),
+          exec('second', "await tools.look({ path: 'packages/compact/b.ts' })"),
+          responseEnded('ToolUse'),
+        ),
+      () =>
+        Stream.fail(new ProviderError({ reason: 'ContextOverflow', message: 'Fixture overflow.' })),
+      stop,
+    ],
+    [wideModel],
+  )
+
+  const loaded = await runWithLoop(
+    provider.layer,
+    [look],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Inspect the compact package', 'FollowUp')
+
+      yield* loop.run(thread)
+
+      return (yield* store.read(thread)).flatMap((event) =>
+        event._tag === 'InstructionsLoaded' || event._tag === 'HistoryCompacted'
+          ? [event._tag]
+          : [],
+      )
+    }),
+    undefined,
+    ToolWorkingDirectory.layer(root),
+    undefined,
+    DirectoryInstructions.layer.pipe(Layer.provide(BunServices.layer)),
+  )
+
+  expect(loaded).toEqual(['InstructionsLoaded', 'HistoryCompacted', 'InstructionsLoaded'])
+
+  expect(provider.requestAt(3).messages.slice(-2)).toEqual([
+    expect.objectContaining({ _tag: 'ToolResult' }),
+    { _tag: 'RunNote', text: note('packages/compact/AGENTS.md', 'Compact rule') },
+  ])
 })

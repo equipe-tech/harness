@@ -14,11 +14,11 @@ The history must stay provider-neutral and reconstructible, as [ADR-0011](0011-k
 
 ## Decision
 
-Before the loop continues a run after tool calls, it appends an `InstructionsLoaded` event with the text of each new or changed `AGENTS.md` below the working directory on the paths of completed tool calls. The request projection turns the event into a run note after those tool results.
+Before each model request, after any compaction, the loop appends an `InstructionsLoaded` event with the text of each new or changed `AGENTS.md` below the working directory on the paths of completed tool calls. The request projection turns the event into a run note after those tool results. The step is idempotent, so a continuation, a resumed run after a restart, and a retry after a compaction all reach it.
 
 1. The touched paths are the file operations that tools declare for completed calls, direct and nested, from the first entry that the latest compaction keeps. Today `read` and `apply_patch` declare file operations.
 2. For each path, the loop takes each directory strictly below the working directory down to the path, outer first, and reads its `AGENTS.md`. Paths are resolved with symlinks, and a directory or file outside the working directory loads nothing.
-3. The event stores each file as its path relative to the working directory, its text, and whether an earlier event of the same context carried other text.
+3. The event stores each file as its path relative to the working directory, its text, and whether an earlier event of the same context carried other text. The loop reads at most 32 KiB of a file. A longer file ends with a line that names the file to read for the rest.
 4. A file whose text equals the latest delivery in the current context is skipped. A compaction that cuts a delivery makes the file eligible again.
 5. The note states that each file applies to its directory and below, adds to the project instructions, and does not approve actions that already ran.
 6. The timeline shows the event as a work step that names the loaded paths.
@@ -33,7 +33,9 @@ Before the loop continues a run after tool calls, it appends an `InstructionsLoa
 
 The model receives the rules of a package when it first reads or changes a file there, and again after the file changes or a compaction removes it. The note arrives after the tool ran, so it cannot change a call that already happened. Commands that `exec_command` runs load nothing, because the loop does not parse shell commands.
 
-Each continuation reads the `AGENTS.md` of every touched directory in the current context. The event stores full file text, and the file size has no limit, as for the system prompt.
+Each request reads the `AGENTS.md` of every touched directory in the current context. The event stores at most 32 KiB of text for each file, and the number of files grows with the depth of the touched paths.
+
+A deleted `AGENTS.md` stays in the context until a compaction cuts its delivery. The loop records no withdrawal, because a missing file and a failed read look the same to it.
 
 ## References
 

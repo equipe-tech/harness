@@ -8,12 +8,22 @@ import { callKey } from './cell-collection.ts'
 import { responseEntries } from './history-summary.ts'
 import type { FileOperations } from './history-summary.ts'
 import { latestCompaction } from './thread-projections.ts'
-import type { ThreadStore } from './thread-store.ts'
+import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import type { ToolWorkingDirectory } from './tool-registry.ts'
 
 type FoundInstructions = Omit<InstructionFile, 'changed'>
 
 const instructionFileName = 'AGENTS.md'
+
+const instructionByteLimit = 32 * 1024
+
+const boundedText = (bytes: Uint8Array, path: string) => {
+  const text = new TextDecoder().decode(bytes.subarray(0, instructionByteLimit))
+
+  return bytes.length > instructionByteLimit
+    ? `${text.replace(/\uFFFD$/u, '')}\n\n[Truncated at 32 KiB. Read ${path} for the rest.]`
+    : text
+}
 
 const inside = (root: string, path: string) => path === root || path.startsWith(`${root}${sep}`)
 
@@ -64,14 +74,25 @@ export class DirectoryInstructions extends Context.Service<
       const readInstructions = (root: string, directory: string) => {
         const file = join(directory, instructionFileName)
 
+        const path = relative(root, file).split(sep).join('/')
+
         return fs.realPath(file).pipe(
           Effect.flatMap((real) =>
             inside(root, real)
-              ? Effect.map(fs.readFileString(real), (text) =>
-                  Option.some({
-                    path: relative(root, file).split(sep).join('/'),
-                    text: text.replace(/^\uFEFF/u, ''),
-                  }),
+              ? Effect.scoped(
+                  Effect.flatMap(fs.open(real), (handle) =>
+                    handle.readAlloc(instructionByteLimit + 1),
+                  ),
+                ).pipe(
+                  Effect.map((bytes) =>
+                    Option.some({
+                      path,
+                      text: boundedText(
+                        Option.getOrElse(bytes, () => new Uint8Array()),
+                        path,
+                      ),
+                    }),
+                  ),
                 )
               : Effect.succeedNone,
           ),
@@ -176,6 +197,12 @@ const loadWith =
         ? [yield* store.append(threadId, { _tag: 'InstructionsLoaded', runId, files })]
         : []
     })
+
+export type InstructionLoader = (
+  threadId: ThreadId,
+  runId: RunId,
+  events: ReadonlyArray<ThreadEvent>,
+) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
 
 export const instructionLoader = (
   store: ThreadStore['Service'],

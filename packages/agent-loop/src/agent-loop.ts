@@ -101,6 +101,7 @@ export class AgentLoop extends Context.Service<
         fileOperations,
         attachments?.read,
         accounts,
+        loadInstructions,
       )
 
       const imageInput = Option.exists(model, (capability) => capability.imageInput)
@@ -299,9 +300,7 @@ export class AgentLoop extends Context.Service<
                 })
 
                 if (step._tag === 'Continue') {
-                  const loaded = yield* loadInstructions(threadId, run.id, history)
-
-                  return yield* openResponse(run, [...history, ...loaded], step.input, {
+                  return yield* openResponse(run, history, step.input, {
                     ...firstRequest,
                     retries: retriesAfter(ended, phase.retries),
                   })
