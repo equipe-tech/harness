@@ -44,7 +44,9 @@ export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>
     return [
       {
         sequence: prompt.sequence,
-        prompt: preview(prompt.text),
+        prompt:
+          preview(prompt.text) ||
+          preview((prompt.attachments ?? []).map(({ name }) => name).join(', ')),
         reply: reply === undefined ? null : preview(reply.text),
       },
     ]

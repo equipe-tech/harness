@@ -33,6 +33,10 @@ Store image bytes in a private content-addressed directory next to the canonical
 
 Back up the attachment directory with the thread database. The store keeps completed uploads even if the client never submits them. This decision does not define garbage collection.
 
+## Later clarification
+
+2026-12-08: Input can carry images without text. `SubmitThreadInput` and `CreateThread` accept blank text when the input has at least one attachment ID. Blank text without an attachment, the length limit, the attachment limit, and the question answer rules stay as before. The CLI sends blank text when `--attach` is given without a prompt. Claude and Codex requests then carry the images without a text part. When Claude cannot import structured history and replays several messages as labeled text, the image-only message gets a `USER:` role label before its images, which is a label and not a prompt. When the request projection withholds every image of such an input, the omission note is the whole text. Harness never writes a prompt for the user. Compaction and recall already name the files, the thread title falls back to `Untitled thread`, and the turn navigator names the images.
+
 ## References
 
 - [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md) defines provider session reuse and history import.

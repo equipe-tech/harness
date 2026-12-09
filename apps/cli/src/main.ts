@@ -5,7 +5,11 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { attachmentCountLimit } from '@harness/contracts/input-attachment'
 import type { AccountChoice } from '@harness/contracts/provider-account'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
-import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import {
+  hasInputContent,
+  threadInputLength,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import type { ModelChoice, ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Option, Schema } from 'effect'
 import { Argument, Command, Flag } from 'effect/cli'
@@ -217,44 +221,44 @@ const resumeThread = Effect.fnUntraced(function* (
   }).pipe(explainThreadErrors(detail.cwd))
 })
 
-const validPrompt = (args: ThreadArguments) => {
-  const text = args.prompt
-
-  if (Option.isSome(text) && !text.value.trim()) {
-    return Effect.fail(new CommandError({ message: 'The prompt must not be empty.' }))
-  }
-
-  if (Option.isSome(text) && text.value.length > threadInputLength) {
-    return Effect.fail(
-      new CommandError({ message: `The prompt exceeds ${threadInputLength} characters.` }),
-    )
-  }
-
-  if (Option.isNone(text) && args.attach.length > 0) {
-    return Effect.fail(new CommandError({ message: 'Supply a prompt with --attach.' }))
-  }
-
-  return Effect.succeed(text)
-}
+type ThreadRequest =
+  | { readonly _tag: 'Follow'; readonly thread: string }
+  | { readonly _tag: 'Submit'; readonly thread: Option.Option<string>; readonly text: string }
 
 const validRequest = Effect.fnUntraced(function* (args: ThreadArguments) {
-  const text = yield* validPrompt(args)
+  const text = Option.getOrElse(args.prompt, () => '')
 
-  if (Option.isNone(text) && Option.isNone(args.thread)) {
+  if (text.length > threadInputLength) {
+    return yield* new CommandError({
+      message: `The prompt exceeds ${threadInputLength} characters.`,
+    })
+  }
+
+  if (hasInputContent(text, args.attach.length)) {
+    return { _tag: 'Submit', thread: args.thread, text } satisfies ThreadRequest
+  }
+
+  if (Option.isSome(args.prompt)) {
+    return yield* new CommandError({ message: 'The prompt must not be empty.' })
+  }
+
+  if (Option.isNone(args.thread)) {
     return yield* new CommandError({ message: 'Supply a prompt or --thread <id>.' })
   }
 
-  return { text, thread: args.thread }
+  return { _tag: 'Follow', thread: args.thread.value } satisfies ThreadRequest
 })
 
-const openThread = (
-  args: ThreadArguments,
-  request: Effect.Success<ReturnType<typeof validRequest>>,
-) =>
-  Option.match(request.thread, {
-    onSome: (thread) => resumeThread(args, thread, request.text),
-    onNone: () => createThread(args, Option.getOrThrow(request.text)),
+const openThread = (args: ThreadArguments, request: ThreadRequest) => {
+  if (request._tag === 'Follow') {
+    return resumeThread(args, request.thread, Option.none())
+  }
+
+  return Option.match(request.thread, {
+    onSome: (thread) => resumeThread(args, thread, Option.some(request.text)),
+    onNone: () => createThread(args, request.text),
   })
+}
 
 const run = Command.make('harness', parameters, (args) =>
   Effect.gen(function* () {

@@ -87,7 +87,7 @@ const messageInput = (
             message.attachments.length === 0
               ? message.text
               : [
-                  { type: 'input_text', text: message.text },
+                  ...(/\S/u.test(message.text) ? [{ type: 'input_text', text: message.text }] : []),
                   ...message.attachments.map((attachment) => ({
                     type: 'input_image',
                     image_url: `data:${attachment.mediaType};base64,${images(attachment)}`,

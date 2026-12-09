@@ -130,6 +130,34 @@ test('waits for the last upload after another fails and creates the chat with th
   ])
 })
 
+test('creates the chat from an image without text', () => {
+  const image = new File(['image'], 'chart.png', { type: 'image/png' })
+
+  const story = Story.start(NewChatNoDeps, {
+    project: null,
+    live: true,
+    models: noModelPreferences,
+  })
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('empty') }))
+
+  story.expectNone()
+
+  story.send(NewChatMessage.AddedImages({ images: [{ key: ImageKey.make('chart'), file: image }] }))
+
+  story.expectExact(UploadImage).resolve(UploadImage, imageAttachment)
+
+  story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
+
+  story.expectExact(CreateThread)
+
+  expect(story.pending.map(({ command }) => command.args)).toMatchObject([
+    { inputId: 'input', text: '', attachmentIds: [imageAttachment.id] },
+  ])
+})
+
 const startedChat = (loaded: ProjectCheckout) =>
   Story.start(NewChatNoDeps, {
     project: null,

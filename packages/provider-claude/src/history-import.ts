@@ -19,6 +19,9 @@ type ReplayFrame =
 
 export const textBlock = (text: string): Text => ({ type: 'text', text })
 
+const hasText = (message: UserMessage) =>
+  message.attachments.length === 0 || /\S/u.test(message.text)
+
 const imageBlocks = (message: UserMessage, images: RequestImages): ReadonlyArray<UserBlock> =>
   message.attachments.map((attachment) => ({
     type: 'image',
@@ -26,7 +29,7 @@ const imageBlocks = (message: UserMessage, images: RequestImages): ReadonlyArray
   }))
 
 export const userBlocks = (message: UserMessage, images: RequestImages) => [
-  textBlock(message.text),
+  ...(hasText(message) ? [textBlock(message.text)] : []),
   ...imageBlocks(message, images),
 ]
 

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
+import { imageAttachment } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { turnPreviews } from './turns.ts'
 
 const message = (sequence: number, role: 'User' | 'Assistant', text: string) =>
@@ -20,5 +21,18 @@ test('previews each turn with its prompt and the last reply of the turn', () => 
   expect(turnPreviews(timeline)).toEqual([
     { sequence: 2, prompt: 'Fix the rounding.', reply: 'It rounds once now.' },
     { sequence: 6, prompt: 'Ship it.', reply: null },
+  ])
+})
+
+test('names the images of a turn that has no text', () => {
+  const timeline: ThreadDetail['timeline'] = [
+    {
+      ...message(1, 'User', ''),
+      attachments: [imageAttachment, { ...imageAttachment, name: 'chart.png' }],
+    },
+  ]
+
+  expect(turnPreviews(timeline)).toEqual([
+    { sequence: 1, prompt: 'calibration.png, chart.png', reply: null },
   ])
 })

@@ -647,6 +647,11 @@ const rejectsImage = (blocks: ReadonlyArray<Json>) => {
 
 const userContent = (frame: Frame) => frame.message?.content ?? []
 
+const imagesOnly = (blocks: ReadonlyArray<Json>) =>
+  blocks.length > 0 && blocks.every((block) => isSome(parseImage(block)))
+    ? `${blocks.length} images, no text`
+    : undefined
+
 const receiveUser = (frame: Frame) => {
   const blocks = userContent(frame)
 
@@ -667,7 +672,7 @@ const receiveUser = (frame: Frame) => {
 
   const content = getOrUndefined(parseUser(blocks[0]))
   const tool = getOrUndefined(parseToolResult(blocks[0]))
-  const input = content?.text ?? (tool && toolResultText(tool.content))
+  const input = content?.text ?? (tool && toolResultText(tool.content)) ?? imagesOnly(blocks)
 
   if (tool) {
     record({ importedToolResult: tool })

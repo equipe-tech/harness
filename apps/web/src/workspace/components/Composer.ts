@@ -5,6 +5,7 @@ import {
   InputAttachment,
 } from '@harness/contracts/input-attachment'
 import {
+  hasInputContent,
   SubmitThreadInput,
   threadInputLength,
   WorkspaceError,
@@ -20,7 +21,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
-import { isFull, isUploading } from '../attachment-draft.ts'
+import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, ImageKey } from '../attachment-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
@@ -399,7 +400,9 @@ const liveComposer = <M>(
         controls.images,
         [
           controls.running ||
-          (controls.stop !== undefined && controls.text.trim().length === 0 && !controls.sending)
+          (controls.stop !== undefined &&
+            !hasInputContent(controls.text, attachmentIds(controls.images).length) &&
+            !controls.sending)
             ? stopButton(h, {
                 stopping: controls.stopping,
                 primary: controls.running,

@@ -12,6 +12,7 @@ import { UiSchema } from 'effect/ui'
 import {
   attachmentDraftFields,
   attachmentFailureCopy,
+  hasSendableContent,
   ImageKey,
   isUploading,
   PickedImages,
@@ -170,7 +171,7 @@ export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
 export const retriedCreate = inputRetry(CreateThread)
 
 export const sendBlocked = (model: NewChatModel, available: boolean) =>
-  !available || model.sending || isUploading(model) || model.text.trim().length === 0
+  !available || model.sending || isUploading(model) || !hasSendableContent(model)
 
 export const orderedBranches = (checkout: ProjectCheckout, base: string | null) =>
   base === null

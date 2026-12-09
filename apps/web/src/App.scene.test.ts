@@ -297,6 +297,57 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
   })
 })
 
+test('keeps Stop for an open run until an image without text uploads, then sends it on Enter', () => {
+  const image = png('chart.png')
+  const stop = HtmlLocator.role('button', { name: 'Stop run' })
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+
+  const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
+    .expect(send)
+    .toBeAbsent()
+    .fire(draft, 'paste', { text: '', files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .expect(stop)
+    .toBeDisabled(false)
+    .expect(send)
+    .toBeAbsent()
+    .resolve(UploadImage, uploaded(image.name, 'd'))
+    .expect(send)
+    .toBeDisabled(false)
+    .expect(stop)
+    .toBeAbsent()
+    .keydown(draft, 'Enter')
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toEqual({
+    id,
+    inputId: expect.any(String),
+    text: '',
+    attachmentIds: [uploaded(image.name, 'd').id],
+  })
+})
+
+test('brings Stop back for an open run after the only image of a blank reply is removed', () => {
+  const image = png('chart.png')
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+
+  const view = scene({ ...thread, status: 'Failed', runId, imageInput: true })
+    .fire(draft, 'paste', { text: '', files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .resolve(UploadImage, uploaded(image.name, 'e'))
+    .expect(send)
+    .toBeDisabled(false)
+    .click(HtmlLocator.role('button', { name: 'Remove chart.png' }))
+    .expect(send)
+    .toBeAbsent()
+    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expectExact(CancelThreadRun)
+
+  expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
+})
+
 test('leaves a paste of text and an image to the message field', () => {
   scene({ ...thread, imageInput: true })
     .fire(draft, 'paste', { text: 'Q3 total', files: [png('cells.png')] })

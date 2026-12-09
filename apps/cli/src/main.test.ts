@@ -450,6 +450,49 @@ describe('an image attachment', () => {
   })
 })
 
+describe('an image without a prompt', () => {
+  const state = join(home, 'image-only')
+  const file = join(home, 'image-only.png')
+
+  let created: Awaited<ReturnType<typeof result>>
+  let continued: Awaited<ReturnType<typeof result>>
+  let blank: Awaited<ReturnType<typeof result>>
+  let blankWithImage: Awaited<ReturnType<typeof result>>
+
+  beforeAll(async () => {
+    await writeFile(file, imageUpload.bytes)
+
+    await withServer(state, {}, async () => {
+      created = await result(start(state, cwd, ['--model', 'claude-haiku-5-5', '--attach', file]))
+
+      const thread = threadFrom(created.err)
+
+      continued = await result(start(state, other, ['--thread', thread, '--attach', file]))
+
+      blank = await result(start(state, other, ['--thread', thread, '  ']))
+
+      blankWithImage = await result(
+        start(state, other, ['--thread', thread, '  ', '--attach', file]),
+      )
+    })
+  })
+
+  test('creates and continues a thread from an image with no prompt', () => {
+    expect(created).toMatchObject({ code: 0, out: '1 images, no text' })
+    expect(continued).toMatchObject({ code: 0, out: '1 images, no text' })
+  })
+
+  test('rejects a blank prompt unless it has an image', () => {
+    expect(blank).toMatchObject({
+      code: 1,
+      out: '',
+      err: expect.stringContaining('The prompt must not be empty.'),
+    })
+
+    expect(blankWithImage).toMatchObject({ code: 0, out: '1 images, no text' })
+  })
+})
+
 describe('a pending question', () => {
   const state = join(home, 'questions')
   const log = join(state, 'claude.ndjson')
