@@ -7,6 +7,7 @@ import type { IconName } from '#components/Icon'
 import type { DrawerContent } from './components/ComposerDrawer.ts'
 import type { Trigger } from './composer-trigger.ts'
 import { ChipTarget } from './message-draft.ts'
+import type { MessageDraft } from './message-draft.ts'
 
 export type FileSearch = AsyncResult.AsyncResult<ReadonlyArray<string>, WorkspaceError>
 
@@ -65,6 +66,13 @@ export const fileChip = (path: string) => ({
 })
 
 const searchable = (query: string) => query.length <= fileQueryLength
+
+const isFile = ChipTarget.is('File')
+
+export const withoutFileChips = (message: MessageDraft): MessageDraft =>
+  message.mentions.some(({ target }) => isFile(target))
+    ? { ...message, mentions: message.mentions.filter(({ target }) => !isFile(target)) }
+    : message
 
 export const fileQuery = (draft: { readonly trigger: Trigger; readonly sending: boolean }) =>
   draft.trigger._tag === 'Open' &&

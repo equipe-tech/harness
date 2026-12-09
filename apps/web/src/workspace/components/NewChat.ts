@@ -44,6 +44,7 @@ import {
   NewChatMessage,
   NewChatModel,
   checkoutChoice,
+  checkoutPick,
   chosenProject,
   closedMenu,
   failureCopy,
@@ -53,6 +54,7 @@ import {
   newChatDrawer,
   newChatFileSearch,
   newChatModel,
+  projectPick,
   retriedCreate,
   sendBlocked,
 } from '../new-chat-state.ts'
@@ -164,6 +166,11 @@ const NewChatDef = Html.component({
   queries,
 })
 
+const shownProject = ($: Parameters<typeof pickedFile>[0]) =>
+  AsyncResult.isSuccess($.queries.newChat)
+    ? chosenProject($.queries.newChat.value, $.model, $.props.project)
+    : $.model.project
+
 const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   if (value === 'add') {
     return $.evolve({ open: 'Project', search: '~/' })
@@ -178,7 +185,7 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
       : undefined
 
     if (folder?.added) {
-      return $.evolve({ ...closedMenu, project: path, base: null, worktree: null })
+      return $.evolve({ ...closedMenu, ...projectPick($.model, shownProject($), path) })
     }
 
     return $.evolve(closedMenu).run(
@@ -192,32 +199,9 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   }
 
   if (value?.startsWith('project:')) {
-    return $.evolve({
-      ...closedMenu,
-      project: value.slice('project:'.length),
-      base: null,
-      worktree: null,
-    })
-  }
+    const project = value.slice('project:'.length)
 
-  return $.evolve(closedMenu)
-})
-
-const pickedCheckout = NewChatDef.update('PickedCheckout', ($, { value }) => {
-  if (value === 'worktree:new') {
-    return $.evolve({
-      ...closedMenu,
-      newWorktree: (current) => !current || $.model.worktree !== null,
-      worktree: null,
-    })
-  }
-
-  if (value?.startsWith('existing:')) {
-    return $.evolve({ ...closedMenu, worktree: value.slice('existing:'.length) })
-  }
-
-  if (value?.startsWith('branch:')) {
-    return $.evolve({ ...closedMenu, base: value.slice('branch:'.length), worktree: null })
+    return $.evolve({ ...closedMenu, ...projectPick($.model, shownProject($), project) })
   }
 
   return $.evolve(closedMenu)
@@ -455,14 +439,12 @@ export const NewChatNoDeps = NewChatDef.make({
     PickedProject: pickedProject,
     AddedProject: ($, { project }) =>
       $.evolve({
-        project: project.path,
+        ...projectPick($.model, shownProject($), project.path),
         added: (added) => [...added.filter(({ path }) => path !== project.path), project],
-        base: null,
-        worktree: null,
         error: null,
       }),
     FailedAddProject: ($, { reason }) => $.evolve({ error: reason }),
-    PickedCheckout: pickedCheckout,
+    PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
     PickedModelSettings: ($, { settings }) =>
       $.model.sending ? $.model : $.evolve({ settings, error: null }),
   },
