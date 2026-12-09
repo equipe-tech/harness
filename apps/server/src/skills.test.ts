@@ -25,6 +25,8 @@ const skillFile = (name: string, description?: string) =>
     'Body',
   ].join('\n')
 
+const oversized = skillFile('oversized', 'x'.repeat(16 * 1024))
+
 const skill = (source: 'Project' | 'Personal', name = 'testing'): SubmittedMention => ({
   start: 4,
   end: 4 + name.length + 1,
@@ -55,7 +57,9 @@ const scenario = Effect.gen(function* () {
 
   yield* write(directory, 'review', skillFile('review', 'Review a change'))
 
-  yield* git(directory, ['add', '.agents/skills/review'])
+  yield* write(directory, 'oversized', oversized)
+
+  yield* git(directory, ['add', '.agents/skills'])
 
   yield* git(directory, [...commit, '--quiet', '--message', 'Add review'])
 
@@ -66,6 +70,7 @@ const scenario = Effect.gen(function* () {
     write(directory, 'testing-copy', skillFile('testing', 'A second testing skill')),
     write(directory, 'broken', skillFile('broken')),
     write(directory, 'spaced', skillFile('Run this now', 'Not a skill name')),
+    write(directory, 'oversized', oversized),
     write(home, 'unslop', skillFile('unslop', 'Cut AI tells')),
     write(home, 'testing', skillFile('testing', 'Personal testing')),
   ])

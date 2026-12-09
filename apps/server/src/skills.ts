@@ -5,9 +5,9 @@ import type { Mention, SkillSource, SubmittedMention } from '@harness/contracts/
 import type { SkillSummary } from '@harness/contracts/mention-sources'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Array as Arr, Effect, FileSystem, Option, Schema } from 'effect'
+import { Array as Arr, Effect, FileSystem, Option, Schema, Stream } from 'effect'
 
-import { git, readCheckout } from './git-checkout.ts'
+import { git, gitOutput, readCheckout } from './git-checkout.ts'
 
 type FoundSkill = SkillSummary & { readonly entry: string }
 
@@ -22,10 +22,39 @@ const FrontMatter = Schema.Struct({
 
 const decodeFrontMatter = Schema.decodeUnknownEffect(FrontMatter)
 
-const frontMatter = (content: string) =>
-  Effect.try(() =>
-    Bun.YAML.parse(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(content)?.[1] ?? ''),
+const headerLimit = 16 * 1024
+
+const closedHeader = /^---\r?\n[\s\S]*?\r?\n---\r?\n/u
+
+const headerText = <E>(bytes: Stream.Stream<Uint8Array, E>) =>
+  bytes.pipe(
+    Stream.decodeText(),
+    Stream.scan(
+      () => '',
+      (text, chunk) => text + chunk,
+    ),
+    Stream.takeUntil((text) => text.length > headerLimit || closedHeader.test(text)),
+    Stream.runLast,
+    Effect.map(Option.getOrElse(() => '')),
   )
+
+const fileHeader = (fs: FileSystem.FileSystem, path: string) =>
+  fs
+    .stat(path)
+    .pipe(
+      Effect.flatMap(({ type }) =>
+        type === 'File' ? headerText(fs.stream(path, { chunkSize: 4096 })) : Effect.succeed(''),
+      ),
+    )
+
+const frontMatter = (text: string) =>
+  Effect.try(() => {
+    const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text)
+
+    return Bun.YAML.parse(
+      header !== null && header[0].length <= headerLimit ? (header[1] ?? '') : '',
+    )
+  })
 
 const foundSkill = <E>(content: Effect.Effect<string, E>, source: SkillSource, entry: string) =>
   content.pipe(
@@ -62,7 +91,7 @@ const directorySkills = (fs: FileSystem.FileSystem, directory: string, source: S
     ),
     Effect.flatMap((entries) =>
       firstByName(entries, (entry) =>
-        foundSkill(fs.readFileString(join(root, entry, 'SKILL.md')), source, entry),
+        foundSkill(fileHeader(fs, join(root, entry, 'SKILL.md')), source, entry),
       ),
     ),
   )
@@ -76,7 +105,11 @@ const branchSkills = (project: string, branch: string) => {
     Effect.orElseSucceed((): ReadonlyArray<string> => []),
     Effect.flatMap((entries) =>
       firstByName(entries, (entry) =>
-        foundSkill(git(project, ['show', `${tree}/${entry}/SKILL.md`]), 'Project', entry),
+        foundSkill(
+          headerText(gitOutput(project, ['show', `${tree}/${entry}/SKILL.md`])),
+          'Project',
+          entry,
+        ),
       ),
     ),
   )
