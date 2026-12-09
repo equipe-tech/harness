@@ -82,6 +82,7 @@ export const startedChat = AppDef.update('StartedChat', ($) =>
     search: null,
     workerPanel: closedPanel,
     settings: null,
+    modelMenu: null,
   }),
 )
 

@@ -185,3 +185,17 @@ test('opens the model menu of the thread and removes the typed command', () => {
 
   expect([story.model.modelMenu, story.model.drafts[id]?.message.text]).toEqual([id, 'Use '])
 })
+
+const withModelMenu = () =>
+  Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+    .send(AppMessage.ChangedModelMenu({ id, open: true }))
+
+test('closes the thread model menu when New chat or another thread replaces the composer', () => {
+  expect([
+    withModelMenu().send(AppMessage.StartedChat()).model.modelMenu,
+    withModelMenu().send(AppMessage.PickedThread({ id: ThreadId.make('thread-other') })).model
+      .modelMenu,
+  ]).toEqual([null, null])
+})

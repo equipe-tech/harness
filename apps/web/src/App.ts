@@ -102,6 +102,7 @@ export const AppNoDeps = AppDef.make({
         threadOptions: false,
         workerPanel: closedPanel,
         settings: null,
+        modelMenu: null,
       }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
     StartedChat: startedChat,
     CreatedThread: ($, { id }) =>
