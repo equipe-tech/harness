@@ -177,6 +177,16 @@ const projectList = (
         .children(h.p.class('settings-row settings-row-empty').children('No projects yet.'))
 }
 
+const missingProjectText = (
+  projects: AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, WorkspaceError>,
+) => {
+  if (AsyncResult.isFailure(projects)) {
+    return 'Could not read the projects.'
+  }
+
+  return AsyncResult.isSuccess(projects) ? 'This project is no longer listed.' : null
+}
+
 const detailPage = (
   h: Html.H<Message>,
   path: string,
@@ -197,16 +207,7 @@ const detailPage = (
       h.h1.class('settings-title truncate').children(project?.name ?? ''),
     ),
     project === undefined
-      ? h.ul
-          .class('settings-rows')
-          .children(
-            statusRow(
-              h,
-              AsyncResult.isSuccess(projects) || AsyncResult.isFailure(projects)
-                ? 'This project is no longer listed.'
-                : null,
-            ),
-          )
+      ? h.ul.class('settings-rows').children(statusRow(h, missingProjectText(projects)))
       : ProjectDetail(h, {
           key: project.path,
           props: { live, project },

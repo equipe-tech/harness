@@ -25,7 +25,7 @@ const ProjectDetailMessage = UiSchema.TaggedEnum({
   Removed: {},
 })
 
-const ProjectDetailEvents = UiSchema.TaggedEnum({
+export const ProjectDetailEvents = UiSchema.TaggedEnum({
   RemovedProject: {},
 })
 
@@ -229,7 +229,7 @@ const removalDialog = (
       ),
   })
 
-const ProjectDetailNoDeps = Html.component({
+export const ProjectDetailNoDeps = Html.component({
   name: 'ProjectDetail',
   props: ProjectDetailProps,
   model: ProjectDetailModel,
