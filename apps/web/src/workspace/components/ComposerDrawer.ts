@@ -31,7 +31,7 @@ export type Drawer<M> = DrawerContent<M> & DrawerMessages<M> & { readonly active
 type KeyPress = { readonly key: string; readonly shift: boolean }
 
 export type FieldDrawer<M> = {
-  readonly list: string
+  readonly list: string | undefined
   readonly active: string | undefined
   readonly pressed: (press: KeyPress) => M | undefined
 }
@@ -82,10 +82,12 @@ const listId = <M>(h: Html.H<M>) => h.id('composer-drawer')
 
 const rowId = <M>(h: Html.H<M>, index: number) => h.id('composer-drawer-row', index)
 
+const listed = <M>(drawer: Drawer<M>) => rowsOf(drawer).length > 0
+
 export const fieldDrawer = <M>(h: Html.H<M>, drawer: Drawer<M> | undefined) =>
   drawer && {
-    list: listId(h),
-    active: rowsOf(drawer).length === 0 ? undefined : rowId(h, activeIndex(drawer)),
+    list: listed(drawer) ? listId(h) : undefined,
+    active: listed(drawer) ? rowId(h, activeIndex(drawer)) : undefined,
     pressed: pressedKey(drawer),
   }
 
@@ -113,7 +115,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
 export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
   const groups = drawer.groups.filter(({ rows }) => rows.length > 0)
 
-  if (groups.length === 0) {
+  if (!listed(drawer)) {
     return h.p
       .key('composer-drawer-empty')
       .class('composer-drawer composer-drawer-empty')
