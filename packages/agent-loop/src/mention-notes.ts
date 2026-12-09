@@ -8,7 +8,7 @@ const workerThreads = (target: MentionTarget) =>
     Worker: ({ thread }) => [thread],
   })
 
-const mentionNotes = (text: string, mentions: ReadonlyArray<Mention>) => {
+export const mentionNotes = (text: string, mentions: ReadonlyArray<Mention>) => {
   const references = mentions.flatMap(({ start, end, target }) =>
     workerThreads(target).map((thread) => ({
       thread,
@@ -25,10 +25,8 @@ const mentionNotes = (text: string, mentions: ReadonlyArray<Mention>) => {
   )
 }
 
-export const withMentionNotes = (text: string, mentions: ReadonlyArray<Mention>) => {
-  const notes = mentionNotes(text, mentions)
+export const appendNotes = (text: string, notes: ReadonlyArray<string>) =>
+  notes.length === 0 ? text : [text, ...notes].filter((part) => /\S/u.test(part)).join('\n\n')
 
-  return notes.length === 0
-    ? text
-    : [text, ...notes].filter((part) => /\S/u.test(part)).join('\n\n')
-}
+export const withMentionNotes = (text: string, mentions: ReadonlyArray<Mention>) =>
+  appendNotes(text, mentionNotes(text, mentions))

@@ -4,7 +4,7 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
 
-import { withMentionNotes } from './mention-notes.ts'
+import { appendNotes, mentionNotes } from './mention-notes.ts'
 
 const omission = '\n[excerpt omitted]\n'
 
@@ -21,20 +21,27 @@ export const clipExcerpt = (text: string, limit: number) => {
   return `${normalized.slice(0, head)}${omission}${normalized.slice(normalized.length - (room - head))}`
 }
 
-export const inputText = ({
-  text,
-  attachments,
-  mentions,
-}: {
-  readonly text: string
-  readonly attachments: ReadonlyArray<InputAttachment>
-  readonly mentions: ReadonlyArray<Mention>
-}) => {
-  const noted = withMentionNotes(text, mentions)
+export const inputText = (
+  {
+    text,
+    attachments,
+    mentions,
+  }: {
+    readonly text: string
+    readonly attachments: ReadonlyArray<InputAttachment>
+    readonly mentions: ReadonlyArray<Mention>
+  },
+  limit?: number,
+) => {
+  const body =
+    attachments.length === 0
+      ? text
+      : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${text}`
 
-  return attachments.length === 0
-    ? noted
-    : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${noted}`
+  return appendNotes(
+    limit === undefined ? body : clipExcerpt(body, limit),
+    mentionNotes(text, mentions),
+  )
 }
 
 export const jsonText = (value: Schema.Json) =>
