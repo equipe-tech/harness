@@ -157,12 +157,6 @@ const serve = Effect.fnUntraced(function* (database: string) {
     Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
   )
 
-  const execution = yield* Layer.build(
-    threadExecutionLayer(database, liveProviders, catalog).pipe(Layer.provide(BunServices.layer)),
-  )
-
-  yield* Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working))
-
   const server = yield* serveWorkspace({
     port,
     token: Redacted.make(token),
@@ -174,7 +168,12 @@ const serve = Effect.fnUntraced(function* (database: string) {
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
-    execution: Layer.succeedContext(execution),
+    execution: threadExecutionLayer(database, liveProviders, catalog).pipe(
+      Layer.tap((execution) =>
+        Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),
+      ),
+      Layer.provide(BunServices.layer),
+    ),
     creation: threadCreationLayer(liveProviders).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
