@@ -2,6 +2,8 @@ import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import {
+  chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -1190,5 +1192,66 @@ describe('browser pairing', () => {
 
   test('keeps the browser session across a server restart', () => {
     expect(restarted).toBe(200)
+  })
+})
+
+const keyFile = (state: string) => join(state, '.harness', 'threads.sqlite.session-key')
+
+const keyFileState = async (state: string) => {
+  const info = await lstat(keyFile(state))
+
+  return {
+    link: info.isSymbolicLink(),
+    mode: info.mode & 0o777,
+    key: await readFile(keyFile(state)),
+  }
+}
+
+describe('session key file', () => {
+  const linked = join(home, 'linked-key')
+  const shared = join(home, 'shared-key')
+  const foreignKey = new Uint8Array(32).fill(7)
+  let replaced: Awaited<ReturnType<typeof keyFileState>>
+  let target: Buffer
+  let refusal: string
+
+  beforeAll(async () => {
+    await mkdir(join(linked, '.harness'), { recursive: true, mode: 0o700 })
+
+    await writeFile(join(linked, 'foreign-key'), foreignKey, { mode: 0o600 })
+
+    await symlink(join(linked, 'foreign-key'), keyFile(linked))
+
+    await withServer(linked, {}, async () => undefined)
+
+    replaced = await keyFileState(linked)
+
+    target = await readFile(join(linked, 'foreign-key'))
+
+    await mkdir(join(shared, '.harness'), { recursive: true })
+
+    await chmod(join(shared, '.harness'), 0o755)
+
+    await writeFile(keyFile(shared), foreignKey)
+
+    await chmod(keyFile(shared), 0o644)
+
+    refusal = await serve(shared).then(async (server) => {
+      await server.close()
+
+      return 'started'
+    }, String)
+  })
+
+  test('replaces a linked session key in a private directory with a new private key', () => {
+    expect(replaced.link).toBe(false)
+    expect(replaced.mode).toBe(0o600)
+    expect(replaced.key).toHaveLength(32)
+    expect(replaced.key.equals(foreignKey)).toBe(false)
+    expect(target.equals(foreignKey)).toBe(true)
+  })
+
+  test('refuses to start with a readable session key in a shared directory', () => {
+    expect(refusal).toContain(`Harness does not trust ${JSON.stringify(keyFile(shared))}`)
   })
 })

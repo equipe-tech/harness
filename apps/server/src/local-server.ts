@@ -41,6 +41,7 @@ import {
 } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
+import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { serveWorkspace } from './server.ts'
@@ -104,7 +105,20 @@ const publish = Effect.fnUntraced(function* (
 const loadSessionKey = Effect.fnUntraced(function* (database: string) {
   const fs = yield* FileSystem.FileSystem
   const file = sessionKeyFile(database)
-  const saved = yield* Effect.option(fs.readFile(file))
+
+  const saved = yield* readPrivateFile(file).pipe(
+    Effect.map(Option.some),
+    Effect.catchTag('UntrustedServerFile', (untrusted) =>
+      requirePrivateDirectory(dirname(file)).pipe(
+        Effect.mapError(() => untrusted),
+        Effect.as(Option.none<Uint8Array>()),
+      ),
+    ),
+    Effect.catchIf(
+      (error) => error._tag === 'PlatformError' && error.reason._tag === 'NotFound',
+      () => Effect.succeedNone,
+    ),
+  )
 
   if (Option.isSome(saved) && saved.value.length === sessionKeyLength) {
     return saved.value

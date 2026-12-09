@@ -2,7 +2,7 @@ import { runLocalServer } from '@harness/server/local-server'
 import { Effect, Option } from 'effect'
 import { Command } from 'effect/cli'
 
-import { readServerState } from './server-client.ts'
+import { readServerState, serverFileErrors } from './server-client.ts'
 import { reportError } from './terminal-output.ts'
 
 const terminated = Effect.callback<void>((resume) => {
@@ -32,6 +32,7 @@ export const serverCommand = Command.make('server', {}, () =>
         ),
       ),
     ),
+    Effect.catchTag('UntrustedServerFile', serverFileErrors.UntrustedServerFile),
     Effect.catch((error) =>
       Effect.sync(() =>
         reportError(`Could not start the Harness server: ${error.message || error._tag}.`),

@@ -18,6 +18,11 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import type { FollowThread } from '@harness/contracts/workspace-rpc'
+import {
+  readPrivateFile,
+  requirePrivateDirectory,
+  UntrustedServerFile,
+} from '@harness/server/private-file'
 import { canonicalDatabase } from '@harness/thread-runtime/thread-runtime'
 import { Context, Data, Effect, FileSystem, Layer, Option, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
@@ -31,47 +36,6 @@ class ServerNotRunning extends Data.TaggedError('ServerNotRunning') {}
 const decodeState = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerState))
 
 const localDatabase = Effect.flatMap(harnessDatabase, canonicalDatabase)
-
-class UntrustedServerFile extends Data.TaggedError('UntrustedServerFile')<{
-  readonly path: string
-}> {}
-
-const privateFileSize = 4096
-
-const belongsToUser = ({ uid }: FileSystem.File.Info) => {
-  const user = process.getuid?.()
-
-  return user === undefined || Option.getOrUndefined(uid) === user
-}
-
-const requirePrivateDirectory = Effect.fnUntraced(function* (path: string) {
-  const fs = yield* FileSystem.FileSystem
-  const info = yield* fs.stat(path)
-
-  if (info.type !== 'Directory' || (info.mode & 0o077) !== 0 || !belongsToUser(info)) {
-    return yield* new UntrustedServerFile({ path })
-  }
-})
-
-const readPrivateFile = (path: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const file = yield* fs.open(path, { flag: 'r', noFollow: true })
-    const info = yield* file.stat
-
-    if (
-      info.type !== 'File' ||
-      Number(info.size) > privateFileSize ||
-      (info.mode & 0o022) !== 0 ||
-      !belongsToUser(info)
-    ) {
-      return yield* new UntrustedServerFile({ path })
-    }
-
-    const bytes = yield* file.readAlloc(privateFileSize)
-
-    return Option.getOrElse(bytes, () => new Uint8Array())
-  }).pipe(Effect.scoped)
 
 const readPrivateText = (path: string) =>
   Effect.map(readPrivateFile(path), (bytes) => new TextDecoder().decode(bytes))
@@ -111,12 +75,8 @@ export const pairingServer = Effect.gen(function* () {
 )
 
 export const serverFileErrors = {
-  UntrustedServerFile: ({ path }: UntrustedServerFile) =>
-    Effect.sync(() =>
-      reportError(
-        `Harness does not trust ${JSON.stringify(path)}. Another user owns the file or can change it.`,
-      ),
-    ),
+  UntrustedServerFile: (error: UntrustedServerFile) =>
+    Effect.sync(() => reportError(error.message)),
   ServerNotRunning: () =>
     Effect.sync(() =>
       reportError('The Harness server is not running. Start it with `harness server`.'),
