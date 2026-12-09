@@ -93,3 +93,15 @@ test('removes the typed trigger and moves the chips after it', () => {
     mentions: [{ start: 5, end: 10, target: 'a' }],
   })
 })
+
+test('removes the rest of the typed word after the caret, up to a space or a chip', () => {
+  const chipped: ChipText<string> = {
+    text: '/modela.png',
+    mentions: [{ start: 6, end: 11, target: 'a' }],
+  }
+
+  expect([
+    withoutTriggerText(plain('Use /model now'), open(4, 'mo')),
+    withoutTriggerText(chipped, open(0, 'mo')),
+  ]).toEqual([plain('Use  now'), { text: 'a.png', mentions: [{ start: 0, end: 5, target: 'a' }] }])
+})

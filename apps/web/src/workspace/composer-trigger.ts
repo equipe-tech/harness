@@ -75,5 +75,19 @@ export const highlightedRow = (trigger: Trigger, row: number): Trigger =>
 export const dismissedTrigger = (trigger: Trigger): Trigger =>
   trigger._tag === 'Open' ? Trigger.Dismissed({ start: trigger.start }) : trigger
 
+const wordRest = /^\S*/u
+
+const tokenEnd = <T>(value: ChipText<T>, from: number) => {
+  const limit = value.mentions.reduce(
+    (end, chip) => (chip.start >= from ? Math.min(end, chip.start) : end),
+    value.text.length,
+  )
+
+  return from + (wordRest.exec(value.text.slice(from, limit))?.[0].length ?? 0)
+}
+
 export const withoutTriggerText = <T>(value: ChipText<T>, trigger: OpenTrigger) =>
-  applyEdit(value, { start: trigger.start, end: trigger.start + 1 + trigger.query.length }).value
+  applyEdit(value, {
+    start: trigger.start,
+    end: tokenEnd(value, trigger.start + 1 + trigger.query.length),
+  }).value
