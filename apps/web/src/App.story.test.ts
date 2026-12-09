@@ -253,6 +253,7 @@ test('sends a fresh input ID when a retry moves only the image mention', () => {
     AppMessage.EditedDraft({
       id,
       message: { text: label, mentions: [{ start, end: start + name.length, target: chip }] },
+      caret: null,
     })
 
   story.send(chipAt(0))
