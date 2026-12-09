@@ -42,6 +42,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0043](adr/0043-hold-a-sleep-inhibitor-while-executions-run.md) | The server holds a sleep inhibitor while executions run | Accepted |
 | [0044](adr/0044-add-projects-from-sources-with-a-server-default-folder.md) | Projects come from sources that start at a server default folder | Accepted |
 | [0045](adr/0045-clone-github-repositories-through-the-gh-cli.md) | The server lists and clones GitHub repositories through the gh CLI | Accepted |
+| [0046](adr/0046-create-projects-with-an-optional-github-repository.md) | New project creates a Git folder and an optional GitHub repository | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018.
 
@@ -270,6 +271,7 @@ The browser signs in through a one-time pairing link. The `/pair` page reads the
 The New chat screen creates a thread with its first input. The server owns every path, so the browser lists server folders when the project search starts with `~/` or `/`.
 The sidebar header, the New chat project selector, and the empty sidebar offer the same project sources. Open folder browses server folders from the default folder, which the server stores in `workspace_settings` and Settings edits on the Projects page. An added project opens a new chat. See [ADR-0044](adr/0044-add-projects-from-sources-with-a-server-default-folder.md).
 Clone from GitHub lists the repositories of the Connections login with `gh api` and streams `gh repo clone` progress on the live socket. The server creates the destination folder, removes it when the clone fails or stops, and adds it as a project when the clone succeeds. See [ADR-0045](adr/0045-clone-github-repositories-through-the-gh-cli.md).
+New project streams `CreateProject` on the live socket. The server creates the folder with `git init`, creates the GitHub repository with `gh repo create` when the person asks for one, and adds the project. A GitHub refusal keeps the folder and lets the person add it without GitHub. See [ADR-0046](adr/0046-create-projects-with-an-optional-github-repository.md).
 An added folder becomes a project in the thread database. A thread can use the current checkout, switch a clean checkout to another branch, or reuse a previous worktree.
 A new worktree gets a `harness/<slug>` branch under `~/.harness/worktrees/<project>/`. The client input ID makes a repeated create return the same thread.
 The separate preview mode is read-only and never opens the local database. Its transcript cases are recorded thread events that pass through the same timeline projection.

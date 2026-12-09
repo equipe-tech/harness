@@ -16,6 +16,7 @@ import {
 } from '../clone-state.ts'
 import type { CloneModel, CloneQueries } from '../clone-state.ts'
 import {
+  allOwners,
   cloneNotice,
   cloneSteps,
   connectPanel,
@@ -25,7 +26,7 @@ import {
   repositoryOptionId,
   repositoryRows,
 } from '../clone-views.ts'
-import { projectDialog } from '../project-dialog.ts'
+import { dialogButton, projectDialog } from '../project-dialog.ts'
 import { repositoryOwners } from '../repository-list.ts'
 
 type H = Html.H<CloneMessage>
@@ -33,20 +34,6 @@ type H = Html.H<CloneMessage>
 const title = 'Clone from GitHub'
 
 const description = 'Harness clones the repository on this machine and adds it as a project.'
-
-const button = (
-  h: H,
-  variant: 'primary' | 'ghost' | 'secondary',
-  label: string,
-  message: CloneMessage,
-  disabled = false,
-) =>
-  h.button
-    .class(buttonClass({ variant, size: 'xs' }))
-    .attr('type', 'button')
-    .disabled(disabled)
-    .on('click', message)
-    .children(label)
 
 const searchKey = ({ key, composing }: { readonly key: string; readonly composing: boolean }) => {
   if (composing) {
@@ -75,7 +62,7 @@ const repositoryList = (
     return cloneNotice(h, {
       title: 'Couldn’t load repositories',
       text: 'GitHub didn’t return your repositories.',
-      actions: [button(h, 'secondary', 'Try again', CloneMessage.RequestedRefresh())],
+      actions: [dialogButton(h, 'secondary', 'Try again', CloneMessage.RequestedRefresh())],
     })
   }
 
@@ -172,9 +159,15 @@ const readyBody = (
   return [
     h.div.class('clone-toolbar').children(
       ownerSelect(h, {
+        key: 'clone-owner',
+        label: 'Account',
+        mark: true,
         open: model.ownerMenu,
-        owner: model.owner,
-        owners,
+        value: model.owner ?? allOwners,
+        items: [
+          { value: allOwners, label: 'All accounts' },
+          ...owners.map((owner) => ({ value: owner, label: owner })),
+        ],
         picked: (owner) => CloneMessage.PickedOwner({ owner }),
         changedOpen: (open) => CloneMessage.ChangedOwnerMenu({ open }),
       }),
@@ -222,7 +215,7 @@ const gitHubState = (h: H, status: GitHubStatus, host: string) => {
             .class(buttonClass({ variant: 'secondary', size: 'xs' }))
             .attrs({ href: 'https://cli.github.com', target: '_blank', rel: 'noopener noreferrer' })
             .children('Install guide'),
-          button(h, 'ghost', 'Check again', CloneMessage.RequestedRefresh()),
+          dialogButton(h, 'ghost', 'Check again', CloneMessage.RequestedRefresh()),
         ],
       })
     case 'SignedOut':
@@ -231,7 +224,7 @@ const gitHubState = (h: H, status: GitHubStatus, host: string) => {
       return cloneNotice(h, {
         title: 'Reconnect GitHub',
         text: `The gh sign-in for ${status.login} on ${host} stopped working. Reconnect to load your repositories.`,
-        actions: [button(h, 'secondary', 'Reconnect', CloneMessage.ClickedConnect())],
+        actions: [dialogButton(h, 'secondary', 'Reconnect', CloneMessage.ClickedConnect())],
       })
   }
 }
@@ -240,7 +233,7 @@ const primaryAction = (h: H, model: CloneModel, queries: CloneQueries) => {
   const repository = selectedRepository(model, queries.repositories)
 
   if (repository?.project !== null && repository !== undefined) {
-    return button(h, 'primary', 'Open project', CloneMessage.RequestedClone())
+    return dialogButton(h, 'primary', 'Open project', CloneMessage.RequestedClone())
   }
 
   const free =
@@ -249,7 +242,7 @@ const primaryAction = (h: H, model: CloneModel, queries: CloneQueries) => {
     !queries.target.waiting &&
     !queries.target.value.exists
 
-  return button(
+  return dialogButton(
     h,
     'primary',
     'Clone and add project',
@@ -275,10 +268,10 @@ const jobDialog = (h: H, model: CloneModel, host: string) => {
     body: [cloning ? cloneSteps(h, job, model.step) : failedStep(h, job, model.failure)],
     status: cloning ? { text: `${job.shown} on ${host}`, alert: false } : undefined,
     actions: cloning
-      ? [button(h, 'ghost', 'Cancel clone', CloneMessage.CancelledClone())]
+      ? [dialogButton(h, 'ghost', 'Cancel clone', CloneMessage.CancelledClone())]
       : [
-          button(h, 'ghost', 'Back', CloneMessage.ReturnedToList()),
-          button(h, 'primary', 'Try again', CloneMessage.RetriedClone()),
+          dialogButton(h, 'ghost', 'Back', CloneMessage.ReturnedToList()),
+          dialogButton(h, 'primary', 'Try again', CloneMessage.RetriedClone()),
         ],
   })
 }
@@ -311,7 +304,7 @@ export const cloneDialog = (h: H, model: CloneModel, queries: CloneQueries) => {
     status:
       login === undefined ? undefined : { text: `Signed in to GitHub as ${login}`, alert: false },
     actions: [
-      button(h, 'ghost', 'Cancel', CloneMessage.RequestedClose()),
+      dialogButton(h, 'ghost', 'Cancel', CloneMessage.RequestedClose()),
       primaryAction(h, model, queries),
     ],
   })

@@ -37,6 +37,7 @@ import { GitHubRepositories } from './github-repositories.ts'
 import { keepAwake } from './keep-awake.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
+import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { serveWorkspace } from './server.ts'
@@ -187,6 +188,7 @@ const serve = Effect.fnUntraced(function* (database: string) {
     repositories: GitHubRepositories.layer.pipe(
       Layer.provide([folders, catalog, BunServices.layer]),
     ),
+    projects: ProjectCreation.layer.pipe(Layer.provide([folders, BunServices.layer])),
     socket,
   })
 

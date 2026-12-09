@@ -1,0 +1,241 @@
+import { expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import type {
+  CreateProject,
+  ProjectCreation as ProjectCreationEvent,
+} from '@harness/contracts/project-creation'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Effect, Layer, Stream } from 'effect'
+
+import { ProjectCreation } from './project-creation.ts'
+import { ProjectFolders, localProjectFolders } from './project-folders.ts'
+
+const stub = `#!/bin/sh
+dir="$(dirname "$0")"
+printf '%s\\n' "$@" > "$dir/arguments"
+if [ -f "$dir/refuse" ]; then
+  printf 'GraphQL: ana does not have the correct permissions to execute \`CreateRepository\` (createRepository)\\n' >&2
+  exit 1
+fi
+`
+
+type Setup = {
+  readonly files?: Readonly<Record<string, string>>
+  readonly existing?: boolean
+  readonly failedAdd?: boolean
+}
+
+const failingAdd = Layer.effect(
+  ProjectFolders,
+  Effect.gen(function* () {
+    const service = yield* ProjectFolders
+
+    return ProjectFolders.of({
+      ...service,
+      add: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+    })
+  }),
+)
+
+const create = async (
+  { files = {}, existing = false, failedAdd = false }: Setup,
+  request: CreateProject,
+) => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'harness-create-')))
+
+  const command = join(directory, 'gh')
+
+  try {
+    await writeFile(command, stub)
+
+    await chmod(command, 0o755)
+
+    await Promise.all(
+      Object.entries(files).map(([name, content]) => writeFile(join(directory, name), content)),
+    )
+
+    const catalog = threadCatalogLayer(join(directory, 'threads.sqlite'))
+
+    const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
+
+    const creationFolders = failedAdd ? failingAdd.pipe(Layer.provide(folders)) : folders
+
+    const layer = Layer.mergeAll(
+      ProjectCreation.make(command).pipe(Layer.provide([creationFolders, BunServices.layer])),
+      folders,
+    )
+
+    const location = join(directory, 'work')
+    const target = join(location, request.name)
+
+    if (existing) {
+      await mkdir(target, { recursive: true })
+
+      await writeFile(join(target, 'notes.txt'), 'kept')
+    }
+
+    return await Effect.gen(function* () {
+      const creation = yield* ProjectCreation
+      const events: Array<ProjectCreationEvent> = []
+
+      const failure = yield* creation.create({ ...request, location }).pipe(
+        Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        Effect.match({ onSuccess: () => null, onFailure: ({ reason }) => reason }),
+      )
+
+      const { projects } = yield* (yield* ProjectFolders).newChat
+
+      return {
+        events,
+        failure,
+        target,
+        entries: yield* Effect.promise(() => readdir(location).catch(() => [])),
+        notes: yield* Effect.promise(() =>
+          readFile(join(target, 'notes.txt'), 'utf8').catch(() => null),
+        ),
+        git: existsSync(join(target, '.git')),
+        arguments: yield* Effect.promise(() =>
+          readFile(join(directory, 'arguments'), 'utf8').catch(() => ''),
+        ),
+        projects: projects.map(({ path }) => path),
+      }
+    }).pipe(Effect.provide(layer), Effect.runPromise)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+test('creates a Git folder, its GitHub repository, and the project', async () => {
+  const observed = await create(
+    {},
+    { name: 'ledger', location: '', github: { owner: 'equipe-tech', visibility: 'Private' } },
+  )
+
+  expect(observed.failure).toBeNull()
+
+  expect(observed.git).toBe(true)
+
+  expect(observed.arguments.trim().split('\n')).toEqual([
+    'repo',
+    'create',
+    'equipe-tech/ledger',
+    '--private',
+    '--source',
+    observed.target,
+    '--remote',
+    'origin',
+  ])
+
+  expect(observed.events.map(({ _tag }) => _tag)).toEqual([
+    'FolderCreated',
+    'GitHubCreated',
+    'Added',
+  ])
+
+  expect(observed.projects).toEqual([observed.target])
+})
+
+test('keeps the folder and adds no project when GitHub refuses the repository', async () => {
+  const observed = await create(
+    { files: { refuse: '' } },
+    { name: 'ledger', location: '', github: { owner: 'equipe-tech', visibility: 'Public' } },
+  )
+
+  expect(observed.git).toBe(true)
+
+  expect(observed.arguments).toContain('--public\n')
+
+  expect(observed.arguments).not.toContain('--private')
+
+  expect(observed.events.at(-1)).toEqual({
+    _tag: 'GitHubFailed',
+    reason: 'Forbidden',
+    message:
+      'ana does not have the correct permissions to execute `CreateRepository` (createRepository)',
+  })
+
+  expect(observed.projects).toEqual([])
+})
+
+test('refuses an existing destination and leaves its files', async () => {
+  const observed = await create({ existing: true }, { name: 'ledger', location: '', github: null })
+
+  expect([observed.failure, observed.notes, observed.entries, observed.projects]).toEqual([
+    'InvalidInput',
+    'kept',
+    ['ledger'],
+    [],
+  ])
+})
+
+test('removes the claimed destination and its staging folder when Git init fails', async () => {
+  const config = process.env['GIT_CONFIG_GLOBAL']
+
+  const broken = join(await realpath(tmpdir()), `harness-broken-${process.pid}.gitconfig`)
+
+  await writeFile(broken, '[init\n')
+
+  process.env['GIT_CONFIG_GLOBAL'] = broken
+
+  try {
+    const observed = await create({}, { name: 'ledger', location: '', github: null })
+
+    expect([observed.failure, observed.entries, observed.projects]).toEqual(['Unavailable', [], []])
+  } finally {
+    if (config === undefined) {
+      delete process.env['GIT_CONFIG_GLOBAL']
+    } else {
+      process.env['GIT_CONFIG_GLOBAL'] = config
+    }
+
+    await rm(broken, { force: true })
+  }
+})
+
+test('keeps the Git folder and reports no project when the catalog write fails after GitHub', async () => {
+  const observed = await create(
+    { failedAdd: true },
+    { name: 'ledger', location: '', github: { owner: 'equipe-tech', visibility: 'Private' } },
+  )
+
+  expect(observed.events.map(({ _tag }) => _tag)).toEqual(['FolderCreated', 'GitHubCreated'])
+
+  expect([observed.failure, observed.git]).toEqual(['Unavailable', true])
+})
+
+test('accepts a typed destination at the folder path limit after the home folder expands it', async () => {
+  const name = 'ledger'
+  const location = `~/${'a'.repeat(1024 - name.length - 3)}`
+
+  const result = await Effect.gen(function* () {
+    const creation = yield* ProjectCreation
+
+    return yield* creation
+      .create({ name, location, github: null })
+      .pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.match({ onSuccess: () => 'Created', onFailure: ({ reason }) => reason }),
+      )
+  }).pipe(
+    Effect.provide(
+      ProjectCreation.make('gh', '/nonexistent-home').pipe(
+        Layer.provide([
+          localProjectFolders([]).pipe(
+            Layer.provide([threadCatalogLayer(':memory:'), BunServices.layer]),
+          ),
+          BunServices.layer,
+        ]),
+      ),
+    ),
+    Effect.runPromise,
+  )
+
+  expect(result).not.toBe('InvalidInput')
+})

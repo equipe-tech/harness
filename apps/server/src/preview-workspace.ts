@@ -377,19 +377,22 @@ const previewRepository = (
       : null,
 })
 
-export const previewGitHubRepositories = GitHubRepositories.readOnly({
-  listedAt: previewTime,
-  repositories: [
-    previewRepository('octocat', 'profittex', 'TypeScript', 2, { private: true }),
-    previewRepository('equipe-tech', 'harness', 'TypeScript', 5, { private: true }),
-    previewRepository('equipe-tech', 'serra-corretora', 'TypeScript', 24, {
-      private: true,
-      added: true,
-    }),
-    previewRepository('equipe-tech', 'vetor-jurimetria', 'Python', 72, { private: true }),
-    previewRepository('octocat', 'dotfiles', 'Shell', 960),
-  ],
-})
+export const previewGitHubRepositories = GitHubRepositories.readOnly(
+  {
+    listedAt: previewTime,
+    repositories: [
+      previewRepository('octocat', 'profittex', 'TypeScript', 2, { private: true }),
+      previewRepository('equipe-tech', 'harness', 'TypeScript', 5, { private: true }),
+      previewRepository('equipe-tech', 'serra-corretora', 'TypeScript', 24, {
+        private: true,
+        added: true,
+      }),
+      previewRepository('equipe-tech', 'vetor-jurimetria', 'Python', 72, { private: true }),
+      previewRepository('octocat', 'dotfiles', 'Shell', 960),
+    ],
+  },
+  ['equipe-tech'],
+)
 
 const previewFiles = [
   'apps/web/src/dossier/quote-draft.ts',

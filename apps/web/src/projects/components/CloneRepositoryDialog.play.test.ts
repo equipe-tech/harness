@@ -7,10 +7,9 @@ import type {
   GitHubRepository,
 } from '@harness/contracts/github-repositories'
 import { Effect, Layer, Stream } from 'effect'
-import type { Scope } from 'effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { GetGitHubStatus } from '../../queries/GetGitHubStatus.ts'
 import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
@@ -20,6 +19,7 @@ import { ConnectGitHub } from '../../settings/github-connection.ts'
 import { RefreshGitHub, StartClone } from '../clone-commands.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
 import { CloneRepositoryDialogNoDeps } from './CloneRepositoryDialog.ts'
+import { button, run } from './project-dialog-play.test-utils.ts'
 
 const listedAt = Date.UTC(2026, 11, 9, 12)
 
@@ -45,8 +45,6 @@ const repositories = [
   }),
   repository('equipe-tech', 'taken'),
 ]
-
-const button = (name: string) => HtmlLocator.role('button', { name })
 
 const search = HtmlLocator.role('textbox', { name: 'Search repositories' })
 
@@ -78,9 +76,6 @@ const dialog = (clone: (request: CloneRepository) => Stream.Stream<CloneProgress
       ),
     ),
   )
-
-const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | TestHost.TestHost>) =>
-  effect.pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 
 test('clones the selected repository into the default folder and reports the added project', async () => {
   const requests: Array<CloneRepository> = []

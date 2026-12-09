@@ -6,7 +6,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
-export const ProjectSource = Schema.Literals(['CloneRepository', 'OpenFolder'])
+export const ProjectSource = Schema.Literals(['NewProject', 'CloneRepository', 'OpenFolder'])
 
 export type ProjectSource = typeof ProjectSource.Type
 
@@ -17,6 +17,7 @@ const sources: ReadonlyArray<{
   readonly label: string
   readonly icon: IconName
 }> = [
+  { value: 'NewProject', label: 'New project', icon: 'plus' },
   { value: 'CloneRepository', label: 'Clone from GitHub', icon: 'repository' },
   { value: 'OpenFolder', label: 'Open folder', icon: 'folder' },
 ]

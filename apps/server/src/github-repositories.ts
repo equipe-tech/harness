@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { basename, dirname } from 'node:path'
+import { basename } from 'node:path'
 
 import { CloneProgress, GitHubSegment } from '@harness/contracts/github-repositories'
 import type {
@@ -13,6 +13,7 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, FileSystem, Layer, Option, Queue, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
+import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
 import { cloneFailure, cloneStep, splitOutput } from './git-clone-output.ts'
 import { gh } from './github-cli.ts'
@@ -37,6 +38,10 @@ const RepositoryPage = Schema.Array(
 type RepositoryRow = (typeof RepositoryPage.Type)[number]
 
 const decodePage = Schema.decodeUnknownOption(Schema.fromJsonString(RepositoryPage))
+
+const decodeOrganizations = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ login: Schema.String }))),
+)
 
 const isSegment = Schema.is(GitHubSegment)
 
@@ -75,16 +80,32 @@ const repository = (
   }
 }
 
+const pagesFrom = <A>(
+  fetch: (index: number) => Effect.Effect<ReadonlyArray<A>, WorkspaceError>,
+  last: number,
+  index = 1,
+): Effect.Effect<ReadonlyArray<A>, WorkspaceError> =>
+  Effect.flatMap(fetch(index), (rows) =>
+    rows.length < pageSize || index >= last
+      ? Effect.succeed(rows)
+      : Effect.map(pagesFrom(fetch, last, index + 1), (rest) => [...rows, ...rest]),
+  )
+
 export class GitHubRepositories extends Context.Service<
   GitHubRepositories,
   {
     readonly list: Effect.Effect<GitHubRepositoryList, WorkspaceError>
+    readonly organizations: Effect.Effect<ReadonlyArray<string>, WorkspaceError>
     readonly clone: (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>
   }
 >()('@harness/server/GitHubRepositories') {
-  static readonly readOnly = (list: GitHubRepositoryList) =>
+  static readonly readOnly = (
+    list: GitHubRepositoryList,
+    organizations: ReadonlyArray<string> = [],
+  ) =>
     Layer.succeed(GitHubRepositories, {
       list: Effect.succeed(list),
+      organizations: Effect.succeed(organizations),
       clone: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     })
 
@@ -97,25 +118,16 @@ export class GitHubRepositories extends Context.Service<
         const catalog = yield* ThreadCatalog
         const folders = yield* ProjectFolders
 
-        const page = (index: number) =>
+        const api = <A>(
+          path: string,
+          fields: ReadonlyArray<string>,
+          decode: (output: string) => Option.Option<A>,
+        ) =>
           Effect.gen(function* () {
             const child = yield* spawner.spawn(
               gh(
                 command,
-                [
-                  'api',
-                  '--method',
-                  'GET',
-                  'user/repos',
-                  '-f',
-                  `per_page=${pageSize}`,
-                  '-f',
-                  'sort=pushed',
-                  '-f',
-                  'affiliation=owner,collaborator,organization_member',
-                  '-f',
-                  `page=${index}`,
-                ],
+                ['api', '--method', 'GET', path, ...fields.flatMap((field) => ['-f', field])],
                 'stdout',
               ),
             )
@@ -123,25 +135,35 @@ export class GitHubRepositories extends Context.Service<
             const output = yield* Stream.mkString(child.stdout.pipe(Stream.decodeText()))
             const code = yield* child.exitCode
 
-            return code === 0 ? decodePage(output) : Option.none()
+            return code === 0 ? decode(output) : Option.none()
           }).pipe(
             Effect.scoped,
             Effect.mapError(unavailable),
-            Effect.flatMap((rows) => Effect.fromOption(rows).pipe(Effect.mapError(unavailable))),
+            Effect.flatMap((value) => Effect.fromOption(value).pipe(Effect.mapError(unavailable))),
             Effect.timeoutOrElse({
               duration: '30 seconds',
               orElse: () => Effect.fail(unavailable()),
             }),
           )
 
-        const pages = (
-          index: number,
-        ): Effect.Effect<ReadonlyArray<RepositoryRow>, WorkspaceError> =>
-          Effect.flatMap(page(index), (rows) =>
-            rows.length < pageSize || index >= pageLimit
-              ? Effect.succeed(rows)
-              : Effect.map(pages(index + 1), (rest) => [...rows, ...rest]),
+        const page = (index: number) =>
+          api(
+            'user/repos',
+            [
+              `per_page=${pageSize}`,
+              'sort=pushed',
+              'affiliation=owner,collaborator,organization_member',
+              `page=${index}`,
+            ],
+            decodePage,
           )
+
+        const organizationPage = (index: number) =>
+          api('user/orgs', [`per_page=${pageSize}`, `page=${index}`], decodeOrganizations)
+
+        const organizations = pagesFrom(organizationPage, Number.POSITIVE_INFINITY).pipe(
+          Effect.map((rows) => rows.map(({ login }) => login).filter(isSegment)),
+        )
 
         const addedRepositories = Effect.gen(function* () {
           const paths = yield* catalog.projects.pipe(Effect.mapError(unavailable))
@@ -172,7 +194,7 @@ export class GitHubRepositories extends Context.Service<
 
         const list = Effect.gen(function* () {
           const { rows, added } = yield* Effect.all(
-            { rows: pages(1), added: addedRepositories },
+            { rows: pagesFrom(page, pageLimit), added: addedRepositories },
             { concurrency: 2 },
           )
 
@@ -186,40 +208,10 @@ export class GitHubRepositories extends Context.Service<
           }
         })
 
-        const claim = (target: string) =>
-          fs.makeDirectory(dirname(target), { recursive: true }).pipe(
-            Effect.andThen(fs.makeDirectory(target)),
-            Effect.mapError((error) =>
-              error.reason._tag === 'AlreadyExists'
-                ? new WorkspaceError({ reason: 'InvalidInput' })
-                : unavailable(),
-            ),
-          )
-
-        const removed = (path: string, recursive: boolean) =>
-          fs.remove(path, { recursive, force: true }).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
-          )
-
-        const cleanUp = (staging: string, target: string) =>
-          Effect.gen(function* () {
-            const stagingRemoved = yield* removed(staging, true)
-            const targetRemoved = yield* removed(target, false)
-            const left = !stagingRemoved || !targetRemoved
-
-            if (left) {
-              yield* Effect.logWarning('A failed clone left files behind', { staging, target })
-            }
-
-            return left
-          })
+        const cleanUp = (staging: string, target: string) => discardStaging(fs, staging, target)
 
         const publish = (staging: string, target: string) =>
-          fs.stat(target).pipe(
-            Effect.flatMap(({ mode }) => fs.chmod(staging, mode & 0o777)),
-            Effect.andThen(fs.rename(staging, target)),
-            Effect.mapError(unavailable),
+          publishStaging(fs, staging, target).pipe(
             Effect.andThen(
               folders
                 .add(target)
@@ -290,14 +282,7 @@ export class GitHubRepositories extends Context.Service<
             Effect.gen(function* () {
               const target = expandPath(request.path, home)
 
-              yield* claim(target)
-
-              const staging = yield* fs
-                .makeTempDirectory({ directory: dirname(target), prefix: `.${basename(target)}-` })
-                .pipe(
-                  Effect.mapError(unavailable),
-                  Effect.onError(() => removed(target, false)),
-                )
+              const staging = yield* stageFolder(fs, target)
 
               const outcome = yield* runClone(request, staging, queue).pipe(
                 Effect.flatMap((message): Effect.Effect<CloneOutcome, WorkspaceError> =>
@@ -327,7 +312,7 @@ export class GitHubRepositories extends Context.Service<
             }).pipe(Effect.catch((error) => Queue.fail(queue, error))),
           )
 
-        return { list, clone }
+        return { list, organizations, clone }
       }),
     )
 

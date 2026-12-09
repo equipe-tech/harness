@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { NewChat } from '@harness/contracts/workspace-rpc'
 
-import { chosenProject } from './new-chat-state.ts'
+import { checkoutChoice, chosenProject } from './new-chat-state.ts'
 
 const data: NewChat = {
   quotas: {},
@@ -33,4 +33,17 @@ test('keeps the picked project until the app opens the chat in another project',
   expect(chosenProject(data, { ...picked, pickedFor: '/work/harness' }, '/work/harness')).toBe(
     '/work/atlas',
   )
+})
+
+test('starts in the current checkout of a repository without commits', () => {
+  const model = { base: null, newWorktree: true, worktree: null }
+
+  const unborn = { project: '/work/ledger', current: 'main', branches: [], worktrees: [] }
+
+  const committed = { ...unborn, branches: ['main'] }
+
+  expect([checkoutChoice(unborn, model), checkoutChoice(committed, model)]).toEqual([
+    { _tag: 'Current' },
+    { _tag: 'NewWorktree', base: 'main' },
+  ])
 })

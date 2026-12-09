@@ -29,7 +29,9 @@ case "$1" in
     for argument in "$@"; do
       case "$argument" in page=*) page="\${argument#page=}" ;; esac
     done
-    if [ -f "$dir/repos-$page.json" ]; then cat "$dir/repos-$page.json"; else cat "$dir/repos.json"; fi
+    resource=repos
+    if [ "$4" = user/orgs ]; then resource=orgs; fi
+    if [ -f "$dir/$resource-$page.json" ]; then cat "$dir/$resource-$page.json"; else cat "$dir/$resource.json"; fi
     ;;
   repo)
     target="$4"
@@ -185,6 +187,26 @@ test('reads every page of repositories until a short page', async () => {
   expect(names).toHaveLength(101)
 
   expect(names.at(-1)).toBe('second-0')
+})
+
+const organizationPage = (count: number, page: number) =>
+  JSON.stringify(Array.from({ length: count }, (_, index) => ({ login: `org-${page}-${index}` })))
+
+test('reads every page of organizations past the repository page limit', async () => {
+  const pages = Object.fromEntries(
+    [1, 2, 3, 4, 5, 6].map((page) => [
+      `orgs-${page}.json`,
+      organizationPage(page < 6 ? 100 : 1, page),
+    ]),
+  )
+
+  const organizations = await withRepositories(pages, () =>
+    Effect.flatMap(GitHubRepositories, (repositories) => repositories.organizations),
+  )
+
+  expect(organizations).toHaveLength(501)
+
+  expect(organizations.at(-1)).toBe('org-6-0')
 })
 
 test('clones into a new folder with progress and adds it as a project', async () => {

@@ -77,26 +77,24 @@ export const connectPanel = <M>(h: Html.H<M>, host: string, connect: M) =>
   )
 
 type OwnerOptions<M> = {
+  readonly key: string
+  readonly label: string
+  readonly mark: boolean
   readonly open: boolean
-  readonly owner: string | null
-  readonly owners: ReadonlyArray<string>
+  readonly value: string
+  readonly items: ReadonlyArray<{ readonly value: string; readonly label: string }>
   readonly picked: (owner: string) => M
   readonly changedOpen: (open: boolean) => M
 }
 
-export const ownerSelect = <M>(h: Html.H<M>, options: OwnerOptions<M>) => {
-  const items = [
-    { value: allOwners, label: 'All accounts' },
-    ...options.owners.map((owner) => ({ value: owner, label: owner })),
-  ]
-
-  return OwnerSelect(h, {
-    key: 'clone-owner',
+export const ownerSelect = <M>(h: Html.H<M>, options: OwnerOptions<M>) =>
+  OwnerSelect(h, {
+    key: options.key,
     props: {
       open: options.open,
-      value: options.owner ?? allOwners,
-      items,
-      id: 'clone-owner-select',
+      value: options.value,
+      items: options.items,
+      id: `${options.key}-select`,
       side: 'bottom',
       align: 'start',
       sideOffset: 6,
@@ -115,16 +113,16 @@ export const ownerSelect = <M>(h: Html.H<M>, options: OwnerOptions<M>) => {
           .trigger(
             h.button
               .class('clone-field clone-owner-trigger')
-              .attrs({ type: 'button', 'aria-label': 'Account' }),
+              .attrs({ type: 'button', 'aria-label': options.label }),
           )
           .children(
-            gitHubMark(h),
+            options.mark && gitHubMark(h),
             parts.value(h.span.class('truncate')),
             h.span.class('selector-chevron').children(icon(h, 'chevronDown')),
           ),
         parts.positioner(h.div.class('menu-positioner')).children(
           parts.popup(h.div.class('menu clone-owner-menu')).children(
-            items.map((item) =>
+            options.items.map((item) =>
               parts
                 .item({
                   element: h.div.key(item.value).class('menu-item'),
@@ -141,7 +139,6 @@ export const ownerSelect = <M>(h: Html.H<M>, options: OwnerOptions<M>) => {
         ),
       ),
   })
-}
 
 export const repositoryOptionId = (index: number) => `clone-repository-${index}`
 

@@ -53,6 +53,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0043](0043-hold-a-sleep-inhibitor-while-executions-run.md) | Hold a sleep inhibitor while executions run | Accepted |
 | [0044](0044-add-projects-from-sources-with-a-server-default-folder.md) | Add projects from sources with a server default folder | Accepted |
 | [0045](0045-clone-github-repositories-through-the-gh-cli.md) | Clone GitHub repositories through the gh CLI | Accepted |
+| [0046](0046-create-projects-with-an-optional-github-repository.md) | Create projects with an optional GitHub repository | Accepted |
 
 ## When to write an ADR
 

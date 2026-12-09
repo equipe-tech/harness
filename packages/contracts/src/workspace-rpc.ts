@@ -6,7 +6,6 @@ import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import { CloneProgress, CloneRepository, GitHubRepositoryList } from './github-repositories.ts'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
-  attachmentCountLimit,
   AttachmentContent,
   AttachmentId,
   AttachmentName,
@@ -15,7 +14,8 @@ import {
   InputAttachment,
 } from './input-attachment.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
-import { Mention, SubmittedMention } from './mention.ts'
+import { Mention } from './mention.ts'
+import { CreateProject, GitHubOrganizations, ProjectCreation } from './project-creation.ts'
 import {
   FolderPath,
   ProjectChoice,
@@ -39,6 +39,7 @@ import {
   ThreadEvent,
   ThreadSequence,
 } from './thread-event.ts'
+import { inputContent, SubmitThreadInput } from './thread-input.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
 
@@ -260,37 +261,7 @@ export const UpdateThreadSettings = Schema.Struct({
 
 export type UpdateThreadSettings = typeof UpdateThreadSettings.Type
 
-export const threadInputLength = 10_000
-
-export const hasInputContent = (text: string, attachmentCount: number) =>
-  /\S/u.test(text) || attachmentCount > 0
-
-const inputContent = Schema.makeFilter(
-  ({
-    text,
-    attachmentIds,
-  }: {
-    readonly text: string
-    readonly attachmentIds?: ReadonlyArray<AttachmentId>
-  }) =>
-    hasInputContent(text, attachmentIds?.length ?? 0) || {
-      path: ['text'],
-      issue: 'Provide text or at least one attachment.',
-    },
-)
-
-export const SubmitThreadInput = Schema.Struct({
-  id: ThreadId,
-  inputId: InputId.check(Schema.isMaxLength(100)),
-  text: Schema.String.check(Schema.isMaxLength(threadInputLength)),
-  attachmentIds: Schema.optionalKey(
-    Schema.Array(AttachmentId).check(Schema.isMaxLength(attachmentCountLimit)),
-  ),
-  mentions: Schema.optionalKey(Schema.Array(SubmittedMention)),
-  answer: Schema.optionalKey(Schema.Struct({ toolCallId: ToolCallId, reply: QuestionReply })),
-}).check(inputContent)
-
-export type SubmitThreadInput = typeof SubmitThreadInput.Type
+export { hasInputContent, SubmitThreadInput, threadInputLength } from './thread-input.ts'
 
 export const ModelChoice = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -406,6 +377,7 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('GetGitHubStatus', { success: GitHubStatus, error: WorkspaceError }),
   Rpc.make('ListGitHubRepositories', { success: GitHubRepositoryList, error: WorkspaceError }),
+  Rpc.make('ListGitHubOrganizations', { success: GitHubOrganizations, error: WorkspaceError }),
   Rpc.make('InspectProjectTarget', {
     payload: { path: FolderPath },
     success: ProjectTarget,
@@ -492,6 +464,12 @@ export const WorkspaceLiveRpc = RpcGroup.make(
   Rpc.make('CloneRepository', {
     payload: CloneRepository,
     success: CloneProgress,
+    error: WorkspaceError,
+    stream: true,
+  }),
+  Rpc.make('CreateProject', {
+    payload: CreateProject,
+    success: ProjectCreation,
     error: WorkspaceError,
     stream: true,
   }),
