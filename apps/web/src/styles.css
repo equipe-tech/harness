@@ -2565,7 +2565,7 @@ textarea:focus-visible {
   padding-inline-end: var(--space-2);
 }
 .send {
-  border-radius: var(--rounded-xl);
+  border-radius: calc(var(--rounded-xl) - var(--space-2));
 }
 .send.stop .icon {
   fill: currentcolor;
@@ -3086,6 +3086,7 @@ textarea:focus-visible {
 }
 .composer-context > .send {
   margin-inline-start: var(--space-1);
+  border-radius: calc(var(--rounded-2xl) - var(--space-2));
 }
 .context-detail {
   flex: none;
