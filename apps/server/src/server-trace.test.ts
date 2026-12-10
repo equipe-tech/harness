@@ -125,6 +125,52 @@ test('rotates to one previous file when the trace passes its size limit', async 
   expect(existsSync(`${file}.2`)).toBe(false)
 })
 
+test('keeps a command process span open until the process exits after its call yields', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  const context = {
+    threadId: ThreadId.make('waiting'),
+    runId: RunId.make('run'),
+    toolCallId: ToolCallId.make('read'),
+    workingDirectory: process.cwd(),
+  }
+
+  const openWhileRunning = await Effect.gen(function* () {
+    const { tracer, openSpans } = yield* makeServerTrace(file)
+
+    return yield* Effect.gen(function* () {
+      const sessions = yield* CommandSessions
+
+      const started = yield* sessions.exec(
+        { cmd: 'read line; exit 4', shell: '/bin/sh', login: false, yield_time_ms: 250 },
+        context,
+      )
+
+      const open = Array.from(openSpans(), ({ name }) => name)
+
+      if (started._tag === 'Running') {
+        yield* sessions.write(
+          { session_id: started.sessionId, chars: 'go\n', yield_time_ms: 30_000 },
+          context,
+        )
+      }
+
+      return { started: started._tag, open }
+    }).pipe(
+      Effect.provide(CommandSessions.layer.pipe(Layer.provide(BunServices.layer))),
+      Effect.withTracer(tracer),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(openWhileRunning).toEqual({ started: 'Running', open: ['Command.process'] })
+
+  expect(
+    (await readTrace(file)).filter(
+      (record) => record._tag === 'Span' && record.name === 'Command.process',
+    ),
+  ).toMatchObject([{ status: 'Failed', attributes: { toolCallId: 'read', exitCode: 4 } }])
+})
+
 test('refuses to append through a link or to a trace file that other users can read', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'harness-trace-'))
 
