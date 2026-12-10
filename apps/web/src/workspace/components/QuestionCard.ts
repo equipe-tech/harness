@@ -278,10 +278,14 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         .on('keydown', digitMessage, { preventDefault: true })
         .children(
           questions.length > 1 && questionTabs(h, questions, model.drafts, model.active),
-          questionPrompt(h, question),
-          hasChoices(question)
-            ? optionList(h, question, draft, model.sending)
-            : answerField(h, question, draft, model.sending),
+          h.div
+            .class('question-body')
+            .children(
+              questionPrompt(h, question),
+              hasChoices(question)
+                ? optionList(h, question, draft, model.sending)
+                : answerField(h, question, draft, model.sending),
+            ),
           questionActions(h, h.props, model),
         ),
     )

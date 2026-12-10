@@ -2747,6 +2747,20 @@ textarea:focus-visible {
 .question-card[aria-busy='true'] {
   cursor: progress;
 }
+.question-card > .question-body {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  min-height: 0;
+  margin: calc(-1 * var(--edge-hairline-width));
+  padding: var(--edge-hairline-width);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.question-body > * {
+  flex: none;
+}
 .question-tabs {
   display: flex;
   align-items: center;
@@ -2821,13 +2835,9 @@ textarea:focus-visible {
 }
 .question-options {
   display: flex;
-  flex: 0 1 auto;
   flex-direction: column;
   gap: var(--space-0-5);
-  min-height: 0;
   padding: var(--space-1);
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 .question-option {
   display: flex;
@@ -2921,7 +2931,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1-5);
-  padding: 0 var(--space-2) var(--space-2) 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
 }
 @media (hover: hover) and (pointer: fine) {
   .question-tab:hover:not([aria-selected='true']) {

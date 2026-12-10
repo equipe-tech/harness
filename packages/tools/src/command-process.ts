@@ -249,7 +249,9 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
       })
 
       return {
+        pid: child.pid,
         exited,
+        resourceUsage: () => child.resourceUsage(),
         kill: () => signalGroup('SIGKILL'),
         write: (text: string) =>
           !terminal && text === '\u0003' ? signalGroup('SIGINT') : capture.write(text),

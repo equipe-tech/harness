@@ -115,7 +115,7 @@ export default {
       rules: { 'no-restricted-imports': runtimeImports('!node:fs', '!node:fs/promises') },
     },
     {
-      files: ['packages/tools/src/patch-files/patch-plan.ts'],
+      files: ['packages/tools/src/patch-files/patch-plan.ts', 'apps/server/src/server-vitals.ts'],
       rules: { 'no-restricted-imports': runtimeImports('!node:fs/promises') },
     },
     {

@@ -1,0 +1,292 @@
+import { expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
+import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { TraceLine } from '@harness/contracts/server-trace'
+import type { TraceRecord } from '@harness/contracts/server-trace'
+import { CommandSessions } from '@harness/tools/command-sessions'
+import { Effect, Layer, Schema } from 'effect'
+import { TestClock } from 'effect/testing'
+
+import { makeServerTrace } from './server-trace.ts'
+
+const decodeLine = Schema.decodeUnknownSync(TraceLine)
+
+const readTrace = async (file: string) =>
+  (await readFile(file, 'utf8'))
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => decodeLine(line))
+
+const vitals = (at: number): TraceRecord => ({
+  _tag: 'Vitals',
+  at,
+  rssBytes: 1,
+  heapUsedBytes: 1,
+  cpuPercent: 0,
+  loopLagMaxMs: 0,
+  loadAverage: 0,
+  cpuCount: 1,
+  diskFreeBytes: 1,
+  children: [],
+})
+
+const execCommand = (cmd: string, toolCallId: string) =>
+  Effect.gen(function* () {
+    const sessions = yield* CommandSessions
+
+    return yield* sessions.exec(
+      { cmd, shell: '/bin/sh', login: false, yield_time_ms: 30_000 },
+      {
+        threadId: ThreadId.make('short'),
+        runId: RunId.make('run'),
+        toolCallId: ToolCallId.make(toolCallId),
+        workingDirectory: process.cwd(),
+      },
+    )
+  })
+
+test('records ended spans with the parent span id of the enclosing span', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  await Effect.gen(function* () {
+    const { tracer } = yield* makeServerTrace(file)
+
+    yield* TestClock.adjust('20 millis').pipe(
+      Effect.withSpan('Inner.work', { attributes: { tool: 'exec_command', nested: false } }),
+      Effect.withSpan('Outer.work'),
+      Effect.withTracer(tracer),
+    )
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
+
+  const [inner, outer] = (await readTrace(file)).filter((record) => record._tag === 'Span')
+
+  expect(inner).toMatchObject({
+    _tag: 'Span',
+    name: 'Inner.work',
+    durationMs: 20,
+    status: 'Ok',
+    attributes: { tool: 'exec_command', nested: false },
+  })
+
+  expect(outer).toMatchObject({ _tag: 'Span', name: 'Outer.work', durationMs: 20 })
+
+  expect(outer).not.toHaveProperty('parentSpanId')
+
+  expect(inner?.parentSpanId).toBe(outer?.spanId ?? 'missing outer span')
+})
+
+test('records every command process, and fails one that exits nonzero', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  await Effect.gen(function* () {
+    const { tracer } = yield* makeServerTrace(file)
+
+    yield* Effect.all([execCommand('exit 0', 'ok'), execCommand('exit 3', 'failed')]).pipe(
+      Effect.provide(CommandSessions.layer.pipe(Layer.provide(BunServices.layer))),
+      Effect.withTracer(tracer),
+    )
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
+
+  const commands = (await readTrace(file)).filter(
+    (record): record is Extract<TraceRecord, { readonly _tag: 'Span' }> =>
+      record._tag === 'Span' && record.name === 'Command.process',
+  )
+
+  expect(commands).toMatchObject([
+    { durationMs: 0, status: 'Ok', attributes: { toolCallId: 'ok', exitCode: 0 } },
+    { durationMs: 0, status: 'Failed', attributes: { toolCallId: 'failed', exitCode: 3 } },
+  ])
+
+  for (const { attributes } of commands) {
+    expect(attributes).not.toHaveProperty('cmd')
+    expect(attributes).not.toHaveProperty('cwd')
+  }
+})
+
+test('rotates to one previous file when the trace passes its size limit', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  const writeOne = (at: number) =>
+    Effect.gen(function* () {
+      const { write } = yield* makeServerTrace(file, 200)
+
+      write(vitals(at))
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  await writeOne(1)
+
+  await writeOne(2)
+
+  await writeOne(3)
+
+  expect(await readTrace(file)).toEqual([vitals(3)])
+
+  expect(await readTrace(`${file}.1`)).toEqual([vitals(2)])
+
+  expect(existsSync(`${file}.2`)).toBe(false)
+})
+
+test('drains queued trace records when the writer scope closes', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  await Effect.gen(function* () {
+    const { write } = yield* makeServerTrace(file)
+
+    write(vitals(1))
+
+    write(vitals(2))
+
+    write(vitals(3))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(await readTrace(file)).toEqual([vitals(1), vitals(2), vitals(3)])
+})
+
+test('retries trace rotation after a failed rename', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  const writeOne = (at: number) =>
+    Effect.gen(function* () {
+      const { write } = yield* makeServerTrace(file, 200)
+
+      write(vitals(at))
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  await writeOne(1)
+
+  await mkdir(`${file}.1`)
+
+  await writeFile(join(`${file}.1`, 'blocker'), '')
+
+  await writeOne(2)
+
+  await rm(`${file}.1`, { recursive: true, force: true })
+
+  await writeOne(3)
+
+  expect(await readTrace(`${file}.1`)).toEqual([vitals(1)])
+
+  expect(await readTrace(file)).toEqual([vitals(3)])
+})
+
+test('keeps a command process span open until the process exits after its call yields', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  const context = {
+    threadId: ThreadId.make('waiting'),
+    runId: RunId.make('run'),
+    toolCallId: ToolCallId.make('read'),
+    workingDirectory: process.cwd(),
+  }
+
+  const openWhileRunning = await Effect.gen(function* () {
+    const { tracer, openSpans } = yield* makeServerTrace(file)
+
+    return yield* Effect.gen(function* () {
+      const sessions = yield* CommandSessions
+
+      const started = yield* sessions.exec(
+        { cmd: 'read line; exit 4', shell: '/bin/sh', login: false, yield_time_ms: 250 },
+        context,
+      )
+
+      const open = Array.from(openSpans(), ({ name }) => name)
+
+      if (started._tag === 'Running') {
+        yield* sessions.write(
+          { session_id: started.sessionId, chars: 'go\n', yield_time_ms: 30_000 },
+          context,
+        )
+      }
+
+      return { started: started._tag, open }
+    }).pipe(
+      Effect.provide(CommandSessions.layer.pipe(Layer.provide(BunServices.layer))),
+      Effect.withTracer(tracer),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(openWhileRunning).toEqual({ started: 'Running', open: ['Command.process'] })
+
+  expect(
+    (await readTrace(file)).filter(
+      (record) => record._tag === 'Span' && record.name === 'Command.process',
+    ),
+  ).toMatchObject([{ status: 'Failed', attributes: { toolCallId: 'read', exitCode: 4 } }])
+})
+
+test('refuses to append through a link or to a trace file that other users can read', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-trace-'))
+
+  const linked = join(directory, 'linked.trace.ndjson')
+  const shared = join(directory, 'shared.trace.ndjson')
+  const target = join(directory, 'target')
+
+  await writeFile(target, 'kept\n', { mode: 0o600 })
+
+  await symlink(target, linked)
+
+  await writeFile(shared, '', { mode: 0o600 })
+
+  await chmod(shared, 0o644)
+
+  await Effect.forEach([linked, shared], (file) =>
+    Effect.gen(function* () {
+      const { write } = yield* makeServerTrace(file)
+
+      write(vitals(1))
+    }).pipe(Effect.scoped),
+  ).pipe(Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(await readFile(target, 'utf8')).toBe('kept\n')
+
+  expect(await readFile(shared, 'utf8')).toBe('')
+})
+
+const call = (threadId: string, startedAt: number): TraceRecord => ({
+  _tag: 'Span',
+  name: 'Command.process',
+  traceId: 'trace',
+  spanId: `${threadId}-${startedAt}`,
+  startedAt,
+  durationMs: 1,
+  status: 'Ok',
+  attributes: { threadId, cmd: `echo ${threadId}` },
+})
+
+test('removes the records of forgotten threads from both trace files and drops their later records', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  const writeOne = (record: TraceRecord) =>
+    Effect.gen(function* () {
+      const { write } = yield* makeServerTrace(file, 300)
+
+      write(record)
+    }).pipe(Effect.scoped)
+
+  await Effect.gen(function* () {
+    yield* writeOne(call('deleted', 1))
+
+    yield* writeOne(call('kept', 2))
+
+    yield* writeOne(call('deleted', 3))
+
+    const { write, forgetThreads } = yield* makeServerTrace(file, 300)
+
+    yield* forgetThreads(['deleted'])
+
+    write(call('deleted', 4))
+
+    write(vitals(5))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect([...(await readTrace(`${file}.1`)), ...(await readTrace(file))]).toEqual([
+    call('kept', 2),
+    vitals(5),
+  ])
+})

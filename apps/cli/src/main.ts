@@ -26,6 +26,7 @@ import { serverCommand } from './server-command.ts'
 import { CommandError, reportError } from './terminal-output.ts'
 import { followThread } from './thread-session.ts'
 import type { ThreadSession } from './thread-session.ts'
+import { traceCommand } from './trace-command.ts'
 
 type SettingsFlags = { readonly [K in keyof ThreadSettings]: Option.Option<ThreadSettings[K]> }
 
@@ -302,7 +303,7 @@ const run = Command.make('harness', parameters, (args) =>
   ),
 ).pipe(Command.withDescription('Run or resume a Harness thread.'))
 
-const command = run.pipe(Command.withSubcommands([serverCommand, openCommand]))
+const command = run.pipe(Command.withSubcommands([serverCommand, openCommand, traceCommand]))
 
 const exit = await Effect.runPromiseExit(
   Command.runWith(command, { version: '0.1.0' })(process.argv.slice(2)).pipe(

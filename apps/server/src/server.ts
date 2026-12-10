@@ -13,7 +13,7 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import { ByteSize, Clock, Effect, Layer, Redacted } from 'effect'
 import type { Mac, SecureRandom } from 'effect/crypto'
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
 import {
@@ -297,12 +297,14 @@ export const serveWorkspace = (options: ServeOptions) =>
 
     const app = yield* HttpRouter.toHttpEffect(routes)
 
-    yield* server.serve(app)
+    const untraced = Effect.provideService(HttpMiddleware.TracerDisabledWhen, () => true)
+
+    yield* untraced(server.serve(app))
 
     if (options.socket !== undefined) {
       const local = yield* BunHttpServer.make({ unix: options.socket, ...limits })
 
-      yield* local.serve(app)
+      yield* untraced(local.serve(app))
     }
 
     return { url, pairingLink: sessions?.link }

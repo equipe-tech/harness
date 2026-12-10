@@ -1,4 +1,4 @@
-# ADR-0051: Continue a stopped run with an input without content
+# ADR-0052: Continue a stopped run with an input without content
 
 **Date:** 2026-12-10
 

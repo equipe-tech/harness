@@ -11,6 +11,7 @@ import {
   serverStateFile,
   sessionKeyFile,
 } from '@harness/contracts/server-state'
+import { serverTraceFile } from '@harness/contracts/server-trace'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { liveProviders } from '@harness/thread-runtime/provider-runtime'
 import {
@@ -40,6 +41,8 @@ import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { makeServerTrace, TraceRetention } from './server-trace.ts'
+import { watchServerVitals } from './server-vitals.ts'
 import { serveWorkspace } from './server.ts'
 import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
@@ -130,7 +133,10 @@ const loadSessionKey = Effect.fnUntraced(function* (database: string) {
   return created
 })
 
-const serve = Effect.fnUntraced(function* (database: string) {
+const serve = Effect.fnUntraced(function* (
+  database: string,
+  retention: typeof TraceRetention.Service,
+) {
   const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
   const socket = join(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-' }), 'server.sock')
@@ -157,7 +163,12 @@ const serve = Effect.fnUntraced(function* (database: string) {
   )
 
   const deletion = threadDeletionLayer(database).pipe(
-    Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
+    Layer.provide([
+      catalog,
+      Layer.succeedContext(reclaim),
+      Layer.succeed(TraceRetention, retention),
+      BunServices.layer,
+    ]),
   )
 
   const folders = localProjectFolders(models, accounts).pipe(
@@ -212,7 +223,17 @@ export const runLocalServer = Effect.gen(function* () {
   yield* fs.makeDirectory(dirname(database), { recursive: true, mode: 0o700 })
 
   return yield* SqliteFileLock.use((owner) =>
-    owner.exclusive(() => Effect.scoped(serve(database))),
+    owner.exclusive(() =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const trace = yield* makeServerTrace(serverTraceFile(database))
+
+          yield* Effect.forkScoped(watchServerVitals(trace, dirname(database)))
+
+          return yield* Effect.withTracer(serve(database, trace), trace.tracer)
+        }),
+      ),
+    ),
   ).pipe(
     Effect.provide(SqliteFileLock.layer(serverOwnerFile(database), 0)),
     Effect.catchTag('SqliteFileLockError', ({ reason }) =>
