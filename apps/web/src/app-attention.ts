@@ -10,12 +10,19 @@ import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { attentionCount } from './workspace/thread-summary.ts'
+import { coversCoordinator } from './workspace/worker-panel.ts'
 
 type Shown = {
   readonly model: AppModel
   readonly props: { readonly selected: ThreadId | null }
   readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
 }
+
+const visibleThread = (model: AppModel, thread: ThreadResult, open: ThreadId | null) =>
+  openThread(thread, open) !== undefined &&
+  coversCoordinator(model.workerPanel, model.overlaidPanel)
+    ? null
+    : open
 
 const attention = ({ model, props, queries: { workspace, thread } }: Shown) => {
   if (!AsyncResult.isSuccess(workspace)) {
@@ -35,7 +42,7 @@ const attention = ({ model, props, queries: { workspace, thread } }: Shown) => {
   const { threads } = workspace.value
 
   return {
-    count: attentionCount(threads, open),
+    count: attentionCount(threads, visibleThread(model, thread, open)),
     page: page ?? threads.find(({ id }) => id === open)?.title ?? openThread(thread, open)?.title,
   }
 }

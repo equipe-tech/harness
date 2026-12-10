@@ -66,6 +66,23 @@ test('counts the coordinators that need the user in the title, apart from the op
   expect(story.subscriptions).toContain('attention-4')
 })
 
+test('counts the open coordinator while the maximized workers panel covers it', () => {
+  const story = shown(workspace, thread)
+
+  story.send(AppMessage.OpenedWorkerOverview())
+
+  const docked = Story.head(story.current)
+
+  story.send(AppMessage.ToggledWorkerPanelSize())
+
+  expect([docked, Story.head(story.current)]).toEqual([
+    [Head.title('(3) Fix the composer - Harness')],
+    [Head.title('(4) Fix the composer - Harness')],
+  ])
+
+  expect(story.subscriptions).toContain('attention-4')
+})
+
 test('names New chat and drops the count when nothing needs the user', () => {
   const idle: Workspace = { preview: false, threads: [summary('quiet', { status: 'Idle' })] }
 
