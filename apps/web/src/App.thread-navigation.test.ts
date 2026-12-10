@@ -114,3 +114,37 @@ test('opens the thread of a history entry without adding another entry', () => {
   expect(story.pending).toEqual([])
   expect(story.model.selected).toBeNull()
 })
+
+const listedStory = (selected: ThreadId) =>
+  Story.start(AppNoDeps, { selected })
+    .loaded('workspace', { threads: [first, second], preview: false })
+    .keepPending('thread')
+
+test('opens an unlisted created thread again from Forward', () => {
+  const created = ThreadId.make('thread-created')
+  const story = listedStory(first.id)
+
+  story.send(AppMessage.CreatedThread({ id: created })).keepPending('thread')
+
+  story.resolve(RememberThread, undefined)
+
+  story.send(AppMessage.RestoredThreadFromHistory({ id: first.id })).keepPending('thread')
+
+  story.send(AppMessage.RestoredThreadFromHistory({ id: created })).keepPending('thread')
+
+  expect([story.model.selected, story.model.created]).toEqual([created, created])
+})
+
+test('opens the workspace default for a history entry without a listed thread', () => {
+  const story = listedStory(second.id)
+
+  story
+    .send(AppMessage.RestoredThreadFromHistory({ id: ThreadId.make('thread-deleted') }))
+    .keepPending('thread')
+
+  const deleted = story.model.selected
+
+  story.send(AppMessage.RestoredThreadFromHistory({ id: null }))
+
+  expect([deleted, story.model.selected]).toEqual([first.id, first.id])
+})

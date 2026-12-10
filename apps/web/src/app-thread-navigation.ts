@@ -4,7 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { liveSidebar, selectedId } from './app-queries.ts'
+import { defaultThread, liveSidebar, selectedId, threadListed } from './app-queries.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -13,7 +13,6 @@ import { closedPanel } from './workspace/worker-panel.ts'
 
 const openedThread = (id: ThreadId | null) => ({
   selected: id,
-  created: null,
   panelOpen: false,
   composing: false,
   threadOptions: false,
@@ -45,8 +44,18 @@ const pickedThread = AppDef.update('PickedThread', ($, { id }) => {
   )
 })
 
+const restoredThread = (
+  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
+  created: ThreadId | null,
+  id: ThreadId | null,
+) =>
+  !AsyncResult.isSuccess(workspace) ||
+  (id !== null && (id === created || threadListed(workspace, id)))
+    ? id
+    : (defaultThread(workspace.value) ?? null)
+
 const restoredThreadFromHistory = AppDef.update('RestoredThreadFromHistory', ($, { id }) =>
-  $.evolve(openedThread(id)),
+  $.evolve(openedThread(restoredThread($.queries.workspace, $.model.created, id))),
 )
 
 const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {

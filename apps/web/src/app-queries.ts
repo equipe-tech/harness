@@ -17,10 +17,13 @@ import { shownWorker } from './workspace/worker-panel.ts'
 const listed = (workspace: Workspace, id: ThreadId | null) =>
   workspace.threads.find((thread) => thread.id === id)?.id
 
-export const createdThreadListed = (
+export const threadListed = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  created: ThreadId | null,
-) => AsyncResult.isSuccess(workspace) && listed(workspace.value, created) !== undefined
+  id: ThreadId | null,
+) => AsyncResult.isSuccess(workspace) && listed(workspace.value, id) !== undefined
+
+export const defaultThread = (workspace: Workspace) =>
+  workspace.threads.find((thread) => !isWorker(thread) && !isArchived(thread))?.id
 
 export const selectedId = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
@@ -31,7 +34,7 @@ export const selectedId = (
     ? ((selected !== null && selected === created ? selected : undefined) ??
       listed(workspace.value, selected) ??
       listed(workspace.value, initial) ??
-      workspace.value.threads.find((thread) => !isWorker(thread) && !isArchived(thread))?.id)
+      defaultThread(workspace.value))
     : undefined
 
 export const deletionThread = (

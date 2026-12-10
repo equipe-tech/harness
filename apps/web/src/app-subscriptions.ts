@@ -5,7 +5,7 @@ import { HtmlSubscription } from 'effect/ui/html'
 
 import { attentionSubscription } from './app-attention.ts'
 import { AppDef } from './app-definition.ts'
-import { createdThreadListed } from './app-queries.ts'
+import { threadListed } from './app-queries.ts'
 import { draftSaveSubscription } from './app-saved-drafts.ts'
 import { threadStatusSubscription } from './app-settings.ts'
 import { AppMessage } from './app-state.ts'
@@ -25,7 +25,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
       Stream.map(sidebarTime, (now) => AppMessage.UpdatedSidebarTime({ now })),
     ),
   model.created !== null &&
-    createdThreadListed(queries.workspace, model.created) &&
+    threadListed(queries.workspace, model.created) &&
     Subscription.make(
       `listed-${model.created}`,
       Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
