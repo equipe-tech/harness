@@ -1,0 +1,138 @@
+import { expect, test } from 'bun:test'
+
+import type { TraceRecord } from '@harness/contracts/server-trace'
+import { Option } from 'effect'
+
+import { summarizeTrace } from './trace-summary.ts'
+
+const start = 1_796_900_000_000
+const mib = 1024 ** 2
+
+const span = (
+  name: string,
+  startedAt: number,
+  durationMs: number,
+  attributes: Record<string, string | number | boolean> = {},
+  status = 'Ok',
+) => ({
+  _tag: 'Span',
+  name,
+  traceId: 'trace',
+  spanId: `${name}-${startedAt}`,
+  startedAt,
+  durationMs,
+  status,
+  attributes,
+})
+
+type VitalsFields = Omit<Extract<TraceRecord, { _tag: 'Vitals' }>, '_tag' | 'at' | 'cpuCount'>
+
+const vitals = (at: number, fields: VitalsFields) => ({
+  _tag: 'Vitals',
+  at,
+  cpuCount: 10,
+  ...fields,
+})
+
+const fixture = [
+  span('ToolPipeline.call', start - 7_200_000, 50),
+  vitals(start, {
+    rssBytes: 100 * mib,
+    heapUsedBytes: 20 * mib,
+    cpuPercent: 2.5,
+    loopLagMaxMs: 12,
+    loadAverage: 3.2,
+    diskFreeBytes: 5 * 1024 * mib,
+    children: [
+      { pid: 10, group: 'provider', processCount: 1, rssBytes: 150 * mib, cpuPercent: 1 },
+      { pid: 11, group: 'inhibitor', processCount: 1, rssBytes: 1 * mib, cpuPercent: 0 },
+    ],
+  }),
+  span('Model.response', start + 500, 4000),
+  span('ToolPipeline.call', start + 1000, 100),
+  span('ToolPipeline.call', start + 2000, 300, {}, 'Failed'),
+  span('Command.process', start + 3000, 2500, {
+    threadId: 'thread-a',
+    toolCallId: 'call-1',
+    cmd: 'bun -e\u001b[2J\n  "spin"\u202e',
+    exitCode: 0,
+    cpuUserMs: 2000,
+    cpuSystemMs: 100,
+    largestPeakRssBytes: 50 * mib,
+  }),
+  span(
+    'Command.process',
+    start + 4000,
+    800,
+    {
+      threadId: 'thread-b',
+      toolCallId: 'call-2',
+      cmd: 'bun -e "alloc"',
+      signal: 9,
+      cpuUserMs: 300,
+      cpuSystemMs: 50,
+      largestPeakRssBytes: 210 * mib,
+    },
+    'Failed',
+  ),
+  span('Server.stall', start + 10_000, 2500),
+  vitals(start + 30_000, {
+    rssBytes: 180 * mib,
+    heapUsedBytes: 40 * mib,
+    cpuPercent: 40.5,
+    loopLagMaxMs: 2500,
+    loadAverage: 6.8,
+    diskFreeBytes: 4.5 * 1024 * mib,
+    children: [
+      { pid: 20, group: 'command', processCount: 3, rssBytes: 200 * mib, cpuPercent: 90 },
+      { pid: 21, group: 'command', processCount: 1, rssBytes: 60 * mib, cpuPercent: 5 },
+      { pid: 10, group: 'provider', processCount: 1, rssBytes: 160 * mib, cpuPercent: 2 },
+    ],
+  }),
+].map((record) => JSON.stringify(record))
+
+test('summarizes spans, command processes, and vitals within the window', () => {
+  const summary = summarizeTrace(
+    '/tmp/threads.sqlite.trace.ndjson',
+    [
+      ...fixture.slice(0, 5),
+      'not a trace record',
+      JSON.stringify({ _tag: 'Heartbeat', at: start + 100 }),
+      ...fixture.slice(5),
+      '',
+    ],
+    Option.some(start - 3_600_000),
+  )
+
+  expect(summary).toBe(
+    [
+      '/tmp/threads.sqlite.trace.ndjson from 2026-12-10T10:53:20.000Z to 2026-12-10T10:53:50.000Z: 8 records, 2 unreadable lines skipped',
+      '',
+      'Spans',
+      '  NAME               COUNT  FAILED  P50     P95     MAX',
+      '  Command.process    2      1       800 ms  2.5 s   2.5 s',
+      '  Model.response     1      0       4.0 s   4.0 s   4.0 s',
+      '  Server.stall       1      0       2.5 s   2.5 s   2.5 s',
+      '  ToolPipeline.call  2      1       100 ms  300 ms  300 ms',
+      '',
+      'Command processes by CPU time',
+      '  CPU     PEAK RSS  EXIT      THREAD    TOOL CALL  CMD',
+      '  2.1 s   50 MiB    0         thread-a  call-1     bun -e [2J "spin"',
+      '  350 ms  210 MiB   signal 9  thread-b  call-2     bun -e "alloc"',
+      '',
+      'Command processes by peak RSS',
+      '  CPU     PEAK RSS  EXIT      THREAD    TOOL CALL  CMD',
+      '  350 ms  210 MiB   signal 9  thread-b  call-2     bun -e "alloc"',
+      '  2.1 s   50 MiB    0         thread-a  call-1     bun -e [2J "spin"',
+      '',
+      'Server vitals (2 samples)',
+      '  RSS        first 100 MiB, last 180 MiB, max 180 MiB',
+      '  Heap used  first 20 MiB, last 40 MiB',
+      '  CPU        max 40.5%',
+      '  Load       max 6.8 on 10 CPUs',
+      '  Loop lag   max 2.5 s, 1 stall',
+      '  Disk free  min 4.5 GiB',
+      '  Child RSS  command 260 MiB, provider 160 MiB, inhibitor 1 MiB (peak per group)',
+    ].join('\n'),
+  )
+})

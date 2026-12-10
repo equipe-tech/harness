@@ -7,6 +7,7 @@ import type { Scope, TxReentrantLock } from 'effect'
 import { askTool, decodeAsk } from './ask-tool.ts'
 import { ProviderError, selectModelSettings } from './model-provider.ts'
 import type { ModelProvider, ModelRequest, ProviderEvent } from './model-provider.ts'
+import { traceModelResponse } from './model-response-span.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import {
   decodeTask,
@@ -378,13 +379,15 @@ export const makeResponseRunner = (
           yield* Effect.raceFirst(Effect.sleep(Duration.millis(remaining)), Deferred.await(stop))
         }
 
-        const response = yield* Stream.suspend(() =>
-          Deferred.isDoneUnsafe(stop) ? Stream.empty : provider.stream(request),
-        ).pipe(
-          Stream.interruptWhen(Deferred.await(stop)),
-          Stream.runForEachWhile(receive),
-          Effect.result,
-        )
+        const response = yield* traceModelResponse(provider.models, request, (observe) =>
+          Stream.suspend(() =>
+            Deferred.isDoneUnsafe(stop) ? Stream.empty : provider.stream(request),
+          ).pipe(
+            Stream.interruptWhen(Deferred.await(stop)),
+            Stream.tap(observe),
+            Stream.runForEachWhile(receive),
+          ),
+        ).pipe(Effect.result)
 
         const interrupted = Deferred.isDoneUnsafe(stop)
 

@@ -6,6 +6,8 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Context, Deferred, Effect, FileSystem, Layer, Option, Result } from 'effect'
 
 import { CommandOutput } from './command-output.ts'
+import { traceCommandProcess } from './command-process-span.ts'
+import type { RecordLaunch } from './command-process-span.ts'
 import { exitCode, launchCommand } from './command-process.ts'
 import type { CommandExit, CommandProcess } from './command-process.ts'
 import { sessionToPrune } from './command-session-order.ts'
@@ -254,7 +256,7 @@ export class CommandSessions extends Context.Service<
 
           yield* checkWorkingDirectory(cwd)
 
-          const launch = () => {
+          const launch = (record: RecordLaunch) => {
             const output = new CommandOutput()
             const started = performance.now()
             const sessions = byThread.get(context.threadId) ?? new Map<number, Session>()
@@ -267,6 +269,8 @@ export class CommandSessions extends Context.Service<
             const launched = launchCommand({ ...args, cwd, ripgrepDirectory, env }, (text) =>
               output.append(text),
             )
+
+            record(launched)
 
             if (Result.isFailure(launched)) {
               return Effect.fail(launched.failure)
@@ -310,13 +314,15 @@ export class CommandSessions extends Context.Service<
             return Effect.succeed({ sessions, session, started })
           }
 
+          const start = () => Effect.flatMap(traceCommandProcess({ ...args, cwd }, context), launch)
+
           const { sessions, session, started } = yield* stop
-            ? stop.commit(launch, ({ sessions, session }) =>
+            ? stop.commit(start, ({ sessions, session }) =>
                 Effect.promise(() => terminate(sessions, session)).pipe(
                   Effect.ensuring(forgetEmpty(context.threadId, sessions)),
                 ),
               )
-            : Effect.uninterruptible(Effect.suspend(launch))
+            : Effect.uninterruptible(start())
 
           yield* wait(session, clamp(args.yield_time_ms ?? 10_000, 250, 30_000), stop)
 
