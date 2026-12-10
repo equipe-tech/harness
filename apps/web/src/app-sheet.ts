@@ -16,7 +16,7 @@ import { icon } from '#components/Icon'
 
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
-import { AppMessage, idleStop } from './app-state.ts'
+import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
@@ -207,7 +207,7 @@ const questionArea = (
           questions: question.questions,
           live,
           stoppable: live && runId !== undefined,
-          stopping: stop.sending && stop.runId === runId,
+          stopping: stopBlocksRun(stop, runId),
         },
         onEmit: {
           RequestedStop: () =>
@@ -387,12 +387,12 @@ const renderDraft = (
   const save = state.settingsSaves[id] ?? idleSettingsSave
   const context = threadCommandContext(thread, state)
   const { stop, archive } = context
-  const stopping = stop.sending && stop.runId === thread.runId
+  const stopping = stopBlocksRun(stop, runId)
 
   return {
     message: draft.message,
     blocked: draftBlocked(draft, save.saving || thread.status === 'Running'),
-    continuation: runContinuation(thread, draft, { saving: save.saving, stopping: stop.sending }),
+    continuation: runContinuation(thread, draft, { saving: save.saving, stopping }),
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping,

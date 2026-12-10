@@ -4,6 +4,7 @@ import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
@@ -239,7 +240,7 @@ test('offers Continue again only after the thread shows a new stop', () => {
     .toBeDisabled(false)
 })
 
-test('holds Continue while Stop of a paused run is pending', () => {
+test('holds Continue until Stop succeeds and the thread no longer shows the paused run', () => {
   const view = scene({
     ...thread,
     status: 'Failed',
@@ -256,6 +257,18 @@ test('holds Continue while Stop of a paused run is pending', () => {
     .keydown(draft, 'Enter')
 
   expect(view.pending.map(({ command }) => command.args)).toEqual([{ id, runId }])
+
+  view
+    .resolve(CancelThreadRun, Component.noop)
+    .expect(continueRun)
+    .toBeDisabled()
+    .keydown(draft, 'Enter')
+    .expectNone()
+    .loaded('thread', { ...cancelledThread, stopSequence: 7 })
+    .expect(continueRun)
+    .toBeDisabled(false)
+    .keydown(draft, 'Enter')
+    .expectExact(SendThreadInput)
 })
 
 test('shows the latest Stop failure only while its run is open', () => {

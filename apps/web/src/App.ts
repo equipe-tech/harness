@@ -44,7 +44,7 @@ import {
   threadStatusSubscription,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
-import { AppMessage, idleStop, initialModel } from './app-state.ts'
+import { AppMessage, idleStop, initialModel, stopBlocksRun } from './app-state.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
@@ -191,14 +191,16 @@ export const AppNoDeps = AppDef.make({
       const draft = $.model.drafts[id] ?? blankDraft
       const thread = $.queries.thread
       const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
-      const stop = $.model.stops[id]
+
+      const detail =
+        AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined
 
       const submission = draftSubmission(draft, {
         id,
         inputId: newInputId,
         busy: running || $.model.settingsSaves[id]?.saving === true,
-        stopping: stop?.sending === true,
-        thread: AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined,
+        stopping: stopBlocksRun($.model.stops[id] ?? idleStop, detail?.runId),
+        thread: detail,
       })
 
       if (submission === undefined) {
@@ -218,7 +220,7 @@ export const AppNoDeps = AppDef.make({
             uploadErrors: [],
             continuedStop,
           })),
-        stops: (stops) => ({ ...stops, [id]: idleStop }),
+        stops: (stops) => (stops[id]?.error ? { ...stops, [id]: idleStop } : stops),
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(
         SendThreadInput.make(input).pipe(
@@ -252,7 +254,8 @@ export const AppNoDeps = AppDef.make({
     RequestedStop: requestedStop,
     StoppedRun: ($, { id, runId }) =>
       $.evolve({
-        stops: (stops) => (stops[id]?.runId === runId ? { ...stops, [id]: idleStop } : stops),
+        stops: (stops) =>
+          stops[id]?.runId === runId ? { ...stops, [id]: { ...idleStop, runId } } : stops,
       }),
     FailedStop: ($, { id, runId, reason }) =>
       $.evolve({

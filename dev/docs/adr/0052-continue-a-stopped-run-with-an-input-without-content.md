@@ -20,7 +20,7 @@ A continuation is an input that carries no text, attachments, mentions, or answe
 4. The request projection, the compaction summary, and `recall` show the continuation as the run note "The user asked you to continue. Pick up the work where the last run stopped."
 5. The thread view shows a `RunContinued` entry where the continuation was accepted, instead of a user message. The entry starts a turn, so the timeline follows it like a user message.
 6. The thread detail carries `stopSequence`, the sequence of the latest run boundary when it is a cancellation, or when the thread failed with a confirmed run activity. A successful end or any input queued after the boundary clears it.
-7. The browser composer shows a Continue button in place of Send when the draft is empty, the thread has a `stopSequence`, and it is not running, has no pending question, and is not a worker. Enter on the empty draft sends the same continuation. An open run also keeps Stop. The browser holds Continue while a Stop or a settings change is pending, and hides it after an accepted continuation until the thread shows a different `stopSequence`.
+7. The browser composer shows a Continue button in place of Send when the draft is empty, the thread has a `stopSequence`, and it is not running, has no pending question, and is not a worker. Enter on the empty draft sends the same continuation. An open run also keeps Stop. The browser holds Continue while a Stop or a settings change is pending. After Stop succeeds, Continue stays blocked while the thread still shows that run as open. After a continuation is accepted, Continue stays hidden until the thread shows a different `stopSequence`.
 
 ## Alternatives considered
 

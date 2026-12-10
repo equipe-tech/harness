@@ -1,6 +1,6 @@
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 
-import { AppMessage, idleStop } from './app-state.ts'
+import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import type { ChipLabel } from './workspace/chip-text.ts'
 import { modelEditable } from './workspace/components/Composer.ts'
@@ -43,7 +43,9 @@ export const threadCommands: ReadonlyArray<
     name: 'stop',
     description: 'Stop the current run',
     run: ({ thread: { id, runId }, stop }) =>
-      runId === undefined || stop.sending ? undefined : AppMessage.RequestedStop({ id, runId }),
+      runId === undefined || stopBlocksRun(stop, runId)
+        ? undefined
+        : AppMessage.RequestedStop({ id, runId }),
   },
   {
     name: 'archive',
