@@ -1,0 +1,172 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { Head } from 'effect/ui'
+import { Scene, Story } from 'effect/ui/testing'
+
+import { threadScene } from './app-scene.test-utils.ts'
+import { AppMessage } from './app-state.ts'
+import { AppNoDeps } from './App.ts'
+import { defaultPreferences } from './settings/preferences.ts'
+import { AnnounceThread } from './settings/thread-alerts.ts'
+import { CopyButton } from './workspace/components/CopyButton.ts'
+
+const id = ThreadId.make('thread-open')
+
+const summary = (key: string, changes: Partial<ThreadSummary>): ThreadSummary => ({
+  id: ThreadId.make(key),
+  project: '/work/harness',
+  projectName: 'harness',
+  title: key,
+  provider: 'Codex',
+  status: 'Idle',
+  lastActivityAt: 2000,
+  ...changes,
+})
+
+const thread: ThreadDetail = {
+  ...summary(id, { title: 'Fix the composer', status: 'Done' }),
+  sequence: 4,
+  runStartedAt: null,
+  timeline: [],
+  model: 'gpt-6.2-sol',
+  thinking: 'medium',
+  speed: 'standard',
+}
+
+const workspace: Workspace = {
+  preview: false,
+  threads: [
+    summary(id, { title: thread.title, status: 'Done' }),
+    summary('asking', { status: 'Waiting' }),
+    summary('broken', { status: 'Failed' }),
+    summary('finished', { status: 'Done' }),
+    summary('quiet', { status: 'Idle' }),
+    summary('running', { status: 'Running' }),
+    summary('stored', { status: 'Failed', archivedAt: 1000 }),
+    summary('helper', { status: 'Done', coordinator: ThreadId.make('asking') }),
+  ],
+}
+
+const shown = (listed: Workspace, detail: ThreadDetail) =>
+  Story.start(AppNoDeps, { selected: detail.id })
+    .loaded('workspace', listed)
+    .loaded('thread', detail)
+
+test('counts the coordinators that need the user in the title, apart from the open thread', () => {
+  const story = shown(workspace, thread)
+
+  expect(Story.head(story.current)).toEqual([Head.title('(3) Fix the composer - Harness')])
+  expect(story.subscriptions).toContain('attention-3')
+
+  story.send(AppMessage.OpenedSettings())
+
+  expect(Story.head(story.current)).toEqual([Head.title('(4) Settings - Harness')])
+  expect(story.subscriptions).toContain('attention-4')
+})
+
+test('counts the open coordinator while the maximized workers panel covers it', () => {
+  const story = shown(workspace, thread)
+
+  story.send(AppMessage.OpenedWorkerOverview())
+
+  const docked = Story.head(story.current)
+
+  story.send(AppMessage.ToggledWorkerPanelSize())
+
+  expect([docked, Story.head(story.current)]).toEqual([
+    [Head.title('(3) Fix the composer - Harness')],
+    [Head.title('(4) Fix the composer - Harness')],
+  ])
+
+  expect(story.subscriptions).toContain('attention-4')
+})
+
+test('names New chat and drops the count when nothing needs the user', () => {
+  const idle: Workspace = { preview: false, threads: [summary('quiet', { status: 'Idle' })] }
+
+  const story = shown(idle, {
+    ...thread,
+    id: ThreadId.make('quiet'),
+    title: 'quiet',
+    status: 'Idle',
+  })
+
+  expect(Story.head(story.current)).toEqual([Head.title('quiet - Harness')])
+
+  story.send(AppMessage.StartedChat({}))
+
+  expect(Story.head(story.current)).toEqual([Head.title('New chat - Harness')])
+})
+
+test('opens the thread of a clicked notification and ignores a closed one', () => {
+  const story = Story.start(AppNoDeps, {
+    selected: null,
+    initialPreferences: { ...defaultPreferences, systemNotifications: true },
+  }).keepPending('workspace')
+
+  const observed = (status: ThreadSummary['status']) =>
+    AppMessage.ObservedThreads({
+      threads: [{ id, status, activity: 2000, archived: false }],
+      preview: false,
+    })
+
+  story.send(AppMessage.OpenedSettings())
+
+  story.send(observed('Running'))
+
+  story.send(observed('Waiting'))
+
+  story.resolve(AnnounceThread, null)
+
+  expect([story.model.selected, story.model.settings]).toEqual([null, 'Appearance'])
+
+  story.send(observed('Done'))
+
+  story.resolve(AnnounceThread, id)
+
+  expect([story.model.selected, story.model.settings]).toEqual([id, null])
+})
+
+test('ignores a clicked notification of a thread that the workspace no longer lists', () => {
+  const deleted = ThreadId.make('thread-deleted')
+
+  const story = Story.start(AppNoDeps, {
+    selected: id,
+    initialPreferences: { ...defaultPreferences, systemNotifications: true },
+  })
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+
+  const observed = (status: ThreadSummary['status']) =>
+    AppMessage.ObservedThreads({
+      threads: [{ id: deleted, status, activity: 2000, archived: false }],
+      preview: false,
+    })
+
+  story.send(observed('Running'))
+
+  story.send(observed('Done'))
+
+  story.resolve(AnnounceThread, deleted)
+
+  expect([story.model.selected, story.pending]).toEqual([null, []])
+})
+
+test('gives each assistant message a copy button for its raw Markdown', () => {
+  const text = '## Totals\n\n- The fix is **in** `progress.ts`.\n'
+
+  const scene = threadScene(workspace)({
+    ...thread,
+    sequence: 0,
+    timeline: [
+      { _tag: 'Message', sequence: 2, role: 'User', text: 'Show the totals.', sentAt: null },
+      { _tag: 'Message', sequence: 3, role: 'Assistant', text, sentAt: null },
+    ],
+  })
+
+  expect(Scene.children(scene.view, CopyButton).map(({ key, props }) => ({ key, props }))).toEqual([
+    { key: `copy-${id}-3`, props: { text, label: 'Copy message' } },
+  ])
+})

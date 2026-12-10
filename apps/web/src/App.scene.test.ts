@@ -19,6 +19,7 @@ import { PreviewImage } from './workspace/components/PreviewImage.ts'
 import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
+import { SaveDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('thread-scene')
 const runId = RunId.make('run-scene')
@@ -114,7 +115,7 @@ const typed = (text: string): FieldChange => ({
 })
 
 const editor = (value: MessageDraft, readOnly: boolean, acceptsImages = false) =>
-  ChipEditor({ value, readOnly, acceptsImages })
+  ChipEditor({ value, readOnly, acceptsImages, autofocus: true })
 
 test('sends the draft on Enter, keeps Shift+Enter for a new line, and clears it once accepted', () => {
   const view = scene(thread)
@@ -146,6 +147,14 @@ test('keeps Enter for the input method while it composes', () => {
   expect(view.defaultPrevented).toBe(false)
 
   view.expectIgnored()
+})
+
+test('focuses the reply field of a live thread and leaves a preview thread unfocused', () => {
+  scene(thread).expectMount(editor(emptyMessage, false))
+
+  threadScene({ ...workspace, preview: true })(thread).expectMount(
+    ChipEditor({ value: emptyMessage, readOnly: true, acceptsImages: false }),
+  )
 })
 
 test('replaces Send with Stop while the thread runs', () => {
@@ -231,6 +240,8 @@ test('offers Continue again only after the thread shows a new stop', () => {
     .click(continueRun)
     .expectExact(SendThreadInput)
     .resolve(SendThreadInput, InputId.make('continued'))
+    .expectExact(SaveDraft)
+    .resolve(SaveDraft, Component.noop)
     .expect(continueRun)
     .toBeAbsent()
     .keydown(draft, 'Enter')

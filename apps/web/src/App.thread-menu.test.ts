@@ -17,7 +17,12 @@ import { emptyMessage } from './workspace/message-draft.ts'
 import { CopyText, GetThreadLocation, RevealThreadFolder } from './workspace/thread-organization.ts'
 import { pinnedFirst } from './workspace/thread-summary.ts'
 
-const blankEditor = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false })
+const blankEditor = ChipEditor({
+  value: emptyMessage,
+  readOnly: false,
+  acceptsImages: false,
+  autofocus: true,
+})
 
 const active: ThreadSummary = {
   id: ThreadId.make('thread-active'),

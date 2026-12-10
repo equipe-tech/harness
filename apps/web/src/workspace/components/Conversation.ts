@@ -18,6 +18,7 @@ import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
 import { userMessageParts } from '../user-message-parts.ts'
 import { answerCard } from './AnswerCard.ts'
+import { CopyButton } from './CopyButton.ts'
 import { externalLink } from './ExternalLink.ts'
 import { GitHubLink } from './GitHubLink.ts'
 import { mentionChip } from './MentionChip.ts'
@@ -183,6 +184,21 @@ const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, en
     )
 }
 
+const assistantMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
+  h.div
+    .key(String(entry.sequence))
+    .class('message message-assistant')
+    .attrs({ 'aria-label': entry.role })
+    .children(
+      messageMarkdown(h, thread.id, String(entry.sequence), entry.text),
+      h.div.class('message-actions').children(
+        CopyButton(h, {
+          key: `copy-${thread.id}-${entry.sequence}`,
+          props: { text: entry.text, label: 'Copy message' },
+        }),
+      ),
+    )
+
 const entryView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
@@ -209,10 +225,7 @@ const entryView = <M>(
       return h.p.key(String(entry.sequence)).class('run-continue').children('Run continued.')
     case 'Message':
       return entry.role === 'Assistant'
-        ? messageMarkdown(h, thread.id, String(entry.sequence), entry.text)
-            .key(String(entry.sequence))
-            .class('message message-assistant')
-            .attrs({ 'aria-label': entry.role })
+        ? assistantMessage(h, thread, entry)
         : userMessage(h, thread, workers, entry)
   }
 }

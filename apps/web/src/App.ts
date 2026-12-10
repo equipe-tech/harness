@@ -1,18 +1,15 @@
-import { Layer, Stream } from 'effect'
+import { Layer } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Subscription } from 'effect/ui'
-import { HtmlSubscription } from 'effect/ui/html'
+import { Command, Component } from 'effect/ui'
 
 import { styleLength } from '#components/StyleLength'
 
+import { appHead, changedAttention } from './app-attention.ts'
 import {
   changedModelMenu,
   closedDrawer,
-  editedDraft,
   highlightedDrawerRow,
   movedCaret,
-  pickedMention,
-  ranCommand,
   requestedArchive,
   requestedStop,
   startedChat,
@@ -35,16 +32,13 @@ import {
   startedProjectRename,
   submittedProjectName,
 } from './app-projects.ts'
-import { createdThreadListed, deletionThread, selectedId } from './app-queries.ts'
-import {
-  alertCommands,
-  openedSettings,
-  savedPreferences,
-  settingsLayer,
-  threadStatusSubscription,
-} from './app-settings.ts'
+import { deletionThread, selectedId } from './app-queries.ts'
+import { savedDraftUpdates } from './app-saved-drafts.ts'
+import { alertCommands, openedSettings, savedPreferences, settingsLayer } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
-import { AppMessage, idleStop, initialModel, stopBlocksRun } from './app-state.ts'
+import { AppMessage, idleStop, initialModel } from './app-state.ts'
+import { appSubscriptions } from './app-subscriptions.ts'
+import { threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
@@ -56,7 +50,6 @@ import { defaultPreferences } from './settings/preferences.ts'
 import { threadStatuses } from './settings/thread-alerts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
-import { sidebarTime } from './workspace/components/Sidebar.ts'
 import {
   ArchiveThread,
   changedArchive,
@@ -65,14 +58,13 @@ import {
 } from './workspace/components/ThreadArchive.ts'
 import {
   DeleteThread,
-  deletedThread,
   deletionDialog,
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
-import { draftSubmission } from './workspace/draft-submission.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { restoredDrafts, SaveDraft } from './workspace/saved-drafts.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
   cancelledRailResize,
@@ -94,7 +86,6 @@ import {
   nudgedWidth,
   openedOverview,
   openedWorker,
-  overlaidPanelQuery,
   startedResize,
 } from './workspace/worker-panel.ts'
 
@@ -103,19 +94,10 @@ export const AppNoDeps = AppDef.make({
     initialModel(
       $.props.initialPreferences ?? defaultPreferences,
       $.props.initialBackground ?? null,
+      restoredDrafts($.props.initialDrafts ?? []),
     ),
   update: {
-    PickedThread: ($, { id }) =>
-      $.evolve({
-        selected: id,
-        created: null,
-        panelOpen: false,
-        composing: false,
-        threadOptions: false,
-        workerPanel: closedPanel,
-        settings: null,
-        modelMenu: null,
-      }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
+    ...threadNavigationUpdates,
     StartedChat: startedChat,
     ChangedProjectMenu: changedProjectMenu,
     PickedProjectSource: pickedProjectSource,
@@ -154,12 +136,10 @@ export const AppNoDeps = AppDef.make({
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) => $.evolve({ search: null, panelOpen: false }),
-    EditedDraft: editedDraft,
+    ...savedDraftUpdates,
     MovedCaret: movedCaret,
     HighlightedDrawerRow: highlightedDrawerRow,
     ClosedDrawer: closedDrawer,
-    RanCommand: ranCommand,
-    PickedMention: pickedMention,
     ChangedModelMenu: changedModelMenu,
     AddedImages: ($, { id, images }) => {
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
@@ -187,60 +167,6 @@ export const AppNoDeps = AppDef.make({
       }),
     DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
     DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
-    SubmittedDraft: ($, { id, newInputId }) => {
-      const draft = $.model.drafts[id] ?? blankDraft
-      const thread = $.queries.thread
-      const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
-
-      const detail =
-        AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined
-
-      const submission = draftSubmission(draft, {
-        id,
-        inputId: newInputId,
-        busy: running || $.model.settingsSaves[id]?.saving === true,
-        stopping: stopBlocksRun($.model.stops[id] ?? idleStop, detail?.runId),
-        thread: detail,
-      })
-
-      if (submission === undefined) {
-        return $.model
-      }
-
-      const { input, continuedStop } = submission
-      const { inputId } = input
-
-      return $.evolve({
-        drafts: (drafts) =>
-          updateDraft(drafts, id, () => ({
-            ...draft,
-            submitted: input,
-            sending: true,
-            error: null,
-            uploadErrors: [],
-            continuedStop,
-          })),
-        stops: (stops) => (stops[id]?.error ? { ...stops, [id]: idleStop } : stops),
-        archives: (archives) => withoutArchiveError(archives, id),
-      }).run(
-        SendThreadInput.make(input).pipe(
-          Command.match({
-            onSuccess: () => AppMessage.AcceptedDraft({ id, inputId }),
-            onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
-          }),
-        ),
-      )
-    },
-    AcceptedDraft: ($, { id, inputId }) =>
-      $.evolve({
-        drafts: (drafts) => {
-          const draft = drafts[id]
-
-          return draft?.submitted?.inputId === inputId
-            ? { ...drafts, [id]: { ...blankDraft, continuedStop: draft.continuedStop } }
-            : drafts
-        },
-      }),
     RejectedDraft: ($, { id, inputId, reason }) =>
       $.evolve({
         drafts: (drafts) => {
@@ -329,13 +255,6 @@ export const AppNoDeps = AppDef.make({
         ),
       )
     },
-    DeletedThread: ($, { id, worktree }) =>
-      $.evolve({
-        deletion: (prompt) => deletedThread(prompt, id, worktree),
-        selected: (selected) => (selected === id ? null : selected),
-        drafts: ({ [id]: _draft, ...drafts }) => drafts,
-        archives: ({ [id]: _archive, ...archives }) => archives,
-      }),
     FailedDelete: ($, { id, reason }) => {
       const failed = $.evolve({
         deletion: (prompt) =>
@@ -394,6 +313,7 @@ export const AppNoDeps = AppDef.make({
       $.evolve({ threadStatuses: threadStatuses(threads, $.model.threadStatuses) }).run(
         ...alertCommands($.model, threads, preview),
       ),
+    ChangedAttention: changedAttention,
     ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
     ReleasedPointer: ($, { pointer }) =>
       $.evolve({
@@ -406,36 +326,8 @@ export const AppNoDeps = AppDef.make({
         rail: (rail) => (ownsDrag(rail.resize, pointer) ? cancelledRailResize(rail) : rail),
       }),
   },
-  subscriptions: ({ model, queries }) => [
-    AsyncResult.isSuccess(queries.workspace) &&
-      Subscription.make(
-        'sidebar-clock',
-        Stream.map(sidebarTime, (now) => AppMessage.UpdatedSidebarTime({ now })),
-      ),
-    model.created !== null &&
-      createdThreadListed(queries.workspace, model.created) &&
-      Subscription.make(
-        `listed-${model.created}`,
-        Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
-      ),
-    threadStatusSubscription(queries.workspace),
-    HtmlSubscription.shortcuts([
-      { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
-      { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat({}) },
-      ...(model.search !== null || model.panelOpen
-        ? [{ key: 'Escape', whileTyping: true, message: AppMessage.PressedEscape() }]
-        : []),
-    ]),
-    HtmlSubscription.onMediaQuery(overlaidPanelQuery, (overlaid) =>
-      AppMessage.ChangedPanelOverlay({ overlaid }),
-    ),
-    HtmlSubscription.onDocument('pointerup', ({ pointerId }) =>
-      AppMessage.ReleasedPointer({ pointer: pointerId }),
-    ),
-    HtmlSubscription.onDocument('pointercancel', ({ pointerId }) =>
-      AppMessage.CancelledPointer({ pointer: pointerId }),
-    ),
-  ],
+  head: appHead,
+  subscriptions: appSubscriptions,
   view: (h, model) => {
     const { workspace, thread } = h.queries
     const state = { ...model, selected: selectedId(workspace, model, h.props.selected) ?? null }
@@ -483,6 +375,7 @@ export const App = AppNoDeps.pipe(
       GetThreadDeletion.layer,
       DeleteThread.layer,
       RenameProject.layer,
+      SaveDraft.layer,
       ...threadOrganizationLayers,
       settingsLayer,
     ).pipe(Layer.provideMerge(WorkspaceClient.layer)),

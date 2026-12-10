@@ -1,6 +1,6 @@
 import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Subscription } from 'effect/ui'
+import { Command, Component, Subscription } from 'effect/ui'
 
 import { icon } from '#components/Icon'
 
@@ -67,10 +67,10 @@ export const alertCommands = (
 ) =>
   threadAlerts(threads, threadStatuses, preview, preferences).map((alert) =>
     AnnounceThread.make({
-      alert,
+      ...alert,
       notify: preferences.systemNotifications,
       sound: preferences.completionSound,
-    }).pipe(Command.asNoop),
+    }).pipe(Command.map((id) => (id === null ? Component.noop : AppMessage.PickedThread({ id })))),
   )
 
 export const threadStatusSubscription = (workspace: WorkspaceResult) => {

@@ -18,6 +18,8 @@ type FieldFlags = { readonly readOnly: boolean; readonly acceptsFiles: boolean }
 
 type FieldCaret = TextRange | null
 
+export type FocusCaret = 'End' | 'Kept'
+
 type FieldOptions<T> = {
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
   readonly chips: ChipNodes<T>
@@ -29,6 +31,7 @@ type FieldOptions<T> = {
 
 type ChipField<T> = {
   readonly receive: (value: ChipText<T>, flags: FieldFlags) => void
+  readonly focus: (caret: FocusCaret) => void
   readonly detach: () => void
 }
 
@@ -468,6 +471,15 @@ export const attachChipField = <T>(
       } else {
         adopt(next, wasReadOnly)
       }
+    },
+    focus: (caret) => {
+      selection = caret === 'End' ? caretAt(value.text.length) : selection
+
+      node.focus({ preventScroll: true })
+
+      surface.place(selection)
+
+      report()
     },
     detach: () => {
       observer.disconnect()

@@ -51,7 +51,9 @@ test('lists only the commands that apply to a new chat and runs one at once', ()
   HtmlScene.start(NewChatNoDeps, props)
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
-    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
     .mounted(ChipEditor, edited('/'))
     .loaded('skills', [])
     .expect(rows)
@@ -63,7 +65,9 @@ test('lists only the commands that apply to a new chat and runs one at once', ()
     .toExist()
     .mounted(ChipEditor, edited('/mo'))
     .keydown(draft, 'Enter')
-    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
     .expect(HtmlLocator.role('listbox', { name: 'Commands' }))
     .toBeAbsent()
     .expect(HtmlLocator.role('dialog'))
@@ -74,7 +78,9 @@ test('lists only commands on / and loads no skills when skills are off the slash
   const view = HtmlScene.start(NewChatNoDeps, { ...props, skillsInSlashMenu: false })
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
-    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
     .mounted(ChipEditor, edited('/st'))
     .expect(Locator.text('No matching command', { exact: true }))
     .toExist()
@@ -89,7 +95,9 @@ test('searches the files of the chosen project on @ and creates the chat with th
   const view = HtmlScene.start(NewChatNoDeps, props)
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
-    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
     .mounted(ChipEditor, edited('Check @sch'))
 
   expect(view.queryInfo.find(({ name }) => name === 'files')?.args).toEqual({
@@ -108,6 +116,7 @@ test('searches the files of the chosen project on @ and creates the chat with th
         },
         readOnly: false,
         acceptsImages: false,
+        autofocus: true,
       }),
     )
     .keydown(draft, 'Enter')
@@ -125,7 +134,9 @@ test('lists the skills of the chosen project after Commands and creates the chat
   const view = HtmlScene.start(NewChatNoDeps, props)
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
-    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
     .mounted(ChipEditor, edited('Use /te'))
 
   expect(view.queryInfo.find(({ name }) => name === 'skills')?.args).toEqual({
@@ -156,6 +167,7 @@ test('lists the skills of the chosen project after Commands and creates the chat
         },
         readOnly: false,
         acceptsImages: false,
+        autofocus: true,
       }),
     )
     .keydown(draft, 'Enter')
@@ -179,7 +191,9 @@ test('lists only the skills of the chosen project on $ and picks the active one'
   HtmlScene.start(NewChatNoDeps, props)
     .loaded('newChat', choices)
     .loaded('checkout', checkout)
-    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false }))
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
     .mounted(ChipEditor, edited('$'))
     .loaded('skills', [
       { name: 'testing', description: 'Choose test layers', source: 'Project' },
@@ -204,6 +218,7 @@ test('lists only the skills of the chosen project on $ and picks the active one'
         },
         readOnly: false,
         acceptsImages: false,
+        autofocus: true,
       }),
     )
 })

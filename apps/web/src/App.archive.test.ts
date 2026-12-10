@@ -21,7 +21,12 @@ import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDe
 import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
-const blankEditor = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false })
+const blankEditor = ChipEditor({
+  value: emptyMessage,
+  readOnly: false,
+  acceptsImages: false,
+  autofocus: true,
+})
 
 const id = ThreadId.make('thread-active')
 const archivedId = ThreadId.make('thread-archived')
@@ -255,7 +260,9 @@ test('replaces a failed archive notice with the rejection of an image pasted int
     .loaded('thread', { ...detail(summary), imageInput: true })
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
-    .expectMount(ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: true }))
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: true, autofocus: true }),
+    )
     .childEmit(Menu, 'thread-options', openOptions)
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
     .expectExact(ArchiveThread)

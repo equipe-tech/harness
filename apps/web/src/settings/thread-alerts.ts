@@ -6,7 +6,7 @@ import { Command } from 'effect/ui'
 
 import { threadStatusLabel } from '#components/ThreadStatus'
 
-import { isArchived, isWorker } from '../workspace/thread-summary.ts'
+import { attentionStatus, isArchived, isWorker } from '../workspace/thread-summary.ts'
 import { playCompletionSound } from './completion-sound.ts'
 import { CompletionSound } from './preferences.ts'
 import type { Preferences } from './preferences.ts'
@@ -63,9 +63,6 @@ export const threadStatuses = (
   ...Object.fromEntries(threads.map(({ id, status, activity }) => [id, { status, activity }])),
 })
 
-const attention = (status: ThreadSummary['status']): ThreadAlert['status'] | undefined =>
-  status === 'Done' || status === 'Waiting' || status === 'Failed' ? status : undefined
-
 const unreadAgain = (previous: ObservedStatus | undefined, current: ObservedStatus) =>
   previous?.status === 'Idle' && current.status === 'Done' && previous.activity === current.activity
 
@@ -79,7 +76,9 @@ const alertStatus = (
 
   const ended = previous?.status === 'Running' || previous?.status === 'Waiting'
 
-  return attention(current.status) ?? (current.status === 'Idle' && ended ? 'Done' : undefined)
+  return (
+    attentionStatus(current.status) ?? (current.status === 'Idle' && ended ? 'Done' : undefined)
+  )
 }
 
 export const threadAlerts = (
@@ -101,31 +100,49 @@ export const threadAlerts = (
 
 const pageInView = () => document.visibilityState === 'visible' && document.hasFocus()
 
-const showNotification = ({ id, status }: ThreadAlert) =>
-  Effect.try(() => {
-    if (
-      typeof Notification === 'undefined' ||
-      Notification.permission !== 'granted' ||
-      pageInView()
-    ) {
-      return
-    }
+const openNotification = ({ id, status }: ThreadAlert) =>
+  Effect.try(() =>
+    typeof Notification === 'undefined' || Notification.permission !== 'granted' || pageInView()
+      ? null
+      : new Notification('Harness', { body: threadStatusLabel[status], tag: id }),
+  )
 
-    const notification = new Notification('Harness', { body: threadStatusLabel[status], tag: id })
-
+const clickOf = (notification: Notification, id: ThreadId) =>
+  Effect.callback<ThreadId | null>((resume) => {
     notification.onclick = () => {
+      resume(Effect.succeed(id))
+
       window.focus()
 
       notification.close()
     }
-  }).pipe(Effect.ignore)
+
+    notification.onclose = () => resume(Effect.succeed(null))
+
+    notification.onerror = () => resume(Effect.succeed(null))
+
+    return Effect.sync(() => notification.close())
+  })
+
+const showNotification = (alert: ThreadAlert) =>
+  openNotification(alert).pipe(
+    Effect.flatMap((notification) =>
+      notification === null ? Effect.succeed(null) : clickOf(notification, alert.id),
+    ),
+    Effect.orElseSucceed(() => null),
+  )
 
 export class AnnounceThread extends Command.Service<AnnounceThread>()('settings/AnnounceThread', {
-  args: { alert: ThreadAlert, notify: Schema.Boolean, sound: CompletionSound },
+  args: { ...ThreadAlert.fields, notify: Schema.Boolean, sound: CompletionSound },
+  success: Schema.NullOr(ThreadId),
+  mode: 'switch',
+  group: ['id'],
 }) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ alert, notify, sound }) =>
-      Effect.andThen(notify ? showNotification(alert) : Effect.void, playCompletionSound(sound)),
+    Effect.succeed(({ id, status, notify, sound }) =>
+      playCompletionSound(sound).pipe(
+        Effect.andThen(notify ? showNotification({ id, status }) : Effect.succeed(null)),
+      ),
     ),
   )
 }

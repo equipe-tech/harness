@@ -12,7 +12,7 @@ import { projectHeading } from '../../projects/components/ProjectHeading.ts'
 import { sourceButtons, sourcesMenu } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
 import type { InlineRename } from '../inline-rename.ts'
-import { isArchived, isWorker, pinnedFirst } from '../thread-summary.ts'
+import { projectGroups, searchMatches, sidebarLists, statusGroups } from '../sidebar-order.ts'
 import { threadRow } from './ThreadRow.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
 
@@ -55,14 +55,6 @@ type Actions<M> = ThreadRowActions<M> & {
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
-
-const statuses: ReadonlyArray<ThreadSummary['status']> = [
-  'Waiting',
-  'Running',
-  'Failed',
-  'Done',
-  'Idle',
-]
 
 const shortcut = <M>(h: Html.H<M>, name: 'New chat' | 'Search', enabled: false | M) => {
   const search = name === 'Search'
@@ -107,9 +99,9 @@ const projects = <M>(
   state: SidebarState,
   actions: Actions<M>,
 ) => {
-  const groups = Map.groupBy(workspace.threads, (thread) => thread.project)
+  const groups = projectGroups(workspace.threads, workspace.preview, state.collapsed)
 
-  if (groups.size === 0) {
+  if (groups.length === 0) {
     return h.div
       .class('sidebar-empty')
       .children(
@@ -130,15 +122,12 @@ const projects = <M>(
   }
 
   return h.div.class('projects').children(
-    Array.from(groups, ([project, threads]) => {
+    groups.map(({ project, threads, collapsed }) => {
       const first = threads[0]
 
       if (!first) {
         return null
       }
-
-      const initiallyCollapsed = workspace.preview && project === 'atlas-api'
-      const collapsed = state.collapsed.includes(project) !== initiallyCollapsed
 
       return h.section
         .key(project)
@@ -156,8 +145,7 @@ const projects = <M>(
             },
             projectHeadingActions(actions, project, first.projectName),
           ),
-          !collapsed &&
-            h.ul(pinnedFirst(threads).map((thread) => threadRow(h, thread, state, actions, true))),
+          !collapsed && h.ul(threads.map((thread) => threadRow(h, thread, state, actions, true))),
         )
     }),
   )
@@ -169,16 +157,9 @@ const activity = <M>(
   state: SidebarState,
   actions: Actions<M>,
 ) => {
-  const groups = Map.groupBy(workspace.threads, (thread) => thread.status)
-
   return h.div.class('activity').children(
-    statuses.map((key) => {
+    statusGroups(workspace.threads).map(({ status: key, threads }) => {
       const label = threadStatusLabel[key]
-      const threads = groups.get(key) ?? []
-
-      if (threads.length === 0) {
-        return null
-      }
 
       return h.section
         .key(key)
@@ -226,11 +207,7 @@ const search = <M>(
   actions: Actions<M>,
   value: string,
 ) => {
-  const query = value.trim().toLowerCase()
-
-  const threads = workspace.threads.filter((thread) =>
-    `${thread.title} ${thread.projectName}`.toLowerCase().includes(query),
-  )
+  const threads = searchMatches(workspace.threads, value)
 
   return h.div.class('sidebar-search').children(
     h.input
@@ -251,18 +228,14 @@ const search = <M>(
 
 export const sidebar = <M>(
   h: Html.H<M>,
-  { threads, preview }: Workspace,
+  shown: Workspace,
   state: SidebarState,
   actions: Actions<M>,
 ) => {
-  const coordinators = threads.filter((thread) => !isWorker(thread))
-  const workspace = { threads: coordinators.filter((thread) => !isArchived(thread)), preview }
+  const { live, archived } = sidebarLists(shown)
+  const workspace = { threads: live, preview: shown.preview }
   const waiting = workspace.threads.filter((thread) => thread.status === 'Waiting').length
   const filters: ReadonlyArray<SidebarView> = ['Threads', 'Activity', 'Archived']
-
-  const archived = coordinators
-    .filter(isArchived)
-    .toSorted((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
 
   const views = {
     Threads: () => projects(h, workspace, state, actions),

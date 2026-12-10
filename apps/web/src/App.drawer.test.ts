@@ -68,7 +68,13 @@ const commands = HtmlLocator.role('listbox', { name: 'Commands' })
 const rows = HtmlLocator.role('option')
 const active = Locator.and(rows, Locator.attr('aria-selected', 'true'))
 const row = (name: string) => Locator.inside(rows, Locator.text(name, { exact: true }))
-const emptied = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false })
+
+const emptied = ChipEditor({
+  value: emptyMessage,
+  readOnly: false,
+  acceptsImages: false,
+  autofocus: true,
+})
 
 test('opens Commands on a slash, moves with the arrows, and runs the active row on Enter', () => {
   const view = scene({ ...thread, status: 'Running', runId })
@@ -249,7 +255,12 @@ test('searches the files of the thread on @, holds Enter while searching, and se
     .toExist()
     .keydown(draft, 'Enter')
     .expectMount(
-      ChipEditor({ value: withQuoteChip('Read '), readOnly: false, acceptsImages: false }),
+      ChipEditor({
+        value: withQuoteChip('Read '),
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
     )
     .expect(HtmlLocator.role('listbox', { name: 'Files' }))
     .toBeAbsent()
@@ -272,7 +283,14 @@ test('picks a file by click and shows one line when no file matches', () => {
     .mounted(ChipEditor, edited('@'))
     .loaded('files', [quoteDraft])
     .click(row('quote-draft.ts'))
-    .expectMount(ChipEditor({ value: withQuoteChip(''), readOnly: false, acceptsImages: false }))
+    .expectMount(
+      ChipEditor({
+        value: withQuoteChip(''),
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
 
   scene(thread)
     .mounted(ChipEditor, edited('@zz'))
@@ -346,17 +364,32 @@ test('starts a fresh New chat for every sidebar project handoff, even to the sam
   ])
 })
 
+const otherId = ThreadId.make('thread-other')
+
 const withModelMenu = () =>
   Story.start(AppNoDeps, { selected: id })
-    .loaded('workspace', workspace)
+    .loaded('workspace', {
+      ...workspace,
+      threads: [
+        ...workspace.threads,
+        {
+          id: otherId,
+          project: thread.project,
+          projectName: thread.projectName,
+          title: 'Other thread',
+          provider: thread.provider,
+          status: 'Idle',
+          lastActivityAt: null,
+        },
+      ],
+    })
     .loaded('thread', thread)
     .send(AppMessage.ChangedModelMenu({ id, open: true }))
 
 test('closes the thread model menu when New chat or another thread replaces the composer', () => {
   expect([
     withModelMenu().send(AppMessage.StartedChat({})).model.modelMenu,
-    withModelMenu().send(AppMessage.PickedThread({ id: ThreadId.make('thread-other') })).model
-      .modelMenu,
+    withModelMenu().send(AppMessage.PickedThread({ id: otherId })).model.modelMenu,
   ]).toEqual([null, null])
 })
 
@@ -425,7 +458,12 @@ test('lists only the workers of the thread under Agents, moves from Files into A
     .toHaveText(`${workerTitle}Worker of this thread, running`)
     .keydown(draft, 'Enter')
     .expectMount(
-      ChipEditor({ value: withWorkerChip('Ask '), readOnly: false, acceptsImages: false }),
+      ChipEditor({
+        value: withWorkerChip('Ask '),
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
     )
     .keydown(draft, 'Enter')
     .expectExact(SendThreadInput)
@@ -446,7 +484,14 @@ test('picks a worker by click and filters the workers by the typed query', () =>
     .expect(rows)
     .toHaveCount(1)
     .click(agentRow)
-    .expectMount(ChipEditor({ value: withWorkerChip(''), readOnly: false, acceptsImages: false }))
+    .expectMount(
+      ChipEditor({
+        value: withWorkerChip(''),
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
 
   coordinatorScene(thread)
     .mounted(ChipEditor, edited('@zz'))
@@ -526,7 +571,12 @@ test('lists the skills of the thread after Commands, filters both, and picks the
     .toHaveText(/^\/testing/)
     .keydown(draft, 'Enter')
     .expectMount(
-      ChipEditor({ value: withTestingChip('Run '), readOnly: false, acceptsImages: false }),
+      ChipEditor({
+        value: withTestingChip('Run '),
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
     )
     .expect(HtmlLocator.role('listbox'))
     .toBeAbsent()
@@ -553,7 +603,12 @@ test('lists only the skills of the thread on $, filters them by name, and picks 
     .toHaveText('/testingChoose test layersProject')
     .keydown(draft, 'Enter')
     .expectMount(
-      ChipEditor({ value: withTestingChip('Run '), readOnly: false, acceptsImages: false }),
+      ChipEditor({
+        value: withTestingChip('Run '),
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
     )
 })
 
@@ -589,7 +644,14 @@ test('picks a skill by click and shows a sent skill mention as a chip with its n
     .mounted(ChipEditor, edited('/'))
     .loaded('skills', skills)
     .click(row('/testing'))
-    .expectMount(ChipEditor({ value: withTestingChip(''), readOnly: false, acceptsImages: false }))
+    .expectMount(
+      ChipEditor({
+        value: withTestingChip(''),
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
     .keydown(draft, 'Enter')
     .expectExact(SendThreadInput)
 
