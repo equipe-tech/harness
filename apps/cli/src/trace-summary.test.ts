@@ -94,13 +94,19 @@ const fixture = [
 test('summarizes spans, command processes, and vitals within the window', () => {
   const summary = summarizeTrace(
     '/tmp/threads.sqlite.trace.ndjson',
-    [...fixture.slice(0, 5), 'not a trace record', ...fixture.slice(5), ''],
+    [
+      ...fixture.slice(0, 5),
+      'not a trace record',
+      JSON.stringify({ _tag: 'Heartbeat', at: start + 100 }),
+      ...fixture.slice(5),
+      '',
+    ],
     Option.some(start - 3_600_000),
   )
 
   expect(summary).toBe(
     [
-      '/tmp/threads.sqlite.trace.ndjson from 2026-12-10T10:53:20.000Z to 2026-12-10T10:53:50.000Z: 8 records, 1 unreadable line skipped',
+      '/tmp/threads.sqlite.trace.ndjson from 2026-12-10T10:53:20.000Z to 2026-12-10T10:53:50.000Z: 8 records, 2 unreadable lines skipped',
       '',
       'Spans',
       '  NAME               COUNT  FAILED  P50     P95     MAX',
