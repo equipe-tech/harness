@@ -74,6 +74,26 @@ test('steps to the next and previous sidebar thread with Alt and the arrow keys 
     .expectExact(RememberThread.make({ id: first.id }))
 })
 
+test('steps through Activity with the live status of the open thread', () => {
+  const done: ThreadSummary = {
+    ...second,
+    id: ThreadId.make('thread-done'),
+    title: 'Ship it',
+    status: 'Done',
+  }
+
+  const later: ThreadSummary = { ...second, id: ThreadId.make('thread-later'), title: 'Tidy up' }
+
+  threadScene({ threads: [first, done, later], preview: false })({
+    ...firstDetail,
+    status: 'Waiting',
+  })
+    .expectMount(blankEditor)
+    .click(HtmlLocator.role('button', { name: /^Activity/ }))
+    .fireDocument('keydown', { key: 'ArrowDown', alt: true })
+    .expectExact(RememberThread.make({ id: done.id }))
+})
+
 test('ignores the thread step keys while the deletion dialog is open', () => {
   scene(firstDetail)
     .expectMount(blankEditor)
