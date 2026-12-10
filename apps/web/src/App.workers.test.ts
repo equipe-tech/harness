@@ -109,20 +109,31 @@ test('opens a worker from the tray in a panel without a composer', () => {
 
 test('shows elapsed worker run time in the composer tray across tool activity', () => {
   const active = { ...running, runStartedAt: 5000, lastActivityAt: 78_000 }
+  const pausedForAnswer = { ...waiting, runStartedAt: 15_000, lastActivityAt: 70_000 }
   const tray = HtmlLocator.role('group', { name: 'Active workers' })
+  const waitingRow = HtmlLocator.role('button', { name: /^Audit src\/pdf/u })
+  const waitingInTray = Locator.inside(tray, waitingRow)
+  const overview = HtmlLocator.role('region', { name: 'All workers' })
 
   scene()
-    .loaded('workspace', { ...workspace, threads: [coordinator, waiting, active, done] })
+    .loaded('workspace', { ...workspace, threads: [coordinator, pausedForAnswer, active, done] })
     .click(badge)
     .subscription('sidebar-clock', AppMessage.UpdatedSidebarTime({ now: 80_000 }))
     .expect(Locator.inside(tray, Locator.text('for 1m 15s')))
     .toExist()
+    .expect(Locator.inside(waitingInTray, Locator.text('for 1m 5s')))
+    .toExist()
     .loaded('workspace', {
       ...workspace,
-      threads: [coordinator, waiting, { ...active, lastActivityAt: 81_000 }, done],
+      threads: [coordinator, pausedForAnswer, { ...active, lastActivityAt: 81_000 }, done],
     })
     .subscription('sidebar-clock', AppMessage.UpdatedSidebarTime({ now: 82_000 }))
     .expect(Locator.inside(tray, Locator.text('for 1m 17s')))
+    .toExist()
+    .expect(Locator.inside(waitingInTray, Locator.text('for 1m 7s')))
+    .toExist()
+    .click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
+    .expect(Locator.inside(Locator.inside(overview, waitingRow), Locator.text('12s')))
     .toExist()
 })
 
