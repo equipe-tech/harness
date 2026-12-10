@@ -1815,9 +1815,13 @@ textarea:focus-visible {
     display: none;
   }
 }
-@container sheet (width > 860px) {
+@container sheet (width > 760px) {
   .shell[data-chat-width='wide'] .sheet:has(> .turn-navigator) > .timeline {
-    padding-inline: var(--space-12);
+    padding-inline: clamp(
+      var(--space-4),
+      calc(var(--space-12) + (100cqi - 860px) / 2),
+      var(--space-12)
+    );
   }
 }
 .timeline-time {
