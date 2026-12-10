@@ -68,3 +68,16 @@ export const settingsSelect = <V extends string, M>(
         ),
       ),
   })
+
+export const settingsSelectRow = <V extends string, M>(
+  h: Html.H<M>,
+  label: string,
+  select: Select<V>,
+  options: Omit<SelectOptions<V, M>, 'labelledBy'>,
+) =>
+  h.div
+    .class('settings-row')
+    .children(
+      h.span.class('settings-row-title').attr('id', options.key).children(label),
+      settingsSelect(h, select, { ...options, labelledBy: options.key }),
+    )

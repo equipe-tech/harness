@@ -12,6 +12,7 @@ import { linkReference, withReferenceLinks } from '../message-links.ts'
 import { CodeBlock } from './CodeBlock.ts'
 import { externalLink, outbound } from './ExternalLink.ts'
 import { GitHubLink } from './GitHubLink.ts'
+import { MarkdownTable } from './MarkdownTable.ts'
 
 const parsedMessage = boundedMemo(400_000, (text) =>
   withReferenceLinks(MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document),
@@ -54,6 +55,17 @@ const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
   }
 }
 
+const tableView = <M>(scope: string): Views<M>['Table'] => {
+  let occurrence = 0
+
+  return (h, _table, headerRow, bodyRows) =>
+    MarkdownTable(h, {
+      key: `${scope}-table-${occurrence++}`,
+      props: {},
+      slots: { rows: [h.thead.children(headerRow), h.tbody.children(bodyRows)] },
+    })
+}
+
 const views = <M>(thread: ThreadId, scope: string): Partial<Views<M>> => ({
   Link: linkView<M>(thread, scope),
   Image: (h, { url, alt }) => h.a.attrs({ ...outbound, href: url }).children(alt || url),
@@ -78,10 +90,7 @@ const views = <M>(thread: ThreadId, scope: string): Partial<Views<M>> => ({
           h.div.class('task-text').children(blocks),
         ),
     }),
-  Table: (h, _table, headerRow, bodyRows) =>
-    h.div
-      .class('markdown-table')
-      .children(h.table.children(h.thead.children(headerRow), h.tbody.children(bodyRows))),
+  Table: tableView<M>(scope),
   TableCell: (h, _cell, content, alignment, isHeader) =>
     (isHeader ? h.th : h.td).class(alignments[alignment]).children(content),
 })
