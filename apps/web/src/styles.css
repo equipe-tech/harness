@@ -381,7 +381,7 @@ textarea:focus-visible {
   padding: var(--space-2);
 }
 
-.shell[data-chat-width='wide'] {
+.shell[data-chat-width='wide'] :is(.timeline-content, .timeline-loading) {
   --conversation: 1120px;
   --reply-width: 100%;
 }
@@ -1816,7 +1816,7 @@ textarea:focus-visible {
   }
 }
 @container sheet (width > 860px) {
-  .shell[data-chat-width='wide'] .sheet:has(> .turn-navigator) > :is(.timeline, .composer-area) {
+  .shell[data-chat-width='wide'] .sheet:has(> .turn-navigator) > .timeline {
     padding-inline: var(--space-12);
   }
 }
