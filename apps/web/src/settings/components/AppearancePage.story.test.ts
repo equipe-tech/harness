@@ -17,6 +17,7 @@ const preferences: Preferences = {
   background: { ...defaultBackground, zoom: 180, focusX: 20, focusY: 70 },
   models: { default: null, picker: null },
   skillsInSlashMenu: true,
+  escapeStopsRun: false,
 }
 
 const image = new Blob(['saved'], { type: 'image/jpeg' })

@@ -16,6 +16,7 @@ import { icon } from '#components/Icon'
 
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
+import { escapeMessage } from './app-escape.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
@@ -229,6 +230,20 @@ const isLive = (workspace: WorkspaceResult) =>
 const pendingQuestion = (thread: ThreadDetail) =>
   thread.coordinator === undefined ? thread.pendingQuestion : undefined
 
+export const composerThread = (
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  state: AppModel,
+) => {
+  const detail = isComposing(workspace, state.composing, state.selected)
+    ? undefined
+    : openThread(thread, state.selected)
+
+  return detail !== undefined && isLive(workspace) && pendingQuestion(detail) === undefined
+    ? detail
+    : undefined
+}
+
 const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>
   thread.imageInput === true &&
   thread.coordinator === undefined &&
@@ -406,6 +421,7 @@ const renderDraft = (
     submit: () =>
       AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
+    keys: { escape: escapeMessage(state, thread) },
     changedSettingsSave: (change: typeof SettingsSave.Type) =>
       AppMessage.ChangedSettingsSave({ id, ...change }),
     images,

@@ -151,8 +151,8 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
         onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
       })
     case 'Composer':
-      return composerPage(h, state.preferences.skillsInSlashMenu, (skillsInSlashMenu) =>
-        changedPreferences({ ...state.preferences, skillsInSlashMenu }),
+      return composerPage(h, state.preferences, (composer) =>
+        changedPreferences({ ...state.preferences, ...composer }),
       )
     case 'Providers':
       return ProvidersPage(h, {

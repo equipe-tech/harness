@@ -27,6 +27,7 @@ import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { chipEditor } from './ChipEditor.ts'
+import type { FieldKeys } from './ChipEditor.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
 import { PreviewImage } from './PreviewImage.ts'
@@ -312,6 +313,7 @@ type Controls<M> = {
   readonly changedModelMenu: (open: boolean) => M
   readonly submit: () => M
   readonly stop: (() => M) | undefined
+  readonly keys: FieldKeys<M>
   readonly changedSettingsSave: (save: {
     readonly saving: boolean
     readonly failure: SettingsFailure | null
@@ -399,6 +401,7 @@ const liveComposer = <M>(
         submit: controls.submit,
         drop: fieldDrop(controls.images),
         drawer: fieldDrawer(h, controls.drawer),
+        keys: controls.keys,
         autofocusKey: thread.id,
       }),
       composerToolbar(

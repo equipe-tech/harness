@@ -137,6 +137,8 @@ export const ChipEditor = Mount.makeStream(
 
 type Drop<M> = { readonly draggedIn: M; readonly draggedOut: M }
 
+export type FieldKeys<M> = { readonly escape: M | undefined }
+
 type Field<M> = {
   readonly message: MessageDraft
   readonly placeholder: string
@@ -146,6 +148,7 @@ type Field<M> = {
   readonly submit: (() => M) | undefined
   readonly drop: Drop<M> | undefined
   readonly drawer: FieldDrawer<M> | undefined
+  readonly keys?: FieldKeys<M>
   readonly autofocusKey?: string
 }
 
@@ -153,6 +156,17 @@ const changeMessage = <M>(field: Field<M>, change: FieldChange) =>
   change._tag === 'Edited'
     ? field.edit?.(change.message, change.caret)
     : field.moved?.(change.caret)
+
+const isPlain = ({ shift, alt, ctrl, meta, repeat }: Html.KeyPayload) =>
+  !shift && !alt && !ctrl && !meta && !repeat
+
+const plainKey = <M>(keys: FieldKeys<M> | undefined, press: Html.KeyPayload) =>
+  keys !== undefined && isPlain(press) && press.key === 'Escape' ? keys.escape : undefined
+
+const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) =>
+  field.drawer?.pressed(press) ??
+  (press.key === 'Enter' && !press.shift ? field.submit?.() : undefined) ??
+  (field.drawer === undefined ? plainKey(field.keys, press) : undefined)
 
 export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
   const { autofocusKey } = field
@@ -170,20 +184,9 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       'aria-controls': field.drawer?.list,
       'aria-activedescendant': field.drawer?.active,
     })
-    .on(
-      'keydown',
-      ({ key, shift, composing }) => {
-        if (composing) {
-          return undefined
-        }
-
-        return (
-          field.drawer?.pressed({ key, shift }) ??
-          (key === 'Enter' && !shift ? field.submit?.() : undefined)
-        )
-      },
-      { preventDefault: true },
-    )
+    .on('keydown', (press) => (press.composing ? undefined : pressedKey(field, press)), {
+      preventDefault: true,
+    })
     .onMount(
       ChipEditor({
         value: field.message,
