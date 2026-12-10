@@ -93,7 +93,8 @@ test('records every command process, and fails one that exits nonzero', async ()
   }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
 
   const commands = (await readTrace(file)).filter(
-    (record) => record._tag === 'Span' && record.name === 'Command.process',
+    (record): record is Extract<TraceRecord, { readonly _tag: 'Span' }> =>
+      record._tag === 'Span' && record.name === 'Command.process',
   )
 
   expect(commands).toMatchObject([
@@ -137,7 +138,9 @@ test('drains queued trace records when the writer scope closes', async () => {
     const { write } = yield* makeServerTrace(file)
 
     write(vitals(1))
+
     write(vitals(2))
+
     write(vitals(3))
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
 
@@ -157,6 +160,7 @@ test('retries trace rotation after a failed rename', async () => {
   await writeOne(1)
 
   await mkdir(`${file}.1`)
+
   await writeFile(join(`${file}.1`, 'blocker'), '')
 
   await writeOne(2)
@@ -166,6 +170,7 @@ test('retries trace rotation after a failed rename', async () => {
   await writeOne(3)
 
   expect(await readTrace(`${file}.1`)).toEqual([vitals(1)])
+
   expect(await readTrace(file)).toEqual([vitals(3)])
 })
 
