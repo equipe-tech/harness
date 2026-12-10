@@ -41,7 +41,7 @@ import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
-import { makeServerTrace } from './server-trace.ts'
+import { makeServerTrace, TraceRetention } from './server-trace.ts'
 import { watchServerVitals } from './server-vitals.ts'
 import { serveWorkspace } from './server.ts'
 import { threadArchiveLayer } from './thread-archive.ts'
@@ -133,7 +133,10 @@ const loadSessionKey = Effect.fnUntraced(function* (database: string) {
   return created
 })
 
-const serve = Effect.fnUntraced(function* (database: string) {
+const serve = Effect.fnUntraced(function* (
+  database: string,
+  retention: typeof TraceRetention.Service,
+) {
   const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
   const socket = join(yield* fs.makeTempDirectoryScoped({ prefix: 'harness-' }), 'server.sock')
@@ -160,7 +163,12 @@ const serve = Effect.fnUntraced(function* (database: string) {
   )
 
   const deletion = threadDeletionLayer(database).pipe(
-    Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
+    Layer.provide([
+      catalog,
+      Layer.succeedContext(reclaim),
+      Layer.succeed(TraceRetention, retention),
+      BunServices.layer,
+    ]),
   )
 
   const folders = localProjectFolders(models, accounts).pipe(
@@ -222,7 +230,7 @@ export const runLocalServer = Effect.gen(function* () {
 
           yield* Effect.forkScoped(watchServerVitals(trace, dirname(database)))
 
-          return yield* Effect.withTracer(serve(database), trace.tracer)
+          return yield* Effect.withTracer(serve(database, trace), trace.tracer)
         }),
       ),
     ),

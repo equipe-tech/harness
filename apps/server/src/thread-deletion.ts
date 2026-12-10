@@ -5,6 +5,7 @@ import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer } from 'effect'
 
+import { TraceRetention } from './server-trace.ts'
 import { coordinatorThread, lockedCatalogWrite } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -48,6 +49,7 @@ export const threadDeletionLayer = (database: string) =>
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
       const worktrees = yield* WorktreeReclaim
+      const retention = yield* TraceRetention
 
       const coordinator = (id: ThreadId) =>
         coordinatorThread(id).pipe(Effect.provideService(ThreadCatalog, catalog))
@@ -90,6 +92,8 @@ export const threadDeletionLayer = (database: string) =>
           )
 
           yield* execution.closeCommandSessions(removed)
+
+          yield* retention.forgetThreads(removed)
 
           return pending === null ? keptOutcome(impact.worktree) : yield* worktrees.discard(pending)
         }).pipe(worktrees.exclusive)

@@ -1,6 +1,18 @@
 import { commandProcessSpan, rotatedTraceFile, TraceLine } from '@harness/contracts/server-trace'
 import type { SpanAttribute, SpanRecord, TraceRecord } from '@harness/contracts/server-trace'
-import { Cause, Effect, Exit, Fiber, FileSystem, Option, Queue, Schema, Tracer } from 'effect'
+import {
+  Cause,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Option,
+  Queue,
+  Schema,
+  Tracer,
+} from 'effect'
 
 import { appendPrivateFile } from './private-file.ts'
 
@@ -9,6 +21,20 @@ const queueCapacity = 10_000
 const shortSpanMs = 10
 
 const encodeLine = Schema.encodeSync(TraceLine)
+
+const decodeLine = Schema.decodeUnknownOption(TraceLine)
+
+export const TraceRetention = Context.Reference<{
+  readonly forgetThreads: (threads: ReadonlyArray<string>) => Effect.Effect<void>
+}>('@harness/server/TraceRetention', { defaultValue: () => ({ forgetThreads: () => Effect.void }) })
+
+type ForgetThreads = {
+  readonly _tag: 'ForgetThreads'
+  readonly threads: ReadonlyArray<string>
+  readonly done: Deferred.Deferred<void>
+}
+
+type TraceEntry = TraceRecord | ForgetThreads
 
 const millis = (nanos: bigint) => Math.round(Number(nanos) / 1000) / 1000
 
@@ -81,6 +107,7 @@ type ServerTrace = {
   readonly tracer: Tracer.Tracer
   readonly write: (record: TraceRecord) => void
   readonly openSpans: () => Iterable<Tracer.Span>
+  readonly forgetThreads: (threads: ReadonlyArray<string>) => Effect.Effect<void>
 }
 
 export const makeServerTrace = Effect.fnUntraced(function* (
@@ -88,8 +115,9 @@ export const makeServerTrace = Effect.fnUntraced(function* (
   rotateAt = rotationBytes,
 ) {
   const fs = yield* FileSystem.FileSystem
-  const queue = yield* Queue.dropping<TraceRecord, Cause.Done>(queueCapacity)
+  const queue = yield* Queue.dropping<TraceEntry, Cause.Done>(queueCapacity)
   const open = new Set<Tracer.Span>()
+  const forgotten = new Set<string>()
   let failing = false
 
   let size = yield* fs.stat(file).pipe(
@@ -115,7 +143,55 @@ export const makeServerTrace = Effect.fnUntraced(function* (
     size += bytes
   })
 
-  const writeBatch = (records: ReadonlyArray<TraceRecord>) =>
+  const isForgotten = (record: TraceRecord) =>
+    record._tag === 'Span' &&
+    typeof record.attributes['threadId'] === 'string' &&
+    forgotten.has(record.attributes['threadId'])
+
+  const purge = Effect.fnUntraced(function* (path: string) {
+    const text = yield* fs.readFileString(path).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === 'NotFound',
+        () => Effect.succeed(''),
+      ),
+    )
+
+    const kept = text
+      .split('\n')
+      .filter((line) => line !== '' && !Option.exists(decodeLine(line), isForgotten))
+      .map((line) => `${line}\n`)
+      .join('')
+
+    if (kept === text) {
+      return
+    }
+
+    const draft = `${path}.draft`
+
+    yield* fs.remove(draft, { force: true })
+
+    yield* fs.writeFileString(draft, kept, { flag: 'wx', mode: 0o600 })
+
+    yield* fs.rename(draft, path)
+
+    if (path === file) {
+      size = Buffer.byteLength(kept)
+    }
+  })
+
+  const forget = (requests: ReadonlyArray<ForgetThreads>) =>
+    Effect.forEach([rotatedTraceFile(file), file], purge, { discard: true }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning('Could not remove deleted threads from the server trace.', { error }),
+      ),
+      Effect.ensuring(
+        Effect.forEach(requests, ({ done }) => Deferred.succeed(done, undefined), {
+          discard: true,
+        }),
+      ),
+    )
+
+  const writeRecords = (records: ReadonlyArray<TraceRecord>) =>
     append(records.map((record) => `${encodeLine(record)}\n`).join('')).pipe(
       Effect.matchEffect({
         onSuccess: () =>
@@ -136,8 +212,32 @@ export const makeServerTrace = Effect.fnUntraced(function* (
       }),
     )
 
+  const writeBatch = (entries: ReadonlyArray<TraceEntry>) => {
+    const requests = entries.filter((entry) => entry._tag === 'ForgetThreads')
+
+    requests.forEach(({ threads }) => threads.forEach((thread) => forgotten.add(thread)))
+
+    const records = entries.filter(
+      (entry): entry is TraceRecord => entry._tag !== 'ForgetThreads' && !isForgotten(entry),
+    )
+
+    return Effect.andThen(
+      records.length === 0 ? Effect.void : writeRecords(records),
+      requests.length === 0 ? Effect.void : forget(requests),
+    )
+  }
+
+  const forgetThreads = (threads: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const done = yield* Deferred.make<void>()
+
+      if (Queue.offerUnsafe(queue, { _tag: 'ForgetThreads', threads, done })) {
+        yield* Deferred.await(done)
+      }
+    })
+
   const writer = yield* Queue.takeAll(queue).pipe(
-    Effect.flatMap((records) => Effect.uninterruptible(writeBatch(records))),
+    Effect.flatMap((entries) => Effect.uninterruptible(writeBatch(entries))),
     Effect.forever,
     Effect.catchCause(() => Effect.void),
     Effect.withTracerEnabled(false),
@@ -164,5 +264,5 @@ export const makeServerTrace = Effect.fnUntraced(function* (
     },
   })
 
-  return { tracer, write, openSpans: () => open.values() } satisfies ServerTrace
+  return { tracer, write, openSpans: () => open.values(), forgetThreads } satisfies ServerTrace
 })
