@@ -3,7 +3,7 @@ import type { SubmitThreadInput, ThreadDetail } from '@harness/contracts/workspa
 
 import { attachmentIds, hasSendableContent } from './attachment-draft.ts'
 import { submittedMentions } from './image-chips.ts'
-import { continuable } from './run-continuation.ts'
+import { runContinuation } from './run-continuation.ts'
 import { draftBlocked, retriedThreadInput } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
@@ -11,13 +11,14 @@ type Request = {
   readonly id: ThreadId
   readonly inputId: InputId
   readonly busy: boolean
+  readonly stopping: boolean
   readonly thread: ThreadDetail | undefined
 }
 
-const continuesDraft = (draft: ThreadDraft, thread: ThreadDetail | undefined) =>
-  thread !== undefined &&
-  continuable(thread) &&
-  !hasSendableContent({ text: draft.message.text, images: draft.images })
+const draftContinuation = (draft: ThreadDraft, { thread, busy, stopping }: Request) =>
+  thread === undefined || hasSendableContent({ text: draft.message.text, images: draft.images })
+    ? undefined
+    : runContinuation(thread, draft, { saving: busy, stopping })
 
 const messageInput = (draft: ThreadDraft, { id, inputId }: Request): SubmitThreadInput => {
   const mentions = submittedMentions(draft)
@@ -34,19 +35,27 @@ const messageInput = (draft: ThreadDraft, { id, inputId }: Request): SubmitThrea
 export const draftSubmission = (
   draft: ThreadDraft,
   request: Request,
-): SubmitThreadInput | undefined => {
-  if (continuesDraft(draft, request.thread)) {
-    return request.busy || draft.sending
+): { readonly input: SubmitThreadInput; readonly continuedStop: number | null } | undefined => {
+  const continuation = draftContinuation(draft, request)
+
+  if (continuation !== undefined) {
+    return continuation.blocked
       ? undefined
-      : retriedThreadInput(draft.submitted, {
-          id: request.id,
-          inputId: request.inputId,
-          text: '',
-          continuation: true,
-        })
+      : {
+          input: retriedThreadInput(draft.submitted, {
+            id: request.id,
+            inputId: request.inputId,
+            text: '',
+            continuation: true,
+          }),
+          continuedStop: continuation.stop,
+        }
   }
 
   return draftBlocked(draft, request.busy)
     ? undefined
-    : retriedThreadInput(draft.submitted, messageInput(draft, request))
+    : {
+        input: retriedThreadInput(draft.submitted, messageInput(draft, request)),
+        continuedStop: null,
+      }
 }

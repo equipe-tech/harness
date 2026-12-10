@@ -37,7 +37,7 @@ import { workerBadge, workersOpener, workerTray } from './workspace/components/W
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
-import { continuable } from './workspace/run-continuation.ts'
+import { runContinuation } from './workspace/run-continuation.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -387,14 +387,15 @@ const renderDraft = (
   const save = state.settingsSaves[id] ?? idleSettingsSave
   const context = threadCommandContext(thread, state)
   const { stop, archive } = context
+  const stopping = stop.sending && stop.runId === thread.runId
 
   return {
     message: draft.message,
     blocked: draftBlocked(draft, save.saving || thread.status === 'Running'),
-    continuation: continuable(thread) ? { blocked: save.saving || draft.sending } : undefined,
+    continuation: runContinuation(thread, draft, { saving: save.saving, stopping: stop.sending }),
     sending: draft.sending,
     running: thread.status === 'Running',
-    stopping: stop.sending && stop.runId === thread.runId,
+    stopping,
     picker: state.preferences.models.picker,
     notice: draftNotice(thread, draft, stop, save, archive),
     edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),

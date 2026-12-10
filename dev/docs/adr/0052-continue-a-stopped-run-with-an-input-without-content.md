@@ -18,8 +18,9 @@ A continuation is an input that carries no text, attachments, mentions, or answe
 2. `AgentLoop.requestContinuation` commits the continuation with interrupt delivery. A pending question rejects it as `InvalidInput`. A repeated input ID returns the saved receipt, and the receipt match compares the flag.
 3. The loop accepts the continuation like other input. An open run, such as a paused or failed run, continues with it. Without an open run, a new run starts.
 4. The request projection, the compaction summary, and `recall` show the continuation as the run note "The user asked you to continue. Pick up the work where the last run stopped."
-5. The thread view shows a `RunContinued` entry where the continuation was accepted, instead of a user message.
-6. The browser composer shows a Continue button in place of Send when the draft is empty and the thread is not running, has no pending question, is not a worker, and either failed or ends its timeline with a run stop. Enter on the empty draft sends the same continuation. An open run also keeps Stop.
+5. The thread view shows a `RunContinued` entry where the continuation was accepted, instead of a user message. The entry starts a turn, so the timeline follows it like a user message.
+6. The thread detail carries `stopSequence`, the sequence of the latest run boundary when it is a cancellation, or when the thread failed with a confirmed run activity. A successful end or any input queued after the boundary clears it.
+7. The browser composer shows a Continue button in place of Send when the draft is empty, the thread has a `stopSequence`, and it is not running, has no pending question, and is not a worker. Enter on the empty draft sends the same continuation. An open run also keeps Stop. The browser holds Continue while a Stop or a settings change is pending, and hides it after an accepted continuation until the thread shows a different `stopSequence`.
 
 ## Alternatives considered
 

@@ -44,6 +44,7 @@ import {
 } from './thread-event.ts'
 import { inputContent, SubmitThreadInput } from './thread-input.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
+import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
 
@@ -177,6 +178,7 @@ export const ThreadDetail = Schema.Struct({
   sequence: Schema.Natural,
   runId: Schema.optionalKey(RunId),
   runStartedAt: RecordedAt,
+  stopSequence: Schema.optionalKey(ThreadSequence),
   failure: Schema.optionalKey(ThreadFailure),
   pendingQuestion: Schema.optionalKey(PendingQuestion),
   meters: Schema.optionalKey(
@@ -221,28 +223,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
 
 export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 
-export class ThreadSettingsError extends Schema.TaggedError<ThreadSettingsError>()(
-  'ThreadSettingsError',
-  {
-    reason: Schema.Literals([
-      'OpenRun',
-      'InvalidModel',
-      'InvalidThinking',
-      'InvalidSpeed',
-      'InvalidAccount',
-    ]),
-  },
-) {}
-
-export const UpdateThreadSettings = Schema.Struct({
-  id: ThreadId,
-  model: Schema.optionalKey(Schema.String),
-  thinking: Schema.optionalKey(Schema.String),
-  speed: Schema.optionalKey(Schema.String),
-  account: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
-})
-
-export type UpdateThreadSettings = typeof UpdateThreadSettings.Type
+export { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 
 export { hasInputContent, SubmitThreadInput, threadInputLength } from './thread-input.ts'
 

@@ -3,7 +3,11 @@ import { basename } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
-import { projectThreadStatus, runLifecycleTags } from '@harness/agent-loop/thread-status'
+import {
+  projectStopSequence,
+  projectThreadStatus,
+  runLifecycleTags,
+} from '@harness/agent-loop/thread-status'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
@@ -408,6 +412,7 @@ const makeReader = Effect.fnUntraced(function* (
         const detail: ThreadDetail = {
           ...toSummary(sources, row, status.status, last?.recordedAt ?? null),
           ...status,
+          ...projectStopSequence(history, status),
           sequence,
           host: machineName(),
           cwd: row.cwd,

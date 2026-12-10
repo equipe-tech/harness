@@ -54,6 +54,14 @@ const workspace: Workspace = {
 }
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
+const send = HtmlLocator.role('button', { name: 'Send message' })
+const continueRun = HtmlLocator.role('button', { name: 'Continue run' })
+
+const cancelledThread: ThreadDetail = {
+  ...thread,
+  stopSequence: 4,
+  timeline: [{ _tag: 'RunStopped', sequence: 4, cause: 'Cancelled' }],
+}
 
 const scene = threadScene(workspace)
 
@@ -201,25 +209,53 @@ test('offers Stop for an open failed run until the draft has text, then Send', (
 })
 
 test('continues a cancelled run from an empty draft and offers Send once the draft has text', () => {
-  const play = HtmlLocator.role('button', { name: 'Continue run' })
-  const send = HtmlLocator.role('button', { name: 'Send message' })
-
-  const view = scene({
-    ...thread,
-    timeline: [{ _tag: 'RunStopped', sequence: 4, cause: 'Cancelled' }],
-  })
+  const view = scene(cancelledThread)
 
   view
     .expect(send)
     .toBeAbsent()
     .mounted(ChipEditor, typed('Try again.'))
-    .expect(play)
+    .expect(continueRun)
     .toBeAbsent()
     .mounted(ChipEditor, typed('  '))
-    .click(play)
+    .click(continueRun)
     .expectExact(SendThreadInput)
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '', continuation: true })
+})
+
+test('offers Continue again only after the thread shows a new stop', () => {
+  scene(cancelledThread)
+    .expectMount(editor(emptyMessage, false))
+    .click(continueRun)
+    .expectExact(SendThreadInput)
+    .resolve(SendThreadInput, InputId.make('continued'))
+    .expect(continueRun)
+    .toBeAbsent()
+    .keydown(draft, 'Enter')
+    .expectNone()
+    .loaded('thread', { ...cancelledThread, stopSequence: 9 })
+    .expect(continueRun)
+    .toBeDisabled(false)
+})
+
+test('holds Continue while Stop of a paused run is pending', () => {
+  const view = scene({
+    ...thread,
+    status: 'Failed',
+    runId,
+    stopSequence: 6,
+    failure: { reason: 'UsageLimitReached', message: 'Limit reached.' },
+  })
+    .expectMount(editor(emptyMessage, false))
+    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expectExact(CancelThreadRun)
+    .keepPending(CancelThreadRun)
+    .expect(continueRun)
+    .toBeDisabled()
+    .keydown(draft, 'Enter')
+
+  expect(view.pending.map(({ command }) => command.args)).toEqual([{ id, runId }])
 })
 
 test('shows the latest Stop failure only while its run is open', () => {

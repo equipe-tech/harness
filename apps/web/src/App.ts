@@ -191,18 +191,21 @@ export const AppNoDeps = AppDef.make({
       const draft = $.model.drafts[id] ?? blankDraft
       const thread = $.queries.thread
       const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
+      const stop = $.model.stops[id]
 
-      const input = draftSubmission(draft, {
+      const submission = draftSubmission(draft, {
         id,
         inputId: newInputId,
         busy: running || $.model.settingsSaves[id]?.saving === true,
+        stopping: stop?.sending === true,
         thread: AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined,
       })
 
-      if (input === undefined) {
+      if (submission === undefined) {
         return $.model
       }
 
+      const { input, continuedStop } = submission
       const { inputId } = input
 
       return $.evolve({
@@ -213,6 +216,7 @@ export const AppNoDeps = AppDef.make({
             sending: true,
             error: null,
             uploadErrors: [],
+            continuedStop,
           })),
         stops: (stops) => ({ ...stops, [id]: idleStop }),
         archives: (archives) => withoutArchiveError(archives, id),
@@ -227,8 +231,13 @@ export const AppNoDeps = AppDef.make({
     },
     AcceptedDraft: ($, { id, inputId }) =>
       $.evolve({
-        drafts: (drafts) =>
-          drafts[id]?.submitted?.inputId === inputId ? { ...drafts, [id]: blankDraft } : drafts,
+        drafts: (drafts) => {
+          const draft = drafts[id]
+
+          return draft?.submitted?.inputId === inputId
+            ? { ...drafts, [id]: { ...blankDraft, continuedStop: draft.continuedStop } }
+            : drafts
+        },
       }),
     RejectedDraft: ($, { id, inputId, reason }) =>
       $.evolve({
@@ -236,7 +245,7 @@ export const AppNoDeps = AppDef.make({
           const draft = drafts[id]
 
           return draft?.submitted?.inputId === inputId
-            ? { ...drafts, [id]: { ...draft, sending: false, error: reason } }
+            ? { ...drafts, [id]: { ...draft, sending: false, error: reason, continuedStop: null } }
             : drafts
         },
       }),
