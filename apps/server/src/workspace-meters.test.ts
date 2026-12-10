@@ -73,7 +73,7 @@ test('measures the context of a large-window model against its compaction window
       runId: RunId.make('run'),
       responseId: ResponseId.make('response'),
       model: 'large',
-      usage: { input: 0, output: 0, cacheRead: 125_000, cacheWrite: 0 },
+      usage: { input: 0, output: 0, cacheRead: 250_000, cacheWrite: 0 },
       promptCharacters: 0,
       sequence: 1,
       recordedAt: null,

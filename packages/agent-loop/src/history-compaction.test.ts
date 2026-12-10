@@ -122,8 +122,8 @@ const measuredHistory = (prompt: number) =>
   ])
 
 test('compacts a large-window model once its context passes the compaction window', () => {
-  expect(Option.isSome(plan(measuredHistory(150_000), 'Trigger', 1_000_000))).toBe(false)
-  expect(Option.isSome(plan(measuredHistory(210_000), 'Trigger', 1_000_000))).toBe(true)
+  expect(Option.isSome(plan(measuredHistory(350_000), 'Trigger', 1_000_000))).toBe(false)
+  expect(Option.isSome(plan(measuredHistory(410_000), 'Trigger', 1_000_000))).toBe(true)
 })
 
 test('commits nothing when the summary is larger than the entries that it replaces', () => {

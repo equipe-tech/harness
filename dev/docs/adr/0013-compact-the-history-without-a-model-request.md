@@ -92,4 +92,4 @@ The Claude provider recognizes an overflow by the error text of the CLI. That te
 - Codex compaction points: `run_pre_sampling_compact` and `run_auto_compact` in [`codex-rs/core/src/session/turn.rs` at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/session/turn.rs).
 - pi compaction: [`packages/coding-agent/src/core/compaction` at `d1b37c4`](https://github.com/earendil-works/pi/tree/d1b37c4a9e473203244dec74d1beb49cf35bf85a/packages/coding-agent/src/core/compaction).
 
-2026-12-10: [ADR-0052](0052-cap-the-compaction-window.md) amends items 3, 6, and 11. The trigger, the retained tail, and the summary budget use the compaction window, the context window capped at 250,000 tokens.
+2026-12-10: [ADR-0052](0052-cap-the-compaction-window.md) amends items 3, 6, and 11. The trigger, the retained tail, and the summary budget use the compaction window, the context window capped at 500,000 tokens.

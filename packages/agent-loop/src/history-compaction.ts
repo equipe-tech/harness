@@ -31,7 +31,7 @@ type CompactionInput = {
 }
 
 const triggerFraction = 0.8
-const compactionWindowLimit = 250_000
+const compactionWindowLimit = 500_000
 const retainedFraction = 0.5
 const summaryFraction = 0.02
 const assumedCharactersPerToken = 4
