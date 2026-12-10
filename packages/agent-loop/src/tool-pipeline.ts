@@ -208,6 +208,8 @@ export const makeToolPipeline = (
 
           const finished = { _tag: 'ToolCallFinished', runId, toolCallId, outcome } as const
 
+          yield* Effect.annotateCurrentSpan('outcome', outcome._tag)
+
           yield* store.append(threadId, nested ? { ...finished, nested } : finished)
 
           if (outcome._tag === 'Completed') {
@@ -218,6 +220,16 @@ export const makeToolPipeline = (
 
           return outcome
         }).pipe(Effect.ensuring(Effect.suspend(() => discard)))
+      }),
+    ).pipe(
+      Effect.withSpan('ToolPipeline.call', {
+        attributes: {
+          tool: call.name,
+          threadId,
+          runId: run.id,
+          toolCallId: call.toolCallId,
+          nested: call.nested !== undefined,
+        },
       }),
     )
 }
