@@ -17,6 +17,7 @@ The harness has no live system yet. Add each runbook to this table.
 | Area | Runbook | Task |
 | --- | --- | --- |
 | Thread catalog | [Downgrade below code mode only](downgrade-before-code-mode-only.md) | Restore `tool_mode` so that an older build can open the thread database |
+| Local server | [Read the server trace](read-the-server-trace.md) | Find which thread, tool call, model response, or command process used time, CPU, memory, or disk |
 
 ## Write a runbook
 
