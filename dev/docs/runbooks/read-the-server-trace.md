@@ -20,8 +20,8 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
    `--since` takes an Effect duration such as `"30 minutes"` or `"2 hours"`. Without it, the summary covers the current file and the rotated `.1` file.
 
 2. Read the sections in order.
-   - **Spans** lists each span name with its count, failures, and p50, p95, and max duration. A slow `Model.response` points at the provider. A slow `ToolPipeline.call` with a slow `Command.process` points at the command.
-   - **Command processes by CPU time** and **by peak RSS** name the thread, the tool call, and the command text. CPU time includes the descendants that the command waited for. Peak RSS is the largest single process in the tree.
+   - **Spans** lists each span name with its count, failures, and p50, p95, and max duration. A slow `Model.response` points at the provider. A slow `ToolPipeline.call` with a slow `Command.process` points at the command. A failed `Command.process` exited nonzero, exited by a signal, or did not launch.
+   - **Command processes by CPU time** and **by peak RSS** name the exit code or signal, the thread, the tool call, and the command text. CPU time includes the descendants that the command waited for. Peak RSS is the largest single process in the tree.
    - **Server vitals** gives the server RSS, heap, CPU, loop lag and stalls, the host load, the lowest free space on the database volume, and the peak RSS per child group. The `command` group sums the concurrent processes of each command tree.
 
 3. Follow one thread or process in the raw file when the summary is not enough:
