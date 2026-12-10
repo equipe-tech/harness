@@ -1166,32 +1166,30 @@ test('names a missing or non-directory workdir instead of the shell', () =>
     ])
   }))
 
-test('runs /bin/sh without login startup by default when the user shell is fish', () =>
-  withDirectory(async (home) => {
-    await Bun.write(join(home, '.profile'), 'printf "profile;"\n')
+test('runs /bin/sh without login startup by default when the user shell is fish', async () => {
+  const layer = CommandSessions.layerWithEnvironment({
+    ...process.env,
+    SHELL: '/opt/homebrew/bin/fish',
+  }).pipe(Layer.provide(BunServices.layer))
 
-    const layer = CommandSessions.layerWithEnvironment({
-      ...process.env,
-      HOME: home,
-      SHELL: '/opt/homebrew/bin/fish',
-    }).pipe(Layer.provide(BunServices.layer))
+  const cmd = 'ps -o args= -p $$; true'
 
-    const results = await Effect.runPromise(
-      Effect.gen(function* () {
-        const sessions = yield* CommandSessions
+  const results = await Effect.runPromise(
+    Effect.gen(function* () {
+      const sessions = yield* CommandSessions
 
-        return yield* Effect.all([
-          sessions.exec({ cmd: 'printf "%s" "$0"' }, context),
-          sessions.exec({ cmd: 'printf "%s" "$0"', login: true }, context),
-        ])
-      }).pipe(Effect.provide(layer)),
-    )
+      return yield* Effect.all([
+        sessions.exec({ cmd }, context),
+        sessions.exec({ cmd, login: true }, context),
+      ])
+    }).pipe(Effect.provide(layer)),
+  )
 
-    expect(results).toMatchObject([
-      { _tag: 'Exited', exitCode: 0, output: '/bin/sh' },
-      { _tag: 'Exited', exitCode: 0, output: expect.stringMatching(/profile;\/bin\/sh$/) },
-    ])
-  }))
+  expect(results.map(({ output }) => /^\/bin\/sh (-l?c) /m.exec(output)?.[1])).toEqual([
+    '-c',
+    '-lc',
+  ])
+})
 
 test('falls back to sh for an unsupported default shell or override', async () => {
   const layer = CommandSessions.layerWithEnvironment({
