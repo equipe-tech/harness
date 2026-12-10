@@ -31,12 +31,14 @@ import {
   Cause,
   Context,
   Deferred,
+  Duration,
   Effect,
   Exit,
   FileSystem,
   Layer,
   Option,
   Queue,
+  ScopedCache,
   Stream,
   SubscriptionRef,
 } from 'effect'
@@ -133,6 +135,12 @@ export const threadExecutionLayer = <E>(
       const attempt = runAttempt(database, fs, home)
       const executions = yield* SubscriptionRef.make(0)
 
+      const directoryProviders = yield* ScopedCache.makeWith({
+        lookup: (cwd: string) => Layer.build(providers(cwd)),
+        capacity: Number.POSITIVE_INFINITY,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+      })
+
       const counted = <A, E, R>(execution: Effect.Effect<A, E, R>) =>
         Effect.acquireUseRelease(
           SubscriptionRef.update(executions, (count) => count + 1),
@@ -168,7 +176,7 @@ export const threadExecutionLayer = <E>(
         Effect.gen(function* () {
           yield* workingDirectory(thread)
 
-          const provider = yield* Layer.build(providers(thread.cwd)).pipe(
+          const provider = yield* ScopedCache.get(directoryProviders, thread.cwd).pipe(
             Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
           )
 
