@@ -34,14 +34,13 @@ test('restores a saved draft and clears its stored entry once the input is accep
 
   story.resolve(SendThreadInput, InputId.make('sent'))
 
-  story.subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
-
-  expect([shown, savedArgs(story)]).toEqual([
+  expect([shown, savedArgs(story), story.model.unsavedDrafts]).toEqual([
     restored,
     [
       { thread: id, message: edited },
       { thread: id, message: { text: '', mentions: [] } },
     ],
+    [],
   ])
 })
 
@@ -53,7 +52,8 @@ test('clears the stored draft of a deleted thread', () => {
 
   story.send(AppMessage.DeletedThread({ id, worktree: WorktreeOutcome.cases.None.make({}) }))
 
-  story.subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
-
-  expect(savedArgs(story)).toEqual([{ thread: id, message: { text: '', mentions: [] } }])
+  expect([savedArgs(story), story.model.unsavedDrafts]).toEqual([
+    [{ thread: id, message: { text: '', mentions: [] } }],
+    [],
+  ])
 })
