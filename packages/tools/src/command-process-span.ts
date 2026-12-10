@@ -55,7 +55,7 @@ export const traceCommandProcess = (
             }),
           }).forEach(([key, value]) => span.attribute(key, value))
 
-          end(Exit.void)
+          end(exit._tag === 'Code' && exit.code === 0 ? Exit.void : Exit.fail(exit))
         },
         (error: unknown) => end(Exit.die(error)),
       )

@@ -1,4 +1,4 @@
-import { rotatedTraceFile, TraceLine } from '@harness/contracts/server-trace'
+import { commandProcessSpan, rotatedTraceFile, TraceLine } from '@harness/contracts/server-trace'
 import type { SpanAttribute, SpanRecord, TraceRecord } from '@harness/contracts/server-trace'
 import { Cause, Effect, Exit, Fiber, FileSystem, Option, Queue, Schema, Tracer } from 'effect'
 
@@ -51,7 +51,12 @@ const spanRecord = (span: RecordedSpan): Option.Option<SpanRecord> => {
   const durationMs = millis(endTime - span.startTime)
   const status = spanStatus(exit)
 
-  if (status === 'Ok' && durationMs < shortSpanMs && span.events.length === 0) {
+  if (
+    status === 'Ok' &&
+    durationMs < shortSpanMs &&
+    span.events.length === 0 &&
+    span.name !== commandProcessSpan
+  ) {
     return Option.none()
   }
 

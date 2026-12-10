@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { TraceLine } from '@harness/contracts/server-trace'
 import type { TraceRecord } from '@harness/contracts/server-trace'
-import { Effect, Schema } from 'effect'
+import { CommandSessions } from '@harness/tools/command-sessions'
+import { Effect, Layer, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeServerTrace } from './server-trace.ts'
@@ -32,6 +34,21 @@ const vitals = (at: number): TraceRecord => ({
   diskFreeBytes: 1,
   children: [],
 })
+
+const execCommand = (cmd: string, toolCallId: string) =>
+  Effect.gen(function* () {
+    const sessions = yield* CommandSessions
+
+    return yield* sessions.exec(
+      { cmd, shell: '/bin/sh', login: false, yield_time_ms: 30_000 },
+      {
+        threadId: ThreadId.make('short'),
+        runId: RunId.make('run'),
+        toolCallId: ToolCallId.make(toolCallId),
+        workingDirectory: process.cwd(),
+      },
+    )
+  })
 
 test('records ended spans with the parent span id of the enclosing span', async () => {
   const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
@@ -61,6 +78,28 @@ test('records ended spans with the parent span id of the enclosing span', async 
   expect(outer).not.toHaveProperty('parentSpanId')
 
   expect(inner?.parentSpanId).toBe(outer?.spanId ?? 'missing outer span')
+})
+
+test('records every command process, and fails one that exits nonzero', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  await Effect.gen(function* () {
+    const { tracer } = yield* makeServerTrace(file)
+
+    yield* Effect.all([execCommand('exit 0', 'ok'), execCommand('exit 3', 'failed')]).pipe(
+      Effect.provide(CommandSessions.layer.pipe(Layer.provide(BunServices.layer))),
+      Effect.withTracer(tracer),
+    )
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
+
+  const commands = (await readTrace(file)).filter(
+    (record) => record._tag === 'Span' && record.name === 'Command.process',
+  )
+
+  expect(commands).toMatchObject([
+    { durationMs: 0, status: 'Ok', attributes: { toolCallId: 'ok', exitCode: 0 } },
+    { durationMs: 0, status: 'Failed', attributes: { toolCallId: 'failed', exitCode: 3 } },
+  ])
 })
 
 test('rotates to one previous file when the trace passes its size limit', async () => {
