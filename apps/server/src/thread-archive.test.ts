@@ -17,6 +17,7 @@ import {
 import { access, watch, workspaceClient } from './attachments.fixture.ts'
 import { branchExists, git, readCheckout } from './git-checkout.ts'
 import { localProjectFolders } from './project-folders.ts'
+import { TraceRetention } from './server-trace.ts'
 import { serveWorkspace } from './server.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { savedEvents } from './thread-attempt.ts'
@@ -52,6 +53,7 @@ const archiveScenario = <A, E>(
     readonly other: string
     readonly root: string
     readonly database: string
+    readonly forgotten: ReadonlyArray<ReadonlyArray<string>>
     readonly create: (
       text: string,
       checkout: Checkout,
@@ -88,6 +90,12 @@ const archiveScenario = <A, E>(
       Layer.provide([catalog, BunServices.layer]),
     )
 
+    const forgotten: Array<ReadonlyArray<string>> = []
+
+    const retention = Layer.succeed(TraceRetention, {
+      forgetThreads: (threads) => Effect.sync(() => forgotten.push(threads)),
+    })
+
     const services = Layer.mergeAll(
       threadCreationLayer(
         () => provider.layer,
@@ -97,7 +105,9 @@ const archiveScenario = <A, E>(
       threadArchiveLayer(database),
       threadDeletionLayer(database),
       localWorkspace(database),
-    ).pipe(Layer.provideMerge(Layer.mergeAll(execution, reclaim, catalog, BunServices.layer)))
+    ).pipe(
+      Layer.provideMerge(Layer.mergeAll(execution, reclaim, catalog, retention, BunServices.layer)),
+    )
 
     return yield* Effect.gen(function* () {
       const creation = yield* ThreadCreation
@@ -125,7 +135,7 @@ const archiveScenario = <A, E>(
           return id
         })
 
-      return yield* use({ project, other, root, database, create })
+      return yield* use({ project, other, root, database, forgotten, create })
     }).pipe(Effect.provide(services))
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
@@ -436,7 +446,7 @@ test('protects a reclaimed worktree path from new threads and foreign checkouts'
 
 test('deleting a coordinator erases its workers and history and forces out its last worktree user', async () => {
   const observed = await Effect.runPromise(
-    archiveScenario([answered, answered], ({ project, database, create }) =>
+    archiveScenario([answered, answered], ({ project, database, forgotten, create }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const catalog = yield* ThreadCatalog
@@ -480,6 +490,8 @@ test('deleting a coordinator erases its workers and history and forces out its l
           listed: listed.threads.length,
           history,
           events: events.length,
+          forgotten: forgotten.map((threads) => threads.toSorted()),
+          expectedForgotten: [[first], [second, worker].toSorted()],
         }
       }),
     ),
@@ -509,6 +521,7 @@ test('deleting a coordinator erases its workers and history and forces out its l
   expect(observed.listed).toBe(0)
   expect(observed.history).toMatchObject({ _tag: 'WorkspaceError', reason: 'NotFound' })
   expect(observed.events).toBe(0)
+  expect(observed.forgotten).toEqual(observed.expectedForgotten)
 })
 
 test('deleting asks again when the worktree gains work after the user confirmed', async () => {

@@ -198,3 +198,46 @@ test('refuses to append through a link or to a trace file that other users can r
 
   expect(await readFile(shared, 'utf8')).toBe('')
 })
+
+const call = (threadId: string, startedAt: number): TraceRecord => ({
+  _tag: 'Span',
+  name: 'Command.process',
+  traceId: 'trace',
+  spanId: `${threadId}-${startedAt}`,
+  startedAt,
+  durationMs: 1,
+  status: 'Ok',
+  attributes: { threadId, cmd: `echo ${threadId}` },
+})
+
+test('removes the records of forgotten threads from both trace files and drops their later records', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  const writeOne = (record: TraceRecord) =>
+    Effect.gen(function* () {
+      const { write } = yield* makeServerTrace(file, 300)
+
+      write(record)
+    }).pipe(Effect.scoped)
+
+  await Effect.gen(function* () {
+    yield* writeOne(call('deleted', 1))
+
+    yield* writeOne(call('kept', 2))
+
+    yield* writeOne(call('deleted', 3))
+
+    const { write, forgetThreads } = yield* makeServerTrace(file, 300)
+
+    yield* forgetThreads(['deleted'])
+
+    write(call('deleted', 4))
+
+    write(vitals(5))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect([...(await readTrace(`${file}.1`)), ...(await readTrace(file))]).toEqual([
+    call('kept', 2),
+    vitals(5),
+  ])
+})
