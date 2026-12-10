@@ -107,6 +107,25 @@ test('opens a worker from the tray in a panel without a composer', () => {
   expect(view.all(Locator.inside(panel, HtmlLocator.role('textbox')))).toEqual([])
 })
 
+test('shows elapsed worker run time in the composer tray across tool activity', () => {
+  const active = { ...running, runStartedAt: 5000, lastActivityAt: 78_000 }
+  const tray = HtmlLocator.role('group', { name: 'Active workers' })
+
+  scene()
+    .loaded('workspace', { ...workspace, threads: [coordinator, waiting, active, done] })
+    .click(badge)
+    .subscription('sidebar-clock', AppMessage.UpdatedSidebarTime({ now: 80_000 }))
+    .expect(Locator.inside(tray, Locator.text('for 1m 15s')))
+    .toExist()
+    .loaded('workspace', {
+      ...workspace,
+      threads: [coordinator, waiting, { ...active, lastActivityAt: 81_000 }, done],
+    })
+    .subscription('sidebar-clock', AppMessage.UpdatedSidebarTime({ now: 82_000 }))
+    .expect(Locator.inside(tray, Locator.text('for 1m 17s')))
+    .toExist()
+})
+
 test('shows a running worker beside its running coordinator', () => {
   const chat = HtmlLocator.role('region', { name: 'Conversation timeline' })
   const workerChat = HtmlLocator.role('region', { name: 'Worker conversation' })

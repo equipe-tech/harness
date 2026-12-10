@@ -110,7 +110,7 @@ test.each(['list', 'detail'] as const)(
   async (view) => {
     const thread = await Effect.runPromise(endingDuringProbe(view, 'after'))
 
-    expect(thread).toMatchObject({ id, status: 'Running', lastActivityAt: 100 })
+    expect(thread).toMatchObject({ id, status: 'Running', lastActivityAt: 100, runStartedAt: 100 })
   },
 )
 
@@ -139,7 +139,7 @@ test('the list does not probe activity for a pending question', async () => {
     ),
   )
 
-  expect(threads).toMatchObject([{ id, status: 'Waiting' }])
+  expect(threads).toMatchObject([{ id, status: 'Waiting', runStartedAt: 100, lastActivityAt: 101 }])
 })
 
 test('the list keeps healthy threads when one activity file or saved run is unreadable', async () => {
