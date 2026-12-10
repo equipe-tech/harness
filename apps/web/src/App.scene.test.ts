@@ -715,6 +715,11 @@ test('draws a chip only over each mention range and keeps typed text around them
   ])
 })
 
+const linkProps = (node: Locator.Node): ReadonlyArray<Locator.Node['props']> => [
+  ...(node.props !== undefined && 'source' in node.props ? [node.props] : []),
+  ...(node.children ?? []).flatMap(linkProps),
+]
+
 test('renders an assistant message as Markdown and keeps unsupported syntax as text', () => {
   const text = [
     '## Progress restored',
@@ -733,7 +738,7 @@ test('renders an assistant message as Markdown and keeps unsupported syntax as t
 
   const message = Locator.className('message-assistant')
 
-  scene({
+  const view = scene({
     ...thread,
     timeline: [{ _tag: 'Message', sequence: 3, role: 'Assistant', text, sentAt: null }],
   })
@@ -741,14 +746,20 @@ test('renders an assistant message as Markdown and keeps unsupported syntax as t
     .toHaveText('Progress restored')
     .expect(Locator.inside(message, Locator.tag('strong')))
     .toHaveText('in')
-    .expect(HtmlLocator.role('link', { name: '#214' }))
-    .toHaveAttributes({ href: 'https://github.com/acme/app/pull/214', target: '_blank' })
     .expect(Locator.inside(message, Locator.text('::Card')))
     .toExist()
     .expect(HtmlLocator.role('checkbox'))
     .toHaveCount(2)
     .expect(Locator.and(Locator.tag('td'), Locator.className('align-right')))
     .toHaveText('60%')
+
+  expect(view.all(message).flatMap(linkProps)).toEqual([
+    {
+      thread: id,
+      label: '#214',
+      source: { _tag: 'Url', url: 'https://github.com/acme/app/pull/214' },
+    },
+  ])
 })
 
 test('renders each streamed draft once as Markdown and leaves one reply after it is saved', () => {

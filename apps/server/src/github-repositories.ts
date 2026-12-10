@@ -16,7 +16,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
 import { cloneFailure, cloneStep, splitOutput } from './git-clone-output.ts'
-import { gh } from './github-cli.ts'
+import { gh, gitHubApi, gitHubRemote } from './github-cli.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -44,9 +44,6 @@ const decodeOrganizations = Schema.decodeUnknownOption(
 )
 
 const isSegment = Schema.is(GitHubSegment)
-
-const remoteRepository =
-  /^(?:(?:https?|ssh|git):\/\/(?:[^@/\s]+@)?github\.com(?::\d+)?\/|(?:[^@/:\s]+@)?github\.com:)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/u
 
 type CloneOutcome =
   | { readonly _tag: 'Failed'; readonly message: string }
@@ -117,34 +114,7 @@ export class GitHubRepositories extends Context.Service<
         const fs = yield* FileSystem.FileSystem
         const catalog = yield* ThreadCatalog
         const folders = yield* ProjectFolders
-
-        const api = <A>(
-          path: string,
-          fields: ReadonlyArray<string>,
-          decode: (output: string) => Option.Option<A>,
-        ) =>
-          Effect.gen(function* () {
-            const child = yield* spawner.spawn(
-              gh(
-                command,
-                ['api', '--method', 'GET', path, ...fields.flatMap((field) => ['-f', field])],
-                'stdout',
-              ),
-            )
-
-            const output = yield* Stream.mkString(child.stdout.pipe(Stream.decodeText()))
-            const code = yield* child.exitCode
-
-            return code === 0 ? decode(output) : Option.none()
-          }).pipe(
-            Effect.scoped,
-            Effect.mapError(unavailable),
-            Effect.flatMap((value) => Effect.fromOption(value).pipe(Effect.mapError(unavailable))),
-            Effect.timeoutOrElse({
-              duration: '30 seconds',
-              orElse: () => Effect.fail(unavailable()),
-            }),
-          )
+        const api = yield* gitHubApi(command)
 
         const page = (index: number) =>
           api(
@@ -178,13 +148,11 @@ export class GitHubRepositories extends Context.Service<
                   return []
                 }
 
-                const match = remoteRepository.exec(
-                  yield* git(path, ['remote', 'get-url', 'origin']),
-                )
+                const remote = gitHubRemote(yield* git(path, ['remote', 'get-url', 'origin']))
 
-                return match?.[1] === undefined || match[2] === undefined
+                return remote === undefined
                   ? []
-                  : [[repositoryKey(match[1], match[2]), path] as const]
+                  : [[repositoryKey(remote.owner, remote.name), path] as const]
               }).pipe(Effect.orElseSucceed(() => [])),
             { concurrency: 8 },
           )

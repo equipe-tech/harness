@@ -1976,6 +1976,137 @@ textarea:focus-visible {
 .markdown a:hover {
   text-decoration-color: currentcolor;
 }
+.message-user a {
+  color: inherit;
+  text-decoration: underline var(--control-link-underline);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 150ms var(--ease-out);
+}
+.message-user a:hover {
+  text-decoration-color: currentcolor;
+}
+.message-link > .github-mark,
+.link-icon {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-inline-end: 0.3em;
+  vertical-align: -0.125em;
+}
+.link-icon > img,
+.link-icon > .icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+}
+.link-icon > img:not([data-failed]) + .icon,
+.link-icon > img[data-failed] {
+  display: none;
+}
+.github-card-portal {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  color: inherit;
+}
+.github-card-positioner {
+  position: absolute;
+  inset: auto;
+  margin: 0;
+}
+.github-card {
+  width: min(340px, calc(100vw - 2 * var(--space-2)));
+  padding: var(--space-3);
+  border-radius: var(--rounded-lg);
+  background: var(--surface-popover);
+  box-shadow:
+    0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
+    0 1px 2px var(--elevation-2-contact),
+    0 12px 32px -8px var(--elevation-2-drop);
+  color: var(--ink-text);
+  font-size: var(--type-small-size);
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.github-card-header,
+.github-card-author {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  color: var(--ink-text-faint);
+  white-space: nowrap;
+}
+.github-card-header > *,
+.github-card-author > * {
+  flex: none;
+}
+.github-card-header .icon {
+  width: 14px;
+  height: 14px;
+}
+.github-card-header code {
+  font-family: var(--type-mono);
+}
+.github-card-repository,
+.github-card-login {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.github-card-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.github-card-state[data-state='Open'] > .icon {
+  color: var(--status-ready);
+}
+.github-card-state[data-state='Merged'] > .icon,
+.github-card-state[data-state='Completed'] > .icon {
+  color: var(--status-merged);
+}
+.github-card-state[data-state='Closed'] > .icon {
+  color: var(--status-failed);
+}
+.github-card-author {
+  margin-top: var(--space-2);
+}
+.github-card-login {
+  color: var(--ink-text);
+  font-weight: var(--type-weight-semibold);
+}
+.github-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--rounded-full);
+  background: var(--control-badge);
+}
+.github-card p {
+  display: -webkit-box;
+  margin: var(--space-2) 0 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.github-card .github-card-title {
+  font-weight: var(--type-weight-medium);
+}
+.github-card .github-card-status {
+  margin: 0;
+  color: var(--ink-text-faint);
+}
 .markdown :not(pre) > code {
   padding: 1px var(--space-1);
   border-radius: var(--rounded-xs);

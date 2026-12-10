@@ -3,6 +3,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { Checkout, ProjectCheckout } from './checkout.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
+import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
 import { CloneProgress, CloneRepository, GitHubRepositoryList } from './github-repositories.ts'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
@@ -44,6 +45,7 @@ import {
 } from './thread-event.ts'
 import { inputContent, SubmitThreadInput } from './thread-input.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
+import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
 
@@ -220,29 +222,6 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
 
 export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 
-export class ThreadSettingsError extends Schema.TaggedError<ThreadSettingsError>()(
-  'ThreadSettingsError',
-  {
-    reason: Schema.Literals([
-      'OpenRun',
-      'InvalidModel',
-      'InvalidThinking',
-      'InvalidSpeed',
-      'InvalidAccount',
-    ]),
-  },
-) {}
-
-export const UpdateThreadSettings = Schema.Struct({
-  id: ThreadId,
-  model: Schema.optionalKey(Schema.String),
-  thinking: Schema.optionalKey(Schema.String),
-  speed: Schema.optionalKey(Schema.String),
-  account: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
-})
-
-export type UpdateThreadSettings = typeof UpdateThreadSettings.Type
-
 export { hasInputContent, SubmitThreadInput, threadInputLength } from './thread-input.ts'
 
 export { ThreadLocation, threadTitleLimit } from './thread-organization.ts'
@@ -370,6 +349,16 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetGitHubStatus', { success: GitHubStatus, error: WorkspaceError }),
   Rpc.make('ListGitHubRepositories', { success: GitHubRepositoryList, error: WorkspaceError }),
   Rpc.make('ListGitHubOrganizations', { success: GitHubOrganizations, error: WorkspaceError }),
+  Rpc.make('GetThreadGitHubRemote', {
+    payload: { id: ThreadId },
+    success: Schema.NullOr(GitHubRemote),
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetGitHubPreview', {
+    payload: GitHubTarget,
+    success: GitHubPreview,
+    error: WorkspaceError,
+  }),
   Rpc.make('InspectProjectTarget', {
     payload: { path: FolderPath },
     success: ProjectTarget,

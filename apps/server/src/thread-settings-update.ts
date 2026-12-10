@@ -1,6 +1,7 @@
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
-import { ThreadSettingsError, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { UpdateThreadSettings } from '@harness/contracts/workspace-rpc'
+import { ThreadSettingsError } from '@harness/contracts/thread-settings'
+import type { UpdateThreadSettings } from '@harness/contracts/thread-settings'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import type { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import {

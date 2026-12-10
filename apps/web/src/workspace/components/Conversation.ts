@@ -3,18 +3,24 @@ import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment
 import { MentionTarget } from '@harness/contracts/mention'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
+import type { HttpClient } from 'effect/http'
 import { Component, Mount } from 'effect/ui'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { icon, providerIcon } from '#components/Icon'
 
 import { fileName } from '../file-mentions.ts'
+import { isGitHubUrl } from '../github-links.ts'
+import { messageLinkParts } from '../message-links.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
 import { answerCard } from './AnswerCard.ts'
+import { externalLink } from './ExternalLink.ts'
+import { GitHubLink } from './GitHubLink.ts'
 import { mentionChip, mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
@@ -101,21 +107,56 @@ const workerIcon = <M>(h: Html.H<M>, workers: Workers, id: ThreadId) => {
   return worker === undefined ? icon(h, 'delegate') : providerIcon(h, worker.provider)
 }
 
+const linkedText = <M>(h: Html.H<M>, thread: ThreadDetail, key: string, text: string) =>
+  messageLinkParts(text).map((part, index) => {
+    if (typeof part === 'string') {
+      return part
+    }
+
+    if (part._tag === 'Url' && !isGitHubUrl(part.url)) {
+      return externalLink(h, part.url, part.url)
+    }
+
+    return GitHubLink(h, {
+      key: `${key}-link-${index}`,
+      props:
+        part._tag === 'Url'
+          ? { thread: thread.id, label: part.url, source: { _tag: 'Url', url: part.url } }
+          : {
+              thread: thread.id,
+              label: part.label,
+              source: { _tag: 'Reference', reference: part.reference },
+            },
+    })
+  })
+
+type MentionPart = Exclude<ReturnType<typeof mentionParts>[number], string>
+
+const mentionView = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  workers: Workers,
+  entry: Message,
+  part: MentionPart,
+) =>
+  MentionTarget.match(part.mention.target, {
+    Image: ({ attachmentId }) =>
+      SentImageMention(h, {
+        key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
+        props: { thread: thread.id, attachmentId, label: part.label },
+      }),
+    File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path), path),
+    Worker: ({ thread: worker }) =>
+      mentionChip(h, workerIcon(h, workers, worker), part.label.slice(1)),
+    Skill: ({ name }) => mentionChip(h, icon(h, 'package'), name),
+  })
+
 const userText = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry: Message) =>
-  mentionParts(entry.text, entry.mentions ?? []).map((part) =>
-    typeof part === 'string'
-      ? part
-      : MentionTarget.match(part.mention.target, {
-          Image: ({ attachmentId }) =>
-            SentImageMention(h, {
-              key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
-              props: { thread: thread.id, attachmentId, label: part.label },
-            }),
-          File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path), path),
-          Worker: ({ thread: worker }) =>
-            mentionChip(h, workerIcon(h, workers, worker), part.label.slice(1)),
-          Skill: ({ name }) => mentionChip(h, icon(h, 'package'), name),
-        }),
+  mentionParts(entry.text, entry.mentions ?? []).flatMap(
+    (part, index): ReadonlyArray<string | View.Content<M, HttpClient.HttpClient>> =>
+      typeof part === 'string'
+        ? linkedText(h, thread, `${entry.sequence}-${index}`, part)
+        : [mentionView(h, thread, workers, entry, part)],
   )
 
 const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry: Message) => {
@@ -163,7 +204,7 @@ const entryView = <M>(
         .children(runStopText(entry))
     case 'Message':
       return entry.role === 'Assistant'
-        ? messageMarkdown(h, entry.text)
+        ? messageMarkdown(h, thread.id, String(entry.sequence), entry.text)
             .key(String(entry.sequence))
             .class('message message-assistant')
             .attrs({ 'aria-label': entry.role })
@@ -196,7 +237,7 @@ const entriesView = <M>(
 
 const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
   thread.streaming &&
-  messageMarkdown(h, thread.streaming)
+  messageMarkdown(h, thread.id, 'streaming', thread.streaming)
     .key('streaming')
     .class('message message-assistant')
     .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
