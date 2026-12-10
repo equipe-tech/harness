@@ -236,6 +236,16 @@ test('files lets ripgrep resolve a glob under the scoped directory', async () =>
   )
 })
 
+test('files lists the shallowest files when it gets neither query nor glob', async () => {
+  expect(await run('files', { path: 'ties' })).toBe('ties/z/shared.ts\nties/a/deep/shared.ts')
+})
+
+test('files applies a query to the files that a glob selects', async () => {
+  expect(await run('files', { query: 'shared.ts', glob: 'a/**', path: 'ties' })).toBe(
+    'ties/a/deep/shared.ts',
+  )
+})
+
 test('files rejects a query that normalizes to empty', async () => {
   await expect(run('files', { query: '././', path: 'does-not-exist' })).rejects.toMatchObject({
     _tag: 'ToolFailure',
