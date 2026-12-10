@@ -54,12 +54,7 @@ import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { threadStatuses } from './settings/thread-alerts.ts'
-import {
-  addedImages,
-  attachmentIds,
-  failedImage,
-  removedImage,
-} from './workspace/attachment-draft.ts'
+import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import {
@@ -75,7 +70,8 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
-import { submittedMentions, uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
+import { draftSubmission } from './workspace/draft-submission.ts'
+import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
@@ -87,12 +83,7 @@ import {
   startedRailResize,
   toggledRail,
 } from './workspace/sidebar-rail.ts'
-import {
-  blankDraft,
-  draftBlocked,
-  retriedThreadInput,
-  updateDraft,
-} from './workspace/thread-draft.ts'
+import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { ownsDrag } from './workspace/width-drag.ts'
 import {
@@ -201,19 +192,16 @@ export const AppNoDeps = AppDef.make({
       const thread = $.queries.thread
       const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
 
-      if (draftBlocked(draft, running || $.model.settingsSaves[id]?.saving === true)) {
-        return $.model
-      }
-
-      const mentions = submittedMentions(draft)
-
-      const input = retriedThreadInput(draft.submitted, {
+      const input = draftSubmission(draft, {
         id,
         inputId: newInputId,
-        text: draft.message.text,
-        ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
-        ...(mentions.length > 0 && { mentions }),
+        busy: running || $.model.settingsSaves[id]?.saving === true,
+        thread: AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined,
       })
+
+      if (input === undefined) {
+        return $.model
+      }
 
       const { inputId } = input
 

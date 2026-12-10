@@ -24,6 +24,9 @@ export type ThreadControl = {
 
 export const idle: Idle = { _tag: 'Idle' }
 
+export const interruptResponse = (control: ThreadControl) =>
+  'stop' in control.phase ? Deferred.succeed(control.phase.stop, undefined) : Effect.void
+
 export const makeControl = Effect.sync((): ThreadControl => ({
   gate: Semaphore.makeUnsafe(1),
   runner: Semaphore.makeUnsafe(1),

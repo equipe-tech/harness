@@ -4,7 +4,7 @@ import type { Schema } from 'effect'
 
 import { callKey } from './cell-collection.ts'
 import { clipExcerpt, inputText, outcomeStatus } from './event-text.ts'
-import { retainedSessions, runNote } from './run-notes.ts'
+import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { recallResults } from './thread-recall.ts'
 import type { FileOperation } from './tool-registry.ts'
@@ -213,6 +213,11 @@ const toolExcerpts = (
   return event.nested ? files : [resultExcerpt(event, call, yielded.get(key)), ...files]
 }
 
+const inputExcerpt = (input: PendingInput): SummaryExcerpt =>
+  input.continuation
+    ? { category: 'RunNote', source: input.sequence, text: continuationNote }
+    : { category: 'Request', source: input.sequence, text: inputText(input, excerptLimit) }
+
 const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<SummaryExcerpt> => {
   const { sequence: source } = event
 
@@ -220,9 +225,7 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
     case 'InputAccepted': {
       const input = sources.inputs.get(event.inputId)
 
-      return input
-        ? [{ category: 'Request', source: input.sequence, text: inputText(input, excerptLimit) }]
-        : []
+      return input ? [inputExcerpt(input)] : []
     }
     case 'ItemCompleted':
       return event.item._tag === 'AssistantText'

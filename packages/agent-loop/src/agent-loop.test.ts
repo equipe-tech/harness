@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { ToolCallId } from '@harness/contracts/ids'
+import { InputId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 
 import {
@@ -613,6 +613,61 @@ test('cancels a run left open by a provider failure', async () => {
 
   expect(events).toMatchObject([...beforeCancel, { _tag: 'RunCancelled', runId }])
   expect(provider.requests).toHaveLength(1)
+})
+
+test('continues a cancelled thread in a new run that carries a note instead of a message', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.fail(
+        new ProviderError({ reason: 'ProviderUnavailable', message: 'Fixture stream failed.' }),
+      ),
+    stop,
+  ])
+
+  const continuation = InputId.make('continue-1')
+
+  const { repeated, events } = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'start a run', 'Interrupt')
+
+      yield* loop.run(thread).pipe(Effect.flip)
+
+      yield* loop.cancel(thread)
+
+      yield* loop.requestContinuation(thread, continuation)
+
+      const repeated = yield* loop.requestContinuation(thread, continuation)
+
+      yield* loop.run(thread)
+
+      return { repeated, events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(repeated).toBe(continuation)
+  expect(provider.requests).toHaveLength(2)
+  expect(provider.requestAt(1).runId).not.toBe(provider.requestAt(0).runId)
+
+  expect(provider.requestAt(1).messages).toEqual([
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'start a run' },
+    {
+      _tag: 'RunNote',
+      text: 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.',
+    },
+    {
+      _tag: 'RunNote',
+      text: 'The user asked you to continue. Pick up the work where the last run stopped.',
+    },
+  ])
+
+  expect(
+    events.filter((event) => event._tag === 'InputQueued' && event.continuation === true),
+  ).toHaveLength(1)
 })
 
 const readCell = { code: 'await tools.read({})' }

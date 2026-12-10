@@ -375,6 +375,39 @@ test('closes the work block and records the reason when the run pauses', () => {
   ])
 })
 
+test('shows a continuation as a marker instead of an empty user message', () => {
+  const continuation = InputId.make('timeline-continuation')
+  const nextRun = RunId.make('timeline-next-run')
+
+  const timeline = projectWork(
+    history([
+      ...input,
+      { _tag: 'RunCancelled', runId },
+      {
+        _tag: 'InputQueued',
+        attachments: [],
+        mentions: [],
+        inputId: continuation,
+        text: '',
+        delivery: 'Interrupt',
+        continuation: true,
+      },
+      { _tag: 'InputAccepted', runId: nextRun, inputId: continuation },
+      call('read-again', 'read', { path: 'src/invoices.ts' }),
+      started('read-again'),
+    ]),
+  ).timeline
+
+  expect(timeline.slice(1).map((entry) => entry._tag)).toEqual([
+    'RunStopped',
+    'RunContinued',
+    'Work',
+  ])
+
+  expect(timeline[2]).toEqual({ _tag: 'RunContinued', sequence: 5 })
+  expect(timeline[3]).toMatchObject({ startedAt: 500 })
+})
+
 test('keeps the question of a saved single-question ask call that recorded no QuestionAsked', () => {
   const { timeline } = projectWork(
     history([

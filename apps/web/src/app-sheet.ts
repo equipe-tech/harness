@@ -37,6 +37,7 @@ import { workerBadge, workersOpener, workerTray } from './workspace/components/W
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
+import { continuable } from './workspace/run-continuation.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -390,6 +391,7 @@ const renderDraft = (
   return {
     message: draft.message,
     blocked: draftBlocked(draft, save.saving || thread.status === 'Running'),
+    continuation: continuable(thread) ? { blocked: save.saving || draft.sending } : undefined,
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping: stop.sending && stop.runId === thread.runId,

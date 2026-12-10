@@ -200,6 +200,28 @@ test('offers Stop for an open failed run until the draft has text, then Send', (
     .toExist()
 })
 
+test('continues a cancelled run from an empty draft and offers Send once the draft has text', () => {
+  const play = HtmlLocator.role('button', { name: 'Continue run' })
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+
+  const view = scene({
+    ...thread,
+    timeline: [{ _tag: 'RunStopped', sequence: 4, cause: 'Cancelled' }],
+  })
+
+  view
+    .expect(send)
+    .toBeAbsent()
+    .mounted(ChipEditor, typed('Try again.'))
+    .expect(play)
+    .toBeAbsent()
+    .mounted(ChipEditor, typed('  '))
+    .click(play)
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '', continuation: true })
+})
+
 test('shows the latest Stop failure only while its run is open', () => {
   const view = scene(thread)
     .mounted(ChipEditor, typed('Start the run.'))

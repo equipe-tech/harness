@@ -154,6 +154,7 @@ const TimelineEntry = Schema.TaggedUnion({
     cause: Schema.Literals(['Cancelled', 'Paused', 'Failed']),
     reason: Schema.optionalKey(RunFailure.fields.reason),
   },
+  RunContinued: { sequence: ThreadSequence },
 })
 
 export type TimelineEntry = typeof TimelineEntry.Type

@@ -113,6 +113,10 @@ _Avoid_: Turn, request
 A recorded error that stops the agent loop without ending its run. The same run can continue later.
 _Avoid_: Cancel, retry
 
+**Continuation**:
+An input without content that asks the agent to continue after its run stopped. The model receives a run note instead of a user message.
+_Avoid_: Resume, retry, "continue" message
+
 **Pending question**:
 A question the agent has asked that has no answer yet. The run stays open while it waits. The user answers a coordinator, and a coordinator answers its worker.
 _Avoid_: Approval request, run pause
