@@ -6,7 +6,7 @@ import { threadCommandContext, threadCommands } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
 import { shownThread } from './app-queries.ts'
-import { AppMessage } from './app-state.ts'
+import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
 import {
@@ -106,7 +106,7 @@ export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
 )
 
 export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =>
-  $.model.stops[id]?.sending === true
+  stopBlocksRun($.model.stops[id] ?? idleStop, runId)
     ? $.model
     : $.evolve({
         drafts: (drafts) => {

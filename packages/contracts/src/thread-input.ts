@@ -10,6 +10,8 @@ export const threadInputLength = 10_000
 export const hasInputContent = (text: string, attachmentCount: number) =>
   /\S/u.test(text) || attachmentCount > 0
 
+const missingContent = { path: ['text'], issue: 'Provide text or at least one attachment.' }
+
 export const inputContent = Schema.makeFilter(
   ({
     text,
@@ -17,11 +19,32 @@ export const inputContent = Schema.makeFilter(
   }: {
     readonly text: string
     readonly attachmentIds?: ReadonlyArray<AttachmentId>
-  }) =>
-    hasInputContent(text, attachmentIds?.length ?? 0) || {
-      path: ['text'],
-      issue: 'Provide text or at least one attachment.',
-    },
+  }) => hasInputContent(text, attachmentIds?.length ?? 0) || missingContent,
+)
+
+type ContinuableInput = {
+  readonly text: string
+  readonly attachmentIds?: ReadonlyArray<AttachmentId>
+  readonly mentions?: ReadonlyArray<unknown>
+  readonly answer?: unknown
+  readonly continuation?: true
+}
+
+const isBlankContinuation = ({
+  text,
+  attachmentIds = [],
+  mentions = [],
+  answer,
+}: ContinuableInput) =>
+  text === '' && attachmentIds.length === 0 && mentions.length === 0 && answer === undefined
+
+const continuationContent = Schema.makeFilter((input: ContinuableInput) =>
+  input.continuation === true
+    ? isBlankContinuation(input) || {
+        path: ['continuation'],
+        issue: 'A continuation carries no text, attachments, mentions, or answer.',
+      }
+    : hasInputContent(input.text, input.attachmentIds?.length ?? 0) || missingContent,
 )
 
 export const SubmitThreadInput = Schema.Struct({
@@ -33,6 +56,7 @@ export const SubmitThreadInput = Schema.Struct({
   ),
   mentions: Schema.optionalKey(Schema.Array(SubmittedMention)),
   answer: Schema.optionalKey(Schema.Struct({ toolCallId: ToolCallId, reply: QuestionReply })),
-}).check(inputContent)
+  continuation: Schema.optionalKey(Schema.Literal(true)),
+}).check(continuationContent)
 
 export type SubmitThreadInput = typeof SubmitThreadInput.Type

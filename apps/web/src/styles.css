@@ -2359,6 +2359,7 @@ textarea:focus-visible {
   color: var(--ink-text);
 }
 .run-stop,
+.run-continue,
 .working-line {
   color: var(--ink-text-muted);
   font-size: var(--type-small-size);
@@ -2722,7 +2723,8 @@ textarea:focus-visible {
 .send {
   border-radius: calc(var(--rounded-xl) - var(--space-2));
 }
-.send.stop .icon {
+.send.stop .icon,
+.send.continue .icon {
   fill: currentcolor;
 }
 

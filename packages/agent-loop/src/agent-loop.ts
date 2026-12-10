@@ -22,9 +22,9 @@ import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
 import { collectWorkerReplies, recordRunEnd, TaskDelegation } from './task-delegation.ts'
-import { idle, makeControl, makeRun } from './thread-control.ts'
+import { idle, interruptResponse, makeControl, makeRun } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
-import { commitThreadInput } from './thread-input.ts'
+import { commitThreadInput, continuationInput } from './thread-input.ts'
 import type { InputRejection, QuestionAnswerInput } from './thread-input.ts'
 import { activeRun, nextStep, pendingInput, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
@@ -49,6 +49,10 @@ export class AgentLoop extends Context.Service<
       account?: string,
       answer?: QuestionAnswerInput,
       mentions?: ReadonlyArray<Mention>,
+    ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
+    readonly requestContinuation: (
+      threadId: ThreadId,
+      inputId: InputId,
     ) => Effect.Effect<InputId, ThreadStoreError | InputRejection>
     readonly cancel: (threadId: ThreadId, runId?: RunId) => Effect.Effect<void, ThreadStoreError>
     readonly cancelInput: (
@@ -444,6 +448,14 @@ export class AgentLoop extends Context.Service<
           ),
         )
 
+      const commit = (threadId: ThreadId, submission: Parameters<typeof commitThreadInput>[2]) =>
+        guarded(threadId, (control) =>
+          commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(
+            Effect.tap(({ interrupt }) => (interrupt ? interruptResponse(control) : Effect.void)),
+            Effect.map(({ inputId }) => inputId),
+          ),
+        )
+
       return AgentLoop.of({
         submit: (
           threadId,
@@ -455,23 +467,8 @@ export class AgentLoop extends Context.Service<
           answer,
           mentions = [],
         ) =>
-          guarded(threadId, (control) =>
-            Effect.gen(function* () {
-              const committed = yield* commitThreadInput(
-                store,
-                threadId,
-                { text, delivery, inputId, attachmentIds, mentions, account, answer },
-                imageInput,
-                attachments,
-              )
-
-              if (committed.interrupt && 'stop' in control.phase) {
-                yield* Deferred.succeed(control.phase.stop, undefined)
-              }
-
-              return committed.inputId
-            }),
-          ),
+          commit(threadId, { text, delivery, inputId, attachmentIds, mentions, account, answer }),
+        requestContinuation: (threadId, inputId) => commit(threadId, continuationInput(inputId)),
         cancel,
         cancelInput: (threadId, inputId) =>
           guarded(threadId, () => claimInput(store, threadId, inputId)).pipe(

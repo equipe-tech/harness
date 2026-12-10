@@ -53,6 +53,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0049](adr/0049-load-directory-instructions-when-tools-touch-a-subdirectory.md) | The loop records the `AGENTS.md` of touched subdirectories and sends it as a run note | Accepted |
 | [0050](adr/0050-load-personal-instructions-from-the-harness-home.md) | Thread creation puts `~/.harness/AGENTS.md` before the project instructions | Accepted |
 | [0051](adr/0051-trace-the-local-server-to-a-file.md) | The server appends spans and vitals to one NDJSON trace next to the database, and `harness trace` summarizes it | Accepted |
+| [0052](adr/0052-continue-a-stopped-run-with-an-input-without-content.md) | A continuation input without content asks the model to resume after a run stops | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018.
 
@@ -127,6 +128,7 @@ The server orders the stream. Each execution reports its committed events and te
 4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page, or exiting the CLI, does not stop or restart it.
 5. Stop names the open run that the browser shows. The server cancels that run only if it is still open, so a delayed Stop never ends a later run.
 6. The server cancels its own run or a run held after a provider failure through the owning loop. Without an owner, the server takes the thread lock and records the cancellation from saved history, without a provider or the working directory. A client receives `Busy` while another execution owns the thread.
+7. After a run stops, an empty draft shows Continue in place of Send. Continue sends a continuation, an input with `continuation: true` and no content. The loop accepts it into the open run or starts a new run, the model receives a run note instead of a user message, and the timeline shows the run continued. See [ADR-0052](adr/0052-continue-a-stopped-run-with-an-input-without-content.md).
 
 The server keeps one `FileMutationLocks` and one `CommandSessions` for all runs. A command session started in one run stays available to the next run in the same thread until the server exits.
 

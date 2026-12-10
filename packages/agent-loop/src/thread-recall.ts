@@ -4,7 +4,7 @@ import type { Schema } from 'effect'
 
 import { callKey, waitedCell } from './cell-collection.ts'
 import { clipExcerpt, inputText, jsonText, outcomeOutput, outcomeStatus } from './event-text.ts'
-import { retainedSessions, runNote } from './run-notes.ts'
+import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { ToolFailure } from './tool-registry.ts'
 
@@ -124,9 +124,13 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<Re
 
   switch (event._tag) {
     case 'InputQueued':
-      return sources.accepted.has(event.inputId)
-        ? [{ sequence, label: 'user input', text: inputText(event) }]
-        : []
+      if (!sources.accepted.has(event.inputId)) {
+        return []
+      }
+
+      return event.continuation
+        ? [{ sequence, label: 'run note', text: continuationNote }]
+        : [{ sequence, label: 'user input', text: inputText(event) }]
     case 'ItemCompleted':
       return itemEvent(event)
     case 'ToolCallFinished':

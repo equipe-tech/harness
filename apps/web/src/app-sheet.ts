@@ -16,7 +16,7 @@ import { icon } from '#components/Icon'
 
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
-import { AppMessage, idleStop } from './app-state.ts'
+import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
@@ -37,6 +37,7 @@ import { workerBadge, workersOpener, workerTray } from './workspace/components/W
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
+import { runContinuation } from './workspace/run-continuation.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -206,7 +207,7 @@ const questionArea = (
           questions: question.questions,
           live,
           stoppable: live && runId !== undefined,
-          stopping: stop.sending && stop.runId === runId,
+          stopping: stopBlocksRun(stop, runId),
         },
         onEmit: {
           RequestedStop: () =>
@@ -386,13 +387,15 @@ const renderDraft = (
   const save = state.settingsSaves[id] ?? idleSettingsSave
   const context = threadCommandContext(thread, state)
   const { stop, archive } = context
+  const stopping = stopBlocksRun(stop, runId)
 
   return {
     message: draft.message,
     blocked: draftBlocked(draft, save.saving || thread.status === 'Running'),
+    continuation: runContinuation(thread, draft, { saving: save.saving, stopping }),
     sending: draft.sending,
     running: thread.status === 'Running',
-    stopping: stop.sending && stop.runId === thread.runId,
+    stopping,
     picker: state.preferences.models.picker,
     notice: draftNotice(thread, draft, stop, save, archive),
     edit: (message: MessageDraft, caret: Caret) => AppMessage.EditedDraft({ id, message, caret }),

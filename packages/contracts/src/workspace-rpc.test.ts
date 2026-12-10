@@ -43,3 +43,12 @@ test.each([
     false,
   )
 })
+
+test('accepts a continuation only without content', () => {
+  const accepts = Schema.is(SubmitThreadInput)
+  const continuation = { ...submission, text: '', continuation: true }
+
+  expect(accepts(continuation)).toBe(true)
+  expect(accepts({ ...continuation, attachmentIds: [attachmentId] })).toBe(false)
+  expect(accepts({ ...continuation, text: 'Continue.' })).toBe(false)
+})

@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { imageAttachment } from '../../../../packages/agent-loop/src/attachment.fixture.ts'
-import { turnPreviews } from './turns.ts'
+import { latestTurn, turnPreviews } from './turns.ts'
 
 const message = (sequence: number, role: 'User' | 'Assistant', text: string) =>
   ({ _tag: 'Message', sequence, role, text, sentAt: null }) as const
@@ -21,6 +21,22 @@ test('previews each turn with its prompt and the last reply of the turn', () => 
   expect(turnPreviews(timeline)).toEqual([
     { sequence: 2, prompt: 'Fix the rounding.', reply: 'It rounds once now.' },
     { sequence: 6, prompt: 'Ship it.', reply: null },
+  ])
+})
+
+test('starts a turn at a continuation so the timeline follows it', () => {
+  const timeline: ThreadDetail['timeline'] = [
+    message(2, 'User', 'Fix the rounding.'),
+    { _tag: 'RunStopped', sequence: 3, cause: 'Cancelled' },
+    { _tag: 'RunContinued', sequence: 5 },
+    message(7, 'Assistant', 'It rounds once now.'),
+  ]
+
+  expect(latestTurn(timeline)).toBe(5)
+
+  expect(turnPreviews(timeline)).toEqual([
+    { sequence: 2, prompt: 'Fix the rounding.', reply: null },
+    { sequence: 5, prompt: 'Run continued.', reply: 'It rounds once now.' },
   ])
 })
 

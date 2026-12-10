@@ -4,6 +4,7 @@ import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
@@ -54,6 +55,14 @@ const workspace: Workspace = {
 }
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
+const send = HtmlLocator.role('button', { name: 'Send message' })
+const continueRun = HtmlLocator.role('button', { name: 'Continue run' })
+
+const cancelledThread: ThreadDetail = {
+  ...thread,
+  stopSequence: 4,
+  timeline: [{ _tag: 'RunStopped', sequence: 4, cause: 'Cancelled' }],
+}
 
 const scene = threadScene(workspace)
 
@@ -200,6 +209,68 @@ test('offers Stop for an open failed run until the draft has text, then Send', (
     .toExist()
 })
 
+test('continues a cancelled run from an empty draft and offers Send once the draft has text', () => {
+  const view = scene(cancelledThread)
+
+  view
+    .expect(send)
+    .toBeAbsent()
+    .mounted(ChipEditor, typed('Try again.'))
+    .expect(continueRun)
+    .toBeAbsent()
+    .mounted(ChipEditor, typed('  '))
+    .click(continueRun)
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '', continuation: true })
+})
+
+test('offers Continue again only after the thread shows a new stop', () => {
+  scene(cancelledThread)
+    .expectMount(editor(emptyMessage, false))
+    .click(continueRun)
+    .expectExact(SendThreadInput)
+    .resolve(SendThreadInput, InputId.make('continued'))
+    .expect(continueRun)
+    .toBeAbsent()
+    .keydown(draft, 'Enter')
+    .expectNone()
+    .loaded('thread', { ...cancelledThread, stopSequence: 9 })
+    .expect(continueRun)
+    .toBeDisabled(false)
+})
+
+test('holds Continue until Stop succeeds and the thread no longer shows the paused run', () => {
+  const view = scene({
+    ...thread,
+    status: 'Failed',
+    runId,
+    stopSequence: 6,
+    failure: { reason: 'UsageLimitReached', message: 'Limit reached.' },
+  })
+    .expectMount(editor(emptyMessage, false))
+    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expectExact(CancelThreadRun)
+    .keepPending(CancelThreadRun)
+    .expect(continueRun)
+    .toBeDisabled()
+    .keydown(draft, 'Enter')
+
+  expect(view.pending.map(({ command }) => command.args)).toEqual([{ id, runId }])
+
+  view
+    .resolve(CancelThreadRun, Component.noop)
+    .expect(continueRun)
+    .toBeDisabled()
+    .keydown(draft, 'Enter')
+    .expectNone()
+    .loaded('thread', { ...cancelledThread, stopSequence: 7 })
+    .expect(continueRun)
+    .toBeDisabled(false)
+    .keydown(draft, 'Enter')
+    .expectExact(SendThreadInput)
+})
+
 test('shows the latest Stop failure only while its run is open', () => {
   const view = scene(thread)
     .mounted(ChipEditor, typed('Start the run.'))
@@ -244,6 +315,25 @@ const uploaded = (name: string, hex: string) => ({
   ...imageAttachment,
   id: AttachmentId.make(hex.repeat(64)),
   name,
+})
+
+test('hides Continue while the only image of a blank draft uploads', () => {
+  const image = png('chart.png')
+
+  scene({ ...cancelledThread, imageInput: true })
+    .expectMount(editor(emptyMessage, false, true))
+    .expect(continueRun)
+    .toBeDisabled(false)
+    .change(add, { files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .expect(continueRun)
+    .toBeAbsent()
+    .resolve(UploadImage, uploaded(image.name, 'e'))
+    .expect(continueRun)
+    .toBeAbsent()
+    .expect(send)
+    .toBeDisabled(false)
 })
 
 test('attaches images up to the limit of four and names each rejection', () => {
