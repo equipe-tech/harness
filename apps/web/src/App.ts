@@ -48,12 +48,7 @@ import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { threadStatuses } from './settings/thread-alerts.ts'
-import {
-  addedImages,
-  attachmentIds,
-  failedImage,
-  removedImage,
-} from './workspace/attachment-draft.ts'
+import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import {
   ArchiveThread,
@@ -67,7 +62,7 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
-import { submittedMentions, uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
+import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { restoredDrafts, SaveDraft } from './workspace/saved-drafts.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
@@ -80,12 +75,7 @@ import {
   startedRailResize,
   toggledRail,
 } from './workspace/sidebar-rail.ts'
-import {
-  blankDraft,
-  draftBlocked,
-  retriedThreadInput,
-  updateDraft,
-} from './workspace/thread-draft.ts'
+import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { ownsDrag } from './workspace/width-drag.ts'
 import {
@@ -177,47 +167,6 @@ export const AppNoDeps = AppDef.make({
       }),
     DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
     DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
-    SubmittedDraft: ($, { id, newInputId }) => {
-      const draft = $.model.drafts[id] ?? blankDraft
-      const thread = $.queries.thread
-      const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
-
-      if (draftBlocked(draft, running || $.model.settingsSaves[id]?.saving === true)) {
-        return $.model
-      }
-
-      const mentions = submittedMentions(draft)
-
-      const input = retriedThreadInput(draft.submitted, {
-        id,
-        inputId: newInputId,
-        text: draft.message.text,
-        ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
-        ...(mentions.length > 0 && { mentions }),
-      })
-
-      const { inputId } = input
-
-      return $.evolve({
-        drafts: (drafts) =>
-          updateDraft(drafts, id, () => ({
-            ...draft,
-            submitted: input,
-            sending: true,
-            error: null,
-            uploadErrors: [],
-          })),
-        stops: (stops) => ({ ...stops, [id]: idleStop }),
-        archives: (archives) => withoutArchiveError(archives, id),
-      }).run(
-        SendThreadInput.make(input).pipe(
-          Command.match({
-            onSuccess: () => AppMessage.AcceptedDraft({ id, inputId }),
-            onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
-          }),
-        ),
-      )
-    },
     RejectedDraft: ($, { id, inputId, reason }) =>
       $.evolve({
         drafts: (drafts) => {

@@ -2,7 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Stream } from 'effect'
 import { Command, Subscription } from 'effect/ui'
 
-import { editedDraft, pickedMention, ranCommand } from './app-composer.ts'
+import { editedDraft, pickedMention, ranCommand, submittedDraft } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -10,13 +10,20 @@ import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import {
   draftSaveDelay,
   SaveDraft,
-  sameSavedMessage,
+  sameSavedDraft,
   savedMessage,
 } from './workspace/saved-drafts.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 
-const draftMessage = (model: AppModel, id: ThreadId) =>
-  savedMessage((model.drafts[id] ?? blankDraft).message)
+const storedDraft = (model: AppModel, thread: ThreadId) => {
+  const { message, submitted } = model.drafts[thread] ?? blankDraft
+
+  return {
+    thread,
+    message: savedMessage(message),
+    ...(submitted !== null && { submitted }),
+  }
+}
 
 const withUnsaved = (unsaved: ReadonlyArray<ThreadId>, id: ThreadId) =>
   unsaved.includes(id) ? unsaved : [...unsaved, id]
@@ -29,7 +36,7 @@ const removedDraft = (thread: ThreadId) =>
 
 const changedDraft = (before: AppModel, id: ThreadId) =>
   AppDef.update(($) =>
-    sameSavedMessage(draftMessage($.model, id), draftMessage(before, id))
+    sameSavedDraft(storedDraft($.model, id), storedDraft(before, id))
       ? $.model
       : $.evolve({ unsavedDrafts: (unsaved) => withUnsaved(unsaved, id) }),
   )
@@ -51,6 +58,9 @@ export const savedDraftUpdates = {
   RanCommand: AppDef.update('RanCommand', ($, { id }) =>
     $.combine(ranCommand, changedDraft($.model, id)),
   ),
+  SubmittedDraft: AppDef.update('SubmittedDraft', ($, { id }) =>
+    $.combine(submittedDraft, changedDraft($.model, id)),
+  ),
   AcceptedDraft: AppDef.update('AcceptedDraft', ($, { id, inputId }) =>
     $.model.drafts[id]?.submitted?.inputId === inputId
       ? $.evolve({
@@ -71,7 +81,7 @@ export const savedDraftUpdates = {
   ElapsedDraftSaveDelay: AppDef.update('ElapsedDraftSaveDelay', ($) =>
     $.evolve({ unsavedDrafts: [] }).run(
       ...$.model.unsavedDrafts.map((thread) =>
-        SaveDraft.make({ thread, message: draftMessage($.model, thread) }).pipe(Command.asNoop),
+        SaveDraft.make(storedDraft($.model, thread)).pipe(Command.asNoop),
       ),
     ),
   ),

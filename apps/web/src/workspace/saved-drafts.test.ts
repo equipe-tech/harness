@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
@@ -48,10 +48,16 @@ test('restores valid drafts and ignores corrupt or unknown entries', async () =>
   const kept = {
     thread: ThreadId.make('thread-kept'),
     message: { text: 'Open @src/app.ts', mentions: [{ start: 5, end: 16, target: file }] },
+    submitted: { id: ThreadId.make('thread-kept'), inputId: InputId.make('sent'), text: 'Open' },
   }
 
   const entries = [
     kept,
+    {
+      thread: 'thread-submitted',
+      message: { text: 'Open', mentions: [] },
+      submitted: { id: 'thread-submitted', text: 'Open' },
+    },
     {
       thread: 'thread-split',
       message: { text: 'Open @src/app.ts', mentions: [{ start: 4, end: 16, target: file }] },

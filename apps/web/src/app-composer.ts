@@ -6,9 +6,10 @@ import { threadCommandContext, threadCommands } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
 import { shownThread } from './app-queries.ts'
-import { AppMessage } from './app-state.ts'
+import { AppMessage, idleStop } from './app-state.ts'
+import { attachmentIds } from './workspace/attachment-draft.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
-import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
+import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import {
   ArchiveThread,
   changedArchive,
@@ -24,8 +25,13 @@ import {
   withTriggerChip,
 } from './workspace/composer-trigger.ts'
 import type { Trigger } from './workspace/composer-trigger.ts'
-import { editedChips } from './workspace/image-chips.ts'
-import { blankDraft } from './workspace/thread-draft.ts'
+import { editedChips, submittedMentions } from './workspace/image-chips.ts'
+import {
+  blankDraft,
+  draftBlocked,
+  retriedThreadInput,
+  updateDraft,
+} from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { closedPanel } from './workspace/worker-panel.ts'
 
@@ -91,6 +97,48 @@ export const pickedMention = AppDef.update('PickedMention', ($, { id, label, tar
 export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open }) =>
   $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),
 )
+
+export const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) => {
+  const draft = $.model.drafts[id] ?? blankDraft
+  const thread = $.queries.thread
+  const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
+
+  if (draftBlocked(draft, running || $.model.settingsSaves[id]?.saving === true)) {
+    return $.model
+  }
+
+  const mentions = submittedMentions(draft)
+
+  const input = retriedThreadInput(draft.submitted, {
+    id,
+    inputId: newInputId,
+    text: draft.message.text,
+    ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
+    ...(mentions.length > 0 && { mentions }),
+  })
+
+  const { inputId } = input
+
+  return $.evolve({
+    drafts: (drafts) =>
+      updateDraft(drafts, id, () => ({
+        ...draft,
+        submitted: input,
+        sending: true,
+        error: null,
+        uploadErrors: [],
+      })),
+    stops: (stops) => ({ ...stops, [id]: idleStop }),
+    archives: (archives) => withoutArchiveError(archives, id),
+  }).run(
+    SendThreadInput.make(input).pipe(
+      Command.match({
+        onSuccess: () => AppMessage.AcceptedDraft({ id, inputId }),
+        onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
+      }),
+    ),
+  )
+})
 
 export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
   $.evolve({
