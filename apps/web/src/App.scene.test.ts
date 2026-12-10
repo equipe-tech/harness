@@ -715,6 +715,27 @@ test('draws a chip only over each mention range and keeps typed text around them
   ])
 })
 
+test('renders external URLs without requesting images from the linked hosts', () => {
+  const links = Locator.inside(Locator.className('message-user'), HtmlLocator.role('link'))
+
+  scene({
+    ...thread,
+    timeline: [
+      {
+        _tag: 'Message',
+        sequence: 3,
+        role: 'User',
+        text: 'https://example.com/doc https://printer.local./status',
+        sentAt: null,
+      },
+    ],
+  })
+    .expect(links)
+    .toHaveCount(2)
+    .expect(Locator.inside(links, Locator.tag('img')))
+    .toHaveCount(0)
+})
+
 test('renders an assistant message as Markdown and keeps unsupported syntax as text', () => {
   const text = [
     '## Progress restored',

@@ -1985,24 +1985,12 @@ textarea:focus-visible {
 .message-user a:hover {
   text-decoration-color: currentcolor;
 }
-.message-link > .github-mark,
-.link-icon {
+.message-link > .icon {
   display: inline-block;
   width: 14px;
   height: 14px;
   margin-inline-end: 0.3em;
   vertical-align: -0.125em;
-}
-.link-icon > img,
-.link-icon > .icon {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 2px;
-}
-.link-icon > img:not([data-failed]) + .icon,
-.link-icon > img[data-failed] {
-  display: none;
 }
 .github-card-portal {
   position: absolute;
