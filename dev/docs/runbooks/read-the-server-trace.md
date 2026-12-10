@@ -21,6 +21,8 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
 
 2. Read the sections in order.
    - **Spans** lists each span name with its count, failures, and p50, p95, and max duration. A slow `Model.response` points at the provider. A slow `ToolPipeline.call` with a slow `Command.process` points at the command. A failed `Command.process` exited nonzero, exited by a signal, or did not launch.
+   - **Tokens by model** totals the prompt, cache read, cache write, the one-hour part of the cache write, uncached input, and output of each model, with the cache hit rate. `REWRITTEN` counts cache writes beyond the growth of the prompt since the previous response of the same thread. A high value means the provider wrote an unchanged prefix again, because the cache expired or the prefix changed. A `1H WRITE` below `CACHE WRITE` means part of the cache used the five-minute TTL.
+   - **Threads by prompt tokens** lists the five threads with the largest prompt totals, their largest single prompt, hit rate, and rewritten tokens.
    - **Command processes by CPU time** and **by peak RSS** name the exit code or signal, the thread, the tool call, and the command text. CPU time includes the descendants that the command waited for. Peak RSS is the largest single process in the tree.
    - **Server vitals** gives the server RSS, heap, CPU, loop lag and stalls, the host load, the lowest free space on the database volume, and the peak RSS per child group. The `command` group sums the concurrent processes of each command tree.
 
