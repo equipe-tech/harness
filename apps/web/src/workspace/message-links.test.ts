@@ -64,6 +64,14 @@ test('keeps a trailing underscore in the URL destination', () => {
   ])
 })
 
+test('links all-digit and all-letter SHAs only when qualified', () => {
+  expect(shown('other/lib@1234567 1234567 defaced other/lib@defaced')).toEqual([
+    ['reference', 'other/lib@1234567', 'https://github.com/other/lib/commit/1234567'],
+    ' 1234567 defaced ',
+    ['reference', 'other/lib@defaced', 'https://github.com/other/lib/commit/defaced'],
+  ])
+})
+
 test('reads the item, comment, review and commit a GitHub URL names', () => {
   expect(
     [

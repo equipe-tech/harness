@@ -123,7 +123,9 @@ const matchedReference = (groups: Record<string, string | undefined>) => {
   }
 
   if (sha !== undefined) {
-    return isCommitLike(sha) ? commitReference(sha, commitRepository) : undefined
+    return commitRepository !== undefined || isCommitLike(sha)
+      ? commitReference(sha, commitRepository)
+      : undefined
   }
 
   return login === undefined ? undefined : GitHubReference.cases.User.make({ login })
