@@ -4,12 +4,13 @@ import { Clock, Effect, Exit, Result } from 'effect'
 
 import type { CommandExit, CommandProcess } from './command-process.ts'
 
-const commandTextLength = 200
-
 const exitAttributes = (exit: CommandExit) =>
   exit._tag === 'Code' ? { exitCode: exit.code } : { signal: exit.signal }
 
 const millis = (micros: bigint) => Number(micros) / 1000
+
+const peakRssBytes = (maxRSS: number) =>
+  globalThis.process.platform === 'linux' ? maxRSS * 1024 : maxRSS
 
 export type RecordLaunch = (launched: Result.Result<CommandProcess, ToolFailure>) => void
 
@@ -24,8 +25,6 @@ export const traceCommandProcess = (
       attributes: {
         threadId: context.threadId,
         toolCallId: context.toolCallId,
-        cmd: launch.cmd.slice(0, commandTextLength),
-        cwd: launch.cwd,
         tty: launch.tty === true,
       },
     })
@@ -38,20 +37,20 @@ export const traceCommandProcess = (
         return end(Exit.fail(launched.failure))
       }
 
-      const process = launched.success
+      const childProcess = launched.success
 
-      span.attribute('pid', process.pid)
+      span.attribute('pid', childProcess.pid)
 
-      void process.exited.then(
+      void childProcess.exited.then(
         (exit) => {
-          const usage = process.resourceUsage()
+          const usage = childProcess.resourceUsage()
 
           Object.entries({
             ...exitAttributes(exit),
             ...(usage && {
               cpuUserMs: millis(usage.cpuTime.user),
               cpuSystemMs: millis(usage.cpuTime.system),
-              largestPeakRssBytes: usage.maxRSS,
+              largestPeakRssBytes: peakRssBytes(usage.maxRSS),
             }),
           }).forEach(([key, value]) => span.attribute(key, value))
 

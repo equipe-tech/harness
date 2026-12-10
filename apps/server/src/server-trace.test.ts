@@ -100,6 +100,11 @@ test('records every command process, and fails one that exits nonzero', async ()
     { durationMs: 0, status: 'Ok', attributes: { toolCallId: 'ok', exitCode: 0 } },
     { durationMs: 0, status: 'Failed', attributes: { toolCallId: 'failed', exitCode: 3 } },
   ])
+
+  for (const { attributes } of commands) {
+    expect(attributes).not.toHaveProperty('cmd')
+    expect(attributes).not.toHaveProperty('cwd')
+  }
 })
 
 test('rotates to one previous file when the trace passes its size limit', async () => {

@@ -52,7 +52,6 @@ test('records the exit and resource usage of a command process', async () => {
   expect(attributes).toMatchObject({
     threadId: 'usage',
     toolCallId: 'call',
-    cmd,
     tty: false,
     exitCode: 0,
     pid: expect.any(Number),
