@@ -72,12 +72,13 @@ export const makeCommandTools = Effect.gen(function* () {
       shell: Schema.optionalKey(
         Schema.String.annotate({
           description:
-            "Defaults to the user's shell. Supports sh, bash, zsh, dash, ksh, and fish. Other shells fall back to /bin/sh.",
+            "Defaults to the user's shell when it is sh, bash, zsh, dash, or ksh, else /bin/sh without login startup. Also accepts fish. Other shells fall back to /bin/sh.",
         }),
       ),
       login: Schema.optionalKey(
         Schema.Boolean.annotate({
-          description: 'Request login-shell startup. Defaults to true.',
+          description:
+            'Request login-shell startup. Defaults to true, except for the /bin/sh that replaces an unsupported user shell.',
         }),
       ),
       tty: Schema.optionalKey(

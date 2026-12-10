@@ -1147,6 +1147,33 @@ test('names a missing or non-directory workdir instead of the shell', () =>
     ])
   }))
 
+test('runs /bin/sh without login startup by default when the user shell is fish', () =>
+  withDirectory(async (home) => {
+    await Bun.write(join(home, '.profile'), 'printf "profile;"\n')
+
+    const layer = CommandSessions.layerWithEnvironment({
+      ...process.env,
+      HOME: home,
+      SHELL: '/opt/homebrew/bin/fish',
+    }).pipe(Layer.provide(BunServices.layer))
+
+    const results = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sessions = yield* CommandSessions
+
+        return yield* Effect.all([
+          sessions.exec({ cmd: 'printf "%s" "$0"' }, context),
+          sessions.exec({ cmd: 'printf "%s" "$0"', login: true }, context),
+        ])
+      }).pipe(Effect.provide(layer)),
+    )
+
+    expect(results).toMatchObject([
+      { _tag: 'Exited', exitCode: 0, output: '/bin/sh' },
+      { _tag: 'Exited', exitCode: 0, output: 'profile;/bin/sh' },
+    ])
+  }))
+
 test('falls back to sh for an unsupported default shell or override', async () => {
   const layer = CommandSessions.layerWithEnvironment({
     ...process.env,
