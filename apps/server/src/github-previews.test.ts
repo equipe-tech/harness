@@ -133,6 +133,60 @@ test('checks the issue parent of conversation comments on a pull request', async
   expect(await conversation(411)).toBe('Unavailable')
 })
 
+const sha = 'abcdef1234567890123456789012345678901234'
+
+const repositoryCommit = {
+  'repos/team/app/commits/abcdef1': JSON.stringify({
+    sha,
+    author: null,
+    commit: { message: 'Fix rounding', author: { name: 'Alex', date: '2026-12-01T10:00:00Z' } },
+  }),
+}
+
+const commitSubject = { _tag: 'Commit', sha: 'abcdef1' } as const
+
+const commitsPath = 'repos/team/app/pulls/410/commits?per_page=100'
+
+test('rejects a repository commit outside the linked PR even when a listed SHA shares its prefix', async () => {
+  const result = await preview(
+    {
+      ...pullRequest,
+      ...repositoryCommit,
+      [`${commitsPath}&page=1`]: JSON.stringify([
+        { sha: 'abcdef1000000000000000000000000000000000' },
+      ]),
+    },
+    { ...item, subject: commitSubject },
+  )
+
+  expect(result).toBe('Unavailable')
+})
+
+test('shows the resolved commit when it belongs to a later page of PR commits', async () => {
+  const result = await preview(
+    {
+      ...pullRequest,
+      ...repositoryCommit,
+      [`${commitsPath}&page=1`]: JSON.stringify(
+        Array.from({ length: 100 }, (_, index) => ({ sha: index.toString(16).padStart(40, '0') })),
+      ),
+      [`${commitsPath}&page=2`]: JSON.stringify([{ sha }]),
+    },
+    { ...item, subject: commitSubject },
+  )
+
+  expect(result).toMatchObject({
+    item: { _tag: 'PullRequest', number: 410 },
+    entry: { action: 'Committed', text: 'Fix rounding' },
+  })
+})
+
+test('shows a standalone repository commit without a pull request', async () => {
+  const result = await preview(repositoryCommit, { ...commitSubject, owner: 'team', name: 'app' })
+
+  expect(result).toMatchObject({ item: { _tag: 'Commit', sha }, entry: { text: 'Fix rounding' } })
+})
+
 test('shows the title and opener of an issue closed as not planned', async () => {
   const result = await preview(
     {

@@ -58,6 +58,12 @@ const decodeReview = Schema.decodeUnknownOption(Schema.fromJsonString(Review))
 
 const decodeCommit = Schema.decodeUnknownOption(Schema.fromJsonString(Commit))
 
+const decodeCommitPage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ sha: Schema.String }))),
+)
+
+const commitsPerPage = 100
+
 const isSegment = Schema.is(GitHubSegment)
 
 type Entry = GitHubPreview['entry']
@@ -215,6 +221,27 @@ export class GitHubPreviews extends Context.Service<
             } satisfies Entry
           })
 
+        const pullCommit = (base: string, number: number, sha: string) =>
+          Effect.gen(function* () {
+            const commit = yield* api(`${base}/commits/${sha}`, [], decodeCommit)
+
+            for (let page = 1; ; page += 1) {
+              const commits = yield* api(
+                `${base}/pulls/${number}/commits?per_page=${commitsPerPage}&page=${page}`,
+                [],
+                decodeCommitPage,
+              )
+
+              if (commits.some((listed) => listed.sha === commit.sha)) {
+                return yield* commitEntry(commit)
+              }
+
+              if (commits.length < commitsPerPage) {
+                return yield* Effect.fail(unavailable())
+              }
+            }
+          })
+
         const subjectEntry = (base: string, number: number, subject: GitHubSubject) => {
           switch (subject._tag) {
             case 'IssueComment':
@@ -233,9 +260,7 @@ export class GitHubPreviews extends Context.Service<
                 ),
               )
             case 'Commit':
-              return api(`${base}/commits/${subject.sha}`, [], decodeCommit).pipe(
-                Effect.flatMap(commitEntry),
-              )
+              return pullCommit(base, number, subject.sha)
           }
         }
 
