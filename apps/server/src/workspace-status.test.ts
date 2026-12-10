@@ -114,6 +114,48 @@ test.each(['list', 'detail'] as const)(
   },
 )
 
+test('reads the replacement run start from refreshed list history', async () => {
+  const { threads } = await Effect.runPromise(
+    withHistory((db, filename) =>
+      Effect.gen(function* () {
+        addThread(db, id, [started])
+
+        const replacement = JSON.stringify({
+          _tag: 'InputAccepted',
+          runId: 'replacement',
+          inputId: 'next-input',
+        })
+
+        const activity = JSON.stringify({
+          _tag: 'ToolCallStarted',
+          runId: 'replacement',
+          toolCallId: 'read',
+        })
+
+        const replace = yield* Effect.cached(
+          Effect.sync(() =>
+            db.run(
+              'INSERT INTO thread_events VALUES (?, 2, ?, 101), (?, 3, ?, 102), (?, 4, ?, 103)',
+              [id, ended, id, replacement, id, activity],
+            ),
+          ),
+        )
+
+        const probe: typeof threadRunIsLive = (path, thread) =>
+          replace.pipe(Effect.andThen(threadRunIsLive(path, thread)))
+
+        const reader = yield* WorkspaceReader.pipe(
+          Effect.provide(localWorkspace(filename, undefined, undefined, probe)),
+        )
+
+        return yield* trackThreadRun(filename, id, reader.readWorkspace())
+      }),
+    ),
+  )
+
+  expect(threads).toMatchObject([{ id, status: 'Running', runStartedAt: 102, lastActivityAt: 103 }])
+})
+
 const unexpectedActivityProbe = () => Effect.die('The pending question has no live owner to probe')
 
 test('the list does not probe activity for a pending question', async () => {
