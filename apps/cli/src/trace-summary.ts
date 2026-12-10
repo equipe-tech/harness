@@ -22,7 +22,11 @@ const gibibytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`
 const percentile = (sorted: ReadonlyArray<number>, fraction: number) =>
   sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)] ?? 0
 
-const table = (header: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string>>) => {
+const terminalCell = (text: string) => text.replaceAll(/[\s\p{Cc}\p{Cf}]+/gu, ' ')
+
+const table = (header: ReadonlyArray<string>, cells: ReadonlyArray<ReadonlyArray<string>>) => {
+  const rows = cells.map((row) => row.map(terminalCell))
+
   const widths = header.map((title, column) =>
     Math.max(title.length, ...rows.map((row) => row[column]?.length ?? 0)),
   )
@@ -93,7 +97,7 @@ const commandTable = (
         exit(span),
         textAttribute(span, 'threadId'),
         textAttribute(span, 'toolCallId'),
-        textAttribute(span, 'cmd').replaceAll(/\s+/g, ' ').slice(0, commandTextWidth),
+        terminalCell(textAttribute(span, 'cmd')).slice(0, commandTextWidth),
       ]),
   ),
 ]
