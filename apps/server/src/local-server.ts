@@ -42,6 +42,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { makeServerTrace } from './server-trace.ts'
+import { watchServerVitals } from './server-vitals.ts'
 import { serveWorkspace } from './server.ts'
 import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
@@ -216,9 +217,13 @@ export const runLocalServer = Effect.gen(function* () {
   return yield* SqliteFileLock.use((owner) =>
     owner.exclusive(() =>
       Effect.scoped(
-        Effect.flatMap(makeServerTrace(serverTraceFile(database)), ({ tracer }) =>
-          Effect.withTracer(serve(database), tracer),
-        ),
+        Effect.gen(function* () {
+          const trace = yield* makeServerTrace(serverTraceFile(database))
+
+          yield* Effect.forkScoped(watchServerVitals(trace, dirname(database)))
+
+          return yield* Effect.withTracer(serve(database), trace.tracer)
+        }),
       ),
     ),
   ).pipe(

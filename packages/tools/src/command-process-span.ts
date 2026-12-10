@@ -1,4 +1,5 @@
 import type { ToolContext, ToolFailure } from '@harness/agent-loop/tool-registry'
+import { commandProcessSpan } from '@harness/contracts/server-trace'
 import { Clock, Effect, Exit, Result } from 'effect'
 
 import type { CommandExit, CommandProcess } from './command-process.ts'
@@ -19,7 +20,7 @@ export const traceCommandProcess = (
   Effect.gen(function* () {
     const clock = yield* Clock.Clock
 
-    const span = yield* Effect.makeSpan('Command.process', {
+    const span = yield* Effect.makeSpan(commandProcessSpan, {
       attributes: {
         threadId: context.threadId,
         toolCallId: context.toolCallId,

@@ -4,11 +4,17 @@ export const serverTraceFile = (database: string) => `${database}.trace.ndjson`
 
 export const rotatedTraceFile = (file: string) => `${file}.1`
 
+export const commandProcessSpan = 'Command.process'
+
+export const serverStallSpan = 'Server.stall'
+
 const SpanAttribute = Schema.Union([Schema.String, Schema.Number, Schema.Boolean])
 
 export type SpanAttribute = typeof SpanAttribute.Type
 
 const ChildGroup = Schema.Literals(['command', 'provider', 'inhibitor', 'other'])
+
+export type ChildGroup = typeof ChildGroup.Type
 
 const ChildUsage = Schema.Struct({
   pid: Schema.Int,
@@ -17,6 +23,8 @@ const ChildUsage = Schema.Struct({
   rssBytes: Schema.Number,
   cpuPercent: Schema.Number,
 })
+
+export type ChildUsage = typeof ChildUsage.Type
 
 const TraceRecord = Schema.TaggedUnion({
   Span: {
