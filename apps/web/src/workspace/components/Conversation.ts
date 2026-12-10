@@ -177,6 +177,8 @@ const entryView = <M>(
         .class('run-stop')
         .attr('data-cause', entry.cause)
         .children(runStopText(entry))
+    case 'RunContinued':
+      return h.p.key(String(entry.sequence)).class('run-continue').children('Run continued.')
     case 'Message':
       return entry.role === 'Assistant'
         ? assistantMessage(h, thread, entry)

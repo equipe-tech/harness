@@ -173,14 +173,15 @@ export const AppNoDeps = AppDef.make({
           const draft = drafts[id]
 
           return draft?.submitted?.inputId === inputId
-            ? { ...drafts, [id]: { ...draft, sending: false, error: reason } }
+            ? { ...drafts, [id]: { ...draft, sending: false, error: reason, continuedStop: null } }
             : drafts
         },
       }),
     RequestedStop: requestedStop,
     StoppedRun: ($, { id, runId }) =>
       $.evolve({
-        stops: (stops) => (stops[id]?.runId === runId ? { ...stops, [id]: idleStop } : stops),
+        stops: (stops) =>
+          stops[id]?.runId === runId ? { ...stops, [id]: { ...idleStop, runId } } : stops,
       }),
     FailedStop: ($, { id, runId, reason }) =>
       $.evolve({

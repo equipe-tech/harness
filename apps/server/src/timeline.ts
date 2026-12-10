@@ -178,7 +178,11 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
       InputAccepted: (event) => {
         const input = queued.get(event.inputId)
 
-        if (input) {
+        if (input?.continuation) {
+          pushEntry({ _tag: 'RunContinued', sequence: event.sequence }, event.recordedAt)
+
+          queued.delete(event.inputId)
+        } else if (input) {
           const { text, attachments, mentions } = input
 
           pushMessage(event, {

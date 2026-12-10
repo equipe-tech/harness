@@ -76,6 +76,7 @@ export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
   }
 
   return current.request.text === request.text &&
+    current.request.continuation === request.continuation &&
     sameAttachmentIds(current.request.attachmentIds, request.attachmentIds) &&
     sameMentions(current.request.mentions ?? [], request.mentions ?? []) &&
     sameAnswer(current.request.answer, request.answer)
@@ -147,6 +148,7 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
       attachmentIds: request.attachmentIds ?? [],
       mentions: request.mentions ?? [],
       answer: request.answer,
+      continuation: request.continuation,
     }
 
     if (!matchInput(prior, submission)) {
@@ -195,25 +197,27 @@ const submitInput = (
     mentions,
   }: { readonly account: string | undefined; readonly mentions: ReadonlyArray<Mention> },
 ) =>
-  loop
-    .submit(
-      request.id,
-      request.text,
-      'Interrupt',
-      request.inputId,
-      request.attachmentIds,
-      account,
-      request.answer,
-      mentions,
-    )
-    .pipe(
-      Effect.catchTags({
-        InputIdConflict: invalidInput,
-        AnswerRejected: invalidInput,
-        InvalidMentions: invalidInput,
-        AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
-      }),
-    )
+  (request.continuation === true
+    ? loop.requestContinuation(request.id, request.inputId)
+    : loop.submit(
+        request.id,
+        request.text,
+        'Interrupt',
+        request.inputId,
+        request.attachmentIds,
+        account,
+        request.answer,
+        mentions,
+      )
+  ).pipe(
+    Effect.catchTags({
+      InputIdConflict: invalidInput,
+      AnswerRejected: invalidInput,
+      InvalidMentions: invalidInput,
+      ContinuationRejected: invalidInput,
+      AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
+    }),
+  )
 
 export const runAttempt =
   (database: string, fs: FileSystem.FileSystem, home: string) =>

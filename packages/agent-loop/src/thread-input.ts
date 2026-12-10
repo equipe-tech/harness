@@ -26,7 +26,14 @@ class AnswerRejected extends Data.TaggedError('AnswerRejected')<{
 
 export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 
-export type InputRejection = InputIdConflict | AnswerRejected | AttachmentError | InvalidMentions
+class ContinuationRejected extends Data.TaggedError('ContinuationRejected') {}
+
+export type InputRejection =
+  | InputIdConflict
+  | AnswerRejected
+  | AttachmentError
+  | InvalidMentions
+  | ContinuationRejected
 
 export type QuestionAnswerInput = NonNullable<SubmitThreadInput['answer']>
 
@@ -35,6 +42,7 @@ export type Submission = {
   readonly attachmentIds: ReadonlyArray<AttachmentId>
   readonly mentions: ReadonlyArray<SubmittedMention>
   readonly answer?: QuestionAnswerInput | undefined
+  readonly continuation?: boolean | undefined
 }
 
 export const sameAttachmentIds = (
@@ -61,9 +69,10 @@ const savedAnswer = (
 
 export const matchInput = (
   prior: NonNullable<ReturnType<typeof submittedInput>>,
-  { text, attachmentIds, mentions, answer }: Submission,
+  { text, attachmentIds, mentions, answer, continuation = false }: Submission,
 ) =>
   prior.text === text &&
+  (prior._tag === 'InputQueued' && prior.continuation === true) === continuation &&
   sameAttachmentIds(
     prior._tag === 'InputQueued' ? prior.attachments.map(({ id }) => id) : [],
     attachmentIds,
@@ -166,6 +175,16 @@ export const resolveSubmission = Effect.fnUntraced(function* (
   return attachments
 })
 
+export const continuationInput = (inputId: InputId) => ({
+  text: '',
+  delivery: 'Interrupt' as const,
+  inputId,
+  attachmentIds: [],
+  mentions: [],
+  account: undefined,
+  continuation: true,
+})
+
 export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -192,6 +211,24 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   }
 
   const question = projectPendingQuestion(events)
+
+  if (submission.continuation === true) {
+    if (question !== undefined) {
+      return yield* new ContinuationRejected()
+    }
+
+    yield* store.append(threadId, {
+      _tag: 'InputQueued',
+      inputId,
+      text: '',
+      delivery,
+      attachments: [],
+      mentions: [],
+      continuation: true,
+    })
+
+    return { inputId, interrupt: delivery === 'Interrupt' }
+  }
 
   if (question !== undefined || submission.answer !== undefined) {
     yield* commitAnswer(store, threadId, question, inputId, submission)

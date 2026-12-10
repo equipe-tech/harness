@@ -19,6 +19,7 @@ export const ThreadDraft = Schema.Struct({
   sending: Schema.Boolean,
   ...attachmentDraftFields,
   error: Schema.NullOr(WorkspaceError.fields.reason),
+  continuedStop: Schema.NullOr(Schema.Number),
 })
 
 export type ThreadDraft = typeof ThreadDraft.Type
@@ -29,6 +30,7 @@ export const blankDraft: ThreadDraft = {
   submitted: null,
   sending: false,
   error: null,
+  continuedStop: null,
   ...emptyAttachments,
 }
 

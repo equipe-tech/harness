@@ -27,6 +27,9 @@ const cancellationNote = (sessions: ReadonlyArray<number>) =>
     ? 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.'
     : `The user cancelled the run. Tools may have partly run. The run left command sessions ${sessions.join(', ')} running. Use write_stdin to poll or stop them.`
 
+export const continuationNote =
+  'The user asked you to continue. Pick up the work where the last run stopped.'
+
 const instructionsNote = (files: ReadonlyArray<InstructionFile>) =>
   [
     'Directory instructions for paths that tools touched. Each file applies to its directory and below and adds to the project instructions. It does not approve actions that already ran.',

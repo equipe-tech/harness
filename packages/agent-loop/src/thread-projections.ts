@@ -4,7 +4,7 @@ import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
 import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
-import { retainedSessions, runNote } from './run-notes.ts'
+import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
@@ -105,6 +105,18 @@ const responseEntry = (
   }
 }
 
+const inputMessage = (
+  input: PendingInput,
+): Extract<ModelMessage, { _tag: 'UserMessage' | 'RunNote' }> =>
+  input.continuation
+    ? { _tag: 'RunNote', text: continuationNote }
+    : {
+        _tag: 'UserMessage',
+        text: input.text,
+        attachments: input.attachments,
+        mentions: input.mentions,
+      }
+
 const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<HistoryEntry> => {
   const inputs = new Map<PendingInput['inputId'], PendingInput>()
   const responses = new Map<ResponseId, ResponseDraft>()
@@ -126,12 +138,7 @@ const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<Histo
           _tag: 'Message',
           sequence,
           runId: event.runId,
-          message: {
-            _tag: 'UserMessage',
-            text: input.text,
-            attachments: input.attachments,
-            mentions: input.mentions,
-          },
+          message: inputMessage(input),
         })
 
         inputs.delete(event.inputId)

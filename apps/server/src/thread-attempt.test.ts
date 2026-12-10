@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
+import { BunServices } from '@effect/platform-bun'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect } from 'effect'
+import { Deferred, Effect, FileSystem, Option } from 'effect'
 
-import { joinAttempt } from './thread-attempt.ts'
+import { joinAttempt, savedReceipt } from './thread-attempt.ts'
 
 test('joins an attempt in flight only when the ordered mentions also match', async () => {
   const attachmentId = AttachmentId.make('a'.repeat(64))
@@ -71,4 +74,35 @@ test('joins an attempt in flight that omitted mentions when the retry sends an e
   }).pipe(Effect.runPromise)
 
   expect(joined).toBe(inputId)
+})
+
+test('returns the saved receipt of an identical continuation retry', async () => {
+  const id = ThreadId.make('thread')
+  const inputId = InputId.make('continue')
+
+  const result = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-receipt-' })
+    const database = join(directory, 'threads.sqlite')
+
+    yield* Effect.flatMap(ThreadStore, (store) =>
+      store.append(id, {
+        _tag: 'InputQueued',
+        inputId,
+        text: '',
+        delivery: 'Interrupt',
+        attachments: [],
+        mentions: [],
+        continuation: true,
+      }),
+    ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+    return {
+      retried: yield* savedReceipt(database, { id, inputId, text: '', continuation: true }),
+      changed: yield* Effect.flip(savedReceipt(database, { id, inputId, text: 'Continue.' })),
+    }
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(result.retried).toEqual(Option.some({ inputId, resumesAnswer: false }))
+  expect(result.changed.reason).toBe('InvalidInput')
 })

@@ -101,6 +101,7 @@ export const ThreadEventData = Schema.Union([
     attachments: InputAttachments,
     mentions: Mentions,
     account: Schema.optionalKey(Schema.NonEmptyString),
+    continuation: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
   Schema.TaggedStruct('InputWithdrawn', { inputId: InputId }),

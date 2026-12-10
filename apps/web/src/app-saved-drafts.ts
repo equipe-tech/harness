@@ -64,7 +64,10 @@ export const savedDraftUpdates = {
   AcceptedDraft: AppDef.update('AcceptedDraft', ($, { id, inputId }) =>
     $.model.drafts[id]?.submitted?.inputId === inputId
       ? $.evolve({
-          drafts: (drafts) => ({ ...drafts, [id]: blankDraft }),
+          drafts: (drafts) => ({
+            ...drafts,
+            [id]: { ...blankDraft, continuedStop: drafts[id]?.continuedStop ?? null },
+          }),
           unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
         }).run(removedDraft(id))
       : $.model,
