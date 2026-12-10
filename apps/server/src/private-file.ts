@@ -48,3 +48,23 @@ export const readPrivateFile = (path: string) =>
 
     return Option.getOrElse(bytes, () => new Uint8Array())
   }).pipe(Effect.scoped)
+
+export const appendPrivateFile = (path: string, text: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+
+    const file = yield* fs.open(path, { flag: 'a', mode: 0o600, noFollow: true }).pipe(
+      Effect.catchIf(
+        ({ reason }) => reason._tag === 'BadResource' || reason._tag === 'PermissionDenied',
+        () => Effect.fail(new UntrustedServerFile({ path })),
+      ),
+    )
+
+    const info = yield* file.stat
+
+    if (info.type !== 'File' || !isPrivate(info)) {
+      return yield* new UntrustedServerFile({ path })
+    }
+
+    yield* file.writeAll(new TextEncoder().encode(text))
+  }).pipe(Effect.scoped)

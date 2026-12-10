@@ -2,6 +2,8 @@ import { commandProcessSpan, rotatedTraceFile, TraceLine } from '@harness/contra
 import type { SpanAttribute, SpanRecord, TraceRecord } from '@harness/contracts/server-trace'
 import { Cause, Effect, Exit, Fiber, FileSystem, Option, Queue, Schema, Tracer } from 'effect'
 
+import { appendPrivateFile } from './private-file.ts'
+
 const rotationBytes = 20 * 1024 * 1024
 const queueCapacity = 10_000
 const shortSpanMs = 10
@@ -108,7 +110,7 @@ export const makeServerTrace = Effect.fnUntraced(function* (
       size = 0
     }
 
-    yield* fs.writeFileString(file, text, { flag: 'a', mode: 0o600 })
+    yield* appendPrivateFile(file, text)
 
     size += bytes
   })

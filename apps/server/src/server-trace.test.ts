@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -123,4 +123,32 @@ test('rotates to one previous file when the trace passes its size limit', async 
   expect(await readTrace(`${file}.1`)).toEqual([vitals(2)])
 
   expect(existsSync(`${file}.2`)).toBe(false)
+})
+
+test('refuses to append through a link or to a trace file that other users can read', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-trace-'))
+
+  const linked = join(directory, 'linked.trace.ndjson')
+  const shared = join(directory, 'shared.trace.ndjson')
+  const target = join(directory, 'target')
+
+  await writeFile(target, 'kept\n', { mode: 0o600 })
+
+  await symlink(target, linked)
+
+  await writeFile(shared, '', { mode: 0o600 })
+
+  await chmod(shared, 0o644)
+
+  await Effect.forEach([linked, shared], (file) =>
+    Effect.gen(function* () {
+      const { write } = yield* makeServerTrace(file)
+
+      write(vitals(1))
+    }).pipe(Effect.scoped),
+  ).pipe(Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(await readFile(target, 'utf8')).toBe('kept\n')
+
+  expect(await readFile(shared, 'utf8')).toBe('')
 })
