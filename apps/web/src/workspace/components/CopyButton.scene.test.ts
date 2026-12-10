@@ -45,6 +45,21 @@ test('keeps the notice of the latest copy when an earlier copy settles while it 
     .toHaveText('Copied')
 })
 
+test('keeps the success notice of the latest copy when an earlier copy fails after it', () => {
+  HtmlScene.start(CopyButtonNoDeps, { text: 'const steps = saved.steps\n' })
+    .click(copyButton)
+    .keepPending(CopyText)
+    .props({ text: 'const steps = loaded.steps\n' })
+    .click(copyButton)
+    .resolve(issued(CopyText.make({ text: 'const steps = loaded.steps\n' })), Component.noop)
+    .expect(copyButton)
+    .toHaveText('Copied')
+    .keepPending(HideCopyNotice)
+    .fail(issued(CopyText.make({ text: 'const steps = saved.steps\n' })), 'Denied')
+    .expect(copyButton)
+    .toHaveText('Copied')
+})
+
 test('copies the whole text from a labelled button and announces the result', () => {
   const text = '## Totals\n\nThe fix is **in** `progress.ts`.'
 
