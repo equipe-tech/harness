@@ -34,7 +34,7 @@ class ServerNotRunning extends Data.TaggedError('ServerNotRunning') {}
 
 const decodeState = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerState))
 
-const localDatabase = Effect.flatMap(harnessDatabase, canonicalDatabase)
+export const localDatabase = Effect.flatMap(harnessDatabase, canonicalDatabase)
 
 const readPrivateText = (path: string) =>
   Effect.map(readPrivateFile(path), (bytes) => new TextDecoder().decode(bytes))

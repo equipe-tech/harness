@@ -1,0 +1,174 @@
+import { commandProcessSpan, serverStallSpan, TraceLine } from '@harness/contracts/server-trace'
+import type { ChildGroup, SpanRecord, TraceRecord } from '@harness/contracts/server-trace'
+import { Option, Schema } from 'effect'
+
+type VitalsRecord = Extract<TraceRecord, { readonly _tag: 'Vitals' }>
+
+const decodeLine = Schema.decodeUnknownOption(TraceLine)
+
+const topCommandCount = 5
+const commandTextWidth = 80
+const childGroups: ReadonlyArray<ChildGroup> = ['command', 'provider', 'inhibitor', 'other']
+
+const recordTime = (record: TraceRecord) => (record._tag === 'Span' ? record.startedAt : record.at)
+
+const duration = (ms: number) =>
+  ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
+
+const mebibytes = (bytes: number) => `${Math.round(bytes / 1024 ** 2)} MiB`
+
+const gibibytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`
+
+const percentile = (sorted: ReadonlyArray<number>, fraction: number) =>
+  sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)] ?? 0
+
+const table = (header: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string>>) => {
+  const widths = header.map((title, column) =>
+    Math.max(title.length, ...rows.map((row) => row[column]?.length ?? 0)),
+  )
+
+  if (rows.length === 0) {
+    return ['  None.']
+  }
+
+  return [header, ...rows].map(
+    (row) =>
+      `  ${row
+        .map((cell, column) => cell.padEnd(widths[column] ?? 0))
+        .join('  ')
+        .trimEnd()}`,
+  )
+}
+
+const spanTable = (spans: ReadonlyArray<SpanRecord>) => {
+  const byName = Map.groupBy(spans, ({ name }) => name)
+
+  const rows = Array.from(byName, ([name, group]) => {
+    const sorted = group.map(({ durationMs }) => durationMs).toSorted((a, b) => a - b)
+
+    return [
+      name,
+      String(group.length),
+      String(group.filter(({ status }) => status === 'Failed').length),
+      duration(percentile(sorted, 0.5)),
+      duration(percentile(sorted, 0.95)),
+      duration(sorted.at(-1) ?? 0),
+    ]
+  }).toSorted(([a], [b]) => (a ?? '').localeCompare(b ?? '', 'en'))
+
+  return ['Spans', ...table(['NAME', 'COUNT', 'FAILED', 'P50', 'P95', 'MAX'], rows)]
+}
+
+const numberAttribute = (span: SpanRecord, key: string) => {
+  const value = span.attributes[key]
+
+  return typeof value === 'number' ? value : 0
+}
+
+const textAttribute = (span: SpanRecord, key: string) => String(span.attributes[key] ?? '-')
+
+const cpuMs = (span: SpanRecord) =>
+  numberAttribute(span, 'cpuUserMs') + numberAttribute(span, 'cpuSystemMs')
+
+const commandTable = (
+  title: string,
+  commands: ReadonlyArray<SpanRecord>,
+  rank: (span: SpanRecord) => number,
+) => [
+  title,
+  ...table(
+    ['CPU', 'PEAK RSS', 'THREAD', 'TOOL CALL', 'CMD'],
+    commands
+      .toSorted((a, b) => rank(b) - rank(a))
+      .slice(0, topCommandCount)
+      .map((span) => [
+        duration(cpuMs(span)),
+        mebibytes(numberAttribute(span, 'largestPeakRssBytes')),
+        textAttribute(span, 'threadId'),
+        textAttribute(span, 'toolCallId'),
+        textAttribute(span, 'cmd').replaceAll(/\s+/g, ' ').slice(0, commandTextWidth),
+      ]),
+  ),
+]
+
+const max = (values: ReadonlyArray<number>) => values.reduce((a, b) => Math.max(a, b), 0)
+
+const min = (values: ReadonlyArray<number>) => values.reduce((a, b) => Math.min(a, b), Infinity)
+
+const childPeaks = (vitals: ReadonlyArray<VitalsRecord>) =>
+  childGroups.flatMap((group) => {
+    const peak = max(
+      vitals.map(({ children }) =>
+        children
+          .filter((child) => child.group === group)
+          .reduce((sum, child) => sum + child.rssBytes, 0),
+      ),
+    )
+
+    return peak > 0 ? [`${group} ${mebibytes(peak)}`] : []
+  })
+
+const vitalsSummary = (vitals: ReadonlyArray<VitalsRecord>, stalls: number) => {
+  const first = vitals[0]
+  const last = vitals.at(-1)
+
+  if (first === undefined || last === undefined) {
+    return ['Server vitals', '  No samples.']
+  }
+
+  const children = childPeaks(vitals)
+
+  return [
+    `Server vitals (${vitals.length} ${vitals.length === 1 ? 'sample' : 'samples'})`,
+    `  RSS        first ${mebibytes(first.rssBytes)}, last ${mebibytes(last.rssBytes)}, max ${mebibytes(max(vitals.map(({ rssBytes }) => rssBytes)))}`,
+    `  Heap used  first ${mebibytes(first.heapUsedBytes)}, last ${mebibytes(last.heapUsedBytes)}`,
+    `  CPU        max ${max(vitals.map(({ cpuPercent }) => cpuPercent))}%`,
+    `  Load       max ${max(vitals.map(({ loadAverage }) => loadAverage)).toFixed(1)} on ${last.cpuCount} CPUs`,
+    `  Loop lag   max ${duration(max(vitals.map(({ loopLagMaxMs }) => loopLagMaxMs)))}, ${stalls} ${stalls === 1 ? 'stall' : 'stalls'}`,
+    `  Disk free  min ${gibibytes(min(vitals.map(({ diskFreeBytes }) => diskFreeBytes)))}`,
+    `  Child RSS  ${children.length === 0 ? 'none' : children.join(', ')} (peak per group)`,
+  ]
+}
+
+export const summarizeTrace = (
+  file: string,
+  lines: ReadonlyArray<string>,
+  since: Option.Option<number>,
+) => {
+  const content = lines.filter((line) => line.trim() !== '')
+  const decoded = content.flatMap((line) => Option.toArray(decodeLine(line)))
+  const skipped = content.length - decoded.length
+
+  const records = decoded.filter((record) =>
+    Option.match(since, { onNone: () => true, onSome: (start) => recordTime(record) >= start }),
+  )
+
+  const times = records.map(recordTime)
+
+  const unreadable =
+    skipped === 0 ? '' : `, ${skipped} unreadable ${skipped === 1 ? 'line' : 'lines'} skipped`
+
+  if (records.length === 0) {
+    return `No trace records in ${file}${unreadable}.`
+  }
+
+  const header = `${file} from ${new Date(min(times)).toISOString()} to ${new Date(max(times)).toISOString()}: ${records.length} records${unreadable}`
+
+  const spans = records.filter((record) => record._tag === 'Span')
+  const vitals = records.filter((record) => record._tag === 'Vitals')
+  const commands = spans.filter(({ name }) => name === commandProcessSpan)
+
+  return [
+    header,
+    '',
+    ...spanTable(spans),
+    '',
+    ...commandTable('Command processes by CPU time', commands, cpuMs),
+    '',
+    ...commandTable('Command processes by peak RSS', commands, (span) =>
+      numberAttribute(span, 'largestPeakRssBytes'),
+    ),
+    '',
+    ...vitalsSummary(vitals, spans.filter(({ name }) => name === serverStallSpan).length),
+  ].join('\n')
+}
