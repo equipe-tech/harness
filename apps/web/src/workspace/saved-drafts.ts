@@ -1,7 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { mentionsFit } from '@harness/contracts/mention'
 import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Effect, Option, Schema } from 'effect'
+import { Array as Arr, Clock, Effect, Option, Order, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
@@ -32,7 +32,18 @@ export const SavedDraft = Schema.Struct({
 
 type SavedDraft = typeof SavedDraft.Type
 
-export const savedDraftsKey = 'harness/drafts'
+const StoredDraft = Schema.Struct({
+  message: SavedMessage,
+  submitted: Schema.optionalKey(SubmitThreadInput),
+  savedAt: Schema.Int,
+})
+
+const savedDraftPrefix = 'harness/drafts/'
+
+const legacyDraftsKey = 'harness/drafts'
+
+export const isSavedDraftKey = (key: string) =>
+  key === legacyDraftsKey || key.startsWith(savedDraftPrefix)
 
 const savedDraftLimit = 50
 
@@ -55,33 +66,38 @@ export const sameSavedDraft = Schema.toEquivalence(SavedDraft)
 
 const isBlank = ({ text }: SavedMessage) => text.trim() === ''
 
-const latestDrafts = (drafts: ReadonlyArray<SavedDraft>) =>
-  drafts
-    .filter(
-      ({ thread }, index) => drafts.findLastIndex((draft) => draft.thread === thread) === index,
-    )
-    .slice(-savedDraftLimit)
+const storedDrafts = (store: KeyValueStore.KeyValueStore) =>
+  KeyValueStore.toSchemaStore(KeyValueStore.prefix(store, savedDraftPrefix), StoredDraft)
 
-const withSavedDraft = (drafts: ReadonlyArray<SavedDraft>, saved: SavedDraft) =>
-  latestDrafts([
-    ...drafts.filter((draft) => draft.thread !== saved.thread),
-    ...(isBlank(saved.message) ? [] : [saved]),
-  ])
+const bySavedAt = Order.mapInput(Order.Number, ({ savedAt }: typeof StoredDraft.Type) => savedAt)
 
-const decodedDrafts = (entries: ReadonlyArray<unknown>) =>
-  latestDrafts(
-    entries.flatMap((entry) => Option.toArray(Schema.decodeUnknownOption(SavedDraft)(entry))),
+const readDraft = (drafts: KeyValueStore.SchemaStore<typeof StoredDraft>, key: string) =>
+  Option.match(Schema.decodeUnknownOption(ThreadId)(key), {
+    onNone: () => Effect.succeed([]),
+    onSome: (thread) =>
+      drafts.get(key).pipe(
+        Effect.map(Option.match({ onNone: () => [], onSome: (draft) => [{ ...draft, thread }] })),
+        Effect.orElseSucceed(() => []),
+      ),
+  })
+
+export const loadSavedDrafts = Effect.gen(function* () {
+  const drafts = storedDrafts(yield* KeyValueStore.KeyValueStore)
+  const keys = yield* Effect.orElseSucceed(drafts.keys, (): ReadonlyArray<string> => [])
+  const read = yield* Effect.forEach(keys, (key) => readDraft(drafts, key))
+  const sorted = Arr.sort(read.flat(), bySavedAt)
+  const kept = sorted.slice(-savedDraftLimit)
+
+  yield* Effect.forEach(sorted.slice(0, sorted.length - kept.length), ({ thread }) =>
+    Effect.ignore(drafts.remove(thread)),
   )
 
-const readDrafts = (store: KeyValueStore.KeyValueStore) =>
-  KeyValueStore.toSchemaStore(store, Schema.Array(Schema.Unknown))
-    .get(savedDraftsKey)
-    .pipe(
-      Effect.map(Option.match({ onNone: () => [], onSome: decodedDrafts })),
-      Effect.orElseSucceed((): ReadonlyArray<SavedDraft> => []),
-    )
-
-export const loadSavedDrafts = Effect.flatMap(KeyValueStore.KeyValueStore, readDrafts)
+  return kept.map(({ thread, message, submitted }): SavedDraft => ({
+    thread,
+    message,
+    ...(submitted !== undefined && { submitted }),
+  }))
+})
 
 export const restoredDrafts = (
   drafts: ReadonlyArray<SavedDraft>,
@@ -99,12 +115,19 @@ export class SaveDraft extends Command.Service<SaveDraft>()('workspace/SaveDraft
 }) {
   static readonly layer = this.toLayer(
     Effect.map(KeyValueStore.KeyValueStore, (store) => {
-      const saved = KeyValueStore.toSchemaStore(store, Schema.Array(SavedDraft))
+      const drafts = storedDrafts(store)
 
-      return (draft) =>
-        readDrafts(store).pipe(
-          Effect.flatMap((drafts) => saved.set(savedDraftsKey, withSavedDraft(drafts, draft))),
-          Effect.ignore,
+      return ({ thread, message, submitted }) =>
+        Effect.ignore(
+          isBlank(message)
+            ? drafts.remove(thread)
+            : Effect.flatMap(Clock.currentTimeMillis, (savedAt) =>
+                drafts.set(thread, {
+                  message,
+                  ...(submitted !== undefined && { submitted }),
+                  savedAt,
+                }),
+              ),
         )
     }),
   )

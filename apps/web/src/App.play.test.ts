@@ -479,7 +479,7 @@ test('saves the latest draft half a second after the first unsaved edit', async 
 
     yield* TestClock.adjust('200 millis')
 
-    return yield* loadSavedDrafts
+    return [yield* store.keys, yield* store.get(`harness/drafts/${id}`), yield* loadSavedDrafts]
   }).pipe(
     Effect.scoped,
     Effect.provide([
@@ -490,7 +490,11 @@ test('saves the latest draft half a second after the first unsaved edit', async 
     Effect.runPromise,
   )
 
-  expect(saved).toEqual([{ thread: id, message: { text: 'Check the tests', mentions: [] } }])
+  expect(saved).toEqual([
+    [`harness/drafts/${id}`],
+    JSON.stringify({ message: { text: 'Check the tests', mentions: [] }, savedAt: 500 }),
+    [{ thread: id, message: { text: 'Check the tests', mentions: [] } }],
+  ])
 })
 
 const workerId = ThreadId.make('mounted-worker')

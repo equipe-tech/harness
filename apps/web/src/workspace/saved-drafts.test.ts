@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
 import { ImageKey } from './attachment-draft.ts'
@@ -35,14 +35,19 @@ test('drops image chips with their labels and keeps the other mentions on their 
   })
 })
 
-const loaded = (value: string) =>
+const loaded = (entries: ReadonlyArray<readonly [string, string]>) =>
   Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore
 
-    yield* store.set('harness/drafts', value)
+    yield* Effect.forEach(entries, ([key, value]) => store.set(key, value))
 
-    return yield* loadSavedDrafts
+    const drafts = yield* loadSavedDrafts
+
+    return { drafts, keys: yield* store.keys }
   }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
+
+const entry = (thread: string, value: unknown) =>
+  [`harness/drafts/${thread}`, JSON.stringify(value)] as const
 
 test('restores valid drafts and ignores corrupt or unknown entries', async () => {
   const kept = {
@@ -51,65 +56,93 @@ test('restores valid drafts and ignores corrupt or unknown entries', async () =>
     submitted: { id: ThreadId.make('thread-kept'), inputId: InputId.make('sent'), text: 'Open' },
   }
 
-  const entries = [
-    kept,
-    {
-      thread: 'thread-submitted',
+  const { drafts } = await loaded([
+    entry('thread-kept', { message: kept.message, submitted: kept.submitted, savedAt: 1 }),
+    entry('thread-submitted', {
       message: { text: 'Open', mentions: [] },
       submitted: { id: 'thread-submitted', text: 'Open' },
-    },
-    {
-      thread: 'thread-split',
+      savedAt: 2,
+    }),
+    entry('thread-split', {
       message: { text: 'Open @src/app.ts', mentions: [{ start: 4, end: 16, target: file }] },
-    },
-    {
-      thread: 'thread-image',
+      savedAt: 3,
+    }),
+    entry('thread-image', {
       message: {
         text: 'shot.png',
         mentions: [{ start: 0, end: 8, target: { _tag: 'Image', key: 'k' } }],
       },
-    },
-    {
-      thread: 'thread-unknown',
+      savedAt: 4,
+    }),
+    entry('thread-unknown', {
       message: { text: '@x', mentions: [{ start: 0, end: 2, target: { _tag: 'Link', url: 'x' } }] },
-    },
-    { thread: '', message: { text: 'No thread', mentions: [] } },
-    'thread-text',
-  ]
+      savedAt: 5,
+    }),
+    entry('thread-undated', { message: { text: 'No date', mentions: [] } }),
+    entry('', { message: { text: 'No thread', mentions: [] }, savedAt: 6 }),
+    entry('thread-text', 'thread-text'),
+    ['harness/drafts/thread-json', '{not json'],
+  ])
 
-  expect([await loaded(JSON.stringify(entries)), await loaded('{not json')]).toEqual([[kept], []])
+  expect(drafts).toEqual([kept])
+})
+
+test('restores the 50 most recently saved drafts and removes the older entries', async () => {
+  const savedAt = Array.from({ length: 52 }, (_, index) => (index * 19) % 52)
+
+  const { drafts, keys } = await loaded([
+    ...savedAt.map((at) =>
+      entry(`thread-${at}`, { message: { text: `Draft ${at}`, mentions: [] }, savedAt: at }),
+    ),
+    ['harness/session', 'kept'],
+  ])
+
+  const newest = Array.from({ length: 50 }, (_, index) => index + 2)
+
+  expect([drafts.map(({ thread }) => thread), keys.toSorted()]).toEqual([
+    newest.map((at) => `thread-${at}`),
+    ['harness/session', ...newest.map((at) => `harness/drafts/thread-${at}`)].toSorted(),
+  ])
 })
 
 const message = (text: string) => ({ text, mentions: [] })
 
-const save = (thread: string, text: string) =>
-  SaveDraft.make({ thread: ThreadId.make(thread), message: message(text) }).effect
-
-test('keeps the 50 most recently edited drafts and removes a blank one', async () => {
-  const threads = await Effect.gen(function* () {
-    yield* Effect.forEach(
-      Array.from({ length: 50 }, (_, index) => `thread-${index}`),
-      (thread) => save(thread, `Draft of ${thread}`),
-    )
-
-    yield* save('thread-0', 'Edited again')
-
-    yield* save('thread-50', 'Newest')
-
-    yield* save('thread-2', '  ')
-
-    return yield* loadSavedDrafts
-  }).pipe(
-    Effect.provide(SaveDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
+const save = (store: KeyValueStore.KeyValueStore, thread: string, text: string) =>
+  SaveDraft.make({ thread: ThreadId.make(thread), message: message(text) }).effect.pipe(
+    Effect.provide(
+      SaveDraft.layer.pipe(Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store))),
+    ),
   )
 
-  expect(threads.map(({ thread, message: { text } }) => [thread, text])).toEqual([
-    ...Array.from({ length: 47 }, (_, index) => [
-      `thread-${index + 3}`,
-      `Draft of thread-${index + 3}`,
-    ]),
-    ['thread-0', 'Edited again'],
-    ['thread-50', 'Newest'],
+test('keeps a draft that another tab saves while this tab saves a different thread', async () => {
+  const restored = await Effect.gen(function* () {
+    const shared = yield* KeyValueStore.KeyValueStore
+    const otherTabSaved = yield* Deferred.make<void>()
+
+    const slowTab: KeyValueStore.KeyValueStore = {
+      ...shared,
+      get: (key) => Effect.tap(shared.get(key), () => Deferred.await(otherTabSaved)),
+    }
+
+    const slowSave = yield* Effect.forkChild(save(slowTab, 'thread-a', 'Draft A'), {
+      startImmediately: true,
+    })
+
+    yield* save(shared, 'thread-b', 'Draft B')
+
+    yield* Deferred.succeed(otherTabSaved, undefined)
+
+    yield* Fiber.join(slowSave)
+
+    const both = yield* loadSavedDrafts
+
+    yield* save(shared, 'thread-b', '  ')
+
+    return [both, yield* loadSavedDrafts]
+  }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
+
+  expect(restored.map((drafts) => drafts.map(({ thread }) => thread))).toEqual([
+    [ThreadId.make('thread-a'), ThreadId.make('thread-b')],
+    [ThreadId.make('thread-a')],
   ])
 })
