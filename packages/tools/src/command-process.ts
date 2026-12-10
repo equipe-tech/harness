@@ -29,20 +29,33 @@ type Capture = {
 
 const userShell = (env: NodeJS.ProcessEnv) => {
   try {
-    return env.SHELL || userInfo().shell || '/bin/sh'
+    return env.SHELL || userInfo().shell || undefined
   } catch {
-    return '/bin/sh'
+    return undefined
   }
 }
 
 const quote = (value: string) => `'${value.replaceAll("'", String.raw`'\''`)}'`
 
-const supportedShells = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
+const posixShells = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
+const supportedShells = new Set([...posixShells, 'fish'])
+
+const chooseShell = ({ shell, env }: CommandLaunch) => {
+  if (shell) {
+    return { shell: supportedShells.has(basename(shell)) ? shell : '/bin/sh', login: true }
+  }
+
+  const user = userShell(env)
+
+  return user !== undefined && posixShells.has(basename(user))
+    ? { shell: user, login: true }
+    : { shell: '/bin/sh', login: false }
+}
 
 const commandArgs = (launch: CommandLaunch) => {
-  const { cmd, login = true, ripgrepDirectory, env } = launch
-  const requested = launch.shell || userShell(env)
-  const shell = supportedShells.has(basename(requested)) ? requested : '/bin/sh'
+  const { cmd, ripgrepDirectory, env } = launch
+  const { shell, login: loginByDefault } = chooseShell(launch)
+  const login = launch.login ?? loginByDefault
 
   const executable = shell.includes('/')
     ? resolve(launch.cwd, shell)

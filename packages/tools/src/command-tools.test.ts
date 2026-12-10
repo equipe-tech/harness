@@ -460,6 +460,7 @@ const loopLayer = (
   cwd: string,
   stream: (request: ModelRequest) => Stream.Stream<ProviderEvent>,
   directories = ToolWorkingDirectory.layer(cwd),
+  commands = commandLayer,
 ) =>
   AgentLoop.layer.pipe(
     Layer.provide(QuotaLedger.discard),
@@ -474,7 +475,7 @@ const loopLayer = (
       directories,
       ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
       Layer.effect(ToolRegistry, makeCommandTools.pipe(Effect.map(ToolRegistry.make))).pipe(
-        Layer.provide(commandLayer),
+        Layer.provide(commands),
       ),
     ]),
     Layer.provideMerge(ThreadStore.sqlite(':memory:')),
@@ -545,91 +546,109 @@ test('does not launch a command whose working directory resolves after an interr
     expect(await Bun.file(join(cwd, 'launched')).exists()).toBe(false)
   }))
 
-test('does not launch a nested command whose working directory resolves after an interrupt', () =>
-  withDirectory(async (cwd) => {
-    const resolving = Deferred.makeUnsafe<void>()
-    const release = Deferred.makeUnsafe<void>()
-    const requests: Array<ModelRequest> = []
-    let resolutions = 0
+test.each(['resolves its working directory', 'checks its workdir'] as const)(
+  'does not launch a nested command that %s after an interrupt',
+  (hold) =>
+    withDirectory(async (cwd) => {
+      const resolving = Deferred.makeUnsafe<void>()
+      const release = Deferred.makeUnsafe<void>()
+      const requests: Array<ModelRequest> = []
+      let resolutions = 0
 
-    const stream = (request: ModelRequest) => {
-      requests.push(request)
+      const held = Deferred.succeed(resolving, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      )
 
-      const launched = toolResult(request, 'exec')
+      const stream = (request: ModelRequest) => {
+        requests.push(request)
 
-      if (launched === undefined) {
-        return Stream.make(
-          call('exec', 'exec', {
-            code: [
-              'await tools.exec_command({ shell: "/bin/sh", login: false, cmd: ": > launched" })',
-              '  .catch((error) => text(String(error)));',
-            ].join('\n'),
-          }),
-          end('ToolUse'),
-        )
+        const launched = toolResult(request, 'exec')
+
+        if (launched === undefined) {
+          return Stream.make(
+            call('exec', 'exec', {
+              code: [
+                'await tools.exec_command({ shell: "/bin/sh", login: false, cmd: ": > launched" })',
+                '  .catch((error) => text(String(error)));',
+              ].join('\n'),
+            }),
+            end('ToolUse'),
+          )
+        }
+
+        const cell = /^Script running with cell ID (\S+)$/.exec(launched)?.[1]
+
+        if (cell !== undefined && toolResult(request, 'collect') === undefined) {
+          return Stream.make(
+            call('wait', 'collect', { cell_id: cell, yield_time_ms: 30_000 }),
+            end('ToolUse'),
+          )
+        }
+
+        return Stream.make(end('Stop'))
       }
 
-      const cell = /^Script running with cell ID (\S+)$/.exec(launched)?.[1]
+      const layer = loopLayer(
+        cwd,
+        stream,
+        Layer.succeed(ToolWorkingDirectory, {
+          forThread: () =>
+            hold === 'resolves its working directory' && resolutions++ > 0
+              ? held.pipe(Effect.as(cwd))
+              : Effect.succeed(cwd),
+        }),
+        CommandSessions.layer.pipe(
+          Layer.provide(
+            Layer.effect(
+              FileSystem.FileSystem,
+              Effect.map(FileSystem.FileSystem, (fs) => ({
+                ...fs,
+                stat: (path) =>
+                  hold === 'checks its workdir' && path === cwd
+                    ? held.pipe(Effect.andThen(fs.stat(path)))
+                    : fs.stat(path),
+              })),
+            ).pipe(Layer.provide(BunServices.layer)),
+          ),
+        ),
+      )
 
-      if (cell !== undefined && toolResult(request, 'collect') === undefined) {
-        return Stream.make(
-          call('wait', 'collect', { cell_id: cell, yield_time_ms: 30_000 }),
-          end('ToolUse'),
-        )
-      }
+      const events = await Effect.runPromise(
+        Effect.gen(function* () {
+          const loop = yield* AgentLoop
+          const store = yield* ThreadStore
 
-      return Stream.make(end('Stop'))
-    }
+          yield* loop.submit(threadId, 'Start a command.', 'Interrupt')
 
-    const layer = loopLayer(
-      cwd,
-      stream,
-      Layer.succeed(ToolWorkingDirectory, {
-        forThread: () =>
-          resolutions++ === 0
-            ? Effect.succeed(cwd)
-            : Deferred.succeed(resolving, undefined).pipe(
-                Effect.andThen(Deferred.await(release)),
-                Effect.as(cwd),
-              ),
-      }),
-    )
+          const running = yield* Effect.forkScoped(loop.run(threadId))
 
-    const events = await Effect.runPromise(
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
+          yield* Deferred.await(resolving)
 
-        yield* loop.submit(threadId, 'Start a command.', 'Interrupt')
+          yield* loop.submit(threadId, 'Do not start it.', 'Interrupt')
 
-        const running = yield* Effect.forkScoped(loop.run(threadId))
+          yield* Deferred.succeed(release, undefined)
 
-        yield* Deferred.await(resolving)
+          yield* Fiber.join(running)
 
-        yield* loop.submit(threadId, 'Do not start it.', 'Interrupt')
+          return yield* store.read(threadId)
+        }).pipe(Effect.scoped, Effect.provide(layer), hangGuard),
+      )
 
-        yield* Deferred.succeed(release, undefined)
+      expect(
+        events.flatMap((event) =>
+          event._tag === 'ToolCallFinished' && event.nested ? [event.outcome] : [],
+        ),
+      ).toEqual([{ _tag: 'Cancelled' }])
 
-        yield* Fiber.join(running)
+      expect(requests.map((request) => toolResult(request, 'collect'))).toEqual([
+        undefined,
+        undefined,
+        'Script completed.\nError: The nested tool call was interrupted.',
+      ])
 
-        return yield* store.read(threadId)
-      }).pipe(Effect.scoped, Effect.provide(layer), hangGuard),
-    )
-
-    expect(
-      events.flatMap((event) =>
-        event._tag === 'ToolCallFinished' && event.nested ? [event.outcome] : [],
-      ),
-    ).toEqual([{ _tag: 'Cancelled' }])
-
-    expect(requests.map((request) => toolResult(request, 'collect'))).toEqual([
-      undefined,
-      undefined,
-      'Script completed.\nError: The nested tool call was interrupted.',
-    ])
-
-    expect(await Bun.file(join(cwd, 'launched')).exists()).toBe(false)
-  }))
+      expect(await Bun.file(join(cwd, 'launched')).exists()).toBe(false)
+    }),
+)
 
 const openedSessions = (events: ReadonlyArray<ThreadEvent>) =>
   events.flatMap((event) => (event._tag === 'CommandSessionOpened' ? [event.sessionId] : []))
@@ -1124,6 +1143,54 @@ test('reads output that straddles the head and tail without truncating it', () =
   })
 })
 
+test('names a missing or non-directory workdir instead of the shell', () =>
+  withDirectory(async (directory) => {
+    await Bun.write(join(directory, 'notes.txt'), '')
+
+    const failures = await run(
+      Effect.gen(function* () {
+        const sessions = yield* CommandSessions
+        const working = { ...context, workingDirectory: directory }
+
+        return yield* Effect.all(
+          ['packages/auth     packages/ledger', 'notes.txt'].map((workdir) =>
+            Effect.flip(sessions.exec({ ...shell, cmd: 'true', workdir }, working)),
+          ),
+        )
+      }),
+    )
+
+    expect(failures.map(({ message }) => message)).toEqual([
+      `Cannot start command: Working directory not found: ${join(directory, 'packages/auth     packages/ledger')}`,
+      `Cannot start command: Working directory is not a directory: ${join(directory, 'notes.txt')}`,
+    ])
+  }))
+
+test('runs /bin/sh without login startup by default when the user shell is fish', async () => {
+  const layer = CommandSessions.layerWithEnvironment({
+    ...process.env,
+    SHELL: '/opt/homebrew/bin/fish',
+  }).pipe(Layer.provide(BunServices.layer))
+
+  const cmd = 'ps -o args= -p $$; true'
+
+  const results = await Effect.runPromise(
+    Effect.gen(function* () {
+      const sessions = yield* CommandSessions
+
+      return yield* Effect.all([
+        sessions.exec({ cmd }, context),
+        sessions.exec({ cmd, login: true }, context),
+      ])
+    }).pipe(Effect.provide(layer)),
+  )
+
+  expect(results.map(({ output }) => /^\/bin\/sh (-l?c) /m.exec(output)?.[1])).toEqual([
+    '-c',
+    '-lc',
+  ])
+})
+
 test('falls back to sh for an unsupported default shell or override', async () => {
   const layer = CommandSessions.layerWithEnvironment({
     ...process.env,
@@ -1157,7 +1224,7 @@ const withRipgrepAvailability = (available: () => boolean) =>
         FileSystem.FileSystem,
         Effect.map(FileSystem.FileSystem, (fs) => ({
           ...fs,
-          stat: (path) => fs.stat(available() ? path : '/no/installed/ripgrep'),
+          stat: (path) => fs.stat(available() || path !== rgPath ? path : '/no/installed/ripgrep'),
         })),
       ).pipe(Layer.provide(BunServices.layer)),
     ),

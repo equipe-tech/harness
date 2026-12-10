@@ -17,22 +17,17 @@ import type { Ripgrep, RipgrepTarget } from './ripgrep.ts'
 const filesArguments = Schema.Struct({
   query: Schema.optionalKey(
     Schema.NonEmptyString.check(Schema.isMaxLength(256)).annotate({
-      description: 'A file name or partial path. Allows typos. Use either query or glob.',
+      description: 'A file name or partial path. Allows typos.',
     }),
   ),
   glob: Schema.optionalKey(
     Schema.NonEmptyString.annotate({
-      description: 'A ripgrep glob, for example src/**/*.ts. Use either query or glob.',
+      description: 'A ripgrep glob, for example src/**/*.ts.',
     }),
   ),
   path: ripgrepPathArgument,
   limit: resultLimitArgument,
-}).check(
-  Schema.makeFilter(
-    ({ query, glob }) =>
-      (query === undefined) !== (glob === undefined) || 'Provide exactly one of query or glob.',
-  ),
-)
+})
 
 const distanceAt = (row: ReadonlyArray<number>, index: number) => row[index] ?? Infinity
 
