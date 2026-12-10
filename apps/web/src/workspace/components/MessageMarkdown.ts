@@ -1,15 +1,20 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import { Option } from 'effect'
+import type { HttpClient } from 'effect/http'
 import { Markdown, MarkdownParser } from 'effect/ui/html'
 import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
 import { boundedMemo } from '../bounded-memo.ts'
+import { isGitHubUrl } from '../github-links.ts'
+import { linkReference, withReferenceLinks } from '../message-links.ts'
 import { CodeBlock } from './CodeBlock.ts'
+import { externalLink, outbound } from './ExternalLink.ts'
+import { GitHubLink } from './GitHubLink.ts'
 
-const parsedMessage = boundedMemo(
-  400_000,
-  (text) => MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document,
+const parsedMessage = boundedMemo(400_000, (text) =>
+  withReferenceLinks(MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document),
 )
 
 const alignments: Record<Markdown.Alignment, string | undefined> = {
@@ -19,11 +24,38 @@ const alignments: Record<Markdown.Alignment, string | undefined> = {
   Right: 'align-right',
 }
 
-const outbound = { target: '_blank', rel: 'noreferrer' }
+type Views<M> = Markdown.Views<M, HttpClient.HttpClient>
 
-const views = <M>(scope: string): Partial<Markdown.Views<M>> => ({
-  Link: (h, { url, title }, content) =>
-    h.a.attrs({ ...outbound, href: url, title: Option.getOrUndefined(title) }).children(content),
+const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
+  let occurrence = 0
+
+  return (h, link, content) => {
+    const key = `${scope}-link-${occurrence++}`
+    const reference = linkReference(link)
+
+    const title = Option.getOrUndefined(link.title)
+
+    if (reference !== undefined || isGitHubUrl(link.url)) {
+      return GitHubLink(h, {
+        key,
+        props: {
+          thread,
+          title,
+          source:
+            reference === undefined
+              ? { _tag: 'Url', url: link.url }
+              : { _tag: 'Reference', reference },
+        },
+        slots: { label: content },
+      })
+    }
+
+    return externalLink(h, link.url, content, title)
+  }
+}
+
+const views = <M>(thread: ThreadId, scope: string): Partial<Views<M>> => ({
+  Link: linkView<M>(thread, scope),
   Image: (h, { url, alt }) => h.a.attrs({ ...outbound, href: url }).children(alt || url),
   CodeBlock: (h, { language, value }, occurrence) =>
     CodeBlock(h, {
@@ -54,7 +86,9 @@ const views = <M>(scope: string): Partial<Markdown.Views<M>> => ({
     (isHeader ? h.th : h.td).class(alignments[alignment]).children(content),
 })
 
-export const messageMarkdown = <M>(h: Html.H<M>, text: string, scope: string) =>
+export const messageMarkdown = <M>(h: Html.H<M>, thread: ThreadId, scope: string, text: string) =>
   h.div
     .class('markdown')
-    .children(Markdown.viewBlocks(h, parsedMessage(text), { views: views(scope) }))
+    .children(
+      Markdown.viewBlocks(h, parsedMessage(text), { views: views(thread, `${thread}-${scope}`) }),
+    )

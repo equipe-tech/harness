@@ -805,11 +805,32 @@ test('draws a chip only over each mention range and keeps typed text around them
   ])
 })
 
+test('renders external URLs without requesting images from the linked hosts', () => {
+  const links = Locator.inside(Locator.className('message-user'), HtmlLocator.role('link'))
+
+  scene({
+    ...thread,
+    timeline: [
+      {
+        _tag: 'Message',
+        sequence: 3,
+        role: 'User',
+        text: 'https://example.com/doc https://printer.local./status',
+        sentAt: null,
+      },
+    ],
+  })
+    .expect(links)
+    .toHaveCount(2)
+    .expect(Locator.inside(links, Locator.tag('img')))
+    .toHaveCount(0)
+})
+
 test('renders an assistant message as Markdown and keeps unsupported syntax as text', () => {
   const text = [
     '## Progress restored',
     '',
-    'The fix is **in** `progress.ts`, opened as [#214](https://github.com/acme/app/pull/214).',
+    'The fix is **in** `progress.ts`.',
     '',
     '::Card',
     '',
@@ -831,8 +852,6 @@ test('renders an assistant message as Markdown and keeps unsupported syntax as t
     .toHaveText('Progress restored')
     .expect(Locator.inside(message, Locator.tag('strong')))
     .toHaveText('in')
-    .expect(HtmlLocator.role('link', { name: '#214' }))
-    .toHaveAttributes({ href: 'https://github.com/acme/app/pull/214', target: '_blank' })
     .expect(Locator.inside(message, Locator.text('::Card')))
     .toExist()
     .expect(HtmlLocator.role('checkbox'))

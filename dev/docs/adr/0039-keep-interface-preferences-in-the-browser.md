@@ -42,3 +42,7 @@ A closed page never announces a thread, because the browser announces only while
 
 - [Preferences](../../../apps/web/src/settings/preferences.ts), [background image](../../../apps/web/src/settings/background-image.ts), and [thread alerts](../../../apps/web/src/settings/thread-alerts.ts).
 - [ADR-0037](0037-archive-threads-and-reclaim-their-worktrees.md) and [ADR-0038](0038-delete-threads-permanently.md) for the Threads area.
+
+## Notes
+
+- 2026-12-10: [ADR-0054](0054-preview-github-links-through-the-gh-cli.md) adds `https://avatars.githubusercontent.com` to `img-src` for GitHub avatars. The background image still never leaves the browser.

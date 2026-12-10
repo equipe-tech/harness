@@ -310,28 +310,35 @@ test('leaves waiting workers out of the Activity count and rows', () => {
   view.expect(Locator.inside(sidebar, Locator.text('Plan the release'))).toExist()
 })
 
-const thoughtAndCode = (thread: ThreadDetail, text: string): ThreadDetail => ({
+const conversationWithSharedSequences = (thread: ThreadDetail, text: string): ThreadDetail => ({
   ...thread,
-  sequence: 3,
+  sequence: 4,
   timeline: [
     {
       _tag: 'Message',
       sequence: 1,
+      role: 'User',
+      text: 'https://github.com/owner/repo/issues/42',
+      sentAt: null,
+    },
+    {
+      _tag: 'Message',
+      sequence: 2,
       role: 'Assistant',
-      text: '```ts\nconst a = 1\n```',
+      text: '[Pull request](https://github.com/owner/repo/pull/12)\n\n```ts\nconst a = 1\n```',
       sentAt: null,
     },
     {
       _tag: 'Work',
-      sequence: 2,
+      sequence: 3,
       startedAt: null,
       finishedAt: null,
       open: false,
-      steps: [{ _tag: 'Thought', sequence: 2, text }],
+      steps: [{ _tag: 'Thought', sequence: 3, text }],
     },
     {
       _tag: 'Message',
-      sequence: 3,
+      sequence: 4,
       role: 'Assistant',
       text: '```ts\nconst b = 2\n```',
       sentAt: null,
@@ -339,13 +346,16 @@ const thoughtAndCode = (thread: ThreadDetail, text: string): ThreadDetail => ({
   ],
 })
 
-test('opens a worker whose thoughts and code blocks share sequences with its coordinator', () => {
+test('opens a worker when links, thoughts, and code share sequences with its coordinator', () => {
   openWorker('Audit src/api')
     .loaded(
       'thread',
-      thoughtAndCode(detail(coordinator, [done, running, waiting]), 'Split the audit.'),
+      conversationWithSharedSequences(
+        detail(coordinator, [done, running, waiting]),
+        'Split the audit.',
+      ),
     )
-    .loaded('worker', thoughtAndCode(detail(running), 'Read src/api.'))
+    .loaded('worker', conversationWithSharedSequences(detail(running), 'Read src/api.'))
     .expect(HtmlLocator.role('region', { name: 'Worker conversation' }))
     .toExist()
 })

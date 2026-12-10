@@ -7,13 +7,12 @@ import { activeRun } from '@harness/agent-loop/thread-projections'
 import { projectPendingCalls, projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
+import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadSettingsError } from '@harness/contracts/workspace-rpc'
 import type {
   FollowThread,
   SubmitThreadInput,
   ThreadOutput,
-  UpdateThreadSettings,
 } from '@harness/contracts/workspace-rpc'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {

@@ -34,6 +34,7 @@ import {
 
 import { sessionKeyLength } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
+import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { keepAwake } from './keep-awake.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
@@ -201,6 +202,7 @@ const serve = Effect.fnUntraced(function* (
     repositories: GitHubRepositories.layer.pipe(
       Layer.provide([folders, catalog, BunServices.layer]),
     ),
+    previews: GitHubPreviews.layer.pipe(Layer.provide([catalog, BunServices.layer])),
     projects: ProjectCreation.layer.pipe(Layer.provide([folders, BunServices.layer])),
     socket,
   })

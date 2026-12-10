@@ -61,6 +61,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0051](0051-trace-the-local-server-to-a-file.md) | Trace the local server to a file | Accepted |
 | [0052](0052-continue-a-stopped-run-with-an-input-without-content.md) | Continue a stopped run with an input without content | Accepted |
 | [0053](0053-cap-the-compaction-window.md) | Cap the compaction window at 500,000 tokens | Accepted |
+| [0054](0054-preview-github-links-through-the-gh-cli.md) | Preview GitHub links through the gh CLI | Accepted |
 
 ## When to write an ADR
 
