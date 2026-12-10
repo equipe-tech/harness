@@ -1,6 +1,6 @@
 import type { FocusCaret } from './chip-field.ts'
 
-export type FocusSpot = 'Composer' | 'Free' | 'Control' | 'Field' | 'Overlay'
+export type FocusSpot = 'Hidden' | 'Composer' | 'Free' | 'Control' | 'Field' | 'Overlay'
 
 export type KeyPress = {
   readonly key: string
@@ -28,6 +28,8 @@ const overlays = [
 ].join(', ')
 
 const fields = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+
+const tabStops = '[tabindex]:not([tabindex^="-"])'
 
 const controls = [
   'button',
@@ -64,7 +66,8 @@ export const redirectsKey = (press: KeyPress, spot: FocusSpot) =>
   !press.isComposing &&
   (typesText(press) || pastes(press))
 
-export const takesFocusOnOpen = (spot: FocusSpot) => spot !== 'Field' && spot !== 'Overlay'
+export const takesFocusOnOpen = (spot: FocusSpot) =>
+  spot !== 'Hidden' && spot !== 'Field' && spot !== 'Overlay'
 
 export const takesFocusOnReturn = (spot: FocusSpot, selecting: boolean) =>
   !selecting && (spot === 'Free' || spot === 'Control')
@@ -78,12 +81,20 @@ const placeOf = (element: Element): FocusSpot => {
     return 'Field'
   }
 
-  return element.closest(controls) === null ? 'Free' : 'Control'
+  if (element.closest(controls) !== null) {
+    return 'Control'
+  }
+
+  return element.matches(tabStops) ? 'Field' : 'Free'
 }
 
 const focusSpot = (composer: HTMLElement): FocusSpot => {
   const document = composer.ownerDocument
   const element = document.activeElement
+
+  if (!composer.checkVisibility({ visibilityProperty: true })) {
+    return 'Hidden'
+  }
 
   if (element !== null && composer.contains(element)) {
     return 'Composer'

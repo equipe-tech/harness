@@ -90,3 +90,11 @@ test('takes focus back with the window unless the user selects text or works els
     false,
   ])
 })
+
+test('leaves the caret and focus alone while the composer is hidden', () => {
+  expect([
+    takesFocusOnOpen('Hidden'),
+    takesFocusOnReturn('Hidden', false),
+    redirectsKey(press('a'), 'Hidden'),
+  ]).toEqual([false, false, false])
+})
