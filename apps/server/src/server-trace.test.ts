@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { chmod, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -128,6 +128,45 @@ test('rotates to one previous file when the trace passes its size limit', async 
   expect(await readTrace(`${file}.1`)).toEqual([vitals(2)])
 
   expect(existsSync(`${file}.2`)).toBe(false)
+})
+
+test('drains queued trace records when the writer scope closes', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  await Effect.gen(function* () {
+    const { write } = yield* makeServerTrace(file)
+
+    write(vitals(1))
+    write(vitals(2))
+    write(vitals(3))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(await readTrace(file)).toEqual([vitals(1), vitals(2), vitals(3)])
+})
+
+test('retries trace rotation after a failed rename', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+
+  const writeOne = (at: number) =>
+    Effect.gen(function* () {
+      const { write } = yield* makeServerTrace(file, 200)
+
+      write(vitals(at))
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  await writeOne(1)
+
+  await mkdir(`${file}.1`)
+  await writeFile(join(`${file}.1`, 'blocker'), '')
+
+  await writeOne(2)
+
+  await rm(`${file}.1`, { recursive: true, force: true })
+
+  await writeOne(3)
+
+  expect(await readTrace(`${file}.1`)).toEqual([vitals(1)])
+  expect(await readTrace(file)).toEqual([vitals(3)])
 })
 
 test('keeps a command process span open until the process exits after its call yields', async () => {
