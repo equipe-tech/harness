@@ -299,6 +299,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           submit,
           drop: fieldDrop(images),
           drawer: fieldDrawer(h, drawer),
+          autofocusKey: 'new-chat',
         }),
         composerToolbar(h, modelChoiceMenu(h, data, model, chosen), images, [
           settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),

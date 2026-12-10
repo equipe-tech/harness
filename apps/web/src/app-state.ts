@@ -23,6 +23,7 @@ import { CommandName } from './workspace/composer-commands.ts'
 import { Caret } from './workspace/composer-trigger.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
+import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
 import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/thread-organization.ts'
@@ -30,6 +31,8 @@ import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
+  RestoredThreadFromHistory: { id: Schema.NullOr(ThreadId) },
+  SteppedThread: { step: ThreadStep },
   StartedChat: { project: Schema.optionalKey(Schema.NonEmptyString) },
   ChangedProjectMenu: { open: Schema.Boolean },
   PickedProjectSource: { source: ProjectSource },
@@ -79,6 +82,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
   RejectedDraft: { id: ThreadId, inputId: InputId, reason: WorkspaceError.fields.reason },
+  ElapsedDraftSaveDelay: {},
   RequestedStop: { id: ThreadId, runId: RunId },
   StoppedRun: { id: ThreadId, runId: RunId },
   FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
@@ -118,6 +122,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedPreferences: { preferences: Preferences },
   SettledPreferences: { saved: Schema.Boolean },
   ObservedThreads: { threads: Schema.Array(ObservedThread), preview: Schema.Boolean },
+  ChangedAttention: { count: Schema.Natural },
   ChangedBackgroundImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
 })
 
@@ -150,6 +155,7 @@ export const AppModel = Schema.Struct({
   threadRename: Schema.NullOr(InlineRename),
   draggingFiles: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
+  unsavedDrafts: Schema.Array(ThreadId),
   stops: Schema.Record(Schema.String, Stop),
   settingsSaves: Schema.Record(Schema.String, SettingsSave),
   modelMenu: Schema.NullOr(ThreadId),
@@ -169,7 +175,11 @@ export const AppModel = Schema.Struct({
 
 export type AppModel = typeof AppModel.Type
 
-export const initialModel = (preferences: Preferences, backgroundImage: Blob | null): AppModel => ({
+export const initialModel = (
+  preferences: Preferences,
+  backgroundImage: Blob | null,
+  drafts: AppModel['drafts'],
+): AppModel => ({
   view: 'Threads',
   sidebarNow: null,
   selected: null,
@@ -189,7 +199,8 @@ export const initialModel = (preferences: Preferences, backgroundImage: Blob | n
   threadActionFailure: null,
   threadRename: null,
   draggingFiles: false,
-  drafts: {},
+  drafts,
+  unsavedDrafts: [],
   stops: {},
   settingsSaves: {},
   modelMenu: null,

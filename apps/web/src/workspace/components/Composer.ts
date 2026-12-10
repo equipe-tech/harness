@@ -360,6 +360,7 @@ const liveComposer = <M>(
         submit: controls.submit,
         drop: fieldDrop(controls.images),
         drawer: fieldDrawer(h, controls.drawer),
+        autofocusKey: thread.id,
       }),
       composerToolbar(
         h,

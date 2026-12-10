@@ -1821,6 +1821,22 @@ textarea:focus-visible {
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
+.message-actions {
+  display: flex;
+  margin-block-start: var(--space-1);
+  margin-inline-start: calc(-1 * var(--space-1));
+}
+@media (hover: hover) and (pointer: fine) {
+  .message-actions {
+    opacity: 0;
+    transition: opacity 150ms var(--ease-out);
+  }
+  .message-assistant:hover .message-actions,
+  .message-actions:focus-within,
+  .message-actions:has([data-notice]) {
+    opacity: 1;
+  }
+}
 .message-user {
   align-self: end;
   max-width: min(100%, 560px);

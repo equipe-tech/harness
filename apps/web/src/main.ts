@@ -1,6 +1,5 @@
-import { ThreadId } from '@harness/contracts/ids'
 import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Option, Schema } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
@@ -13,16 +12,23 @@ import { pairBrowser } from './Pairing.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
+import { ThreadHistory, threadEntry, threadOfUrl } from './workspace/thread-history.ts'
 
 const rememberThread = RememberThread.toLayer(({ id }) =>
   Effect.sync(() => {
-    const url = new URL(location.href)
+    const entry = threadEntry(location.href, id)
 
-    url.searchParams.set('thread', id)
-
-    history.replaceState(null, '', url)
+    if (entry !== null) {
+      history.pushState(null, '', entry)
+    }
   }),
+)
+
+const threadHistory = Layer.succeed(
+  ThreadHistory,
+  Stream.map(Stream.fromEventListener(window, 'popstate'), () => threadOfUrl(location.href)),
 )
 
 const container = document.getElementById('app')
@@ -49,8 +55,7 @@ if (container) {
     ),
   ).pipe(Layer.provide(FetchHttpClient.layer))
 
-  const query = new URLSearchParams(location.search)
-  const selected = Option.getOrNull(Schema.decodeUnknownOption(ThreadId)(query.get('thread')))
+  const selected = threadOfUrl(location.href)
 
   const socketUrl = new URL(workspaceSocketPath, location.origin)
 
@@ -70,17 +75,19 @@ if (container) {
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
     const initialBackground = yield* loadBackgroundImage
+    const initialDrafts = yield* loadSavedDrafts
 
     applyTheme(document.documentElement, initialPreferences.theme)
 
     return yield* BrowserHost.mount(
       App,
-      { selected, initialPreferences, initialBackground },
+      { selected, initialPreferences, initialBackground, initialDrafts },
       container,
     ).pipe(
       Layer.provide([
         http,
         rememberThread,
+        threadHistory,
         preferences,
         workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
       ]),

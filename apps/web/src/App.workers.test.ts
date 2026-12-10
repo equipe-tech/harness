@@ -13,7 +13,12 @@ import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 
-const blankEditor = ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false })
+const blankEditor = ChipEditor({
+  value: emptyMessage,
+  readOnly: false,
+  acceptsImages: false,
+  autofocus: true,
+})
 
 const id = ThreadId.make('coordinator')
 

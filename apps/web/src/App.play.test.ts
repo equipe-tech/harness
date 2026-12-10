@@ -408,7 +408,9 @@ test('keeps the New chat draft while Settings is open', async () => {
 
     yield* play.click(HtmlLocator.role('button', { name: 'Close Settings' }))
 
-    yield* play.expectMount(ChipEditor({ value: planned, readOnly: false, acceptsImages: false }))
+    yield* play.expectMount(
+      ChipEditor({ value: planned, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),

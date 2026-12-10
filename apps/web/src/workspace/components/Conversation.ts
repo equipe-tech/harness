@@ -15,6 +15,7 @@ import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.t
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
 import { answerCard } from './AnswerCard.ts'
+import { CopyButton } from './CopyButton.ts'
 import { mentionChip, mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
@@ -139,6 +140,21 @@ const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, en
     )
 }
 
+const assistantMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
+  h.div
+    .key(String(entry.sequence))
+    .class('message message-assistant')
+    .attrs({ 'aria-label': entry.role })
+    .children(
+      messageMarkdown(h, entry.text),
+      h.div.class('message-actions').children(
+        CopyButton(h, {
+          key: `copy-${thread.id}-${entry.sequence}`,
+          props: { text: entry.text, label: 'Copy message' },
+        }),
+      ),
+    )
+
 const entryView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
@@ -163,10 +179,7 @@ const entryView = <M>(
         .children(runStopText(entry))
     case 'Message':
       return entry.role === 'Assistant'
-        ? messageMarkdown(h, entry.text)
-            .key(String(entry.sequence))
-            .class('message message-assistant')
-            .attrs({ 'aria-label': entry.role })
+        ? assistantMessage(h, thread, entry)
         : userMessage(h, thread, workers, entry)
   }
 }

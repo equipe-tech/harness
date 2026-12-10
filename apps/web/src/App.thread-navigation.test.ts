@@ -1,0 +1,106 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { HtmlLocator } from 'effect/ui/html/testing'
+import { Menu, MenuEvents } from 'effect/ui/kit'
+import { Story } from 'effect/ui/testing'
+
+import { issued, threadScene } from './app-scene.test-utils.ts'
+import { InsetTimeline } from './app-sheet.ts'
+import { AppMessage } from './app-state.ts'
+import { AppNoDeps } from './App.ts'
+import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
+import { emptyMessage } from './workspace/message-draft.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
+
+const blankEditor = ChipEditor({
+  value: emptyMessage,
+  readOnly: false,
+  acceptsImages: false,
+  autofocus: true,
+})
+
+const first: ThreadSummary = {
+  id: ThreadId.make('thread-first'),
+  project: '/work/harness',
+  projectName: 'harness',
+  title: 'Fix the composer',
+  provider: 'Codex',
+  status: 'Idle',
+  lastActivityAt: null,
+}
+
+const second: ThreadSummary = {
+  ...first,
+  id: ThreadId.make('thread-second'),
+  title: 'Draft release notes',
+}
+
+const settled = {
+  sequence: 0,
+  runStartedAt: null,
+  timeline: [],
+  model: 'gpt-6.2-sol',
+  thinking: 'medium',
+  speed: 'standard',
+} satisfies Omit<ThreadDetail, keyof ThreadSummary>
+
+const firstDetail: ThreadDetail = { ...first, ...settled }
+const secondDetail: ThreadDetail = { ...second, ...settled }
+
+const scene = threadScene({ threads: [first, second], preview: false })
+
+const secondHeading = HtmlLocator.role('heading', { name: 'Draft release notes' })
+
+test('steps to the next and previous sidebar thread with Alt and the arrow keys while typing', () => {
+  scene(firstDetail)
+    .expectMount(blankEditor)
+    .fireDocument('keydown', { key: 'ArrowDown', alt: true, editable: true })
+    .expectExact(RememberThread.make({ id: second.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', secondDetail)
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expectMount(blankEditor)
+    .expect(secondHeading)
+    .toExist()
+    .fireDocument('keydown', { key: 'ArrowDown', alt: true })
+    .expect(secondHeading)
+    .toExist()
+    .fireDocument('keydown', { key: 'ArrowUp', alt: true })
+    .expectExact(RememberThread.make({ id: first.id }))
+})
+
+test('ignores the thread step keys while the deletion dialog is open', () => {
+  scene(firstDetail)
+    .expectMount(blankEditor)
+    .childEmit(
+      Menu,
+      'thread-options',
+      MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null }),
+    )
+    .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'delete' }))
+    .expectExact(issued(GetThreadDeletion.make({ id: first.id })))
+    .keepPending(GetThreadDeletion)
+    .fireDocument('keydown', { key: 'ArrowDown', alt: true })
+    .expectIgnored()
+})
+
+test('opens the thread of a history entry without adding another entry', () => {
+  const story = Story.start(AppNoDeps, { selected: first.id }).keepPending('workspace')
+
+  story.send(AppMessage.StartedChat({}))
+
+  story.send(AppMessage.RestoredThreadFromHistory({ id: second.id }))
+
+  expect(story.pending).toEqual([])
+  expect([story.model.selected, story.model.composing]).toEqual([second.id, false])
+
+  story.send(AppMessage.RestoredThreadFromHistory({ id: null }))
+
+  expect(story.pending).toEqual([])
+  expect(story.model.selected).toBeNull()
+})

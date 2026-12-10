@@ -7,6 +7,7 @@ import { iconElement, providerIconElement } from '#components/Icon'
 import { ImageKey, pickedImages } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
+import { attachComposerFocus } from '../composer-focus.ts'
 import type { Caret } from '../composer-trigger.ts'
 import { fileName } from '../file-mentions.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
@@ -74,8 +75,15 @@ const fileChips = (files: ReadonlyArray<File>) =>
 
 export const ChipEditor = Mount.makeStream(
   'ChipEditor',
-  { args: { value: ShownMessage, readOnly: Schema.Boolean, acceptsImages: Schema.Boolean } },
-  (node: HTMLElement, { value, readOnly, acceptsImages }, changes) =>
+  {
+    args: {
+      value: ShownMessage,
+      readOnly: Schema.Boolean,
+      acceptsImages: Schema.Boolean,
+      autofocus: Schema.optionalKey(Schema.Boolean),
+    },
+  },
+  (node: HTMLElement, { value, readOnly, acceptsImages, autofocus }, changes) =>
     typeof MutationObserver === 'undefined'
       ? Stream.never
       : Stream.callback<FieldChange>((queue) =>
@@ -106,13 +114,22 @@ export const ChipEditor = Mount.makeStream(
               (attached) => Effect.sync(attached.detach),
             )
 
-            yield* Stream.runForEach(changes, (next) =>
+            const focus = yield* Effect.acquireRelease(
               Effect.sync(() =>
+                attachComposerFocus(node, { autofocus: autofocus === true, readOnly }, field.focus),
+              ),
+              (attached) => Effect.sync(attached.detach),
+            )
+
+            yield* Stream.runForEach(changes, (next) =>
+              Effect.sync(() => {
                 field.receive(next.value, {
                   readOnly: next.readOnly,
                   acceptsFiles: next.acceptsImages,
-                }),
-              ),
+                })
+
+                focus.receive({ autofocus: next.autofocus === true, readOnly: next.readOnly })
+              }),
             ).pipe(Effect.forkScoped)
           }),
         ),
@@ -129,6 +146,7 @@ type Field<M> = {
   readonly submit: (() => M) | undefined
   readonly drop: Drop<M> | undefined
   readonly drawer: FieldDrawer<M> | undefined
+  readonly autofocusKey?: string
 }
 
 const changeMessage = <M>(field: Field<M>, change: FieldChange) =>
@@ -137,7 +155,9 @@ const changeMessage = <M>(field: Field<M>, change: FieldChange) =>
     : field.moved?.(change.caret)
 
 export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
-  const editor = h.div
+  const { autofocusKey } = field
+
+  const editor = (autofocusKey === undefined ? h.div : h.div.key(autofocusKey))
     .class('message-field')
     .attrs({
       role: 'textbox',
@@ -169,6 +189,7 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
         value: field.message,
         readOnly: field.readOnly,
         acceptsImages: field.drop !== undefined,
+        ...(autofocusKey !== undefined && { autofocus: true }),
       }).pipe(Mount.map((change) => changeMessage(field, change) ?? Component.noop)),
     )
 

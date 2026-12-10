@@ -1,8 +1,23 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 export const isWorker = (thread: ThreadSummary) => thread.coordinator !== undefined
 
 export const isArchived = (thread: ThreadSummary) => thread.archivedAt !== undefined
+
+type Attention = Extract<ThreadSummary['status'], 'Done' | 'Waiting' | 'Failed'>
+
+export const attentionStatus = (status: ThreadSummary['status']): Attention | undefined =>
+  status === 'Done' || status === 'Waiting' || status === 'Failed' ? status : undefined
+
+export const attentionCount = (threads: ReadonlyArray<ThreadSummary>, open: ThreadId | null) =>
+  threads.filter(
+    (thread) =>
+      thread.id !== open &&
+      !isWorker(thread) &&
+      !isArchived(thread) &&
+      attentionStatus(thread.status) !== undefined,
+  ).length
 
 export const activityAge = (timestamp: number, now: number) => {
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
