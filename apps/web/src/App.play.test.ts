@@ -16,6 +16,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 import { App } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { loadSavedDrafts } from './workspace/saved-drafts.ts'
 import {
   AccountSignInStream,
   CloneRepositoryStream,
@@ -454,6 +455,42 @@ test('warns in Settings when the browser cannot store a changed preference', asy
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
+})
+
+const edited = (text: string) =>
+  ({ _tag: 'Edited', message: { text, mentions: [] }, caret: null }) as const
+
+test('saves the latest draft half a second after the first unsaved edit', async () => {
+  const saved = await Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { store: Layer.succeed(KeyValueStore.KeyValueStore, store) }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.mounted(ChipEditor, edited('Check'))
+
+    yield* TestClock.adjust('300 millis')
+
+    yield* play.mounted(ChipEditor, edited('Check the tests'))
+
+    yield* TestClock.adjust('200 millis')
+
+    return yield* loadSavedDrafts
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(saved).toEqual([{ thread: id, message: { text: 'Check the tests', mentions: [] } }])
 })
 
 const workerId = ThreadId.make('mounted-worker')
