@@ -1,5 +1,6 @@
 import {
   commandProcessSpan,
+  historyWriteSpan,
   modelResponseSpan,
   serverStallSpan,
   TraceLine,
@@ -18,6 +19,9 @@ const commandTextWidth = 80
 const childGroups: ReadonlyArray<ChildGroup> = ['command', 'provider', 'inhibitor', 'other']
 
 const recordTime = (record: TraceRecord) => (record._tag === 'Span' ? record.startedAt : record.at)
+
+const recordEnd = (record: TraceRecord) =>
+  record._tag === 'Span' ? record.startedAt + record.durationMs : record.at
 
 const duration = (ms: number) =>
   ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
@@ -74,6 +78,27 @@ const numberAttribute = (span: SpanRecord, key: string) => {
   const value = span.attributes[key]
 
   return typeof value === 'number' ? value : 0
+}
+
+const historyWrites = (writes: ReadonlyArray<SpanRecord>, windowMs: number) => {
+  if (writes.length === 0) {
+    return ['Persisted history writes', '  None recorded.']
+  }
+
+  const committed = writes.filter(({ status }) => status === 'Ok')
+  const events = committed.reduce((sum, span) => sum + numberAttribute(span, 'eventCount'), 0)
+  const latencies = committed.map(({ durationMs }) => durationMs).toSorted((a, b) => a - b)
+  const p95 = committed.length === 0 ? 'n/a' : `${percentile(latencies, 0.95)} ms`
+  const rate = windowMs > 0 ? `${((events * 1000) / windowMs).toFixed(2)} events/s` : 'n/a'
+  const failed = writes.filter(({ status }) => status === 'Failed').length
+  const interrupted = writes.length - committed.length - failed
+
+  return [
+    'Persisted history writes',
+    `  Commit latency p95  ${p95}`,
+    `  Committed events    ${events} (${rate})`,
+    `  Write outcomes      ${committed.length} committed, ${failed} failed, ${interrupted} interrupted`,
+  ]
 }
 
 const textAttribute = (span: SpanRecord, key: string) => String(span.attributes[key] ?? '-')
@@ -157,11 +182,16 @@ export const summarizeTrace = (
   const decoded = content.flatMap((line) => Option.toArray(decodeLine(line)))
   const skipped = content.length - decoded.length
 
-  const records = decoded.filter((record) =>
-    Option.match(since, { onNone: () => true, onSome: (start) => recordTime(record) >= start }),
-  )
+  const cutoff = Option.getOrElse(since, () => -Infinity)
 
-  const times = records.map(recordTime)
+  const records = decoded.filter((record) => {
+    const at =
+      record._tag === 'Span' && record.name === historyWriteSpan
+        ? recordEnd(record)
+        : recordTime(record)
+
+    return at >= cutoff
+  })
 
   const unreadable =
     skipped === 0 ? '' : `, ${skipped} unreadable ${skipped === 1 ? 'line' : 'lines'} skipped`
@@ -170,7 +200,9 @@ export const summarizeTrace = (
     return `No trace records in ${file}${unreadable}.`
   }
 
-  const header = `${file} from ${new Date(min(times)).toISOString()} to ${new Date(max(times)).toISOString()}: ${records.length} records${unreadable}`
+  const start = Math.max(cutoff, min(records.map(recordTime)))
+  const end = max(records.map(recordEnd))
+  const header = `${file} from ${new Date(start).toISOString()} to ${new Date(end).toISOString()}: ${records.length} records${unreadable}`
 
   const spans = records.filter((record) => record._tag === 'Span')
   const vitals = records.filter((record) => record._tag === 'Vitals')
@@ -195,5 +227,10 @@ export const summarizeTrace = (
     ),
     '',
     ...vitalsSummary(vitals, spans.filter(({ name }) => name === serverStallSpan).length),
+    '',
+    ...historyWrites(
+      spans.filter(({ name }) => name === historyWriteSpan),
+      end - start,
+    ),
   ].join('\n')
 }

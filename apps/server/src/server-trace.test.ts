@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -5,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { TraceLine } from '@harness/contracts/server-trace'
 import type { TraceRecord } from '@harness/contracts/server-trace'
@@ -105,6 +107,54 @@ test('records every command process, and fails one that exits nonzero', async ()
   for (const { attributes } of commands) {
     expect(attributes).not.toHaveProperty('cmd')
     expect(attributes).not.toHaveProperty('cwd')
+  }
+})
+
+test('records fast history commits and a batch that rolls back as one span each', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-history-trace-'))
+
+  const database = join(directory, 'threads.sqlite')
+  const file = `${database}.trace.ndjson`
+  const id = ThreadId.make('traced')
+  const event = { _tag: 'RunEnded', runId: RunId.make('finished') } as const
+
+  try {
+    await Effect.gen(function* () {
+      const { tracer } = yield* makeServerTrace(file)
+
+      yield* ThreadStore.use((store) =>
+        Effect.gen(function* () {
+          yield* store.append(id, event)
+
+          yield* store.appendBatch(id, [event, event])
+
+          using db = new Database(database)
+
+          db.run(`CREATE TRIGGER reject_fifth BEFORE INSERT ON thread_events WHEN NEW.sequence = 5
+            BEGIN SELECT RAISE(ABORT, 'rejected'); END`)
+
+          yield* Effect.flip(store.appendBatch(id, [event, event]))
+
+          expect(yield* store.read(id)).toHaveLength(3)
+        }),
+      ).pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.withTracer(tracer))
+    }).pipe(
+      Effect.scoped,
+      Effect.provide([BunServices.layer, TestClock.layer()]),
+      Effect.runPromise,
+    )
+
+    const writes = (await readTrace(file)).filter(
+      (record) => record._tag === 'Span' && record.name === 'ThreadStore.write',
+    )
+
+    expect(writes).toMatchObject([
+      { durationMs: 0, status: 'Ok', attributes: { threadId: 'traced', eventCount: 1 } },
+      { durationMs: 0, status: 'Ok', attributes: { threadId: 'traced', eventCount: 2 } },
+      { durationMs: 0, status: 'Failed', attributes: { threadId: 'traced', eventCount: 2 } },
+    ])
+  } finally {
+    await rm(directory, { recursive: true, force: true })
   }
 })
 
