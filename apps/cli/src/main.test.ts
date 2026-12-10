@@ -376,7 +376,9 @@ describe('an image attachment', () => {
       first = await result(
         start(state, cwd, [...flags, '--attach', file, '--attach', file, 'Read the image.']),
       )
+    })
 
+    await withServer(state, env, async () => {
       resumed = await result(start(state, other, ['--thread', threadFrom(first.err), 'Continue.']))
 
       refusedName = await result(
@@ -639,22 +641,24 @@ describe('thread resume', () => {
   let firstInput: ThreadEvent | undefined
   let resumedHistory: ReadonlyArray<ThreadEvent>
 
-  beforeAll(() =>
-    withServer(resumeHome, {}, async () => {
+  beforeAll(async () => {
+    const database = join(resumeHome, '.harness', 'threads.sqlite')
+
+    await withServer(resumeHome, {}, async () => {
       created = await result(
         start(resumeHome, cwd, ['--model', 'claude-opus-5-5', '    first run\n']),
       )
 
       id = threadFrom(created.err)
 
-      const database = join(resumeHome, '.harness', 'threads.sqlite')
-
       firstInput = (await readHistory(database, id)).at(0)
 
       createdPrompt = await readFile(promptFile, 'utf8')
+    })
 
-      await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
+    await writeFile(join(cwd, 'AGENTS.md'), 'Updated project instruction.')
 
+    await withServer(resumeHome, {}, async () => {
       resumed = await result(start(resumeHome, other, ['--thread', id, 'exec-read']))
 
       resumedPrompt = await readFile(promptFile, 'utf8')
@@ -666,8 +670,8 @@ describe('thread resume', () => {
       launches = await readFile(join(resumeHome, 'launches'), 'utf8')
 
       models = await readFile(join(resumeHome, 'models'), 'utf8')
-    }),
-  )
+    })
+  })
 
   test('resumes with the original working directory and project instructions', () => {
     expect(created.code).toBe(0)
