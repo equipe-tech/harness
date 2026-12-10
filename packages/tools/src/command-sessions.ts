@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolContext, ToolStop, ToolStopped } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Context, Deferred, Effect, Layer, Option, Result } from 'effect'
+import { Context, Deferred, Effect, FileSystem, Layer, Option, Result } from 'effect'
 
 import { CommandOutput } from './command-output.ts'
 import { exitCode, launchCommand } from './command-process.ts'
@@ -145,6 +145,9 @@ const randomSessionIdCandidate = () => {
   return (bytes.getUint16(0) & 0x7f_ff) * 2 ** 32 + bytes.getUint32(2)
 }
 
+const cannotStart = (reason: string) =>
+  Effect.fail(new ToolFailure({ message: `Cannot start command: ${reason}` }))
+
 export class CommandSessions extends Context.Service<
   CommandSessions,
   {
@@ -168,6 +171,23 @@ export class CommandSessions extends Context.Service<
       CommandSessions,
       Effect.gen(function* () {
         const env = { ...environment }
+        const fs = yield* FileSystem.FileSystem
+
+        const checkWorkingDirectory = (cwd: string) =>
+          fs.stat(cwd).pipe(
+            Effect.matchEffect({
+              onFailure: (error) =>
+                cannotStart(
+                  error.reason._tag === 'NotFound'
+                    ? `Working directory not found: ${cwd}`
+                    : error.message,
+                ),
+              onSuccess: ({ type }) =>
+                type === 'Directory'
+                  ? Effect.void
+                  : cannotStart(`Working directory is not a directory: ${cwd}`),
+            }),
+          )
 
         const ripgrepDirectory = yield* readVerifiedRipgrepPath.pipe(
           Effect.option,
@@ -230,8 +250,11 @@ export class CommandSessions extends Context.Service<
           context: ToolContext,
           stop?: ToolStop,
         ) {
+          const cwd = resolve(context.workingDirectory, args.workdir ?? '.')
+
+          yield* checkWorkingDirectory(cwd)
+
           const launch = () => {
-            const cwd = resolve(context.workingDirectory, args.workdir ?? '.')
             const output = new CommandOutput()
             const started = performance.now()
             const sessions = byThread.get(context.threadId) ?? new Map<number, Session>()

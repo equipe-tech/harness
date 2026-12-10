@@ -1124,6 +1124,29 @@ test('reads output that straddles the head and tail without truncating it', () =
   })
 })
 
+test('names a missing or non-directory workdir instead of the shell', () =>
+  withDirectory(async (directory) => {
+    await Bun.write(join(directory, 'notes.txt'), '')
+
+    const failures = await run(
+      Effect.gen(function* () {
+        const sessions = yield* CommandSessions
+        const working = { ...context, workingDirectory: directory }
+
+        return yield* Effect.all(
+          ['packages/auth     packages/ledger', 'notes.txt'].map((workdir) =>
+            Effect.flip(sessions.exec({ ...shell, cmd: 'true', workdir }, working)),
+          ),
+        )
+      }),
+    )
+
+    expect(failures.map(({ message }) => message)).toEqual([
+      `Cannot start command: Working directory not found: ${join(directory, 'packages/auth     packages/ledger')}`,
+      `Cannot start command: Working directory is not a directory: ${join(directory, 'notes.txt')}`,
+    ])
+  }))
+
 test('falls back to sh for an unsupported default shell or override', async () => {
   const layer = CommandSessions.layerWithEnvironment({
     ...process.env,
@@ -1157,7 +1180,7 @@ const withRipgrepAvailability = (available: () => boolean) =>
         FileSystem.FileSystem,
         Effect.map(FileSystem.FileSystem, (fs) => ({
           ...fs,
-          stat: (path) => fs.stat(available() ? path : '/no/installed/ripgrep'),
+          stat: (path) => fs.stat(available() || path !== rgPath ? path : '/no/installed/ripgrep'),
         })),
       ).pipe(Layer.provide(BunServices.layer)),
     ),
