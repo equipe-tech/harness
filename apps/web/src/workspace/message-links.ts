@@ -13,26 +13,39 @@ const urlPattern = /(?<![\w@/.-])https?:\/\/[^\s<>"'`]+/gu
 
 const trailingPunctuation = '.,:;!?\'"*~'
 
-const count = (text: string, char: string) => text.split(char).length - 1
+const closingSurplus = (raw: string) => {
+  const surplus = { ')': 0, ']': 0 }
 
-const trimmedUrl = (raw: string) => {
-  let url = raw
-
-  while (url.length > 0) {
-    const last = url.at(-1) ?? ''
-
-    if (last !== '' && trailingPunctuation.includes(last)) {
-      url = url.slice(0, -1)
-    } else if (last === ')' && count(url, ')') > count(url, '(')) {
-      url = url.slice(0, -1)
-    } else if (last === ']' && count(url, ']') > count(url, '[')) {
-      url = url.slice(0, -1)
-    } else {
-      return url
+  for (const char of raw) {
+    if (char === ')' || char === ']') {
+      surplus[char] += 1
+    } else if (char === '(') {
+      surplus[')'] -= 1
+    } else if (char === '[') {
+      surplus[']'] -= 1
     }
   }
 
-  return url
+  return surplus
+}
+
+const trimmedUrl = (raw: string) => {
+  const surplus = closingSurplus(raw)
+  let end = raw.length
+
+  while (end > 0) {
+    const last = raw.charAt(end - 1)
+
+    if ((last === ')' || last === ']') && surplus[last] > 0) {
+      surplus[last] -= 1
+    } else if (!trailingPunctuation.includes(last)) {
+      break
+    }
+
+    end -= 1
+  }
+
+  return raw.slice(0, end)
 }
 
 const withReferences = (text: string): ReadonlyArray<MessageLinkPart> =>

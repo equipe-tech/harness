@@ -46,11 +46,13 @@ test('keeps emails, packages, file names, plain numbers, hex words and URL fragm
   expect(shown(text)).toEqual([text])
 })
 
-test('keeps balanced parentheses inside a URL', () => {
-  expect(shown('(https://en.wikipedia.org/wiki/Bun_(software))')).toEqual([
+test('trims excess closing delimiters without removing balanced pairs', () => {
+  const suffix = ')]'.repeat(4000)
+
+  expect(shown(`(https://example.com/a(b)[c]${suffix}.`)).toEqual([
     '(',
-    ['url', 'https://en.wikipedia.org/wiki/Bun_(software)'],
-    ')',
+    ['url', 'https://example.com/a(b)[c]'],
+    `${suffix}.`,
   ])
 })
 
