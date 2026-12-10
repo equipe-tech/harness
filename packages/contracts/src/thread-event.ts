@@ -27,6 +27,7 @@ export const ModelUsage = Schema.Struct({
   output: Schema.Natural,
   cacheRead: Schema.Natural,
   cacheWrite: Schema.Natural,
+  cacheWriteOneHour: Schema.optionalKey(Schema.Natural),
 })
 
 export type ModelUsage = typeof ModelUsage.Type
