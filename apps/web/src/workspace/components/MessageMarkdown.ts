@@ -24,23 +24,6 @@ const alignments: Record<Markdown.Alignment, string | undefined> = {
   Right: 'align-right',
 }
 
-const plainText = (nodes: ReadonlyArray<Markdown.Inline>): string =>
-  nodes
-    .map((node) => {
-      switch (node._tag) {
-        case 'Text':
-        case 'InlineCode':
-          return node.value
-        case 'HardBreak':
-          return ' '
-        case 'Image':
-          return node.alt
-        default:
-          return plainText(node.content)
-      }
-    })
-    .join('')
-
 type Views<M> = Markdown.Views<M, HttpClient.HttpClient>
 
 const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
@@ -50,21 +33,24 @@ const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
     const key = `${scope}-link-${occurrence++}`
     const reference = linkReference(link)
 
-    if (reference !== undefined) {
+    const title = Option.getOrUndefined(link.title)
+
+    if (reference !== undefined || isGitHubUrl(link.url)) {
       return GitHubLink(h, {
         key,
-        props: { thread, label: plainText(link.content), source: { _tag: 'Reference', reference } },
+        props: {
+          thread,
+          title,
+          source:
+            reference === undefined
+              ? { _tag: 'Url', url: link.url }
+              : { _tag: 'Reference', reference },
+        },
+        slots: { label: content },
       })
     }
 
-    if (isGitHubUrl(link.url)) {
-      return GitHubLink(h, {
-        key,
-        props: { thread, label: plainText(link.content), source: { _tag: 'Url', url: link.url } },
-      })
-    }
-
-    return externalLink(h, link.url, content, Option.getOrUndefined(link.title))
+    return externalLink(h, link.url, content, title)
   }
 }
 

@@ -148,15 +148,15 @@ const cardContent = (
     : h.p.class('github-card-status').children('Loading…')
 }
 
-const linkElement = (h: H, url: string, label: string) =>
-  h.a
-    .class('message-link')
-    .attrs({ ...outbound, href: url })
-    .children(gitHubMark(h), label)
-
 const GitHubLinkNoDeps = Html.component({
   name: 'GitHubLink',
-  props: Schema.Struct({ thread: ThreadId, label: Schema.String, source: GitHubLinkSource }),
+  props: Schema.Struct({
+    thread: ThreadId,
+    label: Schema.optionalKey(Schema.String),
+    title: Schema.optional(Schema.String),
+    source: GitHubLinkSource,
+  }),
+  slots: ['label'],
   model: Schema.Struct({ open: Schema.Boolean }),
   message: GitHubLinkMessage,
   queries: {
@@ -184,13 +184,19 @@ const GitHubLinkNoDeps = Html.component({
   },
   view: (h, { open }) => {
     const link = resolvedLink(h.props.source, h.queries.remote)
+    const label = h.props.label ?? h.slots.label
 
     if (link === undefined) {
-      return h.span.children(h.props.label)
+      return h.span.children(label)
     }
 
+    const anchor = h.a
+      .class('message-link')
+      .attrs({ ...outbound, href: link.url, title: h.props.title })
+      .children(gitHubMark(h), label)
+
     if (link.target === undefined) {
-      return linkElement(h, link.url, h.props.label)
+      return anchor
     }
 
     return PreviewCard(h, {
@@ -204,7 +210,7 @@ const GitHubLinkNoDeps = Html.component({
       view: (previewCard) =>
         h.span.class('github-link').children(
           previewCard.trigger({
-            element: linkElement(h, link.url, h.props.label),
+            element: anchor,
             delay: 350,
             closeDelay: 150,
           }),
