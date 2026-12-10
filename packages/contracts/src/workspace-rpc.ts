@@ -3,6 +3,7 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import { Checkout, ProjectCheckout } from './checkout.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
+import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
 import { CloneProgress, CloneRepository, GitHubRepositoryList } from './github-repositories.ts'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
@@ -223,8 +224,6 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
 
 export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 
-export { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
-
 export { hasInputContent, SubmitThreadInput, threadInputLength } from './thread-input.ts'
 
 export { ThreadLocation, threadTitleLimit } from './thread-organization.ts'
@@ -352,6 +351,16 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetGitHubStatus', { success: GitHubStatus, error: WorkspaceError }),
   Rpc.make('ListGitHubRepositories', { success: GitHubRepositoryList, error: WorkspaceError }),
   Rpc.make('ListGitHubOrganizations', { success: GitHubOrganizations, error: WorkspaceError }),
+  Rpc.make('GetThreadGitHubRemote', {
+    payload: { id: ThreadId },
+    success: Schema.NullOr(GitHubRemote),
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetGitHubPreview', {
+    payload: GitHubTarget,
+    success: GitHubPreview,
+    error: WorkspaceError,
+  }),
   Rpc.make('InspectProjectTarget', {
     payload: { path: FolderPath },
     success: ProjectTarget,

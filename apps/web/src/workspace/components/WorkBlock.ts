@@ -1,3 +1,4 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
@@ -79,7 +80,13 @@ const noteRow = <M>(h: Html.H<M>, sequence: number, name: IconName, text: string
     .class('step')
     .children(h.span.class('step-glyph').children(icon(h, name)), stepLabel(h, text, target))
 
-const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean, worker: boolean) => {
+const stepRow = <M>(
+  h: Html.H<M>,
+  thread: ThreadId,
+  step: WorkStep,
+  active: boolean,
+  worker: boolean,
+) => {
   switch (step._tag) {
     case 'Tool':
       return toolRow(h, step, active, worker)
@@ -92,7 +99,10 @@ const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean, worker: boole
           stepLabel(h, 'A worker asked', step.text, true),
         )
     case 'Thought':
-      return Thought(h, { key: String(step.sequence), props: { text: step.text } })
+      return Thought(h, {
+        key: `thought-${thread}-${step.sequence}`,
+        props: { text: step.text },
+      })
     case 'Retry':
       return noteRow(h, step.sequence, 'retry', retryText(step))
     case 'Compaction':
@@ -102,7 +112,13 @@ const stepRow = <M>(h: Html.H<M>, step: WorkStep, active: boolean, worker: boole
   }
 }
 
-export const workBlock = <M>(h: Html.H<M>, work: Work, active: boolean, worker: boolean) =>
+export const workBlock = <M>(
+  h: Html.H<M>,
+  thread: ThreadId,
+  work: Work,
+  active: boolean,
+  worker: boolean,
+) =>
   h.details
     .key(`work-${work.sequence}`)
     .class('work')
@@ -114,5 +130,5 @@ export const workBlock = <M>(h: Html.H<M>, work: Work, active: boolean, worker: 
       h.ol
         .class('work-steps')
         .attr('aria-label', 'Steps')
-        .children(work.steps.map((step) => stepRow(h, step, active, worker))),
+        .children(work.steps.map((step) => stepRow(h, thread, step, active, worker))),
     )

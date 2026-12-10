@@ -25,6 +25,7 @@ import {
   verifySession,
 } from './browser-session.ts'
 import { GitHubConnection } from './github-connection.ts'
+import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
 import { ProjectCreation } from './project-creation.ts'
@@ -43,7 +44,7 @@ const web = new URL('../../web/', import.meta.url)
 const headers = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: https://avatars.githubusercontent.com; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 }
@@ -181,6 +182,7 @@ type ServeOptions = {
   readonly accounts?: Layer.Layer<ProviderAccounts>
   readonly github?: Layer.Layer<GitHubConnection>
   readonly repositories?: Layer.Layer<GitHubRepositories>
+  readonly previews?: Layer.Layer<GitHubPreviews>
   readonly projects?: Layer.Layer<ProjectCreation>
   readonly socket?: string
 }
@@ -199,6 +201,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
     repositories:
       options.repositories ?? GitHubRepositories.readOnly({ listedAt: 0, repositories: [] }),
+    previews: options.previews ?? GitHubPreviews.readOnly,
     projects: choose(options.projects, ProjectCreation.readOnly),
   }
 }
@@ -258,6 +261,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         accounts,
         github,
         repositories,
+        layers.previews,
         layers.projects,
       ]),
       Layer.provideMerge(execution),

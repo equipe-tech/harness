@@ -1,6 +1,13 @@
-import { commandProcessSpan, serverStallSpan, TraceLine } from '@harness/contracts/server-trace'
+import {
+  commandProcessSpan,
+  modelResponseSpan,
+  serverStallSpan,
+  TraceLine,
+} from '@harness/contracts/server-trace'
 import type { ChildGroup, SpanRecord, TraceRecord } from '@harness/contracts/server-trace'
 import { Option, Schema } from 'effect'
+
+import { tokenTables } from './token-summary.ts'
 
 type VitalsRecord = Extract<TraceRecord, { readonly _tag: 'Vitals' }>
 
@@ -168,11 +175,18 @@ export const summarizeTrace = (
   const spans = records.filter((record) => record._tag === 'Span')
   const vitals = records.filter((record) => record._tag === 'Vitals')
   const commands = spans.filter(({ name }) => name === commandProcessSpan)
+  const tokens = tokenTables(spans.filter(({ name }) => name === modelResponseSpan))
 
   return [
     header,
     '',
     ...spanTable(spans),
+    '',
+    'Tokens by model',
+    ...table(tokens.models.header, tokens.models.rows),
+    '',
+    'Threads by prompt tokens',
+    ...table(tokens.threads.header, tokens.threads.rows),
     '',
     ...commandTable('Command processes by CPU time', commands, cpuMs),
     '',

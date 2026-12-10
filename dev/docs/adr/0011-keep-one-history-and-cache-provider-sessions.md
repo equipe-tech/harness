@@ -40,6 +40,8 @@ The history import depends on CLI behavior that is not documented, so it needs a
 
 2026-12-04: Item 4 applies when the Claude CLI refuses structured import or predates it. Silence is not a refusal. If the CLI takes more than 30 seconds to confirm a history frame or resolve a model alias for signed thinking, the provider retires the process and reports `InactivityTimeout`. The agent loop can retry with a new process under [ADR-0021](0021-retry-transient-model-request-failures.md).
 
+2026-12-10: The server keeps one model provider for each working directory for its whole lifetime. A provider built for each thread ownership retired the parked Claude process when a run ended, so every later run imported the history into a new process. The Claude CLI adds account and date context to the first live prompt of each process, so an import never repeats the prefix of a live process and rewrites the whole prompt cache. A parked process now outlives its run, up to the pool limit of four per working directory and one hour of inactivity.
+
 ## References
 
 - `pi-claude-cli` conversation synchronization: [`docs/CONTEXT-POLICY.md` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/blob/b4102609d865b688cb2885e0c7dd73a3206f9b67/docs/CONTEXT-POLICY.md#conversation-synchronization).

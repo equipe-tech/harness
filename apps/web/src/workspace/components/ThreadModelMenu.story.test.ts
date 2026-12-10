@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadSettingsError } from '@harness/contracts/workspace-rpc'
+import { ThreadSettingsError } from '@harness/contracts/thread-settings'
 import type { NewChat, ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Component, Query } from 'effect/ui'
 import { Story } from 'effect/ui/testing'

@@ -1,9 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
-import {
-  ThreadSettingsError,
-  ThreadSummary,
-  WorkspaceError,
-} from '@harness/contracts/workspace-rpc'
+import { ThreadSettingsError } from '@harness/contracts/thread-settings'
+import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'

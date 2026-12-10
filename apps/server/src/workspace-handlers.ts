@@ -3,6 +3,7 @@ import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contrac
 import { Effect, Layer, Option, Stream } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
+import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
 import { ProjectCreation } from './project-creation.ts'
@@ -31,6 +32,7 @@ export const workspaceHandlers = (live: boolean) =>
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
         const repositories = yield* GitHubRepositories
+        const previews = yield* GitHubPreviews
         const sources = yield* MentionSources
 
         const changed = (id: ThreadId) =>
@@ -76,6 +78,8 @@ export const workspaceHandlers = (live: boolean) =>
           GetGitHubStatus: () => github.status,
           ListGitHubRepositories: () => repositories.list,
           ListGitHubOrganizations: () => repositories.organizations,
+          GetThreadGitHubRemote: ({ id }) => previews.remote(id),
+          GetGitHubPreview: previews.preview,
           InspectProjectTarget: ({ path }) => folders.inspect(path),
           BrowseFolders: ({ path }) => folders.browse(path),
           AddProject: live

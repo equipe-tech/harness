@@ -180,6 +180,37 @@ test('shows saved work while acknowledging it is still pending', async () => {
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('keeps the destination, new-tab target, title and bold label of an assistant GitHub link', async () => {
+  const text = '[**#214**](https://github.com/acme/app/pull/214 "Open pull request")'
+  const link = Locator.inside(transcript, HtmlLocator.role('link', { name: '#214' }))
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        watchThread: () =>
+          liveValue({
+            ...snapshot,
+            timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text, sentAt: null }],
+          }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(link).toHaveAttributes({
+      href: 'https://github.com/acme/app/pull/214',
+      target: '_blank',
+      title: 'Open pull request',
+    })
+
+    yield* play.expect(Locator.inside(link, Locator.tag('strong'))).toHaveText('#214')
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('retries a transient read acknowledgement without another snapshot', async () => {
   const attempts: Array<number> = []
 
