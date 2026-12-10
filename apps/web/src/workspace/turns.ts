@@ -20,8 +20,10 @@ export const isUserMessage = (entry: TimelineEntry): entry is Message =>
 const isAssistantMessage = (entry: TimelineEntry): entry is Message =>
   isMessage(entry) && entry.role === 'Assistant'
 
+const startsTurn = (entry: TimelineEntry) => isUserMessage(entry) || entry._tag === 'RunContinued'
+
 export const turnsOf = (timeline: Timeline) => {
-  const starts = timeline.flatMap((entry, index) => (isUserMessage(entry) ? [index] : []))
+  const starts = timeline.flatMap((entry, index) => (startsTurn(entry) ? [index] : []))
 
   return {
     lead: timeline.slice(0, starts[0] ?? timeline.length),
@@ -29,13 +31,25 @@ export const turnsOf = (timeline: Timeline) => {
   }
 }
 
-export const latestTurn = (timeline: Timeline) => timeline.findLast(isUserMessage)?.sequence ?? 0
+export const latestTurn = (timeline: Timeline) => timeline.findLast(startsTurn)?.sequence ?? 0
 
 const preview = (text: string) => text.replaceAll(/\s+/gu, ' ').trim().slice(0, previewLength)
 
+const promptPreview = (prompt: TimelineEntry) => {
+  if (prompt._tag === 'RunContinued') {
+    return 'Run continued.'
+  }
+
+  return isUserMessage(prompt)
+    ? preview(prompt.text) || preview((prompt.attachments ?? []).map(({ name }) => name).join(', '))
+    : undefined
+}
+
 export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>
   turnsOf(timeline).turns.flatMap(([prompt, ...rest]) => {
-    if (prompt === undefined || !isUserMessage(prompt)) {
+    const text = prompt === undefined ? undefined : promptPreview(prompt)
+
+    if (prompt === undefined || text === undefined) {
       return []
     }
 
@@ -44,9 +58,7 @@ export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>
     return [
       {
         sequence: prompt.sequence,
-        prompt:
-          preview(prompt.text) ||
-          preview((prompt.attachments ?? []).map(({ name }) => name).join(', ')),
+        prompt: text,
         reply: reply === undefined ? null : preview(reply.text),
       },
     ]
