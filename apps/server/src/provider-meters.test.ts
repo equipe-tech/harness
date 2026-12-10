@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { estimateContext } from '@harness/agent-loop/history-compaction'
+import { compactionWindow, estimateContext } from '@harness/agent-loop/history-compaction'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -442,7 +442,7 @@ test('keeps the latest observed quotas across responses without quota data', asy
   expect(switchedDraft.meters).toBeUndefined()
   expect(switchedBound.meters?.quota).toEqual(expected.Codex)
   expect(runs.map(({ first }) => first.provider)).toEqual(['Codex', 'Claude'])
-  expect(runs.map(({ later }) => later.meters?.context)).toEqual([8, 6])
+  expect(runs.map(({ later }) => later.meters?.context)).toEqual([9, 6])
 
   for (const { before, first, later, history, model } of runs) {
     const capability = models.find(({ id }) => id === model)
@@ -458,7 +458,7 @@ test('keeps the latest observed quotas across responses without quota data', asy
       tools: tools.coordinator,
     })
 
-    const context = Math.round((tokens * 100) / capability.contextWindow)
+    const context = Math.round((tokens * 100) / compactionWindow(capability))
 
     expect(context).toBeGreaterThan(0)
     expect(before.meters).toBeUndefined()

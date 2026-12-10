@@ -31,6 +31,7 @@ type CompactionInput = {
 }
 
 const triggerFraction = 0.8
+const compactionWindowLimit = 250_000
 const retainedFraction = 0.5
 const summaryFraction = 0.02
 const assumedCharactersPerToken = 4
@@ -173,13 +174,16 @@ const cutCandidates = (
   return earliest && earliest !== latest ? [earliest, latest] : [latest]
 }
 
+export const compactionWindow = (model: Pick<ModelCapability, 'contextWindow'>) =>
+  Math.min(model.contextWindow, compactionWindowLimit)
+
 export const planCompaction = (
   input: CompactionInput,
   context = modelContext(input.events),
 ): Option.Option<HistoryCompaction> => {
   const { events, runId, model, reason, fileOperations } = input
   const { tokens, charactersPerToken } = estimateContext(input, context)
-  const window = model.contextWindow
+  const window = compactionWindow(model)
 
   if (reason === 'Trigger' && tokens < window * triggerFraction) {
     return Option.none()

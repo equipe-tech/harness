@@ -115,6 +115,17 @@ test('leaves the history alone below the trigger', () => {
   expect(plan(sequenced(turns(0, 5, 400)))).toEqual(Option.none())
 })
 
+const measuredHistory = (prompt: number) =>
+  sequenced([
+    ...turns(0, 40, 20_000),
+    ...turn(40, 10, { input: 0, output: 1000, cacheRead: prompt, cacheWrite: 1000 }),
+  ])
+
+test('compacts a large-window model once its context passes the compaction window', () => {
+  expect(Option.isSome(plan(measuredHistory(150_000), 'Trigger', 1_000_000))).toBe(false)
+  expect(Option.isSome(plan(measuredHistory(210_000), 'Trigger', 1_000_000))).toBe(true)
+})
+
 test('commits nothing when the summary is larger than the entries that it replaces', () => {
   expect(plan(sequenced(turns(0, 2, 0)), 'Overflow')).toEqual(Option.none())
 })

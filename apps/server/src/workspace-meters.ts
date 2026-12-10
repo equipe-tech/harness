@@ -1,4 +1,4 @@
-import { estimateContext } from '@harness/agent-loop/history-compaction'
+import { compactionWindow, estimateContext } from '@harness/agent-loop/history-compaction'
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { Quota } from '@harness/contracts/provider-quota'
@@ -47,7 +47,7 @@ export const contextPercent = (
     tools: sources.tools[row.coordinator === null ? 'coordinator' : 'worker'],
   })
 
-  return Math.min(100, Math.round((tokens * 100) / model.contextWindow))
+  return Math.min(100, Math.round((tokens * 100) / compactionWindow(model)))
 }
 
 export const metersFor = (context: number | undefined, quota: Quota | undefined) =>
