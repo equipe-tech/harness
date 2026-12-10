@@ -67,6 +67,12 @@ const numberAttribute = (span: SpanRecord, key: string) => {
 
 const textAttribute = (span: SpanRecord, key: string) => String(span.attributes[key] ?? '-')
 
+const exit = (span: SpanRecord) => {
+  const signal = span.attributes['signal']
+
+  return signal === undefined ? textAttribute(span, 'exitCode') : `signal ${signal}`
+}
+
 const cpuMs = (span: SpanRecord) =>
   numberAttribute(span, 'cpuUserMs') + numberAttribute(span, 'cpuSystemMs')
 
@@ -77,13 +83,14 @@ const commandTable = (
 ) => [
   title,
   ...table(
-    ['CPU', 'PEAK RSS', 'THREAD', 'TOOL CALL', 'CMD'],
+    ['CPU', 'PEAK RSS', 'EXIT', 'THREAD', 'TOOL CALL', 'CMD'],
     commands
       .toSorted((a, b) => rank(b) - rank(a))
       .slice(0, topCommandCount)
       .map((span) => [
         duration(cpuMs(span)),
         mebibytes(numberAttribute(span, 'largestPeakRssBytes')),
+        exit(span),
         textAttribute(span, 'threadId'),
         textAttribute(span, 'toolCallId'),
         textAttribute(span, 'cmd').replaceAll(/\s+/g, ' ').slice(0, commandTextWidth),
