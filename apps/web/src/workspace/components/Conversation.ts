@@ -25,7 +25,7 @@ import { mentionChip } from './MentionChip.ts'
 import type { mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
-import { workBlock } from './WorkBlock.ts'
+import { WorkBlock } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
 const AcknowledgeThreadRead = Mount.make(
@@ -97,7 +97,13 @@ const workView = <M>(h: Html.H<M>, thread: ThreadDetail, work: Work) => {
   const worker = thread.coordinator !== undefined
   const steps = worker ? work.steps : work.steps.filter((step) => !answeredInPlace(step))
 
-  return steps.length > 0 && workBlock(h, thread.id, { ...work, steps }, isActive(thread), worker)
+  return (
+    steps.length > 0 &&
+    WorkBlock(h, {
+      key: `work-${thread.id}-${work.sequence}`,
+      props: { thread: thread.id, work: { ...work, steps }, active: isActive(thread), worker },
+    })
+  )
 }
 
 type Workers = ReadonlyArray<ThreadSummary>

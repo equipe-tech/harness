@@ -1,0 +1,155 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
+
+import { FollowWorkSteps } from '../work-step-scroll.ts'
+import { WorkBlock } from './WorkBlock.ts'
+
+type Work = Extract<TimelineEntry, { _tag: 'Work' }>
+
+const scene = (work: Work) =>
+  HtmlScene.start(WorkBlock, {
+    thread: ThreadId.make('work-list'),
+    work,
+    active: true,
+    worker: false,
+  })
+
+const list = HtmlLocator.role('list', { name: 'Steps' })
+const row = Locator.inside(list, HtmlLocator.role('listitem'))
+const summary = HtmlLocator.role('button', { name: /^Worked/u })
+
+const live = { _tag: 'Work', sequence: 1, open: true, startedAt: 1000, finishedAt: null } as const
+
+const command = {
+  _tag: 'Tool',
+  sequence: 1,
+  kind: 'Command',
+  name: 'exec_command',
+  target: '',
+  status: 'Running',
+  startedAt: 1000,
+  finishedAt: null,
+} as const
+
+test('previews the latest six steps and keeps every step visible after a manual expansion', () => {
+  const recent = [
+    'src/plan.ts',
+    'src/notes.ts',
+    'src/index.ts',
+    'src/audit.ts',
+    'src/fix.ts',
+    'src/checks.ts',
+  ]
+
+  const all = ['src/missing.ts', ...recent]
+
+  const reads = all.map((target, index): WorkStep => ({
+    _tag: 'Tool',
+    sequence: index + 1,
+    kind: 'Read',
+    name: 'read',
+    target,
+    status: index === 0 ? 'Failed' : 'Completed',
+    startedAt: 2000,
+    finishedAt: 3000,
+  }))
+
+  const work = { ...live, steps: reads }
+  const view = scene({ ...live, steps: reads.slice(0, 1) })
+  const rows = () => view.all(row).map((item) => Locator.textOf(item).match(/src\/\w+\.ts/u)?.[0])
+
+  expect(rows()).toEqual(['src/missing.ts'])
+
+  view.props((props) => ({ ...props, work }))
+
+  expect(rows()).toEqual(recent)
+
+  view
+    .expect(HtmlLocator.role('button', { name: /1 failed/u }))
+    .toExist()
+    .click(HtmlLocator.role('button', { name: /show all/iu }))
+
+  expect(rows()).toEqual(all)
+
+  view.expectMount(FollowWorkSteps()).props((props) => ({
+    ...props,
+    active: false,
+    work: { ...work, open: false, finishedAt: 4000 },
+  }))
+
+  expect(rows()).toEqual(all)
+})
+
+test('shows only the group summary on completion unless the user expanded it', () => {
+  const work = { ...live, steps: [command] }
+
+  scene(work)
+    .expect(row)
+    .toHaveText('Running a command')
+    .props((props) => ({
+      ...props,
+      active: false,
+      work: {
+        ...work,
+        open: false,
+        finishedAt: 85_000,
+        steps: [
+          { ...command, status: 'Completed', finishedAt: 84_000 },
+          { ...command, sequence: 2, status: 'Failed', startedAt: 84_000, finishedAt: 85_000 },
+        ],
+      },
+    }))
+    .expect(summary)
+    .toHaveText('Worked for 1m 24s · ran 1 command · 1 failed')
+    .expect(summary)
+    .toHaveAttribute('aria-expanded', 'false')
+    .expect(list)
+    .toBeAbsent()
+})
+
+test('keeps a tool call running after a message closes its work block', () => {
+  scene({ ...live, open: false, finishedAt: 2000, steps: [command] })
+    .click(summary)
+    .expect(row)
+    .toHaveText('Running a command')
+    .props((props) => ({ ...props, active: false }))
+    .expect(row)
+    .toHaveText('Ran a commandinterrupted')
+})
+
+test('shows the question of a worker in the work block of its coordinator', () => {
+  scene({
+    ...live,
+    steps: [{ _tag: 'WorkerQuestion', sequence: 1, text: 'Which helper is the default?' }],
+  })
+    .expect(row)
+    .toHaveText('A worker askedWhich helper is the default?')
+    .expect(HtmlLocator.role('button', { name: 'Got 1 worker question' }))
+    .toExist()
+})
+
+test('shows the line counts of a patch only after the patch completes', () => {
+  const patch = {
+    _tag: 'Tool',
+    kind: 'Edit',
+    name: 'apply_patch',
+    target: 'src/invoices.ts',
+    changes: { added: 2, removed: 1 },
+    startedAt: 1000,
+    finishedAt: 2000,
+  } as const
+
+  scene({
+    ...live,
+    steps: [
+      { ...patch, sequence: 1, status: 'Completed' },
+      { ...patch, sequence: 2, status: 'Interrupted' },
+    ],
+  })
+    .expect(Locator.className('step-changes'))
+    .toHaveText('+2−1')
+})

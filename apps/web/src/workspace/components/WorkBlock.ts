@@ -1,15 +1,19 @@
-import type { ThreadId } from '@harness/contracts/ids'
-import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
-import type { Html } from 'effect/ui/html'
+import { ThreadId } from '@harness/contracts/ids'
+import { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { WorkStep } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
+import { UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
+import { FollowWorkSteps } from '../work-step-scroll.ts'
 import { retryText, toolLabel, workTitle } from '../work-summary.ts'
 import { Thought } from './Thought.ts'
 
-type Work = Extract<TimelineEntry, { _tag: 'Work' }>
+const Work = ThreadDetail.fields.timeline.value.cases.Work
 
 type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 
@@ -112,23 +116,98 @@ const stepRow = <M>(
   }
 }
 
-export const workBlock = <M>(
-  h: Html.H<M>,
+const recentStepCount = 6
+
+const WorkBlockOverride = Schema.Literals(['auto', 'summary', 'full'])
+
+const WorkBlockMessage = UiSchema.TaggedEnum({
+  ChoseView: { override: WorkBlockOverride },
+})
+
+const WorkBlockProps = Schema.Struct({
   thread: ThreadId,
   work: Work,
-  active: boolean,
-  worker: boolean,
-) =>
-  h.details
-    .key(`work-${work.sequence}`)
-    .class('work')
-    .attr('open', work.open && active ? '' : undefined)
+  active: Schema.Boolean,
+  worker: Schema.Boolean,
+})
+
+type H = Html.H<typeof WorkBlockMessage.Type>
+
+const stepsView = (
+  h: H,
+  { thread, work, active, worker }: typeof WorkBlockProps.Type,
+  full: boolean,
+) => {
+  const steps = full ? work.steps : work.steps.slice(-recentStepCount)
+  const scroll = full && steps.length > recentStepCount
+
+  const list = h.ol
+    .key('steps')
+    .id(h.id('work-steps'))
+    .class('work-steps', scroll && 'work-steps-full')
+    .attrs({
+      'aria-label': 'Steps',
+      start: String(work.steps.length - steps.length + 1),
+      tabindex: scroll ? '0' : undefined,
+    })
+    .children(steps.map((step) => stepRow(h, thread, step, active, worker)))
+
+  return scroll && active && work.open ? list.onMount(FollowWorkSteps()) : list
+}
+
+const rangeButton = (h: H, full: boolean, count: number) =>
+  h.button
+    .class('work-range')
+    .attrs({ type: 'button', 'aria-controls': h.id('work-steps'), 'aria-expanded': `${full}` })
+    .on('click', WorkBlockMessage.ChoseView({ override: full ? 'auto' : 'full' }))
+    .children(full ? `Show latest ${recentStepCount} steps` : `Show all ${count} steps`)
+
+const summaryButton = (h: H, title: string, expanded: boolean) =>
+  h.button
+    .class('work-summary')
+    .attrs({
+      type: 'button',
+      'aria-controls': h.id('work-panel'),
+      'aria-expanded': `${expanded}`,
+    })
+    .on('click', WorkBlockMessage.ChoseView({ override: expanded ? 'summary' : 'full' }))
     .children(
-      h.summary
-        .class('work-summary')
-        .children(h.span.class('work-title').children(workTitle(work, active))),
-      h.ol
-        .class('work-steps')
-        .attr('aria-label', 'Steps')
-        .children(work.steps.map((step) => stepRow(h, thread, step, active, worker))),
+      h.span.class('work-disclosure').children(icon(h, expanded ? 'chevronDown' : 'chevronRight')),
+      h.span.class('work-title').children(title),
     )
+
+export const WorkBlock = Html.component({
+  name: 'WorkBlock',
+  props: WorkBlockProps,
+  model: Schema.Struct({ override: WorkBlockOverride }),
+  message: WorkBlockMessage,
+}).make({
+  init: () => ({ override: 'auto' }),
+  update: {
+    ChoseView: ($, { override }) => $.evolve({ override }),
+  },
+  view: (h, { override }) => {
+    const { work, active } = h.props
+    const live = work.open && active
+    const view = override === 'auto' ? (live ? 'recent' : 'summary') : override
+    const expanded = view !== 'summary'
+    const full = view === 'full'
+
+    return h.div
+      .class('work')
+      .attrs({ 'data-view': view, 'data-live': live ? '' : undefined })
+      .children(
+        summaryButton(h, workTitle(work, active), expanded),
+        h.div
+          .id(h.id('work-panel'))
+          .attr('hidden', expanded ? undefined : '')
+          .children(
+            expanded &&
+              live &&
+              work.steps.length > recentStepCount &&
+              rangeButton(h, full, work.steps.length),
+            expanded && stepsView(h, h.props, full),
+          ),
+      )
+  },
+})
