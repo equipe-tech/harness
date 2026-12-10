@@ -304,6 +304,25 @@ const uploaded = (name: string, hex: string) => ({
   name,
 })
 
+test('hides Continue while the only image of a blank draft uploads', () => {
+  const image = png('chart.png')
+
+  scene({ ...cancelledThread, imageInput: true })
+    .expectMount(editor(emptyMessage, false, true))
+    .expect(continueRun)
+    .toBeDisabled(false)
+    .change(add, { files: [image] })
+    .expectMount(PreviewImage({ file: image }))
+    .expectExact(UploadImage)
+    .expect(continueRun)
+    .toBeAbsent()
+    .resolve(UploadImage, uploaded(image.name, 'e'))
+    .expect(continueRun)
+    .toBeAbsent()
+    .expect(send)
+    .toBeDisabled(false)
+})
+
 test('attaches images up to the limit of four and names each rejection', () => {
   const kept = [png('1.png'), png('2.png'), new File(['image'], '3.png'), png('4.png')]
   const extra = png('5.png')
