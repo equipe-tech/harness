@@ -1,4 +1,4 @@
-# ADR-0052: Preview GitHub links through the gh CLI
+# ADR-0054: Preview GitHub links through the gh CLI
 
 **Date:** 2026-12-10
 

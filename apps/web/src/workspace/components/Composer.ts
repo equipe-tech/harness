@@ -249,6 +249,17 @@ export const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
     .on('click', () => stop.stop?.())
     .children(icon(h, 'stop'))
 
+const continueButton = <M>(h: Html.H<M>, send: Send) =>
+  h.button
+    .class(buttonClass({ iconOnly: true }), 'send continue')
+    .attrs({
+      type: 'submit',
+      'aria-label': send.sending ? 'Continuing run' : 'Continue run',
+      'aria-busy': `${send.sending}`,
+    })
+    .disabled(send.disabled)
+    .children(icon(h, 'play'))
+
 type Frame<M, R = never> = {
   readonly label: string
   readonly drawer: Drawer<M> | undefined
@@ -288,6 +299,7 @@ export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
 type Controls<M> = {
   readonly message: MessageDraft
   readonly blocked: boolean
+  readonly continuation: { readonly blocked: boolean } | undefined
   readonly sending: boolean
   readonly running: boolean
   readonly stopping: boolean
@@ -309,6 +321,33 @@ type Controls<M> = {
 
 export const modelEditable = (thread: ThreadDetail) =>
   thread.runId === undefined && thread.status !== 'Running'
+
+const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
+  if (controls.running) {
+    return [stopButton(h, { stopping: controls.stopping, primary: true, stop: controls.stop })]
+  }
+
+  const stoppable =
+    controls.stop !== undefined &&
+    !hasInputContent(controls.message.text, attachmentIds(controls.images).length) &&
+    !controls.sending
+
+  const stop = stoppable
+    ? stopButton(h, { stopping: controls.stopping, primary: false, stop: controls.stop })
+    : undefined
+
+  if (
+    controls.continuation !== undefined &&
+    !hasInputContent(controls.message.text, controls.images.images.length)
+  ) {
+    return [
+      stop,
+      continueButton(h, { sending: controls.sending, disabled: controls.continuation.blocked }),
+    ]
+  }
+
+  return [stop ?? sendButton(h, { sending: controls.sending, disabled: controls.blocked })]
+}
 
 const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlots<M>) =>
   composerFrame(h, {
@@ -382,21 +421,7 @@ const liveComposer = <M>(
           },
         }),
         controls.images,
-        [
-          controls.running ||
-          (controls.stop !== undefined &&
-            !hasInputContent(controls.message.text, attachmentIds(controls.images).length) &&
-            !controls.sending)
-            ? stopButton(h, {
-                stopping: controls.stopping,
-                primary: controls.running,
-                stop: controls.stop,
-              })
-            : sendButton(h, {
-                sending: controls.sending,
-                disabled: controls.blocked,
-              }),
-        ],
+        composerActions(h, controls),
       ),
     ],
     context: undefined,

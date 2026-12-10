@@ -174,6 +174,27 @@ const unobservedRunFailure = (live: boolean | null): NonNullable<ThreadStatus['f
 const runIsObserved = (events: ReadonlyArray<ThreadEvent>, runId: RunId, live: boolean | null) =>
   live === true || projectPendingCalls(events, runId).length > 0
 
+const continuableStatus = ({ status, failure }: Pick<ThreadStatus, 'status' | 'failure'>) =>
+  status === 'Failed' && failure?.reason !== 'RunActivityUnavailable'
+
+export const projectStopSequence = (
+  events: ReadonlyArray<ThreadEvent>,
+  status: Pick<ThreadStatus, 'status' | 'failure'>,
+): Pick<ThreadDetail, 'stopSequence'> => {
+  const last = events.findLast(isRunLifecycleEvent)
+
+  if (
+    last === undefined ||
+    events.some((event) => event._tag === 'InputQueued' && event.sequence > last.sequence)
+  ) {
+    return {}
+  }
+
+  const cancelled = last._tag === 'RunCancelled' && status.status !== 'Running'
+
+  return cancelled || continuableStatus(status) ? { stopSequence: last.sequence } : {}
+}
+
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,
   readSequence: number,

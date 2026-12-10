@@ -59,7 +59,7 @@ const views = <M>(thread: ThreadId, scope: string): Partial<Views<M>> => ({
   Image: (h, { url, alt }) => h.a.attrs({ ...outbound, href: url }).children(alt || url),
   CodeBlock: (h, { language, value }, occurrence) =>
     CodeBlock(h, {
-      key: `code-${occurrence}`,
+      key: `code-${scope}-${occurrence}`,
       props: { language: Option.getOrNull(language), code: value },
     }),
   ListItem: (h, { checked }, blocks) =>
@@ -89,4 +89,6 @@ const views = <M>(thread: ThreadId, scope: string): Partial<Views<M>> => ({
 export const messageMarkdown = <M>(h: Html.H<M>, thread: ThreadId, scope: string, text: string) =>
   h.div
     .class('markdown')
-    .children(Markdown.viewBlocks(h, parsedMessage(text), { views: views(thread, scope) }))
+    .children(
+      Markdown.viewBlocks(h, parsedMessage(text), { views: views(thread, `${thread}-${scope}`) }),
+    )

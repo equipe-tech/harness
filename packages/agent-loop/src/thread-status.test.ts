@@ -4,7 +4,7 @@ import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
-import { projectThreadStatus } from './thread-status.ts'
+import { projectStopSequence, projectThreadStatus } from './thread-status.ts'
 
 const runId = RunId.make('original-run')
 const newRun = RunId.make('next-run')
@@ -189,4 +189,54 @@ const cases: ReadonlyArray<Case> = [
 
 test.each(cases)('%s', (_name, history, readSequence, live, expected) => {
   expect(projectThreadStatus(history, readSequence, live)).toEqual(expected)
+})
+
+const runActivityUnavailable = {
+  reason: 'RunActivityUnavailable',
+  message: 'Could not check whether the run is still active.',
+} as const
+
+type StopCase = readonly [
+  name: string,
+  history: ReadonlyArray<ThreadEvent>,
+  status: Pick<ThreadDetail, 'status' | 'failure'>,
+  expected: Pick<ThreadDetail, 'stopSequence'>,
+]
+
+const stopCases: ReadonlyArray<StopCase> = [
+  ['a cancelled run can continue', [accepted, cancelled], { status: 'Idle' }, { stopSequence: 7 }],
+  [
+    'a paused run can continue',
+    [accepted, paused],
+    { status: 'Failed', failure },
+    { stopSequence: 6 },
+  ],
+  [
+    'a failed end can continue',
+    [accepted, failed],
+    { status: 'Failed', failure },
+    { stopSequence: 7 },
+  ],
+  [
+    'a paused run that later ends successfully cannot continue',
+    [accepted, paused, ended],
+    { status: 'Done' },
+    {},
+  ],
+  [
+    'input queued after a stop takes its place',
+    [accepted, cancelled, queued],
+    { status: 'Idle' },
+    {},
+  ],
+  [
+    'an unconfirmed run activity cannot continue',
+    [accepted],
+    { status: 'Failed', failure: runActivityUnavailable },
+    {},
+  ],
+]
+
+test.each(stopCases)('%s', (_name, history, status, expected) => {
+  expect(projectStopSequence(history, status)).toEqual(expected)
 })

@@ -129,6 +129,9 @@ export const Stop = Schema.Struct({
 
 export const idleStop = { runId: null, sending: false, error: null }
 
+export const stopBlocksRun = (stop: typeof Stop.Type, runId: RunId | undefined) =>
+  stop.sending || (stop.error === null && stop.runId === runId)
+
 export const AppModel = Schema.Struct({
   view: SidebarView,
   sidebarNow: Schema.NullOr(Schema.Number),

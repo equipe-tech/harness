@@ -41,7 +41,7 @@ test('rejects truncated arguments on tool block close without emitting a call', 
 test('reconstructs fragmented tool arguments by block index and merges sampling usage', () => {
   expect(
     run([
-      '{"type":"stream_event","extra":true,"event":{"type":"message_start","message":{"usage":{"input_tokens":11,"cache_read_input_tokens":12,"cache_creation_input_tokens":13}}}}',
+      '{"type":"stream_event","extra":true,"event":{"type":"message_start","message":{"usage":{"input_tokens":11,"cache_read_input_tokens":12,"cache_creation_input_tokens":13,"cache_creation":{"ephemeral_5m_input_tokens":4,"ephemeral_1h_input_tokens":9}}}}}',
       '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_first","name":"first"}}}',
       '{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_second","name":"second"}}}',
       String.raw`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"partial_json":"{\"n\":"}}}`,
@@ -77,7 +77,7 @@ test('reconstructs fragmented tool arguments by block index and merges sampling 
       _tag: 'ResponseEnded',
       stopReason: 'ToolUse',
       unfinished: false,
-      usage: { input: 11, output: 14, cacheRead: 12, cacheWrite: 13 },
+      usage: { input: 11, output: 14, cacheRead: 12, cacheWrite: 13, cacheWriteOneHour: 9 },
     },
   ])
 })

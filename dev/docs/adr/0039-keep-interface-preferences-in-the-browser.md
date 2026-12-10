@@ -45,4 +45,4 @@ A closed page never announces a thread, because the browser announces only while
 
 ## Notes
 
-- 2026-12-10: [ADR-0052](0052-preview-github-links-through-the-gh-cli.md) adds `https://avatars.githubusercontent.com` to `img-src` for GitHub avatars. The background image still never leaves the browser.
+- 2026-12-10: [ADR-0054](0054-preview-github-links-through-the-gh-cli.md) adds `https://avatars.githubusercontent.com` to `img-src` for GitHub avatars. The background image still never leaves the browser.

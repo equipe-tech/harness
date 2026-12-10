@@ -156,6 +156,7 @@ const TimelineEntry = Schema.TaggedUnion({
     cause: Schema.Literals(['Cancelled', 'Paused', 'Failed']),
     reason: Schema.optionalKey(RunFailure.fields.reason),
   },
+  RunContinued: { sequence: ThreadSequence },
 })
 
 export type TimelineEntry = typeof TimelineEntry.Type
@@ -178,6 +179,7 @@ export const ThreadDetail = Schema.Struct({
   sequence: Schema.Natural,
   runId: Schema.optionalKey(RunId),
   runStartedAt: RecordedAt,
+  stopSequence: Schema.optionalKey(ThreadSequence),
   failure: Schema.optionalKey(ThreadFailure),
   pendingQuestion: Schema.optionalKey(PendingQuestion),
   meters: Schema.optionalKey(

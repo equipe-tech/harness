@@ -47,3 +47,40 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
     contextPercent({ ...row, coordinator: ThreadId.make('coordinator') }, history, sources),
   ]).toEqual([61, 37])
 })
+
+test('measures the context of a large-window model against its compaction window', () => {
+  const models: MeterSources['models'] = [
+    {
+      id: 'large',
+      name: 'Fixture',
+      provider: 'Claude',
+      thinkingLevels: ['low'],
+      speeds: ['standard'],
+      imageInput: false,
+      contextWindow: 1_000_000,
+    },
+  ]
+
+  const sources: MeterSources = {
+    models,
+    tools: { coordinator: [], worker: [] },
+    accounts: Effect.succeed([]),
+  }
+
+  const history: ReadonlyArray<ThreadEvent> = [
+    {
+      _tag: 'ResponseEnded',
+      runId: RunId.make('run'),
+      responseId: ResponseId.make('response'),
+      model: 'large',
+      usage: { input: 0, output: 0, cacheRead: 250_000, cacheWrite: 0 },
+      promptCharacters: 0,
+      sequence: 1,
+      recordedAt: null,
+    },
+  ]
+
+  expect(
+    contextPercent({ model: 'large', systemPrompt: '', coordinator: null }, history, sources),
+  ).toBe(50)
+})

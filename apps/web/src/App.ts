@@ -44,7 +44,7 @@ import {
   threadStatusSubscription,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
-import { AppMessage, idleStop, initialModel } from './app-state.ts'
+import { AppMessage, idleStop, initialModel, stopBlocksRun } from './app-state.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
@@ -54,12 +54,7 @@ import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { threadStatuses } from './settings/thread-alerts.ts'
-import {
-  addedImages,
-  attachmentIds,
-  failedImage,
-  removedImage,
-} from './workspace/attachment-draft.ts'
+import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import {
@@ -75,7 +70,8 @@ import {
   GetThreadDeletion,
   openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
-import { submittedMentions, uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
+import { draftSubmission } from './workspace/draft-submission.ts'
+import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import {
@@ -87,12 +83,7 @@ import {
   startedRailResize,
   toggledRail,
 } from './workspace/sidebar-rail.ts'
-import {
-  blankDraft,
-  draftBlocked,
-  retriedThreadInput,
-  updateDraft,
-} from './workspace/thread-draft.ts'
+import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { ownsDrag } from './workspace/width-drag.ts'
 import {
@@ -201,20 +192,22 @@ export const AppNoDeps = AppDef.make({
       const thread = $.queries.thread
       const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
 
-      if (draftBlocked(draft, running || $.model.settingsSaves[id]?.saving === true)) {
+      const detail =
+        AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined
+
+      const submission = draftSubmission(draft, {
+        id,
+        inputId: newInputId,
+        busy: running || $.model.settingsSaves[id]?.saving === true,
+        stopping: stopBlocksRun($.model.stops[id] ?? idleStop, detail?.runId),
+        thread: detail,
+      })
+
+      if (submission === undefined) {
         return $.model
       }
 
-      const mentions = submittedMentions(draft)
-
-      const input = retriedThreadInput(draft.submitted, {
-        id,
-        inputId: newInputId,
-        text: draft.message.text,
-        ...(draft.images.length > 0 && { attachmentIds: attachmentIds(draft) }),
-        ...(mentions.length > 0 && { mentions }),
-      })
-
+      const { input, continuedStop } = submission
       const { inputId } = input
 
       return $.evolve({
@@ -225,8 +218,9 @@ export const AppNoDeps = AppDef.make({
             sending: true,
             error: null,
             uploadErrors: [],
+            continuedStop,
           })),
-        stops: (stops) => ({ ...stops, [id]: idleStop }),
+        stops: (stops) => (stops[id]?.error ? { ...stops, [id]: idleStop } : stops),
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(
         SendThreadInput.make(input).pipe(
@@ -239,8 +233,13 @@ export const AppNoDeps = AppDef.make({
     },
     AcceptedDraft: ($, { id, inputId }) =>
       $.evolve({
-        drafts: (drafts) =>
-          drafts[id]?.submitted?.inputId === inputId ? { ...drafts, [id]: blankDraft } : drafts,
+        drafts: (drafts) => {
+          const draft = drafts[id]
+
+          return draft?.submitted?.inputId === inputId
+            ? { ...drafts, [id]: { ...blankDraft, continuedStop: draft.continuedStop } }
+            : drafts
+        },
       }),
     RejectedDraft: ($, { id, inputId, reason }) =>
       $.evolve({
@@ -248,14 +247,15 @@ export const AppNoDeps = AppDef.make({
           const draft = drafts[id]
 
           return draft?.submitted?.inputId === inputId
-            ? { ...drafts, [id]: { ...draft, sending: false, error: reason } }
+            ? { ...drafts, [id]: { ...draft, sending: false, error: reason, continuedStop: null } }
             : drafts
         },
       }),
     RequestedStop: requestedStop,
     StoppedRun: ($, { id, runId }) =>
       $.evolve({
-        stops: (stops) => (stops[id]?.runId === runId ? { ...stops, [id]: idleStop } : stops),
+        stops: (stops) =>
+          stops[id]?.runId === runId ? { ...stops, [id]: { ...idleStop, runId } } : stops,
       }),
     FailedStop: ($, { id, runId, reason }) =>
       $.evolve({

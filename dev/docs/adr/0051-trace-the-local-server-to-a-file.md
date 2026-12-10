@@ -31,7 +31,7 @@ The server owns every execution, as [ADR-0003](0003-run-agents-through-one-local
 | Span | Attributes |
 | --- | --- |
 | `ToolPipeline.call` | `tool`, `threadId`, `runId`, `toolCallId`, `nested`, `outcome` |
-| `Model.response` | `provider`, `model`, `threadId`, `runId`, `firstEventMs`, `outcome`, and on a response end `stopReason` and the four token counts |
+| `Model.response` | `provider`, `model`, `threadId`, `runId`, `firstEventMs`, `outcome`, and on a response end `stopReason`, the four token counts, and `cacheWriteOneHourTokens` when the provider reports the one-hour part of the cache write |
 | `Command.process` | `threadId`, `toolCallId`, `pid`, `cmd` (200 characters), `cwd`, `tty`, `exitCode` or `signal`, `cpuUserMs`, `cpuSystemMs`, `largestPeakRssBytes` |
 | `Server.stall` | `lagMs`, `rssBytes`, `heapUsedBytes`, `loadAverage` |
 

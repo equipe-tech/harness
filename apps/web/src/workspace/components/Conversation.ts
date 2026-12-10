@@ -96,7 +96,7 @@ const workView = <M>(h: Html.H<M>, thread: ThreadDetail, work: Work) => {
   const worker = thread.coordinator !== undefined
   const steps = worker ? work.steps : work.steps.filter((step) => !answeredInPlace(step))
 
-  return steps.length > 0 && workBlock(h, { ...work, steps }, isActive(thread), worker)
+  return steps.length > 0 && workBlock(h, thread.id, { ...work, steps }, isActive(thread), worker)
 }
 
 type Workers = ReadonlyArray<ThreadSummary>
@@ -159,7 +159,7 @@ const userText = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry
 
     return 'mention' in part
       ? mentionView(h, thread, workers, entry, part)
-      : linkView(h, thread, `${entry.sequence}-link-${index}`, part)
+      : linkView(h, thread, `${thread.id}-${entry.sequence}-link-${index}`, part)
   })
 
 const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry: Message) => {
@@ -205,6 +205,8 @@ const entryView = <M>(
         .class('run-stop')
         .attr('data-cause', entry.cause)
         .children(runStopText(entry))
+    case 'RunContinued':
+      return h.p.key(String(entry.sequence)).class('run-continue').children('Run continued.')
     case 'Message':
       return entry.role === 'Assistant'
         ? messageMarkdown(h, thread.id, String(entry.sequence), entry.text)

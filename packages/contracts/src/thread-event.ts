@@ -27,6 +27,7 @@ export const ModelUsage = Schema.Struct({
   output: Schema.Natural,
   cacheRead: Schema.Natural,
   cacheWrite: Schema.Natural,
+  cacheWriteOneHour: Schema.optionalKey(Schema.Natural),
 })
 
 export type ModelUsage = typeof ModelUsage.Type
@@ -101,6 +102,7 @@ export const ThreadEventData = Schema.Union([
     attachments: InputAttachments,
     mentions: Mentions,
     account: Schema.optionalKey(Schema.NonEmptyString),
+    continuation: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
   Schema.TaggedStruct('InputWithdrawn', { inputId: InputId }),

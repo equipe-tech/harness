@@ -112,6 +112,31 @@ test('clips a long request before its worker note so the note and the closing te
   ])
 })
 
+test('keeps an accepted continuation as a run note instead of an empty request', () => {
+  const continued: ReadonlyArray<ThreadEvent> = (
+    [
+      {
+        _tag: 'InputQueued',
+        attachments: [],
+        mentions: [],
+        inputId,
+        text: '',
+        delivery: 'Interrupt',
+        continuation: true,
+      },
+      { _tag: 'InputAccepted', inputId, runId },
+    ] satisfies ReadonlyArray<ThreadEventData>
+  ).map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null }))
+
+  expect(compileSummary({ ...summarized, events: continued, from: 1, until: 3 }).excerpts).toEqual([
+    {
+      category: 'RunNote',
+      source: 1,
+      text: 'The user asked you to continue. Pick up the work where the last run stopped.',
+    },
+  ])
+})
+
 const fileOperations = ({ name, arguments: input }: { name: string; arguments: unknown }) =>
   typeof input === 'string'
     ? [{ operation: name === 'read' ? ('Read' as const) : ('Changed' as const), path: input }]

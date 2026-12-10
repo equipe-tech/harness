@@ -38,11 +38,19 @@ type Transition = {
 
 const noUsage: ModelUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 
+const readOneHourWrite = (usage: WireUsage | null | undefined, previous: ModelUsage) => {
+  const cacheWriteOneHour =
+    usage?.cache_creation?.ephemeral_1h_input_tokens ?? previous.cacheWriteOneHour
+
+  return cacheWriteOneHour === undefined ? {} : { cacheWriteOneHour }
+}
+
 export const readUsage = (usage: WireUsage | null | undefined, previous = noUsage): ModelUsage => ({
   input: usage?.input_tokens ?? previous.input,
   output: usage?.output_tokens ?? previous.output,
   cacheRead: usage?.cache_read_input_tokens ?? previous.cacheRead,
   cacheWrite: usage?.cache_creation_input_tokens ?? previous.cacheWrite,
+  ...readOneHourWrite(usage, previous),
 })
 
 export const startResponse = (model?: string): ResponseState => ({
