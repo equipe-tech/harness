@@ -158,6 +158,8 @@ const describe = (
   )
 }
 
+const isIdentifier = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name)
+
 const describeType = (
   type: Schema.Json | undefined,
   properties: Schema.Json | undefined,
@@ -177,7 +179,7 @@ const describeType = (
 
       const keys = new Set(Array.isArray(required) ? required : [])
 
-      return `{ ${fields.map(([key, field]) => `${JSON.stringify(key)}${keys.has(key) ? '' : '?'}: ${describe(field)}`).join('; ')} }`
+      return `{ ${fields.map(([key, field]) => `${isIdentifier(key) ? key : JSON.stringify(key)}${keys.has(key) ? '' : '?'}: ${describe(field)}`).join('; ')} }`
     }
     case 'integer':
       return 'number'
@@ -188,15 +190,20 @@ const describeType = (
   }
 }
 
-const declaration = ({ name, description, inputSchema, scriptInputKey }: ToolDefinition) => {
-  const schema = Option.getOrUndefined(object(inputSchema))
-  const definitions = Option.getOrUndefined(object(schema?.$defs))
+const signature = (schema: Schema.Json) =>
+  describe(schema, Option.getOrUndefined(object(Option.getOrUndefined(object(schema))?.$defs)))
 
-  const accessor =
-    /^[\w$]+$/.test(name) && !/^\d/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`
+const declaration = ({
+  name,
+  description,
+  inputSchema,
+  outputSchema,
+  scriptInputKey,
+}: ToolDefinition) => {
+  const accessor = isIdentifier(name) ? `.${name}` : `[${JSON.stringify(name)}]`
 
   return [
-    `tools${accessor}(args: ${scriptInputKey ? 'string | ' : ''}${describe(inputSchema, definitions)}): Promise<unknown>`,
+    `tools${accessor}(args: ${scriptInputKey ? 'string | ' : ''}${signature(inputSchema)}): Promise<${outputSchema === undefined ? 'unknown' : signature(outputSchema)}>`,
     description,
   ].join('\n')
 }
@@ -317,6 +324,7 @@ export const codeModeTools = (
   return [
     defineTool({
       ...execSpec(definitions),
+      outputSchema: Schema.String,
       lockMode: 'none',
       yieldOnStop: true,
       run: ({ code }, { toolCallId }, stop) =>
@@ -341,6 +349,7 @@ export const codeModeTools = (
     }),
     defineTool({
       ...waitSpec,
+      outputSchema: Schema.String,
       lockMode: 'none',
       yieldOnStop: true,
       allowExtraArguments: true,

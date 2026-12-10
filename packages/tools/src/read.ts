@@ -245,6 +245,7 @@ export const read = defineTool({
   description:
     'Read a UTF-8 text file by relative or absolute path. Use offset and limit for line ranges, and lineNumbers to show line numbers. Continue from the offset in a truncated result. A line that fills the byte budget can be returned without a continuation notice.',
   inputSchema: readArguments,
+  outputSchema: Schema.String,
   lockMode: 'shared',
   fileOperations: ({ path }) => [{ operation: 'Read', path: fileIdentity(path) }],
   run: (args, { workingDirectory }) =>

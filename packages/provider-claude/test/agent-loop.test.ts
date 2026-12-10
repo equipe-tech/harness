@@ -46,6 +46,7 @@ const loopLayer = (
         ToolRegistry.layer([
           defineTool({
             ...definition,
+            outputSchema: Schema.Json,
             inputSchema: Schema.Struct({ index: Schema.Int }),
             lockMode: 'shared',
             run: (args) => Effect.succeed({ echoed: args }),

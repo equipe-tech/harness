@@ -74,6 +74,7 @@ const scenario = async () => {
   const look = defineTool({
     name: 'look',
     description: 'Look at a file.',
+    outputSchema: Schema.Json,
     inputSchema: Schema.Struct({ path: Schema.String, rewrite: Schema.optionalKey(Schema.String) }),
     lockMode: 'shared',
     fileOperations: ({ path }) => [{ operation: 'Read', path }],
@@ -200,6 +201,7 @@ test('loads instructions for tool results that a resumed run sends after a resta
   const look = defineTool({
     name: 'look',
     description: 'Look at a file.',
+    outputSchema: Schema.Json,
     inputSchema: Schema.Struct({ path: Schema.String }),
     lockMode: 'shared',
     fileOperations: ({ path }) => [{ operation: 'Read', path }],
@@ -264,6 +266,7 @@ test('sends the instructions again when an overflow compaction cuts their delive
   const look = defineTool({
     name: 'look',
     description: 'Look at a file.',
+    outputSchema: Schema.Json,
     inputSchema: Schema.Struct({ path: Schema.String }),
     lockMode: 'shared',
     fileOperations: ({ path }) => [{ operation: 'Read', path }],
@@ -335,6 +338,7 @@ test('sends instruction files beyond 64 KiB with the next request', async () => 
   const look = defineTool({
     name: 'look',
     description: 'Look at a file.',
+    outputSchema: Schema.Json,
     inputSchema: Schema.Struct({ path: Schema.String }),
     lockMode: 'shared',
     fileOperations: ({ path }) => [{ operation: 'Read', path }],

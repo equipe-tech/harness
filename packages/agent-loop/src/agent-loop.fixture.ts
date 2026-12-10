@@ -141,6 +141,7 @@ export const testTool = (
   defineTool({
     name,
     description: `Run ${name}`,
+    outputSchema: Schema.Json,
     inputSchema: Schema.Record(Schema.String, Schema.Json),
     ...options,
   })

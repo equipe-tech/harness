@@ -47,6 +47,10 @@ The model-facing catalog lists nested signatures and tool descriptions without r
 
 Thread store values through `store` and `load`, and tool convenience helpers from ADR-0014 items 11 and 12, are deferred. Direct work tools remain an explicit comparison profile. A live rename on each provider produced the exact expected files on the first patch attempt. Claude's two JSON `code` values included a multiline patch without an escaping error, but one run is not a comparison of edit error rates.
 
+## Later decision
+
+2026-12-09: Each nested signature in the catalog shows the value that a cell receives, such as `Promise<string>` or the fields of a command result, instead of `Promise<unknown>`. `defineTool` requires an output schema and infers the run result type from it, so a run that returns another type does not compile. Model-only definitions, such as `ask`, have no output schema. Object keys appear without quotes when they are identifiers. Command results no longer carry `chunk_id`, which no script read. The catalog fits the 4,096-byte description that Claude receives over MCP with no bytes to spare, so a new work tool must shorten it first.
+
 ## References
 
 - [ADR-0014](0014-work-through-code-mode.md) and [ADR-0012](0012-run-the-agent-loop-item-by-item.md).

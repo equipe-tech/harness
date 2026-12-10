@@ -117,6 +117,7 @@ test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
     const barrier = defineTool({
       name: 'release',
       description: 'Let the patch proceed.',
+      outputSchema: Schema.Json,
       inputSchema: Schema.Record(Schema.String, Schema.Json),
       lockMode: 'none',
       run: () => signal(release).pipe(Effect.as('released')),
@@ -125,6 +126,7 @@ test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
     const patchEntered = defineTool({
       name: 'entered',
       description: 'Wait until the patch holds its file lock.',
+      outputSchema: Schema.Json,
       inputSchema: Schema.Record(Schema.String, Schema.Json),
       lockMode: 'none',
       run: () => Deferred.await(entered).pipe(Effect.as('entered')),

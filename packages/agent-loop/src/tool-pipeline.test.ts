@@ -55,6 +55,7 @@ const invokeNested = (output: (path: string, context: ToolContext) => ToolOutput
           defineTool({
             name: 'nested',
             description: 'Return fixture output.',
+            outputSchema: Schema.Json,
             inputSchema: Schema.Struct({ path: Schema.String }),
             lockMode: 'none',
             run: ({ path }, context) => Effect.succeed(output(path, context)),
@@ -124,6 +125,7 @@ const yielding = (run: (stop: ToolStop) => Effect.Effect<ToolOutput, ToolStopped
     description: 'Yield after committing a fixture operation.',
     lockMode: 'exclusive',
     yieldOnStop: true,
+    outputSchema: Schema.Json,
     inputSchema: Schema.Struct({}),
     run: (_args, _context, stop) => (stop ? run(stop) : Effect.die('Expected a stop control')),
   })
