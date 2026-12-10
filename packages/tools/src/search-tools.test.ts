@@ -241,8 +241,8 @@ test('files lists the shallowest files when it gets neither query nor glob', asy
 })
 
 test('files applies a query to the files that a glob selects', async () => {
-  expect(await run('files', { query: 'shared.ts', glob: 'a/**', path: 'ties' })).toBe(
-    'ties/a/deep/shared.ts',
+  expect(await run('files', { query: 'handler.ts', glob: 'src/**' })).toBe(
+    'src/service/handler.ts\nsrc/z-library/hbdnler.ts',
   )
 })
 

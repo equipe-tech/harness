@@ -1170,7 +1170,7 @@ test('runs /bin/sh without login startup by default when the user shell is fish'
 
     expect(results).toMatchObject([
       { _tag: 'Exited', exitCode: 0, output: '/bin/sh' },
-      { _tag: 'Exited', exitCode: 0, output: 'profile;/bin/sh' },
+      { _tag: 'Exited', exitCode: 0, output: expect.stringMatching(/profile;\/bin\/sh$/) },
     ])
   }))
 

@@ -29,9 +29,9 @@ type Capture = {
 
 const userShell = (env: NodeJS.ProcessEnv) => {
   try {
-    return env.SHELL || userInfo().shell || '/bin/sh'
+    return env.SHELL || userInfo().shell || undefined
   } catch {
-    return '/bin/sh'
+    return undefined
   }
 }
 
@@ -47,7 +47,7 @@ const chooseShell = ({ shell, env }: CommandLaunch) => {
 
   const user = userShell(env)
 
-  return posixShells.has(basename(user))
+  return user !== undefined && posixShells.has(basename(user))
     ? { shell: user, login: true }
     : { shell: '/bin/sh', login: false }
 }
