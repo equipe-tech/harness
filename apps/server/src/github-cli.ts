@@ -33,7 +33,15 @@ export const gitHubApi = (command: string) =>
         const child = yield* spawner.spawn(
           gh(
             command,
-            ['api', '--method', 'GET', path, ...fields.flatMap((field) => ['-f', field])],
+            [
+              'api',
+              '--method',
+              'GET',
+              path,
+              '--hostname',
+              gitHubHost,
+              ...fields.flatMap((field) => ['-f', field]),
+            ],
             'stdout',
           ),
         )

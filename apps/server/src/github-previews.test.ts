@@ -11,6 +11,7 @@ import { Effect, Layer } from 'effect'
 import { GitHubPreviews } from './github-previews.ts'
 
 const stub = `#!/bin/sh
+[ "$5" = --hostname ] && [ "$6" = github.com ] || exit 1
 file="$(dirname "$0")/$(printf '%s' "$4" | tr '/' '_').json"
 if [ -f "$file" ]; then cat "$file"; else exit 1; fi
 `
