@@ -11,6 +11,7 @@ import {
   serverStateFile,
   sessionKeyFile,
 } from '@harness/contracts/server-state'
+import { serverTraceFile } from '@harness/contracts/server-trace'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { liveProviders } from '@harness/thread-runtime/provider-runtime'
 import {
@@ -40,6 +41,7 @@ import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { makeServerTrace } from './server-trace.ts'
 import { serveWorkspace } from './server.ts'
 import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
@@ -212,7 +214,13 @@ export const runLocalServer = Effect.gen(function* () {
   yield* fs.makeDirectory(dirname(database), { recursive: true, mode: 0o700 })
 
   return yield* SqliteFileLock.use((owner) =>
-    owner.exclusive(() => Effect.scoped(serve(database))),
+    owner.exclusive(() =>
+      Effect.scoped(
+        Effect.flatMap(makeServerTrace(serverTraceFile(database)), ({ tracer }) =>
+          Effect.withTracer(serve(database), tracer),
+        ),
+      ),
+    ),
   ).pipe(
     Effect.provide(SqliteFileLock.layer(serverOwnerFile(database), 0)),
     Effect.catchTag('SqliteFileLockError', ({ reason }) =>
