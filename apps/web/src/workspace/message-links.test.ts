@@ -54,6 +54,14 @@ test('keeps balanced parentheses inside a URL', () => {
   ])
 })
 
+test('keeps a trailing underscore in the URL destination', () => {
+  expect(shown('See https://example.com/report_.')).toEqual([
+    'See ',
+    ['url', 'https://example.com/report_'],
+    '.',
+  ])
+})
+
 test('reads the item, comment, review and commit a GitHub URL names', () => {
   expect(
     [

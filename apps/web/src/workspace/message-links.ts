@@ -11,7 +11,7 @@ type MessageLinkPart =
 
 const urlPattern = /(?<![\w@/.-])https?:\/\/[^\s<>"'`]+/gu
 
-const trailingPunctuation = '.,:;!?\'"*_~'
+const trailingPunctuation = '.,:;!?\'"*~'
 
 const count = (text: string, char: string) => text.split(char).length - 1
 
