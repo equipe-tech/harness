@@ -57,30 +57,35 @@ const preview = async (responses: Readonly<Record<string, string>>, target: GitH
 
 const avatar = 'https://avatars.githubusercontent.com/u/1?v=4'
 
+const pullRequest = {
+  'repos/team/app/issues/410': JSON.stringify({
+    title: 'Fix totals',
+    state: 'closed',
+    user: { login: 'author', avatar_url: avatar },
+    created_at: '2026-12-01T10:00:00Z',
+    draft: false,
+    pull_request: { merged_at: '2026-12-02T10:00:00Z' },
+  }),
+}
+
+const item = { _tag: 'Item', owner: 'team', name: 'app', number: 410 } as const
+
+const comment = {
+  user: { login: 'akali-bot[bot]', avatar_url: 'https://evil.example/a.png' },
+  created_at: '2026-12-03T10:00:00Z',
+  body: '<!-- hidden -->**Verification**: [Fixed](https://x.test)\n\n> quoted',
+}
+
 test('shows the review comment that a pull request link names', async () => {
   const result = await preview(
     {
-      'repos/team/app/issues/410': JSON.stringify({
-        title: 'Fix totals',
-        state: 'closed',
-        user: { login: 'author', avatar_url: avatar },
-        created_at: '2026-12-01T10:00:00Z',
-        draft: false,
-        pull_request: { merged_at: '2026-12-02T10:00:00Z' },
-      }),
+      ...pullRequest,
       'repos/team/app/pulls/comments/77': JSON.stringify({
-        user: { login: 'akali-bot[bot]', avatar_url: 'https://evil.example/a.png' },
-        created_at: '2026-12-03T10:00:00Z',
-        body: '<!-- hidden -->**Verification**: [Fixed](https://x.test)\n\n> quoted',
+        ...comment,
+        pull_request_url: 'https://api.github.com/repos/Team/App/pulls/410',
       }),
     },
-    {
-      _tag: 'Item',
-      owner: 'team',
-      name: 'app',
-      number: 410,
-      subject: { _tag: 'ReviewComment', id: 77 },
-    },
+    { ...item, subject: { _tag: 'ReviewComment', id: 77 } },
   )
 
   expect(result).toEqual({
@@ -93,6 +98,39 @@ test('shows the review comment that a pull request link names', async () => {
       text: 'Verification: Fixed quoted',
     },
   })
+})
+
+test('rejects a review comment on another pull request', async () => {
+  const result = await preview(
+    {
+      ...pullRequest,
+      'repos/team/app/pulls/comments/77': JSON.stringify({
+        ...comment,
+        pull_request_url: 'https://api.github.com/repos/team/app/pulls/411',
+      }),
+    },
+    { ...item, subject: { _tag: 'ReviewComment', id: 77 } },
+  )
+
+  expect(result).toBe('Unavailable')
+})
+
+const conversation = (number: number) =>
+  preview(
+    {
+      ...pullRequest,
+      'repos/team/app/issues/comments/77': JSON.stringify({
+        ...comment,
+        issue_url: `https://api.github.com/repos/team/app/issues/${number}`,
+      }),
+    },
+    { ...item, subject: { _tag: 'IssueComment', id: 77 } },
+  )
+
+test('checks the issue parent of conversation comments on a pull request', async () => {
+  expect(await conversation(410)).toMatchObject({ entry: { action: 'Commented' } })
+
+  expect(await conversation(411)).toBe('Unavailable')
 })
 
 test('shows the title and opener of an issue closed as not planned', async () => {

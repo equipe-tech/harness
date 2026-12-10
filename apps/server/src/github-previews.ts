@@ -27,6 +27,8 @@ const Issue = Schema.Struct({
 })
 
 const Comment = Schema.Struct({
+  issue_url: Schema.optionalKey(Schema.String),
+  pull_request_url: Schema.optionalKey(Schema.String),
   user: User,
   created_at: Schema.String,
   body: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -195,24 +197,30 @@ export class GitHubPreviews extends Context.Service<
             ),
           )
 
-        const comment = (path: string) =>
-          api(path, [], decodeComment).pipe(
-            Effect.flatMap(({ user, created_at, body }) =>
-              Effect.map(timeOf(created_at), (at): Entry => ({
-                action: 'Commented',
-                author: actor(user),
-                at,
-                text: excerpt(body),
-              })),
-            ),
-          )
+        const comment = (base: string, number: number, group: 'issues' | 'pulls', id: number) =>
+          Effect.gen(function* () {
+            const row = yield* api(`${base}/${group}/comments/${id}`, [], decodeComment)
+            const parent = group === 'issues' ? row.issue_url : row.pull_request_url
+            const expected = `https://api.github.com/${base}/${group}/${number}`
+
+            if (parent?.toLowerCase() !== expected.toLowerCase()) {
+              return yield* Effect.fail(unavailable())
+            }
+
+            return {
+              action: 'Commented',
+              author: actor(row.user),
+              at: yield* timeOf(row.created_at),
+              text: excerpt(row.body),
+            } satisfies Entry
+          })
 
         const subjectEntry = (base: string, number: number, subject: GitHubSubject) => {
           switch (subject._tag) {
             case 'IssueComment':
-              return comment(`${base}/issues/comments/${subject.id}`)
+              return comment(base, number, 'issues', subject.id)
             case 'ReviewComment':
-              return comment(`${base}/pulls/comments/${subject.id}`)
+              return comment(base, number, 'pulls', subject.id)
             case 'Review':
               return api(`${base}/pulls/${number}/reviews/${subject.id}`, [], decodeReview).pipe(
                 Effect.flatMap((review) =>
