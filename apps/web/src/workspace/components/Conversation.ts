@@ -3,25 +3,25 @@ import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment
 import { MentionTarget } from '@harness/contracts/mention'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
-import type { HttpClient } from 'effect/http'
 import { Component, Mount } from 'effect/ui'
-import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { icon, providerIcon } from '#components/Icon'
 
 import { fileName } from '../file-mentions.ts'
 import { isGitHubUrl } from '../github-links.ts'
-import { messageLinkParts } from '../message-links.ts'
+import type { messageLinkParts } from '../message-links.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
+import { userMessageParts } from '../user-message-parts.ts'
 import { answerCard } from './AnswerCard.ts'
 import { externalLink } from './ExternalLink.ts'
 import { GitHubLink } from './GitHubLink.ts'
-import { mentionChip, mentionParts } from './MentionChip.ts'
+import { mentionChip } from './MentionChip.ts'
+import type { mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
 import { workBlock } from './WorkBlock.ts'
@@ -107,28 +107,28 @@ const workerIcon = <M>(h: Html.H<M>, workers: Workers, id: ThreadId) => {
   return worker === undefined ? icon(h, 'delegate') : providerIcon(h, worker.provider)
 }
 
-const linkedText = <M>(h: Html.H<M>, thread: ThreadDetail, key: string, text: string) =>
-  messageLinkParts(text).map((part, index) => {
-    if (typeof part === 'string') {
-      return part
-    }
+const linkView = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  key: string,
+  part: Exclude<ReturnType<typeof messageLinkParts>[number], string>,
+) => {
+  if (part._tag === 'Url' && !isGitHubUrl(part.url)) {
+    return externalLink(h, part.url, part.url)
+  }
 
-    if (part._tag === 'Url' && !isGitHubUrl(part.url)) {
-      return externalLink(h, part.url, part.url)
-    }
-
-    return GitHubLink(h, {
-      key: `${key}-link-${index}`,
-      props:
-        part._tag === 'Url'
-          ? { thread: thread.id, label: part.url, source: { _tag: 'Url', url: part.url } }
-          : {
-              thread: thread.id,
-              label: part.label,
-              source: { _tag: 'Reference', reference: part.reference },
-            },
-    })
+  return GitHubLink(h, {
+    key,
+    props:
+      part._tag === 'Url'
+        ? { thread: thread.id, label: part.url, source: { _tag: 'Url', url: part.url } }
+        : {
+            thread: thread.id,
+            label: part.label,
+            source: { _tag: 'Reference', reference: part.reference },
+          },
   })
+}
 
 type MentionPart = Exclude<ReturnType<typeof mentionParts>[number], string>
 
@@ -152,12 +152,15 @@ const mentionView = <M>(
   })
 
 const userText = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry: Message) =>
-  mentionParts(entry.text, entry.mentions ?? []).flatMap(
-    (part, index): ReadonlyArray<string | View.Content<M, HttpClient.HttpClient>> =>
-      typeof part === 'string'
-        ? linkedText(h, thread, `${entry.sequence}-${index}`, part)
-        : [mentionView(h, thread, workers, entry, part)],
-  )
+  Array.from(userMessageParts(entry.text, entry.mentions ?? []), (part, index) => {
+    if (typeof part === 'string') {
+      return part
+    }
+
+    return 'mention' in part
+      ? mentionView(h, thread, workers, entry, part)
+      : linkView(h, thread, `${entry.sequence}-link-${index}`, part)
+  })
 
 const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry: Message) => {
   const bubble = h.p.class('message message-user').children(userText(h, thread, workers, entry))
