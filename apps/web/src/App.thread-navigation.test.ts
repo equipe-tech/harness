@@ -89,6 +89,16 @@ test('ignores the thread step keys while the deletion dialog is open', () => {
     .expectIgnored()
 })
 
+test('replaces the history entry when the picked thread is already shown', () => {
+  scene(firstDetail)
+    .expectMount(blankEditor)
+    .click(HtmlLocator.role('button', { name: first.title }))
+    .expectExact(RememberThread.make({ id: first.id, replace: true }))
+    .resolve(RememberThread, undefined)
+    .click(HtmlLocator.role('button', { name: second.title }))
+    .expectExact(RememberThread.make({ id: second.id }))
+})
+
 test('opens the thread of a history entry without adding another entry', () => {
   const story = Story.start(AppNoDeps, { selected: first.id }).keepPending('workspace')
 
