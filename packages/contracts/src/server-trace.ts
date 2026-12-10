@@ -8,6 +8,8 @@ export const commandProcessSpan = 'Command.process'
 
 export const serverStallSpan = 'Server.stall'
 
+export const modelResponseSpan = 'Model.response'
+
 const SpanAttribute = Schema.Union([Schema.String, Schema.Number, Schema.Boolean])
 
 export type SpanAttribute = typeof SpanAttribute.Type

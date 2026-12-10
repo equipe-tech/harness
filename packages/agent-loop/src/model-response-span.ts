@@ -1,3 +1,4 @@
+import { modelResponseSpan } from '@harness/contracts/server-trace'
 import { Clock, Effect } from 'effect'
 
 import type { ModelCapability, ModelRequest, ProviderEvent } from './model-provider.ts'
@@ -14,6 +15,9 @@ const endAttributes = (ended: ResponseEnded | undefined) =>
         outputTokens: ended.usage.output,
         cacheReadTokens: ended.usage.cacheRead,
         cacheWriteTokens: ended.usage.cacheWrite,
+        ...(ended.usage.cacheWriteOneHour !== undefined && {
+          cacheWriteOneHourTokens: ended.usage.cacheWriteOneHour,
+        }),
       }
 
 export const traceModelResponse = <A, E, R>(
@@ -46,7 +50,7 @@ export const traceModelResponse = <A, E, R>(
       ),
     )
   }).pipe(
-    Effect.withSpan('Model.response', {
+    Effect.withSpan(modelResponseSpan, {
       attributes: {
         provider: models.find(({ id }) => id === request.model)?.provider ?? 'Unknown',
         model: request.model,

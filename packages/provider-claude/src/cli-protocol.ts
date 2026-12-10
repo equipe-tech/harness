@@ -9,6 +9,9 @@ const Usage = Schema.Struct({
   output_tokens: TokenCount,
   cache_read_input_tokens: TokenCount,
   cache_creation_input_tokens: TokenCount,
+  cache_creation: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ ephemeral_1h_input_tokens: TokenCount })),
+  ),
 })
 
 export type WireUsage = typeof Usage.Type
