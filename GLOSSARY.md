@@ -55,7 +55,7 @@ A time period over which a provider account can spend a share of its subscriptio
 A provider's report of usage in one quota window at a point in time.
 
 **Context utilization**:
-The estimated share of a model's context window that a request built from the current thread history would use.
+The estimated share of a model's compaction window that a request built from the current thread history would use. The compaction window is the model's context window capped at 500,000 tokens, and the loop compacts at 80% of it.
 
 **Capability**:
 A behavior that a model declares it supports, such as image input, a thinking level, or a speed.
