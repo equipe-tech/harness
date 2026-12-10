@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { InputId } from '@harness/contracts/ids'
+import { InputId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Stream } from 'effect'
 
 import {
@@ -247,4 +247,39 @@ test('exposes ask beside exec but does not expose it inside the cell', async () 
       outcome: { _tag: 'Completed', content: 'Script completed.\nundefined' },
     }),
   )
+})
+
+test('rejects a continuation while a question waits and leaves the history unchanged', async () => {
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('ask', 'ask-color', { questions: [{ question: 'Which color?' }] }),
+        responseEnded('ToolUse'),
+      ),
+  ])
+
+  const { rejection, before, after } = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'Help me pick.', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      const before = yield* store.read(thread)
+
+      const rejection = yield* loop
+        .requestContinuation(thread, InputId.make('continue-during-question'))
+        .pipe(Effect.flip)
+
+      return { rejection, before, after: yield* store.read(thread) }
+    }),
+  )
+
+  expect(projectPendingQuestion(before)?.toolCallId).toBe(ToolCallId.make('ask-color'))
+  expect(rejection._tag).toBe('ContinuationRejected')
+  expect(after).toEqual(before)
 })
