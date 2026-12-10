@@ -112,6 +112,31 @@ test('opens the thread of a clicked notification and ignores a closed one', () =
   expect([story.model.selected, story.model.settings]).toEqual([id, null])
 })
 
+test('ignores a clicked notification of a thread that the workspace no longer lists', () => {
+  const deleted = ThreadId.make('thread-deleted')
+
+  const story = Story.start(AppNoDeps, {
+    selected: id,
+    initialPreferences: { ...defaultPreferences, systemNotifications: true },
+  })
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+
+  const observed = (status: ThreadSummary['status']) =>
+    AppMessage.ObservedThreads({
+      threads: [{ id: deleted, status, activity: 2000, archived: false }],
+      preview: false,
+    })
+
+  story.send(observed('Running'))
+
+  story.send(observed('Done'))
+
+  story.resolve(AnnounceThread, deleted)
+
+  expect([story.model.selected, story.pending]).toEqual([null, []])
+})
+
 test('gives each assistant message a copy button for its raw Markdown', () => {
   const text = '## Totals\n\n- The fix is **in** `progress.ts`.\n'
 

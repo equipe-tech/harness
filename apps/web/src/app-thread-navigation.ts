@@ -34,6 +34,10 @@ const shownThreadId = (
 const pickedThread = AppDef.update('PickedThread', ($, { id }) => {
   const { workspace } = $.queries
 
+  if (AsyncResult.isSuccess(workspace) && id !== $.model.created && !threadListed(workspace, id)) {
+    return $.model
+  }
+
   const shown =
     AsyncResult.isSuccess(workspace) && $.model.settings === null
       ? shownThreadId(workspace, $.model, $.props.selected)
