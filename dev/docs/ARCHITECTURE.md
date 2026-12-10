@@ -160,7 +160,7 @@ The server removes the worktree of the thread when every thread that uses it is 
 
 ### A thread deletion
 
-The Thread options menu offers Delete. The browser reads `GetThreadDeletion` and shows a confirmation dialog that names the workers and the worktree changes that the deletion discards. `DeleteThread` sends that report back. The server refuses with `DeletionChanged` when the report no longer matches. Otherwise it removes the coordinator, its workers, and their histories in one catalog transaction under the per-thread lock, refuses an open run, and saves a pending discard of the worktree. The server then closes their command sessions and removes the worktree within the confirmed losses when no other thread uses it. Startup finishes a pending discard that a stop interrupted. The branch stays. See [ADR-0038](adr/0038-delete-threads-permanently.md).
+The Thread options menu offers Delete. The browser reads `GetThreadDeletion` and shows a confirmation dialog that names the workers and the worktree changes that the deletion discards. `DeleteThread` sends that report back. The server refuses with `DeletionChanged` when the report no longer matches. Otherwise it removes the coordinator, its workers, and their histories in one catalog transaction under the per-thread lock, refuses an open run, and saves a pending discard of the worktree. The server then closes their command sessions, removes their records from the server trace, and removes the worktree within the confirmed losses when no other thread uses it. Startup finishes a pending discard that a stop interrupted. The branch stays. See [ADR-0038](adr/0038-delete-threads-permanently.md).
 
 ### Settings
 
