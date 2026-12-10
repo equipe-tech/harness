@@ -90,6 +90,18 @@ const workerAge = (worker: ThreadSummary, now: number | null) =>
     ? undefined
     : activityAge(worker.lastActivityAt, now)
 
+const workerTrayTime = (worker: ThreadSummary, now: number | null) => {
+  const elapsed = workingElapsed(worker.runStartedAt ?? null, now)
+
+  if (elapsed !== undefined) {
+    return elapsed
+  }
+
+  const age = workerAge(worker, now)
+
+  return age === undefined ? undefined : `Last active ${age} ago`
+}
+
 const workerRow = <M>(
   h: Html.H<M>,
   worker: ThreadSummary,
@@ -152,7 +164,7 @@ export const workerTray = <M>(
               workerRow(
                 h,
                 worker,
-                workingElapsed(worker.runStartedAt ?? null, now),
+                workerTrayTime(worker, now),
                 worker.id === current,
                 actions.openedWorker(worker.id),
               ),

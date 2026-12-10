@@ -137,6 +137,19 @@ test('shows elapsed worker run time in the composer tray across tool activity', 
     .toExist()
 })
 
+test('shows activity age in the composer tray when the worker run start is unknown', () => {
+  const active = { ...running, lastActivityAt: 78_000 }
+  const tray = HtmlLocator.role('group', { name: 'Active workers' })
+  const row = HtmlLocator.role('button', { name: /^Audit src\/api/u })
+
+  scene()
+    .loaded('workspace', { ...workspace, threads: [coordinator, waiting, active, done] })
+    .click(badge)
+    .subscription('sidebar-clock', AppMessage.UpdatedSidebarTime({ now: 82_000 }))
+    .expect(Locator.inside(Locator.inside(tray, row), Locator.text('4s ago')))
+    .toExist()
+})
+
 test('shows a running worker beside its running coordinator', () => {
   const chat = HtmlLocator.role('region', { name: 'Conversation timeline' })
   const workerChat = HtmlLocator.role('region', { name: 'Worker conversation' })
