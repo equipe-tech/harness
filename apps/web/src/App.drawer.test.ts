@@ -364,17 +364,32 @@ test('starts a fresh New chat for every sidebar project handoff, even to the sam
   ])
 })
 
+const otherId = ThreadId.make('thread-other')
+
 const withModelMenu = () =>
   Story.start(AppNoDeps, { selected: id })
-    .loaded('workspace', workspace)
+    .loaded('workspace', {
+      ...workspace,
+      threads: [
+        ...workspace.threads,
+        {
+          id: otherId,
+          project: thread.project,
+          projectName: thread.projectName,
+          title: 'Other thread',
+          provider: thread.provider,
+          status: 'Idle',
+          lastActivityAt: null,
+        },
+      ],
+    })
     .loaded('thread', thread)
     .send(AppMessage.ChangedModelMenu({ id, open: true }))
 
 test('closes the thread model menu when New chat or another thread replaces the composer', () => {
   expect([
     withModelMenu().send(AppMessage.StartedChat({})).model.modelMenu,
-    withModelMenu().send(AppMessage.PickedThread({ id: ThreadId.make('thread-other') })).model
-      .modelMenu,
+    withModelMenu().send(AppMessage.PickedThread({ id: otherId })).model.modelMenu,
   ]).toEqual([null, null])
 })
 
