@@ -2919,7 +2919,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1-5);
-  padding: 0 var(--space-2) var(--space-2) 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
 }
 @media (hover: hover) and (pointer: fine) {
   .question-tab:hover:not([aria-selected='true']) {
