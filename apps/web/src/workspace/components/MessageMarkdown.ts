@@ -21,13 +21,13 @@ const alignments: Record<Markdown.Alignment, string | undefined> = {
 
 const outbound = { target: '_blank', rel: 'noreferrer' }
 
-const views = <M>(): Partial<Markdown.Views<M>> => ({
+const views = <M>(scope: string): Partial<Markdown.Views<M>> => ({
   Link: (h, { url, title }, content) =>
     h.a.attrs({ ...outbound, href: url, title: Option.getOrUndefined(title) }).children(content),
   Image: (h, { url, alt }) => h.a.attrs({ ...outbound, href: url }).children(alt || url),
   CodeBlock: (h, { language, value }, occurrence) =>
     CodeBlock(h, {
-      key: `code-${occurrence}`,
+      key: `code-${scope}-${occurrence}`,
       props: { language: Option.getOrNull(language), code: value },
     }),
   ListItem: (h, { checked }, blocks) =>
@@ -54,5 +54,7 @@ const views = <M>(): Partial<Markdown.Views<M>> => ({
     (isHeader ? h.th : h.td).class(alignments[alignment]).children(content),
 })
 
-export const messageMarkdown = <M>(h: Html.H<M>, text: string) =>
-  h.div.class('markdown').children(Markdown.viewBlocks(h, parsedMessage(text), { views: views() }))
+export const messageMarkdown = <M>(h: Html.H<M>, text: string, scope: string) =>
+  h.div
+    .class('markdown')
+    .children(Markdown.viewBlocks(h, parsedMessage(text), { views: views(scope) }))

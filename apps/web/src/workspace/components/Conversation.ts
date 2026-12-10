@@ -90,7 +90,7 @@ const workView = <M>(h: Html.H<M>, thread: ThreadDetail, work: Work) => {
   const worker = thread.coordinator !== undefined
   const steps = worker ? work.steps : work.steps.filter((step) => !answeredInPlace(step))
 
-  return steps.length > 0 && workBlock(h, { ...work, steps }, isActive(thread), worker)
+  return steps.length > 0 && workBlock(h, thread.id, { ...work, steps }, isActive(thread), worker)
 }
 
 type Workers = ReadonlyArray<ThreadSummary>
@@ -165,7 +165,7 @@ const entryView = <M>(
       return h.p.key(String(entry.sequence)).class('run-continue').children('Run continued.')
     case 'Message':
       return entry.role === 'Assistant'
-        ? messageMarkdown(h, entry.text)
+        ? messageMarkdown(h, entry.text, `${thread.id}-${entry.sequence}`)
             .key(String(entry.sequence))
             .class('message message-assistant')
             .attrs({ 'aria-label': entry.role })
@@ -198,7 +198,7 @@ const entriesView = <M>(
 
 const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
   thread.streaming &&
-  messageMarkdown(h, thread.streaming)
+  messageMarkdown(h, thread.streaming, `${thread.id}-streaming`)
     .key('streaming')
     .class('message message-assistant')
     .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })

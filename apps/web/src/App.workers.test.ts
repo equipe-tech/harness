@@ -309,3 +309,43 @@ test('leaves waiting workers out of the Activity count and rows', () => {
 
   view.expect(Locator.inside(sidebar, Locator.text('Plan the release'))).toExist()
 })
+
+const thoughtAndCode = (thread: ThreadDetail, text: string): ThreadDetail => ({
+  ...thread,
+  sequence: 3,
+  timeline: [
+    {
+      _tag: 'Message',
+      sequence: 1,
+      role: 'Assistant',
+      text: '```ts\nconst a = 1\n```',
+      sentAt: null,
+    },
+    {
+      _tag: 'Work',
+      sequence: 2,
+      startedAt: null,
+      finishedAt: null,
+      open: false,
+      steps: [{ _tag: 'Thought', sequence: 2, text }],
+    },
+    {
+      _tag: 'Message',
+      sequence: 3,
+      role: 'Assistant',
+      text: '```ts\nconst b = 2\n```',
+      sentAt: null,
+    },
+  ],
+})
+
+test('opens a worker whose thoughts and code blocks share sequences with its coordinator', () => {
+  openWorker('Audit src/api')
+    .loaded(
+      'thread',
+      thoughtAndCode(detail(coordinator, [done, running, waiting]), 'Split the audit.'),
+    )
+    .loaded('worker', thoughtAndCode(detail(running), 'Read src/api.'))
+    .expect(HtmlLocator.role('region', { name: 'Worker conversation' }))
+    .toExist()
+})
