@@ -27,7 +27,7 @@ export const SavedDraft = Schema.Struct({ thread: ThreadId, message: SavedMessag
 
 type SavedDraft = typeof SavedDraft.Type
 
-const savedDraftsKey = 'harness/drafts'
+export const savedDraftsKey = 'harness/drafts'
 
 const savedDraftLimit = 50
 

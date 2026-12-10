@@ -1,5 +1,7 @@
 import { Redacted } from 'effect'
 
+import { savedDraftsKey } from './workspace/saved-drafts.ts'
+
 const sessionKey = 'harness/session'
 
 export const accessToken = () => {
@@ -12,6 +14,8 @@ export const storeAccess = (session: string) => localStorage.setItem(sessionKey,
 
 export const lockAccess = () => {
   localStorage.removeItem(sessionKey)
+
+  localStorage.removeItem(savedDraftsKey)
 
   location.replace('/locked')
 }
