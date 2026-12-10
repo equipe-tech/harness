@@ -19,6 +19,7 @@
   -webkit-font-smoothing: antialiased;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --conversation: 771px;
+  --reply-width: 680px;
   --worker-panel: 420px;
   --sheet-min: 400px;
   --shell-gap: var(--space-2);
@@ -378,6 +379,11 @@ textarea:focus-visible {
   gap: var(--shell-gap);
   height: 100dvh;
   padding: var(--space-2);
+}
+
+.shell[data-chat-width='wide'] {
+  --conversation: 1120px;
+  --reply-width: 100%;
 }
 
 .shell > .sidebar {
@@ -1809,6 +1815,11 @@ textarea:focus-visible {
     display: none;
   }
 }
+@container sheet (width > 860px) {
+  .shell[data-chat-width='wide'] .sheet:has(> .turn-navigator) > :is(.timeline, .composer-area) {
+    padding-inline: var(--space-12);
+  }
+}
 .timeline-time {
   align-self: center;
   color: var(--ink-text-muted);
@@ -1817,7 +1828,7 @@ textarea:focus-visible {
   line-height: var(--type-small-leading);
 }
 .message {
-  max-width: 680px;
+  max-width: var(--reply-width);
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
@@ -2209,6 +2220,8 @@ textarea:focus-visible {
 .markdown-table {
   margin-block: var(--space-2);
   overflow-x: auto;
+  border: 1px solid var(--edge-default);
+  border-radius: var(--rounded-lg);
 }
 .markdown table {
   width: 100%;
@@ -2216,19 +2229,23 @@ textarea:focus-visible {
 }
 .markdown th,
 .markdown td {
-  padding: 0 var(--space-3);
+  min-width: 12ch;
+  padding: var(--space-2) var(--space-3);
   text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.markdown-table :is(th, td):first-child {
+  min-width: 16ch;
 }
 .markdown th {
-  height: var(--control-height-sm);
   border-block-end: 1px solid var(--edge-default);
-  color: var(--ink-text-muted);
+  background: var(--surface-tray);
   font-size: var(--type-small-size);
-  font-weight: var(--type-weight-regular);
-  white-space: nowrap;
+  font-weight: var(--type-weight-medium);
 }
-.markdown td {
-  height: var(--control-height-lg);
+.markdown tbody tr + tr td {
+  border-block-start: 1px solid var(--edge-default);
 }
 .markdown .align-center {
   text-align: center;
@@ -2319,7 +2336,7 @@ textarea:focus-visible {
 }
 .work {
   --work-tree-line: color-mix(in srgb, light-dark(#000, #fff) 8%, var(--surface-sheet));
-  max-width: 680px;
+  max-width: var(--reply-width);
   color: var(--ink-text-muted);
   font-size: var(--type-small-size);
   line-height: var(--type-regular-leading);
