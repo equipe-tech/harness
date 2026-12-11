@@ -9,30 +9,44 @@ export const Theme = Schema.Literals(['System', 'Light', 'Dark'])
 
 export type Theme = typeof Theme.Type
 
+export const ChatWidth = Schema.Literals(['Default', 'Wide'])
+
+const defaultChatWidth = 'Default'
+
 export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping'])
 
 export type CompletionSound = typeof CompletionSound.Type
 
+export const WorkDisplay = Schema.Literals(['Summary', 'Recent', 'Full', 'Zen'])
+
+export type WorkDisplay = typeof WorkDisplay.Type
+
+const defaultWorkDisplay = 'Summary'
+
 export const Preferences = Schema.Struct({
   theme: Theme,
+  chatWidth: ChatWidth.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultChatWidth))),
   systemNotifications: Schema.Boolean,
   completionSound: CompletionSound,
   background: Background.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultBackground))),
   models: ModelPreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(noModelPreferences))),
   skillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   escapeStopsRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  workDisplay: WorkDisplay.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultWorkDisplay))),
 })
 
 export type Preferences = typeof Preferences.Type
 
 export const defaultPreferences: Preferences = {
   theme: 'Dark',
+  chatWidth: defaultChatWidth,
   systemNotifications: false,
   completionSound: 'None',
   background: defaultBackground,
   models: noModelPreferences,
   skillsInSlashMenu: true,
   escapeStopsRun: false,
+  workDisplay: defaultWorkDisplay,
 }
 
 const preferencesKey = 'harness/preferences'

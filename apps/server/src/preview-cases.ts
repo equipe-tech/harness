@@ -257,6 +257,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .say(
       'The total now rounds once, after tax. The API and the nightly job both build invoices through roundInvoiceTotal, so one change covers both paths. The billing tests pass, and the order from the report now totals the same amount on the invoice and in the ledger.',
     )
+    .end()
     .after(60)
     .input('Do the stored invoices from last month still carry the old totals?')
     .after(2)
@@ -266,6 +267,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .say(
       'Yes. The change only affects new invoices. Stored invoices keep the totals they had when they were issued, so 214 invoices from last month still differ by one cent from a fresh calculation. None of them is paid yet.',
     )
+    .end()
     .after(45)
     .input('Write a backfill for the unpaid ones, but do not run it.')
     .after(2)
@@ -278,6 +280,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .say(
       'The backfill recalculates each unpaid invoice with the new rounding and writes the new total only when it differs. It runs in batches of 100 and logs every change. I did not run it. The tests cover a changed invoice, an unchanged invoice, and a paid invoice that it skips.',
     )
+    .end()
     .after(30)
     .input('Summarize the change for the release notes.')
     .after(2)
@@ -296,11 +299,13 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
 
   const images = settled('images', now - 100 * minute)
     .say('The progress bar reads the completed steps from the draft.')
+    .end()
     .after(30)
     .input('Here is the reopen screen.', [previewImage('reopen-0.png')])
     .withhold()
     .after(2)
     .say('I could not read the image. Can you send it again?')
+    .end()
     .after(30)
     .input('', [previewImage('reopen-screen.png')])
     .after(2)

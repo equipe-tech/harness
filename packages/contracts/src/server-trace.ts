@@ -6,6 +6,8 @@ export const rotatedTraceFile = (file: string) => `${file}.1`
 
 export const commandProcessSpan = 'Command.process'
 
+export const historyWriteSpan = 'ThreadStore.write'
+
 export const serverStallSpan = 'Server.stall'
 
 export const modelResponseSpan = 'Model.response'

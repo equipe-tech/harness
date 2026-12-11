@@ -14,6 +14,7 @@ import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { App } from './App.ts'
+import { loadPreferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadSavedDrafts } from './workspace/saved-drafts.ts'
@@ -449,6 +450,41 @@ test('keeps the New chat draft while Settings is open', async () => {
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
+})
+
+test('applies a wide chat selection to the shell and restores it from browser preferences', async () => {
+  const saved = await Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { store: Layer.succeed(KeyValueStore.KeyValueStore, store) }),
+      { selected: id },
+    )
+
+    const shell = Locator.className('shell')
+
+    yield* play.expect(shell).toHaveAttribute('data-chat-width', 'default')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Settings' }))
+
+    yield* play.click(HtmlLocator.role('combobox', { name: 'Chat width' }))
+
+    yield* play.click(HtmlLocator.role('option', { name: 'Wide' }))
+
+    yield* play.expect(shell).toHaveAttribute('data-chat-width', 'wide')
+
+    return yield* loadPreferences
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(saved.chatWidth).toBe('Wide')
 })
 
 const fullStorage: Storage = {

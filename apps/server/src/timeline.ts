@@ -1,7 +1,7 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
 import { delegatedWorkers } from '@harness/agent-loop/thread-status'
 import { CellId } from '@harness/contracts/ids'
-import type { InputId } from '@harness/contracts/ids'
+import type { InputId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Match, Option, Schema } from 'effect'
@@ -67,8 +67,30 @@ const questionTarget = ({ questions }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
       .join(' · '),
   )
 
+const finalResponses = (history: ReadonlyArray<ThreadEvent>) => {
+  const ended = new Map<RunId, ResponseId>()
+  const final = new Map<RunId, ResponseId>()
+
+  for (const event of history) {
+    if (event._tag === 'ResponseEnded') {
+      ended.set(event.runId, event.responseId)
+    } else if (event._tag === 'ItemCompleted' || event._tag === 'ResponseRetryScheduled') {
+      ended.delete(event.runId)
+    } else if (event._tag === 'RunEnded' && event.failure === undefined) {
+      const response = ended.get(event.runId)
+
+      if (response !== undefined) {
+        final.set(event.runId, response)
+      }
+    }
+  }
+
+  return final
+}
+
 const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
+  const final = finalResponses(history)
   const withheld = projectAttachmentWithholdings(history)
   const queued = new Map<InputId, Tagged<'InputQueued'>>()
   const calls = new Map<string, Call>()
@@ -118,7 +140,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
 
   const pushMessage = (
     event: ThreadEvent,
-    message: Pick<Extract<TimelineEntry, { _tag: 'Message' }>, 'role' | 'text' | 'attachments'>,
+    message: Omit<Extract<TimelineEntry, { _tag: 'Message' }>, '_tag' | 'sequence' | 'sentAt'>,
   ) =>
     pushEntry(
       { _tag: 'Message', sequence: event.sequence, ...message, sentAt: event.recordedAt },
@@ -202,7 +224,11 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
         const { item } = event
 
         if (item._tag === 'AssistantText') {
-          pushMessage(event, { role: 'Assistant', text: item.text })
+          pushMessage(event, {
+            role: 'Assistant',
+            text: item.text,
+            ...(final.get(event.runId) === event.responseId && { final: true }),
+          })
         }
 
         if (item._tag === 'Reasoning' && item.text.trim() !== '') {

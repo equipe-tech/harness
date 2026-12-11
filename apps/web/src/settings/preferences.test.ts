@@ -14,13 +14,14 @@ const stored = (value: string) =>
     return yield* loadPreferences
   }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
 
-test('keeps the saved theme and sound of a record saved before background, model, and composer settings', async () => {
+test('preserves older browser preferences and fills in missing settings', async () => {
   const preferences = await stored(
     JSON.stringify({ theme: 'Light', systemNotifications: true, completionSound: 'Ping' }),
   )
 
   expect(preferences).toEqual({
     theme: 'Light',
+    chatWidth: 'Default',
     systemNotifications: true,
     completionSound: 'Ping',
     background: {
@@ -38,5 +39,6 @@ test('keeps the saved theme and sound of a record saved before background, model
     models: { default: null, picker: null },
     skillsInSlashMenu: true,
     escapeStopsRun: false,
+    workDisplay: 'Summary',
   })
 })
