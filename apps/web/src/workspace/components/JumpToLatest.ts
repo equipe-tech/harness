@@ -127,7 +127,7 @@ export const JumpToLatest = Html.component({
     PausedFollow: ($) => $.evolve({ following: false }),
     ResumedFollow: ($) => $.evolve({ following: true, unseen: false }),
     MissedProgress: ($) => $.evolve({ unseen: true }),
-    ClickedJump: ($) => $.evolve({ following: true, unseen: false, jump: (jump) => jump + 1 }),
+    ClickedJump: ($) => $.evolve({ jump: (jump) => jump + 1 }),
   },
   view: (h, { following, unseen, jump }) =>
     h.div

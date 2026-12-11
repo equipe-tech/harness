@@ -24,6 +24,7 @@ type Follow = {
   measured: boolean
   following: boolean
   held: boolean
+  jump: ScrollBehavior | undefined
   missed: boolean
   top: number
   turn: string | undefined
@@ -38,6 +39,7 @@ export const followTimeline = (
     measured: false,
     following: true,
     held: false,
+    jump: undefined,
     missed: false,
     top: 0,
     turn: undefined,
@@ -48,6 +50,7 @@ export const followTimeline = (
 
     if (follow.following !== following) {
       follow.following = following
+      follow.jump = undefined
       follow.missed = false
 
       report(following ? 'Resumed' : 'Paused')
@@ -58,6 +61,8 @@ export const followTimeline = (
     if (!follow.following) {
       if (!follow.held && isNearTimelineEnd(timeline)) {
         settle(true)
+      } else if (follow.jump !== undefined) {
+        timeline.scrollTo({ top: timeline.scrollHeight, behavior: follow.jump })
       }
 
       return
@@ -70,9 +75,29 @@ export const followTimeline = (
     }
   }
 
+  const trackJump = () => {
+    if (isNearTimelineEnd(timeline)) {
+      settle(true)
+
+      return
+    }
+
+    if (timeline.scrollTop < follow.top) {
+      follow.jump = undefined
+    }
+
+    follow.top = timeline.scrollTop
+  }
+
   return {
     scrolled: () => {
       if (!follow.measured) {
+        return
+      }
+
+      if (follow.jump !== undefined) {
+        trackJump()
+
         return
       }
 
@@ -87,6 +112,7 @@ export const followTimeline = (
     },
     released: () => {
       follow.held = true
+      follow.jump = undefined
 
       settle(false)
     },
@@ -105,11 +131,15 @@ export const followTimeline = (
       settle(isNearTimelineEnd(timeline))
     },
     jumped: (behavior: ScrollBehavior) => {
-      follow.following = true
       follow.held = false
-      follow.missed = false
+      follow.jump = follow.following ? undefined : behavior
+      follow.top = timeline.scrollTop
 
       timeline.scrollTo({ top: timeline.scrollHeight, behavior })
+
+      if (isNearTimelineEnd(timeline)) {
+        settle(true)
+      }
     },
     progressed: () => {
       if (follow.measured && !follow.following && !follow.missed) {

@@ -8,16 +8,20 @@ const progress = { sequence: 7, streamed: 120, notice: null }
 
 const jumpButton = HtmlLocator.role('button', { name: 'Jump to latest' })
 
-test('offers a jump while following is paused and resumes following when clicked', () => {
+test('offers a jump while following is paused and hides it when the jump reaches the end', () => {
   HtmlScene.start(JumpToLatest, { progress })
     .expectMount(FollowTimeline({ jump: 0, progress }))
     .expect(jumpButton)
     .toBeAbsent()
     .mounted(FollowTimeline, 'Paused')
+    .mounted(FollowTimeline, 'Missed')
     .expect(jumpButton)
     .toExist()
     .click(jumpButton)
     .expectMount(FollowTimeline({ jump: 1, progress }))
+    .expect(jumpButton)
+    .toHaveAttribute('data-unseen', '')
+    .mounted(FollowTimeline, 'Resumed')
     .expect(jumpButton)
     .toBeAbsent()
 })

@@ -84,3 +84,57 @@ test('resumes following when a taller view brings a paused reader back to the en
 
   expect(changes).toEqual(['Paused', 'Resumed'])
 })
+
+test('resumes after Jump to latest only when the smooth scroll reaches the end', () => {
+  const { view, follow, changes, jumps } = followed()
+
+  view.scrollTop = 400
+
+  follow.scrolled()
+
+  follow.jumped('smooth')
+
+  view.scrollTop = 700
+
+  follow.scrolled()
+
+  expect(changes).toEqual(['Paused'])
+
+  view.scrollHeight = 1700
+
+  follow.resized()
+
+  view.scrollTop = 1100
+
+  follow.scrolled()
+
+  expect(changes).toEqual(['Paused', 'Resumed'])
+
+  expect(jumps.map(({ top }) => top)).toEqual([1600, 1700])
+})
+
+test('drops a Jump to latest that the reader interrupts', () => {
+  const { view, follow, changes, jumps } = followed()
+
+  view.scrollTop = 400
+
+  follow.scrolled()
+
+  follow.jumped('smooth')
+
+  view.scrollTop = 700
+
+  follow.scrolled()
+
+  view.scrollTop = 650
+
+  follow.scrolled()
+
+  view.scrollHeight = 1700
+
+  follow.resized()
+
+  expect(changes).toEqual(['Paused'])
+
+  expect(jumps).toHaveLength(1)
+})
