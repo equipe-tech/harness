@@ -329,6 +329,15 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
     return [stopButton(h, { stopping: controls.stopping, primary: true, stop: controls.stop })]
   }
 
+  if (
+    controls.continuation !== undefined &&
+    !hasInputContent(controls.message.text, controls.images.images.length)
+  ) {
+    return [
+      continueButton(h, { sending: controls.sending, disabled: controls.continuation.blocked }),
+    ]
+  }
+
   const stoppable =
     controls.stop !== undefined &&
     !hasInputContent(controls.message.text, attachmentIds(controls.images).length) &&
@@ -337,16 +346,6 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
   const stop = stoppable
     ? stopButton(h, { stopping: controls.stopping, primary: false, stop: controls.stop })
     : undefined
-
-  if (
-    controls.continuation !== undefined &&
-    !hasInputContent(controls.message.text, controls.images.images.length)
-  ) {
-    return [
-      stop,
-      continueButton(h, { sending: controls.sending, disabled: controls.continuation.blocked }),
-    ]
-  }
 
   return [stop ?? sendButton(h, { sending: controls.sending, disabled: controls.blocked })]
 }
