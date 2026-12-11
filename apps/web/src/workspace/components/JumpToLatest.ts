@@ -146,6 +146,7 @@ export const JumpToLatest = Html.component({
             .children(
               icon(h, 'chevronDown'),
               'Jump to latest',
+              unseen && h.span.class('visually-hidden').children(', new content'),
               unseen && h.span.class('jump-latest-unseen'),
             ),
       ),
