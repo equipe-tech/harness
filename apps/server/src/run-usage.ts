@@ -8,13 +8,14 @@ type Response = Extract<ThreadEvent, { _tag: 'ResponseEnded' }>
 type Item = Extract<ThreadEvent, { _tag: 'ItemCompleted' }>
 
 type Run = {
+  retriedFirst?: boolean
   ended?: ResponseId
   final?: ResponseId
   lastText?: number
   readonly responses: Array<Response>
 }
 
-const totals = (responses: ReadonlyArray<Response>): ThreadDetail['runUsage'] => {
+const totals = ({ responses, retriedFirst }: Run): ThreadDetail['runUsage'] => {
   const sum = (read: (response: Response) => number) =>
     responses.reduce((total, response) => total + read(response), 0)
 
@@ -27,7 +28,7 @@ const totals = (responses: ReadonlyArray<Response>): ThreadDetail['runUsage'] =>
     return undefined
   }
 
-  const first = responses[0]?.timing
+  const first = retriedFirst ? undefined : responses[0]?.timing
   let generationMs = 0
   let timedTokens = 0
 
@@ -58,11 +59,7 @@ const responseEvent = (event: ThreadEvent) =>
 const collectRuns = (history: ReadonlyArray<ThreadEvent>) => {
   const runs = new Map<RunId, Run>()
 
-  for (const event of history) {
-    if (!responseEvent(event)) {
-      continue
-    }
-
+  for (const event of history.values().filter(responseEvent)) {
     const run: Run = runs.get(event.runId) ?? { responses: [] }
 
     if (event._tag === 'ResponseEnded') {
@@ -76,7 +73,9 @@ const collectRuns = (history: ReadonlyArray<ThreadEvent>) => {
     } else {
       delete run.ended
 
-      if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
+      if (event._tag === 'ResponseRetryScheduled') {
+        run.retriedFirst ??= run.responses.length === 0
+      } else if (event.item._tag === 'AssistantText') {
         run.lastText = event.sequence
       }
     }
@@ -90,7 +89,7 @@ const collectRuns = (history: ReadonlyArray<ThreadEvent>) => {
 export const projectResponses = (history: ReadonlyArray<ThreadEvent>) => {
   const { lastRunId } = projectThreadRun(history)
   const runs = collectRuns(history)
-  const usage = new Map(Array.from(runs, ([id, run]) => [id, totals(run.responses)]))
+  const usage = new Map(Array.from(runs, ([id, run]) => [id, totals(run)]))
 
   const answer = ({ runId, responseId, sequence }: Item) => {
     const run = runs.get(runId)

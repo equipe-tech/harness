@@ -33,6 +33,29 @@ const text = (value: string): ThreadEventData => ({
 const project = (events: ReadonlyArray<ThreadEventData>) =>
   projectWork(events.map((event, i) => ({ ...event, sequence: i + 1, recordedAt: i * 60_000 })))
 
+test('does not attribute retry latency to the first request or discard latency on later retries', () => {
+  const retry = {
+    _tag: 'ResponseRetryScheduled',
+    runId,
+    responseId: ResponseId.make('failed'),
+    reason: 'TransportFailed',
+    attempt: 1,
+    retryAt: 1000,
+  } as const
+
+  const timed = { ...response, timing: { timeToFirstTokenMs: 250, generationMs: 500 } }
+
+  expect(project([accept(runId), retry, timed]).runUsage).toEqual({
+    inputTokens: 300,
+    outputTokens: 100,
+    cacheReadTokens: 200,
+    cacheWriteTokens: 20,
+    tokensPerSecond: 200,
+  })
+
+  expect(project([accept(runId), timed, retry]).runUsage?.timeToFirstTokenMs).toBe(250)
+})
+
 test('sums completed requests and weights their rates by generation time, not elapsed run time', () => {
   const working = [
     accept(runId),
