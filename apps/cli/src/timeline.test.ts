@@ -249,7 +249,11 @@ const scenario = async () => {
     Layer.provide([
       provider.layer,
       workToolServices(database),
-      Layer.succeed(RunObserver, (entry) => output.push(entry)),
+      Layer.succeed(RunObserver, (entry) => {
+        if (entry._tag !== 'InputHandoff') {
+          output.push(entry)
+        }
+      }),
     ]),
   )
 

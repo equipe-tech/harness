@@ -171,7 +171,7 @@ const serve = Effect.fnUntraced(function* (
       Effect.orElseSucceed(() => null),
     )
 
-  const titleAccepted = automaticThreadTitle(
+  const titleOnHandoff = automaticThreadTitle(
     Context.get(catalogContext, ThreadCatalog).organization,
     suggest,
   )
@@ -216,7 +216,7 @@ const serve = Effect.fnUntraced(function* (
       liveProviders,
       catalog,
       homedir(),
-      titleAccepted,
+      titleOnHandoff,
     ).pipe(
       Layer.tap((execution) =>
         Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),

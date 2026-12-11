@@ -1,8 +1,15 @@
 import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
-import { InputId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import { RunObserver } from '@harness/thread-runtime/run-observation'
+import {
+  harnessRuntimeLayer,
+  ThreadCatalog,
+  threadCatalogLayer,
+  workToolServices,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Queue, Stream } from 'effect'
 
 import {
@@ -11,8 +18,9 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
+import { makeThreadChanges } from './thread-changes.ts'
 import { threadExecutionLayer, ThreadExecution } from './thread-execution.ts'
-import { automaticThreadTitle } from './thread-naming.ts'
+import { automaticThreadTitle, makeTitleObserver } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -63,8 +71,7 @@ test.each([
               () => provider.layer,
               Layer.succeedContext(catalog),
               directory,
-              (thread, accepted) =>
-                title(thread, accepted).pipe(Effect.tap((saved) => Queue.offer(finished, saved))),
+              (handoff) => title(handoff).pipe(Effect.tap((saved) => Queue.offer(finished, saved))),
             ).pipe(Layer.provide(BunServices.layer)),
           ),
           ThreadExecution,
@@ -111,3 +118,56 @@ test.each([
     })
   },
 )
+
+test('does not request a title when cancellation claims a queued input before model handoff', async () => {
+  const next = ThreadId.make('sent-to-model')
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { id, database, cwd } = yield* threadProject
+      const titles = yield* Queue.unbounded<ThreadId>()
+      const provider = scriptedProvider([answer])
+
+      const observe = yield* makeTitleObserver(makeThreadChanges(), ({ threadId }) =>
+        Queue.offer(titles, threadId),
+      )
+
+      const runtime = harnessRuntimeLayer(database, cwd, {
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+        systemPrompt: 'Test',
+      }).pipe(
+        Layer.provide([
+          provider.layer,
+          workToolServices(database),
+          Layer.succeed(RunObserver, observe),
+        ]),
+      )
+
+      yield* AgentLoop.use((loop) =>
+        Effect.gen(function* () {
+          const input = yield* loop.submit(id, 'Do not send', 'Interrupt')
+
+          yield* loop.cancelInput(id, input)
+
+          yield* loop.submit(next, 'Send this', 'Interrupt')
+
+          yield* loop.run(next)
+        }),
+      ).pipe(Effect.provide(runtime))
+
+      const detail = yield* WorkspaceReader.use((reader) => reader.GetThread({ id })).pipe(
+        Effect.provide(localWorkspace(database)),
+      )
+
+      return {
+        suggested: yield* Queue.take(titles),
+        displayed: detail.title,
+        requests: provider.requests.map(({ threadId }) => threadId),
+      }
+    }),
+  )
+
+  expect(result).toEqual({ suggested: next, displayed: 'Do not send', requests: [next] })
+})

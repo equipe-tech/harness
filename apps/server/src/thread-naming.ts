@@ -1,7 +1,5 @@
-import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
-import type { RunObserver } from '@harness/thread-runtime/run-observation'
+import type { InputHandoff, RunObserver } from '@harness/thread-runtime/run-observation'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FiberSet } from 'effect'
 
@@ -32,9 +30,9 @@ export const namedCheckout = Effect.fnUntraced(function* (
 
 export const automaticThreadTitle =
   (organization: ThreadCatalog['Service']['organization'], suggest: ProjectNameSuggestion) =>
-  (id: ThreadId, event: Extract<ThreadEvent, { _tag: 'InputAccepted' }>) =>
+  ({ threadId: id, sequence }: InputHandoff) =>
     Effect.gen(function* () {
-      const input = yield* organization.firstTitleInput(id, event.sequence)
+      const input = yield* organization.firstTitleInput(id, sequence)
 
       if (!input?.text.trim()) {
         return false
@@ -48,27 +46,21 @@ export const automaticThreadTitle =
 
 export const makeTitleObserver = Effect.fnUntraced(function* (
   changes: ThreadChanges,
-  titleAccepted?: ReturnType<typeof automaticThreadTitle>,
+  titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
 ) {
   const fork = yield* FiberSet.makeRuntime()
 
   const observe: RunObserver['Service'] = (output) => {
-    if (
-      !titleAccepted ||
-      output._tag !== 'EventAppended' ||
-      output.event._tag !== 'InputAccepted'
-    ) {
+    if (!titleOnHandoff || output._tag !== 'InputHandoff') {
       return
     }
-
-    const { threadId, event } = output
 
     fork(
       Effect.gen(function* () {
         yield* Effect.yieldNow
 
-        if (yield* titleAccepted(threadId, event)) {
-          changes.publish(threadId, 'Durable')
+        if (yield* titleOnHandoff(output)) {
+          changes.publish(output.threadId, 'Durable')
         }
       }),
     )

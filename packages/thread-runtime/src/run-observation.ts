@@ -22,9 +22,16 @@ export type RunOutput =
     }
   | { readonly _tag: 'EventAppended'; readonly threadId: ThreadId; readonly event: ThreadEvent }
 
-export class RunObserver extends Context.Service<RunObserver, (output: RunOutput) => void>()(
-  '@harness/thread-runtime/RunObserver',
-) {
+export type InputHandoff = {
+  readonly _tag: 'InputHandoff'
+  readonly threadId: ThreadId
+  readonly sequence: number
+}
+
+export class RunObserver extends Context.Service<
+  RunObserver,
+  (output: RunOutput | InputHandoff) => void
+>()('@harness/thread-runtime/RunObserver') {
   static readonly silent = Layer.succeed(RunObserver, () => undefined)
 }
 
@@ -62,7 +69,13 @@ export const observeRun = Layer.effectContext(
         stream: (request) => {
           const { threadId, runId, responseId } = request
 
-          return provider.stream(request).pipe(
+          const stream = provider.stream(request)
+
+          if (request.firstAcceptedSequence !== undefined) {
+            observe({ _tag: 'InputHandoff', threadId, sequence: request.firstAcceptedSequence })
+          }
+
+          return stream.pipe(
             Stream.tap((event) => {
               if (event._tag === 'TextDelta') {
                 const { itemIndex, text } = event

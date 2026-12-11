@@ -119,7 +119,7 @@ export const threadExecutionLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   catalogLayer = threadCatalogLayer(database),
   home = homedir(),
-  titleAccepted?: ReturnType<typeof automaticThreadTitle>,
+  titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -134,7 +134,7 @@ export const threadExecutionLayer = <E>(
       const wakes = new Set<ThreadId>()
       const outputs = makeThreadOutputs()
       const changes = makeThreadChanges()
-      const observeTitle = yield* makeTitleObserver(changes, titleAccepted)
+      const observeTitle = yield* makeTitleObserver(changes, titleOnHandoff)
       const attempt = runAttempt(database, fs, home)
       const executions = yield* SubscriptionRef.make(0)
 
@@ -152,9 +152,13 @@ export const threadExecutionLayer = <E>(
         )
 
       const observe: RunObserver['Service'] = (output) => {
-        outputs.observe(output)
+        if (output._tag === 'InputHandoff') {
+          observeTitle(output)
 
-        observeTitle(output)
+          return
+        }
+
+        outputs.observe(output)
 
         if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {
           tasks.taskFinished(output.threadId, output.event.runId)
