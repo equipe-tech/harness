@@ -388,6 +388,8 @@ export const sheet = (
 
   const detail = openThread(thread, state.selected)
   const images = imageControls(workspace, detail, state)
+  const { background } = state.preferences
+  const image = state.backgroundImage
 
   const { area, overlay } = imageDropArea(h, h.main.class('sheet'), {
     images,
@@ -396,7 +398,12 @@ export const sheet = (
     draggedOut: AppMessage.DraggedFilesOut(),
   })
 
-  return area.children(
+  return (
+    image === null
+      ? area
+      : area.attr('data-backdrop', 'thread').onMount(paintBackdrop(background, image))
+  ).children(
+    backdrop(h, background, image),
     sheetHeader(
       h,
       state,

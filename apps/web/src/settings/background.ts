@@ -1,11 +1,14 @@
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
-export const BackgroundEffect = Schema.Literals(['None', 'Grain', 'Vignette'])
+export const BackgroundEffect = Schema.Literals(['None', 'Grain', 'Vignette', 'Dither'])
 
 export type BackgroundEffect = typeof BackgroundEffect.Type
 
 const range = (minimum: number, maximum: number) =>
   Schema.Number.check(Schema.isBetween({ minimum, maximum }))
+
+const rangeOr = (minimum: number, maximum: number, fallback: number) =>
+  range(minimum, maximum).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))
 
 export const backgroundLevels = {
   brightness: { label: 'Brightness', min: 0, max: 200, unit: '%' },
@@ -26,6 +29,20 @@ export const backgroundFraming = {
 
 export type BackgroundFraming = keyof typeof backgroundFraming
 
+export const ditherLevels = {
+  ditherSize: { label: 'Dither size', min: 1, max: 8, unit: '' },
+  ditherStrength: { label: 'Dither strength', min: 0, max: 100, unit: '%' },
+  ditherContrast: { label: 'Dither contrast', min: 0, max: 100, unit: '%' },
+} as const
+
+export type DitherLevel = keyof typeof ditherLevels
+
+export const ditherLevelOrder: ReadonlyArray<DitherLevel> = [
+  'ditherSize',
+  'ditherStrength',
+  'ditherContrast',
+]
+
 export const Background = Schema.Struct({
   effect: BackgroundEffect,
   brightness: range(0, 200),
@@ -37,6 +54,9 @@ export const Background = Schema.Struct({
   zoom: range(100, 300),
   focusX: range(0, 100),
   focusY: range(0, 100),
+  ditherSize: rangeOr(1, 8, 2),
+  ditherStrength: rangeOr(0, 100, 100),
+  ditherContrast: rangeOr(0, 100, 55),
 })
 
 export type Background = typeof Background.Type
@@ -52,6 +72,9 @@ export const defaultBackground: Background = {
   zoom: 100,
   focusX: 50,
   focusY: 50,
+  ditherSize: 2,
+  ditherStrength: 100,
+  ditherContrast: 55,
 }
 
 export const backgroundLevelOrder: ReadonlyArray<BackgroundLevel> = [

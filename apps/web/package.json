@@ -6,7 +6,7 @@
     "#components/*": "./src/components/*.ts"
   },
   "scripts": {
-    "build": "bun build src/main.ts --target browser --outdir dist --minify"
+    "build": "bun build src/main.ts src/dither-worker.ts --target browser --outdir dist --minify"
   },
   "dependencies": {
     "@harness/contracts": "workspace:*",

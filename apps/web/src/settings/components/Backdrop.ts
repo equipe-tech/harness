@@ -1,13 +1,18 @@
-import { Effect, Ref, Schema, Stream } from 'effect'
+import { Effect, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { backdropFrames } from '../backdrop-frames.ts'
+import { DitherSettings } from '../background-dither.ts'
 import { backgroundVariables } from '../background.ts'
 import type { Background } from '../background.ts'
+import { ditheredImage } from '../dithered-images.ts'
 
 const Variables = Schema.Record(Schema.String, Schema.String)
 
 type Variables = typeof Variables.Type
+
+const Dither = Schema.NullOr(DitherSettings)
 
 const paintVariables = (node: HTMLElement, variables: Variables) => {
   for (const [name, value] of Object.entries(variables)) {
@@ -15,42 +20,37 @@ const paintVariables = (node: HTMLElement, variables: Variables) => {
   }
 }
 
-const showImage = (node: HTMLElement, image: Blob) => {
-  const url = URL.createObjectURL(image)
-
-  node.style.setProperty('--backdrop-image', `url("${url}")`)
-
-  return { image, url }
-}
-
 const PaintBackdrop = Mount.make(
   'PaintBackdrop',
   {
-    args: { variables: Variables, image: Schema.instanceOf(Blob) },
+    args: { variables: Variables, image: Schema.instanceOf(Blob), dither: Dither },
     paint: (node: HTMLElement, { variables }) => paintVariables(node, variables),
   },
-  (node: HTMLElement, initial, changes) =>
+  (node: HTMLElement, _initial, changes) =>
     Effect.gen(function* () {
-      const shown = yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          paintVariables(node, initial.variables)
+      let url: string | undefined
 
-          return Ref.makeUnsafe(showImage(node, initial.image))
-        }),
-        (ref) => Effect.map(Ref.get(ref), ({ url }) => URL.revokeObjectURL(url)),
+      const release = () => {
+        if (url !== undefined) {
+          URL.revokeObjectURL(url)
+        }
+      }
+
+      yield* Effect.addFinalizer(() => Effect.sync(release))
+
+      const sources = changes.pipe(
+        Stream.tap(({ variables }) => Effect.sync(() => paintVariables(node, variables))),
       )
 
-      yield* Stream.runForEach(changes, ({ variables, image }) =>
-        Effect.gen(function* () {
-          paintVariables(node, variables)
+      yield* Stream.runForEach(backdropFrames(sources, ditheredImage), ({ image, pixelated }) =>
+        Effect.sync(() => {
+          release()
 
-          const previous = yield* Ref.get(shown)
+          url = URL.createObjectURL(image)
 
-          if (previous.image !== image) {
-            yield* Ref.set(shown, showImage(node, image))
+          node.style.setProperty('--backdrop-image', `url("${url}")`)
 
-            URL.revokeObjectURL(previous.url)
-          }
+          node.style.setProperty('--backdrop-rendering', pixelated ? 'pixelated' : 'auto')
         }),
       )
 
@@ -59,7 +59,18 @@ const PaintBackdrop = Mount.make(
 )
 
 export const paintBackdrop = (background: Background, image: Blob) =>
-  PaintBackdrop({ variables: backgroundVariables(background), image })
+  PaintBackdrop({
+    variables: backgroundVariables(background),
+    image,
+    dither:
+      background.effect === 'Dither'
+        ? {
+            size: background.ditherSize,
+            strength: background.ditherStrength / 100,
+            contrast: background.ditherContrast / 100,
+          }
+        : null,
+  })
 
 export const backdrop = <M>(h: Html.H<M>, background: Background, image: Blob | null) =>
   image !== null &&
