@@ -141,20 +141,19 @@ const stepsView = (
   full: boolean,
 ) => {
   const steps = full ? work.steps : work.steps.slice(-recentStepCount)
-  const scroll = full && steps.length > recentStepCount
 
   const list = h.ol
     .key('steps')
     .id(h.id('work-steps'))
-    .class('work-steps', scroll && 'work-steps-full')
+    .class('work-steps', full && 'work-steps-full')
     .attrs({
       'aria-label': 'Steps',
       start: String(work.steps.length - steps.length + 1),
-      tabindex: scroll ? '0' : undefined,
+      tabindex: full ? '0' : undefined,
     })
     .children(steps.map((step) => stepRow(h, thread, step, active, worker)))
 
-  return scroll && active && work.open ? list.onMount(FollowWorkSteps()) : list
+  return full && active && work.open ? list.onMount(FollowWorkSteps()) : list
 }
 
 const rangeButton = (h: H, full: boolean, count: number) =>

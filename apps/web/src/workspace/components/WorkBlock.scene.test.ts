@@ -94,6 +94,7 @@ test('shows only the group summary on completion unless the user expanded it', (
     .toHaveAttribute('aria-expanded', 'true')
     .expect(row)
     .toHaveText('Running a command')
+    .expectMount(list, FollowWorkSteps())
     .props((props) => ({
       ...props,
       active: false,
@@ -117,9 +118,17 @@ test('shows only the group summary on completion unless the user expanded it', (
 
 test('a manual expansion does not override a different display setting', () => {
   const steps = Array.from({ length: 7 }, (_, index) => ({ ...command, sequence: index + 1 }))
-  const view = scene({ ...live, steps }, 'Summary')
+  const view = scene({ ...live, steps: steps.slice(0, 6) }, 'Summary')
 
   view.expect(list).toBeAbsent().click(HtmlLocator.role('button'))
+
+  expect(view.all(row)).toHaveLength(6)
+
+  view
+    .expectMount(Locator.className('work-steps-full'), FollowWorkSteps())
+    .expect(list)
+    .toHaveAttribute('tabindex', '0')
+    .props((props) => ({ ...props, work: { ...live, steps } }))
 
   expect(view.all(row)).toHaveLength(7)
 
