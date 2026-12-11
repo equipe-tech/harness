@@ -2,12 +2,10 @@ import { dirname, isAbsolute, join } from 'node:path'
 
 import { Data, Effect, FileSystem, Stream } from 'effect'
 
-class GitFailure extends Data.TaggedError('GitFailure')<{
+export class GitFailure extends Data.TaggedError('GitFailure')<{
   readonly args: ReadonlyArray<string>
   readonly output: string
 }> {}
-
-class BranchNameConflict extends Data.TaggedError('BranchNameConflict') {}
 
 const gitProcess = (cwd: string) =>
   ({
@@ -105,7 +103,7 @@ export const branchExists = (directory: string, branch: string) =>
     Effect.orElseSucceed(() => false),
   )
 
-const slugPart = (text: string) =>
+export const slugPart = (text: string) =>
   text
     .toLowerCase()
     .normalize('NFKD')
@@ -125,80 +123,6 @@ export const cleanCheckout = (directory: string) =>
 
 export const switchBranch = (directory: string, branch: string) =>
   git(directory, ['switch', '--no-guess', branch]).pipe(Effect.asVoid)
-
-type WorktreeNaming = {
-  readonly name?: string
-  readonly semanticName: string | null
-  readonly messageSlug: string
-  readonly branches: ReadonlyArray<string>
-}
-
-const worktreeNames = ({ name, semanticName, messageSlug, branches }: WorktreeNaming) => {
-  const namespaceTaken = (branch: string) => branches.some((ref) => branch.startsWith(`${ref}/`))
-
-  const refTaken = (branch: string) =>
-    branches.some((ref) => ref === branch || ref.startsWith(`${branch}/`))
-
-  const semantic = semanticName !== null && !namespaceTaken(semanticName) ? semanticName : null
-  const preferred = name ?? semantic
-  const requested = preferred ?? `harness/${messageSlug}`
-  const slug = slugPart(preferred ?? '') || messageSlug
-
-  if (namespaceTaken(requested) || (name !== undefined && refTaken(name))) {
-    return Effect.fail(new BranchNameConflict())
-  }
-
-  return Effect.succeed((suffix: string) => {
-    const branch = name ?? `${requested}${suffix}`
-
-    return refTaken(branch) ? null : { branch, directory: `${slug}${suffix}` }
-  })
-}
-
-export const addWorktree = (
-  options: WorktreeNaming & {
-    readonly project: string
-    readonly base: string
-    readonly root: string
-    readonly reserved: (path: string) => Effect.Effect<boolean>
-  },
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const candidate = yield* worktreeNames(options)
-
-    for (let attempt = 1; attempt <= 50; attempt++) {
-      const names = candidate(attempt === 1 ? '' : `-${attempt}`)
-
-      if (names === null) {
-        continue
-      }
-
-      const { branch, directory } = names
-      const path = join(options.root, directory)
-
-      if ((yield* fs.exists(path)) || (yield* options.reserved(path))) {
-        continue
-      }
-
-      yield* fs.makeDirectory(options.root, { recursive: true })
-
-      yield* git(options.project, [
-        'worktree',
-        'add',
-        '-b',
-        branch,
-        path,
-        `refs/heads/${options.base}`,
-      ])
-
-      return { path, branch }
-    }
-
-    return yield* Effect.fail(
-      new GitFailure({ args: ['worktree', 'add'], output: 'No free worktree name' }),
-    )
-  })
 
 type WorktreeLoss = 'UncommittedChanges' | 'UnreachableCommits'
 

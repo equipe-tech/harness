@@ -11,7 +11,6 @@ import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runt
 import { Context, Deferred, Effect, FileSystem, Layer, Option } from 'effect'
 
 import {
-  addWorktree,
   branchExists,
   cleanCheckout,
   localBranches,
@@ -23,6 +22,7 @@ import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { namedCheckout } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
+import { allocateWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
 export class ThreadCreation extends Context.Service<
@@ -100,7 +100,7 @@ export const threadCreationLayer = <E>(
               return yield* new WorkspaceError({ reason: 'InvalidSettings' })
             }
 
-            const created = yield* addWorktree({
+            const created = yield* allocateWorktree({
               ...choice,
               project,
               root: worktrees(project),
@@ -239,7 +239,7 @@ export const threadCreationLayer = <E>(
             return { id, mentions }
           })
 
-          return yield* reclaim.exclusive(placed)
+          return yield* reclaim.exclusive(Effect.scoped(placed))
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
       const create = (request: CreateThread) =>

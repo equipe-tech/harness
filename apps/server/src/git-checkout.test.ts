@@ -5,10 +5,11 @@ import { InputId } from '@harness/contracts/ids'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { Effect, FileSystem } from 'effect'
 
-import { addWorktree, git, localBranches, readCheckout, worktreeSlug } from './git-checkout.ts'
+import { git, localBranches, readCheckout, worktreeSlug } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { namedCheckout } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
+import { allocateWorktree } from './worktree-allocation.ts'
 
 test('names a worktree after the prompt and gives each input without one its own name', () => {
   expect(worktreeSlug('Fix the login form', 'first-input')).toBe('fix-the-login-form')
@@ -72,7 +73,7 @@ test('keeps explicit refs exact and resolves automatic ref and directory collisi
           return
         }
 
-        const { path } = yield* addWorktree({
+        const { path } = yield* allocateWorktree({
           ...chosen,
           project,
           root,
