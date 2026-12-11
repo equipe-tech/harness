@@ -16,6 +16,7 @@ import { icon } from '#components/Icon'
 
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
+import { escapeMessage } from './app-escape.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
@@ -37,6 +38,8 @@ import { workerBadge, workersOpener, workerTray } from './workspace/components/W
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
+import { steppedPrompt } from './workspace/prompt-history.ts'
+import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
@@ -230,6 +233,20 @@ const isLive = (workspace: WorkspaceResult) =>
 const pendingQuestion = (thread: ThreadDetail) =>
   thread.coordinator === undefined ? thread.pendingQuestion : undefined
 
+export const composerThread = (
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  state: AppModel,
+) => {
+  const detail = isComposing(workspace, state.composing, state.selected)
+    ? undefined
+    : openThread(thread, state.selected)
+
+  return detail !== undefined && isLive(workspace) && pendingQuestion(detail) === undefined
+    ? detail
+    : undefined
+}
+
 const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>
   thread.imageInput === true &&
   thread.coordinator === undefined &&
@@ -377,6 +394,16 @@ const draftNotice = (
   return save.failure === null ? runNotice(thread, draft, stop) : settingsFailureText(save.failure)
 }
 
+const historyKey = (
+  thread: ThreadDetail,
+  draft: ThreadDraft,
+  workers: Mentionable['workers'],
+  step: typeof HistoryStep.Type,
+) =>
+  steppedPrompt(draft, thread, workers, step) === undefined
+    ? undefined
+    : AppMessage.SteppedPromptHistory({ id: thread.id, step })
+
 const renderDraft = (
   thread: ThreadDetail,
   state: AppModel,
@@ -407,6 +434,11 @@ const renderDraft = (
     submit: () =>
       AppMessage.SubmittedDraft({ id: thread.id, newInputId: InputId.make(crypto.randomUUID()) }),
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
+    keys: {
+      escape: escapeMessage(state, thread),
+      previous: historyKey(thread, draft, mentionable.workers, 'Previous'),
+      next: historyKey(thread, draft, mentionable.workers, 'Next'),
+    },
     changedSettingsSave: (change: typeof SettingsSave.Type) =>
       AppMessage.ChangedSettingsSave({ id, ...change }),
     images,

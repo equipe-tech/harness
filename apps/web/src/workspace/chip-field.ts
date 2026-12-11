@@ -24,7 +24,7 @@ type FieldOptions<T> = {
   readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
   readonly chips: ChipNodes<T>
   readonly fileChips: (files: ReadonlyArray<File>) => ReadonlyArray<ChipLabel<T>>
-  readonly renewed: (target: T) => T
+  readonly renewed: (target: T, acceptsFiles: boolean) => T | undefined
   readonly changed: (value: ChipText<T>, caret: FieldCaret) => void
   readonly moved: (caret: FieldCaret) => void
 }
@@ -159,8 +159,10 @@ export const attachChipField = <T>(
 
     if (moved !== undefined) {
       const { state } = moved
-      const renewed = flags.acceptsFiles ? options.renewed : undefined
-      const restored = restoredChips(value, state.value, renewed)
+
+      const restored = restoredChips(value, state.value, (target) =>
+        options.renewed(target, flags.acceptsFiles),
+      )
 
       history = moved.history
 

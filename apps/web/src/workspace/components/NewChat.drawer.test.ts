@@ -47,6 +47,23 @@ const edited = (text: string): FieldChange => ({
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 const rows = HtmlLocator.role('option')
 
+test('warns while the draft holds the 10,000 character limit', () => {
+  const notice = HtmlLocator.role('alert')
+
+  HtmlScene.start(NewChatNoDeps, props)
+    .loaded('newChat', choices)
+    .loaded('checkout', checkout)
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
+    .mounted(ChipEditor, edited('a'.repeat(10_000)))
+    .expect(notice)
+    .toHaveText('Messages are limited to 10,000 characters. Text beyond that is not added.')
+    .mounted(ChipEditor, edited('a'.repeat(9999)))
+    .expect(notice)
+    .toBeAbsent()
+})
+
 test('lists only the commands that apply to a new chat and runs one at once', () => {
   HtmlScene.start(NewChatNoDeps, props)
     .loaded('newChat', choices)

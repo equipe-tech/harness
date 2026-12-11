@@ -31,6 +31,7 @@ export const Preferences = Schema.Struct({
   background: Background.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultBackground))),
   models: ModelPreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(noModelPreferences))),
   skillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  escapeStopsRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   workDisplay: WorkDisplay.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultWorkDisplay))),
 })
 
@@ -44,6 +45,7 @@ export const defaultPreferences: Preferences = {
   background: defaultBackground,
   models: noModelPreferences,
   skillsInSlashMenu: true,
+  escapeStopsRun: false,
   workDisplay: defaultWorkDisplay,
 }
 
