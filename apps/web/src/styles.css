@@ -2640,30 +2640,32 @@ textarea:focus-visible {
   pointer-events: auto;
 }
 .jump-latest {
+  position: absolute;
+  bottom: calc(100% + var(--space-2));
   display: grid;
-  grid-template-columns: 0fr;
+  grid-template-columns: 1fr;
   opacity: 0;
   scale: 0.94;
-}
-.jump-latest[data-open] {
-  grid-template-columns: 1fr;
-  opacity: 1;
-  scale: 1;
-}
-.composer-pills:has(> .worker-badge) > .jump-latest[data-open] {
-  margin-inline-end: var(--space-2);
-}
-.composer-pills:has(> .worker-badge) > .jump-latest:not([data-open]) > .jump-latest-button {
-  padding-inline: 0;
-}
-.composer-pills:not(:has(> .worker-badge)) > .jump-latest {
-  position: absolute;
-  bottom: var(--space-2);
-  grid-template-columns: 1fr;
   translate: 0 var(--space-2);
 }
-.composer-pills:not(:has(> .worker-badge)) > .jump-latest[data-open] {
+.jump-latest[data-open] {
+  opacity: 1;
+  scale: 1;
   translate: none;
+}
+@container sheet (width >= 480px) {
+  .composer-pills:has(> .worker-badge) > .jump-latest {
+    position: static;
+    grid-template-columns: 0fr;
+    translate: none;
+  }
+  .composer-pills:has(> .worker-badge) > .jump-latest[data-open] {
+    grid-template-columns: 1fr;
+    margin-inline-end: var(--space-2);
+  }
+  .composer-pills:has(> .worker-badge) > .jump-latest:not([data-open]) > .jump-latest-button {
+    padding-inline: 0;
+  }
 }
 .jump-latest-button {
   min-width: 0;
