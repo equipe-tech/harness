@@ -143,7 +143,14 @@ test('a manual expansion does not override a different display setting', () => {
 })
 
 test('full display follows all steps and lets the reader switch to the latest six', () => {
-  const steps = Array.from({ length: 8 }, (_, index) => ({ ...command, sequence: index + 1 }))
+  const steps = Array.from({ length: 8 }, (_, index) => ({
+    ...command,
+    kind: 'Read' as const,
+    name: 'read',
+    sequence: index + 1,
+    target: `file-${index + 1}.ts`,
+  }))
+
   const view = scene({ ...live, steps }, 'Full')
 
   view.expectMount(FollowWorkSteps()).expect(list).toHaveAttribute('tabindex', '0')
@@ -156,6 +163,17 @@ test('full display follows all steps and lets the reader switch to the latest si
     .toHaveAttribute('start', '3')
 
   expect(view.all(row)).toHaveLength(6)
+
+  view
+    .expect(Locator.text('file-1.ts'))
+    .toBeAbsent()
+    .expect(Locator.text('file-2.ts'))
+    .toBeAbsent()
+    .props((props) => ({ ...props, work: { ...props.work, open: false, finishedAt: 2000 } }))
+    .expect(summary)
+    .toHaveAttribute('aria-expanded', 'false')
+    .expect(list)
+    .toBeAbsent()
 })
 
 test('keeps a tool call running after a message closes its work block', () => {
