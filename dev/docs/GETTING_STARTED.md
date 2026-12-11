@@ -77,7 +77,7 @@ Select an existing thread to send a message with its saved settings. Press Enter
 Select New chat to start a thread. Choose the project, branch, and machine below the message field:
 
 - Type `~/` or `/` in the project search to list folders on the server machine. Press Enter to add the highlighted folder.
-- Keep New worktree selected to work in a separate checkout under `~/.harness/worktrees/`. Leave **New branch name** blank to use the project's naming rule, or enter an exact name such as `fix/login-timeout`. An existing branch is never overwritten.
+- Keep New worktree selected to work in a separate checkout under `~/.harness/worktrees/`. By default, Harness uses the project's naming rule. To override it, type an exact name such as `fix/login-timeout` in the branch chooser and select **Name new branch: fix/login-timeout**. Searching alone changes nothing. Reopen the chooser and select **Use automatic branch name** to reset. An existing branch is never overwritten.
 - Select another branch without New worktree to switch the project checkout. Harness refuses the switch if tracked files have changes.
 
 The browser and the CLI show the same threads. Either one can cancel a run that the other started. The preview never runs an agent.

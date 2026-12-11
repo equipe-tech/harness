@@ -39,6 +39,10 @@ type Menu = typeof Menu.Type
 
 const Reason = WorkspaceError.fields.reason
 
+const WorktreeName = Schema.requiredKey(Checkout.cases.NewWorktree.fields.name)
+
+export const isWorktreeName = Schema.is(WorktreeName)
+
 export const NewChatMessage = UiSchema.TaggedEnum({
   EditedDraft: { message: MessageDraft, caret: Caret },
   MovedCaret: { caret: Caret },
@@ -64,8 +68,8 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   ChangedSourceMenu: { open: Schema.Boolean },
   PickedSource: { source: ProjectSource },
   ClosedSource: {},
+  PickedBranchName: { name: Schema.NullOr(WorktreeName) },
   PickedCheckout: { value: Schema.NullOr(Schema.String) },
-  EditedBranchName: { name: Schema.String },
   PickedModelSettings: { settings: ModelSettings },
 })
 
@@ -88,7 +92,7 @@ export const NewChatModel = Schema.Struct({
   source: Schema.NullOr(ProjectSource),
   base: Schema.NullOr(Schema.String),
   newWorktree: Schema.Boolean,
-  branchName: Schema.String,
+  branchName: Schema.NullOr(WorktreeName),
   worktree: Schema.NullOr(Schema.String),
   settings: Schema.NullOr(ModelSettings),
 })
@@ -165,16 +169,12 @@ export const checkoutChoice = (
   return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
 }
 
-const isNewWorktree = Schema.is(Checkout.cases.NewWorktree)
+export const requestedCheckout = (checkout: ProjectCheckout | undefined, model: NewChatModel) => {
+  const choice = checkoutChoice(checkout, model)
 
-export const requestedCheckout = (checkout: Checkout | undefined, name: string) => {
-  if (checkout?._tag !== 'NewWorktree' || name === '') {
-    return checkout
-  }
-
-  const named = { ...checkout, name }
-
-  return isNewWorktree(named) ? named : undefined
+  return choice?._tag === 'NewWorktree' && model.branchName !== null
+    ? { ...choice, name: model.branchName }
+    : choice
 }
 
 type NewChatLoaded = {
@@ -235,17 +235,21 @@ export const projectPick = (
   initial: string | null,
 ) => ({
   ...unchipped(model, project !== shown),
-  ...(project !== shown && { branchName: '' }),
+  ...(project !== shown && { branchName: null }),
   project,
   pickedFor: initial,
   base: null,
   worktree: null,
 })
 
+export const canNameWorktree = (model: NewChatModel) =>
+  model.newWorktree && model.worktree === null && !model.sending
+
 export const checkoutPick = (model: NewChatModel, value: string | null) => {
   if (value === 'worktree:new') {
     return {
       ...unchipped(model, true),
+      branchName: null,
       newWorktree: !model.newWorktree || model.worktree !== null,
       worktree: null,
     }
@@ -254,7 +258,7 @@ export const checkoutPick = (model: NewChatModel, value: string | null) => {
   if (value?.startsWith('existing:')) {
     const worktree = value.slice('existing:'.length)
 
-    return { ...unchipped(model, worktree !== model.worktree), worktree }
+    return { ...unchipped(model, worktree !== model.worktree), branchName: null, worktree }
   }
 
   if (value?.startsWith('branch:')) {
