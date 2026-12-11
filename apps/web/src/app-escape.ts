@@ -14,8 +14,6 @@ const openLayers = (model: AppModel) => [
   model.projectMenu,
   model.projectSource !== null,
   model.projectOptions !== null,
-  model.threadRename !== null,
-  model.projectRename !== null,
   model.rail.resize !== null,
   model.workerPanel.resize !== null,
 ]
