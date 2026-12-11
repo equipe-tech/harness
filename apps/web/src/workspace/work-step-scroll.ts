@@ -1,37 +1,49 @@
 import { Effect } from 'effect'
 import { Component, Mount } from 'effect/ui'
 
+import { isAtTimelineEnd } from './timeline-scroll.ts'
+
+type StepViewport = EventTarget & Pick<Element, 'clientHeight' | 'scrollHeight' | 'scrollTop'>
+
+export const followWorkSteps = (
+  list: StepViewport,
+  observeRows: (changed: () => void) => () => void,
+) => {
+  let atEnd = isAtTimelineEnd(list)
+
+  const scrolled = () => {
+    atEnd = isAtTimelineEnd(list)
+  }
+
+  list.addEventListener('scroll', scrolled)
+
+  const disconnect = observeRows(() => {
+    if (atEnd) {
+      list.scrollTop = list.scrollHeight - list.clientHeight
+    }
+
+    scrolled()
+  })
+
+  return () => {
+    disconnect()
+
+    list.removeEventListener('scroll', scrolled)
+  }
+}
+
 export const FollowWorkSteps = Mount.make('FollowWorkSteps', {}, (list: HTMLOListElement) =>
   typeof MutationObserver === 'undefined'
     ? Effect.succeed(Component.noop)
     : Effect.callback<never>(() => {
-        let count = list.childElementCount
-        let tail = list.lastElementChild
+        const detach = followWorkSteps(list, (changed) => {
+          const observer = new MutationObserver(changed)
 
-        const observer = new MutationObserver(() => {
-          const previousTail = tail
-          const previousCount = count
+          observer.observe(list, { childList: true })
 
-          count = list.childElementCount
-
-          tail = list.lastElementChild
-
-          if (count <= previousCount || list.children.item(previousCount - 1) !== previousTail) {
-            return
-          }
-
-          const viewportEnd = list.getBoundingClientRect().top + list.clientTop + list.clientHeight
-
-          if (
-            previousTail === null ||
-            previousTail.getBoundingClientRect().bottom < viewportEnd + 1
-          ) {
-            list.scrollTop = list.scrollHeight
-          }
+          return () => observer.disconnect()
         })
 
-        observer.observe(list, { childList: true })
-
-        return Effect.sync(() => observer.disconnect())
+        return Effect.sync(detach)
       }),
 )
