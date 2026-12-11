@@ -5,6 +5,7 @@ import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { projectPendingCalls, projectPendingQuestion } from '@harness/agent-loop/thread-status'
+import type { Tool } from '@harness/agent-loop/tool-registry'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
@@ -120,6 +121,7 @@ export const threadExecutionLayer = <E>(
   catalogLayer = threadCatalogLayer(database),
   home = homedir(),
   titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
+  renameBranch?: Tool,
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -192,7 +194,7 @@ export const threadExecutionLayer = <E>(
           const settings = yield* configuration(thread).pipe(Effect.provideContext(provider))
 
           const built = yield* Layer.build(
-            harnessRuntimeLayer(database, thread.cwd, settings).pipe(
+            harnessRuntimeLayer(database, thread.cwd, settings, renameBranch).pipe(
               Layer.provide([
                 Layer.succeedContext(tools),
                 Layer.succeedContext(provider),

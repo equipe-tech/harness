@@ -3,6 +3,7 @@ import type { SqlClient } from 'effect/sql'
 
 import { migrateSavedProjects } from './saved-projects.ts'
 import { migrateThreadArchives } from './thread-archives.ts'
+import { migrateThreadBranches } from './thread-branches.ts'
 import { migrateThreadOrganization } from './thread-organization.ts'
 import { migrateWorkspaceSettings } from './workspace-settings.ts'
 
@@ -12,7 +13,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
       SELECT 1
       WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at')) = 8
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
-        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'workspace_settings')) = 4
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings')) = 5
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
         AND (SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('name', 'removed_at')) = 2
     `.pipe(Effect.map((rows) => rows.length > 0))
@@ -64,6 +65,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           }
 
           yield* migrateThreadArchives(sql, named('archived_at'))
+
+          yield* migrateThreadBranches(sql)
 
           yield* migrateWorkspaceSettings(sql)
 

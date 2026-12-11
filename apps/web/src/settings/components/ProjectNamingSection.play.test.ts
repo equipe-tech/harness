@@ -64,16 +64,15 @@ const sectionFor = (projects: Map<string, ProjectNamingSettings>) =>
     ),
   )
 
-test('a branch edit from a stale tab shows the model reset by another tab', async () => {
+test('a title edit from a stale tab shows the model reset by another tab', async () => {
   const projects = new Map<string, ProjectNamingSettings>([
-    ['/work/ledger', { automaticTitles: false, branchNaming: 'message' }],
-    ['/work/atlas', { automaticTitles: true, branchNaming: 'message' }],
+    ['/work/ledger', { automaticTitles: false }],
+    ['/work/atlas', { automaticTitles: true }],
   ])
 
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(sectionFor(projects), { project: '/work/ledger', live: true })
     const titles = HtmlLocator.role('switch', { name: 'Automatic thread titles' })
-    const branch = HtmlLocator.role('combobox', { name: 'Branch naming' })
 
     yield* play.expect(model).toHaveText('Use conversation model')
 
@@ -85,37 +84,24 @@ test('a branch edit from a stale tab shows the model reset by another tab', asyn
 
     yield* play.expect(model).toHaveText('Claude: Sol')
 
-    projects.set('/work/ledger', {
-      automaticTitles: false,
-      branchNaming: 'message',
-      namingModel: null,
-    })
-
-    yield* play.click(branch)
-
-    yield* play.click(HtmlLocator.role('option', { name: 'Model suggestion' }))
+    projects.set('/work/ledger', { automaticTitles: false, namingModel: null })
 
     yield* play.expect(titles).toHaveAttribute('aria-checked', 'false')
 
-    yield* play.expect(branch).toHaveText('Model suggestion')
+    yield* play.click(titles)
+
+    yield* play.expect(titles).toHaveAttribute('aria-checked', 'true')
 
     yield* play.expect(model).toHaveText('Use conversation model')
-
-    yield* play.click(titles)
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 
-  expect(projects.get('/work/ledger')).toEqual({
-    automaticTitles: true,
-    branchNaming: 'semantic',
-    namingModel: null,
-  })
-
-  expect(projects.get('/work/atlas')).toEqual({ automaticTitles: true, branchNaming: 'message' })
+  expect(projects.get('/work/ledger')).toEqual({ automaticTitles: true, namingModel: null })
+  expect(projects.get('/work/atlas')).toEqual({ automaticTitles: true })
 })
 
 test('resets an unavailable saved model without changing the other naming settings', async () => {
   const projects = new Map<string, ProjectNamingSettings>([
-    ['/work/ledger', { automaticTitles: false, branchNaming: 'semantic', namingModel: 'retired' }],
+    ['/work/ledger', { automaticTitles: false, namingModel: 'retired' }],
   ])
 
   await Effect.gen(function* () {
@@ -134,9 +120,5 @@ test('resets an unavailable saved model without changing the other naming settin
     yield* play.expect(model).toHaveText('Use conversation model')
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 
-  expect(projects.get('/work/ledger')).toEqual({
-    automaticTitles: false,
-    branchNaming: 'semantic',
-    namingModel: null,
-  })
+  expect(projects.get('/work/ledger')).toEqual({ automaticTitles: false, namingModel: null })
 })

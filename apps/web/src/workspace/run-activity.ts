@@ -12,6 +12,7 @@ const toolActivities: Record<Exclude<Tool['kind'], WorkerCall>, string> = {
   Search: 'Searching',
   Files: 'Listing files',
   Recall: 'Recalling history',
+  BranchRename: 'Renaming the branch',
   Script: 'Running a script',
   Question: 'Asking a question',
   Other: 'Calling a tool',

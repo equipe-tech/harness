@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-07
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0055](0055-manage-automatic-worktree-branches.md) amends the branch retention and restoration rules.
 
 ## Context
 

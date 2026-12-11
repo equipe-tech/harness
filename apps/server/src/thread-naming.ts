@@ -3,7 +3,7 @@ import type { InputHandoff, RunObserver } from '@harness/thread-runtime/run-obse
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FiberSet } from 'effect'
 
-import { worktreeSlug } from './git-checkout.ts'
+import { provisionalBranch, worktreeSlug } from './git-checkout.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { suggestWorkspaceName } from './workspace-naming.ts'
 
@@ -25,7 +25,12 @@ export const namedCheckout = Effect.fnUntraced(function* (
       ? yield* suggest(project, { kind: 'branch', text, cwd: project, model, account })
       : null
 
-  return { ...checkout, semanticName, messageSlug: worktreeSlug(text, inputId) }
+  return {
+    ...checkout,
+    semanticName,
+    fallback: provisionalBranch(inputId),
+    messageSlug: worktreeSlug(text, inputId),
+  }
 })
 
 export const automaticThreadTitle =

@@ -11,9 +11,7 @@ import { commitPatch } from './patch-files/patch-commit.ts'
 import { maxPatchFileBytes } from './patch-files/patch-entry.ts'
 import { patchLockKeys, planPatch } from './patch-files/patch-plan.ts'
 
-const description = `Create, update, move, or delete text files using a Codex patch. Put one patch in the input argument, without Markdown fences or commentary.
-
-Start with *** Begin Patch and end with *** End Patch. Use explicit paths, relative to the thread's working directory or absolute. Edit only files within the requested scope. Read affected files before editing, preserve unrelated changes, and keep each patch focused.
+const description = `Send one raw Codex patch for text files, without fences or commentary. Use absolute or working-directory-relative paths. Read files first, stay in scope and preserve unrelated changes.
 
 *** Begin Patch
 *** Add File: src/new.txt

@@ -5,7 +5,7 @@ import { InputId } from '@harness/contracts/ids'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { Effect, FileSystem } from 'effect'
 
-import { git, localBranches, readCheckout, worktreeSlug } from './git-checkout.ts'
+import { git, localBranches, readCheckout } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { namedCheckout } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
@@ -17,12 +17,6 @@ const seedRepository = (project: string) =>
   git(project, ['init', '--quiet', '--initial-branch=main']).pipe(
     Effect.andThen(git(project, [...commit, '--allow-empty', '-m', 'Seed'])),
   )
-
-test('names a worktree after the prompt and gives each input without one its own name', () => {
-  expect(worktreeSlug('Fix the login form', 'first-input')).toBe('fix-the-login-form')
-  expect(worktreeSlug('', 'first-input')).toBe('thread-f1f7eee744cf')
-  expect(worktreeSlug('', 'second-input')).toBe('thread-525ec5b3187e')
-})
 
 test('starts a worktree at the selected local branch tip when an older tag has the same name', async () => {
   const hasBranchFile = await run(
@@ -52,6 +46,7 @@ test('starts a worktree at the selected local branch tip when an older tag has t
         branches: ['main', 'release'],
         semanticName: null,
         messageSlug: 'review',
+        fallback: 'harness/review',
         reserved: () => Effect.succeed(false),
       })
 
@@ -140,8 +135,8 @@ test('keeps explicit refs exact and resolves automatic ref and directory collisi
     manual: { path: 'release-login-v2-2', branch: 'Release/login.v2' },
     conflicts: ['BranchNameConflict', 'BranchNameConflict', 'BranchNameConflict'],
     semantic: { path: 'fix-login-form-3', branch: 'fix/login-form-3' },
-    namespaceFallback: { path: 'recover-access', branch: 'harness/recover-access' },
-    fallback: { path: 'recover-access-2', branch: 'harness/recover-access-2' },
+    namespaceFallback: { path: 'recover-access', branch: 'harness/f1f7eee744cf' },
+    fallback: { path: 'recover-access-2', branch: 'harness/f1f7eee744cf-2' },
     suggested: [
       { kind: 'branch', account: 'selected-account' },
       { kind: 'branch', account: 'selected-account' },

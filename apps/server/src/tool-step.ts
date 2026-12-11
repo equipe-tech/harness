@@ -57,6 +57,7 @@ export const toolTargets = new Map<string, ToolTarget>([
   ['search', described('Search', 'pattern')],
   ['files', described('Files', 'query', 'glob')],
   ['recall', described('Recall', 'query')],
+  ['rename_branch', described('BranchRename')],
   ['apply_patch', { keys: [patchKey], describe: patchDescription }],
   ['exec', described('Script')],
   ['wait', described('Script')],

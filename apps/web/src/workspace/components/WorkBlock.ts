@@ -27,6 +27,7 @@ const toolIcons: Record<Tool['kind'], IconName> = {
   Search: 'search',
   Files: 'folder',
   Recall: 'history',
+  BranchRename: 'branch',
   Script: 'script',
   Question: 'question',
   Task: 'delegate',

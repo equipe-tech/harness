@@ -9,13 +9,12 @@ import { ProjectNamingSectionNoDeps } from './ProjectNamingSection.ts'
 
 const project = '/work/ledger'
 const titles = HtmlLocator.role('switch', { name: 'Automatic thread titles' })
-const branch = HtmlLocator.role('combobox', { name: 'Branch naming' })
 const model = HtmlLocator.role('combobox', { name: 'Naming model' })
 
 test('sends only the title toggle and restores the switch after a failed save', () => {
   HtmlScene.start(ProjectNamingSectionNoDeps, { project, live: true })
     .keepPending('choices')
-    .loaded('naming', { automaticTitles: true, branchNaming: 'semantic', namingModel: 'saved' })
+    .loaded('naming', { automaticTitles: true, namingModel: 'saved' })
     .click(titles)
     .expectExact(
       issued(
@@ -26,8 +25,6 @@ test('sends only the title toggle and restores the switch after a failed save', 
       ),
     )
     .expect(titles)
-    .toBeDisabled()
-    .expect(branch)
     .toBeDisabled()
     .expect(model)
     .toBeDisabled()
@@ -44,12 +41,10 @@ test('preview displays the server settings without allowing edits', () => {
   HtmlScene.start(ProjectNamingSectionNoDeps, { project, live: false })
     .expect(titles)
     .toBeAbsent()
-    .loaded('naming', { automaticTitles: true, branchNaming: 'message', namingModel: 'saved' })
+    .loaded('naming', { automaticTitles: true, namingModel: 'saved' })
     .expect(titles)
     .toHaveAttribute('aria-checked', 'true')
     .expect(titles)
-    .toBeDisabled()
-    .expect(branch)
     .toBeDisabled()
     .expect(model)
     .toBeDisabled()

@@ -86,6 +86,9 @@ _Avoid_: Workspace root, home folder
 **Worktree**:
 A separate Git checkout of a project that one or more threads use instead of the main checkout.
 
+**Automatic branch**:
+A branch Harness names and creates for a new worktree when the user does not choose a name. The catalog records its owner and initial commit.
+
 **Archived thread**:
 A thread set aside from the sidebar that does not run. Its history stays complete. A new message unarchives it.
 _Avoid_: Deleted thread, settled thread
@@ -95,7 +98,7 @@ The permanent removal of a coordinator, its workers, their histories, and the wo
 _Avoid_: Archive, purge
 
 **Worktree reclaim**:
-The removal of a worktree after every thread that uses it is archived. The branch stays, and unarchive recreates the checkout.
+The removal of a worktree after every thread that uses it is archived. Unarchive recreates the checkout even when reclaim removed an unused automatic branch.
 _Avoid_: Worktree cleanup, garbage collection
 
 **Thread**:

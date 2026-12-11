@@ -64,6 +64,8 @@ const callName = (tool: Tool) => {
   switch (kind) {
     case 'CommandSession':
       return 'command session'
+    case 'BranchRename':
+      return 'branch rename'
     case 'Script':
       return isWait(tool) ? 'wait' : 'script'
     case 'Task':
@@ -145,6 +147,7 @@ const verbs: Record<Tool['kind'], readonly [running: string, done: string, bare:
   Search: ['Searching', 'Searched', ''],
   Files: ['Listing files', 'Listed files', ''],
   Recall: ['Recalling', 'Recalled', ''],
+  BranchRename: ['Renaming', 'Renamed', 'the branch'],
   Script: ['Running', 'Ran', 'a script'],
   Question: ['Asking', 'Asked', 'a question'],
   Task: ['Delegated', 'Delegated', 'a task'],

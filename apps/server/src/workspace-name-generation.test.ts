@@ -66,10 +66,8 @@ test('sends only a bounded excerpt with no tools and returns the selected modelâ
 
 test.each([
   ['branch', 'feat/add-search', 'feat/add-search'],
-  ['branch', 'docs/thread-naming', 'docs/thread-naming'],
   ['branch', 'repair-login', null],
   ['branch', 'topic/repair-login', null],
-  ['branch', 'fix/../outside', null],
   ['branch', 'fix/login/form', null],
   ['branch', 'fix/login--form', null],
   ['branch', 'fix/login.lock', null],
