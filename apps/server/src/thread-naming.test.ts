@@ -1,0 +1,197 @@
+import { expect, test } from 'bun:test'
+
+import { BunServices } from '@effect/platform-bun'
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import { RunObserver } from '@harness/thread-runtime/run-observation'
+import {
+  harnessRuntimeLayer,
+  ThreadCatalog,
+  threadCatalogLayer,
+  workToolServices,
+} from '@harness/thread-runtime/thread-runtime'
+import { Context, Deferred, Effect, Layer, Option, Queue, Stream } from 'effect'
+
+import {
+  assistantText,
+  responseEnded,
+  scriptedProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { run, threadProject } from './scenario.test-utils.ts'
+import { makeThreadChanges } from './thread-changes.ts'
+import { threadExecutionLayer, ThreadExecution } from './thread-execution.ts'
+import { automaticThreadTitle, makeTitleObserver } from './thread-naming.ts'
+import type { ProjectNameSuggestion } from './thread-naming.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+
+const answer = () => Stream.make(assistantText('Done.'), responseEnded())
+
+test.each([
+  { rename: false, first: true, title: 'Account recovery' },
+  { rename: true, first: false, title: 'My recovery thread' },
+])(
+  'names only the first handoff using its quota-selected account (manual rename: $rename)',
+  async ({ rename, first: expectedFirst, title: expectedTitle }) => {
+    const result = await run(
+      Effect.gen(function* () {
+        const { id, database, directory } = yield* threadProject
+        const catalog = yield* Layer.build(threadCatalogLayer(database))
+        const threads = Context.get(catalog, ThreadCatalog)
+        const entered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const finished = yield* Queue.unbounded<boolean>()
+        const prompts: Array<Pick<Parameters<ProjectNameSuggestion>[1], 'text' | 'account'>> = []
+
+        yield* QuotaLedger.use((ledger) =>
+          ledger.observe({
+            provider: 'Codex',
+            account: 'default',
+            usedPercent: 100,
+            window: 300,
+            observedAt: 1,
+            resetsAt: Number.MAX_SAFE_INTEGER,
+          }),
+        ).pipe(Effect.provide(QuotaLedger.sqlite(database)))
+
+        const title = automaticThreadTitle(threads.organization, (_project, { text, account }) => {
+          prompts.push({ text, account })
+
+          if (prompts.length > 1) {
+            return Effect.succeed('Unexpected second suggestion')
+          }
+
+          return Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as('Account recovery'),
+          )
+        })
+
+        const provider = scriptedProvider([answer, answer])
+
+        const service = yield* Effect.provide(ModelProvider, provider.layer)
+
+        const connected = Layer.succeed(ModelProvider, {
+          ...service,
+          accounts: () =>
+            Effect.succeed([
+              { provider: 'Codex', id: 'default', label: 'Default' },
+              { provider: 'Codex', id: 'work', label: 'Work' },
+            ]),
+        })
+
+        const execution = Context.get(
+          yield* Layer.build(
+            threadExecutionLayer(
+              database,
+              () => connected,
+              Layer.succeedContext(catalog),
+              directory,
+              (handoff) => title(handoff).pipe(Effect.tap((saved) => Queue.offer(finished, saved))),
+            ).pipe(Layer.provide(BunServices.layer)),
+          ),
+          ThreadExecution,
+        )
+
+        const submit = (text: string, key: string) =>
+          execution.submit({ id, text, inputId: InputId.make(key) })
+
+        const follow = execution.follow({ id, after: 0, resume: false }).pipe(Stream.runCollect)
+
+        yield* submit('Fix the recovery form.', 'first')
+
+        yield* Deferred.await(entered)
+
+        yield* follow
+
+        yield* submit('Review accessibility.', 'second')
+
+        yield* follow
+
+        const second = yield* Queue.take(finished)
+
+        if (rename) {
+          yield* threads.organization.rename(id, 'My recovery thread')
+        }
+
+        yield* Deferred.succeed(release, undefined)
+
+        const first = yield* Queue.take(finished)
+
+        const detail = yield* WorkspaceReader.use((reader) => reader.GetThread({ id })).pipe(
+          Effect.provide(localWorkspace(database)),
+        )
+
+        return {
+          prompts,
+          conversationAccount: provider.requestAt(0).account,
+          first,
+          second,
+          title: detail.title,
+        }
+      }),
+    )
+
+    expect(result).toEqual({
+      prompts: [{ text: 'Fix the recovery form.', account: 'work' }],
+      conversationAccount: Option.some('work'),
+      first: expectedFirst,
+      second: false,
+      title: expectedTitle,
+    })
+  },
+)
+
+test('does not request a title when cancellation claims a queued input before model handoff', async () => {
+  const next = ThreadId.make('sent-to-model')
+
+  const result = await run(
+    Effect.gen(function* () {
+      const { id, database, cwd } = yield* threadProject
+      const titles = yield* Queue.unbounded<ThreadId>()
+      const provider = scriptedProvider([answer])
+
+      const observe = yield* makeTitleObserver(makeThreadChanges(), ({ threadId }) =>
+        Queue.offer(titles, threadId),
+      )
+
+      const runtime = harnessRuntimeLayer(database, cwd, {
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+        systemPrompt: 'Test',
+      }).pipe(
+        Layer.provide([
+          provider.layer,
+          workToolServices(database),
+          Layer.succeed(RunObserver, observe),
+        ]),
+      )
+
+      yield* AgentLoop.use((loop) =>
+        Effect.gen(function* () {
+          const input = yield* loop.submit(id, 'Do not send', 'Interrupt')
+
+          yield* loop.cancelInput(id, input)
+
+          yield* loop.submit(next, 'Send this', 'Interrupt')
+
+          yield* loop.run(next)
+        }),
+      ).pipe(Effect.provide(runtime))
+
+      const detail = yield* WorkspaceReader.use((reader) => reader.GetThread({ id })).pipe(
+        Effect.provide(localWorkspace(database)),
+      )
+
+      return {
+        suggested: yield* Queue.take(titles),
+        displayed: detail.title,
+        requests: provider.requests.map(({ threadId }) => threadId),
+      }
+    }),
+  )
+
+  expect(result).toEqual({ suggested: next, displayed: 'Do not send', requests: [next] })
+})

@@ -2,7 +2,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 
 import { Data, Effect, FileSystem, Stream } from 'effect'
 
-class GitFailure extends Data.TaggedError('GitFailure')<{
+export class GitFailure extends Data.TaggedError('GitFailure')<{
   readonly args: ReadonlyArray<string>
   readonly output: string
 }> {}
@@ -88,7 +88,7 @@ export const localBranches = (directory: string) =>
   git(directory, [
     'for-each-ref',
     '--sort=-committerdate',
-    '--format=%(refname:short)',
+    '--format=%(refname:lstrip=2)',
     'refs/heads',
   ]).pipe(Effect.map((output) => output.split('\n').filter(Boolean)))
 
@@ -103,14 +103,17 @@ export const branchExists = (directory: string, branch: string) =>
     Effect.orElseSucceed(() => false),
   )
 
-export const worktreeSlug = (text: string, inputId: string) =>
+export const slugPart = (text: string) =>
   text
     .toLowerCase()
     .normalize('NFKD')
     .replaceAll(/[^a-z0-9]+/gu, '-')
     .replaceAll(/^-+|-+$/gu, '')
     .slice(0, 40)
-    .replace(/-+$/u, '') ||
+    .replace(/-+$/u, '')
+
+export const worktreeSlug = (text: string, inputId: string) =>
+  slugPart(text.trimStart().split('\n', 1)[0] ?? '') ||
   `thread-${new Bun.CryptoHasher('sha256').update(inputId).digest('hex').slice(0, 12)}`
 
 export const cleanCheckout = (directory: string) =>
@@ -120,41 +123,6 @@ export const cleanCheckout = (directory: string) =>
 
 export const switchBranch = (directory: string, branch: string) =>
   git(directory, ['switch', '--no-guess', branch]).pipe(Effect.asVoid)
-
-export const addWorktree = (options: {
-  readonly project: string
-  readonly base: string
-  readonly root: string
-  readonly slug: string
-  readonly reserved: (path: string) => Effect.Effect<boolean>
-}) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-
-    for (let attempt = 1; attempt <= 50; attempt++) {
-      const name = attempt === 1 ? options.slug : `${options.slug}-${attempt}`
-      const branch = `harness/${name}`
-      const path = join(options.root, name)
-
-      if (
-        (yield* branchExists(options.project, branch)) ||
-        (yield* fs.exists(path)) ||
-        (yield* options.reserved(path))
-      ) {
-        continue
-      }
-
-      yield* fs.makeDirectory(options.root, { recursive: true })
-
-      yield* git(options.project, ['worktree', 'add', '-b', branch, path, options.base])
-
-      return { path, branch }
-    }
-
-    return yield* Effect.fail(
-      new GitFailure({ args: ['worktree', 'add'], output: 'No free worktree name' }),
-    )
-  })
 
 type WorktreeLoss = 'UncommittedChanges' | 'UnreachableCommits'
 
@@ -184,8 +152,8 @@ export const isLinkedWorktree = (project: string, path: string) =>
   )
 
 const currentBranch = (directory: string) =>
-  git(directory, ['symbolic-ref', '--quiet', '--short', 'HEAD']).pipe(
-    Effect.map((branch): string | null => branch || null),
+  git(directory, ['symbolic-ref', '--quiet', 'HEAD']).pipe(
+    Effect.map((ref) => (ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null)),
     Effect.orElseSucceed(() => null),
   )
 

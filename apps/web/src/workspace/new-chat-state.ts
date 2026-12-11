@@ -1,11 +1,12 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
-import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type {
+import {
   Checkout,
-  NewChat as NewChatData,
-  ProjectCheckout,
+  CreateThread,
+  ProjectChoice,
+  WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
+import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
@@ -38,6 +39,10 @@ type Menu = typeof Menu.Type
 
 const Reason = WorkspaceError.fields.reason
 
+const WorktreeName = Schema.requiredKey(Checkout.cases.NewWorktree.fields.name)
+
+export const isWorktreeName = Schema.is(WorktreeName)
+
 export const NewChatMessage = UiSchema.TaggedEnum({
   EditedDraft: { message: MessageDraft, caret: Caret },
   MovedCaret: { caret: Caret },
@@ -63,6 +68,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   ChangedSourceMenu: { open: Schema.Boolean },
   PickedSource: { source: ProjectSource },
   ClosedSource: {},
+  PickedBranchName: { name: Schema.NullOr(WorktreeName) },
   PickedCheckout: { value: Schema.NullOr(Schema.String) },
   PickedModelSettings: { settings: ModelSettings },
 })
@@ -86,6 +92,7 @@ export const NewChatModel = Schema.Struct({
   source: Schema.NullOr(ProjectSource),
   base: Schema.NullOr(Schema.String),
   newWorktree: Schema.Boolean,
+  branchName: Schema.NullOr(WorktreeName),
   worktree: Schema.NullOr(Schema.String),
   settings: Schema.NullOr(ModelSettings),
 })
@@ -102,6 +109,7 @@ export const failureCopy = {
   InvalidAccount: 'This account is no longer connected. Choose another account.',
   InvalidInput: 'This message or folder could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
+  BranchNameConflict: 'That branch name conflicts with an existing branch. Choose another name.',
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
   WorkerThread: 'A worker takes messages only from its coordinator.',
   Archived: 'This thread is archived.',
@@ -159,6 +167,14 @@ export const checkoutChoice = (
   }
 
   return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
+}
+
+export const requestedCheckout = (checkout: ProjectCheckout | undefined, model: NewChatModel) => {
+  const choice = checkoutChoice(checkout, model)
+
+  return choice?._tag === 'NewWorktree' && model.branchName !== null
+    ? { ...choice, name: model.branchName }
+    : choice
 }
 
 type NewChatLoaded = {
@@ -219,16 +235,21 @@ export const projectPick = (
   initial: string | null,
 ) => ({
   ...unchipped(model, project !== shown),
+  ...(project !== shown && { branchName: null }),
   project,
   pickedFor: initial,
   base: null,
   worktree: null,
 })
 
+export const canNameWorktree = (model: NewChatModel) =>
+  model.newWorktree && model.worktree === null && !model.sending
+
 export const checkoutPick = (model: NewChatModel, value: string | null) => {
   if (value === 'worktree:new') {
     return {
       ...unchipped(model, true),
+      branchName: null,
       newWorktree: !model.newWorktree || model.worktree !== null,
       worktree: null,
     }
@@ -237,7 +258,7 @@ export const checkoutPick = (model: NewChatModel, value: string | null) => {
   if (value?.startsWith('existing:')) {
     const worktree = value.slice('existing:'.length)
 
-    return { ...unchipped(model, worktree !== model.worktree), worktree }
+    return { ...unchipped(model, worktree !== model.worktree), branchName: null, worktree }
   }
 
   if (value?.startsWith('branch:')) {
