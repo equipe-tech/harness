@@ -2,6 +2,12 @@ import { followsTimeline, isNearTimelineEnd, keepsLatestPrompt } from './timelin
 
 export type FollowChange = 'Paused' | 'Resumed' | 'Missed'
 
+export const releaseFollowEvent = 'harness:release-follow'
+
+export const releaseFollow = (timeline: EventTarget) => {
+  timeline.dispatchEvent(new Event(releaseFollowEvent))
+}
+
 type TimelineViewport = {
   scrollTop: number
   readonly scrollHeight: number
@@ -17,6 +23,7 @@ type LatestTurn = {
 type Follow = {
   measured: boolean
   following: boolean
+  held: boolean
   missed: boolean
   top: number
   turn: string | undefined
@@ -30,6 +37,7 @@ export const followTimeline = (
   const follow: Follow = {
     measured: false,
     following: true,
+    held: false,
     missed: false,
     top: 0,
     turn: undefined,
@@ -60,9 +68,23 @@ export const followTimeline = (
 
   return {
     scrolled: () => {
-      if (follow.measured) {
-        settle(followsTimeline(follow.following, follow.top, timeline))
+      if (!follow.measured) {
+        return
       }
+
+      if (follow.held) {
+        follow.held = isNearTimelineEnd(timeline)
+        follow.top = timeline.scrollTop
+
+        return
+      }
+
+      settle(followsTimeline(follow.following, follow.top, timeline))
+    },
+    released: () => {
+      follow.held = true
+
+      settle(false)
     },
     resized: () => {
       const turn = latest.turn()
@@ -80,6 +102,7 @@ export const followTimeline = (
     },
     jumped: (behavior: ScrollBehavior) => {
       follow.following = true
+      follow.held = false
       follow.missed = false
 
       timeline.scrollTo({ top: timeline.scrollHeight, behavior })

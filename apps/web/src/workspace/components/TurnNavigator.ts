@@ -2,7 +2,9 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { jumpBehavior, scrollToTurn } from './Conversation.ts'
+import { releaseFollow } from '../timeline-follow.ts'
+import { isNearTimelineEnd } from '../timeline-scroll.ts'
+import { jumpBehavior, turnScrollTarget } from './Conversation.ts'
 
 const Jump = Schema.Struct({ turn: Schema.Number, count: Schema.Number })
 
@@ -27,6 +29,22 @@ const TurnNavigatorMessage = UiSchema.TaggedEnum({
 })
 
 const readingLine = 1 / 3
+
+const jumpToTurn = (timeline: HTMLElement, turn: number) => {
+  const top = turnScrollTarget(timeline, turn)
+
+  if (top === undefined) {
+    return
+  }
+
+  const { scrollHeight, clientHeight } = timeline
+
+  if (!isNearTimelineEnd({ scrollHeight, clientHeight, scrollTop: top })) {
+    releaseFollow(timeline)
+  }
+
+  timeline.scrollTo({ top, behavior: jumpBehavior() })
+}
 
 const activeTurn = (timeline: HTMLElement) => {
   const line = timeline.getBoundingClientRect().top + timeline.clientHeight * readingLine
@@ -82,7 +100,7 @@ export const TrackTurns = Mount.makeStream(
             if (jump !== null && jump.count !== jumped) {
               jumped = jump.count
 
-              scrollToTurn(timeline, jump.turn, jumpBehavior())
+              jumpToTurn(timeline, jump.turn)
             }
 
             report()

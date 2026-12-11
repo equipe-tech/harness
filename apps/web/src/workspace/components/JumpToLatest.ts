@@ -5,7 +5,7 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { followTimeline } from '../timeline-follow.ts'
+import { followTimeline, releaseFollowEvent } from '../timeline-follow.ts'
 import type { FollowChange } from '../timeline-follow.ts'
 import { jumpBehavior, turnAnchor } from './Conversation.ts'
 
@@ -72,6 +72,10 @@ export const FollowTimeline = Mount.makeStream(
 
         timeline.addEventListener('scroll', follow.scrolled, {
           passive: true,
+          signal: listening.signal,
+        })
+
+        timeline.addEventListener(releaseFollowEvent, follow.released, {
           signal: listening.signal,
         })
 

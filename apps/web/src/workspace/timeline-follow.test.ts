@@ -52,3 +52,21 @@ test('pauses with the new prompt in view when a started turn outgrows the view',
 
   expect(view.scrollTop).toBe(1600)
 })
+
+test('lets a turn navigator jump leave the end before growth can pin it back', () => {
+  const { view, follow, changes } = followed()
+
+  follow.released()
+
+  view.scrollTop = 995
+
+  follow.scrolled()
+
+  view.scrollHeight = 1640
+
+  follow.resized()
+
+  expect(changes).toEqual(['Paused'])
+
+  expect(view.scrollTop).toBe(995)
+})

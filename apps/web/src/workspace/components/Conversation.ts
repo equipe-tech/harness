@@ -57,17 +57,23 @@ export const turnAnchor = (timeline: HTMLElement, turn: HTMLElement) =>
     scrollMargin: getComputedStyle(turn).scrollMarginBlockStart,
   })
 
-export const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: ScrollBehavior) => {
+export const turnScrollTarget = (timeline: HTMLElement, sequence: number) => {
   const turn =
     'querySelector' in timeline
       ? timeline.querySelector<HTMLElement>(`[data-turn="${sequence}"]`)
       : null
 
-  if (turn === null) {
+  return turn === null ? undefined : turnAnchor(timeline, turn)
+}
+
+const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: ScrollBehavior) => {
+  const top = turnScrollTarget(timeline, sequence)
+
+  if (top === undefined) {
     return false
   }
 
-  timeline.scrollTo({ top: turnAnchor(timeline, turn), behavior })
+  timeline.scrollTo({ top, behavior })
 
   return true
 }
