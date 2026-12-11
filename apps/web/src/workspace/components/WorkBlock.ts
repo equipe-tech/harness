@@ -13,6 +13,7 @@ import { WorkDisplay } from '../../settings/preferences.ts'
 import { FollowWorkSteps } from '../work-step-scroll.ts'
 import { retryText, toolLabel, workTitle } from '../work-summary.ts'
 import { Thought } from './Thought.ts'
+import { WorkRangeControl } from './WorkRangeControl.ts'
 
 const Work = ThreadDetail.fields.timeline.value.cases.Work
 
@@ -157,11 +158,12 @@ const stepsView = (
 }
 
 const rangeButton = (h: H, full: boolean, count: number) =>
-  h.button
-    .class('work-range')
-    .attrs({ type: 'button', 'aria-controls': h.id('work-steps'), 'aria-expanded': `${full}` })
-    .on('click', WorkBlockMessage.ChoseView({ view: full ? 'Recent' : 'Full' }))
-    .children(full ? `Show latest ${recentStepCount} steps` : `Show all ${count} steps`)
+  WorkRangeControl(h, {
+    view: ({ button }) =>
+      button(h.button, h.id('work-steps'), full)
+        .on('click', WorkBlockMessage.ChoseView({ view: full ? 'Recent' : 'Full' }))
+        .children(full ? `Show latest ${recentStepCount} steps` : `Show all ${count} steps`),
+  })
 
 const summaryButton = (h: H, title: string, expanded: boolean) =>
   h.button
