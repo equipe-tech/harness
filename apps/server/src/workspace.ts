@@ -1,5 +1,3 @@
-import { basename } from 'node:path'
-
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
@@ -38,21 +36,8 @@ import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
+import { ThreadRow, toSummary } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-const ThreadRow = Schema.Struct({
-  id: ThreadId,
-  cwd: Schema.NonEmptyString,
-  project: Schema.NonEmptyString,
-  projectName: Schema.NullOr(Schema.NonEmptyString),
-  model: Schema.NonEmptyString,
-  thinking: Schema.NonEmptyString,
-  title: Schema.NullOr(Schema.String),
-  readSequence: Schema.Natural,
-  coordinator: Schema.NullOr(ThreadId),
-  archivedAt: Schema.NullOr(Schema.Natural),
-  pinnedAt: Schema.NullOr(Schema.Natural),
-})
 
 const EventRow = Schema.Struct({
   sequence: ThreadSequence,
@@ -147,24 +132,6 @@ const emptyWorkspace: WorkspaceSnapshots = {
   GetQuotas: () => Effect.succeed({}),
   GetThreadAttachment: () => Effect.fail(notFound()),
 }
-
-const toSummary = (
-  sources: MeterSources,
-  row: typeof ThreadRow.Type,
-  status: ThreadSummary['status'],
-  lastActivityAt: ThreadSummary['lastActivityAt'],
-): ThreadSummary => ({
-  id: row.id,
-  project: row.project,
-  projectName: row.projectName ?? (basename(row.project) || row.project),
-  provider: modelProvider(sources, row.model),
-  title: row.title?.trim().split('\n', 1)[0]?.slice(0, 120) || 'Untitled thread',
-  status,
-  lastActivityAt,
-  ...(row.coordinator !== null && { coordinator: row.coordinator }),
-  ...(row.archivedAt !== null && { archivedAt: row.archivedAt }),
-  ...(row.pinnedAt !== null && { pinnedAt: row.pinnedAt }),
-})
 
 const toEvent = ({ sequence, recordedAt, data }: typeof EventRow.Type): ThreadEvent => ({
   ...data,
@@ -360,7 +327,7 @@ const makeReader = Effect.fnUntraced(function* (
       const saved = projectThreadStatus(history, row.readSequence, false)
 
       if (saved.runId === undefined || saved.status === 'Waiting') {
-        return toSummary(sources, row, saved.status, row.lastActivityAt)
+        return toSummary(sources, row, saved)
       }
 
       const liveBefore = yield* isLive(row.id)
@@ -368,8 +335,10 @@ const makeReader = Effect.fnUntraced(function* (
       const latest = (yield* decodeLifecycle(current.lifecycle)).map(toEvent)
       const status = yield* statusOf(current, latest, liveBefore)
 
-      return toSummary(sources, current, status.status, current.lastActivityAt)
-    }).pipe(Effect.orElseSucceed(() => toSummary(sources, row, 'Failed', row.lastActivityAt)))
+      return toSummary(sources, current, status)
+    }).pipe(
+      Effect.orElseSucceed(() => toSummary(sources, row, { status: 'Failed', runStartedAt: null })),
+    )
 
   return {
     GetQuotas: () =>
@@ -410,7 +379,7 @@ const makeReader = Effect.fnUntraced(function* (
         const context = contextPercent(row, history, sources)
 
         const detail: ThreadDetail = {
-          ...toSummary(sources, row, status.status, last?.recordedAt ?? null),
+          ...toSummary(sources, { ...row, lastActivityAt: last?.recordedAt ?? null }, status),
           ...status,
           ...projectStopSequence(history, status),
           sequence,

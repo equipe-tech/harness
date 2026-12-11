@@ -46,7 +46,7 @@ const settled = {
   model: 'gpt-6.2-sol',
   thinking: 'medium',
   speed: 'standard',
-} satisfies Omit<ThreadDetail, keyof ThreadSummary>
+}
 
 const firstDetail: ThreadDetail = { ...first, ...settled }
 const secondDetail: ThreadDetail = { ...second, ...settled }

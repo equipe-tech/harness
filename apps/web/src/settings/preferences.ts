@@ -9,6 +9,10 @@ export const Theme = Schema.Literals(['System', 'Light', 'Dark'])
 
 export type Theme = typeof Theme.Type
 
+export const ChatWidth = Schema.Literals(['Default', 'Wide'])
+
+const defaultChatWidth = 'Default'
+
 export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping'])
 
 export type CompletionSound = typeof CompletionSound.Type
@@ -21,6 +25,7 @@ const defaultWorkDisplay = 'Summary'
 
 export const Preferences = Schema.Struct({
   theme: Theme,
+  chatWidth: ChatWidth.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultChatWidth))),
   systemNotifications: Schema.Boolean,
   completionSound: CompletionSound,
   background: Background.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultBackground))),
@@ -33,6 +38,7 @@ export type Preferences = typeof Preferences.Type
 
 export const defaultPreferences: Preferences = {
   theme: 'Dark',
+  chatWidth: defaultChatWidth,
   systemNotifications: false,
   completionSound: 'None',
   background: defaultBackground,

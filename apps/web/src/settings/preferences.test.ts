@@ -14,13 +14,14 @@ const stored = (value: string) =>
     return yield* loadPreferences
   }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
 
-test('keeps saved preferences and fills missing settings in an older record', async () => {
+test('preserves older browser preferences and fills in missing settings', async () => {
   const preferences = await stored(
     JSON.stringify({ theme: 'Light', systemNotifications: true, completionSound: 'Ping' }),
   )
 
   expect(preferences).toEqual({
     theme: 'Light',
+    chatWidth: 'Default',
     systemNotifications: true,
     completionSound: 'Ping',
     background: {
