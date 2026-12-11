@@ -18,7 +18,7 @@ import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.t
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, latestTurn, turnsOf } from '../turns.ts'
 import { userMessageParts } from '../user-message-parts.ts'
-import { zenRunNotice, zenTranscript, zenWorkNotices } from '../zen-timeline.ts'
+import { zenTailNotice, zenTranscript, zenWorkNotices } from '../zen-timeline.ts'
 import { answerCard } from './AnswerCard.ts'
 import { CopyButton } from './CopyButton.ts'
 import { externalLink } from './ExternalLink.ts'
@@ -49,27 +49,37 @@ const AcknowledgeThreadRead = Mount.make(
     ).pipe(Effect.as(Component.noop)),
 )
 
-export const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: ScrollBehavior) => {
-  const turn =
-    'querySelector' in timeline
-      ? timeline.querySelector<HTMLElement>(`[data-turn="${sequence}"]`)
-      : null
-
-  if (turn === null) {
-    return false
-  }
-
-  const top = turnScrollTop({
+export const turnAnchor = (timeline: HTMLElement, turn: HTMLElement) =>
+  turnScrollTop({
     scrollTop: timeline.scrollTop,
     timelineTop: timeline.getBoundingClientRect().top,
     turnTop: turn.getBoundingClientRect().top,
     scrollMargin: getComputedStyle(turn).scrollMarginBlockStart,
   })
 
+export const turnScrollTarget = (timeline: HTMLElement, sequence: number) => {
+  const turn =
+    'querySelector' in timeline
+      ? timeline.querySelector<HTMLElement>(`[data-turn="${sequence}"]`)
+      : null
+
+  return turn === null ? undefined : turnAnchor(timeline, turn)
+}
+
+const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: ScrollBehavior) => {
+  const top = turnScrollTarget(timeline, sequence)
+
+  if (top === undefined) {
+    return false
+  }
+
   timeline.scrollTo({ top, behavior })
 
   return true
 }
+
+export const jumpBehavior = (): ScrollBehavior =>
+  matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
 
 export const FollowLatestTurn = Mount.make(
   'FollowLatestTurn',
@@ -312,7 +322,7 @@ const contentView = <M>(
   const timeline = display === 'Zen' ? zenTranscript(thread.timeline) : thread.timeline
   const first = timeline.find(isMessage)
   const { lead, turns } = turnsOf(timeline)
-  const notice = display === 'Zen' ? zenRunNotice(turns.at(-1) ?? lead, thread) : undefined
+  const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
 
   if (notice === undefined && emptyThread(thread)) {
     return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))

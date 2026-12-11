@@ -1,0 +1,153 @@
+import { Effect, Queue, Schema, Stream } from 'effect'
+import { Mount, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+
+import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
+
+import { followTimeline, releaseFollowEvent } from '../timeline-follow.ts'
+import type { FollowChange } from '../timeline-follow.ts'
+import { jumpBehavior, turnAnchor } from './Conversation.ts'
+
+const Progress = Schema.Struct({
+  sequence: Schema.Number,
+  streamed: Schema.Number,
+  notice: Schema.NullOr(Schema.String),
+})
+
+const JumpToLatestProps = Schema.Struct({ progress: Progress })
+
+const JumpToLatestModel = Schema.Struct({
+  following: Schema.Boolean,
+  unseen: Schema.Boolean,
+  jump: Schema.Number,
+})
+
+const JumpToLatestMessage = UiSchema.TaggedEnum({
+  PausedFollow: {},
+  ResumedFollow: {},
+  MissedProgress: {},
+  ClickedJump: {},
+})
+
+const followMessages = {
+  Paused: JumpToLatestMessage.PausedFollow(),
+  Resumed: JumpToLatestMessage.ResumedFollow(),
+  Missed: JumpToLatestMessage.MissedProgress(),
+}
+
+const latestTurnOf = (timeline: HTMLElement) => {
+  const node = () =>
+    timeline.querySelector<HTMLElement>(':scope > .timeline-content > .turn-latest')
+
+  return {
+    turn: () => node()?.dataset['turn'],
+    top: () => {
+      const turn = node()
+
+      return turn === null ? Number.NEGATIVE_INFINITY : turnAnchor(timeline, turn)
+    },
+  }
+}
+
+export const FollowTimeline = Mount.makeStream(
+  'FollowTimeline',
+  { args: { jump: Schema.Number, progress: Progress } },
+  (overlay: HTMLElement, initial, changes) =>
+    Stream.callback<FollowChange>((queue) =>
+      Effect.gen(function* () {
+        const timeline = overlay.parentElement?.querySelector<HTMLElement>(':scope > .timeline')
+
+        if (timeline === null || timeline === undefined || typeof ResizeObserver === 'undefined') {
+          return
+        }
+
+        const follow = followTimeline(timeline, latestTurnOf(timeline), (change) =>
+          Queue.offerUnsafe(queue, change),
+        )
+
+        const listening = new AbortController()
+        const resizes = new ResizeObserver(follow.resized)
+        const content = timeline.querySelector(':scope > .timeline-content')
+
+        timeline.addEventListener('scroll', follow.scrolled, {
+          passive: true,
+          signal: listening.signal,
+        })
+
+        timeline.addEventListener(releaseFollowEvent, follow.released, {
+          signal: listening.signal,
+        })
+
+        overlay.addEventListener('mousedown', (event) => event.preventDefault(), {
+          signal: listening.signal,
+        })
+
+        resizes.observe(timeline)
+
+        if (content !== null) {
+          resizes.observe(content)
+        }
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            listening.abort()
+
+            resizes.disconnect()
+          }),
+        )
+
+        let jumped = initial.jump
+
+        yield* Stream.runForEach(changes, ({ jump }) =>
+          Effect.sync(() => {
+            if (jump === jumped) {
+              follow.progressed()
+
+              return
+            }
+
+            jumped = jump
+
+            follow.jumped(jumpBehavior())
+          }),
+        ).pipe(Effect.forkScoped)
+      }),
+    ),
+)
+
+export const JumpToLatest = Html.component({
+  name: 'JumpToLatest',
+  props: JumpToLatestProps,
+  model: JumpToLatestModel,
+  message: JumpToLatestMessage,
+}).make({
+  init: () => ({ following: true, unseen: false, jump: 0 }),
+  update: {
+    PausedFollow: ($) => $.evolve({ following: false }),
+    ResumedFollow: ($) => $.evolve({ following: true, unseen: false }),
+    MissedProgress: ($) => $.evolve({ unseen: true }),
+    ClickedJump: ($) => $.evolve({ jump: (jump) => jump + 1 }),
+  },
+  view: (h, { following, unseen, jump }) =>
+    h.div
+      .class('jump-latest')
+      .onMount(
+        FollowTimeline({ jump, progress: h.props.progress }).pipe(
+          Mount.map((change) => followMessages[change]),
+        ),
+      )
+      .children(
+        !following &&
+          h.button
+            .class(`jump-latest-button ${buttonClass({ variant: 'secondary', size: 'xs' })}`)
+            .attrs({ type: 'button', 'data-unseen': unseen ? '' : undefined })
+            .on('click', JumpToLatestMessage.ClickedJump())
+            .children(
+              icon(h, 'chevronDown'),
+              'Jump to latest',
+              unseen && h.span.class('visually-hidden').children(', new content'),
+              unseen && h.span.class('jump-latest-unseen'),
+            ),
+      ),
+})

@@ -25,6 +25,7 @@ import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
+import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { threadChangeFailureText, idleArchiveChange } from './workspace/components/ThreadArchive.ts'
@@ -48,7 +49,7 @@ import { isAtTimelineEnd } from './workspace/timeline-scroll.ts'
 import { turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
-import { zenTranscript } from './workspace/zen-timeline.ts'
+import { zenProgress, zenTranscript } from './workspace/zen-timeline.ts'
 
 export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   toggledTray: AppMessage.ToggledWorkerTray(),
@@ -227,6 +228,17 @@ const turnNavigator = (h: H, thread: ThreadDetail, display: Preferences['workDis
   return turns.length > 1 && TurnNavigator(h, { key: `turns-${thread.id}`, props: { turns } })
 }
 
+const visibleProgress = (thread: ThreadDetail, display: Preferences['workDisplay']) =>
+  display === 'Zen'
+    ? zenProgress(thread)
+    : { sequence: thread.sequence, streamed: thread.streaming?.length ?? 0, notice: null }
+
+const jumpToLatest = (h: H, thread: ThreadDetail, display: Preferences['workDisplay']) =>
+  JumpToLatest(h, {
+    key: `latest-${thread.id}`,
+    props: { progress: visibleProgress(thread, display) },
+  })
+
 const isLive = (workspace: WorkspaceResult) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview
 
@@ -324,6 +336,7 @@ const threadView = (
   return [
     conversation(h, data, isLive(workspace) && !covered, workers, state.preferences.workDisplay),
     turnNavigator(h, data, state.preferences.workDisplay),
+    jumpToLatest(h, data, state.preferences.workDisplay),
     area.onMount(InsetTimeline()),
   ]
 }

@@ -2622,6 +2622,33 @@ textarea:focus-visible {
 .sheet > .composer-area > * {
   pointer-events: auto;
 }
+.sheet > .jump-latest {
+  z-index: 2;
+  grid-area: 2 / 1 / 4;
+  align-self: end;
+  justify-self: center;
+  margin-block-end: calc(var(--composer-block, 0px) + var(--space-2));
+  pointer-events: none;
+}
+.jump-latest-button {
+  border-radius: var(--rounded-full);
+  box-shadow:
+    0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
+    0 1px 2px var(--elevation-2-contact),
+    0 12px 32px -8px var(--elevation-2-drop);
+  pointer-events: auto;
+}
+.jump-latest-button > .icon {
+  width: var(--badge-icon);
+  height: var(--badge-icon);
+  color: var(--ink-text-muted);
+}
+.jump-latest-unseen {
+  width: var(--space-1-5);
+  height: var(--space-1-5);
+  border-radius: var(--rounded-full);
+  background: var(--ink-text);
+}
 .composer {
   display: flex;
   flex-direction: column;
