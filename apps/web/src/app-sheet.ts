@@ -172,14 +172,41 @@ const newChat = (
 export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
   AsyncResult.isSuccess(thread) && thread.value.id === selected ? thread.value : undefined
 
+const noWorkerSlots = { badge: undefined, tray: undefined }
+
 const workerSlots = (h: H, workers: ReadonlyArray<ThreadSummary>, state: AppModel) => {
   if (!workers.some(isActiveWorker)) {
-    return {}
+    return noWorkerSlots
   }
 
   return state.workerPanel.tray
-    ? { tray: workerTray(h, workers, state.workerPanel, state.sidebarNow, workerActions) }
-    : { above: workerBadge(h, workers, workerActions) }
+    ? {
+        badge: undefined,
+        tray: workerTray(h, workers, state.workerPanel, state.sidebarNow, workerActions),
+      }
+    : { badge: workerBadge(h, workers, workerActions), tray: undefined }
+}
+
+const visibleProgress = (thread: ThreadDetail, display: Preferences['workDisplay']) =>
+  display === 'Zen'
+    ? zenProgress(thread)
+    : { sequence: thread.sequence, streamed: thread.streaming?.length ?? 0, notice: null }
+
+const composerSlots = (
+  h: H,
+  thread: ThreadDetail,
+  state: AppModel,
+  workers: ReadonlyArray<ThreadSummary>,
+) => {
+  const { badge, tray } =
+    thread.archivedAt === undefined ? workerSlots(h, workers, state) : noWorkerSlots
+
+  const jump = JumpToLatest(h, {
+    key: `latest-${thread.id}`,
+    props: { progress: visibleProgress(thread, state.preferences.workDisplay) },
+  })
+
+  return { above: h.div.class('composer-pills').children(jump, badge), tray }
 }
 
 const questionArea = (
@@ -188,7 +215,7 @@ const questionArea = (
   question: NonNullable<ThreadDetail['pendingQuestion']>,
   live: boolean,
   stop: typeof Stop.Type,
-  slots: ReturnType<typeof workerSlots>,
+  slots: ReturnType<typeof composerSlots>,
   archive: ArchiveChange,
 ) => {
   const { id, runId } = thread
@@ -202,7 +229,8 @@ const questionArea = (
     .class('composer-area')
     .attr('aria-label', question.questions.length === 1 ? 'Question' : 'Questions')
     .children(
-      slots.above ?? slots.tray,
+      slots.above,
+      slots.tray,
       notice !== undefined && h.p.class('composer-notice').attr('role', 'alert').children(notice),
       QuestionCard(h, {
         key: `${thread.id}-${question.toolCallId}`,
@@ -227,17 +255,6 @@ const turnNavigator = (h: H, thread: ThreadDetail, display: Preferences['workDis
 
   return turns.length > 1 && TurnNavigator(h, { key: `turns-${thread.id}`, props: { turns } })
 }
-
-const visibleProgress = (thread: ThreadDetail, display: Preferences['workDisplay']) =>
-  display === 'Zen'
-    ? zenProgress(thread)
-    : { sequence: thread.sequence, streamed: thread.streaming?.length ?? 0, notice: null }
-
-const jumpToLatest = (h: H, thread: ThreadDetail, display: Preferences['workDisplay']) =>
-  JumpToLatest(h, {
-    key: `latest-${thread.id}`,
-    props: { progress: visibleProgress(thread, display) },
-  })
 
 const isLive = (workspace: WorkspaceResult) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview
@@ -303,7 +320,7 @@ const threadArea = (
   const live = isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
 
-  const slots = data.archivedAt === undefined ? workerSlots(h, mentions.workers, state) : {}
+  const slots = composerSlots(h, data, state, mentions.workers)
 
   const question = pendingQuestion(data)
   const stop = state.stops[data.id] ?? idleStop
@@ -336,7 +353,6 @@ const threadView = (
   return [
     conversation(h, data, isLive(workspace) && !covered, workers, state.preferences.workDisplay),
     turnNavigator(h, data, state.preferences.workDisplay),
-    jumpToLatest(h, data, state.preferences.workDisplay),
     area.onMount(InsetTimeline()),
   ]
 }

@@ -50,15 +50,20 @@ const latestTurnOf = (timeline: HTMLElement) => {
   }
 }
 
+const sheetTimeline = (node: HTMLElement | null | undefined): HTMLElement | undefined =>
+  node === null || node === undefined
+    ? undefined
+    : (node.querySelector<HTMLElement>(':scope > .timeline') ?? sheetTimeline(node.parentElement))
+
 export const FollowTimeline = Mount.makeStream(
   'FollowTimeline',
   { args: { jump: Schema.Number, progress: Progress } },
-  (overlay: HTMLElement, initial, changes) =>
+  (control: HTMLElement, initial, changes) =>
     Stream.callback<FollowChange>((queue) =>
       Effect.gen(function* () {
-        const timeline = overlay.parentElement?.querySelector<HTMLElement>(':scope > .timeline')
+        const timeline = sheetTimeline(control.parentElement)
 
-        if (timeline === null || timeline === undefined || typeof ResizeObserver === 'undefined') {
+        if (timeline === undefined || typeof ResizeObserver === 'undefined') {
           return
         }
 
@@ -79,7 +84,7 @@ export const FollowTimeline = Mount.makeStream(
           signal: listening.signal,
         })
 
-        overlay.addEventListener('mousedown', (event) => event.preventDefault(), {
+        control.addEventListener('mousedown', (event) => event.preventDefault(), {
           signal: listening.signal,
         })
 
@@ -132,22 +137,22 @@ export const JumpToLatest = Html.component({
   view: (h, { following, unseen, jump }) =>
     h.div
       .class('jump-latest')
+      .attrs({ 'data-open': following ? undefined : '', inert: following ? '' : undefined })
       .onMount(
         FollowTimeline({ jump, progress: h.props.progress }).pipe(
           Mount.map((change) => followMessages[change]),
         ),
       )
       .children(
-        !following &&
-          h.button
-            .class(`jump-latest-button ${buttonClass({ variant: 'secondary', size: 'xs' })}`)
-            .attrs({ type: 'button', 'data-unseen': unseen ? '' : undefined })
-            .on('click', JumpToLatestMessage.ClickedJump())
-            .children(
-              icon(h, 'chevronDown'),
-              'Jump to latest',
-              unseen && h.span.class('visually-hidden').children(', new content'),
-              unseen && h.span.class('jump-latest-unseen'),
-            ),
+        h.button
+          .class(`jump-latest-button ${buttonClass({ variant: 'secondary', size: 'xs' })}`)
+          .attrs({ type: 'button', 'data-unseen': unseen ? '' : undefined })
+          .on('click', JumpToLatestMessage.ClickedJump())
+          .children(
+            icon(h, 'chevronDown'),
+            'Jump to latest',
+            unseen && h.span.class('visually-hidden').children(', new content'),
+            unseen && h.span.class('jump-latest-unseen'),
+          ),
       ),
 })

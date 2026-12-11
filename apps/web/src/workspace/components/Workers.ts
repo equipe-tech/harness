@@ -58,25 +58,23 @@ export const workerBadge = <M>(
 ) => {
   const shown = counts(workers, activeStatuses)
 
-  return h.div.class('worker-strip').children(
-    h.button
-      .class('worker-badge')
-      .attrs({
-        type: 'button',
-        'aria-label': `Workers: ${shown.map(({ status, count }) => `${count} ${countWords[status]}`).join(', ')}`,
-        'aria-expanded': 'false',
-      })
-      .on('click', actions.toggledTray)
-      .children(
-        shown.map(({ status, count }) =>
-          h.span
-            .key(status)
-            .class('worker-count')
-            .children(threadStatus(h, status), `${count} ${countWords[status]}`),
-        ),
-        icon(h, 'chevronUp'),
+  return h.button
+    .class('worker-badge')
+    .attrs({
+      type: 'button',
+      'aria-label': `Workers: ${shown.map(({ status, count }) => `${count} ${countWords[status]}`).join(', ')}`,
+      'aria-expanded': 'false',
+    })
+    .on('click', actions.toggledTray)
+    .children(
+      shown.map(({ status, count }) =>
+        h.span
+          .key(status)
+          .class('worker-count')
+          .children(threadStatus(h, status), `${count} ${countWords[status]}`),
       ),
-  )
+      icon(h, 'chevronUp'),
+    )
 }
 
 export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>

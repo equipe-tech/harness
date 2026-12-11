@@ -2622,20 +2622,58 @@ textarea:focus-visible {
 .sheet > .composer-area > * {
   pointer-events: auto;
 }
-.sheet > .jump-latest {
-  z-index: 2;
-  grid-area: 2 / 1 / 4;
-  align-self: end;
-  justify-self: center;
-  margin-block-end: calc(var(--composer-block, 0px) + var(--space-2));
+.composer-pills {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(100%, var(--conversation));
+  margin-inline: auto;
+}
+.sheet > .composer-area > .composer-pills {
   pointer-events: none;
 }
+.composer-pills:has(> .worker-badge) {
+  padding-block-end: var(--space-3);
+}
+.composer-pills > .worker-badge {
+  pointer-events: auto;
+}
+.jump-latest {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  scale: 0.94;
+}
+.jump-latest[data-open] {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  scale: 1;
+}
+.composer-pills:has(> .worker-badge) > .jump-latest[data-open] {
+  margin-inline-end: var(--space-2);
+}
+.composer-pills:has(> .worker-badge) > .jump-latest:not([data-open]) > .jump-latest-button {
+  padding-inline: 0;
+}
+.composer-pills:not(:has(> .worker-badge)) > .jump-latest {
+  position: absolute;
+  bottom: var(--space-2);
+  grid-template-columns: 1fr;
+  translate: 0 var(--space-2);
+}
+.composer-pills:not(:has(> .worker-badge)) > .jump-latest[data-open] {
+  translate: none;
+}
 .jump-latest-button {
+  min-width: 0;
+  overflow: hidden;
   border-radius: var(--rounded-full);
   box-shadow:
     0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
     0 1px 2px var(--elevation-2-contact),
     0 12px 32px -8px var(--elevation-2-drop);
+  white-space: nowrap;
   pointer-events: auto;
 }
 .jump-latest-button > .icon {
@@ -2648,6 +2686,22 @@ textarea:focus-visible {
   height: var(--space-1-5);
   border-radius: var(--rounded-full);
   background: var(--ink-text);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .jump-latest {
+    transition:
+      grid-template-columns 320ms var(--ease-out),
+      margin-inline-end 320ms var(--ease-out),
+      opacity 200ms var(--ease-out),
+      scale 320ms var(--ease-out),
+      translate 320ms var(--ease-out);
+  }
+  .jump-latest-button {
+    transition:
+      background-color 150ms var(--ease-out),
+      color 150ms var(--ease-out),
+      padding-inline 320ms var(--ease-out);
+  }
 }
 .composer {
   display: flex;
@@ -3207,13 +3261,6 @@ textarea:focus-visible {
   user-select: none;
 }
 
-.worker-strip {
-  display: flex;
-  justify-content: center;
-  width: min(100%, var(--conversation));
-  margin-inline: auto;
-  padding-block-end: var(--space-3);
-}
 .worker-badge {
   display: inline-flex;
   align-items: center;
