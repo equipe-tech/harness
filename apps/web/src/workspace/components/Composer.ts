@@ -272,8 +272,8 @@ type Frame<M, R = never> = {
 } & ComposerSlots<M, R>
 
 type ComposerSlots<M, R = never> = {
-  readonly above?: View.Content<M, R>
-  readonly tray?: View.Content<M, R>
+  readonly above?: View.Content<M, R> | undefined
+  readonly tray?: View.Content<M, R> | undefined
 }
 
 export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
