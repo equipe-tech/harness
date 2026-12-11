@@ -11,10 +11,55 @@ import { namedCheckout } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
 
+const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.com', 'commit']
+
+const seedRepository = (project: string) =>
+  git(project, ['init', '--quiet', '--initial-branch=main']).pipe(
+    Effect.andThen(git(project, [...commit, '--allow-empty', '-m', 'Seed'])),
+  )
+
 test('names a worktree after the prompt and gives each input without one its own name', () => {
   expect(worktreeSlug('Fix the login form', 'first-input')).toBe('fix-the-login-form')
   expect(worktreeSlug('', 'first-input')).toBe('thread-f1f7eee744cf')
   expect(worktreeSlug('', 'second-input')).toBe('thread-525ec5b3187e')
+})
+
+test('starts a worktree at the selected local branch tip when an older tag has the same name', async () => {
+  const hasBranchFile = await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const project = yield* fs.makeTempDirectoryScoped()
+      const root = yield* fs.makeTempDirectoryScoped()
+
+      yield* seedRepository(project)
+
+      yield* git(project, ['tag', 'release'])
+
+      yield* git(project, ['switch', '-c', 'release'])
+
+      yield* fs.writeFileString(join(project, 'release.txt'), 'Ready')
+
+      yield* git(project, ['add', 'release.txt'])
+
+      yield* git(project, [...commit, '-m', 'Prepare release'])
+
+      yield* git(project, ['switch', 'main'])
+
+      const { path } = yield* allocateWorktree({
+        project,
+        root,
+        base: 'release',
+        branches: ['main', 'release'],
+        semanticName: null,
+        messageSlug: 'review',
+        reserved: () => Effect.succeed(false),
+      })
+
+      return yield* fs.exists(join(path, 'release.txt'))
+    }),
+  )
+
+  expect(hasBranchFile).toBe(true)
 })
 
 test('keeps explicit refs exact and resolves automatic ref and directory collisions separately', async () => {
@@ -24,18 +69,7 @@ test('keeps explicit refs exact and resolves automatic ref and directory collisi
       const project = yield* fs.makeTempDirectoryScoped()
       const root = yield* fs.makeTempDirectoryScoped()
 
-      yield* git(project, ['init', '--quiet', '--initial-branch=main'])
-
-      yield* git(project, [
-        '-c',
-        'user.name=Fixture',
-        '-c',
-        'user.email=test@example.com',
-        'commit',
-        '--allow-empty',
-        '-m',
-        'Seed',
-      ])
+      yield* seedRepository(project)
 
       yield* git(project, ['branch', 'fix/login-form'])
 
