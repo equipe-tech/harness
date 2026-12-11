@@ -5,10 +5,11 @@ import { Effect, Fiber, Queue, Stream } from 'effect'
 import type { Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { streamEpisode } from './claude-episode.ts'
+import { importHistory, streamEpisode } from './claude-episode.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import { decodeLine } from './cli-protocol.ts'
 import type { CliMessage } from './cli-protocol.ts'
+import { assistant, request, user } from './provider-claude.fixture.ts'
 import { makeExchange } from './tool-exchange.ts'
 
 let failure: ProviderError
@@ -30,7 +31,7 @@ beforeAll(async () => {
       const response = yield* streamEpisode(
         child,
         makeExchange(child, new Map()),
-        undefined,
+        { startedAt: 0n },
         Effect.void,
         () => Effect.void,
       ).pipe(Stream.runDrain, Effect.flip, Effect.forkChild)
@@ -56,10 +57,47 @@ test('keeps reading past two minutes of activity and fails after two minutes of 
   expect(failure.reason).toBe('InactivityTimeout')
 })
 
+test('starts timing after history confirmation but before the live user write returns', async () => {
+  const first = request([user('original')])
+
+  const history = request([
+    ...first.messages,
+    assistant(first, [{ _tag: 'AssistantText', text: 'answer' }]),
+    user('live'),
+  ])
+
+  const child: ClaudeProcess = {
+    read: TestClock.adjust('100 millis').pipe(
+      Effect.andThen(decodeLine('{"type":"result","subtype":"success"}', 100_000_000n)),
+    ),
+    write: (line) => (line.includes('"text":"live"') ? TestClock.adjust('20 millis') : Effect.void),
+    isRunning: Effect.succeed(true),
+    close: Effect.void,
+    retire: Effect.void,
+  }
+
+  const aliases = new Map()
+
+  const dispatch = await Effect.runPromise(
+    importHistory(
+      child,
+      makeExchange(child, aliases),
+      history,
+      aliases,
+      '1h',
+      Effect.void,
+      () => '',
+    ).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(dispatch).toEqual({ _tag: 'Imported', startedAt: 100_000_000n })
+})
+
 const failedEpisode = (fields: Record<string, string | number | null>) => {
   const child: ClaudeProcess = {
     read: decodeLine(
       JSON.stringify({ type: 'result', subtype: 'success', is_error: true, ...fields }),
+      0n,
     ),
     write: () => Effect.void,
     isRunning: Effect.succeed(true),
@@ -71,7 +109,7 @@ const failedEpisode = (fields: Record<string, string | number | null>) => {
     streamEpisode(
       child,
       makeExchange(child, new Map()),
-      undefined,
+      { startedAt: 0n },
       Effect.void,
       () => Effect.void,
     ).pipe(Stream.runDrain, Effect.flip),
@@ -195,15 +233,14 @@ test('makes bidirectional controls visible in CLI failure details', async () => 
 })
 
 const replay = async (frames: ReadonlyArray<Schema.Json>) => {
-  const lines = frames.map((frame) => JSON.stringify(frame))
+  const lines = frames.map((frame, index) =>
+    decodeLine(JSON.stringify(frame), BigInt(110 + index * 10) * 1_000_000n),
+  )
+
   const events: Array<ProviderEvent> = []
 
   const child: ClaudeProcess = {
-    read: Effect.suspend(() => {
-      const line = lines.shift()
-
-      return line === undefined ? Effect.never : decodeLine(line)
-    }),
+    read: Effect.suspend(() => lines.shift() ?? Effect.never),
     write: () => Effect.void,
     isRunning: Effect.succeed(true),
     close: Effect.void,
@@ -214,7 +251,7 @@ const replay = async (frames: ReadonlyArray<Schema.Json>) => {
     streamEpisode(
       child,
       makeExchange(child, new Map()),
-      undefined,
+      { startedAt: 100_000_000n },
       Effect.void,
       () => Effect.void,
     ).pipe(
@@ -227,6 +264,40 @@ const replay = async (frames: ReadonlyArray<Schema.Json>) => {
 }
 
 const api = (event: Schema.Json) => ({ type: 'stream_event', event })
+
+test('times thinking from the first nonempty delta through message stop, not the later CLI result', async () => {
+  const { events } = await replay([
+    { type: 'rate_limit_event' },
+    api({ type: 'message_start' }),
+    api({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } }),
+    api({ type: 'content_block_delta', index: 0, delta: { thinking: '' } }),
+    api({ type: 'content_block_delta', index: 0, delta: { thinking: 'plan' } }),
+    api({ type: 'content_block_delta', index: 0, delta: { signature: 'signed' } }),
+    api({ type: 'content_block_stop', index: 0 }),
+    api({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }),
+    api({ type: 'message_stop' }),
+    { type: 'result', subtype: 'success' },
+  ])
+
+  expect(events.at(-1)).toMatchObject({
+    _tag: 'ResponseEnded',
+    timing: { timeToFirstTokenMs: 50, generationMs: 40 },
+  })
+})
+
+test('does not time a Claude answer delivered whole at block start', async () => {
+  const { events } = await replay([
+    api({ type: 'message_start' }),
+    api({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Done' } }),
+    api({ type: 'content_block_stop', index: 0 }),
+    api({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }),
+    api({ type: 'message_stop' }),
+    { type: 'result', subtype: 'success', result: 'Done' },
+  ])
+
+  expect(events.at(-1)).toMatchObject({ _tag: 'ResponseEnded' })
+  expect(events.at(-1)).not.toHaveProperty('timing')
+})
 
 const cutStop = {
   type: 'stream_event',

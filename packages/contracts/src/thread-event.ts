@@ -32,6 +32,13 @@ export const ModelUsage = Schema.Struct({
 
 export type ModelUsage = typeof ModelUsage.Type
 
+const ResponseTiming = Schema.Struct({
+  timeToFirstTokenMs: Schema.Natural,
+  generationMs: Schema.Natural,
+})
+
+export type ResponseTiming = typeof ResponseTiming.Type
+
 export const ThreadSequence = Schema.Int.check(Schema.isGreaterThan(0))
 
 export const RecordedAt = Schema.NullOr(Schema.Natural)
@@ -112,6 +119,7 @@ export const ThreadEventData = Schema.Union([
     responseId: ResponseId,
     model: Schema.NonEmptyString,
     usage: ModelUsage,
+    timing: Schema.optionalKey(ResponseTiming),
     promptCharacters: Schema.Natural,
   }),
   Schema.TaggedStruct('ResponseRetryScheduled', {

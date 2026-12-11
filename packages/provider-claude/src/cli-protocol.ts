@@ -45,7 +45,7 @@ const ApiEvent = Schema.Struct({
   usage: Schema.optionalKey(Schema.NullOr(Usage)),
 })
 
-export type ApiEvent = typeof ApiEvent.Type
+export type ApiEvent = typeof ApiEvent.Type & { readonly receivedAt: bigint }
 
 const RpcId = Schema.Union([Schema.String, Schema.Number])
 
@@ -129,7 +129,9 @@ const RateLimitInfo = Schema.Struct({
 const decodeRateLimitInfo = Schema.decodeUnknownOption(RateLimitInfo)
 
 export type CliMessage =
-  | Exclude<typeof KnownMessage.Type, { type: 'rate_limit_event' }>
+  | Exclude<typeof KnownMessage.Type, { type: 'rate_limit_event' | 'stream_event' | 'result' }>
+  | { readonly type: 'stream_event'; readonly event: ApiEvent }
+  | (Extract<typeof KnownMessage.Type, { type: 'result' }> & { readonly receivedAt: bigint })
   | ControlRequest
   | { readonly type: 'other' }
   | {
@@ -203,7 +205,10 @@ const decodeControl = (json: Schema.Json): Effect.Effect<ControlRequest, Provide
     : malformed(subtype)
 }
 
-export const decodeLine = (line: string): Effect.Effect<CliMessage, ProviderError> => {
+export const decodeLine = (
+  line: string,
+  receivedAt: bigint,
+): Effect.Effect<CliMessage, ProviderError> => {
   const json = Option.getOrUndefined(decodeJson(line))
   const envelope = Option.getOrUndefined(decodeEnvelope(json))
 
@@ -238,6 +243,14 @@ export const decodeLine = (line: string): Effect.Effect<CliMessage, ProviderErro
   return Option.match(decodeKnown(json), {
     onNone: () => malformed(frame),
     onSome: (message): Effect.Effect<CliMessage> => {
+      if (message.type === 'stream_event') {
+        return Effect.succeed({ type: message.type, event: { ...message.event, receivedAt } })
+      }
+
+      if (message.type === 'result') {
+        return Effect.succeed({ ...message, receivedAt })
+      }
+
       if (message.type !== 'rate_limit_event') {
         return Effect.succeed(message)
       }

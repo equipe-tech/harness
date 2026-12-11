@@ -27,6 +27,7 @@ import { mentionChip } from './MentionChip.ts'
 import type { mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
+import { usageSummary } from './UsageMeter.ts'
 import { WorkBlock } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
@@ -221,6 +222,7 @@ const assistantMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message)
     .children(
       messageMarkdown(h, thread.id, String(entry.sequence), entry.text),
       h.div.class('message-actions').children(
+        entry.runUsage && usageSummary(h, entry.runUsage),
         CopyButton(h, {
           key: `copy-${thread.id}-${entry.sequence}`,
           props: { text: entry.text, label: 'Copy message' },
@@ -306,6 +308,7 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
       activity: runActivity(thread),
       retryAt: retryWait(thread),
       startedAt: thread.runStartedAt,
+      ...(thread.runUsage && { runUsage: thread.runUsage }),
     },
   })
 

@@ -4,7 +4,6 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { compactionWindow, estimateContext } from '@harness/agent-loop/history-compaction'
 import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -366,11 +365,7 @@ const quotaScenario = Effect.gen(function* () {
 
         const later = yield* client.GetThread({ id })
 
-        const history = yield* Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-          Effect.provide(ThreadStore.sqlite(database)),
-        )
-
-        return { before, first, later, history, model }
+        return { before, first, later }
       }).pipe(Effect.provide(runtime))
     })
 
@@ -412,8 +407,6 @@ const quotaScenario = Effect.gen(function* () {
     movedToCodex,
     switchedDraft,
     switchedBound,
-    models,
-    tools,
   }
 })
 
@@ -426,8 +419,6 @@ test('keeps the latest observed quotas across responses without quota data', asy
 
   const { empty, runs, home, switched, draft, movedToCodex, switchedDraft, switchedBound } =
     observed
-
-  const { models, tools } = observed
 
   const expected = {
     Codex: { usedPercent: 29, window: 10_080, resetsAt: 7_200_000, observedAt: 0 },
@@ -442,27 +433,19 @@ test('keeps the latest observed quotas across responses without quota data', asy
   expect(switchedDraft.meters).toBeUndefined()
   expect(switchedBound.meters?.quota).toEqual(expected.Codex)
   expect(runs.map(({ first }) => first.provider)).toEqual(['Codex', 'Claude'])
-  expect(runs.map(({ later }) => later.meters?.context)).toEqual([8, 6])
 
-  for (const { before, first, later, history, model } of runs) {
-    const capability = models.find(({ id }) => id === model)
+  expect(runs.map(({ later }) => later.meters)).toEqual([
+    { context: 8, contextSize: { tokens: 21_481, window: 272_000 }, quota: expected.Codex },
+    { context: 6, contextSize: { tokens: 11_163, window: 200_000 }, quota: expected.Claude },
+  ])
 
-    if (!capability) {
-      throw new Error('Missing fixture model.')
-    }
+  expect(runs.map(({ later }) => later.runUsage)).toEqual([
+    { inputTokens: 20_000, outputTokens: 9, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    { inputTokens: 10_008, outputTokens: 9, cacheReadTokens: 5, cacheWriteTokens: 3 },
+  ])
 
-    const { tokens } = estimateContext({
-      events: history,
-      model: capability,
-      systemPrompt,
-      tools: tools.coordinator,
-    })
-
-    const context = Math.round((tokens * 100) / compactionWindow(capability))
-
-    expect(context).toBeGreaterThan(0)
+  for (const { before, first } of runs) {
     expect(before.meters).toBeUndefined()
     expect(first.meters?.quota).toEqual(expected[first.provider])
-    expect(later.meters).toEqual({ context, quota: expected[later.provider] })
   }
 })

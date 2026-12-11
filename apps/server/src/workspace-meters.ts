@@ -21,7 +21,7 @@ export const modelProvider = ({ models }: MeterSources, model: string) =>
   models.find(({ id }) => id === model)?.provider ??
   (model.startsWith('claude-') ? 'Claude' : 'Codex')
 
-export const contextPercent = (
+export const contextMeter = (
   row: {
     readonly model: string
     readonly systemPrompt: string | null
@@ -47,12 +47,17 @@ export const contextPercent = (
     tools: sources.tools[row.coordinator === null ? 'coordinator' : 'worker'],
   })
 
-  return Math.min(100, Math.round((tokens * 100) / compactionWindow(model)))
+  const window = compactionWindow(model)
+
+  return {
+    context: Math.min(100, Math.round((tokens * 100) / window)),
+    contextSize: { tokens, window },
+  }
 }
 
-export const metersFor = (context: number | undefined, quota: Quota | undefined) =>
+export const metersFor = (context: ReturnType<typeof contextMeter>, quota: Quota | undefined) =>
   context === undefined && !quota
     ? {}
     : {
-        meters: { ...(context !== undefined && { context }), ...(quota && { quota }) },
+        meters: { ...context, ...(quota && { quota }) },
       }

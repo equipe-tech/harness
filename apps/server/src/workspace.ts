@@ -35,7 +35,7 @@ import { localProviderUsage } from './provider-usage.ts'
 import { savedColumns, savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
-import { contextPercent, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
+import { contextMeter, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { ThreadRow, toSummary } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -366,7 +366,7 @@ const makeReader = Effect.fnUntraced(function* (
 
         const quota = yield* quotaFor(modelProvider(sources, row.model), id, row.account)
 
-        const context = contextPercent(row, history, sources)
+        const context = contextMeter(row, history, sources)
 
         const detail: ThreadDetail = {
           ...toSummary(sources, { ...row, lastActivityAt: last?.recordedAt ?? null }, status),

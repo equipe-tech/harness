@@ -9,6 +9,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { WorkDisplay } from '../../settings/preferences.ts'
 import { conversation } from './Conversation.ts'
+import { WorkingLine } from './WorkingLine.ts'
 
 const Timeline = Html.component({
   name: 'ConversationScene',
@@ -19,6 +20,48 @@ const Timeline = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   view: (h) => conversation(h, h.props.thread, false, [], h.props.display),
+})
+
+test('shows the same usage on the working line and once below a multipart final answer', () => {
+  const runUsage = {
+    inputTokens: 84_200,
+    cacheReadTokens: 77_400,
+    cacheWriteTokens: 1200,
+    outputTokens: 3240,
+    tokensPerSecond: 82,
+    timeToFirstTokenMs: 480,
+  }
+
+  const totals = Locator.text('84k↑ (92% cached) 3.2k↓ · ↓ 82 t/s')
+  const answer = { _tag: 'Message', role: 'Assistant', sentAt: null, final: true } as const
+
+  HtmlScene.start(WorkingLine, { activity: 'Writing', startedAt: 1000, retryAt: null, runUsage })
+    .expect(Locator.inside(Locator.className('working-line'), totals))
+    .toExist()
+
+  const thread: ThreadDetail = {
+    id: ThreadId.make('usage'),
+    project: '/workspace',
+    projectName: 'Workspace',
+    title: 'Review',
+    provider: 'Codex',
+    status: 'Done',
+    lastActivityAt: null,
+    sequence: 3,
+    runStartedAt: null,
+    timeline: [
+      { _tag: 'Message', sequence: 1, sentAt: null, role: 'User', text: 'Review this.' },
+      { ...answer, sequence: 2, text: 'Reviewed.' },
+      { ...answer, sequence: 3, text: 'No issues.', runUsage },
+    ],
+    model: 'codex',
+    thinking: 'medium',
+    speed: 'standard',
+  }
+
+  HtmlScene.start(Timeline, { thread, display: 'Summary' })
+    .expect(Locator.inside(Locator.className('message-actions'), totals))
+    .toHaveCount(1)
 })
 
 test('switching to Zen removes streaming text and shows only server-marked answers', () => {

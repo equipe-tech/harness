@@ -1,11 +1,12 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
 import { delegatedWorkers } from '@harness/agent-loop/thread-status'
 import { CellId } from '@harness/contracts/ids'
-import type { InputId, ResponseId, RunId } from '@harness/contracts/ids'
+import type { InputId } from '@harness/contracts/ids'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Match, Option, Schema } from 'effect'
 
+import { projectResponses } from './run-usage.ts'
 import { clipTarget, describeToolCall, toolStatus } from './tool-step.ts'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
@@ -67,30 +68,9 @@ const questionTarget = ({ questions }: Tagged<'QuestionAsked' | 'TaskAsked'>) =>
       .join(' · '),
   )
 
-const finalResponses = (history: ReadonlyArray<ThreadEvent>) => {
-  const ended = new Map<RunId, ResponseId>()
-  const final = new Map<RunId, ResponseId>()
-
-  for (const event of history) {
-    if (event._tag === 'ResponseEnded') {
-      ended.set(event.runId, event.responseId)
-    } else if (event._tag === 'ItemCompleted' || event._tag === 'ResponseRetryScheduled') {
-      ended.delete(event.runId)
-    } else if (event._tag === 'RunEnded' && event.failure === undefined) {
-      const response = ended.get(event.runId)
-
-      if (response !== undefined) {
-        final.set(event.runId, response)
-      }
-    }
-  }
-
-  return final
-}
-
 const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
   const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
-  const final = finalResponses(history)
+  const { answer, runUsage } = projectResponses(history)
   const withheld = projectAttachmentWithholdings(history)
   const queued = new Map<InputId, Tagged<'InputQueued'>>()
   const calls = new Map<string, Call>()
@@ -227,7 +207,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
           pushMessage(event, {
             role: 'Assistant',
             text: item.text,
-            ...(final.get(event.runId) === event.responseId && { final: true }),
+            ...answer(event),
           })
         }
 
@@ -401,13 +381,17 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
 
   return {
     apply,
-    result: () => ({ timeline: entries.flatMap(finish), runningTools: runningTools() }),
+    result: () => ({
+      timeline: entries.flatMap(finish),
+      runningTools: runningTools(),
+      ...(runUsage && { runUsage }),
+    }),
   }
 }
 
 export const projectWork = (
   history: ReadonlyArray<ThreadEvent>,
-): Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> => {
+): Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> & Pick<ThreadDetail, 'runUsage'> => {
   const work = timelineBuilder(history)
 
   for (const event of history) {

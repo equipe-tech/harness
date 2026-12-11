@@ -7,10 +7,10 @@ import { decodeLine } from './cli-protocol.ts'
 import { reduceEvent, startResponse } from './response-reducer.ts'
 
 const transitions = (lines: ReadonlyArray<string>) => {
-  let state = startResponse()
+  let state = startResponse(0n)
 
-  return lines.map((line) => {
-    const message = Effect.runSync(decodeLine(line))
+  return lines.map((line, index) => {
+    const message = Effect.runSync(decodeLine(line, BigInt(index) * 1_000_000n))
 
     if (message.type !== 'stream_event') {
       throw new Error('Expected stream event')
@@ -77,6 +77,7 @@ test('reconstructs fragmented tool arguments by block index and merges sampling 
       _tag: 'ResponseEnded',
       stopReason: 'ToolUse',
       unfinished: false,
+      timing: { timeToFirstTokenMs: 3, generationMs: 6 },
       usage: { input: 11, output: 14, cacheRead: 12, cacheWrite: 13, cacheWriteOneHour: 9 },
     },
   ])

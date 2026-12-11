@@ -24,7 +24,7 @@ import { defaultAccountsDirectory, makeClaudeAccounts, readAccount } from './cla
 import { billingError, importHistory, streamEpisode } from './claude-episode.ts'
 import { promptCacheTtl, supportsStructuredImport } from './claude-launch.ts'
 import { claudeModels } from './claude-models.ts'
-import { checkCli, startProcess } from './claude-process.ts'
+import { checkCli, startProcess, writeForResponse } from './claude-process.ts'
 import type { ClaudeCommand, ClaudeProcess } from './claude-process.ts'
 import { invalidResponse, userLine } from './cli-protocol.ts'
 import { labeledHistory, userBlocks } from './history-import.ts'
@@ -54,21 +54,25 @@ const resume = Effect.fnUntraced(function* (
   aliases: ToolAliases,
   images: RequestImages,
 ) {
-  if (input._tag === 'User') {
-    yield* session.process.write(
-      userLine(input.messages.flatMap((message) => userBlocks(message, images))),
-    )
-  } else {
-    if (!session.held) {
-      return yield* invalidResponse(
-        'Cannot resume a Claude tool handoff without its held MCP exchange.',
-      )
-    }
+  const child = session.process
+  const exchange = makeExchange(child, aliases)
 
-    yield* session.held.supply(input.results)
+  if (input._tag === 'User') {
+    const content = input.messages.flatMap((message) => userBlocks(message, images))
+    const startedAt = yield* writeForResponse(child, userLine(content))
+
+    return { child, exchange, dispatch: { startedAt } }
   }
 
-  return { child: session.process, exchange: makeExchange(session.process, aliases) }
+  if (!session.held) {
+    return yield* invalidResponse(
+      'Cannot resume a Claude tool handoff without its held MCP exchange.',
+    )
+  }
+
+  yield* session.held.supply(input.results)
+
+  return { child, exchange, dispatch: { held: session.held } }
 })
 
 const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
@@ -263,20 +267,20 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
             checkRunBilling,
             images,
           )
-        : 'Unavailable'
+        : { _tag: 'Unavailable' as const }
 
-      if (imported === 'Imported') {
-        return session
+      if (imported._tag === 'Imported') {
+        return { ...session, dispatch: imported }
       }
 
-      if (toolResults && imported === 'Rejected') {
+      if (toolResults && imported._tag === 'Rejected') {
         return yield* refuseToolHistory(
           'Claude Code refused to import this history with its tool results.',
         )
       }
 
       const fallback =
-        imported === 'Rejected'
+        imported._tag === 'Rejected'
           ? yield* retireActive.pipe(Effect.andThen(checkRunBilling), Effect.andThen(launch()))
           : session
 
@@ -287,15 +291,15 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
           ? userBlocks(single, images)
           : labeledHistory(request.messages, images)
 
-      yield* fallback.child.write(userLine(content))
+      const startedAt = yield* writeForResponse(fallback.child, userLine(content))
 
-      return fallback
+      return { ...fallback, dispatch: { startedAt } }
     })
 
     const continuing =
       parked && plan._tag === 'Continue' ? { parked, input: plan.input } : undefined
 
-    const { child, exchange } = continuing
+    const { child, exchange, dispatch } = continuing
       ? yield* checkRunBilling.pipe(
           Effect.andThen(resume(continuing.parked, continuing.input, aliases, images)),
         )
@@ -320,7 +324,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     const episode = streamEpisode(
       child,
       exchange,
-      continuing?.parked.held,
+      dispatch,
       checkRunBilling,
       park,
       hasRequestImages(request.messages),

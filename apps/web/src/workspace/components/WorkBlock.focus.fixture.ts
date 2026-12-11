@@ -22,7 +22,20 @@ const props = {
     open: true,
     startedAt: 1000,
     finishedAt: null,
-    steps: Array.from({ length: 7 }, (_, sequence) => ({ _tag: 'Compaction' as const, sequence })),
+    steps: document.body.hasAttribute('data-single')
+      ? [
+          {
+            _tag: 'Tool',
+            sequence: 1,
+            kind: 'Read',
+            name: 'read',
+            target: 'src/index.ts',
+            status: 'Completed',
+            startedAt: 1000,
+            finishedAt: 1500,
+          } as const,
+        ]
+      : Array.from({ length: 7 }, (_, sequence) => ({ _tag: 'Compaction' as const, sequence })),
   },
 } as const
 

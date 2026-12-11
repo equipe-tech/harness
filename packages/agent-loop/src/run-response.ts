@@ -65,13 +65,14 @@ const unsettledWait = {
   WorkerMessaged: 'The response did not finish sending the message.',
 } as const
 
-const responseEndEvent = (request: ModelRequest, { usage }: ResponseEnded) =>
+const responseEndEvent = (request: ModelRequest, { usage, timing }: ResponseEnded) =>
   ({
     _tag: 'ResponseEnded',
     runId: request.runId,
     responseId: request.responseId,
     model: request.model,
     usage,
+    ...(timing && { timing }),
     promptCharacters: promptCharacters(request),
   }) satisfies ThreadEventData
 

@@ -854,6 +854,42 @@ textarea:focus-visible {
   gap: var(--space-4);
   margin-inline-start: auto;
 }
+.usage-trigger {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  min-height: var(--control-height-xs);
+  border-radius: var(--rounded-sm);
+}
+.usage-trigger:is(:hover, [data-popup-open]) .metric {
+  color: var(--ink-text);
+}
+.menu.usage-details {
+  width: min(256px, calc(100vw - 2 * var(--space-2)));
+  gap: var(--space-2);
+  padding: var(--space-4);
+  overflow-y: auto;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.usage-details :is(h2, h3) {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--type-weight-medium);
+}
+.usage-facts {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink-text-muted);
+}
+.usage-facts dd {
+  margin: 0;
+  text-align: end;
+  color: var(--ink-text);
+  font-variant-numeric: tabular-nums;
+}
 .toggle-workers {
   flex: none;
   margin-inline: auto calc(var(--space-2) * -1);
@@ -1838,17 +1874,22 @@ textarea:focus-visible {
 }
 .message-actions {
   display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin-block-start: var(--space-1);
   margin-inline-start: calc(-1 * var(--space-1));
 }
+.message-actions:has(.run-usage) {
+  margin-inline-start: 0;
+}
 @media (hover: hover) and (pointer: fine) {
-  .message-actions {
+  .message-actions .copy-action {
     opacity: 0;
     transition: opacity 150ms var(--ease-out);
   }
-  .message-assistant:hover .message-actions,
-  .message-actions:focus-within,
-  .message-actions:has([data-notice]) {
+  .message-assistant:hover .message-actions .copy-action,
+  .message-actions .copy-action:focus-within,
+  .message-actions .copy-action[data-notice] {
     opacity: 1;
   }
 }
@@ -2023,6 +2064,7 @@ textarea:focus-visible {
   margin-inline-end: 0.3em;
   vertical-align: -0.125em;
 }
+.usage-portal,
 .github-card-portal {
   position: absolute;
   inset: 0 auto auto 0;
@@ -2037,6 +2079,7 @@ textarea:focus-visible {
   background: transparent;
   color: inherit;
 }
+.usage-positioner,
 .github-card-positioner {
   position: absolute;
   inset: auto;
@@ -2374,6 +2417,17 @@ textarea:focus-visible {
   min-width: 0;
   text-align: start;
 }
+.work-duration {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-2);
+  color: var(--ink-text-faint);
+  font-size: var(--type-mini-size);
+  font-variant-numeric: tabular-nums;
+}
+.work-summary:has(.work-duration) {
+  width: 100%;
+}
 .work-steps {
   display: flex;
   flex-direction: column;
@@ -2440,6 +2494,15 @@ textarea:focus-visible {
 .step-glyph .icon {
   width: var(--space-4);
   height: var(--space-4);
+}
+.work-single .step {
+  padding-inline-start: var(--space-6);
+}
+.work-single .step::after {
+  display: none;
+}
+.work-single .step-glyph {
+  inset-inline-start: 0;
 }
 .step-label {
   display: flex;
@@ -2540,12 +2603,23 @@ textarea:focus-visible {
 }
 .working-line {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+}
+.working-activity {
+  display: flex;
   align-items: center;
   gap: var(--space-2);
 }
-.working-elapsed {
+.working-elapsed,
+.run-usage {
   color: var(--ink-text-faint);
   font-variant-numeric: tabular-nums;
+}
+.run-usage {
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
 }
 .timeline-loading {
   display: grid;

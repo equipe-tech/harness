@@ -1,8 +1,12 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
-import type { ModelUsage, ProviderFailureReason } from '@harness/contracts/thread-event'
+import type {
+  ModelUsage,
+  ProviderFailureReason,
+  ResponseTiming,
+} from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
-import { Context, Data, Effect, Layer, Stream } from 'effect'
+import { Array as Arr, Clock, Context, Data, Effect, Layer, Stream } from 'effect'
 import type { Duration, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
@@ -119,7 +123,36 @@ export type ProviderEvent =
       readonly stopReason: 'Stop' | 'ToolUse' | 'Length'
       readonly unfinished: boolean
       readonly usage: ModelUsage
+      readonly timing?: ResponseTiming
     }
+
+export const timestampProviderBatch = <A>(batch: Arr.NonEmptyReadonlyArray<A>) =>
+  Effect.map(Clock.monotonicTimeNanos, (receivedAt) =>
+    Arr.map(batch, (value) => ({ value, receivedAt })),
+  )
+
+const nanosPerMs = 1_000_000n
+
+export const responseTiming = (
+  startedAt: bigint,
+  firstDeltaAt: bigint | undefined,
+  endedAt: bigint,
+) => {
+  if (
+    firstDeltaAt === undefined ||
+    firstDeltaAt < startedAt ||
+    endedAt - firstDeltaAt < nanosPerMs
+  ) {
+    return {}
+  }
+
+  return {
+    timing: {
+      timeToFirstTokenMs: Number((firstDeltaAt - startedAt) / nanosPerMs),
+      generationMs: Number((endedAt - firstDeltaAt) / nanosPerMs),
+    },
+  }
+}
 
 export class ProviderError extends Data.TaggedError('ProviderError')<{
   readonly message: string

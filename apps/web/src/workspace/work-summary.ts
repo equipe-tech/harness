@@ -1,4 +1,5 @@
 import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
+import { String } from 'effect'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
@@ -6,7 +7,7 @@ type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 
 type Retry = Extract<WorkStep, { _tag: 'Retry' }>
 
-type Counted = Exclude<Tool['kind'], 'CommandSession'> | Exclude<WorkStep['_tag'], 'Tool'>
+type NonTool = Exclude<WorkStep['_tag'], 'Tool'>
 
 const elapsedText = (milliseconds: number) => {
   const total = Math.max(0, Math.floor(milliseconds / 1000))
@@ -24,34 +25,13 @@ const elapsedText = (milliseconds: number) => {
 const counted = (one: string, many: (count: number) => string) => (count: number) =>
   count === 1 ? one : many(count)
 
-const phrases: Record<Counted, (count: number) => string> = {
-  Thought: counted('thought', (count) => `thought ${count} times`),
-  Search: counted('searched once', (count) => `searched ${count} times`),
-  Files: counted('listed files', (count) => `listed files ${count} times`),
-  Read: counted('read 1 file', (count) => `read ${count} files`),
-  Command: counted('ran 1 command', (count) => `ran ${count} commands`),
-  Edit: counted('made 1 edit', (count) => `made ${count} edits`),
-  Script: counted('ran 1 script', (count) => `ran ${count} scripts`),
-  Recall: counted('recalled once', (count) => `recalled ${count} times`),
-  Question: counted('asked 1 question', (count) => `asked ${count} questions`),
-  Task: counted('delegated 1 task', (count) => `delegated ${count} tasks`),
+const phrases: Record<NonTool, (count: number) => string> = {
+  Thought: counted('1 thought', (count) => `${count} thoughts`),
   WorkerQuestion: counted('got 1 worker question', (count) => `got ${count} worker questions`),
-  WorkerMessage: counted('sent 1 worker message', (count) => `sent ${count} worker messages`),
-  Other: counted('made 1 other tool call', (count) => `made ${count} other tool calls`),
   Retry: counted('retried once', (count) => `retried ${count} times`),
   Compaction: counted('compacted the history', (count) => `compacted the history ${count} times`),
   Instructions: counted('loaded instructions', (count) => `loaded instructions ${count} times`),
 }
-
-const countedAs = (step: WorkStep): Counted => {
-  if (step._tag !== 'Tool') {
-    return step._tag
-  }
-
-  return step.kind === 'CommandSession' ? 'Other' : step.kind
-}
-
-const workerCalls = new Set<Counted | Tool['kind']>(['Task', 'WorkerMessage'])
 
 const toolStatus = ({ status }: Tool, active: boolean) =>
   status === 'Running' && !active ? 'Interrupted' : status
@@ -65,24 +45,67 @@ const stopWords: Record<Tool['status'], string | undefined> = {
   Interrupted: 'interrupted',
 }
 
-const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => {
-  const done = new Map<string, number>()
+const frequentTools = (calls: ReadonlyMap<string, number>) => {
+  const ranked = [...calls].sort((a, b) => b[1] - a[1])
+  const total = ranked.reduce((sum, [, count]) => sum + count, 0)
+
+  return [
+    total === 1 ? '1 call' : `${total} calls`,
+    ...ranked.slice(0, 3).map(([name, count]) => (count === 1 ? name : `${name} ×${count}`)),
+    ...(ranked.length > 3 ? [`+${ranked.length - 3} more`] : []),
+  ]
+}
+
+const isWait = ({ kind, name }: Tool) => kind === 'Script' && name === 'wait'
+
+const callName = (tool: Tool) => {
+  const { kind, name } = tool
+
+  switch (kind) {
+    case 'CommandSession':
+      return 'command session'
+    case 'Script':
+      return isWait(tool) ? 'wait' : 'script'
+    case 'Task':
+      return 'delegated task'
+    case 'WorkerMessage':
+      return 'worker message'
+    case 'Other':
+      return name.trim() || 'unknown tool'
+    default:
+      return kind.toLowerCase()
+  }
+}
+
+const countStep = (counts: Map<string, number>, key: string) => {
+  counts.set(key, (counts.get(key) ?? 0) + 1)
+}
+
+export const workTitle = ({ open, steps }: Work, active: boolean) => {
+  const events = new Map<string, number>()
   const stopped = new Map<string, number>()
+  const calls = new Map<string, number>()
 
   for (const step of steps) {
-    const status = step._tag === 'Tool' ? toolStatus(step, active) : undefined
-    const word = status && stopWords[status]
-    const counts = word === undefined ? done : stopped
-    const key = word ?? countedAs(step)
+    if (step._tag !== 'Tool') {
+      countStep(events, step._tag)
 
-    if (status !== 'Running' || workerCalls.has(countedAs(step))) {
-      counts.set(key, (counts.get(key) ?? 0) + 1)
+      continue
+    }
+
+    countStep(calls, callName(step))
+
+    const word = stopWords[toolStatus(step, active)]
+
+    if (word !== undefined) {
+      countStep(stopped, word)
     }
   }
 
-  return [
+  const summary = [
+    ...(calls.size > 0 ? frequentTools(calls) : []),
     ...Object.entries(phrases).flatMap(([key, phrase]) => {
-      const count = done.get(key)
+      const count = events.get(key)
 
       return count === undefined ? [] : [phrase(count)]
     }),
@@ -92,21 +115,26 @@ const workSummary = (steps: ReadonlyArray<WorkStep>, active: boolean) => {
       return count === undefined ? [] : [`${count} ${word}`]
     }),
   ].join(' · ')
-}
 
-export const workTitle = ({ open, startedAt, finishedAt, steps }: Work, active: boolean) => {
-  const summary = workSummary(steps, active)
-
-  if (open && active) {
-    return summary === '' ? 'Working' : summary.charAt(0).toUpperCase() + summary.slice(1)
+  if (summary === '') {
+    return open && active ? 'Working' : 'Worked'
   }
 
-  const worked =
-    startedAt === null || finishedAt === null
-      ? 'Worked'
-      : `Worked for ${elapsedText(finishedAt - startedAt)}`
+  return String.capitalize(summary)
+}
 
-  return summary === '' ? worked : `${worked} · ${summary}`
+export const workDuration = ({ startedAt, finishedAt }: Pick<Work, 'startedAt' | 'finishedAt'>) => {
+  if (startedAt === null || finishedAt === null || finishedAt < startedAt) {
+    return undefined
+  }
+
+  const ms = finishedAt - startedAt
+
+  if (ms < 1000) {
+    return `${ms}ms`
+  }
+
+  return ms < 60_000 ? `${Number((ms / 1000).toFixed(1))}s` : elapsedText(ms)
 }
 
 const verbs: Record<Tool['kind'], readonly [running: string, done: string, bare: string]> = {
@@ -124,32 +152,29 @@ const verbs: Record<Tool['kind'], readonly [running: string, done: string, bare:
   Other: ['Calling', 'Called', ''],
 }
 
-const notes: Record<Tool['status'], string | undefined> = {
-  Running: undefined,
-  Waiting: 'waiting for you',
-  Completed: undefined,
-  Failed: 'failed',
-  Cancelled: 'cancelled',
-  Interrupted: 'interrupted',
-}
+const waitVerbs = ['Waiting for', 'Waited for', 'a script'] as const
 
 const note = ({ kind }: Tool, status: Tool['status'], worker: boolean) => {
-  if (status === 'Running' && workerCalls.has(kind)) {
+  if (status === 'Running' && (kind === 'Task' || kind === 'WorkerMessage')) {
     return 'running'
   }
 
-  return status === 'Waiting' && worker ? 'waiting for the coordinator' : notes[status]
+  if (status === 'Waiting') {
+    return worker ? 'waiting for the coordinator' : 'waiting for you'
+  }
+
+  return stopWords[status]
 }
 
 export const toolLabel = (step: Tool, active: boolean, worker = false) => {
-  const { kind, name, target } = step
-  const [running, done, bare] = verbs[kind]
+  const { kind, target } = step
+  const [running, done, bare] = isWait(step) ? waitVerbs : verbs[kind]
   const status = toolStatus(step, active)
   const verb = status === 'Running' ? running : done
 
   return {
     verb: target === '' && bare !== '' ? `${verb} ${bare}` : verb,
-    target: kind === 'Other' ? name : target,
+    target: kind === 'Other' ? callName(step) : target,
     status,
     note: note(step, status, worker),
   }

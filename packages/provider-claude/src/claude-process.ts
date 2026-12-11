@@ -1,7 +1,7 @@
-import { ProviderError } from '@harness/agent-loop/model-provider'
+import { ProviderError, timestampProviderBatch } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { Cause, FileSystem } from 'effect'
-import { Effect, Exit, Fiber, Option, Queue, Scope, Stream } from 'effect'
+import { Clock, Effect, Exit, Fiber, Option, Queue, Scope, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
 
@@ -109,7 +109,8 @@ export const startProcess = Effect.fnUntraced(function* (
       Stream.mapError((error) =>
         transportFailed(`Could not read Claude CLI stdout (${error.reason._tag}).`),
       ),
-      Stream.mapEffect(decodeLine),
+      Stream.mapArrayEffect(timestampProviderBatch),
+      Stream.mapEffect(({ value, receivedAt }) => decodeLine(value, receivedAt)),
       Stream.runForEach((message) => {
         observe(message)
 
@@ -182,3 +183,6 @@ export const startProcess = Effect.fnUntraced(function* (
 })
 
 export type ClaudeProcess = Effect.Success<ReturnType<typeof startProcess>>
+
+export const writeForResponse = (process: ClaudeProcess, line: string) =>
+  Effect.tap(Clock.monotonicTimeNanos, () => process.write(line))

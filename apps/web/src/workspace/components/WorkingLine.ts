@@ -6,6 +6,7 @@ import { Html } from 'effect/ui/html'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { workingElapsed } from '../work-summary.ts'
+import { usageSummary } from './UsageMeter.ts'
 
 const WorkingLineMessage = UiSchema.TaggedEnum({ UpdatedRunTime: { now: Schema.Number } })
 
@@ -19,6 +20,7 @@ export const WorkingLine = Html.component({
     activity: Schema.String,
     retryAt: Schema.NullOr(Schema.Number),
     startedAt: ThreadDetail.fields.runStartedAt,
+    runUsage: ThreadDetail.fields.runUsage,
   }),
   model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
   message: WorkingLineMessage,
@@ -32,7 +34,7 @@ export const WorkingLine = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { activity, retryAt, startedAt } = h.props
+    const { activity, retryAt, startedAt, runUsage } = h.props
     const elapsed = workingElapsed(startedAt, model.now)
     const waiting = retryAt !== null && (model.now === null || model.now < retryAt)
 
@@ -40,10 +42,15 @@ export const WorkingLine = Html.component({
       .class('working-line')
       .attr('role', 'status')
       .children(
-        threadStatus(h, 'Running'),
-        h.span.class('working-text').children(waiting ? 'Waiting to retry' : activity),
-        elapsed !== undefined &&
-          h.span.class('working-elapsed').attr('aria-hidden', 'true').children(elapsed),
+        h.span
+          .class('working-activity')
+          .children(
+            threadStatus(h, 'Running'),
+            h.span.class('working-text').children(waiting ? 'Waiting to retry' : activity),
+            elapsed !== undefined &&
+              h.span.class('working-elapsed').attr('aria-hidden', 'true').children(elapsed),
+          ),
+        runUsage && usageSummary(h, runUsage),
       )
   },
 })

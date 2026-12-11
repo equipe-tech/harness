@@ -7,7 +7,7 @@ import { Locator } from 'effect/ui/testing'
 
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { FollowWorkSteps } from '../work-step-scroll.ts'
-import { WorkBlock } from './WorkBlock.ts'
+import { KeepWorkFocus, WorkBlock } from './WorkBlock.ts'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
@@ -18,11 +18,13 @@ const scene = (work: Work, display: WorkDisplay = 'Recent') =>
     active: true,
     worker: false,
     display,
-  })
+  }).expectMount(KeepWorkFocus())
 
 const list = HtmlLocator.role('list', { name: 'Steps' })
 const row = Locator.inside(list, HtmlLocator.role('listitem'))
-const summary = HtmlLocator.role('button', { name: /^Worked/u })
+const summary = HtmlLocator.role('button', { name: /^\d+ calls? ·/u })
+const title = Locator.inside(summary, Locator.className('work-title'))
+const duration = Locator.className('work-duration')
 
 const live = { _tag: 'Work', sequence: 1, open: true, startedAt: 1000, finishedAt: null } as const
 
@@ -86,12 +88,15 @@ test('previews the latest six steps and keeps every step visible after a manual 
   expect(rows()).toEqual(all)
 })
 
-test('shows only the group summary on completion unless the user expanded it', () => {
+test('collapses a finished group and shows the duration of each call when expanded', () => {
   const work = { ...live, steps: [command] }
+  const view = scene(work, 'Full')
 
-  scene(work, 'Full')
-    .expect(HtmlLocator.role('button', { name: 'Working' }))
+  view
+    .expect(HtmlLocator.role('button', { name: '1 call · command' }))
     .toHaveAttribute('aria-expanded', 'true')
+    .expect(duration)
+    .toBeAbsent()
     .expect(row)
     .toHaveText('Running a command')
     .expectMount(list, FollowWorkSteps())
@@ -108,12 +113,70 @@ test('shows only the group summary on completion unless the user expanded it', (
         ],
       },
     }))
-    .expect(summary)
-    .toHaveText('Worked for 1m 24s · ran 1 command · 1 failed')
+    .expect(title)
+    .toHaveText('2 calls · command ×2 · 1 failed')
+    .expect(Locator.inside(summary, duration))
+    .toHaveText('1m 24s')
     .expect(summary)
     .toHaveAttribute('aria-expanded', 'false')
     .expect(list)
     .toBeAbsent()
+    .click(summary)
+
+  expect(view.all(Locator.inside(list, duration)).map((item) => Locator.textOf(item))).toEqual([
+    '1m 23s',
+    '1s',
+  ])
+})
+
+test('shows a lone completed tool directly only after its block closes', () => {
+  const steps = [{ ...command, status: 'Completed', finishedAt: 1450 }] as const
+
+  scene({ ...live, steps }, 'Summary')
+    .expect(summary)
+    .toHaveAttribute('aria-expanded', 'false')
+    .expect(list)
+    .toBeAbsent()
+    .props((props) => ({ ...props, work: { ...props.work, open: false, finishedAt: 2000 } }))
+    .expect(HtmlLocator.role('button'))
+    .toBeAbsent()
+    .expect(Locator.inside(row, Locator.text('Ran a command')))
+    .toExist()
+    .expect(Locator.inside(row, duration))
+    .toHaveText('450ms')
+})
+
+test('keeps a single failure visible in the closed summary', () => {
+  scene({
+    ...live,
+    open: false,
+    finishedAt: 2500,
+    steps: [{ ...command, status: 'Failed', finishedAt: 2400 }],
+  })
+    .expect(title)
+    .toHaveText('1 call · command · 1 failed')
+    .click(summary)
+    .expect(Locator.inside(row, Locator.text('failed')))
+    .toExist()
+    .expect(Locator.inside(row, duration))
+    .toHaveText('1.4s')
+})
+
+test('keeps retry details accessible alongside one completed tool', () => {
+  scene({
+    ...live,
+    open: false,
+    finishedAt: 4000,
+    steps: [
+      { ...command, status: 'Completed', finishedAt: 2400 },
+      { _tag: 'Retry', sequence: 2, attempt: 1, reason: 'StreamFailed', retryAt: 3000 },
+    ],
+  })
+    .expect(title)
+    .toHaveText('1 call · command · retried once')
+    .click(summary)
+    .expect(Locator.inside(list, Locator.text('Retry 1: the response stream failed')))
+    .toExist()
 })
 
 test('a manual expansion does not override a different display setting', () => {

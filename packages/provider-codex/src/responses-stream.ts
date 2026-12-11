@@ -1,4 +1,8 @@
-import { ProviderError } from '@harness/agent-loop/model-provider'
+import {
+  ProviderError,
+  responseTiming,
+  timestampProviderBatch,
+} from '@harness/agent-loop/model-provider'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ToolCallId } from '@harness/contracts/ids'
@@ -12,6 +16,21 @@ const EventData = Schema.fromJsonString(Schema.Json)
 const Envelope = Schema.Struct({ type: Schema.NonEmptyString })
 const OutputIndex = Schema.optionalKey(Schema.Natural)
 const TextDelta = Schema.Struct({ delta: Schema.String, output_index: OutputIndex })
+
+const isGeneratedDelta = Schema.is(
+  Schema.Struct({
+    type: Schema.Literals([
+      'response.output_text.delta',
+      'response.refusal.delta',
+      'response.reasoning_text.delta',
+      'response.reasoning_summary_text.delta',
+      'response.function_call_arguments.delta',
+      'response.custom_tool_call_input.delta',
+    ]),
+    delta: Schema.NonEmptyString,
+  }),
+)
+
 const ToolArguments = Schema.fromJsonString(Schema.Json)
 const TextPart = Schema.Struct({ text: Schema.String })
 const RefusalPart = Schema.Struct({ refusal: Schema.String })
@@ -200,6 +219,8 @@ const readUsage = (usage: typeof Usage.Type) => {
 }
 
 interface ResponseState {
+  readonly startedAt: bigint
+  firstDeltaAt?: bigint
   progress: 'Empty' | 'Output' | 'ToolCall'
   readonly openText: Set<number | undefined>
 }
@@ -220,7 +241,8 @@ const terminalFailure = (
 const endResponse = Effect.fnUntraced(function* (
   data: Schema.Json,
   type: string,
-  { progress, openText }: ResponseState,
+  { progress, openText, startedAt, firstDeltaAt }: ResponseState,
+  receivedAt: bigint,
 ) {
   const { response } = yield* decode(Terminal, data, 'terminal event')
   const failure = terminalFailure(response, type)
@@ -247,6 +269,7 @@ const endResponse = Effect.fnUntraced(function* (
     stopReason: incomplete ? 'Length' : progress === 'ToolCall' ? 'ToolUse' : 'Stop',
     unfinished,
     usage: readUsage(usage),
+    ...responseTiming(startedAt, firstDeltaAt, receivedAt),
   })
 })
 
@@ -286,12 +309,12 @@ const closeOutput = Effect.fnUntraced(function* (
 })
 
 const translate = Effect.fnUntraced(function* (
-  raw: string,
+  data: Schema.Json,
+  receivedAt: bigint,
   model: string,
   hasImages: boolean,
   state: ResponseState,
 ) {
-  const data = yield* decode(EventData, raw, 'SSE data')
   const { type } = yield* decode(Envelope, data, 'event envelope')
 
   switch (type) {
@@ -311,7 +334,7 @@ const translate = Effect.fnUntraced(function* (
     case 'response.done':
     case 'response.incomplete':
     case 'response.failed':
-      return yield* endResponse(data, type, state)
+      return yield* endResponse(data, type, state, receivedAt)
     case 'error':
       return yield* streamError(data, hasImages)
     default:
@@ -323,6 +346,7 @@ export const responsesStream = (
   response: HttpClientResponse.HttpClientResponse,
   model: string,
   hasImages: boolean,
+  startedAt: bigint,
 ) =>
   response.stream.pipe(
     Stream.mapError(
@@ -345,12 +369,20 @@ export const responsesStream = (
           }),
         ),
     }),
+    Stream.mapArrayEffect(timestampProviderBatch),
     Stream.mapAccumEffect(
-      (): ResponseState => ({ progress: 'Empty', openText: new Set() }),
-      (state, { data }) =>
-        translate(data, model, hasImages, state).pipe(
-          Effect.map((event) => [state, Option.toArray(event)] as const),
-        ),
+      (): ResponseState => ({ startedAt, progress: 'Empty', openText: new Set() }),
+      Effect.fnUntraced(function* (state, { value, receivedAt }) {
+        const data = yield* decode(EventData, value.data, 'SSE data')
+
+        if (state.firstDeltaAt === undefined && isGeneratedDelta(data)) {
+          state.firstDeltaAt = receivedAt
+        }
+
+        const event = yield* translate(data, receivedAt, model, hasImages, state)
+
+        return [state, Option.toArray(event)] as const
+      }),
     ),
     Stream.concat(
       Stream.fail(

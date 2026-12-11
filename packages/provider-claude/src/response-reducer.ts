@@ -1,3 +1,4 @@
+import { responseTiming } from '@harness/agent-loop/model-provider'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ToolCallId } from '@harness/contracts/ids'
@@ -21,6 +22,8 @@ type Draft =
 export type ResponseEnd = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
 type ResponseState = {
+  readonly startedAt: bigint
+  readonly firstDeltaAt?: bigint
   readonly model: string | undefined
   readonly drafts: ReadonlyMap<number, Draft>
   readonly stopReason: ResponseEnd['stopReason']
@@ -53,7 +56,8 @@ export const readUsage = (usage: WireUsage | null | undefined, previous = noUsag
   ...readOneHourWrite(usage, previous),
 })
 
-export const startResponse = (model?: string): ResponseState => ({
+export const startResponse = (startedAt: bigint, model?: string): ResponseState => ({
+  startedAt,
   model,
   drafts: new Map(),
   stopReason: 'Stop',
@@ -88,18 +92,24 @@ const startBlock = (block: ApiEvent['content_block']): Draft | undefined => {
   }
 }
 
-const applyDelta = (draft: Draft, delta: NonNullable<ApiEvent['delta']>): Draft => {
+const deltaField = {
+  AssistantText: 'text',
+  Reasoning: 'thinking',
+  ToolCall: 'partial_json',
+} as const
+
+const applyDelta = (draft: Draft, content: string, signature?: string): Draft => {
   switch (draft._tag) {
     case 'AssistantText':
-      return { ...draft, text: draft.text + (delta.text ?? '') }
+      return { ...draft, text: draft.text + content }
     case 'Reasoning':
       return {
         ...draft,
-        text: draft.text + (delta.thinking ?? ''),
-        signature: draft.signature + (delta.signature ?? ''),
+        text: draft.text + content,
+        signature: draft.signature + (signature ?? ''),
       }
     case 'ToolCall':
-      return { ...draft, json: draft.json + (delta.partial_json ?? '') }
+      return { ...draft, json: draft.json + content }
   }
 }
 
@@ -169,9 +179,15 @@ const blockTransition = (state: ResponseState, event: ApiEvent, index: number): 
   const next = { ...state, drafts }
 
   if (event.type === 'content_block_delta' && event.delta) {
-    drafts.set(index, applyDelta(draft, event.delta))
+    const content = event.delta[deltaField[draft._tag]] ?? ''
 
-    return textTransition(next, draft, index, event.delta.text)
+    drafts.set(index, applyDelta(draft, content, event.delta.signature))
+
+    if (content) {
+      next.firstDeltaAt ??= event.receivedAt
+    }
+
+    return textTransition(next, draft, index, content)
   }
 
   if (event.type === 'content_block_stop') {
@@ -201,11 +217,16 @@ const stopReason = (reason: string | null | undefined, previous: ResponseEnd['st
   }
 }
 
-export const endResponse = (state: ResponseState, usage = state.usage): ResponseEnd => ({
+export const endResponse = (
+  state: ResponseState,
+  receivedAt: bigint,
+  usage = state.usage,
+): ResponseEnd => ({
   _tag: 'ResponseEnded',
   stopReason: state.stopReason,
   unfinished: false,
   usage,
+  ...responseTiming(state.startedAt, state.firstDeltaAt, receivedAt),
 })
 
 const messageDelta = (state: ResponseState, event: ApiEvent): Transition => {
@@ -226,14 +247,16 @@ export const reduceEvent = (state: ResponseState, event: ApiEvent): Transition =
     case 'message_start':
       return {
         state: {
-          ...startResponse(event.message?.model),
+          ...startResponse(state.startedAt, event.message?.model),
           usage: readUsage(event.message?.usage),
         },
       }
     case 'message_delta':
       return messageDelta(state, event)
     case 'message_stop':
-      return state.stopped ? { state, event: endResponse(state) } : { state, cut: true }
+      return state.stopped
+        ? { state, event: endResponse(state, event.receivedAt) }
+        : { state, cut: true }
     default:
       if (event.index !== undefined) {
         return blockTransition(state, event, event.index)
