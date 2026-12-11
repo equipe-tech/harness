@@ -52,6 +52,67 @@ const finished = (id: string, outcome: ToolOutcome): ThreadEventData => ({
 
 const completed: ToolOutcome = { _tag: 'Completed', content: 'done' }
 
+const responseEnd = (id: ResponseId): ThreadEventData => ({
+  _tag: 'ResponseEnded',
+  runId,
+  responseId: id,
+  model: 'gpt-6.2-sol',
+  usage: { input: 10, output: 4, cacheRead: 0, cacheWrite: 0 },
+  promptCharacters: 20,
+})
+
+const assistantText = (id: ResponseId, text: string): ThreadEventData => ({
+  _tag: 'ItemCompleted',
+  runId,
+  responseId: id,
+  item: { _tag: 'AssistantText', text },
+})
+
+test('marks every text item of the last response only after its own run succeeds', () => {
+  const answer = ResponseId.make('answer')
+  const otherRun = RunId.make('other-run')
+
+  const responses: ReadonlyArray<ThreadEventData> = [
+    assistantText(responseId, 'Checking.'),
+    responseEnd(responseId),
+    ...input,
+    assistantText(answer, 'First part.'),
+    assistantText(answer, 'Second part.'),
+    responseEnd(answer),
+    { _tag: 'ProviderAccountChanged', runId },
+  ]
+
+  const messages = (...tail: ReadonlyArray<ThreadEventData>) =>
+    projectWork(history([...responses, ...tail])).timeline.flatMap((entry) =>
+      entry._tag === 'Message' && entry.role === 'Assistant' ? [[entry.text, entry.final]] : [],
+    )
+
+  const unmarked = [
+    ['Checking.', undefined],
+    ['First part.', undefined],
+    ['Second part.', undefined],
+  ]
+
+  expect(messages()).toEqual(unmarked)
+  expect(messages({ _tag: 'RunCancelled', runId })).toEqual(unmarked)
+
+  expect(
+    messages({ _tag: 'RunEnded', runId, failure: { reason: 'StreamFailed', message: 'Lost.' } }),
+  ).toEqual(unmarked)
+
+  expect(messages({ _tag: 'RunEnded', runId: otherRun })).toEqual(unmarked)
+
+  expect(messages(responseEnd(ResponseId.make('empty')), { _tag: 'RunEnded', runId })).toEqual(
+    unmarked,
+  )
+
+  expect(messages({ _tag: 'RunEnded', runId })).toEqual([
+    ['Checking.', undefined],
+    ['First part.', true],
+    ['Second part.', true],
+  ])
+})
+
 test('groups the reasoning and tool calls between two messages into one closed work block', () => {
   const timeline = projectWork(
     history([

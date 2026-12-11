@@ -3,25 +3,56 @@ import { expect, test } from 'bun:test'
 import { Story } from 'effect/ui/testing'
 
 import { defaultBackground } from '../background.ts'
-import type { Preferences } from '../preferences.ts'
+import { defaultPreferences } from '../preferences.ts'
 import {
   AppearancePageEvents,
   AppearancePageMessage,
   AppearancePageNoDeps,
 } from './AppearancePage.ts'
 
-const preferences: Preferences = {
-  theme: 'Dark',
-  systemNotifications: false,
-  completionSound: 'None',
+const preferences: typeof defaultPreferences = {
+  ...defaultPreferences,
   background: { ...defaultBackground, zoom: 180, focusX: 20, focusY: 70 },
-  models: { default: null, picker: null },
-  skillsInSlashMenu: true,
+  chatWidth: 'Wide',
+  workDisplay: 'Recent',
 }
 
 const image = new Blob(['saved'], { type: 'image/jpeg' })
 
 const savedFraming = { zoom: 180, focusX: 20, focusY: 70 }
+
+test('choosing a work display closes the menu and preserves the other preferences', () => {
+  const story = Story.start(AppearancePageNoDeps, { preferences, image })
+
+  story
+    .send(AppearancePageMessage.ChangedWorkDisplayMenu({ open: true }))
+    .send(AppearancePageMessage.PickedWorkDisplay({ workDisplay: 'Zen' }))
+    .emitted(
+      AppearancePageEvents.RequestedPreferences({
+        preferences: { ...preferences, workDisplay: 'Zen' },
+      }),
+    )
+
+  expect(story.model.workDisplayMenu).toBe(false)
+})
+
+test('keeps the theme and saved crop when switching chat width to Wide', () => {
+  Story.start(AppearancePageNoDeps, {
+    preferences: { ...preferences, theme: 'Light', chatWidth: 'Default' },
+    image,
+  })
+    .send(AppearancePageMessage.PickedChatWidth({ chatWidth: 'Wide' }))
+    .emitted(
+      AppearancePageEvents.RequestedPreferences({
+        preferences: {
+          ...preferences,
+          theme: 'Light',
+          chatWidth: 'Wide',
+          background: { ...defaultBackground, zoom: 180, focusX: 20, focusY: 70 },
+        },
+      }),
+    )
+})
 
 test('discards an edited crop on Cancel and reopens it at the saved framing', () => {
   const story = Story.start(AppearancePageNoDeps, { preferences, image })

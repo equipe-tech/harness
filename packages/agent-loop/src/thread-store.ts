@@ -1,10 +1,13 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { ThreadId } from '@harness/contracts/ids'
+import { historyWriteSpan } from '@harness/contracts/server-trace'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Clock, Context, Data, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
+
+import { threadDatabaseWriter } from './thread-database.ts'
 
 export class ThreadStoreError extends Data.TaggedError('ThreadStoreError')<{
   readonly operation: 'open' | 'append' | 'read'
@@ -210,15 +213,20 @@ const sqliteStore = (filename: string) =>
         return { ...event, sequence, recordedAt }
       })
 
-      const commit = <A, E>(effect: Effect.Effect<A, E>) =>
-        sql
-          .withTransaction(effect)
-          .pipe(Effect.mapError((cause) => new ThreadStoreError({ operation: 'append', cause })))
+      const commit = <A, E>(threadId: ThreadId, eventCount: number, effect: Effect.Effect<A, E>) =>
+        sql.withTransaction(effect).pipe(
+          Effect.mapError((cause) => new ThreadStoreError({ operation: 'append', cause })),
+          Effect.withSpan(historyWriteSpan, { attributes: { threadId, eventCount } }),
+        )
 
       return ThreadStore.of({
-        append: (threadId, event) => commit(write(threadId, event)),
+        append: (threadId, event) => commit(threadId, 1, write(threadId, event)),
         appendBatch: (threadId, events) =>
-          commit(Effect.forEach(events, (event) => write(threadId, event))),
+          commit(
+            threadId,
+            events.length,
+            Effect.forEach(events, (event) => write(threadId, event)),
+          ),
         read: (threadId) =>
           select(threadId).pipe(
             Effect.map((rows) =>
@@ -233,7 +241,7 @@ const sqliteStore = (filename: string) =>
       })
     }),
   ).pipe(
-    Layer.provide(SqliteClient.layer({ filename })),
+    Layer.provide(threadDatabaseWriter(filename)),
     Layer.catch((error) =>
       Layer.effect(
         ThreadStore,

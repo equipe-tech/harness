@@ -1,8 +1,9 @@
-import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { Quota } from '@harness/contracts/provider-quota'
 import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
+
+import { threadDatabaseWriter } from './thread-database.ts'
 
 type QuotaAccount = { readonly provider: string; readonly account?: string }
 
@@ -16,7 +17,7 @@ export class QuotaLedger extends Context.Service<
   }
 >()('@harness/agent-loop/QuotaLedger') {
   static readonly sqlite = (filename: string) =>
-    Layer.effect(QuotaLedger, makeLedger).pipe(Layer.provide(SqliteClient.layer({ filename })))
+    Layer.effect(QuotaLedger, makeLedger).pipe(Layer.provide(threadDatabaseWriter(filename)))
 
   static readonly discard = Layer.succeed(QuotaLedger, {
     observe: () => Effect.void,

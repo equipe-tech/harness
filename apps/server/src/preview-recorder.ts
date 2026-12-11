@@ -17,8 +17,8 @@ export const exited = (code: number): ToolOutcome => ({
 })
 
 export const record = (name: string, startedAt: number) => {
-  const runId = RunId.make(`${name}-run`)
-  const responseId = ResponseId.make(`${name}-response`)
+  let runId = RunId.make(`${name}-run`)
+  let responseId = ResponseId.make(`${name}-response`)
   const cellId = CellId.make(`${name}-cell`)
   const events: Array<ThreadEvent> = []
   const open: Array<ToolCallId> = []
@@ -28,6 +28,19 @@ export const record = (name: string, startedAt: number) => {
 
   const add = (event: ThreadEventData) => {
     events.push({ ...event, sequence: ThreadSequence.make(events.length + 1), recordedAt: at })
+  }
+
+  const endResponse = () => {
+    add({
+      _tag: 'ResponseEnded',
+      runId,
+      responseId,
+      model: 'preview',
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 0,
+    })
+
+    responseId = ResponseId.make(`${name}-response-${events.length}`)
   }
 
   const nextCall = () => {
@@ -56,7 +69,9 @@ export const record = (name: string, startedAt: number) => {
   }
 
   const recorder = {
-    runId,
+    get runId() {
+      return runId
+    },
     events,
     after: (seconds: number) => {
       at += seconds * 1000
@@ -69,6 +84,10 @@ export const record = (name: string, startedAt: number) => {
       mentions: ReadonlyArray<Mention> = [],
     ) => {
       const inputId = InputId.make(`${name}-input-${events.length}`)
+
+      if (events.at(-1)?._tag === 'RunEnded') {
+        runId = RunId.make(`${name}-run-${events.length}`)
+      }
 
       add({ _tag: 'InputQueued', inputId, text, delivery: 'Interrupt', attachments, mentions })
 
@@ -119,6 +138,8 @@ export const record = (name: string, startedAt: number) => {
       return recorder
     },
     finish: (outcome: ToolOutcome = completed) => {
+      endResponse()
+
       add({ _tag: 'ToolCallFinished', runId, toolCallId: lastCall(), outcome })
 
       return recorder
@@ -127,6 +148,8 @@ export const record = (name: string, startedAt: number) => {
       const toolCallId = nextCall()
 
       asked = { runId, toolCallId, questions }
+
+      endResponse()
 
       add({ _tag: 'QuestionAsked', runId, toolCallId, questions })
 
@@ -226,6 +249,10 @@ export const record = (name: string, startedAt: number) => {
       return recorder
     },
     end: (failure?: RunFailure) => {
+      if (!failure) {
+        endResponse()
+      }
+
       add(failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId })
 
       return recorder

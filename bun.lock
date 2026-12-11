@@ -52,13 +52,11 @@
     "packages/agent-loop": {
       "name": "@harness/agent-loop",
       "dependencies": {
+        "@effect/platform-bun": "catalog:",
         "@effect/sql-sqlite-bun": "catalog:",
         "@harness/contracts": "workspace:*",
         "effect": "catalog:",
         "quickjs-wasi": "3.6.2",
-      },
-      "devDependencies": {
-        "@effect/platform-bun": "catalog:",
       },
     },
     "packages/contracts": {

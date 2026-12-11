@@ -1,3 +1,4 @@
+import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { GitHubStatus } from '@harness/contracts/github-connection'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { legacyQuestion } from '@harness/contracts/question'
@@ -103,10 +104,15 @@ const threads = [
     ),
     archivedAt: previewTime - 120 * hour,
   },
-  ...cases.map(({ id, title, status, events, coordinator, project = 'transcript-cases' }) => ({
-    ...thread(id, project, title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
-    ...(coordinator !== undefined && { coordinator: ThreadId.make(coordinator) }),
-  })),
+  ...cases.map(({ id, title, status, events, coordinator, project = 'transcript-cases' }) => {
+    const { runStartedAt } = projectThreadStatus(events, 0, true)
+
+    return {
+      ...thread(id, project, title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
+      ...(coordinator !== undefined && { coordinator: ThreadId.make(coordinator) }),
+      ...(runStartedAt !== null && { runStartedAt }),
+    }
+  }),
 ]
 
 const previewAccounts = [
@@ -147,7 +153,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
     host: 'nothing',
     timeline: [],
     sequence: 0,
-    runStartedAt: null,
+    runStartedAt: summary.runStartedAt ?? null,
   }
 
   const found = cases.find(({ id }) => id === summary.id)

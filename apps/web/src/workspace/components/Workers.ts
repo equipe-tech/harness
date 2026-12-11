@@ -10,7 +10,9 @@ import type { ResizerActions } from '#components/Resizer'
 import { styleLength } from '#components/StyleLength'
 import { threadStatus } from '#components/ThreadStatus'
 
+import type { WorkDisplay } from '../../settings/preferences.ts'
 import { activityAge } from '../thread-summary.ts'
+import { workingElapsed } from '../work-summary.ts'
 import { panelWidthLimits, shownWorker } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
@@ -84,15 +86,27 @@ export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>
     .on('click', actions.openedOverview)
     .children(icon(h, 'panelRight'))
 
-const workerAge = <M>(h: Html.H<M>, worker: ThreadSummary, now: number | null) =>
-  worker.lastActivityAt !== null &&
-  now !== null &&
-  h.span.class('worker-age').children(activityAge(worker.lastActivityAt, now))
+const workerAge = (worker: ThreadSummary, now: number | null) =>
+  worker.lastActivityAt === null || now === null
+    ? undefined
+    : activityAge(worker.lastActivityAt, now)
+
+const workerTrayTime = (worker: ThreadSummary, now: number | null) => {
+  const elapsed = workingElapsed(worker.runStartedAt ?? null, now)
+
+  if (elapsed !== undefined) {
+    return elapsed
+  }
+
+  const age = workerAge(worker, now)
+
+  return age === undefined ? undefined : `Last active ${age} ago`
+}
 
 const workerRow = <M>(
   h: Html.H<M>,
   worker: ThreadSummary,
-  now: number | null,
+  time: string | undefined,
   current: boolean,
   open: M,
 ) =>
@@ -109,7 +123,7 @@ const workerRow = <M>(
       .children(
         threadStatus(h, worker.status),
         h.span.class('thread-title').children(worker.title),
-        workerAge(h, worker, now),
+        time !== undefined && h.span.class('worker-age').children(time),
       ),
   )
 
@@ -148,7 +162,13 @@ export const workerTray = <M>(
           ),
           h.ul(
             members.map((worker) =>
-              workerRow(h, worker, now, worker.id === current, actions.openedWorker(worker.id)),
+              workerRow(
+                h,
+                worker,
+                workerTrayTime(worker, now),
+                worker.id === current,
+                actions.openedWorker(worker.id),
+              ),
             ),
           ),
         ),
@@ -199,7 +219,9 @@ const overview = <M>(
         .class('worker-overview-heading')
         .children('Workers', h.span.class('worker-age').children(String(workers.length))),
       h.ul(
-        workers.map((worker) => workerRow(h, worker, now, false, actions.openedWorker(worker.id))),
+        workers.map((worker) =>
+          workerRow(h, worker, workerAge(worker, now), false, actions.openedWorker(worker.id)),
+        ),
       ),
     )
 
@@ -210,13 +232,14 @@ type PanelView = {
   readonly workspace: Result<unknown>
   readonly detail: Result<ThreadDetail>
   readonly markRead: boolean
+  readonly workDisplay: WorkDisplay
 }
 
 const workerView = <M>(h: Html.H<M>, view: PanelView, id: ThreadId) => {
   const { detail } = view
 
   return AsyncResult.isSuccess(detail) && detail.value.id === id
-    ? conversation(h, detail.value, view.markRead, [], 'Worker conversation')
+    ? conversation(h, detail.value, view.markRead, [], view.workDisplay, 'Worker conversation')
     : workspaceNotice(h, view.workspace, detail, id)
 }
 
