@@ -5,12 +5,17 @@ import { HtmlSubscription } from 'effect/ui/html'
 
 import { attentionSubscription } from './app-attention.ts'
 import { AppDef } from './app-definition.ts'
-import { threadListed } from './app-queries.ts'
+import { escapeMessage } from './app-escape.ts'
+import { selectedId, threadListed } from './app-queries.ts'
 import { draftSaveSubscription } from './app-saved-drafts.ts'
 import { threadStatusSubscription } from './app-settings.ts'
+import { composerThread } from './app-sheet.ts'
+import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
 import { archiveNoticeSubscription } from './app-thread-archive.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
+import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
 import { overlaidPanelQuery } from './workspace/worker-panel.ts'
 
@@ -18,6 +23,21 @@ const threadSteps = [
   { key: 'ArrowUp', step: 'Previous' },
   { key: 'ArrowDown', step: 'Next' },
 ] as const
+
+type ShortcutScope = {
+  readonly model: AppModel
+  readonly props: { readonly selected: AppModel['selected'] }
+  readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
+}
+
+const escapeShortcut = ({ model, props, queries }: ShortcutScope) => {
+  const state = { ...model, selected: selectedId(queries.workspace, model, props.selected) ?? null }
+  const message = escapeMessage(state, composerThread(queries.workspace, queries.thread, state))
+
+  return message === undefined
+    ? []
+    : [{ key: 'Escape', whileTyping: message._tag === 'PressedEscape', message }]
+}
 
 export const appSubscriptions = AppDef.subscriptions(({ model, props, queries }) => [
   AsyncResult.isSuccess(queries.workspace) &&
@@ -44,9 +64,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   HtmlSubscription.shortcuts([
     { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
     { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat({}) },
-    ...(model.search !== null || model.panelOpen
-      ? [{ key: 'Escape', whileTyping: true, message: AppMessage.PressedEscape() }]
-      : []),
+    ...escapeShortcut({ model, props, queries }),
     ...(model.archiveNotice !== null && model.settings === null
       ? [{ key: 'z', mod: true, shift: false, message: AppMessage.RequestedArchiveUndo() }]
       : []),
@@ -62,6 +80,9 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   ]),
   HtmlSubscription.onMediaQuery(overlaidPanelQuery, (overlaid) =>
     AppMessage.ChangedPanelOverlay({ overlaid }),
+  ),
+  HtmlSubscription.onMediaQuery(overlaidSidebarQuery, (overlaid) =>
+    AppMessage.ChangedSidebarOverlay({ overlaid }),
   ),
   HtmlSubscription.onDocument('pointerup', ({ pointerId }) =>
     AppMessage.ReleasedPointer({ pointer: pointerId }),

@@ -1,6 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { SkillSource } from '@harness/contracts/mention'
 import { ProviderName } from '@harness/contracts/provider-account'
+import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
@@ -31,3 +32,15 @@ export type MessageDraft = typeof MessageDraft.Type
 export const emptyMessage: MessageDraft = { text: '', mentions: [] }
 
 export const sameMessage = Schema.toEquivalence(MessageDraft)
+
+const lengthLimit = threadInputLength.toLocaleString('en-US')
+
+const lengthNotice = `Messages are limited to ${lengthLimit} characters. Text beyond that is not added.`
+
+export const withLengthNotice = (notice: string | undefined, { text }: MessageDraft) => {
+  if (text.length < threadInputLength) {
+    return notice
+  }
+
+  return notice === undefined ? lengthNotice : `${notice} ${lengthNotice}`
+}

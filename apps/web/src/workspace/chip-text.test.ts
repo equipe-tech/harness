@@ -166,9 +166,20 @@ describe('restoredChips', () => {
   })
 
   test('drops each chip that the restored text brings back when chips cannot be renewed', () => {
-    expect(restoredChips(current, compare, undefined)).toEqual({
+    expect(restoredChips(current, compare, () => undefined)).toEqual({
       text: 'Compare a.png with  now',
       mentions: [chip(8, 13, 'a')],
+    })
+  })
+
+  test('drops only the returning chips that cannot be renewed and keeps the rest', () => {
+    const empty = { text: '', mentions: [] }
+
+    expect(
+      restoredChips(empty, compare, (target) => (target === 'a' ? undefined : target)),
+    ).toEqual({
+      text: 'Compare  with b.png now',
+      mentions: [chip(14, 19, 'b')],
     })
   })
 })

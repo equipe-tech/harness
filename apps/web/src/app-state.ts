@@ -27,6 +27,7 @@ import { CommandName } from './workspace/composer-commands.ts'
 import { Caret } from './workspace/composer-trigger.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
+import { HistoryStep } from './workspace/prompt-history.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
@@ -72,6 +73,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedEscape: {},
   EditedDraft: { id: ThreadId, message: MessageDraft, caret: Caret },
   MovedCaret: { id: ThreadId, caret: Caret },
+  SteppedPromptHistory: { id: ThreadId, step: HistoryStep },
   HighlightedDrawerRow: { id: ThreadId, row: Schema.Int },
   ClosedDrawer: { id: ThreadId },
   RanCommand: { id: ThreadId, name: CommandName },
@@ -120,6 +122,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   CancelledRailResize: {},
   NudgedRailWidth: { steps: Schema.Number },
   ChangedPanelOverlay: { overlaid: Schema.Boolean },
+  ChangedSidebarOverlay: { overlaid: Schema.Boolean },
   ReleasedPointer: { pointer: Schema.Number },
   CancelledPointer: { pointer: Schema.Number },
   OpenedSettings: {},
@@ -175,6 +178,7 @@ export const AppModel = Schema.Struct({
   deletion: Schema.NullOr(DeletionPrompt),
   workerPanel: WorkerPanel,
   overlaidPanel: Schema.Boolean,
+  overlaidSidebar: Schema.Boolean,
   rail: SidebarRail,
   settings: Schema.NullOr(SettingsArea),
   settingsProject: Schema.NullOr(Schema.String),
@@ -222,6 +226,7 @@ export const initialModel = (
   deletion: null,
   workerPanel: closedWorkerPanel,
   overlaidPanel: false,
+  overlaidSidebar: false,
   rail: openRail,
   settings: null,
   settingsProject: null,
