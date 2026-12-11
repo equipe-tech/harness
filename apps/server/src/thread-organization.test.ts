@@ -10,6 +10,7 @@ import { Context, Effect, FileSystem, Layer, Schema } from 'effect'
 import type { Scope } from 'effect'
 
 import { localProjectFolders, ProjectFolders } from './project-folders.ts'
+import { run, threadProject } from './scenario.test-utils.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -38,6 +39,35 @@ const withCatalog = <A, E>(
 
     return yield* run({ project, filename, catalog })
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+test('uses the first accepted input as the fallback title in the workspace list and thread detail', async () => {
+  const titles = await run(
+    Effect.gen(function* () {
+      const { id, database } = yield* threadProject
+
+      const history = Schema.decodeUnknownSync(Schema.Array(ThreadEventData))([
+        { _tag: 'InputQueued', inputId: 'a', text: 'Review the layout', delivery: 'FollowUp' },
+        { _tag: 'InputQueued', inputId: 'b', text: 'Fix the crash', delivery: 'Interrupt' },
+        { _tag: 'InputAccepted', inputId: 'b', runId: 'run-b' },
+        { _tag: 'RunEnded', runId: 'run-b' },
+        { _tag: 'InputAccepted', inputId: 'a', runId: 'run-a' },
+        { _tag: 'RunEnded', runId: 'run-a' },
+      ])
+
+      yield* ThreadStore.use((store) => store.appendBatch(id, history)).pipe(
+        Effect.provide(ThreadStore.sqlite(database)),
+      )
+
+      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const { threads } = yield* reader.readWorkspace()
+      const detail = yield* reader.GetThread({ id })
+
+      return { list: threads[0]?.title, detail: detail.title }
+    }),
+  )
+
+  expect(titles).toEqual({ list: 'Fix the crash', detail: 'Fix the crash' })
+})
 
 test('renames, pins, and marks a read thread unread in the workspace list', async () => {
   const result = await withCatalog(({ project, filename, catalog }) =>

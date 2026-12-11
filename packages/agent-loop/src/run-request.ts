@@ -25,6 +25,9 @@ import {
 import type { PendingInput } from './thread-projections.ts'
 import type { ThreadStore } from './thread-store.ts'
 
+const firstAcceptedSequence = (batch: ReadonlyArray<ThreadEvent>) =>
+  batch.find((event) => event._tag === 'InputAccepted')?.sequence
+
 export const makeModelRequest = (
   store: ThreadStore['Service'],
   settings: ModelSettings['Service'],
@@ -102,6 +105,7 @@ export const makeModelRequest = (
       threadId,
       runId,
       responseId: ResponseId.make(crypto.randomUUID()),
+      firstAcceptedSequence: firstAcceptedSequence(accepted),
       account: runAccount(events, runId),
       messages,
       readAttachment,
