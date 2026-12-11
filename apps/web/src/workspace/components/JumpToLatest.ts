@@ -9,7 +9,11 @@ import { followTimeline } from '../timeline-follow.ts'
 import type { FollowChange } from '../timeline-follow.ts'
 import { jumpBehavior, turnAnchor } from './Conversation.ts'
 
-const Progress = Schema.Struct({ sequence: Schema.Number, streamed: Schema.Number })
+const Progress = Schema.Struct({
+  sequence: Schema.Number,
+  streamed: Schema.Number,
+  notice: Schema.NullOr(Schema.String),
+})
 
 const JumpToLatestProps = Schema.Struct({ progress: Progress })
 

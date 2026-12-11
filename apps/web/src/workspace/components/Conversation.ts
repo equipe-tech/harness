@@ -18,7 +18,7 @@ import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.t
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, latestTurn, turnsOf } from '../turns.ts'
 import { userMessageParts } from '../user-message-parts.ts'
-import { zenRunNotice, zenTranscript, zenWorkNotices } from '../zen-timeline.ts'
+import { zenTailNotice, zenTranscript, zenWorkNotices } from '../zen-timeline.ts'
 import { answerCard } from './AnswerCard.ts'
 import { CopyButton } from './CopyButton.ts'
 import { externalLink } from './ExternalLink.ts'
@@ -316,7 +316,7 @@ const contentView = <M>(
   const timeline = display === 'Zen' ? zenTranscript(thread.timeline) : thread.timeline
   const first = timeline.find(isMessage)
   const { lead, turns } = turnsOf(timeline)
-  const notice = display === 'Zen' ? zenRunNotice(turns.at(-1) ?? lead, thread) : undefined
+  const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
 
   if (notice === undefined && emptyThread(thread)) {
     return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))

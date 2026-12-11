@@ -4,7 +4,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { FollowTimeline, JumpToLatest } from './JumpToLatest.ts'
 
-const progress = { sequence: 7, streamed: 120 }
+const progress = { sequence: 7, streamed: 120, notice: null }
 
 const jumpButton = HtmlLocator.role('button', { name: 'Jump to latest' })
 

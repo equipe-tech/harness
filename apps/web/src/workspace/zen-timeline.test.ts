@@ -4,7 +4,7 @@ import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { legacyQuestion } from '@harness/contracts/question'
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
 
-import { zenLatestSequence, zenRunNotice, zenTranscript, zenWorkNotices } from './zen-timeline.ts'
+import { zenProgress, zenTailNotice, zenTranscript, zenWorkNotices } from './zen-timeline.ts'
 
 const text = (sequence: number, role: 'User' | 'Assistant', body: string) =>
   ({ _tag: 'Message', sequence, role, text: body, sentAt: null }) as const
@@ -66,13 +66,26 @@ test('advances the latest Zen sequence only for content that Zen shows', () => {
     text(6, 'Assistant', 'Looking.'),
   ]
 
-  expect(zenLatestSequence({ timeline: shown })).toBe(3)
+  const running = { status: 'Running' } as const
 
-  expect(zenLatestSequence({ timeline: hidden })).toBe(3)
+  expect(zenProgress({ ...running, timeline: shown }).sequence).toBe(3)
+
+  expect(zenProgress({ ...running, timeline: hidden }).sequence).toBe(3)
 
   expect(
-    zenLatestSequence({ timeline: [...hidden, { ...text(7, 'Assistant', 'Done.'), final: true }] }),
+    zenProgress({
+      ...running,
+      timeline: [...hidden, { ...text(7, 'Assistant', 'Done.'), final: true }],
+    }).sequence,
   ).toBe(7)
+})
+
+test('changes the Zen progress when a tail notice appears without a new entry', () => {
+  const timeline = [text(1, 'User', 'Inspect.'), text(2, 'Assistant', 'Looking.')]
+
+  expect(zenProgress({ status: 'Failed', timeline })).not.toEqual(
+    zenProgress({ status: 'Running', timeline }),
+  )
 })
 
 test('keeps the pending worker prompt visible without duplicating the coordinator question card', () => {
@@ -95,9 +108,9 @@ test('keeps the pending worker prompt visible without duplicating the coordinato
 
   expect(zenWorkNotices([question], waiting)).toEqual([])
 
-  expect(zenRunNotice([], waiting)).toBeUndefined()
+  expect(zenTailNotice({ ...waiting, timeline: [] })).toBeUndefined()
 
-  expect(zenRunNotice([], { ...waiting, coordinator: ThreadId.make('parent') })).toBe(
+  expect(zenTailNotice({ ...waiting, coordinator: ThreadId.make('parent'), timeline: [] })).toBe(
     'Waiting for the coordinator: Color? Red Blue',
   )
 })
@@ -105,11 +118,14 @@ test('keeps the pending worker prompt visible without duplicating the coordinato
 test('reports an unobserved run only when the current turn lacks a stop notice', () => {
   const failed = { status: 'Failed' } as const
 
-  expect(zenRunNotice([text(1, 'Assistant', 'Still looking.')], failed)).toBe(
-    'The run stopped before it finished.',
-  )
+  expect(
+    zenTailNotice({
+      ...failed,
+      timeline: [{ ...text(1, 'Assistant', 'Still looking.'), final: true }],
+    }),
+  ).toBe('The run stopped before it finished.')
 
   expect(
-    zenRunNotice([{ _tag: 'RunStopped', sequence: 2, cause: 'Failed' }], failed),
+    zenTailNotice({ ...failed, timeline: [{ _tag: 'RunStopped', sequence: 2, cause: 'Failed' }] }),
   ).toBeUndefined()
 })

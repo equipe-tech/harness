@@ -49,7 +49,7 @@ import { isAtTimelineEnd } from './workspace/timeline-scroll.ts'
 import { turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
-import { zenLatestSequence, zenTranscript } from './workspace/zen-timeline.ts'
+import { zenProgress, zenTranscript } from './workspace/zen-timeline.ts'
 
 export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   toggledTray: AppMessage.ToggledWorkerTray(),
@@ -230,8 +230,8 @@ const turnNavigator = (h: H, thread: ThreadDetail, display: Preferences['workDis
 
 const visibleProgress = (thread: ThreadDetail, display: Preferences['workDisplay']) =>
   display === 'Zen'
-    ? { sequence: zenLatestSequence(thread), streamed: 0 }
-    : { sequence: thread.sequence, streamed: thread.streaming?.length ?? 0 }
+    ? zenProgress(thread)
+    : { sequence: thread.sequence, streamed: thread.streaming?.length ?? 0, notice: null }
 
 const jumpToLatest = (h: H, thread: ThreadDetail, display: Preferences['workDisplay']) =>
   JumpToLatest(h, {
