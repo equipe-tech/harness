@@ -12,6 +12,7 @@
     "./quota-ledger": "./src/quota-ledger.ts",
     "./run-cancellation": "./src/run-cancellation.ts",
     "./task-delegation": "./src/task-delegation.ts",
+    "./thread-database": "./src/thread-database.ts",
     "./thread-input": "./src/thread-input.ts",
     "./thread-projections": "./src/thread-projections.ts",
     "./thread-recall": "./src/thread-recall.ts",
@@ -22,12 +23,10 @@
     "./tool-registry": "./src/tool-registry.ts"
   },
   "dependencies": {
+    "@effect/platform-bun": "catalog:",
     "@effect/sql-sqlite-bun": "catalog:",
     "@harness/contracts": "workspace:*",
     "effect": "catalog:",
     "quickjs-wasi": "3.6.2"
-  },
-  "devDependencies": {
-    "@effect/platform-bun": "catalog:"
   }
 }

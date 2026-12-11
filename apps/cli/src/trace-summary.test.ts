@@ -139,8 +139,47 @@ test('summarizes spans, command processes, and vitals within the window', () => 
       '  Loop lag   max 2.5 s, 1 stall',
       '  Disk free  min 4.5 GiB',
       '  Child RSS  command 260 MiB, provider 160 MiB, inhibitor 1 MiB (peak per group)',
+      '',
+      'Persisted history writes',
+      '  None recorded.',
     ].join('\n'),
   )
+})
+
+test('counts committed events over the observed window and takes p95 per successful write', () => {
+  const records = [
+    span('ThreadStore.write', start - 1000, 1, { eventCount: 900 }),
+    span('ThreadStore.write', start - 1, 2, { eventCount: 1 }),
+    ...Array.from({ length: 19 }, (_, n) =>
+      span('ThreadStore.write', start + n * 10, 0.375, { eventCount: 3 }),
+    ),
+    span('ThreadStore.write', start + 1000, 20, { eventCount: 100 }, 'Failed'),
+    span('ThreadStore.write', start + 1100, 10, { eventCount: 50 }, 'Interrupted'),
+    span('Model.response', start + 4000, 6000),
+  ]
+
+  const summary = summarizeTrace(
+    'trace',
+    records.map((record) => JSON.stringify(record)),
+    Option.some(start),
+  )
+
+  expect(summary.split('\n').slice(-3)).toEqual([
+    '  Commit latency p95  0.375 ms',
+    '  Committed events    58 (5.80 events/s)',
+    '  Write outcomes      20 committed, 1 failed, 1 interrupted',
+  ])
+})
+
+test('does not invent a latency or event rate for a lone instantaneous failed write', () => {
+  const failed = span('ThreadStore.write', start, 0, { eventCount: 10 }, 'Failed')
+  const summary = summarizeTrace('trace', [JSON.stringify(failed)], Option.none())
+
+  expect(summary.split('\n').slice(-3)).toEqual([
+    '  Commit latency p95  n/a',
+    '  Committed events    0 (n/a)',
+    '  Write outcomes      0 committed, 1 failed, 0 interrupted',
+  ])
 })
 
 const response = (

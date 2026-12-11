@@ -3,7 +3,6 @@ import { lstat, open } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { basename, dirname, join, parse } from 'node:path'
 
-import { SqliteClient } from '@effect/sql-sqlite-bun'
 import {
   AttachmentId,
   attachmentSizeLimit,
@@ -13,6 +12,8 @@ import {
 import type { AttachmentRejection, AttachmentUpload } from '@harness/contracts/input-attachment'
 import { Clock, Context, Data, Duration, Effect, FileSystem, Layer, Option } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
+
+import { threadDatabaseWriter } from './thread-database.ts'
 
 export class AttachmentError extends Data.TaggedError('AttachmentError')<{
   readonly reason: AttachmentRejection | 'AttachmentStoreUnavailable' | 'AttachmentMissing'
@@ -312,7 +313,7 @@ const storeLayer = (filename: string) =>
       return AttachmentStore.of({ upload, find, read })
     }),
   ).pipe(
-    Layer.provide(SqliteClient.layer({ filename })),
+    Layer.provide(threadDatabaseWriter(filename)),
     Layer.catch(() =>
       Layer.succeed(AttachmentStore, {
         upload: () => unavailable(),
