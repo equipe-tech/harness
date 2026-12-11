@@ -21,6 +21,7 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
+import { firstAcceptedInput } from '@harness/thread-runtime/thread-organization'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -243,19 +244,8 @@ const makeReader = Effect.fnUntraced(function* (
     ? sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = t.id)`
     : sql`0`
 
-  const queuedPayload = sql`CASE WHEN json_valid(q.payload) THEN q.payload END`
-  const acceptedPayload = sql`CASE WHEN json_valid(a.payload) THEN a.payload END`
-
   const derivedTitle = tables.events
-    ? sql`
-    (SELECT json_extract(${queuedPayload}, '$.text') FROM thread_events q
-      WHERE q.thread_id = t.id AND json_extract(${queuedPayload}, '$._tag') = 'InputQueued'
-        AND json_type(${queuedPayload}, '$.text') = 'text'
-        AND EXISTS (SELECT 1 FROM thread_events a
-          WHERE a.thread_id = t.id AND json_extract(${acceptedPayload}, '$._tag') = 'InputAccepted'
-            AND json_extract(${acceptedPayload}, '$.inputId') = json_extract(${queuedPayload}, '$.inputId'))
-      ORDER BY q.sequence LIMIT 1)
-  `
+    ? sql`(SELECT text FROM (${firstAcceptedInput(sql, sql`t.id`)}))`
     : sql`NULL`
 
   const title = sql`COALESCE(${columns.savedTitle}, ${derivedTitle})`

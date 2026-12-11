@@ -1,9 +1,116 @@
 import { expect, test } from 'bun:test'
+import { basename, join } from 'node:path'
 
-import { worktreeSlug } from './git-checkout.ts'
+import { InputId } from '@harness/contracts/ids'
+import type { CreateThread } from '@harness/contracts/workspace-rpc'
+import { Effect, FileSystem } from 'effect'
+
+import { addWorktree, git, localBranches, readCheckout, worktreeSlug } from './git-checkout.ts'
+import { run } from './scenario.test-utils.ts'
+import { namedCheckout } from './thread-naming.ts'
+import type { ProjectNameSuggestion } from './thread-naming.ts'
 
 test('names a worktree after the prompt and gives each input without one its own name', () => {
   expect(worktreeSlug('Fix the login form', 'first-input')).toBe('fix-the-login-form')
   expect(worktreeSlug('', 'first-input')).toBe('thread-f1f7eee744cf')
   expect(worktreeSlug('', 'second-input')).toBe('thread-525ec5b3187e')
+})
+
+test('keeps explicit refs exact and resolves automatic ref and directory collisions separately', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const project = yield* fs.makeTempDirectoryScoped()
+      const root = yield* fs.makeTempDirectoryScoped()
+
+      yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+      yield* git(project, [
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=test@example.com',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'Seed',
+      ])
+
+      yield* git(project, ['branch', 'fix/login-form'])
+
+      yield* git(project, ['branch', 'feat'])
+
+      yield* fs.makeDirectory(join(root, 'fix-login-form-2'))
+
+      yield* fs.makeDirectory(join(root, 'release-login-v2'))
+
+      const suggested: Array<Pick<Parameters<ProjectNameSuggestion>[1], 'kind' | 'account'>> = []
+
+      const place = Effect.fnUntraced(function* (
+        checkout: CreateThread['checkout'],
+        suggestion: string | null,
+      ) {
+        const chosen = yield* namedCheckout(
+          {
+            inputId: InputId.make('first-input'),
+            checkout,
+            project,
+            text: 'Recover access\nKeep the form',
+            model: 'stub',
+            account: 'selected-account',
+            thinking: 'low',
+            speed: 'standard',
+          },
+          (_project, { kind, account }) => {
+            suggested.push({ kind, account })
+
+            return Effect.succeed(suggestion)
+          },
+        )
+
+        if (chosen._tag !== 'NewWorktree') {
+          return
+        }
+
+        const { path } = yield* addWorktree({
+          ...chosen,
+          project,
+          root,
+          branches: yield* localBranches(project),
+          reserved: () => Effect.succeed(false),
+        })
+
+        return { path: basename(path), branch: (yield* readCheckout(path)).branch }
+      })
+
+      const checkout = { _tag: 'NewWorktree', base: 'main' } as const
+      const manual = yield* place({ ...checkout, name: 'Release/login.v2' }, null)
+
+      const conflicts = yield* Effect.forEach(['fix/login-form', 'fix', 'feat/account'], (name) =>
+        place({ ...checkout, name }, null).pipe(
+          Effect.flip,
+          Effect.map((error) => error._tag),
+        ),
+      )
+
+      const semantic = yield* place(checkout, 'fix/login-form')
+      const namespaceFallback = yield* place(checkout, 'feat/login-form')
+      const fallback = yield* place(checkout, null)
+
+      return { manual, conflicts, semantic, namespaceFallback, fallback, suggested }
+    }),
+  )
+
+  expect(result).toEqual({
+    manual: { path: 'release-login-v2-2', branch: 'Release/login.v2' },
+    conflicts: ['BranchNameConflict', 'BranchNameConflict', 'BranchNameConflict'],
+    semantic: { path: 'fix-login-form-3', branch: 'fix/login-form-3' },
+    namespaceFallback: { path: 'recover-access', branch: 'harness/recover-access' },
+    fallback: { path: 'recover-access-2', branch: 'harness/recover-access-2' },
+    suggested: [
+      { kind: 'branch', account: 'selected-account' },
+      { kind: 'branch', account: 'selected-account' },
+      { kind: 'branch', account: 'selected-account' },
+    ],
+  })
 })

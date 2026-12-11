@@ -1,4 +1,5 @@
 import type {
+  Checkout,
   NewChat as NewChatData,
   ProjectCheckout,
   ProjectFolder,
@@ -167,8 +168,38 @@ const branchLabel = (checkout: ProjectCheckout, model: NewChatModel) => {
 
   const base = baseBranch(checkout, model) ?? 'detached'
 
-  return { label: base, detail: model.newWorktree ? 'new worktree' : undefined }
+  return { label: base, detail: model.newWorktree ? 'worktree base' : undefined }
 }
+
+export const worktreeNameField = (
+  h: H,
+  model: NewChatModel,
+  checkout: Checkout | undefined,
+  invalid: boolean,
+) =>
+  checkout?._tag === 'NewWorktree' &&
+  h.div.children(
+    h.label.class('path-field').children(
+      h.span.class('path-host').children('New branch name'),
+      h.input
+        .class('path-input')
+        .attrs({
+          placeholder: 'Automatic if blank',
+          spellcheck: 'false',
+          autocomplete: 'off',
+          'aria-invalid': invalid ? 'true' : undefined,
+          'aria-describedby': invalid ? 'new-chat-branch-error' : undefined,
+        })
+        .disabled(model.sending)
+        .value(model.branchName)
+        .on('input', ({ value }) => NewChatMessage.EditedBranchName({ name: value })),
+    ),
+    invalid &&
+      h.p
+        .class('project-form-error')
+        .attr('id', 'new-chat-branch-error')
+        .children('Enter a valid Git branch name, such as feature/login, or leave it blank.'),
+  )
 
 export const branchMenu = (h: H, checkout: ProjectCheckout, model: NewChatModel) => {
   const state = menuState(model, 'Branch')

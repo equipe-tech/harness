@@ -332,6 +332,32 @@ test('creates the chat with a fresh input ID after only the branch changes', () 
   ])
 })
 
+test('sends the exact manual branch name, rejects surrounding spaces, and omits an empty name', () => {
+  const story = startedChat({ ...checkout, current: 'main', branches: ['main'] })
+
+  story
+    .send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
+    .send(NewChatMessage.EditedBranchName({ name: ' feature/Login ' }))
+    .send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('invalid') }))
+    .expectNone()
+
+  story.send(NewChatMessage.EditedBranchName({ name: 'feature/Login' }))
+
+  const named = failedCreate(story, 'manual')
+
+  story.send(NewChatMessage.EditedBranchName({ name: '' }))
+
+  const automatic = failedCreate(story, 'automatic')
+
+  expect(named).toHaveProperty('checkout', {
+    _tag: 'NewWorktree',
+    base: 'main',
+    name: 'feature/Login',
+  })
+
+  expect(automatic).toHaveProperty('checkout', { _tag: 'NewWorktree', base: 'main' })
+})
+
 test('ends the drag over the new chat when the images drop', () => {
   const story = Story.start(NewChatNoDeps, {
     project: null,

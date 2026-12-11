@@ -17,16 +17,18 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { BunServices } from '@effect/platform-bun'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import type { StoredThread } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Schema } from 'effect'
+import { ConfigProvider, Effect, Schema } from 'effect'
 import type { Option } from 'effect'
 
 import { imageBase64, imageUpload } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { ServerClient } from './server-client.ts'
 
 const entrypoint = fileURLToPath(new URL('./main.ts', import.meta.url))
 
@@ -209,6 +211,29 @@ const withServer = async <A>(
     await server.close()
   }
 }
+
+const disableAutomaticTitles = (stateDirectory: string) =>
+  Effect.gen(function* () {
+    const client = yield* ServerClient
+    const { path } = yield* client.AddProject({ path: cwd })
+
+    yield* client.SetProjectNamingSettings({
+      project: path,
+      automaticTitles: false,
+      branchNaming: 'message',
+    })
+  }).pipe(
+    Effect.provide(ServerClient.layer),
+    Effect.provide([
+      BunServices.layer,
+      ConfigProvider.layer(
+        ConfigProvider.fromEnv({
+          env: { HARNESS_DATABASE: join(stateDirectory, '.harness', 'threads.sqlite') },
+        }),
+      ),
+    ]),
+    Effect.runPromise,
+  )
 
 const readHistory = (database: string, id: ThreadId) =>
   Effect.runPromise(
@@ -645,6 +670,8 @@ describe('thread resume', () => {
     const database = join(resumeHome, '.harness', 'threads.sqlite')
 
     await withServer(resumeHome, {}, async () => {
+      await disableAutomaticTitles(resumeHome)
+
       created = await result(
         start(resumeHome, cwd, ['--model', 'claude-opus-5-5', '    first run\n']),
       )
@@ -784,6 +811,8 @@ describe('account selection', () => {
       state,
       { STUB_DEFAULT_EMAIL: 'first@example.com', STUB_LOG: log },
       async () => {
+        await disableAutomaticTitles(state)
+
         unknown = await result(
           start(state, cwd, [
             '--model',

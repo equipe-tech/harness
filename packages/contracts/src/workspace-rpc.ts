@@ -10,7 +10,6 @@ import {
   AttachmentContent,
   AttachmentId,
   AttachmentName,
-  AttachmentRejection,
   AttachmentUpload,
   InputAttachment,
 } from './input-attachment.ts'
@@ -23,6 +22,7 @@ import {
   ProjectDefaults,
   ProjectFolder,
   ProjectName,
+  ProjectNamingSettings,
   ProjectSummary,
   ProjectTarget,
 } from './project-folders.ts'
@@ -46,6 +46,7 @@ import {
 import { inputContent, SubmitThreadInput } from './thread-input.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
+import { WorkspaceError } from './workspace-error.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
 
@@ -203,24 +204,7 @@ export const Workspace = Schema.Struct({
 
 export type Workspace = typeof Workspace.Type
 
-export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('WorkspaceError', {
-  reason: Schema.Literals([
-    'Unavailable',
-    'NotFound',
-    'Unauthorized',
-    'Busy',
-    'InvalidSettings',
-    'InvalidAccount',
-    'InvalidInput',
-    ...AttachmentRejection.literals,
-    'ReadOnly',
-    'UncommittedChanges',
-    'WorkerThread',
-    'Archived',
-    'OpenRun',
-    'DeletionChanged',
-  ]),
-}) {}
+export { WorkspaceError } from './workspace-error.ts'
 
 export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 
@@ -275,6 +259,7 @@ export {
   ProjectDefaults,
   ProjectFolder,
   ProjectName,
+  ProjectNamingSettings,
   ProjectSummary,
   ProjectTarget,
   projectNameLimit,
@@ -387,6 +372,16 @@ export const WorkspaceRpc = RpcGroup.make(
     error: WorkspaceError,
   }),
   Rpc.make('GetProjectDefaults', { success: ProjectDefaults, error: WorkspaceError }),
+  Rpc.make('GetProjectNamingSettings', {
+    payload: { project: FolderPath },
+    success: ProjectNamingSettings,
+    error: WorkspaceError,
+  }),
+  Rpc.make('SetProjectNamingSettings', {
+    payload: { project: FolderPath, ...ProjectNamingSettings.fields },
+    success: ProjectNamingSettings,
+    error: WorkspaceError,
+  }),
   Rpc.make('SetDefaultFolder', {
     payload: { path: FolderPath },
     success: ProjectDefaults,

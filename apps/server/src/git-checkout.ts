@@ -7,6 +7,8 @@ class GitFailure extends Data.TaggedError('GitFailure')<{
   readonly output: string
 }> {}
 
+class BranchNameConflict extends Data.TaggedError('BranchNameConflict') {}
+
 const gitProcess = (cwd: string) =>
   ({
     cwd,
@@ -88,7 +90,7 @@ export const localBranches = (directory: string) =>
   git(directory, [
     'for-each-ref',
     '--sort=-committerdate',
-    '--format=%(refname:short)',
+    '--format=%(refname:lstrip=2)',
     'refs/heads',
   ]).pipe(Effect.map((output) => output.split('\n').filter(Boolean)))
 
@@ -103,14 +105,17 @@ export const branchExists = (directory: string, branch: string) =>
     Effect.orElseSucceed(() => false),
   )
 
-export const worktreeSlug = (text: string, inputId: string) =>
+const slugPart = (text: string) =>
   text
     .toLowerCase()
     .normalize('NFKD')
     .replaceAll(/[^a-z0-9]+/gu, '-')
     .replaceAll(/^-+|-+$/gu, '')
     .slice(0, 40)
-    .replace(/-+$/u, '') ||
+    .replace(/-+$/u, '')
+
+export const worktreeSlug = (text: string, inputId: string) =>
+  slugPart(text.trimStart().split('\n', 1)[0] ?? '') ||
   `thread-${new Bun.CryptoHasher('sha256').update(inputId).digest('hex').slice(0, 12)}`
 
 export const cleanCheckout = (directory: string) =>
@@ -121,32 +126,71 @@ export const cleanCheckout = (directory: string) =>
 export const switchBranch = (directory: string, branch: string) =>
   git(directory, ['switch', '--no-guess', branch]).pipe(Effect.asVoid)
 
-export const addWorktree = (options: {
-  readonly project: string
-  readonly base: string
-  readonly root: string
-  readonly slug: string
-  readonly reserved: (path: string) => Effect.Effect<boolean>
-}) =>
+type WorktreeNaming = {
+  readonly name?: string
+  readonly semanticName: string | null
+  readonly messageSlug: string
+  readonly branches: ReadonlyArray<string>
+}
+
+const worktreeNames = ({ name, semanticName, messageSlug, branches }: WorktreeNaming) => {
+  const namespaceTaken = (branch: string) => branches.some((ref) => branch.startsWith(`${ref}/`))
+
+  const refTaken = (branch: string) =>
+    branches.some((ref) => ref === branch || ref.startsWith(`${branch}/`))
+
+  const semantic = semanticName !== null && !namespaceTaken(semanticName) ? semanticName : null
+  const preferred = name ?? semantic
+  const requested = preferred ?? `harness/${messageSlug}`
+  const slug = slugPart(preferred ?? '') || messageSlug
+
+  if (namespaceTaken(requested) || (name !== undefined && refTaken(name))) {
+    return Effect.fail(new BranchNameConflict())
+  }
+
+  return Effect.succeed((suffix: string) => {
+    const branch = name ?? `${requested}${suffix}`
+
+    return refTaken(branch) ? null : { branch, directory: `${slug}${suffix}` }
+  })
+}
+
+export const addWorktree = (
+  options: WorktreeNaming & {
+    readonly project: string
+    readonly base: string
+    readonly root: string
+    readonly reserved: (path: string) => Effect.Effect<boolean>
+  },
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
+    const candidate = yield* worktreeNames(options)
 
     for (let attempt = 1; attempt <= 50; attempt++) {
-      const name = attempt === 1 ? options.slug : `${options.slug}-${attempt}`
-      const branch = `harness/${name}`
-      const path = join(options.root, name)
+      const names = candidate(attempt === 1 ? '' : `-${attempt}`)
 
-      if (
-        (yield* branchExists(options.project, branch)) ||
-        (yield* fs.exists(path)) ||
-        (yield* options.reserved(path))
-      ) {
+      if (names === null) {
+        continue
+      }
+
+      const { branch, directory } = names
+      const path = join(options.root, directory)
+
+      if ((yield* fs.exists(path)) || (yield* options.reserved(path))) {
         continue
       }
 
       yield* fs.makeDirectory(options.root, { recursive: true })
 
-      yield* git(options.project, ['worktree', 'add', '-b', branch, path, options.base])
+      yield* git(options.project, [
+        'worktree',
+        'add',
+        '-b',
+        branch,
+        path,
+        `refs/heads/${options.base}`,
+      ])
 
       return { path, branch }
     }
@@ -184,8 +228,8 @@ export const isLinkedWorktree = (project: string, path: string) =>
   )
 
 const currentBranch = (directory: string) =>
-  git(directory, ['symbolic-ref', '--quiet', '--short', 'HEAD']).pipe(
-    Effect.map((branch): string | null => branch || null),
+  git(directory, ['symbolic-ref', '--quiet', 'HEAD']).pipe(
+    Effect.map((ref) => (ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null)),
     Effect.orElseSucceed(() => null),
   )
 

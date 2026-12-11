@@ -4,7 +4,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
+import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { personalInstructions, projectPrompt } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
@@ -16,11 +16,12 @@ import {
   localBranches,
   readCheckout,
   switchBranch,
-  worktreeSlug,
 } from './git-checkout.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { namedCheckout } from './thread-naming.ts'
+import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
 export class ThreadCreation extends Context.Service<
@@ -65,6 +66,7 @@ export const threadCreationLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   worktrees: (project: string) => string = worktreeRoot,
   home = homedir(),
+  suggest?: ProjectNameSuggestion,
 ) => {
   return Layer.effect(
     ThreadCreation,
@@ -75,7 +77,10 @@ export const threadCreationLayer = <E>(
       const reclaim = yield* WorktreeReclaim
       const pending = new Map<InputId, Deferred.Deferred<CreatedThread, WorkspaceError>>()
 
-      const checkout = (project: string, choice: Checkout, text: string, inputId: InputId) =>
+      const checkout = (
+        project: string,
+        choice: Effect.Success<ReturnType<typeof namedCheckout>>,
+      ) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
             return project
@@ -95,12 +100,20 @@ export const threadCreationLayer = <E>(
             }
 
             const created = yield* addWorktree({
+              ...choice,
               project,
-              base: choice.base,
               root: worktrees(project),
-              slug: worktreeSlug(text.trimStart().split('\n', 1)[0] ?? '', inputId),
+              branches,
               reserved: reclaim.reserved,
-            }).pipe(Effect.mapError(rejected('Unavailable')))
+            }).pipe(
+              Effect.mapError(
+                (error) =>
+                  new WorkspaceError({
+                    reason:
+                      error._tag === 'BranchNameConflict' ? 'BranchNameConflict' : 'Unavailable',
+                  }),
+              ),
+            )
 
             return created.path
           }
@@ -167,6 +180,8 @@ export const threadCreationLayer = <E>(
             Effect.logWarning('Could not read instructions for a new thread.', { error }),
           )
 
+          const choice = yield* namedCheckout(request, suggest)
+
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
               unreadable,
@@ -181,12 +196,7 @@ export const threadCreationLayer = <E>(
               request.mentions ?? [],
             )
 
-            const cwd = yield* checkout(
-              request.project,
-              request.checkout,
-              request.text,
-              request.inputId,
-            )
+            const cwd = yield* checkout(request.project, choice)
 
             const mentions = yield* located(cwd)
 

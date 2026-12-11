@@ -1,11 +1,12 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
-import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type {
+import {
   Checkout,
-  NewChat as NewChatData,
-  ProjectCheckout,
+  CreateThread,
+  ProjectChoice,
+  WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
+import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
@@ -64,6 +65,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   PickedSource: { source: ProjectSource },
   ClosedSource: {},
   PickedCheckout: { value: Schema.NullOr(Schema.String) },
+  EditedBranchName: { name: Schema.String },
   PickedModelSettings: { settings: ModelSettings },
 })
 
@@ -86,6 +88,7 @@ export const NewChatModel = Schema.Struct({
   source: Schema.NullOr(ProjectSource),
   base: Schema.NullOr(Schema.String),
   newWorktree: Schema.Boolean,
+  branchName: Schema.String,
   worktree: Schema.NullOr(Schema.String),
   settings: Schema.NullOr(ModelSettings),
 })
@@ -102,6 +105,7 @@ export const failureCopy = {
   InvalidAccount: 'This account is no longer connected. Choose another account.',
   InvalidInput: 'This message or folder could not be accepted.',
   ReadOnly: 'This workspace is read-only.',
+  BranchNameConflict: 'That branch name conflicts with an existing branch. Choose another name.',
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
   WorkerThread: 'A worker takes messages only from its coordinator.',
   Archived: 'This thread is archived.',
@@ -159,6 +163,18 @@ export const checkoutChoice = (
   }
 
   return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
+}
+
+const isNewWorktree = Schema.is(Checkout.cases.NewWorktree)
+
+export const requestedCheckout = (checkout: Checkout | undefined, name: string) => {
+  if (checkout?._tag !== 'NewWorktree' || name === '') {
+    return checkout
+  }
+
+  const named = { ...checkout, name }
+
+  return isNewWorktree(named) ? named : undefined
 }
 
 type NewChatLoaded = {
@@ -219,6 +235,7 @@ export const projectPick = (
   initial: string | null,
 ) => ({
   ...unchipped(model, project !== shown),
+  ...(project !== shown && { branchName: '' }),
   project,
   pickedFor: initial,
   base: null,

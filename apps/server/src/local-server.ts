@@ -17,6 +17,7 @@ import { liveProviders } from '@harness/thread-runtime/provider-runtime'
 import {
   canonicalDatabase,
   runtimeToolDefinitions,
+  ThreadCatalog,
   threadCatalogLayer,
 } from '@harness/thread-runtime/thread-runtime'
 import {
@@ -41,6 +42,7 @@ import { mentionSourcesLayer } from './mention-sources.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
+import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { makeServerTrace, TraceRetention } from './server-trace.ts'
 import { watchServerVitals } from './server-vitals.ts'
@@ -49,7 +51,10 @@ import { threadArchiveLayer } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { automaticThreadTitle } from './thread-naming.ts'
+import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { threadOrganizationLayer } from './thread-organization.ts'
+import { suggestWorkspaceName } from './workspace-naming.ts'
 import { localWorkspace } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -150,7 +155,27 @@ const serve = Effect.fnUntraced(function* (
     Effect.orElseSucceed(() => []),
   )
 
-  const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
+  const catalogContext = yield* Layer.build(threadCatalogLayer(database))
+  const catalog = Layer.succeedContext(catalogContext)
+  const namingContext = yield* Layer.build(ProjectNamingStore.sqlite(database))
+  const naming = Layer.succeedContext(namingContext)
+
+  const suggest: ProjectNameSuggestion = (project, request) =>
+    getProjectNamingSettings(project).pipe(
+      Effect.provideContext(namingContext),
+      Effect.flatMap(({ automaticTitles, branchNaming, namingModel }) =>
+        (request.kind === 'title' ? automaticTitles : branchNaming === 'semantic')
+          ? suggestWorkspaceName({ ...request, namingModel })
+          : Effect.succeed(null),
+      ),
+      Effect.orElseSucceed(() => null),
+    )
+
+  const titleAccepted = automaticThreadTitle(
+    Context.get(catalogContext, ThreadCatalog).organization,
+    suggest,
+  )
+
   const tools = yield* runtimeToolDefinitions(database, models)
 
   const reclaim = yield* Layer.build(
@@ -182,16 +207,23 @@ const serve = Effect.fnUntraced(function* (
     sessionKey: key,
     workspace: localWorkspace(database, catalog, { models, tools, accounts }),
     folders,
+    naming,
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
-    execution: threadExecutionLayer(database, liveProviders, catalog).pipe(
+    execution: threadExecutionLayer(
+      database,
+      liveProviders,
+      catalog,
+      homedir(),
+      titleAccepted,
+    ).pipe(
       Layer.tap((execution) =>
         Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),
       ),
       Layer.provide(BunServices.layer),
     ),
-    creation: threadCreationLayer(liveProviders).pipe(
+    creation: threadCreationLayer(liveProviders, undefined, homedir(), suggest).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     archive,

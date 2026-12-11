@@ -63,6 +63,8 @@ import { makeThreadCancellation } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import { makeTitleObserver } from './thread-naming.ts'
+import type { automaticThreadTitle } from './thread-naming.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
@@ -117,6 +119,7 @@ export const threadExecutionLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   catalogLayer = threadCatalogLayer(database),
   home = homedir(),
+  titleAccepted?: ReturnType<typeof automaticThreadTitle>,
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -131,6 +134,7 @@ export const threadExecutionLayer = <E>(
       const wakes = new Set<ThreadId>()
       const outputs = makeThreadOutputs()
       const changes = makeThreadChanges()
+      const observeTitle = yield* makeTitleObserver(changes, titleAccepted)
       const attempt = runAttempt(database, fs, home)
       const executions = yield* SubscriptionRef.make(0)
 
@@ -149,6 +153,8 @@ export const threadExecutionLayer = <E>(
 
       const observe: RunObserver['Service'] = (output) => {
         outputs.observe(output)
+
+        observeTitle(output)
 
         if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {
           tasks.taskFinished(output.threadId, output.event.runId)

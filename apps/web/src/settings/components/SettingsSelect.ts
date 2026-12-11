@@ -1,5 +1,5 @@
 import type { Html } from 'effect/ui/html'
-import type { makeSelect } from 'effect/ui/kit'
+import type { makeSelect, SelectItem } from 'effect/ui/kit'
 
 import { icon } from '#components/Icon'
 
@@ -8,9 +8,11 @@ type Select<V extends string> = ReturnType<typeof makeSelect<V>>
 type SelectOptions<V extends string, M> = {
   readonly key: string
   readonly labelledBy: string
+  readonly describedBy?: string
+  readonly disabled?: boolean
   readonly open: boolean
   readonly value: V
-  readonly items: ReadonlyArray<{ readonly value: V; readonly label: string }>
+  readonly items: ReadonlyArray<SelectItem<V>>
   readonly picked: (value: V) => M
   readonly changedOpen: (open: boolean) => M
 }
@@ -18,7 +20,17 @@ type SelectOptions<V extends string, M> = {
 export const settingsSelect = <V extends string, M>(
   h: Html.H<M>,
   select: Select<V>,
-  { key, labelledBy, open, value, items, picked, changedOpen }: SelectOptions<V, M>,
+  {
+    key,
+    labelledBy,
+    describedBy,
+    disabled,
+    open,
+    value,
+    items,
+    picked,
+    changedOpen,
+  }: SelectOptions<V, M>,
 ) =>
   select(h, {
     key,
@@ -26,6 +38,7 @@ export const settingsSelect = <V extends string, M>(
       open,
       value,
       items,
+      disabled,
       id: `${key}-select`,
       side: 'bottom',
       align: 'end',
@@ -41,9 +54,11 @@ export const settingsSelect = <V extends string, M>(
       h.div.class('settings-select').children(
         parts
           .trigger(
-            h.button
-              .class('settings-select-trigger')
-              .attrs({ type: 'button', 'aria-labelledby': labelledBy }),
+            h.button.class('settings-select-trigger').attrs({
+              type: 'button',
+              'aria-labelledby': labelledBy,
+              'aria-describedby': describedBy,
+            }),
           )
           .children(
             parts.value(h.span.class('truncate')),

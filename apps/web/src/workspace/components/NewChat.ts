@@ -49,6 +49,7 @@ import {
   modelChoiceMenu,
   projectMenu,
   projectSources,
+  worktreeNameField,
 } from '../new-chat-menus.ts'
 import { newChatQueries } from '../new-chat-queries.ts'
 import {
@@ -64,6 +65,7 @@ import {
   newChatDrawer,
   newChatModel,
   projectPick,
+  requestedCheckout,
   retriedCreate,
   sendBlocked,
 } from '../new-chat-state.ts'
@@ -170,7 +172,11 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   }
 
   const project = chosenProject(data.value, $.model, $.props.project)
-  const checkout = checkoutChoice(AsyncResult.isSuccess(loaded) ? loaded.value : undefined, $.model)
+
+  const checkout = requestedCheckout(
+    checkoutChoice(AsyncResult.isSuccess(loaded) ? loaded.value : undefined, $.model),
+    $.model.branchName,
+  )
 
   if (project === undefined || checkout === undefined) {
     return $.model
@@ -257,7 +263,9 @@ const composerNotice = (model: NewChatModel) =>
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
   const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
-  const ready = project !== undefined && checkoutChoice(loaded, model) !== undefined
+  const checkout = checkoutChoice(loaded, model)
+  const requested = requestedCheckout(checkout, model.branchName)
+  const ready = project !== undefined && requested !== undefined
   const chosen = newChatModel(data, model)
   const settings = modelSettings(data, chosen)
 
@@ -304,6 +312,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
         composerToolbar(h, modelChoiceMenu(h, data, model, chosen), images, [
           settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),
         ]),
+        worktreeNameField(h, model, checkout, requested === undefined),
       ],
       context: [
         projectMenu(
@@ -344,6 +353,7 @@ export const NewChatNoDeps = NewChatDef.make({
     source: null,
     base: null,
     newWorktree: true,
+    branchName: '',
     worktree: null,
     settings: null,
   }),
@@ -379,6 +389,7 @@ export const NewChatNoDeps = NewChatDef.make({
       $.model.submitted?.inputId === inputId
         ? $.evolve({
             message: emptyMessage,
+            branchName: '',
             trigger: closedTrigger,
             submitted: null,
             sending: false,
@@ -406,6 +417,7 @@ export const NewChatNoDeps = NewChatDef.make({
     PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
     ClosedSource: ($) => $.evolve({ source: null }),
     PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
+    EditedBranchName: ($, { name }) => ($.model.sending ? $.model : $.evolve({ branchName: name })),
     PickedModelSettings: ($, { settings }) =>
       $.model.sending ? $.model : $.evolve({ settings, error: null }),
   },
