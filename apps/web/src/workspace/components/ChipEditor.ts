@@ -137,7 +137,11 @@ export const ChipEditor = Mount.makeStream(
 
 type Drop<M> = { readonly draggedIn: M; readonly draggedOut: M }
 
-export type FieldKeys<M> = { readonly escape: M | undefined }
+export type FieldKeys<M> = {
+  readonly escape: M | undefined
+  readonly previous: M | undefined
+  readonly next: M | undefined
+}
 
 type Field<M> = {
   readonly message: MessageDraft
@@ -160,8 +164,14 @@ const changeMessage = <M>(field: Field<M>, change: FieldChange) =>
 const isPlain = ({ shift, alt, ctrl, meta, repeat }: Html.KeyPayload) =>
   !shift && !alt && !ctrl && !meta && !repeat
 
+const plainKeys = { Escape: 'escape', ArrowUp: 'previous', ArrowDown: 'next' } as const
+
+const isPlainKey = (key: string): key is keyof typeof plainKeys => Object.hasOwn(plainKeys, key)
+
 const plainKey = <M>(keys: FieldKeys<M> | undefined, press: Html.KeyPayload) =>
-  keys !== undefined && isPlain(press) && press.key === 'Escape' ? keys.escape : undefined
+  keys !== undefined && isPlain(press) && isPlainKey(press.key)
+    ? keys[plainKeys[press.key]]
+    : undefined
 
 const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) =>
   field.drawer?.pressed(press) ??

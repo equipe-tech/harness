@@ -11,10 +11,12 @@ import {
 import { closedTrigger, Trigger } from './composer-trigger.ts'
 import { inputRetry } from './input-retry.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
+import { PromptRecall } from './prompt-history.ts'
 
 export const ThreadDraft = Schema.Struct({
   message: MessageDraft,
   trigger: Trigger,
+  recall: Schema.NullOr(PromptRecall),
   submitted: Schema.NullOr(SubmitThreadInput),
   sending: Schema.Boolean,
   ...attachmentDraftFields,
@@ -27,6 +29,7 @@ export type ThreadDraft = typeof ThreadDraft.Type
 export const blankDraft: ThreadDraft = {
   message: emptyMessage,
   trigger: closedTrigger,
+  recall: null,
   submitted: null,
   sending: false,
   error: null,

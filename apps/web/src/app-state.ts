@@ -23,6 +23,7 @@ import { CommandName } from './workspace/composer-commands.ts'
 import { Caret } from './workspace/composer-trigger.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
+import { HistoryStep } from './workspace/prompt-history.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
 import { ThreadDraft } from './workspace/thread-draft.ts'
@@ -68,6 +69,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedEscape: {},
   EditedDraft: { id: ThreadId, message: MessageDraft, caret: Caret },
   MovedCaret: { id: ThreadId, caret: Caret },
+  SteppedPromptHistory: { id: ThreadId, step: HistoryStep },
   HighlightedDrawerRow: { id: ThreadId, row: Schema.Int },
   ClosedDrawer: { id: ThreadId },
   RanCommand: { id: ThreadId, name: CommandName },
