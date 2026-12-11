@@ -12,6 +12,7 @@ import { Context, Deferred, Effect, FileSystem, Layer, Option } from 'effect'
 
 import {
   addWorktree,
+  branchExists,
   cleanCheckout,
   localBranches,
   readCheckout,
@@ -179,6 +180,13 @@ export const threadCreationLayer = <E>(
           const unreadable = Effect.tapError((error: unknown) =>
             Effect.logWarning('Could not read instructions for a new thread.', { error }),
           )
+
+          if (
+            request.checkout._tag === 'NewWorktree' &&
+            !(yield* branchExists(request.project, request.checkout.base))
+          ) {
+            return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+          }
 
           const choice = yield* namedCheckout(request, suggest)
 
