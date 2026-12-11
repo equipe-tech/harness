@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
@@ -10,7 +12,7 @@ import {
   threadCatalogLayer,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, Layer, Queue, Stream } from 'effect'
+import { Context, Deferred, Effect, Layer, Option, Queue, Stream } from 'effect'
 
 import {
   assistantText,
@@ -30,7 +32,7 @@ test.each([
   { rename: false, first: true, title: 'Account recovery' },
   { rename: true, first: false, title: 'My recovery thread' },
 ])(
-  'runs while naming only the first accepted input (manual rename: $rename)',
+  'names only the first handoff using its quota-selected account (manual rename: $rename)',
   async ({ rename, first: expectedFirst, title: expectedTitle }) => {
     const result = await run(
       Effect.gen(function* () {
@@ -42,12 +44,16 @@ test.each([
         const finished = yield* Queue.unbounded<boolean>()
         const prompts: Array<Pick<Parameters<ProjectNameSuggestion>[1], 'text' | 'account'>> = []
 
-        yield* threads.updateSettings(id, {
-          model: 'stub',
-          thinking: 'low',
-          speed: 'standard',
-          account: 'selected-account',
-        })
+        yield* QuotaLedger.use((ledger) =>
+          ledger.observe({
+            provider: 'Codex',
+            account: 'default',
+            usedPercent: 100,
+            window: 300,
+            observedAt: 1,
+            resetsAt: Number.MAX_SAFE_INTEGER,
+          }),
+        ).pipe(Effect.provide(QuotaLedger.sqlite(database)))
 
         const title = automaticThreadTitle(threads.organization, (_project, { text, account }) => {
           prompts.push({ text, account })
@@ -64,11 +70,22 @@ test.each([
 
         const provider = scriptedProvider([answer, answer])
 
+        const service = yield* Effect.provide(ModelProvider, provider.layer)
+
+        const connected = Layer.succeed(ModelProvider, {
+          ...service,
+          accounts: () =>
+            Effect.succeed([
+              { provider: 'Codex', id: 'default', label: 'Default' },
+              { provider: 'Codex', id: 'work', label: 'Work' },
+            ]),
+        })
+
         const execution = Context.get(
           yield* Layer.build(
             threadExecutionLayer(
               database,
-              () => provider.layer,
+              () => connected,
               Layer.succeedContext(catalog),
               directory,
               (handoff) => title(handoff).pipe(Effect.tap((saved) => Queue.offer(finished, saved))),
@@ -106,12 +123,19 @@ test.each([
           Effect.provide(localWorkspace(database)),
         )
 
-        return { prompts, first, second, title: detail.title }
+        return {
+          prompts,
+          conversationAccount: provider.requestAt(0).account,
+          first,
+          second,
+          title: detail.title,
+        }
       }),
     )
 
     expect(result).toEqual({
-      prompts: [{ text: 'Fix the recovery form.', account: 'selected-account' }],
+      prompts: [{ text: 'Fix the recovery form.', account: 'work' }],
+      conversationAccount: Option.some('work'),
       first: expectedFirst,
       second: false,
       title: expectedTitle,

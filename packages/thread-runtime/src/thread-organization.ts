@@ -42,11 +42,9 @@ export const storedThreadOrganization = (sql: SqlClient.SqlClient) => ({
     sql<{
       readonly project: string
       readonly cwd: string
-      readonly model: string
-      readonly account: string | null
       readonly text: string
     }>`
-      SELECT COALESCE(t.project, t.cwd) AS project, t.cwd, t.model, t.account, input.text
+      SELECT COALESCE(t.project, t.cwd) AS project, t.cwd, input.text
       FROM threads t, (${firstAcceptedInput(sql, sql`${id}`)}) input
       WHERE t.id = ${id} AND t.coordinator IS NULL AND t.title IS NULL
         AND input.sequence = ${sequence} AND input.text IS NOT NULL

@@ -114,16 +114,17 @@ const namingSelection = (models: ReadonlyArray<ModelCapability>, request: Naming
     return null
   }
 
-  const account = model.provider === threadModel.provider ? (request.account ?? null) : null
+  const sameProvider = model.provider === threadModel.provider
+  const account = sameProvider ? (request.account ?? null) : null
 
-  return { model, thinking, account }
+  return { model, thinking, account, needsBinding: sameProvider && request.kind === 'title' }
 }
 
 const generateName = Effect.fnUntraced(function* (request: NamingRequest, text: string) {
   const provider = yield* ModelProvider
   const selection = namingSelection(provider.models, request)
 
-  if (!selection) {
+  if (!selection || (selection.needsBinding && selection.account === null)) {
     return null
   }
 

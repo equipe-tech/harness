@@ -30,7 +30,7 @@ export const namedCheckout = Effect.fnUntraced(function* (
 
 export const automaticThreadTitle =
   (organization: ThreadCatalog['Service']['organization'], suggest: ProjectNameSuggestion) =>
-  ({ threadId: id, sequence }: InputHandoff) =>
+  ({ threadId: id, sequence, model, account }: InputHandoff) =>
     Effect.gen(function* () {
       const input = yield* organization.firstTitleInput(id, sequence)
 
@@ -38,7 +38,7 @@ export const automaticThreadTitle =
         return false
       }
 
-      const { project, cwd, model, account, text } = input
+      const { project, cwd, text } = input
       const title = yield* suggest(project, { kind: 'title', cwd, model, account, text })
 
       return title ? yield* organization.setAutomaticTitle(id, title) : false

@@ -2,7 +2,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Context, Effect, Layer, Semaphore, Stream } from 'effect'
+import { Context, Effect, Layer, Option, Semaphore, Stream } from 'effect'
 
 export type RunOutput =
   | {
@@ -26,6 +26,8 @@ export type InputHandoff = {
   readonly _tag: 'InputHandoff'
   readonly threadId: ThreadId
   readonly sequence: number
+  readonly model: string
+  readonly account: string | null
 }
 
 export class RunObserver extends Context.Service<
@@ -72,7 +74,13 @@ export const observeRun = Layer.effectContext(
           const stream = provider.stream(request)
 
           if (request.firstAcceptedSequence !== undefined) {
-            observe({ _tag: 'InputHandoff', threadId, sequence: request.firstAcceptedSequence })
+            observe({
+              _tag: 'InputHandoff',
+              threadId,
+              sequence: request.firstAcceptedSequence,
+              model: request.model,
+              account: Option.getOrNull(request.account),
+            })
           }
 
           return stream.pipe(

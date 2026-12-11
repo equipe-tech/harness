@@ -15,7 +15,13 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeWorkspaceNaming } from './workspace-name-generation.ts'
 
-const request = { kind: 'title', model: 'stub', cwd: '/project', text: 'Fix login' } as const
+const request = {
+  kind: 'title',
+  account: 'default',
+  model: 'stub',
+  cwd: '/project',
+  text: 'Fix login',
+} as const
 
 const answer = (name: string) => assistantText(JSON.stringify({ name }))
 
@@ -85,22 +91,28 @@ const namingCatalog = withOtherProvider.map((model) =>
 )
 
 test.each([
-  ['title', null, 'stub', 'work'],
-  ['branch', 'stub-mini', 'stub-mini', 'work'],
-  ['title', 'stub-claude', 'stub-claude', 'other-provider'],
-] as const)('routes %s naming with model setting %s', async (kind, namingModel, model, account) => {
-  const provider = scriptedProvider(
-    [() => Stream.make(answer('fix/login'), responseEnded())],
-    namingCatalog,
-  )
+  ['title', null, 'work', 'stub', 'work'],
+  ['title', 'stub-mini', 'work', 'stub-mini', 'work'],
+  ['branch', 'stub-mini', 'work', 'stub-mini', 'work'],
+  ['branch', null, null, 'stub', 'default'],
+  ['title', 'stub-claude', null, 'stub-claude', 'other-provider'],
+  ['title', 'stub-claude', 'work', 'stub-claude', 'other-provider'],
+] as const)(
+  'routes %s naming with model setting %s and source account %s',
+  async (kind, namingModel, bound, model, account) => {
+    const provider = scriptedProvider(
+      [() => Stream.make(answer('fix/login'), responseEnded())],
+      namingCatalog,
+    )
 
-  const name = await Effect.runPromise(
-    namingWith(provider)({ ...request, kind, account: 'work', namingModel }),
-  )
+    const name = await Effect.runPromise(
+      namingWith(provider)({ ...request, kind, account: bound, namingModel }),
+    )
 
-  expect(name).toBe('fix/login')
-  expect(provider.requestAt(0)).toMatchObject({ model, account: Option.some(account) })
-})
+    expect(name).toBe('fix/login')
+    expect(provider.requestAt(0)).toMatchObject({ model, account: Option.some(account) })
+  },
+)
 
 test.each([
   ['missing-model', 'work'],
@@ -126,7 +138,7 @@ test.each([
   },
 )
 
-test.each(['missing', 'other-provider'])(
+test.each([null, 'missing', 'other-provider'])(
   'never sends input for the invalid account %s',
   async (account) => {
     const provider = scriptedProvider([() => Stream.make(candidate, responseEnded())])
@@ -140,7 +152,11 @@ test.each(['missing', 'other-provider'])(
 test('does not send input without a connected default account', async () => {
   const provider = scriptedProvider([() => Stream.make(candidate, responseEnded())])
 
-  expect(await Effect.runPromise(namingWith(provider, [])(request))).toBeNull()
+  expect(
+    await Effect.runPromise(
+      namingWith(provider, [])({ ...request, kind: 'branch', account: null }),
+    ),
+  ).toBeNull()
 
   expect(provider.requests).toHaveLength(0)
 })
