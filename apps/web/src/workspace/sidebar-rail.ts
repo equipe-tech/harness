@@ -4,6 +4,13 @@ import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const railLimits = { min: 200, max: 360, step: 16 }
 
+export const overlaidSidebarQuery = '(max-width: 760px)'
+
+export const showsSidebarOverlay = (shell: {
+  readonly panelOpen: boolean
+  readonly overlaidSidebar: boolean
+}) => shell.panelOpen && shell.overlaidSidebar
+
 const collapseDistance = 72
 
 export const SidebarRail = Schema.Struct({

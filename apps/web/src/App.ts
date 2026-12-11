@@ -72,6 +72,7 @@ import {
   movedRailResize,
   nudgedRail,
   shownRail,
+  showsSidebarOverlay,
   startedRailResize,
   toggledRail,
 } from './workspace/sidebar-rail.ts'
@@ -145,7 +146,7 @@ export const AppNoDeps = AppDef.make({
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
 
       return $.evolve({
-        drafts: (drafts) => ({ ...drafts, [id]: draft }),
+        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, recall: null } }),
         draggingFiles: false,
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(...uploadImages(id, uploads))
@@ -302,6 +303,7 @@ export const AppNoDeps = AppDef.make({
     CancelledRailResize: ($) => $.evolve({ rail: cancelledRailResize }),
     NudgedRailWidth: ($, { steps }) => $.evolve({ rail: (rail) => nudgedRail(rail, steps) }),
     ChangedPanelOverlay: ($, { overlaid }) => $.evolve({ overlaidPanel: overlaid }),
+    ChangedSidebarOverlay: ($, { overlaid }) => $.evolve({ overlaidSidebar: overlaid }),
     OpenedSettings: ($) => $.evolve(openedSettings),
     PickedSettingsArea: ($, { area }) =>
       $.evolve({ settings: area, settingsProject: null, panelOpen: false }),
@@ -340,7 +342,7 @@ export const AppNoDeps = AppDef.make({
       .onMount(RailWidth({ width: model.rail.width }))
       .children(
         navigation(h, { workspace, thread, projects: h.queries.projects }, state),
-        model.panelOpen && sidebarScrim(h),
+        showsSidebarOverlay(model) && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
         content(
           h,

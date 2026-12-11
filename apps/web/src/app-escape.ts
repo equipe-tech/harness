@@ -1,0 +1,39 @@
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+
+import { threadCommandContext, threadCommands } from './app-commands.ts'
+import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import { commandMessage } from './workspace/composer-commands.ts'
+import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
+import { coversCoordinator } from './workspace/worker-panel.ts'
+
+const openLayers = (model: AppModel) => [
+  model.threadOptions,
+  model.threadMenu !== null,
+  model.modelMenu !== null,
+  model.deletion !== null,
+  model.projectMenu,
+  model.projectSource !== null,
+  model.projectOptions !== null,
+  model.rail.resize !== null,
+  model.workerPanel.resize !== null,
+]
+
+const runsOnScreen = (model: AppModel, thread: ThreadDetail) =>
+  thread.status === 'Running' &&
+  model.settings === null &&
+  !coversCoordinator(model.workerPanel, model.overlaidPanel)
+
+export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined) => {
+  if (openLayers(model).includes(true)) {
+    return undefined
+  }
+
+  if (model.search !== null || showsSidebarOverlay(model)) {
+    return AppMessage.PressedEscape()
+  }
+
+  return model.preferences.escapeStopsRun && thread !== undefined && runsOnScreen(model, thread)
+    ? commandMessage(threadCommands, threadCommandContext(thread, model), 'stop')
+    : undefined
+}

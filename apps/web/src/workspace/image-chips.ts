@@ -3,8 +3,8 @@ import { mentionsFit } from '@harness/contracts/mention'
 import type { SubmittedMention } from '@harness/contracts/mention'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 
-import { addedImages, removedImage, uploadedImage } from './attachment-draft.ts'
-import type { DraftImage, ImageKey, PickedImage } from './attachment-draft.ts'
+import { addedImages, ImageKey, removedImage, uploadedImage } from './attachment-draft.ts'
+import type { DraftImage, PickedImage } from './attachment-draft.ts'
 import { editBetween, withoutChips } from './chip-text.ts'
 import { movedTrigger } from './composer-trigger.ts'
 import type { Trigger } from './composer-trigger.ts'
@@ -21,6 +21,16 @@ type ChipDraft = {
 }
 
 const isImage = ChipTarget.is('Image')
+
+export const renewedChip = (target: ChipTarget, acceptsImages: boolean) => {
+  if (!isImage(target)) {
+    return target
+  }
+
+  return acceptsImages
+    ? ChipTarget.Image({ key: ImageKey.make(crypto.randomUUID()), file: target.file })
+    : undefined
+}
 
 const imageTargets = (message: MessageDraft) =>
   message.mentions.flatMap(({ target }) => (isImage(target) ? [target] : []))

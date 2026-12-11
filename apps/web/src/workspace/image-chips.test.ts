@@ -13,6 +13,7 @@ import {
 import { Trigger, withoutTriggerText } from './composer-trigger.ts'
 import {
   editedChips,
+  renewedChip,
   submittedMentions,
   uploadedChipImage,
   withChipsOfImages,
@@ -26,6 +27,20 @@ const picked = (key: string) => ({
 })
 
 const chart = picked('chart')
+
+test('renews a returning image chip only where images are accepted, and keeps other chips', () => {
+  const file = ChipTarget.File({ path: 'src/app.ts' })
+  const image = ChipTarget.Image(chart)
+  const renewed = renewedChip(image, true)
+
+  expect([renewedChip(file, false), renewedChip(file, true), renewedChip(image, false)]).toEqual([
+    file,
+    file,
+    undefined,
+  ])
+
+  expect([renewed?._tag, renewed !== undefined && renewed !== image]).toEqual(['Image', true])
+})
 
 const withChart = {
   text: 'Compare chart.png now',

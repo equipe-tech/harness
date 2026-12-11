@@ -26,9 +26,10 @@ import {
 import type { Trigger } from './workspace/composer-trigger.ts'
 import { draftSubmission } from './workspace/draft-submission.ts'
 import { editedChips } from './workspace/image-chips.ts'
+import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { closedPanel } from './workspace/worker-panel.ts'
+import { closedPanel, workersOf } from './workspace/worker-panel.ts'
 
 type Update = Parameters<typeof startedChat>[0]
 
@@ -48,7 +49,7 @@ export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret
   const trigger = nextTrigger(current.trigger, message, caret)
 
   return $.evolve({
-    drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger } }),
+    drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger, recall: null } }),
     archives: (archives) => (attempted ? withoutArchiveError(archives, id) : archives),
   }).run(...uploadImages(id, uploads))
 })
@@ -62,9 +63,51 @@ const withTrigger = ($: Update, id: ThreadId, next: (draft: ThreadDraft) => Trig
     : $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger } }) })
 }
 
-export const movedCaret = AppDef.update('MovedCaret', ($, { id, caret }) =>
-  withTrigger($, id, (draft) => nextTrigger(draft.trigger, draft.message, caret)),
-)
+export const movedCaret = AppDef.update('MovedCaret', ($, { id, caret }) => {
+  const draft = $.model.drafts[id] ?? blankDraft
+
+  return draft.recall === null
+    ? withTrigger($, id, () => nextTrigger(draft.trigger, draft.message, caret))
+    : $.evolve({
+        drafts: (drafts) => ({
+          ...drafts,
+          [id]: {
+            ...draft,
+            trigger: nextTrigger(draft.trigger, draft.message, caret),
+            recall: movedRecall(draft.recall, caret),
+          },
+        }),
+      })
+})
+
+export const steppedPromptHistory = AppDef.update('SteppedPromptHistory', ($, { id, step }) => {
+  const draft = $.model.drafts[id] ?? blankDraft
+  const { thread, workspace } = $.queries
+  const detail = AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined
+
+  const workers =
+    detail && AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, detail) : []
+
+  const recalled =
+    detail === undefined || draft.trigger._tag === 'Open'
+      ? undefined
+      : steppedPrompt(draft, detail, workers, step)
+
+  return recalled === undefined
+    ? $.model
+    : $.evolve({
+        drafts: (drafts) => ({
+          ...drafts,
+          [id]: {
+            ...draft,
+            ...recalled,
+            trigger: dismissedTrigger(
+              nextTrigger(closedTrigger, recalled.message, recalled.recall?.placed ?? null),
+            ),
+          },
+        }),
+      })
+})
 
 export const highlightedDrawerRow = AppDef.update('HighlightedDrawerRow', ($, { id, row }) =>
   withTrigger($, id, (draft) => highlightedRow(draft.trigger, row)),

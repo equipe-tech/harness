@@ -2,7 +2,13 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Stream } from 'effect'
 import { Command, Subscription } from 'effect/ui'
 
-import { editedDraft, pickedMention, ranCommand, submittedDraft } from './app-composer.ts'
+import {
+  editedDraft,
+  pickedMention,
+  ranCommand,
+  steppedPromptHistory,
+  submittedDraft,
+} from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -57,6 +63,9 @@ export const savedDraftUpdates = {
   ),
   RanCommand: AppDef.update('RanCommand', ($, { id }) =>
     $.combine(ranCommand, changedDraft($.model, id)),
+  ),
+  SteppedPromptHistory: AppDef.update('SteppedPromptHistory', ($, { id }) =>
+    $.combine(steppedPromptHistory, changedDraft($.model, id)),
   ),
   SubmittedDraft: AppDef.update('SubmittedDraft', ($, { id }) =>
     $.combine(submittedDraft, changedDraft($.model, id)),
