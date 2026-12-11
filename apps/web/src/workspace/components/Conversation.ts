@@ -49,6 +49,14 @@ const AcknowledgeThreadRead = Mount.make(
     ).pipe(Effect.as(Component.noop)),
 )
 
+export const turnAnchor = (timeline: HTMLElement, turn: HTMLElement) =>
+  turnScrollTop({
+    scrollTop: timeline.scrollTop,
+    timelineTop: timeline.getBoundingClientRect().top,
+    turnTop: turn.getBoundingClientRect().top,
+    scrollMargin: getComputedStyle(turn).scrollMarginBlockStart,
+  })
+
 export const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: ScrollBehavior) => {
   const turn =
     'querySelector' in timeline
@@ -59,14 +67,7 @@ export const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: 
     return false
   }
 
-  const top = turnScrollTop({
-    scrollTop: timeline.scrollTop,
-    timelineTop: timeline.getBoundingClientRect().top,
-    turnTop: turn.getBoundingClientRect().top,
-    scrollMargin: getComputedStyle(turn).scrollMarginBlockStart,
-  })
-
-  timeline.scrollTo({ top, behavior })
+  timeline.scrollTo({ top: turnAnchor(timeline, turn), behavior })
 
   return true
 }

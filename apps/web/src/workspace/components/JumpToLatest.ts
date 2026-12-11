@@ -5,8 +5,9 @@ import { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { followsTimeline, isNearTimelineEnd } from '../timeline-scroll.ts'
-import { jumpBehavior } from './Conversation.ts'
+import { followTimeline } from '../timeline-follow.ts'
+import type { FollowChange } from '../timeline-follow.ts'
+import { jumpBehavior, turnAnchor } from './Conversation.ts'
 
 const Progress = Schema.Struct({ sequence: Schema.Number, streamed: Schema.Number })
 
@@ -25,79 +26,22 @@ const JumpToLatestMessage = UiSchema.TaggedEnum({
   ClickedJump: {},
 })
 
-type FollowChange = 'Paused' | 'Resumed' | 'Missed'
-
 const followMessages = {
   Paused: JumpToLatestMessage.PausedFollow(),
   Resumed: JumpToLatestMessage.ResumedFollow(),
   Missed: JumpToLatestMessage.MissedProgress(),
 }
 
-const latestTurnOf = (timeline: HTMLElement) =>
-  timeline.querySelector<HTMLElement>(':scope > .timeline-content > .turn-latest')?.dataset['turn']
-
-type Follow = {
-  measured: boolean
-  following: boolean
-  missed: boolean
-  top: number
-  turn: string | undefined
-}
-
-const followTimeline = (timeline: HTMLElement, report: (change: FollowChange) => void) => {
-  const follow: Follow = {
-    measured: false,
-    following: true,
-    missed: false,
-    top: 0,
-    turn: undefined,
-  }
-
-  const settle = (following: boolean) => {
-    follow.top = timeline.scrollTop
-
-    if (follow.following !== following) {
-      follow.following = following
-      follow.missed = false
-
-      report(following ? 'Resumed' : 'Paused')
-    }
-  }
+const latestTurnOf = (timeline: HTMLElement) => {
+  const node = () =>
+    timeline.querySelector<HTMLElement>(':scope > .timeline-content > .turn-latest')
 
   return {
-    scrolled: () => {
-      if (follow.measured) {
-        settle(followsTimeline(follow.following, follow.top, timeline))
-      }
-    },
-    resized: () => {
-      const turn = latestTurnOf(timeline)
+    turn: () => node()?.dataset['turn'],
+    top: () => {
+      const turn = node()
 
-      if (follow.measured && turn === follow.turn) {
-        if (follow.following) {
-          timeline.scrollTop = timeline.scrollHeight
-        }
-
-        return
-      }
-
-      follow.measured = true
-      follow.turn = turn
-
-      settle(isNearTimelineEnd(timeline))
-    },
-    jumped: () => {
-      follow.following = true
-      follow.missed = false
-
-      timeline.scrollTo({ top: timeline.scrollHeight, behavior: jumpBehavior() })
-    },
-    progressed: () => {
-      if (follow.measured && !follow.following && !follow.missed) {
-        follow.missed = true
-
-        report('Missed')
-      }
+      return turn === null ? Number.NEGATIVE_INFINITY : turnAnchor(timeline, turn)
     },
   }
 }
@@ -114,7 +58,10 @@ export const FollowTimeline = Mount.makeStream(
           return
         }
 
-        const follow = followTimeline(timeline, (change) => Queue.offerUnsafe(queue, change))
+        const follow = followTimeline(timeline, latestTurnOf(timeline), (change) =>
+          Queue.offerUnsafe(queue, change),
+        )
+
         const listening = new AbortController()
         const resizes = new ResizeObserver(follow.resized)
         const content = timeline.querySelector(':scope > .timeline-content')
@@ -154,7 +101,7 @@ export const FollowTimeline = Mount.makeStream(
 
             jumped = jump
 
-            follow.jumped()
+            follow.jumped(jumpBehavior())
           }),
         ).pipe(Effect.forkScoped)
       }),

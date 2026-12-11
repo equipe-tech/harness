@@ -31,3 +31,8 @@ export const followsTimeline = (
   previousTop: number,
   geometry: TimelineGeometry,
 ) => isNearTimelineEnd(geometry) || (following && geometry.scrollTop >= previousTop)
+
+export const keepsLatestPrompt = (
+  { scrollHeight, scrollTop, clientHeight }: TimelineGeometry,
+  latestTop: number,
+) => scrollTop <= latestTop + 1 && scrollHeight - clientHeight > latestTop + 1

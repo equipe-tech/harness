@@ -1,0 +1,54 @@
+import { expect, test } from 'bun:test'
+
+import { followTimeline } from './timeline-follow.ts'
+import type { FollowChange } from './timeline-follow.ts'
+
+const followed = ({ turn = '2', latestTop = 400 } = {}) => {
+  const changes: Array<FollowChange> = []
+  const latest = { turn, top: latestTop }
+  const jumps: Array<ScrollToOptions> = []
+
+  const view = {
+    scrollTop: 1000,
+    scrollHeight: 1600,
+    clientHeight: 600,
+    scrollTo: (options: ScrollToOptions) => {
+      jumps.push(options)
+    },
+  }
+
+  const follow = followTimeline(
+    view,
+    { turn: () => latest.turn, top: () => latest.top },
+    (change) => {
+      changes.push(change)
+    },
+  )
+
+  follow.resized()
+
+  return { view, latest, follow, changes, jumps }
+}
+
+test('pauses with the new prompt in view when a started turn outgrows the view', () => {
+  const { view, latest, follow, changes } = followed()
+
+  view.scrollHeight = 2200
+
+  latest.turn = '6'
+  latest.top = 1600
+
+  view.scrollTop = 1600
+
+  follow.scrolled()
+
+  follow.resized()
+
+  view.scrollHeight = 2500
+
+  follow.resized()
+
+  expect(changes).toEqual(['Paused'])
+
+  expect(view.scrollTop).toBe(1600)
+})
