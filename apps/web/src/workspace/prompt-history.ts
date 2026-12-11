@@ -12,7 +12,7 @@ export const HistoryStep = Schema.Literals(['Previous', 'Next'])
 
 type HistoryStep = typeof HistoryStep.Type
 
-export const PromptRecall = Schema.Struct({ index: Schema.Natural, caret: Caret, placed: Caret })
+export const PromptRecall = Schema.Struct({ sequence: Schema.Int, caret: Caret, placed: Caret })
 
 type PromptRecall = typeof PromptRecall.Type
 
@@ -63,25 +63,25 @@ const recallable = (
   }
 }
 
+type PromptEntry = { readonly sequence: number; readonly message: MessageDraft }
+
 const promptEntries = (
   timeline: ThreadDetail['timeline'],
   workers: ReadonlyArray<ThreadSummary>,
-) => {
-  const sent = timeline
+): ReadonlyArray<PromptEntry> =>
+  timeline
     .flatMap((entry) =>
       entry._tag === 'Message' && entry.role === 'User'
-        ? [recallable(entry.text, entry.mentions ?? [], workers)]
+        ? [
+            {
+              sequence: entry.sequence,
+              message: recallable(entry.text, entry.mentions ?? [], workers),
+            },
+          ]
         : [],
     )
-    .filter(({ text }) => /\S/u.test(text))
+    .filter(({ message }) => /\S/u.test(message.text))
     .toReversed()
-
-  return sent.filter((message, index) => {
-    const newer = sent[index - 1]
-
-    return newer === undefined || !sameMessage(newer, message)
-  })
-}
 
 type HistoryDraft = {
   readonly message: MessageDraft
@@ -104,8 +104,7 @@ const onEdge = (text: string, { caret, placed }: PromptRecall, step: HistoryStep
 const recalledAt = (
   before: MessageDraft,
   caret: Caret,
-  message: MessageDraft,
-  index: number,
+  { sequence, message }: PromptEntry,
 ): Recalled => {
   const from =
     caret === null ? caretAt(before.text.length) : { ...caret, direction: 'none' as const }
@@ -114,18 +113,18 @@ const recalledAt = (
 
   const placed = { start, end }
 
-  return { message, recall: { index, caret: placed, placed } }
+  return { message, recall: { sequence, caret: placed, placed } }
 }
 
-const firstRecall = (draft: HistoryDraft, entries: () => ReadonlyArray<MessageDraft>) => {
+const firstRecall = (draft: HistoryDraft, entries: () => ReadonlyArray<PromptEntry>) => {
   const newest = draft.message.text === '' && draft.images.length === 0 ? entries()[0] : undefined
 
-  return newest && recalledAt(draft.message, null, newest, 0)
+  return newest && recalledAt(draft.message, null, newest)
 }
 
 const historyStep = (
   draft: HistoryDraft,
-  entries: () => ReadonlyArray<MessageDraft>,
+  entries: () => ReadonlyArray<PromptEntry>,
   step: HistoryStep,
 ): Recalled | undefined => {
   const { recall, message } = draft
@@ -135,21 +134,30 @@ const historyStep = (
   }
 
   const listed = entries()
-  const shown = listed[recall.index]
+  const active = listed.findIndex(({ sequence }) => sequence === recall.sequence)
+  const shown = listed[active]
 
-  if (shown === undefined || !sameMessage(shown, message) || !onEdge(message.text, recall, step)) {
+  if (
+    shown === undefined ||
+    !sameMessage(shown.message, message) ||
+    !onEdge(message.text, recall, step)
+  ) {
     return undefined
   }
 
-  const index = recall.index + (step === 'Previous' ? 1 : -1)
+  const differs = (entry: PromptEntry) => !sameMessage(entry.message, message)
 
-  if (index < 0) {
-    return { message: emptyMessage, recall: null }
+  if (step === 'Previous') {
+    const older = listed.slice(active + 1).find(differs)
+
+    return older && recalledAt(message, recall.caret, older)
   }
 
-  const entry = listed[index]
+  const newer = listed.slice(0, active).findLast(differs)
 
-  return entry && recalledAt(message, recall.caret, entry, index)
+  return newer === undefined
+    ? { message: emptyMessage, recall: null }
+    : recalledAt(message, recall.caret, newer)
 }
 
 export const steppedPrompt = (

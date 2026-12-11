@@ -38,8 +38,8 @@ const plain = (text: string): MessageDraft => ({ text, mentions: [] })
 
 const at = (start: number) => ({ start, end: start })
 
-const placedAt = (index: number, offset: number) => ({
-  index,
+const placedAt = (sequence: number, offset: number) => ({
+  sequence,
   caret: at(offset),
   placed: at(offset),
 })
@@ -77,7 +77,7 @@ test('recalls the newest user message with its file, skill, and worker chips, wi
         { start: 33, end: 40, target: { _tag: 'Worker', thread: helper.id, provider: 'Claude' } },
       ],
     },
-    recall: placedAt(0, 59),
+    recall: placedAt(3, 59),
   })
 })
 
@@ -103,7 +103,7 @@ test('steps back to older messages and forward again to the empty draft', () => 
 
   expect([step(blank, false), newest, oldest]).toEqual([
     undefined,
-    { message: plain('two'), recall: placedAt(0, 3) },
+    { message: plain('two'), recall: placedAt(3, 3) },
     { message: plain('one'), recall: placedAt(1, 3) },
   ])
 
@@ -111,7 +111,7 @@ test('steps back to older messages and forward again to the empty draft', () => 
 
   expect([oldest && step(oldest, true), back, back && step(back, false)]).toEqual([
     undefined,
-    { message: plain('two'), recall: placedAt(0, 3) },
+    { message: plain('two'), recall: placedAt(2, 3) },
     { message: emptyMessage, recall: null },
   ])
 })
@@ -119,14 +119,14 @@ test('steps back to older messages and forward again to the empty draft', () => 
 test('steps from the edge of a recalled message or where the recall left the caret, never after an edit', () => {
   const history = thread(sent(1, 'older'), sent(2, 'first line\nsecond line'))
   const shown = { ...blank, message: plain('first line\nsecond line') }
-  const moved = (caret: { start: number; end: number }) => ({ index: 0, caret, placed: at(22) })
+  const moved = (caret: { start: number; end: number }) => ({ sequence: 2, caret, placed: at(22) })
 
   expect([
     steppedPrompt({ ...shown, recall: moved(at(4)) }, history, [], 'Previous'),
     steppedPrompt({ ...shown, recall: moved(at(4)) }, history, [], 'Next'),
     steppedPrompt({ ...shown, recall: moved({ start: 0, end: 4 }) }, history, [], 'Previous'),
     steppedPrompt(
-      { ...shown, message: plain('first line\nsecond line!'), recall: placedAt(0, 22) },
+      { ...shown, message: plain('first line\nsecond line!'), recall: placedAt(2, 22) },
       history,
       [],
       'Previous',
@@ -137,12 +137,25 @@ test('steps from the edge of a recalled message or where the recall left the car
   ]).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined])
 
   expect([
-    steppedPrompt({ ...shown, recall: placedAt(0, 22) }, history, [], 'Previous'),
+    steppedPrompt({ ...shown, recall: placedAt(2, 22) }, history, [], 'Previous'),
     steppedPrompt({ ...shown, recall: moved(at(0)) }, history, [], 'Previous'),
     steppedPrompt({ ...shown, recall: moved(at(22)) }, history, [], 'Next'),
   ]).toEqual([
     { message: plain('older'), recall: placedAt(1, 5) },
     { message: plain('older'), recall: placedAt(1, 5) },
     { message: emptyMessage, recall: null },
+  ])
+})
+
+test('keeps stepping from the recalled message after a newer prompt arrives', () => {
+  const recalled = { ...blank, message: plain('two'), recall: placedAt(2, 3) }
+  const grown = thread(sent(1, 'one'), sent(2, 'two'), sent(3, 'three'))
+
+  expect([
+    steppedPrompt(recalled, grown, [], 'Previous'),
+    steppedPrompt(recalled, grown, [], 'Next'),
+  ]).toEqual([
+    { message: plain('one'), recall: placedAt(1, 3) },
+    { message: plain('three'), recall: placedAt(3, 5) },
   ])
 })
