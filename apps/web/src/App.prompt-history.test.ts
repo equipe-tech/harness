@@ -8,8 +8,9 @@ import { Story } from 'effect/ui/testing'
 import { threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { ImageKey } from './workspace/attachment-draft.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
-import { SendThreadInput } from './workspace/components/Composer.ts'
+import { SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
@@ -136,5 +137,26 @@ test('saves the shown entry and clears it again on the way back to the empty dra
   ).toEqual([
     { thread: id, message: { text: 'Add a test.', mentions: [] } },
     { thread: id, message: emptyMessage },
+  ])
+})
+
+test('leaves history when an attachment is added to a recalled prompt', () => {
+  const story = Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+
+  const file = new File(['png'], 'shot.png', { type: 'image/png' })
+
+  story.send(AppMessage.SteppedPromptHistory({ id, step: 'Previous' }))
+
+  story
+    .send(AppMessage.AddedImages({ id, images: [{ key: ImageKey.make('shot'), file }] }))
+    .keepPending(UploadImage)
+
+  story.send(AppMessage.SteppedPromptHistory({ id, step: 'Next' }))
+
+  expect([story.model.drafts[id]?.message.text, story.model.drafts[id]?.recall]).toEqual([
+    'Add a test.',
+    null,
   ])
 })

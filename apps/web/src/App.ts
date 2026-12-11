@@ -146,7 +146,7 @@ export const AppNoDeps = AppDef.make({
       const { draft, uploads } = addedImages($.model.drafts[id] ?? blankDraft, images)
 
       return $.evolve({
-        drafts: (drafts) => ({ ...drafts, [id]: draft }),
+        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, recall: null } }),
         draggingFiles: false,
         archives: (archives) => withoutArchiveError(archives, id),
       }).run(...uploadImages(id, uploads))
