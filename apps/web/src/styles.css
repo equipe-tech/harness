@@ -4514,6 +4514,7 @@ textarea:focus-visible {
 .backdrop-image {
   inset: calc(-2 * var(--backdrop-blur));
   background: var(--backdrop-image) var(--backdrop-focus) / cover no-repeat;
+  image-rendering: var(--backdrop-rendering, auto);
   filter: brightness(var(--backdrop-brightness)) blur(var(--backdrop-blur));
   opacity: var(--backdrop-image-opacity);
   transform: scale(var(--backdrop-zoom));
@@ -4553,9 +4554,6 @@ textarea:focus-visible {
 }
 [data-backdrop] .composer-raised {
   background: color-mix(in oklab, var(--surface-sheet) var(--backdrop-input-opacity), transparent);
-}
-.backdrop[data-effect='dither'] .backdrop-image {
-  image-rendering: pixelated;
 }
 [data-backdrop='thread'] .backdrop-overlay {
   opacity: max(var(--backdrop-overlay-opacity), 0.8);
