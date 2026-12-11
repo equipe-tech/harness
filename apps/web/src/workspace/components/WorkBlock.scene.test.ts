@@ -90,6 +90,8 @@ test('shows only the group summary on completion unless the user expanded it', (
   const work = { ...live, steps: [command] }
 
   scene(work, 'Full')
+    .expect(HtmlLocator.role('button', { name: 'Working' }))
+    .toHaveAttribute('aria-expanded', 'true')
     .expect(row)
     .toHaveText('Running a command')
     .props((props) => ({
