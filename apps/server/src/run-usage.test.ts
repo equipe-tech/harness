@@ -99,6 +99,19 @@ test('sums completed requests and weights their rates by generation time, not el
   ])
 })
 
+test('preserves first-token latency without inventing token totals or a rate', () => {
+  const unmeasured = {
+    ...response,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  }
+
+  expect(project([accept(runId), unmeasured]).runUsage).toBeUndefined()
+
+  const timed = { ...unmeasured, timing: { timeToFirstTokenMs: 0, generationMs: 650 } }
+
+  expect(project([accept(runId), timed]).runUsage).toEqual({ timeToFirstTokenMs: 0 })
+})
+
 test('keeps untimed usage out of the speed calculation and omits unknown first-token latency', () => {
   const mixed = project([
     accept(runId),

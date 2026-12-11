@@ -7,10 +7,17 @@ const compact = new Intl.NumberFormat('en-US', { notation: 'compact' })
 
 export const tokenCount = (tokens: number) => compact.format(tokens).replace('K', 'k')
 
-export const cacheShare = ({ inputTokens, cacheReadTokens }: RunUsage) =>
+export const cacheShare = ({
+  inputTokens,
+  cacheReadTokens,
+}: Extract<RunUsage, { inputTokens: number }>) =>
   inputTokens > 0 ? `${Math.round((100 * cacheReadTokens) / inputTokens)}%` : undefined
 
 export const usageSummary = <M>(h: Html.H<M>, usage: RunUsage) => {
+  if (!('inputTokens' in usage)) {
+    return undefined
+  }
+
   const { inputTokens, outputTokens, tokensPerSecond } = usage
   const share = cacheShare(usage)
   const cached = share === undefined ? '' : ` (${share} cached)`

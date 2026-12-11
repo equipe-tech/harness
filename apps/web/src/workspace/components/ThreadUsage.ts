@@ -36,8 +36,8 @@ const meterDetails = <M>(
       ],
     )
 
-const details = <M>(h: Html.H<M>, { runUsage, running }: typeof ThreadUsageProps.Type) => {
-  if (!runUsage) {
+const tokenDetails = <M>(h: Html.H<M>, runUsage: NonNullable<ThreadDetail['runUsage']>) => {
+  if (!('inputTokens' in runUsage)) {
     return []
   }
 
@@ -45,19 +45,29 @@ const details = <M>(h: Html.H<M>, { runUsage, running }: typeof ThreadUsageProps
   const share = cacheShare(runUsage)
 
   return [
+    h.dt('Input'),
+    h.dd(tokenCount(inputTokens)),
+    h.dt('Cache read'),
+    h.dd(share ? `${tokenCount(cacheReadTokens)} · ${share}` : tokenCount(cacheReadTokens)),
+    h.dt('Cache write'),
+    h.dd(tokenCount(cacheWriteTokens)),
+    h.dt('Output'),
+    h.dd(tokenCount(outputTokens)),
+    tokensPerSecond !== undefined && [h.dt('Generation'), h.dd(`${tokensPerSecond} t/s`)],
+  ]
+}
+
+const details = <M>(h: Html.H<M>, { runUsage, running }: typeof ThreadUsageProps.Type) => {
+  if (!runUsage) {
+    return []
+  }
+
+  return [
     h.h3(running ? 'Current run' : 'Last run'),
     h.dl
       .class('usage-facts')
       .children(
-        h.dt('Input'),
-        h.dd(tokenCount(inputTokens)),
-        h.dt('Cache read'),
-        h.dd(share ? `${tokenCount(cacheReadTokens)} · ${share}` : tokenCount(cacheReadTokens)),
-        h.dt('Cache write'),
-        h.dd(tokenCount(cacheWriteTokens)),
-        h.dt('Output'),
-        h.dd(tokenCount(outputTokens)),
-        tokensPerSecond !== undefined && [h.dt('Generation'), h.dd(`${tokensPerSecond} t/s`)],
+        ...tokenDetails(h, runUsage),
         runUsage.timeToFirstTokenMs !== undefined && [
           h.dt('First token'),
           h.dd(`${runUsage.timeToFirstTokenMs}ms`),

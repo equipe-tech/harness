@@ -52,6 +52,20 @@ test('opens saved run usage from the title bar without context or quota meters',
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
 
+test('shows measured latency without implying the provider reported zero tokens', async () => {
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Header, { ...saved, runUsage: { timeToFirstTokenMs: 355 } })
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Usage' }))
+
+    yield* play.expect(Locator.text('355ms')).toExist()
+
+    yield* play.expect(Locator.text('Input')).toBeAbsent()
+
+    yield* play.expect(Locator.text('Generation')).toBeAbsent()
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+})
+
 test('opens the context meter to show estimated tokens against the compaction window', async () => {
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(ThreadUsage, {

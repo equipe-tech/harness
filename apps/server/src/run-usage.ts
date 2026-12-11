@@ -15,20 +15,7 @@ type Run = {
   readonly responses: Array<Response>
 }
 
-const totals = ({ responses, retriedFirst }: Run): ThreadDetail['runUsage'] => {
-  const sum = (read: (response: Response) => number) =>
-    responses.reduce((total, response) => total + read(response), 0)
-
-  const cacheReadTokens = sum(({ usage }) => usage.cacheRead)
-  const cacheWriteTokens = sum(({ usage }) => usage.cacheWrite)
-  const inputTokens = sum(({ usage }) => usage.input) + cacheReadTokens + cacheWriteTokens
-  const outputTokens = sum(({ usage }) => usage.output)
-
-  if (inputTokens + outputTokens === 0) {
-    return undefined
-  }
-
-  const first = retriedFirst ? undefined : responses[0]?.timing
+const generationRate = (responses: ReadonlyArray<Response>) => {
   let generationMs = 0
   let timedTokens = 0
 
@@ -40,12 +27,31 @@ const totals = ({ responses, retriedFirst }: Run): ThreadDetail['runUsage'] => {
     }
   }
 
+  return generationMs > 0
+    ? { tokensPerSecond: Math.round((timedTokens * 1000) / generationMs) }
+    : {}
+}
+
+const totals = ({ responses, retriedFirst }: Run): ThreadDetail['runUsage'] => {
+  const sum = (read: (response: Response) => number) =>
+    responses.reduce((total, response) => total + read(response), 0)
+
+  const cacheReadTokens = sum(({ usage }) => usage.cacheRead)
+  const cacheWriteTokens = sum(({ usage }) => usage.cacheWrite)
+  const inputTokens = sum(({ usage }) => usage.input) + cacheReadTokens + cacheWriteTokens
+  const outputTokens = sum(({ usage }) => usage.output)
+  const first = retriedFirst ? undefined : responses[0]?.timing
+
+  if (inputTokens + outputTokens === 0) {
+    return first && { timeToFirstTokenMs: first.timeToFirstTokenMs }
+  }
+
   return {
     inputTokens,
     outputTokens,
     cacheReadTokens,
     cacheWriteTokens,
-    ...(generationMs > 0 && { tokensPerSecond: Math.round((timedTokens * 1000) / generationMs) }),
+    ...generationRate(responses),
     ...(first && { timeToFirstTokenMs: first.timeToFirstTokenMs }),
   }
 }
