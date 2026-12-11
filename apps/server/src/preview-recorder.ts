@@ -11,6 +11,18 @@ import type { Schema } from 'effect'
 
 const completed: ToolOutcome = { _tag: 'Completed', content: '' }
 
+export const withPreviewUsage = (
+  events: ReadonlyArray<ThreadEvent>,
+  sample = {
+    usage: { input: 5600, output: 3240, cacheRead: 77_400, cacheWrite: 1200 },
+    timing: { timeToFirstTokenMs: 480, generationMs: 39_500 },
+  },
+) => {
+  const first = events.find((event) => event._tag === 'ResponseEnded')
+
+  return events.map((event) => (event === first ? { ...first, ...sample } : event))
+}
+
 export const exited = (code: number): ToolOutcome => ({
   _tag: 'Completed',
   content: { exit_code: code, output: '' },

@@ -34,7 +34,7 @@ import {
   ProviderName,
   ProviderUsage,
 } from './provider-account.ts'
-import { MeterPercent, Quota } from './provider-quota.ts'
+import { Quota } from './provider-quota.ts'
 import { QuestionReply, Questions } from './question.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import {
@@ -45,6 +45,7 @@ import {
   ThreadSequence,
 } from './thread-event.ts'
 import { inputContent, SubmitThreadInput } from './thread-input.ts'
+import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { WorkspaceError } from './workspace-error.ts'
@@ -138,6 +139,7 @@ const TimelineEntry = Schema.TaggedUnion({
     role: Schema.Literals(['User', 'Assistant']),
     text: Schema.String,
     final: Schema.optionalKey(Schema.Literal(true)),
+    runUsage: Schema.optionalKey(RunUsage),
     attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
     mentions: Schema.optionalKey(Schema.Array(Mention)),
     sentAt: RecordedAt,
@@ -183,12 +185,11 @@ export const ThreadDetail = Schema.Struct({
   sequence: Schema.Natural,
   runId: Schema.optionalKey(RunId),
   runStartedAt: RecordedAt,
+  runUsage: Schema.optionalKey(RunUsage),
   stopSequence: Schema.optionalKey(ThreadSequence),
   failure: Schema.optionalKey(ThreadFailure),
   pendingQuestion: Schema.optionalKey(PendingQuestion),
-  meters: Schema.optionalKey(
-    Schema.Struct({ context: Schema.optionalKey(MeterPercent), quota: Schema.optionalKey(Quota) }),
-  ),
+  meters: Schema.optionalKey(ThreadMeters),
 })
 
 export type ThreadDetail = typeof ThreadDetail.Type

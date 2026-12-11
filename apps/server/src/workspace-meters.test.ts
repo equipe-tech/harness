@@ -5,7 +5,7 @@ import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 
-import { contextPercent } from './workspace-meters.ts'
+import { contextMeter } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
 test('counts the delegate tool in the context estimate of a coordinator only', () => {
@@ -43,8 +43,8 @@ test('counts the delegate tool in the context estimate of a coordinator only', (
   const row = { model: 'stub', systemPrompt: '' }
 
   expect([
-    contextPercent({ ...row, coordinator: null }, history, sources),
-    contextPercent({ ...row, coordinator: ThreadId.make('coordinator') }, history, sources),
+    contextMeter({ ...row, coordinator: null }, history, sources)?.context,
+    contextMeter({ ...row, coordinator: ThreadId.make('coordinator') }, history, sources)?.context,
   ]).toEqual([61, 37])
 })
 
@@ -81,6 +81,6 @@ test('measures the context of a large-window model against its compaction window
   ]
 
   expect(
-    contextPercent({ model: 'large', systemPrompt: '', coordinator: null }, history, sources),
-  ).toBe(50)
+    contextMeter({ model: 'large', systemPrompt: '', coordinator: null }, history, sources),
+  ).toEqual({ context: 50, contextSize: { tokens: 250_003, window: 500_000 } })
 })

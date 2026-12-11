@@ -444,6 +444,11 @@ test('keeps the latest observed quotas across responses without quota data', asy
   expect(runs.map(({ first }) => first.provider)).toEqual(['Codex', 'Claude'])
   expect(runs.map(({ later }) => later.meters?.context)).toEqual([8, 6])
 
+  expect(runs.map(({ later }) => later.runUsage)).toEqual([
+    { inputTokens: 20_000, outputTokens: 9, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    { inputTokens: 10_008, outputTokens: 9, cacheReadTokens: 5, cacheWriteTokens: 3 },
+  ])
+
   for (const { before, first, later, history, model } of runs) {
     const capability = models.find(({ id }) => id === model)
 
@@ -463,6 +468,11 @@ test('keeps the latest observed quotas across responses without quota data', asy
     expect(context).toBeGreaterThan(0)
     expect(before.meters).toBeUndefined()
     expect(first.meters?.quota).toEqual(expected[first.provider])
-    expect(later.meters).toEqual({ context, quota: expected[later.provider] })
+
+    expect(later.meters).toEqual({
+      context,
+      contextSize: { tokens, window: compactionWindow(capability) },
+      quota: expected[later.provider],
+    })
   }
 })

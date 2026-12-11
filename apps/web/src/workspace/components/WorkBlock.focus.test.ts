@@ -18,6 +18,24 @@ beforeAll(async () => {
   fixture = await bundle.text()
 })
 
+test('keeps keyboard focus on the work block when a single tool replaces its summary', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
+
+  await page.navigate('data:text/html,<title>Single tool focus</title><body data-single>')
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  await page.press('Tab')
+
+  expect(await page.evaluate("document.activeElement.matches('.work-summary')")).toBe(true)
+
+  await page.evaluate("document.querySelector('#close-work').click()")
+
+  expect(await page.evaluate("document.activeElement.matches('.work:has(.work-single)')")).toBe(
+    true,
+  )
+})
+
 test.each([
   { keys: ['Enter'], focused: '.work-range', expected: '.work-summary', expanded: 'true' },
   { keys: [], focused: '.work-range', expected: '.work-summary', expanded: 'false' },

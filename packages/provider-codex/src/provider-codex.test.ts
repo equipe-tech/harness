@@ -579,6 +579,89 @@ const refreshScenario = (retry: Response, replacement = renewedToken) => {
   return { respond, requests, grants }
 }
 
+const timedResponse = (first: string, last = terminal) =>
+  execute(
+    Effect.gen(function* () {
+      const frames = yield* Queue.unbounded<string>()
+
+      const body = yield* Stream.fromQueue(frames).pipe(
+        Stream.encodeText,
+        Stream.toReadableStreamEffect(),
+      )
+
+      const retry = sse(body)
+
+      retry.headers.set('x-codex-primary-used-percent', '5')
+
+      retry.headers.set('x-codex-primary-window-minutes', '300')
+
+      retry.headers.set('x-codex-primary-reset-at', '7200')
+
+      const { respond } = refreshScenario(retry)
+
+      const backend = backendLayer((incoming) =>
+        TestClock.adjust('20 millis').pipe(Effect.andThen(respond(incoming))),
+      )
+
+      return yield* Stream.unwrap(
+        Effect.map(ModelProvider, (provider) =>
+          provider.stream({ ...request, account: Option.none() }),
+        ),
+      ).pipe(
+        Stream.tap((event) => {
+          switch (event._tag) {
+            case 'QuotaObserved':
+              return TestClock.adjust('13 millis').pipe(Effect.andThen(Queue.offer(frames, first)))
+            case 'ItemClosed':
+              return TestClock.adjust('45 millis').pipe(Effect.andThen(Queue.offer(frames, last)))
+            default:
+              return Effect.void
+          }
+        }),
+        Stream.runCollect,
+        Effect.provide(backend),
+      )
+    }),
+  )
+
+test('times text from the first delta even when another item streams later', async () => {
+  const events = await timedResponse(
+    text('one') + message('one'),
+    text('two') + message('two') + terminal,
+  )
+
+  expect(events.at(-1)).toMatchObject({
+    _tag: 'ResponseEnded',
+    timing: { timeToFirstTokenMs: 33, generationMs: 45 },
+  })
+})
+
+test.each([
+  'response.reasoning_summary_text.delta',
+  'response.function_call_arguments.delta',
+  'response.custom_tool_call_input.delta',
+])('times %s on the successful attempt without exposing it as text', async (type) => {
+  const events = await timedResponse(frame(type, { delta: 'x' }) + call('a', '{}'))
+
+  expect(events).toMatchObject([
+    { _tag: 'AccountBound' },
+    { _tag: 'QuotaObserved' },
+    { _tag: 'ItemClosed' },
+    { _tag: 'ResponseEnded', timing: { timeToFirstTokenMs: 33, generationMs: 45 } },
+  ])
+})
+
+test.each([
+  ['only a closed item', message('ok')],
+  ['an empty delta', text('') + message('ok')],
+  ['a buffered response', text('ok') + message('ok') + terminal],
+])('omits timing for %s despite time spent consuming the item', async (_name, first) => {
+  const events = await timedResponse(first)
+
+  expect(events.at(-1)).toMatchObject({ _tag: 'ResponseEnded' })
+  expect(events.at(-1)).not.toHaveProperty('timing')
+})
+
 test('refreshes a still-valid credential on HTTP 401 and replays the same request', async () => {
   const { respond, requests, grants } = refreshScenario(sse(terminal))
 

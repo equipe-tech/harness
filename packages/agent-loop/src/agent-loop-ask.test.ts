@@ -28,7 +28,7 @@ const firstResponse = () =>
     }),
     toolCall('ask', 'ask-size', { questions: [{ question: 'Which size?' }] }),
     toolCall('exec', 'sample', { code: 'await tools.sample({})' }),
-    responseEnded('ToolUse'),
+    { ...responseEnded('ToolUse'), timing: { timeToFirstTokenMs: 37, generationMs: 215 } },
   )
 
 test('parks one question, finishes sibling tools, and submits the answer once to the same run', async () => {
@@ -51,6 +51,10 @@ test('parks one question, finishes sibling tools, and submits the answer once to
 
       expect(yield* store.read(thread)).toEqual(
         expect.arrayContaining([
+          expect.objectContaining({
+            _tag: 'ResponseEnded',
+            timing: { timeToFirstTokenMs: 37, generationMs: 215 },
+          }),
           expect.objectContaining({
             _tag: 'QuestionAsked',
             toolCallId: 'ask-color',

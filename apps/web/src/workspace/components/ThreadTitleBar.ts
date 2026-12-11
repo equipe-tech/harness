@@ -3,7 +3,7 @@ import type { Html } from 'effect/ui/html'
 
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
-import { usageMeter } from './UsageMeter.ts'
+import { ThreadUsage } from './ThreadUsage.ts'
 
 type TitleBar = {
   readonly title: string
@@ -14,14 +14,22 @@ type TitleBar = {
 const location = (detail: ThreadDetail | undefined) =>
   [detail?.projectName, detail?.branch, detail?.host].filter(Boolean).join(' · ')
 
-const usage = <M>(h: Html.H<M>, meters: ThreadDetail['meters']) =>
-  meters &&
-  h.div
-    .class('metrics')
-    .children(
-      meters.context !== undefined && usageMeter(h, 'Context', meters.context),
-      meters.quota && usageMeter(h, 'Quota', meters.quota.usedPercent),
-    )
+const usage = <M>(h: Html.H<M>, detail: ThreadDetail | undefined) => {
+  const meters = detail?.meters
+
+  if (!meters) {
+    return undefined
+  }
+
+  return ThreadUsage(h, {
+    key: `usage-${detail.id}`,
+    props: {
+      ...(detail.runUsage && { runUsage: detail.runUsage }),
+      meters,
+      running: detail.status === 'Running' || detail.status === 'Waiting',
+    },
+  })
+}
 
 export const threadTitleBar = <M>(h: Html.H<M>, { title, summary, detail }: TitleBar) => {
   const status = detail?.status ?? summary?.status
@@ -43,6 +51,6 @@ export const threadTitleBar = <M>(h: Html.H<M>, { title, summary, detail }: Titl
         where &&
           h.span.class('title-where truncate').attrs({ title: detail?.project }).children(where),
       ),
-    usage(h, detail?.meters),
+    usage(h, detail),
   ]
 }

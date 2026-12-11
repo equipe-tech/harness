@@ -140,7 +140,7 @@ const makeProvider = Effect.gen(function* () {
   ) {
     const { key, body } = request
 
-    const response = yield* HttpClientRequest.post(endpoint).pipe(
+    const post = HttpClientRequest.post(endpoint).pipe(
       HttpClientRequest.bearerToken(access.accessToken),
       HttpClientRequest.setHeaders({
         'chatgpt-account-id': access.accountId,
@@ -152,7 +152,11 @@ const makeProvider = Effect.gen(function* () {
         'x-client-request-id': key,
       }),
       HttpClientRequest.bodyJsonUnsafe(body),
-      client.execute,
+    )
+
+    const startedAt = yield* Clock.monotonicTimeNanos
+
+    const response = yield* client.execute(post).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'error' }),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.timeout(httpDeadline),
@@ -175,7 +179,7 @@ const makeProvider = Effect.gen(function* () {
       response.status === 401
         ? Stream.fail(new Unauthorized({ response }))
         : response.status === 200
-          ? responsesStream(response, body.model, hasImages)
+          ? responsesStream(response, body.model, hasImages, startedAt)
           : Stream.fromEffect(rejectResponse(response, hasImages))
 
     return Stream.concat(quota, output)

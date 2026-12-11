@@ -314,9 +314,10 @@ export const streamEpisode = (
   previous: ToolExchange | undefined,
   checkBilling: Effect.Effect<void, ProviderError>,
   park: (items: ReadonlyArray<ResponseItem>, held: ToolExchange | undefined) => Effect.Effect<void>,
+  startedAt: bigint,
   hasImages = false,
 ) => {
-  let response = startResponse()
+  let response = startResponse(startedAt)
   let candidate: ResponseEnd | undefined
   let hasClaim = false
   let pending = previous
@@ -447,7 +448,7 @@ export const streamEpisode = (
       )
     }
 
-    return finish(candidate ?? endResponse(response, readUsage(result.usage)))
+    return finish(candidate ?? endResponse(response, result.receivedAt, readUsage(result.usage)))
   }
 
   const handle = (

@@ -1,0 +1,111 @@
+import { projectThreadRun } from '@harness/agent-loop/thread-status'
+import type { ResponseId, RunId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+
+type Response = Extract<ThreadEvent, { _tag: 'ResponseEnded' }>
+
+type Item = Extract<ThreadEvent, { _tag: 'ItemCompleted' }>
+
+type Run = {
+  ended?: ResponseId
+  final?: ResponseId
+  lastText?: number
+  readonly responses: Array<Response>
+}
+
+const totals = (responses: ReadonlyArray<Response>): ThreadDetail['runUsage'] => {
+  const sum = (read: (response: Response) => number) =>
+    responses.reduce((total, response) => total + read(response), 0)
+
+  const cacheReadTokens = sum(({ usage }) => usage.cacheRead)
+  const cacheWriteTokens = sum(({ usage }) => usage.cacheWrite)
+  const inputTokens = sum(({ usage }) => usage.input) + cacheReadTokens + cacheWriteTokens
+  const outputTokens = sum(({ usage }) => usage.output)
+
+  if (inputTokens + outputTokens === 0) {
+    return undefined
+  }
+
+  const first = responses[0]?.timing
+  let generationMs = 0
+  let timedTokens = 0
+
+  for (const { usage, timing } of responses) {
+    if (timing && timing.generationMs > 0 && usage.output > 0) {
+      generationMs += timing.generationMs
+
+      timedTokens += usage.output
+    }
+  }
+
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    ...(generationMs > 0 && { tokensPerSecond: Math.round((timedTokens * 1000) / generationMs) }),
+    ...(first && { timeToFirstTokenMs: first.timeToFirstTokenMs }),
+  }
+}
+
+const responseEvent = (event: ThreadEvent) =>
+  event._tag === 'ResponseEnded' ||
+  event._tag === 'ItemCompleted' ||
+  event._tag === 'ResponseRetryScheduled' ||
+  event._tag === 'RunEnded'
+
+const collectRuns = (history: ReadonlyArray<ThreadEvent>) => {
+  const runs = new Map<RunId, Run>()
+
+  for (const event of history) {
+    if (!responseEvent(event)) {
+      continue
+    }
+
+    const run: Run = runs.get(event.runId) ?? { responses: [] }
+
+    if (event._tag === 'ResponseEnded') {
+      run.responses.push(event)
+
+      run.ended = event.responseId
+    } else if (event._tag === 'RunEnded') {
+      if (run.ended && event.failure === undefined) {
+        run.final = run.ended
+      }
+    } else {
+      delete run.ended
+
+      if (event._tag === 'ItemCompleted' && event.item._tag === 'AssistantText') {
+        run.lastText = event.sequence
+      }
+    }
+
+    runs.set(event.runId, run)
+  }
+
+  return runs
+}
+
+export const projectResponses = (history: ReadonlyArray<ThreadEvent>) => {
+  const { lastRunId } = projectThreadRun(history)
+  const runs = collectRuns(history)
+  const usage = new Map(Array.from(runs, ([id, run]) => [id, totals(run.responses)]))
+
+  const answer = ({ runId, responseId, sequence }: Item) => {
+    const run = runs.get(runId)
+
+    if (run?.final !== responseId) {
+      return {}
+    }
+
+    const runUsage = usage.get(runId)
+
+    return {
+      final: true as const,
+      ...(runUsage && sequence === run.lastText && { runUsage }),
+    }
+  }
+
+  return { answer, runUsage: lastRunId === undefined ? undefined : usage.get(lastRunId) }
+}

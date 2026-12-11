@@ -1,4 +1,4 @@
-import { ProviderError } from '@harness/agent-loop/model-provider'
+import { ProviderError, timestampProviderBatch } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { Cause, FileSystem } from 'effect'
 import { Effect, Exit, Fiber, Option, Queue, Scope, Stream } from 'effect'
@@ -109,7 +109,8 @@ export const startProcess = Effect.fnUntraced(function* (
       Stream.mapError((error) =>
         transportFailed(`Could not read Claude CLI stdout (${error.reason._tag}).`),
       ),
-      Stream.mapEffect(decodeLine),
+      Stream.mapArrayEffect(timestampProviderBatch),
+      Stream.mapEffect(({ value, receivedAt }) => decodeLine(value, receivedAt)),
       Stream.runForEach((message) => {
         observe(message)
 

@@ -13,6 +13,7 @@ import { previewCases } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
 import { previewDossier, previewDossierWorker } from './preview-dossier.ts'
 import { previewImageBytes } from './preview-images.ts'
+import { withPreviewUsage } from './preview-recorder.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { WorkspaceReader } from './workspace.ts'
@@ -51,7 +52,7 @@ const cases = [
   previewDossierWorker(previewTime),
 ]
 
-const dossierEvents = previewDossier(previewTime)
+const dossierEvents = withPreviewUsage(previewDossier(previewTime))
 
 const threads = [
   dossier,
@@ -165,6 +166,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
       ...projectWorkers(found.events),
       sequence: found.events.length,
       ...found.detail,
+      ...(found.detail?.meters && { meters: { ...found.detail.meters, quota: previewQuota } }),
     }
   }
 
@@ -196,7 +198,11 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
         runStartedAt: previewTime - 2 * 60 * 1000,
         branch: 'fix/dossier-progress',
         draft: 'Also cover the case where the draft is newer than the saved progress',
-        meters: { context: 38, quota: previewQuota },
+        meters: {
+          context: 38,
+          contextSize: { tokens: 76_000, window: 200_000 },
+          quota: previewQuota,
+        },
       }
     : threadDetail
 }

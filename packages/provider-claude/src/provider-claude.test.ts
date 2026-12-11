@@ -389,7 +389,7 @@ describe('responses and tool handoffs', () => {
 
   beforeAll(async () => {
     const results = await Promise.all([
-      run(read('think')),
+      run(read('think').pipe(Effect.provide(TestClock.layer()))),
       run(heldScenario),
       run(multipleCalls('parallel')),
       run(multipleCalls('serial')),
@@ -657,7 +657,10 @@ describe('usage credits', () => {
   beforeAll(async () => {
     const results = await Promise.all([
       run(read('credits').pipe(Effect.flip)),
-      run(read('credits'), stubLayer({ allowUsageCredits: true })),
+      run(
+        read('credits').pipe(Effect.provide(TestClock.layer())),
+        stubLayer({ allowUsageCredits: true }),
+      ),
       run(freshCredits),
       parkedHandoffFrame({ isUsingOverage: true }),
     ])

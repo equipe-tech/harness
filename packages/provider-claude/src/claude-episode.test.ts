@@ -33,6 +33,7 @@ beforeAll(async () => {
         undefined,
         Effect.void,
         () => Effect.void,
+        0n,
       ).pipe(Stream.runDrain, Effect.flip, Effect.forkChild)
 
       yield* Queue.take(pulls)
@@ -60,6 +61,7 @@ const failedEpisode = (fields: Record<string, string | number | null>) => {
   const child: ClaudeProcess = {
     read: decodeLine(
       JSON.stringify({ type: 'result', subtype: 'success', is_error: true, ...fields }),
+      0n,
     ),
     write: () => Effect.void,
     isRunning: Effect.succeed(true),
@@ -74,6 +76,7 @@ const failedEpisode = (fields: Record<string, string | number | null>) => {
       undefined,
       Effect.void,
       () => Effect.void,
+      0n,
     ).pipe(Stream.runDrain, Effect.flip),
   )
 }
@@ -195,15 +198,14 @@ test('makes bidirectional controls visible in CLI failure details', async () => 
 })
 
 const replay = async (frames: ReadonlyArray<Schema.Json>) => {
-  const lines = frames.map((frame) => JSON.stringify(frame))
+  const lines = frames.map((frame, index) =>
+    decodeLine(JSON.stringify(frame), BigInt(110 + index * 10) * 1_000_000n),
+  )
+
   const events: Array<ProviderEvent> = []
 
   const child: ClaudeProcess = {
-    read: Effect.suspend(() => {
-      const line = lines.shift()
-
-      return line === undefined ? Effect.never : decodeLine(line)
-    }),
+    read: Effect.suspend(() => lines.shift() ?? Effect.never),
     write: () => Effect.void,
     isRunning: Effect.succeed(true),
     close: Effect.void,
@@ -217,6 +219,7 @@ const replay = async (frames: ReadonlyArray<Schema.Json>) => {
       undefined,
       Effect.void,
       () => Effect.void,
+      100_000_000n,
     ).pipe(
       Stream.runForEach((event) => Effect.sync(() => events.push(event))),
       Effect.result,
@@ -227,6 +230,40 @@ const replay = async (frames: ReadonlyArray<Schema.Json>) => {
 }
 
 const api = (event: Schema.Json) => ({ type: 'stream_event', event })
+
+test('times thinking from the first nonempty delta through message stop, not the later CLI result', async () => {
+  const { events } = await replay([
+    { type: 'rate_limit_event' },
+    api({ type: 'message_start' }),
+    api({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } }),
+    api({ type: 'content_block_delta', index: 0, delta: { thinking: '' } }),
+    api({ type: 'content_block_delta', index: 0, delta: { thinking: 'plan' } }),
+    api({ type: 'content_block_delta', index: 0, delta: { signature: 'signed' } }),
+    api({ type: 'content_block_stop', index: 0 }),
+    api({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }),
+    api({ type: 'message_stop' }),
+    { type: 'result', subtype: 'success' },
+  ])
+
+  expect(events.at(-1)).toMatchObject({
+    _tag: 'ResponseEnded',
+    timing: { timeToFirstTokenMs: 50, generationMs: 40 },
+  })
+})
+
+test('does not time a Claude answer delivered whole at block start', async () => {
+  const { events } = await replay([
+    api({ type: 'message_start' }),
+    api({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'Done' } }),
+    api({ type: 'content_block_stop', index: 0 }),
+    api({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }),
+    api({ type: 'message_stop' }),
+    { type: 'result', subtype: 'success', result: 'Done' },
+  ])
+
+  expect(events.at(-1)).toMatchObject({ _tag: 'ResponseEnded' })
+  expect(events.at(-1)).not.toHaveProperty('timing')
+})
 
 const cutStop = {
   type: 'stream_event',

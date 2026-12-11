@@ -2,7 +2,7 @@ import type { Question } from '@harness/contracts/question'
 import type { RunFailure } from '@harness/contracts/thread-event'
 
 import { previewImage } from './preview-images.ts'
-import { exited, record } from './preview-recorder.ts'
+import { exited, record, withPreviewUsage } from './preview-recorder.ts'
 import type { PreviewCase } from './preview-recorder.ts'
 
 const request = 'Invoices drift by a cent on multi-line orders. Round once, after tax.'
@@ -130,6 +130,12 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
   const awaiting = record('awaiting', now - 3000).input(request)
 
   const working = investigate('working', now - 83_000)
+    .call('read', { path: 'src/billing/tax.ts' })
+    .after(0.084)
+    .finish()
+    .call('read', { path: 'src/billing/rounding.ts' })
+    .after(0.037)
+    .finish()
     .call('files', { glob: 'src/billing/**/*.test.ts' })
     .after(1)
     .finish()
@@ -324,21 +330,40 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
       id: 'case-working',
       title: 'Working',
       status: 'Running',
-      events: working.events,
-      detail: { runId: working.runId, runStartedAt: now - 83_000 },
+      events: withPreviewUsage(working.events, {
+        usage: { input: 5160, output: 2180, cacheRead: 35_800, cacheWrite: 1640 },
+        timing: { timeToFirstTokenMs: 640, generationMs: 28_680 },
+      }),
+      detail: {
+        runId: working.runId,
+        runStartedAt: now - 83_000,
+        meters: { context: 14, contextSize: { tokens: 28_000, window: 200_000 } },
+      },
     },
     {
       id: 'case-streaming',
       title: 'Streaming the reply',
       status: 'Running',
-      events: streaming.events,
+      events: withPreviewUsage(streaming.events, {
+        usage: { input: 2610, output: 816, cacheRead: 8900, cacheWrite: 940 },
+        timing: { timeToFirstTokenMs: 320, generationMs: 8680 },
+      }),
       detail: {
         runId: streaming.runId,
         runStartedAt: now - 41_000,
+        meters: { context: 5, contextSize: { tokens: 10_000, window: 200_000 } },
         streaming: 'The total now rounds once, after tax. I am',
       },
     },
-    { id: 'case-worked', title: 'Worked', status: 'Done', events: worked.events },
+    {
+      id: 'case-worked',
+      title: 'Worked',
+      status: 'Done',
+      events: withPreviewUsage(worked.events),
+      detail: {
+        meters: { context: 7, contextSize: { tokens: 14_000, window: 200_000 } },
+      },
+    },
     { id: 'case-narrated', title: 'Narrated mid-run', status: 'Done', events: narrated.events },
     { id: 'case-code-mode', title: 'Code mode cell', status: 'Done', events: codeMode.events },
     {

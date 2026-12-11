@@ -301,6 +301,8 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
         )
       : yield* start
 
+    const startedAt = yield* Clock.monotonicTimeNanos
+
     const park = (items: Parameters<typeof acknowledge>[2], held: typeof exchange | undefined) =>
       sessions
         .park(threadId, {
@@ -323,6 +325,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       continuing?.parked.held,
       checkRunBilling,
       park,
+      startedAt,
       hasRequestImages(request.messages),
     )
 
