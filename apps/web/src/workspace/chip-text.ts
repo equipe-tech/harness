@@ -187,23 +187,32 @@ export const withoutChips = <T>(value: ChipText<T>, drop: (target: T) => boolean
 export const restoredChips = <T>(
   current: ChipText<T>,
   restored: ChipText<T>,
-  renewed: ((target: T) => T) | undefined,
+  renewed: (target: T) => T | undefined,
 ): ChipText<T> => {
   const present = new Set(current.mentions.map(({ target }) => target))
-  const arrived = (target: T) => !present.has(target)
 
-  if (!restored.mentions.some(({ target }) => arrived(target))) {
+  const renewals = new Map(
+    restored.mentions.flatMap(({ target }) =>
+      present.has(target) ? [] : [[target, renewed(target)] as const],
+    ),
+  )
+
+  if (renewals.size === 0) {
     return restored
   }
 
-  return renewed === undefined
-    ? withoutChips(restored, arrived)
-    : {
-        ...restored,
-        mentions: restored.mentions.map((chip) =>
-          arrived(chip.target) ? { ...chip, target: renewed(chip.target) } : chip,
-        ),
-      }
+  const kept = withoutChips(
+    restored,
+    (target) => renewals.has(target) && renewals.get(target) === undefined,
+  )
+
+  return {
+    ...kept,
+    mentions: kept.mentions.map((chip) => ({
+      ...chip,
+      target: renewals.get(chip.target) ?? chip.target,
+    })),
+  }
 }
 
 type Edge = { readonly near: number; readonly far: number }

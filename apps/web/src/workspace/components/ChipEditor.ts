@@ -4,12 +4,13 @@ import type { Html } from 'effect/ui/html'
 
 import { iconElement, providerIconElement } from '#components/Icon'
 
-import { ImageKey, pickedImages } from '../attachment-draft.ts'
+import { pickedImages } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
 import { attachComposerFocus } from '../composer-focus.ts'
 import type { Caret } from '../composer-trigger.ts'
 import { fileName } from '../file-mentions.ts'
+import { renewedChip } from '../image-chips.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
 import type { FieldDrawer } from './ComposerDrawer.ts'
 import { mentionChipClass, mentionThumbnailClass } from './MentionChip.ts'
@@ -98,13 +99,7 @@ export const ChipEditor = Mount.makeStream(
                     same: sameMessage,
                     chips: chipNodes(node.ownerDocument),
                     fileChips,
-                    renewed: (target) =>
-                      target._tag === 'Image'
-                        ? ChipTarget.Image({
-                            key: ImageKey.make(crypto.randomUUID()),
-                            file: target.file,
-                          })
-                        : target,
+                    renewed: renewedChip,
                     changed: (message, caret) =>
                       Queue.offerUnsafe(queue, { _tag: 'Edited', message, caret }),
                     moved: (caret) => Queue.offerUnsafe(queue, { _tag: 'Moved', caret }),
