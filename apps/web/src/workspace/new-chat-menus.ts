@@ -18,7 +18,9 @@ import type { ChosenModel } from './model-settings.ts'
 import {
   NewChatMessage,
   baseBranch,
+  canNameWorktree,
   isPath,
+  isWorktreeName,
   menuEvents,
   menuState,
   modelSettings,
@@ -165,15 +167,26 @@ const branchLabel = (checkout: ProjectCheckout, model: NewChatModel) => {
     return { label: worktree.branch ?? worktree.name, detail: 'worktree' }
   }
 
+  if (model.newWorktree && model.branchName !== null) {
+    return { label: model.branchName, detail: 'new branch' }
+  }
+
   const base = baseBranch(checkout, model) ?? 'detached'
 
-  return { label: base, detail: model.newWorktree ? 'new worktree' : undefined }
+  return { label: base, detail: model.newWorktree ? 'worktree base' : undefined }
 }
 
 export const branchMenu = (h: H, checkout: ProjectCheckout, model: NewChatModel) => {
   const state = menuState(model, 'Branch')
   const base = baseBranch(checkout, model)
+  const naming = canNameWorktree(model)
+  const placeholder = naming ? 'Search branches or name a new branch' : 'Search branches'
   const { label, detail } = branchLabel(checkout, model)
+
+  const exactName =
+    naming && isWorktreeName(state.search) && !checkout.branches.includes(state.search)
+      ? state.search
+      : null
 
   const items = [
     ...orderedBranches(checkout, base).map((branch) => ({
@@ -182,6 +195,18 @@ export const branchMenu = (h: H, checkout: ProjectCheckout, model: NewChatModel)
       group: 'branches',
     })),
     { value: 'worktree:new', label: 'New worktree', group: 'mode' },
+    ...(exactName !== null
+      ? [
+          {
+            value: 'name:exact',
+            label: `Name new branch: ${exactName}`,
+            group: 'mode',
+          },
+        ]
+      : []),
+    ...(naming && model.branchName !== null
+      ? [{ value: 'name:automatic', label: 'Use automatic branch name', group: 'mode' }]
+      : []),
     ...checkout.worktrees.map(({ path, name }) => ({
       value: `existing:${path}`,
       label: name,
@@ -206,13 +231,27 @@ export const branchMenu = (h: H, checkout: ProjectCheckout, model: NewChatModel)
       items,
       inputInPopup: true,
       autoHighlight: true,
-      placeholder: 'Search branches',
+      placeholder,
     },
-    onEmit: menuEvents('Branch', (value) => NewChatMessage.PickedCheckout({ value })),
+    onEmit: menuEvents('Branch', (value) => {
+      if (value === 'name:exact' && exactName !== null) {
+        return NewChatMessage.PickedBranchName({ name: exactName })
+      }
+
+      if (value === 'name:automatic') {
+        return NewChatMessage.PickedBranchName({ name: null })
+      }
+
+      return NewChatMessage.PickedCheckout({ value })
+    }),
     view: (combobox) =>
       h.div.class('selector-menu').children(
         combobox
-          .trigger(h.button.class('selector').attr('type', 'button'))
+          .trigger(
+            h.button
+              .class('selector')
+              .attrs({ type: 'button', 'aria-label': `Choose branch: ${label}` }),
+          )
           .children(
             ...contextLabel(h, 'branch', label, detail),
             combobox.icon(h.span.class('selector-chevron')).children(icon(h, 'chevronDown')),
@@ -224,7 +263,7 @@ export const branchMenu = (h: H, checkout: ProjectCheckout, model: NewChatModel)
               .children(
                 icon(h, 'search'),
                 combobox.input(
-                  h.input.attrs({ spellcheck: 'false', placeholder: 'Search branches' }),
+                  h.input.attrs({ spellcheck: 'false', placeholder, 'aria-label': placeholder }),
                 ),
               ),
             h.div.class('menu-divider'),

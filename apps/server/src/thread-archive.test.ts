@@ -152,8 +152,16 @@ test('archiving removes a clean worktree with its ignored files and unarchiving 
         const archive = yield* ThreadArchive
         const execution = yield* ThreadExecution
         const reader = yield* WorkspaceReader
-        const id = yield* create('Fix the login form', { _tag: 'NewWorktree', base: 'main' })
+
+        const id = yield* create('Fix the login form', {
+          _tag: 'NewWorktree',
+          base: 'main',
+          name: 'Fix/login.v2',
+        })
+
         const cwd = yield* cwdOf(id)
+
+        yield* git(project, ['tag', 'Fix/login.v2'])
 
         yield* fs.makeDirectory(join(cwd, 'node_modules'))
 
@@ -161,7 +169,7 @@ test('archiving removes a clean worktree with its ignored files and unarchiving 
 
         const outcome = yield* archive.archive(id)
         const removed = !(yield* fs.exists(cwd))
-        const branchKept = yield* branchExists(project, 'harness/fix-the-login-form')
+        const branchKept = yield* branchExists(project, 'Fix/login.v2')
         const listed = yield* reader.readWorkspace()
 
         const rejected = yield* execution
@@ -183,7 +191,7 @@ test('archiving removes a clean worktree with its ignored files and unarchiving 
   expect(observed.branchKept).toBe(true)
   expect(observed.listed.threads[0]?.archivedAt).toBeNumber()
   expect(observed.rejected).toMatchObject({ _tag: 'WorkspaceError', reason: 'Archived' })
-  expect(observed.restored).toEqual({ git: true, branch: 'harness/fix-the-login-form' })
+  expect(observed.restored).toEqual({ git: true, branch: 'Fix/login.v2' })
   expect(observed.reopened.threads[0]?.archivedAt).toBeUndefined()
 })
 

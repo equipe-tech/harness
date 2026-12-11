@@ -1,4 +1,9 @@
 import {
+  FolderPath,
+  ProjectNamingChange,
+  ProjectNamingSettings,
+} from '@harness/contracts/project-folders'
+import {
   ProjectChoice,
   ProjectDefaults,
   ProjectName,
@@ -7,6 +12,7 @@ import {
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 
+import { GetProjectNamingSettings } from '../queries/GetProjectNamingSettings.ts'
 import { ProjectsTag } from '../workspace/projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
 
@@ -51,6 +57,31 @@ export class RemoveProject extends Command.Service<RemoveProject>()('projects/Re
       const client = yield* WorkspaceClient
 
       return ({ path }) => client.RemoveProject({ path }).pipe(Effect.mapError(workspaceFailure))
+    }),
+  )
+}
+
+export class UpdateProjectNamingSetting extends Command.Service<UpdateProjectNamingSetting>()(
+  'projects/UpdateProjectNamingSetting',
+  {
+    args: { project: FolderPath, change: ProjectNamingChange },
+    success: ProjectNamingSettings,
+    error: WorkspaceError,
+    optimistic: ({ project, change }) => [
+      GetProjectNamingSettings.patch({ project }, (settings) => ({
+        ...settings,
+        [change.field]: change.value,
+      })),
+    ],
+    writes: (settings, { project }) => [GetProjectNamingSettings.set({ project }, settings)],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return (args) =>
+        client.UpdateProjectNamingSetting(args).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }

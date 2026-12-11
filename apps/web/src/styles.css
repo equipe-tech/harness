@@ -4378,6 +4378,13 @@ textarea:focus-visible {
 .settings-select-menu {
   width: 144px;
 }
+.naming-model-row .settings-select-trigger,
+.naming-model-row .settings-select-menu {
+  width: min(208px, 50vw);
+}
+.naming-model-row .settings-select-menu {
+  overflow-y: auto;
+}
 
 .settings-row-end {
   justify-content: flex-end;

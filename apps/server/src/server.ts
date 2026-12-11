@@ -30,6 +30,7 @@ import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
 import { ProjectCreation } from './project-creation.ts'
 import type { ProjectFolders } from './project-folders.ts'
+import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -173,6 +174,7 @@ type ServeOptions = {
   readonly sessionKey?: Uint8Array
   readonly workspace: Layer.Layer<WorkspaceReader>
   readonly folders: Layer.Layer<ProjectFolders>
+  readonly naming?: Layer.Layer<ProjectNamingStore>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
   readonly creation?: Layer.Layer<ThreadCreation, never, ThreadExecution>
@@ -197,6 +199,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     archive: choose(options.archive, ThreadArchive.readOnly),
     deletion: choose(options.deletion, ThreadDeletion.readOnly),
     organization: choose(options.organization, ThreadOrganization.readOnly),
+    naming: choose(options.naming, ProjectNamingStore.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
     repositories:
@@ -258,6 +261,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         archive,
         deletion,
         layers.organization,
+        layers.naming,
         accounts,
         github,
         repositories,

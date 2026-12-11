@@ -8,6 +8,7 @@ import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
+import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -25,6 +26,7 @@ export const workspaceHandlers = (live: boolean) =>
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
         const folders = yield* ProjectFolders
+        const naming = yield* ProjectNamingStore
         const creation = yield* ThreadCreation
         const archive = yield* ThreadArchive
         const deletion = yield* ThreadDeletion
@@ -39,6 +41,15 @@ export const workspaceHandlers = (live: boolean) =>
           Effect.sync(() => execution.changes.publish(id, 'Durable'))
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
+
+        const inProject = (project: string) =>
+          folders.list.pipe(
+            Effect.flatMap((projects) =>
+              projects.some(({ path }) => path === project)
+                ? Effect.void
+                : Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
+            ),
+          )
 
         return {
           GetThread: reader.GetThread,
@@ -93,6 +104,23 @@ export const workspaceHandlers = (live: boolean) =>
             ? ({ path }) => folders.remove(path).pipe(Effect.tap(published))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           GetProjectDefaults: () => folders.defaults,
+          GetProjectNamingSettings: ({ project }) =>
+            inProject(project).pipe(Effect.andThen(naming.get(project))),
+          SetProjectNamingSettings: () =>
+            Effect.fail(new WorkspaceError({ reason: live ? 'InvalidSettings' : 'ReadOnly' })),
+          UpdateProjectNamingSetting: live
+            ? ({ project, change }) =>
+                Effect.gen(function* () {
+                  yield* inProject(project)
+
+                  const models =
+                    change.field === 'namingModel' && change.value !== null
+                      ? (yield* folders.newChat).models
+                      : []
+
+                  return yield* naming.update(project, change, models)
+                })
+            : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           SetDefaultFolder: live
             ? ({ path }) => folders.setDefaultFolder(path)
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
