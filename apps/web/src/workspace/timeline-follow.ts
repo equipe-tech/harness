@@ -56,6 +56,10 @@ export const followTimeline = (
 
   const grew = () => {
     if (!follow.following) {
+      if (!follow.held && isNearTimelineEnd(timeline)) {
+        settle(true)
+      }
+
       return
     }
 

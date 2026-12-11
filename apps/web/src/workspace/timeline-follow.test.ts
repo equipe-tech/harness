@@ -70,3 +70,17 @@ test('lets a turn navigator jump leave the end before growth can pin it back', (
 
   expect(view.scrollTop).toBe(995)
 })
+
+test('resumes following when a taller view brings a paused reader back to the end', () => {
+  const { view, follow, changes } = followed()
+
+  view.scrollTop = 400
+
+  follow.scrolled()
+
+  view.clientHeight = 1200
+
+  follow.resized()
+
+  expect(changes).toEqual(['Paused', 'Resumed'])
+})
