@@ -329,8 +329,8 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
         contextWindow: 500_000,
       },
       {
-        id: 'gpt-6.2-astra',
-        name: 'GPT-6.2 Astra',
+        id: 'gpt-6.3-astra',
+        name: 'GPT-6.3 Astra',
         provider: 'Codex' as const,
         thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
         speeds: ['standard', 'fast'],
