@@ -1,4 +1,4 @@
-import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Command, Component } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 
@@ -21,3 +21,13 @@ export const threadScene =
 
 export const issued = <A, E, R>(command: Command.Unmatched<A, E, R, 'Effect'>) =>
   command.pipe(Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }))
+
+export const threadDetail = (thread: ThreadSummary): ThreadDetail => ({
+  ...thread,
+  sequence: 0,
+  runStartedAt: null,
+  timeline: [],
+  model: 'gpt-6.2-sol',
+  thinking: 'medium',
+  speed: 'standard',
+})

@@ -65,3 +65,7 @@ The branch remains. Branch deletion and attachment garbage collection are outsid
 - [Thread archive service](../../../apps/server/src/thread-archive.ts)
 - [Worktree reclaim](../../../apps/server/src/worktree-reclaim.ts)
 - [T3 Code worktree cleanup at `0353e27`](https://github.com/pingdotgg/t3code/blob/0353e276be35d8ab1a84d0d009db8c5bb7388cdd/docs/user/project-settings.md)
+
+## Notes
+
+- 2026-12-10: Archiving the thread on screen now opens the next coordinator in the sidebar order, or New chat in its project, and an Undo notice offers unarchive. This browser behavior leaves the decision unchanged. The [thread archive](../ARCHITECTURE.md#a-thread-archive) section of the architecture describes it.

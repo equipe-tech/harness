@@ -88,6 +88,7 @@ export const savedDraftUpdates = {
       drafts: ({ [id]: _draft, ...drafts }) => drafts,
       unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
       archives: ({ [id]: _archive, ...archives }) => archives,
+      archiveNotice: (notice) => (notice?.id === id ? null : notice),
     }).run(removedDraft(id)),
   ),
   ElapsedDraftSaveDelay: AppDef.update('ElapsedDraftSaveDelay', ($) =>

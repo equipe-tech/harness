@@ -13,6 +13,8 @@ import { sourceButtons, sourcesMenu } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
 import type { InlineRename } from '../inline-rename.ts'
 import { projectGroups, searchMatches, sidebarLists, statusGroups } from '../sidebar-order.ts'
+import { archiveNotice } from './ThreadArchive.ts'
+import type { ArchiveNotice } from './ThreadArchive.ts'
 import { threadRow } from './ThreadRow.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
 
@@ -33,6 +35,7 @@ type SidebarState = ThreadRowState & {
   readonly noProjects: boolean
   readonly projectOptions: string | null
   readonly projectRename: InlineRename | null
+  readonly archiveNotice: ArchiveNotice | null
 }
 
 type Actions<M> = ThreadRowActions<M> & {
@@ -52,6 +55,7 @@ type Actions<M> = ThreadRowActions<M> & {
   readonly editedProjectName: (name: string) => M
   readonly submittedProjectName: M
   readonly cancelledProjectRename: M
+  readonly requestedArchiveUndo: M
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -291,6 +295,7 @@ export const sidebar = <M>(
       h.div
         .class('sidebar-footer')
         .children(
+          archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),
           h.button
             .class('shortcut')
             .attr('type', 'button')

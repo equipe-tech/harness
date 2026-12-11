@@ -13,6 +13,7 @@ import { composerThread } from './app-sheet.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { archiveNoticeSubscription } from './app-thread-archive.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
@@ -53,6 +54,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   threadStatusSubscription(queries.workspace),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),
+  archiveNoticeSubscription(model),
   Subscription.make(
     'thread-history',
     Stream.map(Stream.unwrap(Effect.service(ThreadHistory)), (id) =>
@@ -63,6 +65,9 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
     { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat({}) },
     ...escapeShortcut({ model, props, queries }),
+    ...(model.archiveNotice !== null && model.settings === null
+      ? [{ key: 'z', mod: true, shift: false, message: AppMessage.RequestedArchiveUndo() }]
+      : []),
     ...(model.deletion === null && model.projectSource === null
       ? threadSteps.map(({ key, step }) => ({
           key,
