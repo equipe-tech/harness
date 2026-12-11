@@ -42,7 +42,7 @@ import {
   uploadedChipImage,
   withChipsOfImages,
 } from '../image-chips.ts'
-import { emptyMessage, lengthNotice } from '../message-draft.ts'
+import { emptyMessage, withLengthNotice } from '../message-draft.ts'
 import {
   branchMenu,
   machineMenu,
@@ -256,10 +256,12 @@ const submit = () =>
   NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) })
 
 const composerNotice = (model: NewChatModel) =>
-  uploadFailureText(model.uploadErrors) ??
-  (model.error === null ? undefined : failureCopy[model.error]) ??
-  limitNotice(model) ??
-  lengthNotice(model.message)
+  withLengthNotice(
+    uploadFailureText(model.uploadErrors) ??
+      (model.error === null ? undefined : failureCopy[model.error]) ??
+      limitNotice(model),
+    model.message,
+  )
 
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)

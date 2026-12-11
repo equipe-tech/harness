@@ -50,7 +50,7 @@ const filled = (length: number): FieldChange => ({
 
 const notice = HtmlLocator.role('alert')
 
-test('warns in the thread composer while the draft holds the 10,000 character limit', () => {
+test('warns in the thread composer at the 10,000 character limit after the run failure', () => {
   threadScene(workspace)(failed)
     .expectMount(
       ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
@@ -59,7 +59,9 @@ test('warns in the thread composer while the draft holds the 10,000 character li
     .toHaveText('The run stopped before it finished.')
     .mounted(ChipEditor, filled(10_000))
     .expect(notice)
-    .toHaveText('Messages are limited to 10,000 characters. Text beyond that is not added.')
+    .toHaveText(
+      'The run stopped before it finished. Messages are limited to 10,000 characters. Text beyond that is not added.',
+    )
     .mounted(ChipEditor, filled(9999))
     .expect(notice)
     .toHaveText('The run stopped before it finished.')

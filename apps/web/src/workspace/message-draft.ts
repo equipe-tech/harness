@@ -35,7 +35,12 @@ export const sameMessage = Schema.toEquivalence(MessageDraft)
 
 const lengthLimit = threadInputLength.toLocaleString('en-US')
 
-export const lengthNotice = ({ text }: MessageDraft) =>
-  text.length >= threadInputLength
-    ? `Messages are limited to ${lengthLimit} characters. Text beyond that is not added.`
-    : undefined
+const lengthNotice = `Messages are limited to ${lengthLimit} characters. Text beyond that is not added.`
+
+export const withLengthNotice = (notice: string | undefined, { text }: MessageDraft) => {
+  if (text.length < threadInputLength) {
+    return notice
+  }
+
+  return notice === undefined ? lengthNotice : `${notice} ${lengthNotice}`
+}
