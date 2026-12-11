@@ -10,8 +10,8 @@ const speedCases = {
   solStandard: ['gpt-6.2-sol', 'standard'],
   solFast: ['gpt-6.2-sol', 'fast'],
   solUltrafast: ['gpt-6.2-sol', 'ultrafast'],
-  astraStandard: ['gpt-6.2-astra', 'standard'],
-  astraUltrafast: ['gpt-6.2-astra', 'ultrafast'],
+  astraStandard: ['gpt-6.3-astra', 'standard'],
+  astraUltrafast: ['gpt-6.3-astra', 'ultrafast'],
 } as const
 
 const { solStandard, solFast, solUltrafast, astraStandard, astraUltrafast } = speedCases
