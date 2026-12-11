@@ -1,9 +1,26 @@
 import { Schema } from 'effect'
 
+const WorktreeName = Schema.NonEmptyString.check(
+  Schema.isTrimmed(),
+  Schema.isPattern(/^[^ ~^:?*[\\\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+$/u),
+  Schema.makeFilter(
+    (name: string) =>
+      !name.startsWith('-') &&
+      name !== '@' &&
+      name !== 'HEAD' &&
+      !name.endsWith('.') &&
+      !name.includes('..') &&
+      !name.includes('@{') &&
+      name
+        .split('/')
+        .every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.lock')),
+  ),
+)
+
 export const Checkout = Schema.TaggedUnion({
   Current: {},
   Branch: { branch: Schema.NonEmptyString },
-  NewWorktree: { base: Schema.NonEmptyString },
+  NewWorktree: { base: Schema.NonEmptyString, name: Schema.optionalKey(WorktreeName) },
   Worktree: { path: Schema.NonEmptyString },
 })
 

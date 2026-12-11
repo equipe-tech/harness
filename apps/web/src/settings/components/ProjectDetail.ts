@@ -9,6 +9,7 @@ import { buttonClass } from '#components/Button'
 
 import { RemoveProject, RenameProject } from '../../projects/project-commands.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
+import { ProjectNamingSection } from './ProjectNamingSection.ts'
 
 const Reason = WorkspaceError.fields.reason
 
@@ -281,12 +282,16 @@ export const ProjectDetailNoDeps = Html.component({
   view: (h, model) => {
     const { project, live } = h.props
 
-    return h.div.children(
-      h.ul
-        .class('settings-rows')
-        .children(nameRow(h, model, project, live), folderRow(h, project), removeRow(h, live)),
-      removalDialog(h, model.removal, project),
-    )
+    return h.div
+      .class('settings-section')
+      .children(
+        h.ul
+          .class('settings-rows')
+          .children(nameRow(h, model, project, live), folderRow(h, project)),
+        ProjectNamingSection(h, { key: project.path, props: { live, project: project.path } }),
+        h.ul.class('settings-rows').children(removeRow(h, live)),
+        removalDialog(h, model.removal, project),
+      )
   },
 })
 

@@ -774,6 +774,7 @@ record({
   ].filter((key) => Object.hasOwn(process.env, key)),
   cacheTtl: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? '',
   configDirectory: process.env.CLAUDE_CONFIG_DIR ?? '',
+  launchArgs: process.argv.slice(2),
 })
 
 rpc(1, 'initialize')

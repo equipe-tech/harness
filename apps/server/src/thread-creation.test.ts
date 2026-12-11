@@ -80,6 +80,14 @@ const scenario = Effect.gen(function* () {
       speed: 'standard',
     }
 
+    const busyBranch = yield* creation
+      .create({
+        ...request,
+        inputId: InputId.make('branch-conflict'),
+        checkout: { ...request.checkout, name: 'feature/login' },
+      })
+      .pipe(Effect.flip)
+
     const id = yield* creation.create(request)
     const repeated = yield* creation.create(request)
     const stored = Option.getOrThrow(yield* threads.find(id))
@@ -120,6 +128,7 @@ const scenario = Effect.gen(function* () {
     const checkoutAfterPersonal = yield* readCheckout(project)
 
     return {
+      busyBranch,
       browsed,
       added,
       id,
@@ -162,6 +171,12 @@ test('creates a thread in a new worktree and keeps the project checkout', async 
   })
 
   expect(observed.added.path).toBe(observed.project)
+
+  expect(observed.busyBranch).toMatchObject({
+    _tag: 'WorkspaceError',
+    reason: 'BranchNameConflict',
+  })
+
   expect(observed.repeated).toBe(observed.id)
   expect(observed.stored.cwd).toBe(worktree)
   expect(observed.worktreeCheckout).toEqual({ git: true, branch: 'harness/fix-the-login-form' })

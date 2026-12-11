@@ -168,6 +168,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   QuestionAttachmentsUnsupported: 'Answer the pending question without attachments.',
   ReadOnly: 'The Harness server is read-only.',
   UncommittedChanges: 'The project has uncommitted changes.',
+  BranchNameConflict: 'An existing branch conflicts with the requested worktree branch name.',
   WorkerThread: 'A worker thread takes input only from its coordinator.',
   Archived: 'The thread was archived while the message was sent. Send it again.',
   OpenRun: 'The thread has an open run.',

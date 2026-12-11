@@ -77,10 +77,18 @@ Select an existing thread to send a message with its saved settings. Press Enter
 Select New chat to start a thread. Choose the project, branch, and machine below the message field:
 
 - Type `~/` or `/` in the project search to list folders on the server machine. Press Enter to add the highlighted folder.
-- Keep New worktree selected to work in a separate checkout under `~/.harness/worktrees/`.
+- Keep New worktree selected to work in a separate checkout under `~/.harness/worktrees/`. By default, Harness uses the project's naming rule. To override it, type an exact name such as `fix/login-timeout` in the branch chooser and select **Name new branch: fix/login-timeout**. Searching alone changes nothing. Reopen the chooser and select **Use automatic branch name** to reset. An existing branch is never overwritten.
 - Select another branch without New worktree to switch the project checkout. Harness refuses the switch if tracked files have changes.
 
 The browser and the CLI show the same threads. Either one can cancel a run that the other started. The preview never runs an agent.
+
+Under **Settings > Projects**, select the project and open **Naming**:
+
+- **Automatic thread titles** is on by default. Harness shows the first accepted message immediately, then asks for a short title in the message's language. Turning this off keeps the first line as the title. Renaming a thread yourself always takes precedence and never renames its branch.
+- **Branch naming** defaults to **First message**, which creates `harness/<slug>` without a naming request. Choose **Model suggestion** for English names such as `fix/login-timeout`. This asks the model before creating a new worktree; if no usable suggestion arrives, Harness falls back to the first message.
+- **Naming model** defaults to **Use conversation model**. Choose a model here to use it for both suggestions without changing the model that runs the conversation. Choosing another provider sends naming requests to that provider using one of its connected accounts. If the chosen model is no longer available, select a replacement or return to **Use conversation model**.
+
+Each enabled model suggestion sends up to 4,096 characters of the initial text to the selected provider, without attachments or tools. Changing these settings does not rename existing threads or branches.
 
 ## Everyday commands
 

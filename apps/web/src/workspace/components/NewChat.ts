@@ -54,6 +54,7 @@ import { newChatQueries } from '../new-chat-queries.ts'
 import {
   NewChatMessage,
   NewChatModel,
+  canNameWorktree,
   checkoutChoice,
   checkoutPick,
   chosenProject,
@@ -64,6 +65,7 @@ import {
   newChatDrawer,
   newChatModel,
   projectPick,
+  requestedCheckout,
   retriedCreate,
   sendBlocked,
 } from '../new-chat-state.ts'
@@ -170,7 +172,11 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   }
 
   const project = chosenProject(data.value, $.model, $.props.project)
-  const checkout = checkoutChoice(AsyncResult.isSuccess(loaded) ? loaded.value : undefined, $.model)
+
+  const checkout = requestedCheckout(
+    AsyncResult.isSuccess(loaded) ? loaded.value : undefined,
+    $.model,
+  )
 
   if (project === undefined || checkout === undefined) {
     return $.model
@@ -258,7 +264,8 @@ const composerNotice = (model: NewChatModel) =>
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
   const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
-  const ready = project !== undefined && checkoutChoice(loaded, model) !== undefined
+  const checkout = checkoutChoice(loaded, model)
+  const ready = project !== undefined && checkout !== undefined
   const chosen = newChatModel(data, model)
   const settings = modelSettings(data, chosen)
 
@@ -345,6 +352,7 @@ export const NewChatNoDeps = NewChatDef.make({
     source: null,
     base: null,
     newWorktree: true,
+    branchName: null,
     worktree: null,
     settings: null,
   }),
@@ -380,6 +388,7 @@ export const NewChatNoDeps = NewChatDef.make({
       $.model.submitted?.inputId === inputId
         ? $.evolve({
             message: emptyMessage,
+            branchName: null,
             trigger: closedTrigger,
             submitted: null,
             sending: false,
@@ -406,6 +415,8 @@ export const NewChatNoDeps = NewChatDef.make({
     ChangedSourceMenu: ($, { open }) => $.evolve({ sourceMenu: open }),
     PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
     ClosedSource: ($) => $.evolve({ source: null }),
+    PickedBranchName: ($, { name }) =>
+      canNameWorktree($.model) ? $.evolve({ ...closedMenu, branchName: name }) : $.model,
     PickedCheckout: ($, { value }) => $.evolve({ ...closedMenu, ...checkoutPick($.model, value) }),
     PickedModelSettings: ($, { settings }) =>
       $.model.sending ? $.model : $.evolve({ settings, error: null }),
