@@ -1,4 +1,4 @@
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
@@ -9,6 +9,7 @@ import { DirectoryInstructions } from '@harness/agent-loop/directory-instruction
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { canonicalDatabase, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
@@ -271,7 +272,7 @@ export const threadCatalogLayer = (filename: string) =>
       yield* fs.chmod(directory, 0o700)
 
       return Layer.effect(ThreadCatalog, makeThreadCatalog).pipe(
-        Layer.provide(SqliteClient.layer({ filename })),
+        Layer.provide(threadDatabaseWriter(filename)),
       )
     }),
   ).pipe(
@@ -292,19 +293,7 @@ class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
   }
 }
 
-export const canonicalDatabase = (filename: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-
-    return yield* fs.realPath(filename).pipe(
-      Effect.catch(() =>
-        fs
-          .realPath(dirname(filename))
-          .pipe(Effect.map((directory) => join(directory, basename(filename)))),
-      ),
-      Effect.orElseSucceed(() => resolve(filename)),
-    )
-  })
+export { canonicalDatabase } from '@harness/agent-loop/thread-database'
 
 const threadLockPath = (filename: string, threadId: ThreadId) => {
   const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')

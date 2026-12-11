@@ -309,6 +309,7 @@ export const AppNoDeps = AppDef.make({
 
     return h.div
       .class(...shellClass(dock !== undefined, model))
+      .attr('data-chat-width', model.preferences.chatWidth.toLowerCase())
       .onMount(RailWidth({ width: model.rail.width }))
       .children(
         navigation(h, { workspace, thread, projects: h.queries.projects }, state),

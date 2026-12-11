@@ -22,14 +22,19 @@ import {
   defaultBackground,
 } from '../background.ts'
 import type { Background, BackgroundFraming, BackgroundLevel } from '../background.ts'
-import { Preferences, Theme } from '../preferences.ts'
+import { ChatWidth, Preferences, Theme, WorkDisplay } from '../preferences.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
-import { settingsSelect } from './SettingsSelect.ts'
+import { settingsSelectRow } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
+import { workDisplaySection } from './WorkDisplaySection.ts'
 
 const ThemeGroup = makeRadioGroup({ value: Theme })
 
 const EffectSelect = makeSelect({ value: BackgroundEffect })
+
+const ChatWidthSelect = makeSelect({ value: ChatWidth })
+
+const widths = ChatWidth.literals.map((value) => ({ value, label: value }))
 
 const RangeFill = styleVariables('RangeFill')
 
@@ -65,6 +70,10 @@ export const AppearancePageEvents = UiSchema.TaggedEnum({
 
 export const AppearancePageMessage = UiSchema.TaggedEnum({
   PickedTheme: { theme: Theme },
+  ChangedWidthMenu: { open: Schema.Boolean },
+  PickedChatWidth: { chatWidth: ChatWidth },
+  ChangedWorkDisplayMenu: { open: Schema.Boolean },
+  PickedWorkDisplay: { workDisplay: WorkDisplay },
   ChoseImage: { files: Files },
   SavedImage: { image: Schema.instanceOf(Blob) },
   FailedImage: { reason: BackgroundImageFailure },
@@ -81,6 +90,8 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
 })
 
 const AppearancePageModel = Schema.Struct({
+  widthMenu: Schema.Boolean,
+  workDisplayMenu: Schema.Boolean,
   effectMenu: Schema.Boolean,
   reading: Schema.Boolean,
   failure: Schema.NullOr(BackgroundImageFailure),
@@ -344,6 +355,8 @@ export const AppearancePageNoDeps = Html.component({
   events: AppearancePageEvents,
 }).make({
   init: () => ({
+    widthMenu: false,
+    workDisplayMenu: false,
     effectMenu: false,
     reading: false,
     failure: null,
@@ -351,6 +364,20 @@ export const AppearancePageNoDeps = Html.component({
     sheetRatio: 16 / 9,
   }),
   update: {
+    ChangedWidthMenu: ($, { open }) => $.evolve({ widthMenu: open }),
+    PickedChatWidth: ($, { chatWidth }) =>
+      $.evolve({ widthMenu: false }).emit(
+        AppearancePageEvents.RequestedPreferences({
+          preferences: { ...$.props.preferences, chatWidth },
+        }),
+      ),
+    ChangedWorkDisplayMenu: ($, { open }) => $.evolve({ workDisplayMenu: open }),
+    PickedWorkDisplay: ($, { workDisplay }) =>
+      $.evolve({ workDisplayMenu: false }).emit(
+        AppearancePageEvents.RequestedPreferences({
+          preferences: { ...$.props.preferences, workDisplay },
+        }),
+      ),
     PickedTheme: ($, { theme }) =>
       $.emit(
         AppearancePageEvents.RequestedPreferences({
@@ -407,6 +434,20 @@ export const AppearancePageNoDeps = Html.component({
       .children(
         h.h1.class('settings-title').children('Appearance'),
         themeSection(h, preferences.theme),
+        h.div.class('settings-rows').children(
+          settingsSelectRow(h, 'Chat width', ChatWidthSelect, {
+            key: 'chat-width',
+            open: model.widthMenu,
+            value: preferences.chatWidth,
+            items: widths,
+            picked: (chatWidth) => AppearancePageMessage.PickedChatWidth({ chatWidth }),
+            changedOpen: (open) => AppearancePageMessage.ChangedWidthMenu({ open }),
+          }),
+        ),
+        workDisplaySection(h, preferences.workDisplay, model.workDisplayMenu, {
+          picked: (workDisplay) => AppearancePageMessage.PickedWorkDisplay({ workDisplay }),
+          changedOpen: (open) => AppearancePageMessage.ChangedWorkDisplayMenu({ open }),
+        }),
         h.section
           .class('settings-section')
           .attr('aria-labelledby', 'settings-background')
@@ -422,21 +463,14 @@ export const AppearancePageNoDeps = Html.component({
                   .class('settings-row settings-row-error')
                   .attr('role', 'alert')
                   .children(failureText[model.failure]),
-              h.div.class('settings-row').children(
-                h.span
-                  .class('settings-row-title')
-                  .attr('id', 'background-effect')
-                  .children('Background effect'),
-                settingsSelect(h, EffectSelect, {
-                  key: 'background-effect',
-                  labelledBy: 'background-effect',
-                  open: model.effectMenu,
-                  value: background.effect,
-                  items: effects,
-                  picked: (effect) => AppearancePageMessage.PickedEffect({ effect }),
-                  changedOpen: (open) => AppearancePageMessage.ChangedEffectMenu({ open }),
-                }),
-              ),
+              settingsSelectRow(h, 'Background effect', EffectSelect, {
+                key: 'background-effect',
+                open: model.effectMenu,
+                value: background.effect,
+                items: effects,
+                picked: (effect) => AppearancePageMessage.PickedEffect({ effect }),
+                changedOpen: (open) => AppearancePageMessage.ChangedEffectMenu({ open }),
+              }),
               image !== null && previewRow(h, background, image),
               ...backgroundLevelOrder.map((level: BackgroundLevel) =>
                 rangeRow(
