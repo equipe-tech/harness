@@ -7,6 +7,7 @@ import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
 import { shownThread } from './app-queries.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
+import { archiveAdvance } from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import {
@@ -179,6 +180,7 @@ export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) =>
         threadMenu: null,
         archives: (archives) =>
           changedArchive(archives, id, { sending: true, worktree: null, error: null }),
+        archiveAdvance: (plan) => archiveAdvance($.queries, $.model, $.props.selected, id) ?? plan,
       }).run(
         ArchiveThread.make({ id }).pipe(
           Command.match({

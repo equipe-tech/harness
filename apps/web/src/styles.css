@@ -3753,6 +3753,25 @@ textarea:focus-visible {
   padding-block: var(--space-2);
   background: var(--surface-frame);
 }
+.archive-notice:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-height-sm);
+  padding-inline: var(--space-2);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+.archive-notice-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.archive-notice > .button {
+  flex: none;
+}
 
 .settings-menu {
   gap: var(--space-4);

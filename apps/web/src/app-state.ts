@@ -16,7 +16,11 @@ import { SettingsArea } from './settings/settings-area.ts'
 import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
 import { ImageKey, PickedImages } from './workspace/attachment-draft.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
-import { ArchiveChange } from './workspace/components/ThreadArchive.ts'
+import {
+  ArchiveAdvance,
+  ArchiveChange,
+  ArchiveNotice,
+} from './workspace/components/ThreadArchive.ts'
 import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { CommandName } from './workspace/composer-commands.ts'
@@ -92,6 +96,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedUnarchive: { id: ThreadId },
   UnarchivedThread: { id: ThreadId },
   FailedArchiveChange: { id: ThreadId, reason: WorkspaceError.fields.reason },
+  RequestedArchiveUndo: {},
+  ElapsedArchiveNotice: { sequence: Schema.Natural },
   ChangedThreadOptions: { open: Schema.Boolean },
   RequestedDelete: { id: ThreadId },
   LoadedDeletion: { id: ThreadId, impact: ThreadDeletion },
@@ -163,6 +169,8 @@ export const AppModel = Schema.Struct({
   settingsSaves: Schema.Record(Schema.String, SettingsSave),
   modelMenu: Schema.NullOr(ThreadId),
   archives: Schema.Record(Schema.String, ArchiveChange),
+  archiveAdvance: Schema.NullOr(ArchiveAdvance),
+  archiveNotice: Schema.NullOr(ArchiveNotice),
   threadOptions: Schema.Boolean,
   deletion: Schema.NullOr(DeletionPrompt),
   workerPanel: WorkerPanel,
@@ -208,6 +216,8 @@ export const initialModel = (
   settingsSaves: {},
   modelMenu: null,
   archives: {},
+  archiveAdvance: null,
+  archiveNotice: null,
   threadOptions: false,
   deletion: null,
   workerPanel: closedWorkerPanel,

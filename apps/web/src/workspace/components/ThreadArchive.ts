@@ -2,6 +2,9 @@ import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
+
+import { buttonClass } from '#components/Button'
 
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 
@@ -53,6 +56,41 @@ export const withoutArchiveError = (
   id: ThreadId,
 ) =>
   (archives[id]?.error ?? null) === null ? archives : changedArchive(archives, id, { error: null })
+
+export const ArchiveAdvance = Schema.Struct({
+  id: ThreadId,
+  project: Schema.NonEmptyString,
+  next: Schema.NullOr(ThreadId),
+})
+
+export type ArchiveAdvance = typeof ArchiveAdvance.Type
+
+export const ArchiveNotice = Schema.Struct({
+  id: ThreadId,
+  title: Schema.String,
+  reopens: Schema.Boolean,
+  sequence: Schema.Natural,
+})
+
+export type ArchiveNotice = typeof ArchiveNotice.Type
+
+export const archiveNoticeDuration = '6 seconds'
+
+export const archiveNotice = <M>(h: Html.H<M>, notice: ArchiveNotice | null, undo: M) =>
+  h.div
+    .class('archive-notice')
+    .attr('role', 'status')
+    .children(
+      notice !== null && [
+        h.span.class('archive-notice-text').children(`Archived ${notice.title}`),
+        h.span.attr('aria-hidden', 'true').children('·'),
+        h.button
+          .class(buttonClass({ variant: 'link', size: 'xs' }))
+          .attr('type', 'button')
+          .on('click', undo)
+          .children('Undo'),
+      ],
+    )
 
 export const threadChangeFailureText = (
   reason: WorkspaceError['reason'],

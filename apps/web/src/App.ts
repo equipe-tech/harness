@@ -38,6 +38,7 @@ import { alertCommands, openedSettings, savedPreferences, settingsLayer } from '
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
+import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
@@ -52,7 +53,6 @@ import { addedImages, failedImage, removedImage } from './workspace/attachment-d
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import {
   ArchiveThread,
-  changedArchive,
   UnarchiveThread,
   withoutArchiveError,
 } from './workspace/components/ThreadArchive.ts'
@@ -193,34 +193,7 @@ export const AppNoDeps = AppDef.make({
     ChangedSettingsSave: ($, { id, saving, failure }) =>
       $.evolve({ settingsSaves: (saves) => ({ ...saves, [id]: { saving, failure } }) }),
     RequestedArchive: requestedArchive,
-    ArchivedThread: ($, { id, worktree }) =>
-      $.evolve({
-        archives: (archives) => changedArchive(archives, id, { sending: false, worktree }),
-      }),
-    RequestedUnarchive: ($, { id }) =>
-      $.model.archives[id]?.sending === true
-        ? $.evolve({ threadOptions: false, threadMenu: null })
-        : $.evolve({
-            threadOptions: false,
-            threadMenu: null,
-            archives: (archives) => changedArchive(archives, id, { sending: true, error: null }),
-          }).run(
-            UnarchiveThread.make({ id }).pipe(
-              Command.match({
-                onSuccess: () => AppMessage.UnarchivedThread({ id }),
-                onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
-              }),
-            ),
-          ),
-    UnarchivedThread: ($, { id }) =>
-      $.evolve({
-        archives: (archives) => changedArchive(archives, id, { sending: false, worktree: null }),
-      }),
-    FailedArchiveChange: ($, { id, reason }) =>
-      $.evolve({
-        ...($.model.settings === null && { selected: id, composing: false }),
-        archives: (archives) => changedArchive(archives, id, { sending: false, error: reason }),
-      }),
+    ...threadArchiveUpdates,
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
     RequestedDelete: ($, { id }) =>
       $.model.deletion !== null

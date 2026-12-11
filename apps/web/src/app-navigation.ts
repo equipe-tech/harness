@@ -24,6 +24,7 @@ const sidebarActions = (preview: boolean) => ({
   startedChat: !preview && AppMessage.StartedChat({}),
   archivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedArchive({ id })),
   unarchivedThread: !preview && ((id: ThreadId) => AppMessage.RequestedUnarchive({ id })),
+  requestedArchiveUndo: AppMessage.RequestedArchiveUndo(),
   openedSettings: AppMessage.OpenedSettings(),
   changedProjectMenu: (open: boolean) => AppMessage.ChangedProjectMenu({ open }),
   pickedProjectSource:

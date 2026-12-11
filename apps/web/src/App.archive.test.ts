@@ -2,12 +2,12 @@ import { test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
-import { issued } from './app-scene.test-utils.ts'
+import { issued, threadDetail } from './app-scene.test-utils.ts'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
@@ -48,21 +48,11 @@ const archivedSummary: ThreadSummary = {
   archivedAt: 1000,
 }
 
-const detail = (thread: ThreadSummary): ThreadDetail => ({
-  ...thread,
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-})
-
 const scene = (selected: ThreadId) =>
   HtmlScene.start(AppNoDeps, { selected })
     .mounted(RailWidth)
     .loaded('workspace', { threads: [summary, archivedSummary], preview: false })
-    .loaded('thread', detail(selected === id ? summary : archivedSummary))
+    .loaded('thread', threadDetail(selected === id ? summary : archivedSummary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
     .expectMount(blankEditor)
@@ -99,7 +89,7 @@ test('lists an archived thread only in the Archived view and keeps its composer 
     .expectExact(UnarchiveThread)
 })
 
-test('archives the selected thread from Thread options', () => {
+test('archives the selected thread from Thread options and opens New chat in its project', () => {
   scene(id)
     .childEmit(Menu, 'thread-options', openOptions)
     .expect(archiveOption)
@@ -107,8 +97,7 @@ test('archives the selected thread from Thread options', () => {
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
     .expectExact(ArchiveThread)
     .resolve(ArchiveThread, { _tag: 'Removed', path: '/work/worktrees/fix-the-composer' })
-    .loaded('thread', detail({ ...summary, archivedAt: 2000 }))
-    .expect(draft)
+    .expect(heading('New chat'))
     .toExist()
 })
 
@@ -118,7 +107,7 @@ test('archives a sidebar row in place and opens the thread when the server refus
   HtmlScene.start(AppNoDeps, { selected: id })
     .mounted(RailWidth)
     .loaded('workspace', { threads: [summary, other], preview: false })
-    .loaded('thread', detail(summary))
+    .loaded('thread', threadDetail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
     .expectMount(blankEditor)
@@ -129,7 +118,7 @@ test('archives a sidebar row in place and opens the thread when the server refus
     .fail(ArchiveThread, new WorkspaceError({ reason: 'OpenRun' }))
     .expect(HtmlLocator.role('heading', { name: 'Draft release notes' }))
     .toExist()
-    .loaded('thread', detail(other))
+    .loaded('thread', threadDetail(other))
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Stop the run before you archive this thread.')
 })
@@ -228,7 +217,7 @@ test('tells the user when deletion keeps a worktree that the dialog said it woul
 
 test('replaces a failed archive notice with the result of a later Stop', () => {
   const runId = RunId.make('failed-run')
-  const failed = { ...detail(summary), status: 'Failed' as const, runId }
+  const failed = { ...threadDetail(summary), status: 'Failed' as const, runId }
 
   HtmlScene.start(AppNoDeps, { selected: id })
     .mounted(RailWidth)
@@ -257,7 +246,7 @@ test('replaces a failed archive notice with the rejection of an image pasted int
   HtmlScene.start(AppNoDeps, { selected: id })
     .mounted(RailWidth)
     .loaded('workspace', { threads: [summary], preview: false })
-    .loaded('thread', { ...detail(summary), imageInput: true })
+    .loaded('thread', { ...threadDetail(summary), imageInput: true })
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
     .expectMount(
@@ -285,21 +274,21 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
   HtmlScene.start(AppNoDeps, { selected: id })
     .mounted(RailWidth)
     .loaded('workspace', { threads: [summary, other], preview: false })
-    .loaded('thread', detail(summary))
+    .loaded('thread', threadDetail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .click(sidebarRow('Draft release notes'))
     .expectExact(RememberThread)
     .resolve(RememberThread, undefined)
-    .loaded('thread', detail(other))
+    .loaded('thread', threadDetail(other))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .expect(heading('Draft release notes'))
     .toExist()
     .loaded('workspace', { threads: [summary], preview: false })
-    .loaded('thread', detail(summary))
+    .loaded('thread', threadDetail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
     .expectMount(blankEditor)
@@ -309,7 +298,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .childEmit(NewChat, 'new-chat-0', NewChatEvents.Created({ id: fresh.id }))
     .expectExact(RememberThread)
     .resolve(RememberThread, undefined)
-    .loaded('thread', detail(fresh))
+    .loaded('thread', threadDetail(fresh))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
     .expectMount(blankEditor)
@@ -318,7 +307,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .loaded('workspace', { threads: [summary, fresh], preview: false })
     .subscription(`listed-${fresh.id}`, AppMessage.ListedCreatedThread({ id: fresh.id }))
     .loaded('workspace', { threads: [summary], preview: false })
-    .loaded('thread', detail(summary))
+    .loaded('thread', threadDetail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
     .expectMount(blankEditor)

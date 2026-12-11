@@ -9,6 +9,7 @@ import { threadListed } from './app-queries.ts'
 import { draftSaveSubscription } from './app-saved-drafts.ts'
 import { threadStatusSubscription } from './app-settings.ts'
 import { AppMessage } from './app-state.ts'
+import { archiveNoticeSubscription } from './app-thread-archive.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
 import { overlaidPanelQuery } from './workspace/worker-panel.ts'
@@ -33,6 +34,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   threadStatusSubscription(queries.workspace),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),
+  archiveNoticeSubscription(model),
   Subscription.make(
     'thread-history',
     Stream.map(Stream.unwrap(Effect.service(ThreadHistory)), (id) =>
@@ -44,6 +46,9 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat({}) },
     ...(model.search !== null || model.panelOpen
       ? [{ key: 'Escape', whileTyping: true, message: AppMessage.PressedEscape() }]
+      : []),
+    ...(model.archiveNotice !== null && model.settings === null
+      ? [{ key: 'z', mod: true, shift: false, message: AppMessage.RequestedArchiveUndo() }]
       : []),
     ...(model.deletion === null && model.projectSource === null
       ? threadSteps.map(({ key, step }) => ({
