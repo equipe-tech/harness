@@ -8,7 +8,7 @@ import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
 
-import { SetProjectNamingSettings } from '../../projects/project-commands.ts'
+import { UpdateProjectNamingSetting } from '../../projects/project-commands.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectNamingSettings } from '../../queries/GetProjectNamingSettings.ts'
 import { ProjectNamingSectionNoDeps } from './ProjectNamingSection.ts'
@@ -43,9 +43,17 @@ const sectionFor = (projects: Map<string, ProjectNamingSettings>) =>
               : Effect.succeed(settings)
           }),
         ),
-        SetProjectNamingSettings.toLayer(
-          Effect.succeed(({ project, ...settings }) =>
-            Effect.sync(() => {
+        UpdateProjectNamingSetting.toLayer(
+          Effect.succeed(({ project, change }) =>
+            Effect.gen(function* () {
+              const current = projects.get(project)
+
+              if (current === undefined) {
+                return yield* new WorkspaceError({ reason: 'NotFound' })
+              }
+
+              const settings = { ...current, [change.field]: change.value }
+
               projects.set(project, settings)
 
               return settings
@@ -56,7 +64,7 @@ const sectionFor = (projects: Map<string, ProjectNamingSettings>) =>
     ),
   )
 
-test('the next edit preserves the saved naming model and branch mode for the selected project', async () => {
+test('a branch edit from a stale tab shows the model reset by another tab', async () => {
   const projects = new Map<string, ProjectNamingSettings>([
     ['/work/ledger', { automaticTitles: false, branchNaming: 'message' }],
     ['/work/atlas', { automaticTitles: true, branchNaming: 'message' }],
@@ -75,6 +83,14 @@ test('the next edit preserves the saved naming model and branch mode for the sel
 
     yield* play.click(HtmlLocator.role('option', { name: 'Claude: Sol' }))
 
+    yield* play.expect(model).toHaveText('Claude: Sol')
+
+    projects.set('/work/ledger', {
+      automaticTitles: false,
+      branchNaming: 'message',
+      namingModel: null,
+    })
+
     yield* play.click(branch)
 
     yield* play.click(HtmlLocator.role('option', { name: 'Model suggestion' }))
@@ -83,13 +99,15 @@ test('the next edit preserves the saved naming model and branch mode for the sel
 
     yield* play.expect(branch).toHaveText('Model suggestion')
 
+    yield* play.expect(model).toHaveText('Use conversation model')
+
     yield* play.click(titles)
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 
   expect(projects.get('/work/ledger')).toEqual({
     automaticTitles: true,
     branchNaming: 'semantic',
-    namingModel: 'sol-2',
+    namingModel: null,
   })
 
   expect(projects.get('/work/atlas')).toEqual({ automaticTitles: true, branchNaming: 'message' })

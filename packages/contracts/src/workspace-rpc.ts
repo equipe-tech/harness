@@ -22,6 +22,7 @@ import {
   ProjectDefaults,
   ProjectFolder,
   ProjectName,
+  ProjectNamingChange,
   ProjectNamingSettings,
   ProjectSummary,
   ProjectTarget,
@@ -374,6 +375,11 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetProjectDefaults', { success: ProjectDefaults, error: WorkspaceError }),
   Rpc.make('GetProjectNamingSettings', {
     payload: { project: FolderPath },
+    success: ProjectNamingSettings,
+    error: WorkspaceError,
+  }),
+  Rpc.make('UpdateProjectNamingSetting', {
+    payload: { project: FolderPath, change: ProjectNamingChange },
     success: ProjectNamingSettings,
     error: WorkspaceError,
   }),

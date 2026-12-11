@@ -1,4 +1,8 @@
-import { FolderPath, ProjectNamingSettings } from '@harness/contracts/project-folders'
+import {
+  FolderPath,
+  ProjectNamingChange,
+  ProjectNamingSettings,
+} from '@harness/contracts/project-folders'
 import {
   ProjectChoice,
   ProjectDefaults,
@@ -57,14 +61,17 @@ export class RemoveProject extends Command.Service<RemoveProject>()('projects/Re
   )
 }
 
-export class SetProjectNamingSettings extends Command.Service<SetProjectNamingSettings>()(
-  'projects/SetProjectNamingSettings',
+export class UpdateProjectNamingSetting extends Command.Service<UpdateProjectNamingSetting>()(
+  'projects/UpdateProjectNamingSetting',
   {
-    args: { project: FolderPath, ...ProjectNamingSettings.fields },
+    args: { project: FolderPath, change: ProjectNamingChange },
     success: ProjectNamingSettings,
     error: WorkspaceError,
-    optimistic: ({ project, ...settings }) => [
-      GetProjectNamingSettings.patch({ project }, () => settings),
+    optimistic: ({ project, change }) => [
+      GetProjectNamingSettings.patch({ project }, (settings) => ({
+        ...settings,
+        [change.field]: change.value,
+      })),
     ],
     writes: (settings, { project }) => [GetProjectNamingSettings.set({ project }, settings)],
   },
@@ -73,7 +80,8 @@ export class SetProjectNamingSettings extends Command.Service<SetProjectNamingSe
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return (args) => client.SetProjectNamingSettings(args).pipe(Effect.mapError(workspaceFailure))
+      return (args) =>
+        client.UpdateProjectNamingSetting(args).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }

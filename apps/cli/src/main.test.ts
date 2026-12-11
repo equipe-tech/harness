@@ -217,10 +217,9 @@ const disableAutomaticTitles = (stateDirectory: string) =>
     const client = yield* ServerClient
     const { path } = yield* client.AddProject({ path: cwd })
 
-    yield* client.SetProjectNamingSettings({
+    yield* client.UpdateProjectNamingSetting({
       project: path,
-      automaticTitles: false,
-      branchNaming: 'message',
+      change: { field: 'automaticTitles', value: false },
     })
   }).pipe(
     Effect.provide(ServerClient.layer),

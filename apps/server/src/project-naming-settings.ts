@@ -1,4 +1,5 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
+import type { ProjectNamingChange } from '@harness/contracts/project-folders'
 import { ProjectNamingSettings, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ModelChoice } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Schema } from 'effect'
@@ -17,16 +18,16 @@ export class ProjectNamingStore extends Context.Service<
   ProjectNamingStore,
   {
     readonly get: (project: string) => Effect.Effect<ProjectNamingSettings, WorkspaceError>
-    readonly set: (
+    readonly update: (
       project: string,
-      settings: ProjectNamingSettings,
+      change: ProjectNamingChange,
       selectableModels: ReadonlyArray<Pick<ModelChoice, 'id'>>,
     ) => Effect.Effect<ProjectNamingSettings, WorkspaceError>
   }
 >()('@harness/server/ProjectNamingStore') {
   static readonly readOnly = Layer.succeed(ProjectNamingStore, {
     get: () => Effect.succeed(defaults),
-    set: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    update: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 
   static readonly sqlite = (filename: string) =>
@@ -47,18 +48,20 @@ export class ProjectNamingStore extends Context.Service<
 
         return ProjectNamingStore.of({
           get,
-          set: (project, settings, selectableModels) =>
+          update: (project, change, selectableModels) =>
             Effect.gen(function* () {
-              const model = settings.namingModel
+              const current = yield* get(project)
 
               if (
-                typeof model === 'string' &&
-                !selectableModels.some(({ id }) => id === model) &&
-                (yield* get(project)).namingModel !== model
+                change.field === 'namingModel' &&
+                change.value !== null &&
+                current.namingModel !== change.value &&
+                !selectableModels.some(({ id }) => id === change.value)
               ) {
                 return yield* new WorkspaceError({ reason: 'InvalidSettings' })
               }
 
+              const settings = { ...current, [change.field]: change.value }
               const value = yield* encode(settings)
 
               yield* sql`

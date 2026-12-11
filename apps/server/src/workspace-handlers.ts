@@ -106,15 +106,19 @@ export const workspaceHandlers = (live: boolean) =>
           GetProjectDefaults: () => folders.defaults,
           GetProjectNamingSettings: ({ project }) =>
             inProject(project).pipe(Effect.andThen(naming.get(project))),
-          SetProjectNamingSettings: live
-            ? ({ project, ...settings }) =>
+          SetProjectNamingSettings: () =>
+            Effect.fail(new WorkspaceError({ reason: live ? 'InvalidSettings' : 'ReadOnly' })),
+          UpdateProjectNamingSetting: live
+            ? ({ project, change }) =>
                 Effect.gen(function* () {
                   yield* inProject(project)
 
                   const models =
-                    typeof settings.namingModel === 'string' ? (yield* folders.newChat).models : []
+                    change.field === 'namingModel' && change.value !== null
+                      ? (yield* folders.newChat).models
+                      : []
 
-                  return yield* naming.set(project, settings, models)
+                  return yield* naming.update(project, change, models)
                 })
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           SetDefaultFolder: live

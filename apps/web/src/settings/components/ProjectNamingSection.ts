@@ -1,4 +1,8 @@
-import { FolderPath, ProjectNamingSettings } from '@harness/contracts/project-folders'
+import {
+  FolderPath,
+  ProjectNamingChange,
+  ProjectNamingSettings,
+} from '@harness/contracts/project-folders'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -6,14 +10,14 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { makeSelect, Switch } from 'effect/ui/kit'
 
-import { SetProjectNamingSettings } from '../../projects/project-commands.ts'
+import { UpdateProjectNamingSetting } from '../../projects/project-commands.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectNamingSettings } from '../../queries/GetProjectNamingSettings.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { namingModelRow } from './NamingModelRow.ts'
 import { settingsSelect } from './SettingsSelect.ts'
 
-const { automaticTitles, branchNaming, namingModel } = ProjectNamingSettings.fields
+const { branchNaming } = ProjectNamingSettings.fields
 const BranchSelect = makeSelect({ value: branchNaming })
 
 const branchNames = [
@@ -32,13 +36,7 @@ const Menu = Schema.NullOr(Schema.Literals(['branch', 'model']))
 
 const ProjectNamingSectionMessage = UiSchema.TaggedEnum({
   ChangedMenu: { menu: Menu },
-  EditedSettings: {
-    change: Schema.Union([
-      Schema.Struct({ automaticTitles }),
-      Schema.Struct({ branchNaming }),
-      Schema.Struct({ namingModel: Schema.requiredKey(namingModel) }),
-    ]),
-  },
+  EditedSettings: { change: ProjectNamingChange },
   SavedSettings: {},
   FailedSave: { reason: WorkspaceError.fields.reason },
 })
@@ -62,7 +60,9 @@ const titleRow = (h: H, checked: boolean, disabled: boolean) =>
     Switch(h, {
       props: { checked, disabled },
       onToggle: ({ checked }) =>
-        ProjectNamingSectionMessage.EditedSettings({ change: { automaticTitles: checked } }),
+        ProjectNamingSectionMessage.EditedSettings({
+          change: { field: 'automaticTitles', value: checked },
+        }),
       view: (parts) =>
         parts
           .root(
@@ -101,7 +101,9 @@ const branchRow = (
       value,
       items: branchNames,
       picked: (branchNaming) =>
-        ProjectNamingSectionMessage.EditedSettings({ change: { branchNaming } }),
+        ProjectNamingSectionMessage.EditedSettings({
+          change: { field: 'branchNaming', value: branchNaming },
+        }),
       changedOpen: (open) =>
         ProjectNamingSectionMessage.ChangedMenu({ menu: open ? 'branch' : null }),
     }),
@@ -154,18 +156,12 @@ export const ProjectNamingSectionNoDeps = Html.component({
         return $.model
       }
 
-      const settings = { ...naming.value, ...change }
-
-      if (
-        settings.automaticTitles === naming.value.automaticTitles &&
-        settings.branchNaming === naming.value.branchNaming &&
-        (settings.namingModel ?? null) === (naming.value.namingModel ?? null)
-      ) {
+      if ((naming.value[change.field] ?? null) === change.value) {
         return $.evolve({ menu: null })
       }
 
       return $.evolve({ menu: null, save: SaveStatus.Saving() }).run(
-        SetProjectNamingSettings.make({ project: $.props.project, ...settings }).pipe(
+        UpdateProjectNamingSetting.make({ project: $.props.project, change }).pipe(
           Command.match({
             onSuccess: () => ProjectNamingSectionMessage.SavedSettings(),
             onFailure: ({ reason }) => ProjectNamingSectionMessage.FailedSave({ reason }),
@@ -201,7 +197,9 @@ export const ProjectNamingSectionNoDeps = Html.component({
                 open: model.menu === 'model',
                 disabled,
                 picked: (namingModel) =>
-                  ProjectNamingSectionMessage.EditedSettings({ change: { namingModel } }),
+                  ProjectNamingSectionMessage.EditedSettings({
+                    change: { field: 'namingModel', value: namingModel },
+                  }),
                 changedOpen: (open) =>
                   ProjectNamingSectionMessage.ChangedMenu({ menu: open ? 'model' : null }),
               }),
@@ -224,7 +222,7 @@ export const ProjectNamingSection = ProjectNamingSectionNoDeps.pipe(
     Layer.mergeAll(
       GetNewChat.layer,
       GetProjectNamingSettings.layer,
-      SetProjectNamingSettings.layer,
+      UpdateProjectNamingSetting.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )

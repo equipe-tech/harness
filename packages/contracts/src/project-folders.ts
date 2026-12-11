@@ -46,6 +46,16 @@ export const ProjectNamingSettings = Schema.Struct({
 
 export type ProjectNamingSettings = typeof ProjectNamingSettings.Type
 
+const { automaticTitles, branchNaming, namingModel } = ProjectNamingSettings.fields
+
+export const ProjectNamingChange = Schema.Union([
+  Schema.Struct({ field: Schema.Literal('automaticTitles'), value: automaticTitles }),
+  Schema.Struct({ field: Schema.Literal('branchNaming'), value: branchNaming }),
+  Schema.Struct({ field: Schema.Literal('namingModel'), value: Schema.requiredKey(namingModel) }),
+])
+
+export type ProjectNamingChange = typeof ProjectNamingChange.Type
+
 export const ProjectTarget = Schema.Struct({
   shown: Schema.NonEmptyString,
   exists: Schema.Boolean,
