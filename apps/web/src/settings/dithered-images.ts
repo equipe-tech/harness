@@ -1,4 +1,4 @@
-import { Cache, Data, Effect, Option, Schema } from 'effect'
+import { Cache, Data, Deferred, Duration, Effect, Exit, Schema } from 'effect'
 
 import type { DitherRequest, DitherSettings } from './background-dither.ts'
 
@@ -6,53 +6,88 @@ const workerPath = '/dither-worker.js'
 
 const renderLimit = '10 seconds'
 
-let worker: Worker | null | undefined
-
-const ditherWorker = () => {
-  if (worker === undefined) {
-    try {
-      worker = new Worker(workerPath, { type: 'module' })
-    } catch {
-      worker = null
-    }
-  }
-
-  return worker
-}
-
 class DitherUnavailable extends Data.TaggedError('DitherUnavailable') {}
 
-const decodeBlob = Schema.decodeUnknownOption(Schema.instanceOf(Blob))
+type RenderWorker = EventTarget & {
+  readonly postMessage: (request: typeof DitherRequest.Type, transfer: [MessagePort]) => void
+  readonly terminate: () => void
+}
 
-const renderedInWorker = (request: typeof DitherRequest.Type) =>
-  Effect.callback<Blob, DitherUnavailable>((resume) => {
-    const target = ditherWorker()
+const isBlob = Schema.is(Schema.instanceOf(Blob))
 
-    if (target === null) {
-      resume(Effect.fail(new DitherUnavailable()))
+const render = (worker: RenderWorker, request: typeof DitherRequest.Type) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => new MessageChannel()),
+    ({ port1, port2 }) =>
+      Effect.callback<Blob, DitherUnavailable>((resume) => {
+        const failed = () => resume(Effect.fail(new DitherUnavailable()))
 
-      return
+        port1.onmessage = ({ data }: MessageEvent<unknown>) =>
+          isBlob(data) && data.type === 'image/png' ? resume(Effect.succeed(data)) : failed()
+
+        port1.onmessageerror = failed
+
+        try {
+          worker.postMessage(request, [port2])
+        } catch {
+          failed()
+        }
+      }),
+    ({ port1, port2 }) =>
+      Effect.sync(() => {
+        port1.close()
+
+        port2.close()
+      }),
+  )
+
+export const makeDitheredImage = (start: () => RenderWorker) => {
+  const connect = () => {
+    const worker = start()
+    const failed = Deferred.makeUnsafe<never, DitherUnavailable>()
+
+    const discard = () => {
+      if (current?.worker !== worker) {
+        return
+      }
+
+      current = undefined
+
+      worker.terminate()
+
+      Deferred.doneUnsafe(failed, Effect.fail(new DitherUnavailable()))
     }
 
-    const channel = new MessageChannel()
+    worker.addEventListener('error', discard, { once: true })
 
-    channel.port1.addEventListener('message', ({ data }: MessageEvent<unknown>) =>
-      resume(
-        Option.match(decodeBlob(data), {
-          onNone: () => Effect.fail(new DitherUnavailable()),
-          onSome: Effect.succeed,
-        }),
-      ),
-    )
+    return { worker, failed, discard }
+  }
 
-    channel.port1.start()
+  let current: ReturnType<typeof connect> | undefined
 
-    target.postMessage(request, [channel.port2])
+  const lookup = (request: typeof DitherRequest.Type) =>
+    Effect.gen(function* () {
+      const target = yield* Effect.try({
+        try: () => (current ??= connect()),
+        catch: () => new DitherUnavailable(),
+      })
 
-    return Effect.sync(() => channel.port1.close())
-  }).pipe(Effect.timeout(renderLimit))
+      return yield* render(target.worker, request).pipe(
+        Effect.raceFirst(Deferred.await(target.failed)),
+        Effect.timeout(renderLimit),
+        Effect.tapErrorTag('TimeoutError', () => Effect.sync(target.discard)),
+      )
+    })
 
-const ditheredImages = Effect.runSync(Cache.make({ capacity: 4, lookup: renderedInWorker }))
+  const images = Effect.runSync(
+    Cache.makeWith(lookup, {
+      capacity: 4,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    }),
+  )
 
-export const ditheredImage = (image: Blob, settings: typeof DitherSettings.Type) =>
-  Cache.get(ditheredImages, { image, settings }).pipe(Effect.orElseSucceed(() => image))
+  return (image: Blob, settings: typeof DitherSettings.Type) =>
+    Cache.get(images, { image, settings }).pipe(Effect.orElseSucceed(() => image))
+}
+
+export const ditheredImage = makeDitheredImage(() => new Worker(workerPath, { type: 'module' }))

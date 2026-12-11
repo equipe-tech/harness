@@ -79,7 +79,7 @@ export const renderDither = async ({ image, settings }: typeof DitherRequest.Typ
     const context = canvas.getContext('2d')
 
     if (context === null) {
-      return image
+      return null
     }
 
     context.imageSmoothingQuality = 'high'
