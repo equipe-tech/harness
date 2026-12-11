@@ -45,6 +45,7 @@ import { isAtTimelineEnd } from './workspace/timeline-scroll.ts'
 import { turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
+import { zenTranscript } from './workspace/zen-timeline.ts'
 
 export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   toggledTray: AppMessage.ToggledWorkerTray(),
@@ -217,8 +218,8 @@ const questionArea = (
     )
 }
 
-const turnNavigator = (h: H, thread: ThreadDetail) => {
-  const turns = turnPreviews(thread.timeline)
+const turnNavigator = (h: H, thread: ThreadDetail, display: Preferences['workDisplay']) => {
+  const turns = turnPreviews(display === 'Zen' ? zenTranscript(thread.timeline) : thread.timeline)
 
   return turns.length > 1 && TurnNavigator(h, { key: `turns-${thread.id}`, props: { turns } })
 }
@@ -304,8 +305,8 @@ const threadView = (
   const area = threadArea(h, workspace, data, state, images, { ...sources, workers })
 
   return [
-    conversation(h, data, isLive(workspace) && !covered, workers),
-    turnNavigator(h, data),
+    conversation(h, data, isLive(workspace) && !covered, workers, state.preferences.workDisplay),
+    turnNavigator(h, data, state.preferences.workDisplay),
     area.onMount(InsetTimeline()),
   ]
 }

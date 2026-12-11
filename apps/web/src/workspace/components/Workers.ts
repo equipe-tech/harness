@@ -10,6 +10,7 @@ import type { ResizerActions } from '#components/Resizer'
 import { styleLength } from '#components/StyleLength'
 import { threadStatus } from '#components/ThreadStatus'
 
+import type { WorkDisplay } from '../../settings/preferences.ts'
 import { activityAge } from '../thread-summary.ts'
 import { workingElapsed } from '../work-summary.ts'
 import { panelWidthLimits, shownWorker } from '../worker-panel.ts'
@@ -231,13 +232,14 @@ type PanelView = {
   readonly workspace: Result<unknown>
   readonly detail: Result<ThreadDetail>
   readonly markRead: boolean
+  readonly workDisplay: WorkDisplay
 }
 
 const workerView = <M>(h: Html.H<M>, view: PanelView, id: ThreadId) => {
   const { detail } = view
 
   return AsyncResult.isSuccess(detail) && detail.value.id === id
-    ? conversation(h, detail.value, view.markRead, [], 'Worker conversation')
+    ? conversation(h, detail.value, view.markRead, [], view.workDisplay, 'Worker conversation')
     : workspaceNotice(h, view.workspace, detail, id)
 }
 

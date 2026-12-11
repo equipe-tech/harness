@@ -22,10 +22,11 @@ import {
   defaultBackground,
 } from '../background.ts'
 import type { Background, BackgroundFraming, BackgroundLevel } from '../background.ts'
-import { ChatWidth, Preferences, Theme } from '../preferences.ts'
+import { ChatWidth, Preferences, Theme, WorkDisplay } from '../preferences.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
+import { workDisplaySection } from './WorkDisplaySection.ts'
 
 const ThemeGroup = makeRadioGroup({ value: Theme })
 
@@ -71,6 +72,8 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
   PickedTheme: { theme: Theme },
   ChangedWidthMenu: { open: Schema.Boolean },
   PickedChatWidth: { chatWidth: ChatWidth },
+  ChangedWorkDisplayMenu: { open: Schema.Boolean },
+  PickedWorkDisplay: { workDisplay: WorkDisplay },
   ChoseImage: { files: Files },
   SavedImage: { image: Schema.instanceOf(Blob) },
   FailedImage: { reason: BackgroundImageFailure },
@@ -88,6 +91,7 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
 
 const AppearancePageModel = Schema.Struct({
   widthMenu: Schema.Boolean,
+  workDisplayMenu: Schema.Boolean,
   effectMenu: Schema.Boolean,
   reading: Schema.Boolean,
   failure: Schema.NullOr(BackgroundImageFailure),
@@ -352,6 +356,7 @@ export const AppearancePageNoDeps = Html.component({
 }).make({
   init: () => ({
     widthMenu: false,
+    workDisplayMenu: false,
     effectMenu: false,
     reading: false,
     failure: null,
@@ -364,6 +369,13 @@ export const AppearancePageNoDeps = Html.component({
       $.evolve({ widthMenu: false }).emit(
         AppearancePageEvents.RequestedPreferences({
           preferences: { ...$.props.preferences, chatWidth },
+        }),
+      ),
+    ChangedWorkDisplayMenu: ($, { open }) => $.evolve({ workDisplayMenu: open }),
+    PickedWorkDisplay: ($, { workDisplay }) =>
+      $.evolve({ workDisplayMenu: false }).emit(
+        AppearancePageEvents.RequestedPreferences({
+          preferences: { ...$.props.preferences, workDisplay },
         }),
       ),
     PickedTheme: ($, { theme }) =>
@@ -432,6 +444,10 @@ export const AppearancePageNoDeps = Html.component({
             changedOpen: (open) => AppearancePageMessage.ChangedWidthMenu({ open }),
           }),
         ),
+        workDisplaySection(h, preferences.workDisplay, model.workDisplayMenu, {
+          picked: (workDisplay) => AppearancePageMessage.PickedWorkDisplay({ workDisplay }),
+          changedOpen: (open) => AppearancePageMessage.ChangedWorkDisplayMenu({ open }),
+        }),
         h.section
           .class('settings-section')
           .attr('aria-labelledby', 'settings-background')

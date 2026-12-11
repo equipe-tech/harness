@@ -1,0 +1,94 @@
+import { test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
+import { Html } from 'effect/ui/html'
+import { HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
+
+import { WorkDisplay } from '../../settings/preferences.ts'
+import { conversation } from './Conversation.ts'
+
+const Timeline = Html.component({
+  name: 'ConversationScene',
+  props: Schema.Struct({ thread: ThreadDetail, display: WorkDisplay }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: ($) => $.model,
+  view: (h) => conversation(h, h.props.thread, false, [], h.props.display),
+})
+
+test('switching to Zen removes streaming text and shows only server-marked answers', () => {
+  const thread: ThreadDetail = {
+    id: ThreadId.make('zen'),
+    project: '/workspace',
+    projectName: 'Workspace',
+    title: 'Estimate',
+    provider: 'Codex',
+    status: 'Running',
+    lastActivityAt: null,
+    sequence: 4,
+    runStartedAt: null,
+    timeline: [
+      { _tag: 'Message', sequence: 1, sentAt: null, role: 'User', text: 'Estimate the cost.' },
+      { _tag: 'Message', sequence: 2, sentAt: null, role: 'Assistant', text: 'Calculating.' },
+      {
+        _tag: 'Work',
+        sequence: 3,
+        startedAt: null,
+        finishedAt: null,
+        open: false,
+        steps: [
+          { _tag: 'WorkerQuestion', sequence: 3, text: 'Which currency?' },
+          { _tag: 'Thought', sequence: 4, text: 'Check the rates.' },
+        ],
+      },
+    ],
+    streaming: 'Partial estimate',
+    model: 'codex',
+    thinking: 'medium',
+    speed: 'standard',
+  }
+
+  HtmlScene.start(Timeline, { thread, display: 'Recent' })
+    .expect(Locator.text('Partial estimate'))
+    .toExist()
+    .props((props) => ({ ...props, display: 'Zen' }))
+    .expect(Locator.text('A worker asked: Which currency?'))
+    .toExist()
+    .expect(Locator.text('Check the rates.'))
+    .toBeAbsent()
+    .expect(Locator.text('Estimate the cost.'))
+    .toExist()
+    .expect(Locator.text('Partial estimate'))
+    .toBeAbsent()
+    .expect(Locator.text('Calculating.'))
+    .toBeAbsent()
+    .props((props) => ({
+      ...props,
+      thread: {
+        ...thread,
+        status: 'Done',
+        sequence: 6,
+        streaming: '',
+        timeline: [
+          ...thread.timeline,
+          {
+            _tag: 'Message',
+            sequence: 5,
+            sentAt: null,
+            role: 'Assistant',
+            text: 'Ten dollars.',
+            final: true,
+          },
+        ],
+      },
+    }))
+    .expect(Locator.text('Ten dollars.'))
+    .toExist()
+    .expect(Locator.text('Calculating.'))
+    .toBeAbsent()
+})

@@ -17,6 +17,12 @@ export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping'])
 
 export type CompletionSound = typeof CompletionSound.Type
 
+export const WorkDisplay = Schema.Literals(['Summary', 'Recent', 'Full', 'Zen'])
+
+export type WorkDisplay = typeof WorkDisplay.Type
+
+const defaultWorkDisplay = 'Summary'
+
 export const Preferences = Schema.Struct({
   theme: Theme,
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultChatWidth))),
@@ -25,6 +31,7 @@ export const Preferences = Schema.Struct({
   background: Background.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultBackground))),
   models: ModelPreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(noModelPreferences))),
   skillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  workDisplay: WorkDisplay.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultWorkDisplay))),
 })
 
 export type Preferences = typeof Preferences.Type
@@ -37,6 +44,7 @@ export const defaultPreferences: Preferences = {
   background: defaultBackground,
   models: noModelPreferences,
   skillsInSlashMenu: true,
+  workDisplay: defaultWorkDisplay,
 }
 
 const preferencesKey = 'harness/preferences'

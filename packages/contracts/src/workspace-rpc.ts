@@ -135,6 +135,7 @@ const TimelineEntry = Schema.TaggedUnion({
     sequence: ThreadSequence,
     role: Schema.Literals(['User', 'Assistant']),
     text: Schema.String,
+    final: Schema.optionalKey(Schema.Literal(true)),
     attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
     mentions: Schema.optionalKey(Schema.Array(Mention)),
     sentAt: RecordedAt,
