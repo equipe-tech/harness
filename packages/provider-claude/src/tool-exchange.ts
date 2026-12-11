@@ -2,6 +2,7 @@ import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
+import { writeForResponse } from './claude-process.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import { invalidResponse } from './cli-protocol.ts'
 import type { ControlRequest } from './cli-protocol.ts'
@@ -26,6 +27,7 @@ type ExpectedCall = {
 export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
   const registered = new Set(Array.from(tools.values(), ({ name }) => name))
   const calls = new Map<ToolCallId, ExpectedCall>()
+  let lastReplyAt: bigint | undefined
 
   const register = (item: ToolCall) => {
     if (calls.has(item.toolCallId)) {
@@ -63,13 +65,17 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
     return matching.length === 1 ? matching[0]?.[1] : undefined
   }
 
-  const answer = (entry: ExpectedCall, claim: McpCall, result: ToolResult) => {
+  const answer = Effect.fnUntraced(function* (
+    entry: ExpectedCall,
+    claim: McpCall,
+    result: ToolResult,
+  ) {
     const { text, isError } = toolResult(result.outcome)
 
-    entry.state = { _tag: 'Answered' }
+    lastReplyAt = yield* writeForResponse(process, toolReply(claim, text, isError))
 
-    return process.write(toolReply(claim, text, isError))
-  }
+    entry.state = { _tag: 'Answered' }
+  })
 
   const claim = Effect.fnUntraced(function* (action: McpCall) {
     const entry = lookup(action.name, action.toolUseId)
@@ -138,11 +144,13 @@ export const makeExchange = (process: ClaudeProcess, tools: ToolAliases) => {
     supply,
     ids: () => new Set(calls.keys()),
     requiresHandoff: () => [...calls.values()].some(({ advertised }) => advertised),
-    allAnswered: () =>
+    answeredAt: () =>
       [...calls.values()].every(
         ({ advertised, state }) =>
           state._tag === 'Answered' || (!advertised && state._tag !== 'Claimed'),
-      ),
+      )
+        ? lastReplyAt
+        : undefined,
   }
 }
 

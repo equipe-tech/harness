@@ -1,7 +1,7 @@
 import { ProviderError, timestampProviderBatch } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { Cause, FileSystem } from 'effect'
-import { Effect, Exit, Fiber, Option, Queue, Scope, Stream } from 'effect'
+import { Clock, Effect, Exit, Fiber, Option, Queue, Scope, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
 
@@ -183,3 +183,6 @@ export const startProcess = Effect.fnUntraced(function* (
 })
 
 export type ClaudeProcess = Effect.Success<ReturnType<typeof startProcess>>
+
+export const writeForResponse = (process: ClaudeProcess, line: string) =>
+  Effect.tap(Clock.monotonicTimeNanos, () => process.write(line))

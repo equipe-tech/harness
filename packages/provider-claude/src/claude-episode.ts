@@ -4,6 +4,7 @@ import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { roundQuotaPercent } from '@harness/contracts/provider-quota'
 import { Effect, Option, Schema, Stream } from 'effect'
 
+import { writeForResponse } from './claude-process.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import {
   assistantLine,
@@ -232,7 +233,7 @@ export const importHistory = Effect.fnUntraced(function* (
   const resolveAlias = hasDifferentSigner(request.messages, request.model)
 
   if (resolveAlias && !structuredHistory(request.messages, undefined, aliases, cacheTtl, images)) {
-    return 'Unrepresentable'
+    return { _tag: 'Unrepresentable' } as const
   }
 
   const model = resolveAlias
@@ -242,7 +243,7 @@ export const importHistory = Effect.fnUntraced(function* (
   const history = structuredHistory(request.messages, model, aliases, cacheTtl, images)
 
   if (!history) {
-    return 'Unrepresentable'
+    return { _tag: 'Unrepresentable' } as const
   }
 
   yield* checkBilling
@@ -264,15 +265,15 @@ export const importHistory = Effect.fnUntraced(function* (
         frame.content.some(({ type }) => type === 'image'),
       ))
     ) {
-      return 'Rejected'
+      return { _tag: 'Rejected' } as const
     }
   }
 
   yield* checkBilling
 
-  yield* process.write(userLine(history.last.content))
+  const startedAt = yield* writeForResponse(process, userLine(history.last.content))
 
-  return 'Imported'
+  return { _tag: 'Imported', startedAt } as const
 })
 
 const confirmImport = Effect.fnUntraced(
@@ -311,16 +312,14 @@ const confirmImport = Effect.fnUntraced(
 export const streamEpisode = (
   process: ClaudeProcess,
   exchange: ToolExchange,
-  previous: ToolExchange | undefined,
+  dispatch: { readonly startedAt: bigint } | { readonly held: ToolExchange },
   checkBilling: Effect.Effect<void, ProviderError>,
   park: (items: ReadonlyArray<ResponseItem>, held: ToolExchange | undefined) => Effect.Effect<void>,
-  startedAt: bigint,
   hasImages = false,
 ) => {
-  let response = startResponse(startedAt)
+  let response = 'startedAt' in dispatch ? startResponse(dispatch.startedAt) : dispatch
   let candidate: ResponseEnd | undefined
   let hasClaim = false
-  let pending = previous
   let unconfirmed: Array<Extract<ProviderEvent, { _tag: 'ItemClosed' }>> = []
   let malformedBlock = false
   const items: Array<ResponseItem> = []
@@ -357,6 +356,18 @@ export const streamEpisode = (
   })
 
   const reduce = Effect.fnUntraced(function* (api: ApiEvent) {
+    if ('held' in response) {
+      const startedAt = response.held.answeredAt()
+
+      if (api.type !== 'message_start' || startedAt === undefined) {
+        return yield* invalidResponse(
+          'Claude started another response before receiving all held tool results.',
+        )
+      }
+
+      response = startResponse(startedAt)
+    }
+
     const step = reduceEvent(response, api)
 
     response = step.state
@@ -378,16 +389,6 @@ export const streamEpisode = (
   })
 
   const translate = Effect.fnUntraced(function* (api: ApiEvent) {
-    if (api.type === 'message_start' && pending) {
-      if (!pending.allAnswered()) {
-        return yield* invalidResponse(
-          'Claude started another response before receiving all held tool results.',
-        )
-      }
-
-      pending = undefined
-    }
-
     const { event, confirmed } = yield* reduce(api)
 
     if (!event) {
@@ -410,6 +411,7 @@ export const streamEpisode = (
   })
 
   const control = Effect.fnUntraced(function* (message: ControlRequest) {
+    const pending = 'held' in response ? response.held : undefined
     const claimed = yield* (pending ?? exchange).control(message)
 
     if (pending || !claimed) {
@@ -436,7 +438,7 @@ export const streamEpisode = (
       )
     }
 
-    if (exchange.requiresHandoff() || pending) {
+    if (exchange.requiresHandoff() || 'held' in response) {
       return Effect.fail(
         invalidResponse('Claude completed without handing off the streamed tool calls.'),
       )

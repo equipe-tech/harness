@@ -5,10 +5,11 @@ import { Effect, Fiber, Queue, Stream } from 'effect'
 import type { Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { streamEpisode } from './claude-episode.ts'
+import { importHistory, streamEpisode } from './claude-episode.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import { decodeLine } from './cli-protocol.ts'
 import type { CliMessage } from './cli-protocol.ts'
+import { assistant, request, user } from './provider-claude.fixture.ts'
 import { makeExchange } from './tool-exchange.ts'
 
 let failure: ProviderError
@@ -30,10 +31,9 @@ beforeAll(async () => {
       const response = yield* streamEpisode(
         child,
         makeExchange(child, new Map()),
-        undefined,
+        { startedAt: 0n },
         Effect.void,
         () => Effect.void,
-        0n,
       ).pipe(Stream.runDrain, Effect.flip, Effect.forkChild)
 
       yield* Queue.take(pulls)
@@ -57,6 +57,42 @@ test('keeps reading past two minutes of activity and fails after two minutes of 
   expect(failure.reason).toBe('InactivityTimeout')
 })
 
+test('starts timing after history confirmation but before the live user write returns', async () => {
+  const first = request([user('original')])
+
+  const history = request([
+    ...first.messages,
+    assistant(first, [{ _tag: 'AssistantText', text: 'answer' }]),
+    user('live'),
+  ])
+
+  const child: ClaudeProcess = {
+    read: TestClock.adjust('100 millis').pipe(
+      Effect.andThen(decodeLine('{"type":"result","subtype":"success"}', 100_000_000n)),
+    ),
+    write: (line) => (line.includes('"text":"live"') ? TestClock.adjust('20 millis') : Effect.void),
+    isRunning: Effect.succeed(true),
+    close: Effect.void,
+    retire: Effect.void,
+  }
+
+  const aliases = new Map()
+
+  const dispatch = await Effect.runPromise(
+    importHistory(
+      child,
+      makeExchange(child, aliases),
+      history,
+      aliases,
+      '1h',
+      Effect.void,
+      () => '',
+    ).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(dispatch).toEqual({ _tag: 'Imported', startedAt: 100_000_000n })
+})
+
 const failedEpisode = (fields: Record<string, string | number | null>) => {
   const child: ClaudeProcess = {
     read: decodeLine(
@@ -73,10 +109,9 @@ const failedEpisode = (fields: Record<string, string | number | null>) => {
     streamEpisode(
       child,
       makeExchange(child, new Map()),
-      undefined,
+      { startedAt: 0n },
       Effect.void,
       () => Effect.void,
-      0n,
     ).pipe(Stream.runDrain, Effect.flip),
   )
 }
@@ -216,10 +251,9 @@ const replay = async (frames: ReadonlyArray<Schema.Json>) => {
     streamEpisode(
       child,
       makeExchange(child, new Map()),
-      undefined,
+      { startedAt: 100_000_000n },
       Effect.void,
       () => Effect.void,
-      100_000_000n,
     ).pipe(
       Stream.runForEach((event) => Effect.sync(() => events.push(event))),
       Effect.result,
