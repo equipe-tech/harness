@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
@@ -8,7 +8,9 @@ import { Locator, Story } from 'effect/ui/testing'
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
+import { defaultPreferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
@@ -182,6 +184,35 @@ test('hides the coordinator chat while the workers panel is maximized', () => {
     .click(maximize)
     .expect(chat)
     .toExist()
+})
+
+test('ignores Escape while the maximized workers panel covers the running coordinator', () => {
+  const runId = RunId.make('run-coordinator')
+  const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
+
+  const view = HtmlScene.start(AppNoDeps, {
+    selected: id,
+    initialPreferences: { ...defaultPreferences, escapeStopsRun: true },
+  })
+    .mounted(RailWidth)
+    .loaded('workspace', workspace)
+    .loaded('thread', { ...detail(coordinator, [done, running, waiting]), runId })
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expectMount(blankEditor)
+    .click(badge)
+    .click(HtmlLocator.role('button', { name: 'Audit src/api' }))
+    .expectMount(PanelWidth({ width: 420 }))
+    .loaded('worker', detail(running))
+    .mounted(HtmlLocator.role('region', { name: 'Worker conversation' }), FollowLatestTurn)
+    .click(maximize)
+    .fireDocument('keydown', { key: 'Escape' })
+    .expectIgnored()
+    .click(maximize)
+    .fireDocument('keydown', { key: 'Escape' })
+    .expectExact(CancelThreadRun)
+
+  expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 })
 
 test('lists every worker in delegation order on the Overview tab', () => {
