@@ -57,11 +57,20 @@ const denied = (status: 401 | 403) => HttpServerResponse.empty({ status, headers
 
 const browserClient = Effect.promise(() =>
   Bun.build({
-    entrypoints: [Bun.fileURLToPath(new URL('src/main.ts', web))],
+    entrypoints: [
+      Bun.fileURLToPath(new URL('src/main.ts', web)),
+      Bun.fileURLToPath(new URL('src/dither-worker.ts', web)),
+    ],
     target: 'browser',
     minify: true,
   }),
-).pipe(Effect.map(({ outputs: [script] }) => script))
+).pipe(
+  Effect.map(
+    ({ outputs }) =>
+      (name: string) =>
+        outputs.find(({ path }) => path.endsWith(name)),
+  ),
+)
 
 const sessionPath = '/session'
 
@@ -102,6 +111,19 @@ type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
 
 type Authorize = (authorization: string | undefined) => Effect.Effect<boolean>
 
+const scriptRoute = (client: typeof browserClient, name: `/${string}.js`) =>
+  HttpRouter.add(
+    'GET',
+    name,
+    Effect.map(client, (bundle) => {
+      const script = bundle(name)
+
+      return script === undefined
+        ? HttpServerResponse.empty({ status: 500 })
+        : HttpServerResponse.fromWeb(new Response(script))
+    }),
+  )
+
 const pages = (sessions: BrowserSessions | undefined, client: typeof browserClient) =>
   Layer.mergeAll(
     HttpRouter.add('GET', '/', fileResponse('index.html')),
@@ -113,15 +135,8 @@ const pages = (sessions: BrowserSessions | undefined, client: typeof browserClie
           HttpRouter.add('POST', sessionPath, sessions.pair),
           HttpRouter.add('POST', pairingPath, Effect.map(sessions.link, HttpServerResponse.text)),
         ),
-    HttpRouter.add(
-      'GET',
-      '/main.js',
-      Effect.map(client, (script) =>
-        script === undefined
-          ? HttpServerResponse.empty({ status: 500 })
-          : HttpServerResponse.fromWeb(new Response(script)),
-      ),
-    ),
+    scriptRoute(client, '/main.js'),
+    scriptRoute(client, '/dither-worker.js'),
     HttpRouter.add('GET', '/tokens.css', fileResponse('src/tokens.css')),
     HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),
     HttpRouter.add('GET', '/geist.woff2', fileResponse('assets/geist.woff2')),

@@ -35,10 +35,44 @@ test('preserves older browser preferences and fills in missing settings', async 
       zoom: 100,
       focusX: 50,
       focusY: 50,
+      ditherSize: 2,
+      ditherStrength: 100,
+      ditherContrast: 55,
     },
     models: { default: null, picker: null },
     skillsInSlashMenu: true,
     escapeStopsRun: false,
     workDisplay: 'Summary',
+  })
+})
+
+test('keeps a stored background without dither levels and adds their defaults', async () => {
+  const background = {
+    effect: 'Grain' as const,
+    brightness: 80,
+    blur: 4,
+    imageOpacity: 90,
+    bottomFade: 40,
+    overlayOpacity: 10,
+    inputOpacity: 70,
+    zoom: 150,
+    focusX: 30,
+    focusY: 60,
+  }
+
+  const preferences = await stored(
+    JSON.stringify({
+      theme: 'Light',
+      systemNotifications: false,
+      completionSound: 'None',
+      background,
+    }),
+  )
+
+  expect(preferences.background).toEqual({
+    ...background,
+    ditherSize: 2,
+    ditherStrength: 100,
+    ditherContrast: 55,
   })
 })

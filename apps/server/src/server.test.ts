@@ -179,9 +179,16 @@ test('serves the browser client without a separate build step', async () => {
 
   const text = await script.text()
 
+  const worker = await fetch(new URL('/dither-worker.js', url))
+
+  const workerText = await worker.text()
+
   expect(first.status).toBe(200)
   expect(script.headers.get('content-type')).toContain('javascript')
   expect(text).toContain('/live')
+  expect(worker.status).toBe(200)
+  expect(worker.headers.get('content-type')).toContain('javascript')
+  expect(workerText).toContain('image/png')
 })
 
 test('reads saved thread history without pending input or tool outputs', async () => {

@@ -4494,6 +4494,9 @@ textarea:focus-visible {
   position: relative;
   isolation: isolate;
 }
+.sheet[data-backdrop] {
+  isolation: isolate;
+}
 .backdrop {
   position: absolute;
   inset: 0;
@@ -4520,6 +4523,11 @@ textarea:focus-visible {
   background: var(--surface-sheet);
   opacity: var(--backdrop-overlay-opacity);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .backdrop-overlay {
+    transition: opacity 200ms var(--ease-out);
+  }
+}
 .backdrop-fade {
   inset-block-start: auto;
   height: calc(var(--backdrop-fade) * 0.55);
@@ -4545,6 +4553,18 @@ textarea:focus-visible {
 }
 [data-backdrop] .composer-raised {
   background: color-mix(in oklab, var(--surface-sheet) var(--backdrop-input-opacity), transparent);
+}
+.backdrop[data-effect='dither'] .backdrop-image {
+  image-rendering: pixelated;
+}
+[data-backdrop='thread'] .backdrop-overlay {
+  opacity: max(var(--backdrop-overlay-opacity), 0.8);
+}
+[data-backdrop='thread'] .composer {
+  background: var(--surface-tray);
+}
+[data-backdrop='thread'] .composer-raised {
+  background: var(--surface-sheet);
 }
 .backdrop-preview-row {
   padding: var(--space-4);

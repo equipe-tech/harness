@@ -20,10 +20,13 @@ import {
   backgroundLevelOrder,
   backgroundLevels,
   defaultBackground,
+  ditherLevelOrder,
+  ditherLevels,
 } from '../background.ts'
-import type { Background, BackgroundFraming, BackgroundLevel } from '../background.ts'
+import type { Background, BackgroundFraming, BackgroundLevel, DitherLevel } from '../background.ts'
 import { ChatWidth, Preferences, Theme, WorkDisplay } from '../preferences.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
+import { rangeRow } from './RangeRow.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
 import { workDisplaySection } from './WorkDisplaySection.ts'
@@ -35,8 +38,6 @@ const EffectSelect = makeSelect({ value: BackgroundEffect })
 const ChatWidthSelect = makeSelect({ value: ChatWidth })
 
 const widths = ChatWidth.literals.map((value) => ({ value, label: value }))
-
-const RangeFill = styleVariables('RangeFill')
 
 const CropRatio = styleVariables('CropRatio')
 
@@ -57,6 +58,9 @@ const Level = Schema.Literals([
   'bottomFade',
   'overlayOpacity',
   'inputOpacity',
+  'ditherSize',
+  'ditherStrength',
+  'ditherContrast',
 ])
 
 const FramingKey = Schema.Literals(['zoom', 'focusX', 'focusY'])
@@ -156,48 +160,6 @@ const themeSection = (h: H, theme: Theme) =>
                 ),
               ),
         }),
-      ),
-    )
-
-type Range = {
-  readonly label: string
-  readonly min: number
-  readonly max: number
-  readonly unit: string
-}
-
-const rangeRow = (
-  h: H,
-  id: string,
-  range: Range,
-  value: number,
-  moved: (value: number) => AppearancePageMessage,
-) =>
-  h.div
-    .key(id)
-    .class('settings-row')
-    .children(
-      h.label.class('settings-row-title').attr('for', id).children(range.label),
-      h.div.class('settings-row-control').children(
-        h.input
-          .class('range')
-          .attrs({
-            id,
-            type: 'range',
-            min: `${range.min}`,
-            max: `${range.max}`,
-            step: '1',
-          })
-          .value(`${value}`)
-          .onMount(
-            RangeFill({
-              variables: {
-                '--range-fill': `${((value - range.min) / (range.max - range.min)) * 100}%`,
-              },
-            }),
-          )
-          .on('input', (event) => moved(Number(event.value))),
-        h.output.class('range-value').attr('for', id).children(`${value}${range.unit}`),
       ),
     )
 
@@ -472,6 +434,17 @@ export const AppearancePageNoDeps = Html.component({
                 changedOpen: (open) => AppearancePageMessage.ChangedEffectMenu({ open }),
               }),
               image !== null && previewRow(h, background, image),
+              ...(background.effect === 'Dither'
+                ? ditherLevelOrder.map((level: DitherLevel) =>
+                    rangeRow(
+                      h,
+                      `background-${level}`,
+                      ditherLevels[level],
+                      background[level],
+                      (value) => AppearancePageMessage.MovedLevel({ level, value }),
+                    ),
+                  )
+                : []),
               ...backgroundLevelOrder.map((level: BackgroundLevel) =>
                 rangeRow(
                   h,
