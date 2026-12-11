@@ -69,6 +69,9 @@ export const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: 
   return true
 }
 
+export const jumpBehavior = (): ScrollBehavior =>
+  matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+
 export const FollowLatestTurn = Mount.make(
   'FollowLatestTurn',
   { args: { turn: Schema.Natural } },

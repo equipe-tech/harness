@@ -2,7 +2,7 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { scrollToTurn } from './Conversation.ts'
+import { jumpBehavior, scrollToTurn } from './Conversation.ts'
 
 const Jump = Schema.Struct({ turn: Schema.Number, count: Schema.Number })
 
@@ -35,9 +35,6 @@ const activeTurn = (timeline: HTMLElement) => {
 
   return turn === undefined ? undefined : Number(turn.dataset['turn'])
 }
-
-const jumpBehavior = (): ScrollBehavior =>
-  matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
 
 export const TrackTurns = Mount.makeStream(
   'TrackTurns',

@@ -24,6 +24,7 @@ import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
+import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { threadChangeFailureText, idleArchiveChange } from './workspace/components/ThreadArchive.ts'
@@ -223,6 +224,12 @@ const turnNavigator = (h: H, thread: ThreadDetail) => {
   return turns.length > 1 && TurnNavigator(h, { key: `turns-${thread.id}`, props: { turns } })
 }
 
+const jumpToLatest = (h: H, { id, sequence, streaming }: ThreadDetail) =>
+  JumpToLatest(h, {
+    key: `latest-${id}`,
+    props: { progress: { sequence, streamed: streaming?.length ?? 0 } },
+  })
+
 const isLive = (workspace: WorkspaceResult) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview
 
@@ -306,6 +313,7 @@ const threadView = (
   return [
     conversation(h, data, isLive(workspace) && !covered, workers),
     turnNavigator(h, data),
+    jumpToLatest(h, data),
     area.onMount(InsetTimeline()),
   ]
 }

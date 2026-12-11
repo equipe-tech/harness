@@ -10,12 +10,24 @@ export const turnScrollTop = ({
   readonly scrollMargin: string
 }) => scrollTop + turnTop - timelineTop - (Number.parseFloat(scrollMargin) || 0)
 
-export const isAtTimelineEnd = ({
-  scrollHeight,
-  scrollTop,
-  clientHeight,
-}: {
+type TimelineGeometry = {
   readonly scrollHeight: number
   readonly scrollTop: number
   readonly clientHeight: number
-}) => scrollHeight - scrollTop - clientHeight < 1
+}
+
+export const isAtTimelineEnd = (
+  { scrollHeight, scrollTop, clientHeight }: TimelineGeometry,
+  slack = 1,
+) => scrollHeight - scrollTop - clientHeight < slack
+
+const followSlack = 16
+
+export const isNearTimelineEnd = (geometry: TimelineGeometry) =>
+  isAtTimelineEnd(geometry, followSlack)
+
+export const followsTimeline = (
+  following: boolean,
+  previousTop: number,
+  geometry: TimelineGeometry,
+) => isNearTimelineEnd(geometry) || (following && geometry.scrollTop >= previousTop)
