@@ -251,7 +251,7 @@ test('offers Continue again only after the thread shows a new stop', () => {
     .toBeDisabled(false)
 })
 
-test('holds Continue until Stop succeeds and the thread no longer shows the paused run', () => {
+test('offers only Continue for a paused run and holds it until /stop succeeds', () => {
   const view = scene({
     ...thread,
     status: 'Failed',
@@ -260,7 +260,17 @@ test('holds Continue until Stop succeeds and the thread no longer shows the paus
     failure: { reason: 'UsageLimitReached', message: 'Limit reached.' },
   })
     .expectMount(editor(emptyMessage, false))
-    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expect(HtmlLocator.role('button', { name: 'Stop run' }))
+    .toBeAbsent()
+    .expect(continueRun)
+    .toBeDisabled(false)
+    .mounted(ChipEditor, {
+      _tag: 'Edited',
+      message: { text: '/', mentions: [] },
+      caret: { start: 1, end: 1 },
+    })
+    .loaded('skills', [])
+    .click(Locator.inside(HtmlLocator.role('option'), Locator.text('/stop', { exact: true })))
     .expectExact(CancelThreadRun)
     .keepPending(CancelThreadRun)
     .expect(continueRun)
