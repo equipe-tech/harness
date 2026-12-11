@@ -17,11 +17,27 @@ const preferences: Preferences = {
   background: { ...defaultBackground, zoom: 180, focusX: 20, focusY: 70 },
   models: { default: null, picker: null },
   skillsInSlashMenu: true,
+  workDisplay: 'Recent',
 }
 
 const image = new Blob(['saved'], { type: 'image/jpeg' })
 
 const savedFraming = { zoom: 180, focusX: 20, focusY: 70 }
+
+test('choosing a work display closes the menu and preserves the other preferences', () => {
+  const story = Story.start(AppearancePageNoDeps, { preferences, image })
+
+  story
+    .send(AppearancePageMessage.ChangedWorkDisplayMenu({ open: true }))
+    .send(AppearancePageMessage.PickedWorkDisplay({ workDisplay: 'Zen' }))
+    .emitted(
+      AppearancePageEvents.RequestedPreferences({
+        preferences: { ...preferences, workDisplay: 'Zen' },
+      }),
+    )
+
+  expect(story.model.workDisplayMenu).toBe(false)
+})
 
 test('discards an edited crop on Cancel and reopens it at the saved framing', () => {
   const story = Story.start(AppearancePageNoDeps, { preferences, image })

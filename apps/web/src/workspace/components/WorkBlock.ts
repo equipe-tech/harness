@@ -9,6 +9,7 @@ import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
+import { WorkDisplay } from '../../settings/preferences.ts'
 import { FollowWorkSteps } from '../work-step-scroll.ts'
 import { retryText, toolLabel, workTitle } from '../work-summary.ts'
 import { Thought } from './Thought.ts'
@@ -118,10 +119,10 @@ const stepRow = <M>(
 
 const recentStepCount = 6
 
-const WorkBlockOverride = Schema.Literals(['auto', 'summary', 'full'])
+const BlockView = WorkDisplay.pick(['Summary', 'Recent', 'Full'])
 
 const WorkBlockMessage = UiSchema.TaggedEnum({
-  ChoseView: { override: WorkBlockOverride },
+  ChoseView: { view: BlockView },
 })
 
 const WorkBlockProps = Schema.Struct({
@@ -129,6 +130,7 @@ const WorkBlockProps = Schema.Struct({
   work: Work,
   active: Schema.Boolean,
   worker: Schema.Boolean,
+  display: WorkDisplay,
 })
 
 type H = Html.H<typeof WorkBlockMessage.Type>
@@ -159,7 +161,7 @@ const rangeButton = (h: H, full: boolean, count: number) =>
   h.button
     .class('work-range')
     .attrs({ type: 'button', 'aria-controls': h.id('work-steps'), 'aria-expanded': `${full}` })
-    .on('click', WorkBlockMessage.ChoseView({ override: full ? 'auto' : 'full' }))
+    .on('click', WorkBlockMessage.ChoseView({ view: full ? 'Recent' : 'Full' }))
     .children(full ? `Show latest ${recentStepCount} steps` : `Show all ${count} steps`)
 
 const summaryButton = (h: H, title: string, expanded: boolean) =>
@@ -170,32 +172,42 @@ const summaryButton = (h: H, title: string, expanded: boolean) =>
       'aria-controls': h.id('work-panel'),
       'aria-expanded': `${expanded}`,
     })
-    .on('click', WorkBlockMessage.ChoseView({ override: expanded ? 'summary' : 'full' }))
+    .on('click', WorkBlockMessage.ChoseView({ view: expanded ? 'Summary' : 'Full' }))
     .children(
       h.span.class('work-disclosure').children(icon(h, expanded ? 'chevronDown' : 'chevronRight')),
       h.span.class('work-title').children(title),
     )
 
+const blockView = (live: boolean, display: WorkDisplay, override?: typeof BlockView.Type) => {
+  if (!live) {
+    return override === 'Full' ? 'Full' : 'Summary'
+  }
+
+  return override ?? (display === 'Zen' ? 'Summary' : display)
+}
+
 export const WorkBlock = Html.component({
   name: 'WorkBlock',
   props: WorkBlockProps,
-  model: Schema.Struct({ override: WorkBlockOverride }),
+  model: Schema.Struct({
+    override: Schema.NullOr(Schema.Struct({ display: WorkDisplay, view: BlockView })),
+  }),
   message: WorkBlockMessage,
 }).make({
-  init: () => ({ override: 'auto' }),
+  init: () => ({ override: null }),
   update: {
-    ChoseView: ($, { override }) => $.evolve({ override }),
+    ChoseView: ($, { view }) => $.evolve({ override: { display: $.props.display, view } }),
   },
   view: (h, { override }) => {
-    const { work, active } = h.props
+    const { work, active, display } = h.props
     const live = work.open && active
-    const view = override === 'auto' ? (live ? 'recent' : 'summary') : override
-    const expanded = view !== 'summary'
-    const full = view === 'full'
+    const view = blockView(live, display, override?.display === display ? override.view : undefined)
+    const expanded = view !== 'Summary'
+    const full = view === 'Full'
 
     return h.div
       .class('work')
-      .attrs({ 'data-view': view, 'data-live': live ? '' : undefined })
+      .attrs({ 'data-view': view.toLowerCase(), 'data-live': live ? '' : undefined })
       .children(
         summaryButton(h, workTitle(work, active), expanded),
         h.div

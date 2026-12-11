@@ -14,7 +14,7 @@ const stored = (value: string) =>
     return yield* loadPreferences
   }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
 
-test('keeps the saved theme and sound of a record saved before background, model, and skill settings', async () => {
+test('keeps saved preferences and fills missing settings in an older record', async () => {
   const preferences = await stored(
     JSON.stringify({ theme: 'Light', systemNotifications: true, completionSound: 'Ping' }),
   )
@@ -37,5 +37,6 @@ test('keeps the saved theme and sound of a record saved before background, model
     },
     models: { default: null, picker: null },
     skillsInSlashMenu: true,
+    workDisplay: 'Summary',
   })
 })

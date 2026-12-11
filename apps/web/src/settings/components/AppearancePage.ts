@@ -22,10 +22,11 @@ import {
   defaultBackground,
 } from '../background.ts'
 import type { Background, BackgroundFraming, BackgroundLevel } from '../background.ts'
-import { Preferences, Theme } from '../preferences.ts'
+import { Preferences, Theme, WorkDisplay } from '../preferences.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
 import { settingsSelect } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
+import { workDisplaySection } from './WorkDisplaySection.ts'
 
 const ThemeGroup = makeRadioGroup({ value: Theme })
 
@@ -65,6 +66,8 @@ export const AppearancePageEvents = UiSchema.TaggedEnum({
 
 export const AppearancePageMessage = UiSchema.TaggedEnum({
   PickedTheme: { theme: Theme },
+  ChangedWorkDisplayMenu: { open: Schema.Boolean },
+  PickedWorkDisplay: { workDisplay: WorkDisplay },
   ChoseImage: { files: Files },
   SavedImage: { image: Schema.instanceOf(Blob) },
   FailedImage: { reason: BackgroundImageFailure },
@@ -81,6 +84,7 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
 })
 
 const AppearancePageModel = Schema.Struct({
+  workDisplayMenu: Schema.Boolean,
   effectMenu: Schema.Boolean,
   reading: Schema.Boolean,
   failure: Schema.NullOr(BackgroundImageFailure),
@@ -344,6 +348,7 @@ export const AppearancePageNoDeps = Html.component({
   events: AppearancePageEvents,
 }).make({
   init: () => ({
+    workDisplayMenu: false,
     effectMenu: false,
     reading: false,
     failure: null,
@@ -351,6 +356,13 @@ export const AppearancePageNoDeps = Html.component({
     sheetRatio: 16 / 9,
   }),
   update: {
+    ChangedWorkDisplayMenu: ($, { open }) => $.evolve({ workDisplayMenu: open }),
+    PickedWorkDisplay: ($, { workDisplay }) =>
+      $.evolve({ workDisplayMenu: false }).emit(
+        AppearancePageEvents.RequestedPreferences({
+          preferences: { ...$.props.preferences, workDisplay },
+        }),
+      ),
     PickedTheme: ($, { theme }) =>
       $.emit(
         AppearancePageEvents.RequestedPreferences({
@@ -407,6 +419,10 @@ export const AppearancePageNoDeps = Html.component({
       .children(
         h.h1.class('settings-title').children('Appearance'),
         themeSection(h, preferences.theme),
+        workDisplaySection(h, preferences.workDisplay, model.workDisplayMenu, {
+          picked: (workDisplay) => AppearancePageMessage.PickedWorkDisplay({ workDisplay }),
+          changedOpen: (open) => AppearancePageMessage.ChangedWorkDisplayMenu({ open }),
+        }),
         h.section
           .class('settings-section')
           .attr('aria-labelledby', 'settings-background')

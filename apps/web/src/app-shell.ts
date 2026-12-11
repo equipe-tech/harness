@@ -72,6 +72,7 @@ export const workerDock = (
       workspace,
       detail: worker,
       markRead: !workspace.value.preview,
+      workDisplay: state.preferences.workDisplay,
     },
     workerActions,
   )

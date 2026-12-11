@@ -8,6 +8,7 @@ import type { Html } from 'effect/ui/html'
 
 import { icon, providerIcon } from '#components/Icon'
 
+import type { WorkDisplay } from '../../settings/preferences.ts'
 import { fileName } from '../file-mentions.ts'
 import { isGitHubUrl } from '../github-links.ts'
 import type { messageLinkParts } from '../message-links.ts'
@@ -15,8 +16,9 @@ import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
-import { isMessage, isUserMessage, latestTurn, turnsOf } from '../turns.ts'
+import { isMessage, latestTurn, turnsOf } from '../turns.ts'
 import { userMessageParts } from '../user-message-parts.ts'
+import { zenRunNotice, zenTranscript, zenWorkNotices } from '../zen-timeline.ts'
 import { answerCard } from './AnswerCard.ts'
 import { CopyButton } from './CopyButton.ts'
 import { externalLink } from './ExternalLink.ts'
@@ -93,7 +95,12 @@ const answeredInPlace = (step: Work['steps'][number]) =>
   step.kind === 'Question' &&
   (step.status === 'Waiting' || step.status === 'Completed')
 
-const workView = <M>(h: Html.H<M>, thread: ThreadDetail, work: Work) => {
+const workView = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  work: Work,
+  display: Exclude<WorkDisplay, 'Zen'>,
+) => {
   const worker = thread.coordinator !== undefined
   const steps = worker ? work.steps : work.steps.filter((step) => !answeredInPlace(step))
 
@@ -101,7 +108,13 @@ const workView = <M>(h: Html.H<M>, thread: ThreadDetail, work: Work) => {
     steps.length > 0 &&
     WorkBlock(h, {
       key: `work-${thread.id}-${work.sequence}`,
-      props: { thread: thread.id, work: { ...work, steps }, active: isActive(thread), worker },
+      props: {
+        thread: thread.id,
+        work: { ...work, steps },
+        active: isActive(thread),
+        worker,
+        display,
+      },
     })
   )
 }
@@ -210,10 +223,15 @@ const entryView = <M>(
   thread: ThreadDetail,
   workers: Workers,
   entry: TimelineEntry,
+  display: WorkDisplay,
 ) => {
   switch (entry._tag) {
     case 'Work':
-      return workView(h, thread, entry)
+      return display === 'Zen'
+        ? zenWorkNotices(entry.steps, thread).map(({ sequence, text }) =>
+            h.p.key(`step-notice-${sequence}`).class('workspace-notice').children(text),
+          )
+        : workView(h, thread, entry, display)
     case 'Answer':
       return answerCard(h, entry, thread.coordinator !== undefined)
     case 'AttachmentsWithheld':
@@ -250,14 +268,18 @@ const entriesView = <M>(
   thread: ThreadDetail,
   workers: Workers,
   entries: ReadonlyArray<TimelineEntry>,
-) => {
-  const first = thread.timeline.find(isMessage)
+  first: Message | undefined,
+  display: WorkDisplay,
+) =>
+  entries.flatMap((entry) => {
+    const row = entryView(h, thread, workers, entry, display)
 
-  return entries.flatMap((entry) => [
-    entry === first && first.sentAt !== null && startTime(h, first.sentAt),
-    entryView(h, thread, workers, entry),
-  ])
-}
+    if (entry === first && first.sentAt !== null) {
+      return [startTime(h, first.sentAt), row].flat()
+    }
+
+    return row
+  })
 
 const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
   thread.streaming &&
@@ -277,15 +299,36 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
     },
   })
 
-const turnsView = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers) => {
-  const { lead, turns } = turnsOf(thread.timeline)
+const emptyThread = ({ timeline, streaming, status }: ThreadDetail) =>
+  timeline.length === 0 && !streaming && status !== 'Running'
 
-  return [
+const contentView = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  workers: Workers,
+  display: WorkDisplay,
+) => {
+  const content = h.div.class('timeline-content')
+  const timeline = display === 'Zen' ? zenTranscript(thread.timeline) : thread.timeline
+  const first = timeline.find(isMessage)
+  const { lead, turns } = turnsOf(timeline)
+  const notice = display === 'Zen' ? zenRunNotice(turns.at(-1) ?? lead, thread) : undefined
+
+  if (notice === undefined && emptyThread(thread)) {
+    return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))
+  }
+
+  const tail =
+    display === 'Zen'
+      ? notice !== undefined && h.p.key('run-notice').class('workspace-notice').children(notice)
+      : [streamingView(h, thread), workingView(h, thread)]
+
+  return content.children(
     lead.length > 0 &&
       h.div
         .key('lead')
         .class('turn')
-        .children(entriesView(h, thread, workers, lead)),
+        .children(entriesView(h, thread, workers, lead, first, display)),
     ...turns.map((turn, index) => {
       const latest = index === turns.length - 1
 
@@ -293,32 +336,9 @@ const turnsView = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers) => {
         .key(`turn-${turn[0]?.sequence}`)
         .class(latest ? 'turn turn-latest' : 'turn')
         .attr('data-turn', String(turn[0]?.sequence))
-        .children(
-          entriesView(h, thread, workers, turn),
-          latest && streamingView(h, thread),
-          latest && workingView(h, thread),
-        )
+        .children(entriesView(h, thread, workers, turn, first, display), latest && tail)
     }),
-  ]
-}
-
-const isEmpty = ({ timeline, streaming, status }: ThreadDetail) =>
-  timeline.length === 0 && !streaming && status !== 'Running'
-
-const contentView = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers) => {
-  const content = h.div.class('timeline-content')
-
-  if (isEmpty(thread)) {
-    return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))
-  }
-
-  const turns = turnsView(h, thread, workers)
-  const untold = !thread.timeline.some(isUserMessage)
-
-  return content.children(
-    turns,
-    untold && streamingView(h, thread),
-    untold && workingView(h, thread),
+    turns.length === 0 && tail,
   )
 }
 
@@ -327,9 +347,10 @@ export const conversation = <M>(
   thread: ThreadDetail,
   markRead: boolean,
   workers: Workers,
+  workDisplay: WorkDisplay,
   label = 'Conversation timeline',
 ) => {
-  const content = contentView(h, thread, workers)
+  const content = contentView(h, thread, workers, workDisplay)
 
   return h.section
     .key(thread.id)

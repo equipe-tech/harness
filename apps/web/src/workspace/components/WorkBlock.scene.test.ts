@@ -5,17 +5,19 @@ import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import type { WorkDisplay } from '../../settings/preferences.ts'
 import { FollowWorkSteps } from '../work-step-scroll.ts'
 import { WorkBlock } from './WorkBlock.ts'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
-const scene = (work: Work) =>
+const scene = (work: Work, display: WorkDisplay = 'Recent') =>
   HtmlScene.start(WorkBlock, {
     thread: ThreadId.make('work-list'),
     work,
     active: true,
     worker: false,
+    display,
   })
 
 const list = HtmlLocator.role('list', { name: 'Steps' })
@@ -87,7 +89,7 @@ test('previews the latest six steps and keeps every step visible after a manual 
 test('shows only the group summary on completion unless the user expanded it', () => {
   const work = { ...live, steps: [command] }
 
-  scene(work)
+  scene(work, 'Full')
     .expect(row)
     .toHaveText('Running a command')
     .props((props) => ({
@@ -109,6 +111,40 @@ test('shows only the group summary on completion unless the user expanded it', (
     .toHaveAttribute('aria-expanded', 'false')
     .expect(list)
     .toBeAbsent()
+})
+
+test('a manual expansion does not override a different display setting', () => {
+  const steps = Array.from({ length: 7 }, (_, index) => ({ ...command, sequence: index + 1 }))
+  const view = scene({ ...live, steps }, 'Summary')
+
+  view.expect(list).toBeAbsent().click(HtmlLocator.role('button'))
+
+  expect(view.all(row)).toHaveLength(7)
+
+  view.expectMount(FollowWorkSteps()).props((props) => ({ ...props, display: 'Recent' }))
+
+  expect(view.all(row)).toHaveLength(6)
+
+  view
+    .props((props) => ({ ...props, display: 'Zen' }))
+    .expect(list)
+    .toBeAbsent()
+})
+
+test('full display follows all steps and lets the reader switch to the latest six', () => {
+  const steps = Array.from({ length: 8 }, (_, index) => ({ ...command, sequence: index + 1 }))
+  const view = scene({ ...live, steps }, 'Full')
+
+  view.expectMount(FollowWorkSteps()).expect(list).toHaveAttribute('tabindex', '0')
+
+  expect(view.all(row)).toHaveLength(8)
+
+  view
+    .click(HtmlLocator.role('button', { name: /show latest/iu }))
+    .expect(list)
+    .toHaveAttribute('start', '3')
+
+  expect(view.all(row)).toHaveLength(6)
 })
 
 test('keeps a tool call running after a message closes its work block', () => {
