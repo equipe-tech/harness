@@ -3,6 +3,8 @@ import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-
 
 import { attachmentFailureCopy, limitNotice, uploadFailureText } from './attachment-draft.ts'
 import type { DraftImage } from './attachment-draft.ts'
+import { lengthNotice } from './message-draft.ts'
+import type { MessageDraft } from './message-draft.ts'
 
 type Reason = WorkspaceError['reason']
 
@@ -43,6 +45,7 @@ const stopError: Record<Reason, string> = {
 export const runNotice = (
   thread: Pick<ThreadDetail, 'status' | 'runId' | 'failure'>,
   draft: {
+    readonly message: MessageDraft
     readonly error: Reason | null
     readonly uploadErrors: ReadonlyArray<Reason>
     readonly images: ReadonlyArray<DraftImage>
@@ -67,5 +70,8 @@ export const runNotice = (
     return thread.failure.message
   }
 
-  return thread.status === 'Failed' ? 'The run stopped before it finished.' : limitNotice(draft)
+  return (
+    lengthNotice(draft.message) ??
+    (thread.status === 'Failed' ? 'The run stopped before it finished.' : limitNotice(draft))
+  )
 }

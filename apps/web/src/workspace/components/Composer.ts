@@ -394,7 +394,7 @@ const liveComposer = <M>(
       composerImages(h, controls.images),
       chipEditor(h, {
         message: controls.message,
-        placeholder: 'Continue this thread',
+        placeholder: 'Reply · @ files · / commands · $ skills',
         readOnly: controls.sending,
         edit: controls.edit,
         moved: controls.moved,
