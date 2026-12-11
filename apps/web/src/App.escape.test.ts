@@ -124,6 +124,7 @@ test('closes the composer drawer before Escape stops the run', () => {
 
 test('closes the open sidebar panel before Escape stops the run', () => {
   stopping(running)
+    .mediaQuery('(max-width: 760px)', true)
     .click(sidebarToggle)
     .expect(sidebarToggle)
     .toHaveAttribute('aria-expanded', 'true')

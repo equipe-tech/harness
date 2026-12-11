@@ -14,6 +14,7 @@ import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
+import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
 import { overlaidPanelQuery } from './workspace/worker-panel.ts'
 
@@ -74,6 +75,9 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   ]),
   HtmlSubscription.onMediaQuery(overlaidPanelQuery, (overlaid) =>
     AppMessage.ChangedPanelOverlay({ overlaid }),
+  ),
+  HtmlSubscription.onMediaQuery(overlaidSidebarQuery, (overlaid) =>
+    AppMessage.ChangedSidebarOverlay({ overlaid }),
   ),
   HtmlSubscription.onDocument('pointerup', ({ pointerId }) =>
     AppMessage.ReleasedPointer({ pointer: pointerId }),

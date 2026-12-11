@@ -4,6 +4,7 @@ import { threadCommandContext, threadCommands } from './app-commands.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
+import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { coversCoordinator } from './workspace/worker-panel.ts'
 
 const openLayers = (model: AppModel) => [
@@ -28,7 +29,7 @@ export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined)
     return undefined
   }
 
-  if (model.search !== null || model.panelOpen) {
+  if (model.search !== null || showsSidebarOverlay(model)) {
     return AppMessage.PressedEscape()
   }
 

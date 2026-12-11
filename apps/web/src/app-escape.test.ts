@@ -37,3 +37,15 @@ test('lets the sidebar search take Escape while a rename is saving', () => {
     escapeMessage({ ...model, search: '', projectRename: { ...saving, target: '/work' } }, running),
   ]).toEqual([{ _tag: 'PressedEscape' }, { _tag: 'PressedEscape' }])
 })
+
+test('gives Escape to an open sidebar only while it is the narrow-screen overlay', () => {
+  expect([
+    escapeMessage({ ...model, panelOpen: true, overlaidSidebar: true }, running),
+    escapeMessage({ ...model, panelOpen: true, overlaidSidebar: false }, running),
+    escapeMessage({ ...model, search: '', overlaidSidebar: false }, running),
+  ]).toEqual([
+    { _tag: 'PressedEscape' },
+    { _tag: 'RequestedStop', id, runId },
+    { _tag: 'PressedEscape' },
+  ])
+})
