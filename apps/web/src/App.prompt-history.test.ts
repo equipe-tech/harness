@@ -9,6 +9,7 @@ import { threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import { SendThreadInput } from './workspace/components/Composer.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
@@ -59,6 +60,20 @@ const editor = (value: MessageDraft) =>
   ChipEditor({ value, readOnly: false, acceptsImages: false, autofocus: true })
 
 const plain = (text: string) => editor({ text, mentions: [] })
+
+test('recalls a sent command as text without opening its drawer, and resends it on Enter', () => {
+  const view = threadScene(workspace)({ ...thread, timeline: [sent(1, '/new')] })
+    .expectMount(editor(emptyMessage))
+    .keydown(draft, 'ArrowUp')
+    .expectMount(plain('/new'))
+    .mounted(ChipEditor, { _tag: 'Moved', caret: { start: 4, end: 4 } })
+    .expect(HtmlLocator.role('listbox'))
+    .toBeAbsent()
+    .keydown(draft, 'Enter')
+    .expectExact(SendThreadInput)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '/new' })
+})
 
 test('recalls earlier messages with the arrows in an empty composer and returns to the empty draft', () => {
   threadScene(workspace)(thread)

@@ -95,7 +95,18 @@ export const steppedPromptHistory = AppDef.update('SteppedPromptHistory', ($, { 
 
   return recalled === undefined
     ? $.model
-    : $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, ...recalled } }) })
+    : $.evolve({
+        drafts: (drafts) => ({
+          ...drafts,
+          [id]: {
+            ...draft,
+            ...recalled,
+            trigger: dismissedTrigger(
+              nextTrigger(closedTrigger, recalled.message, recalled.recall?.placed ?? null),
+            ),
+          },
+        }),
+      })
 })
 
 export const highlightedDrawerRow = AppDef.update('HighlightedDrawerRow', ($, { id, row }) =>
