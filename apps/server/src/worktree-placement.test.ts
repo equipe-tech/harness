@@ -27,12 +27,15 @@ const placement = Effect.fnUntraced(function* (
   const execution = threadExecutionLayer(database, () => provider.layer)
 
   const fs = yield* FileSystem.FileSystem
+  const realRoot = join(yield* fs.realPath(directory), 'worktrees')
 
   const files = Layer.succeed(FileSystem.FileSystem, {
     ...fs,
     readFileString: (path, encoding) =>
-      beforeInstructions && dirname(dirname(path)) === root && basename(path) === 'AGENTS.md'
-        ? beforeInstructions(dirname(path)).pipe(Effect.andThen(fs.readFileString(path, encoding)))
+      beforeInstructions && dirname(dirname(path)) === realRoot && basename(path) === 'AGENTS.md'
+        ? beforeInstructions(join(root, basename(dirname(path)))).pipe(
+            Effect.andThen(fs.readFileString(path, encoding)),
+          )
         : fs.readFileString(path, encoding),
   })
 
