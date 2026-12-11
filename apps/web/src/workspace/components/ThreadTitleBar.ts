@@ -15,9 +15,7 @@ const location = (detail: ThreadDetail | undefined) =>
   [detail?.projectName, detail?.branch, detail?.host].filter(Boolean).join(' · ')
 
 const usage = <M>(h: Html.H<M>, detail: ThreadDetail | undefined) => {
-  const meters = detail?.meters
-
-  if (!meters) {
+  if (!detail || (!detail.meters && !detail.runUsage)) {
     return undefined
   }
 
@@ -25,7 +23,7 @@ const usage = <M>(h: Html.H<M>, detail: ThreadDetail | undefined) => {
     key: `usage-${detail.id}`,
     props: {
       ...(detail.runUsage && { runUsage: detail.runUsage }),
-      meters,
+      meters: detail.meters ?? {},
       running: detail.status === 'Running' || detail.status === 'Waiting',
     },
   })

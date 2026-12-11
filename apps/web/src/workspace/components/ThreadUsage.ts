@@ -45,7 +45,6 @@ const details = <M>(h: Html.H<M>, { runUsage, running }: typeof ThreadUsageProps
   const share = cacheShare(runUsage)
 
   return [
-    h.div.class('menu-divider'),
     h.h3(running ? 'Current run' : 'Last run'),
     h.dl
       .class('usage-facts')
@@ -77,6 +76,7 @@ export const ThreadUsage = Html.component({
   update: { ChangedOpen: ($, { open }) => $.evolve({ open }) },
   view: (h, { open }) => {
     const { context, quota } = h.props.meters
+    const hasMeters = context !== undefined || quota !== undefined
 
     return Popover(h, {
       props: { open, side: 'bottom', align: 'end', sideOffset: 6, collisionPadding: 8 },
@@ -94,6 +94,7 @@ export const ThreadUsage = Html.component({
               delay: 150,
             })
             .children(
+              !hasMeters && h.span.class('metric').children('Usage'),
               context !== undefined && usageMeter(h, 'Context', context),
               quota && usageMeter(h, 'Quota', quota.usedPercent),
             ),
@@ -107,7 +108,8 @@ export const ThreadUsage = Html.component({
                     .popup(h.div.class('menu usage-details'))
                     .children(
                       popover.title(h.h2).children('Usage'),
-                      meterDetails(h, h.props.meters),
+                      hasMeters && meterDetails(h, h.props.meters),
+                      hasMeters && h.props.runUsage && h.div.class('menu-divider'),
                       ...details(h, h.props),
                     ),
                 ),
