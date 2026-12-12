@@ -691,6 +691,52 @@ test('deletion confirms the contents of changed files, not just the kind of loss
   expect(observed.draft).toBe('new draft')
 })
 
+test('deletion asks again when only the staged blob changes after confirmation', async () => {
+  const observed = await Effect.runPromise(
+    archiveScenario([answered], ({ create }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const deletion = yield* ThreadDeletion
+        const id = yield* create('Staged edits', { _tag: 'NewWorktree', base: 'main' })
+        const cwd = yield* cwdOf(id)
+
+        const stage = (content: string) =>
+          Effect.gen(function* () {
+            const blob = yield* git(cwd, ['hash-object', '-w', '--stdin'], content)
+
+            yield* git(cwd, ['update-index', '--cacheinfo', '100644', blob, '.gitignore'])
+          })
+
+        const checkout = Effect.all({
+          status: git(cwd, ['status', '--porcelain']),
+          contents: fs.readFileString(join(cwd, '.gitignore')),
+          staged: git(cwd, ['show', ':.gitignore']),
+        })
+
+        yield* stage('reviewed')
+
+        const before = yield* checkout
+        const confirmed = yield* deletion.impact(id)
+
+        yield* stage('unreviewed')
+
+        const refused = yield* deletion.remove(id, confirmed).pipe(Effect.flip)
+
+        return { before, refused, after: yield* checkout }
+      }),
+    ),
+  )
+
+  expect(observed.before).toEqual({
+    status: 'MM .gitignore',
+    contents: 'node_modules/\n',
+    staged: 'reviewed',
+  })
+
+  expect(observed.refused).toMatchObject({ _tag: 'WorkspaceError', reason: 'DeletionChanged' })
+  expect(observed.after).toEqual({ ...observed.before, staged: 'unreviewed' })
+})
+
 test('a new run invalidates a deletion report even without a worktree', async () => {
   const observed = await Effect.runPromise(
     archiveScenario([answered, answered], ({ create }) =>
