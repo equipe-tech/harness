@@ -24,11 +24,15 @@ const targetQuery = (restore: boolean) =>
     `const InspectProjectTarget = 'target'\n\nexport const target = { queryMany: InspectProjectTarget, restore: ${restore} as const }`,
   )
 
+const microtask = 'queueMicrotask(() => {})'
+
 const runLint = () => ({
   missingDrop: threadQuery(''),
   dropsPrevious: threadQuery(', dropPrevious: true as const'),
   restoresTarget: targetQuery(true),
   freshTarget: targetQuery(false),
+  editor: lint('apps/web/src/workspace/components/ChipEditor.ts', microtask),
+  history: lint('apps/web/src/workspace/components/HistoryWindow.ts', microtask),
 })
 
 let results: ReturnType<typeof runLint>
@@ -54,4 +58,10 @@ test('rejects restoring a previous project destination inspection', () => {
   expect(results.restoresTarget).toMatchObject(restricted)
 
   expect(results.freshTarget).toMatchObject(allowed)
+})
+
+test('rejects microtasks in ChipEditor but allows them in HistoryWindow', () => {
+  expect(results.editor).toMatchObject(restricted)
+
+  expect(results.history).toMatchObject(allowed)
 })
