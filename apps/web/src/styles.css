@@ -3402,6 +3402,7 @@ textarea:focus-visible {
   outline-offset: var(--control-focus-width);
 }
 .worker-panel {
+  container: workers / inline-size;
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr);
@@ -3458,6 +3459,17 @@ textarea:focus-visible {
   display: flex;
   flex: none;
   margin-inline-start: auto;
+}
+@container workers (max-width: 240px) {
+  .worker-tabs,
+  .worker-tab-list {
+    flex-wrap: wrap;
+  }
+  .worker-tabs {
+    height: auto;
+    min-height: var(--title-bar);
+    padding-block: var(--space-2);
+  }
 }
 .worker-overview {
   display: flex;
