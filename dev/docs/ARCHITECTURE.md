@@ -355,7 +355,7 @@ The [shared wake mechanism](../../apps/server/src/thread-changes.ts) coalesces h
 
 `WatchThread` starts each subscription with a `Detail` frame, including after a reconnect. It replaces the browser's thread view and includes assistant text not yet in history. The HTTP `GetThread` response omits uncommitted text. The server sets the optional `inputId` on accepted user messages and question answers.
 
-The [thread watcher](../../apps/server/src/thread-watch.ts) checks the revision on durable and interactive wakes and every two seconds. It reads a fresh detail when the revision changes beyond the read sequence or the observed event sequence is ahead. A successful background branch rename forces a detail even at the same revision because the checkout can change without a thread event.
+The [thread watcher](../../apps/server/src/thread-watch.ts) checks the revision on durable and interactive wakes and every two seconds. The revision includes the branch read from the checkout, which can change without a thread event when another thread switches a shared checkout. The watcher reads a fresh detail when the revision changes beyond the read sequence or the observed event sequence is ahead. A branch hint forces a detail even at the same revision.
 
 A read acknowledgment interrupts pacing for a `Done` thread. If only the read sequence changes, the server can update `Done` or `Idle` without rereading history. The browser opts into `Metadata` frames with `x-harness-thread-metadata: 1` and applies only a matching thread ID, sequence and status transition. Other subscribers get a full detail for that transition. See [ADR-0059](adr/0059-send-read-status-separately-from-thread-detail.md).
 

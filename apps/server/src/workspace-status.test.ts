@@ -118,6 +118,46 @@ test.each(['list', 'detail'] as const)(
   },
 )
 
+test('a read acknowledgment sends a new detail when the checkout changed without a thread hint', async () => {
+  const frames = await Effect.runPromise(
+    withHistory((db, filename) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const cwd = join(filename, '..', 'checkout')
+        const head = join(cwd, '.git', 'HEAD')
+
+        yield* fs.makeDirectory(join(cwd, '.git'), { recursive: true })
+
+        yield* fs.writeFileString(head, 'ref: refs/heads/main\n')
+
+        addThread(db, id, [started, ended])
+
+        db.exec('ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0')
+
+        db.run('UPDATE threads SET cwd = ? WHERE id = ?', [cwd, id])
+
+        const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+        const source = { changes: makeThreadChanges(), tail: () => undefined }
+        const pull = yield* Stream.toPull(watchThread(reader, source, id))
+        const first = yield* pull
+
+        yield* fs.writeFileString(head, 'ref: refs/heads/review\n')
+
+        db.run('UPDATE threads SET read_sequence = 2 WHERE id = ?', [id])
+
+        source.changes.publish(id, 'Read')
+
+        return [...first, ...(yield* pull)]
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+  )
+
+  expect(frames).toMatchObject([
+    { _tag: 'Detail', thread: { status: 'Done', branch: 'main', sequence: 2 } },
+    { _tag: 'Detail', thread: { status: 'Idle', branch: 'review', sequence: 2 } },
+  ])
+})
+
 test('a read acknowledgment cannot keep a paused run running after its transient owner exits', async () => {
   const frames = await Effect.runPromise(
     withHistory((db, filename) =>
