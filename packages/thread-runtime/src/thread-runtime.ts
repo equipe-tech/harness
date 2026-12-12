@@ -398,8 +398,8 @@ const patchLocks = (filename: string) =>
     ),
   )
 
-export const workToolServices = (filename: string) =>
-  Layer.mergeAll(patchLocks(filename), CommandSessions.layer).pipe(Layer.provide(BunServices.layer))
+export const workToolServices = (filename: string, commands = CommandSessions.layer) =>
+  Layer.mergeAll(patchLocks(filename), commands).pipe(Layer.provide(BunServices.layer))
 
 const workTools = (renameBranch?: Tool) =>
   (renameBranch ? makeWorkToolsLayer(renameBranch) : workToolsLayer).pipe(

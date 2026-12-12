@@ -1,8 +1,8 @@
 import { isAbsolute, relative, sep } from 'node:path'
 
+import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import type { CommandSessions } from '@harness/tools/command-sessions'
 import { Effect } from 'effect'
 import type { Scope } from 'effect'
 
@@ -26,32 +26,32 @@ export type CheckoutAccess = {
   readonly reserveSwitch: (project: string, catalog: ThreadCatalog['Service']) => Reservation
 }
 
-export const makeCheckoutAccess = (sessions: CommandSessions['Service']): CheckoutAccess => {
+export const makeCheckoutAccess = () => {
   const active = new Set<Access>()
 
-  const reserve = (request: Access) =>
-    Effect.acquireRelease(
-      Effect.suspend(() => {
-        const access = { ...request }
+  const acquire = (request: Access) =>
+    Effect.suspend(() => {
+      const access = { ...request }
 
-        for (const other of active) {
-          if (access.switching && contains(access.cwd, other.cwd)) {
-            return Effect.fail(new WorkspaceError({ reason: 'OpenRun' }))
-          }
-
-          if (other.switching && contains(other.cwd, access.cwd)) {
-            return Effect.fail(new WorkspaceError({ reason: 'Busy' }))
-          }
+      for (const other of active) {
+        if (access.switching && contains(access.cwd, other.cwd)) {
+          return Effect.fail(new WorkspaceError({ reason: 'OpenRun' }))
         }
 
-        active.add(access)
+        if (other.switching && contains(other.cwd, access.cwd)) {
+          return Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+        }
+      }
 
-        return Effect.succeed(access)
-      }),
-      (access) => Effect.sync(() => active.delete(access)),
-    ).pipe(Effect.asVoid)
+      active.add(access)
 
-  return {
+      return Effect.succeed(() => active.delete(access))
+    })
+
+  const reserve = (request: Access) =>
+    Effect.acquireRelease(acquire(request), (release) => Effect.sync(release)).pipe(Effect.asVoid)
+
+  const checkout: CheckoutAccess = {
     use: (cwd) => reserve({ cwd, switching: false }),
     reserveSwitch: (project, catalog) =>
       Effect.gen(function* () {
@@ -70,10 +70,6 @@ export const makeCheckoutAccess = (sessions: CommandSessions['Service']): Checko
             continue
           }
 
-          if (yield* sessions.hasRunning(id)) {
-            return yield* new WorkspaceError({ reason: 'OpenRun' })
-          }
-
           yield* catalog
             .ensureSettingsEditable(id)
             .pipe(
@@ -86,4 +82,13 @@ export const makeCheckoutAccess = (sessions: CommandSessions['Service']): Checko
         }
       }),
   }
+
+  const reserveCommand = (cwd: string) =>
+    acquire({ cwd, switching: false }).pipe(
+      Effect.mapError(
+        () => new ToolFailure({ message: 'Cannot start command during a branch switch.' }),
+      ),
+    )
+
+  return { checkout, reserveCommand }
 }

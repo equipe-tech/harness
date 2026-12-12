@@ -165,19 +165,21 @@ export class CommandSessions extends Context.Service<
       stop?: ToolStop,
     ) => Effect.Effect<CommandResult, ToolFailure | ToolStopped>
     readonly sessionIds: (thread: ThreadId) => Effect.Effect<ReadonlySet<number>>
-    readonly hasRunning: (thread: ThreadId) => Effect.Effect<boolean>
     readonly closeThread: (thread: ThreadId) => Effect.Effect<void>
     readonly killAll: () => void
   }
 >()('@harness/tools/CommandSessions') {
-  static readonly layerWithEnvironment = (environment = process.env) =>
+  static readonly layerWithEnvironment = (
+    environment = process.env,
+    reserveDirectory?: (cwd: string) => Effect.Effect<() => void, ToolFailure>,
+  ) =>
     Layer.effect(
       CommandSessions,
       Effect.gen(function* () {
         const env = { ...environment }
         const fs = yield* FileSystem.FileSystem
 
-        const checkWorkingDirectory = (cwd: string) =>
+        const workingDirectory = (cwd: string) =>
           fs.stat(cwd).pipe(
             Effect.matchEffect({
               onFailure: (error) =>
@@ -188,7 +190,7 @@ export class CommandSessions extends Context.Service<
                 ),
               onSuccess: ({ type }) =>
                 type === 'Directory'
-                  ? Effect.void
+                  ? fs.realPath(cwd).pipe(Effect.catch((error) => cannotStart(error.message)))
                   : cannotStart(`Working directory is not a directory: ${cwd}`),
             }),
           )
@@ -254,11 +256,11 @@ export class CommandSessions extends Context.Service<
           context: ToolContext,
           stop?: ToolStop,
         ) {
-          const cwd = resolve(context.workingDirectory, args.workdir ?? '.')
+          const cwd = yield* workingDirectory(
+            resolve(context.workingDirectory, args.workdir ?? '.'),
+          )
 
-          yield* checkWorkingDirectory(cwd)
-
-          const launch = (record: RecordLaunch) => {
+          const launch = (record: RecordLaunch, release: (() => void) | undefined) => {
             const output = new CommandOutput()
             const started = performance.now()
             const sessions = byThread.get(context.threadId) ?? new Map<number, Session>()
@@ -292,6 +294,8 @@ export class CommandSessions extends Context.Service<
             byThread.set(context.threadId, sessions)
 
             const finish = (result: Result.Result<CommandExit, ToolFailure>) => {
+              release?.()
+
               if (session.state._tag === 'Running') {
                 session.state = { _tag: 'Exited', result }
 
@@ -316,7 +320,15 @@ export class CommandSessions extends Context.Service<
             return Effect.succeed({ sessions, session, started })
           }
 
-          const start = () => Effect.flatMap(traceCommandProcess({ ...args, cwd }, context), launch)
+          const start = () =>
+            Effect.gen(function* () {
+              const release = reserveDirectory && (yield* reserveDirectory(cwd))
+
+              return yield* traceCommandProcess({ ...args, cwd }, context).pipe(
+                Effect.flatMap((record) => launch(record, release)),
+                Effect.onError(() => Effect.sync(() => release?.())),
+              )
+            })
 
           const { sessions, session, started } = yield* stop
             ? stop.commit(start, ({ sessions, session }) =>
@@ -365,16 +377,7 @@ export class CommandSessions extends Context.Service<
           return yield* readSession(context, sessions, session, started, args)
         })
 
-        const hasRunning = (threadId: ThreadId) =>
-          Effect.sync(
-            () =>
-              byThread
-                .get(threadId)
-                ?.values()
-                .some(({ state }) => state._tag === 'Running') ?? false,
-          )
-
-        return CommandSessions.of({ exec, write, sessionIds, hasRunning, closeThread, killAll })
+        return CommandSessions.of({ exec, write, sessionIds, closeThread, killAll })
       }),
     )
 

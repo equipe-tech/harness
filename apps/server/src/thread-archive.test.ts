@@ -190,23 +190,48 @@ test('a new chat cannot switch a checkout while another thread runs in a subdire
   expect(observed.after).toEqual({ git: true, branch: 'other' })
 })
 
-const waitingCommand = () =>
+const waitingCommand = (workdir?: string) => () =>
   Stream.make(
     toolCall('exec', 'await-input', {
-      code: 'await tools.exec_command({ cmd: "read reply", shell: "/bin/sh", login: false, tty: true, yield_time_ms: 250 })',
+      code: `await tools.exec_command(${JSON.stringify({
+        cmd: 'read reply',
+        shell: '/bin/sh',
+        workdir,
+        login: false,
+        tty: true,
+        yield_time_ms: 250,
+      })})`,
     }),
     responseEnded('ToolUse'),
   )
 
-test('a command that outlives its run prevents switching its checkout until it closes', async () => {
+test.each([
+  {
+    title: 'a command that outlives its run prevents switching its checkout until it closes',
+    workdir: undefined,
+  },
+  {
+    title: 'a command in another project reserves its physical checkout until the process exits',
+    workdir: 'target',
+  },
+])('$title', async ({ workdir }) => {
   const observed = await Effect.runPromise(
-    archiveScenario([waitingCommand, answered, answered], ({ project, create }) =>
+    archiveScenario([waitingCommand(workdir), answered, answered], ({ project, other, create }) =>
       Effect.gen(function* () {
         const execution = yield* ThreadExecution
 
         yield* git(project, ['branch', 'feature'])
 
-        const id = yield* create('Open command', { _tag: 'Current' })
+        if (workdir) {
+          const fs = yield* FileSystem.FileSystem
+          const nested = join(project, 'client')
+
+          yield* fs.makeDirectory(nested)
+
+          yield* fs.symlink(nested, join(other, workdir))
+        }
+
+        const id = yield* create('Open command', { _tag: 'Current' }, workdir ? other : project)
         const switchCheckout = create('Switch', { _tag: 'Branch', branch: 'feature' })
         const refused = yield* switchCheckout.pipe(Effect.flip)
         const before = yield* readCheckout(project)
@@ -223,6 +248,31 @@ test('a command that outlives its run prevents switching its checkout until it c
   expect(observed.refused).toMatchObject({ _tag: 'WorkspaceError', reason: 'OpenRun' })
   expect(observed.before.branch).toBe('main')
   expect(observed.after.branch).toBe('feature')
+})
+
+test('a switch prevents a command from starting in its checkout from another project', async () => {
+  const events = await Effect.runPromise(
+    archiveScenario([waitingCommand('target'), answered], ({ project, other, create, database }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const execution = yield* ThreadExecution
+
+        yield* fs.symlink(project, join(other, 'target'))
+
+        yield* execution.checkout.reserveSwitch(project, yield* ThreadCatalog)
+
+        const id = yield* create('During switch', { _tag: 'Current' }, other)
+
+        return yield* savedEvents(database, id)
+      }),
+    ),
+  )
+
+  expect(events.some((event) => event._tag === 'CommandSessionOpened')).toBe(false)
+
+  expect(events.find((event) => event._tag === 'ToolCallFinished' && event.nested)).toMatchObject({
+    outcome: { _tag: 'Failed' },
+  })
 })
 
 test('archiving removes a clean worktree with its ignored files and unarchiving restores it', async () => {

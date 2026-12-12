@@ -26,9 +26,10 @@ export const makeThreadEnvironment = <E>(
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const tools = yield* Layer.build(workToolServices(database))
+    const { checkout, reserveCommand } = makeCheckoutAccess()
+    const commands = CommandSessions.layerWithEnvironment(undefined, reserveCommand)
+    const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
-    const checkout = makeCheckoutAccess(sessions)
 
     const directoryProviders = yield* ScopedCache.makeWith({
       lookup: (cwd: string) => Layer.build(providers(cwd)),
