@@ -5,6 +5,8 @@ import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { ReturnFocus } from '#components/ReturnFocus'
+
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
@@ -83,6 +85,7 @@ const openWorker = (title: string) =>
     .click(badge)
     .click(HtmlLocator.role('button', { name: title }))
     .expectMount(PanelWidth({ width: 420 }))
+    .mounted(ReturnFocus)
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '420')
 
@@ -203,6 +206,7 @@ test('ignores Escape while the maximized workers panel covers the running coordi
     .click(badge)
     .click(HtmlLocator.role('button', { name: 'Audit src/api' }))
     .expectMount(PanelWidth({ width: 420 }))
+    .mounted(ReturnFocus)
     .loaded('worker', detail(running))
     .mounted(HtmlLocator.role('region', { name: 'Worker conversation' }), FollowLatestTurn)
     .click(maximize)

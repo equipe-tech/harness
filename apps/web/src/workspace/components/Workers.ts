@@ -7,6 +7,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { resizer } from '#components/Resizer'
 import type { ResizerActions } from '#components/Resizer'
+import { ReturnFocus } from '#components/ReturnFocus'
 import { styleLength } from '#components/StyleLength'
 import { threadStatus } from '#components/ThreadStatus'
 
@@ -261,11 +262,11 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
               .class('worker-tab-list')
               .attr('aria-label', 'Worker views')
               .children(
-                h.div
-                  .class('worker-tab')
-                  .children(
-                    tab(h, shown === undefined, actions.openedOverview).children('Overview'),
-                  ),
+                h.div.class('worker-tab').children(
+                  tab(h, shown === undefined, actions.openedOverview)
+                    .attr('data-worker-overview', '')
+                    .children('Overview'),
+                ),
                 worker &&
                   h.div.class('worker-tab').children(
                     tab(h, shown !== undefined, actions.openedWorker(worker.id))
@@ -281,6 +282,12 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
                         'aria-label': 'Close worker tab',
                         title: 'Close worker tab',
                       })
+                      .onMount(
+                        ReturnFocus({
+                          container: '.worker-tab-list',
+                          target: '[data-worker-overview]',
+                        }),
+                      )
                       .on('click', actions.closedTab)
                       .children(icon(h, 'close')),
                   ),
