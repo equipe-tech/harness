@@ -20,18 +20,11 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { App } from './App.ts'
 import { loadPreferences } from './settings/preferences.ts'
-import { workspaceHttp } from './workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadSavedDrafts } from './workspace/saved-drafts.ts'
-import {
-  AccountSignInStream,
-  CloneRepositoryStream,
-  CreateProjectStream,
-  GitHubSignInStream,
-  ThreadWatch,
-  WorkspaceWatch,
-} from './workspace/services/WorkspaceClient.ts'
+import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
 const answer = 'The work is complete.'
@@ -84,8 +77,8 @@ const app = (
     store = KeyValueStore.layerMemory,
   }: {
     readonly preview?: boolean
-    readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
-    readonly watchThread?: ThreadWatch['Service']
+    readonly workspace?: Stream.Stream<Workspace>
+    readonly watchThread?: (id: ThreadId) => Stream.Stream<ThreadDetail>
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: () => Effect.Effect<WorktreeOutcome, WorkspaceError>
@@ -128,12 +121,10 @@ const app = (
     Component.provide(
       Layer.mergeAll(
         client,
-        Layer.succeed(ThreadWatch, watchThread),
-        Layer.succeed(WorkspaceWatch, workspace),
-        Layer.succeed(AccountSignInStream, () => Stream.never),
-        Layer.succeed(GitHubSignInStream, Stream.never),
-        Layer.succeed(CloneRepositoryStream, () => Stream.never),
-        Layer.succeed(CreateProjectStream, () => Stream.never),
+        workspaceWatches(workspaceProtocol(workspace, watchThread), {
+          token: () => undefined,
+          lock: () => undefined,
+        }),
         RememberThread.toLayer(() => Effect.void),
         store,
       ),
@@ -956,6 +947,10 @@ test('stops watching an open worker when a new thread takes over the default sel
     yield* openWorker(play)
 
     yield* Deferred.succeed(pushed, { threads: [newer, coordinator, worker], preview: false })
+
+    yield* play
+      .expect(HtmlLocator.role('button', { name: newer.title }))
+      .toHaveAttribute('aria-current', 'true')
 
     yield* Deferred.await(closed)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
