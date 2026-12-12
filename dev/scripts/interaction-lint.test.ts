@@ -18,23 +18,40 @@ const threadQuery = (options: string) =>
     `const GetThread = 'thread'\n\nexport const thread = { query: GetThread${options} }`,
   )
 
-let missingDrop: ReturnType<typeof lint>
-let dropsPrevious: ReturnType<typeof lint>
+const targetQuery = (restore: boolean) =>
+  lint(
+    'apps/web/src/projects/components/CloneRepositoryDialog.ts',
+    `const InspectProjectTarget = 'target'\n\nexport const target = { queryMany: InspectProjectTarget, restore: ${restore} as const }`,
+  )
 
-beforeAll(() => {
-  missingDrop = threadQuery('')
-
-  dropsPrevious = threadQuery(', dropPrevious: true as const')
+const runLint = () => ({
+  missingDrop: threadQuery(''),
+  dropsPrevious: threadQuery(', dropPrevious: true as const'),
+  restoresTarget: targetQuery(true),
+  freshTarget: targetQuery(false),
 })
 
-test('requires GetThread to drop the previous thread result', () => {
-  expect(missingDrop).toMatchObject({
-    exitCode: 1,
-    report: { diagnostics: [{ code: 'eslint(no-restricted-syntax)', severity: 'error' }] },
-  })
+let results: ReturnType<typeof runLint>
 
-  expect(dropsPrevious).toMatchObject({
-    exitCode: 0,
-    report: { number_of_files: 1, diagnostics: [] },
-  })
+beforeAll(() => {
+  results = runLint()
+})
+
+const restricted = {
+  exitCode: 1,
+  report: { diagnostics: [{ code: 'eslint(no-restricted-syntax)', severity: 'error' }] },
+}
+
+const allowed = { exitCode: 0, report: { number_of_files: 1, diagnostics: [] } }
+
+test('requires GetThread to drop the previous thread result', () => {
+  expect(results.missingDrop).toMatchObject(restricted)
+
+  expect(results.dropsPrevious).toMatchObject(allowed)
+})
+
+test('rejects restoring a previous project destination inspection', () => {
+  expect(results.restoresTarget).toMatchObject(restricted)
+
+  expect(results.freshTarget).toMatchObject(allowed)
 })
