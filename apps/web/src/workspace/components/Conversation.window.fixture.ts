@@ -60,6 +60,7 @@ const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => (
 }))
 
 const fixtureProps = Schema.Struct({
+  count: Schema.Natural,
   completed: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
@@ -107,13 +108,13 @@ const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
   model: Schema.Struct({ count: Schema.Natural, prompted: Schema.Boolean }),
-  message: Schema.Literals(['Appended', 'Prompted']),
+  message: Schema.Literals(['Appended', 'Prompted', 'Removed']),
 }).make({
-  init: () => ({ count: 150, prompted: false }),
+  init: ($) => ({ count: $.props.count, prompted: false }),
   update: ($, message) =>
     message === 'Prompted'
       ? $.evolve({ prompted: true })
-      : $.evolve({ count: (count) => count + 1 }),
+      : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) }),
   view: (h, { count, prompted }) => {
     const previous = detail(count, h.props)
     const sequence = previous.sequence + 1
@@ -141,6 +142,7 @@ const Fixture = Html.component({
 
     return h.main.class('sheet').children(
       h.button.id('append').on('click', 'Appended').children('Append'),
+      h.props.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
       h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
       conversation(h, thread, false, [], 'Full'),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
@@ -157,6 +159,7 @@ Effect.gen(function* () {
   yield* BrowserHost.mountEffect(
     Fixture,
     {
+      count: Number(document.body.dataset['count'] ?? 150),
       completed: document.body.hasAttribute('data-completed'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),

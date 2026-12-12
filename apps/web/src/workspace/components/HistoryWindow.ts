@@ -192,14 +192,16 @@ const TrackHistory = Mount.makeStream(
           return
         }
 
-        list.style.overflowAnchor = 'none'
-
         const external = kind === 'History' || kind === 'Latest'
         const viewport = external ? list.closest<HTMLElement>('.timeline') : list
 
         if (viewport === null) {
           return
         }
+
+        const overflowAnchor = list.style.overflowAnchor
+
+        list.style.overflowAnchor = 'none'
 
         let props = layout(initial)
         let model = Virtualizer.init(props)
@@ -348,6 +350,18 @@ const TrackHistory = Mount.makeStream(
             controller.abort()
 
             resizes?.disconnect()
+
+            list.style.overflowAnchor = overflowAnchor
+
+            for (const { node } of rows) {
+              node.style.marginBlockStart = ''
+
+              if (kind === 'Steps') {
+                node.removeAttribute('aria-posinset')
+
+                node.removeAttribute('aria-setsize')
+              }
+            }
           }),
         )
 
