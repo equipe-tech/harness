@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, ThreadId as ThreadIds } from '@harness/contracts/ids'
@@ -399,8 +399,7 @@ const servedScenario = <A, E>(
     readonly rpc: Effect.Success<ReturnType<typeof workspaceClient>>
     readonly url: URL
     readonly project: string
-    readonly root: string
-  }) => Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>,
+  }) => Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope | ThreadCatalog>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -439,7 +438,9 @@ const servedScenario = <A, E>(
       deletion: threadDeletionLayer(database).pipe(Layer.provide(commands)),
     })
 
-    return yield* use({ rpc: yield* workspaceClient(url), url, project, root })
+    return yield* use({ rpc: yield* workspaceClient(url), url, project }).pipe(
+      Effect.provide(catalog),
+    )
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
 const settled = (url: URL, id: ThreadId) =>
@@ -450,11 +451,10 @@ const settled = (url: URL, id: ThreadId) =>
 
 test('a reply over SubmitThreadInput reopens an archived thread, and a retry of saved input does not', async () => {
   const observed = await Effect.runPromise(
-    servedScenario(({ rpc, url, project, root }) =>
+    servedScenario(({ rpc, url, project }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const first = InputId.make('first')
-        const cwd = join(root, 'resume-later')
 
         const id = yield* rpc.CreateThread({
           inputId: first,
@@ -468,6 +468,7 @@ test('a reply over SubmitThreadInput reopens an archived thread, and a retry of 
 
         yield* settled(url, id)
 
+        const cwd = yield* cwdOf(id)
         const archived = yield* rpc.ArchiveThread({ id })
         const retried = yield* rpc.SubmitThreadInput({ id, inputId: first, text: 'Resume later' })
 
@@ -545,7 +546,7 @@ test('keeps a thread archived when Git cannot restore its worktree', async () =>
 
 test('protects a reclaimed worktree path from new threads and foreign checkouts', async () => {
   const observed = await Effect.runPromise(
-    archiveScenario([answered, answered], ({ other, root, create }) =>
+    archiveScenario([answered, answered], ({ other, create }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const archive = yield* ThreadArchive
@@ -559,7 +560,7 @@ test('protects a reclaimed worktree path from new threads and foreign checkouts'
 
         const foreign = yield* create(
           'Fix the login form!',
-          { _tag: 'NewWorktree', base: 'main' },
+          { _tag: 'NewWorktree', base: 'main', name: basename(cwd) },
           other,
         )
 
@@ -578,7 +579,7 @@ test('protects a reclaimed worktree path from new threads and foreign checkouts'
           occupied,
           restored: yield* readCheckout(cwd),
           threads: (yield* reader.readWorkspace()).threads.length,
-          expected: join(root, 'fix-the-login-form-2'),
+          expected: `${cwd}-2`,
         }
       }),
     ),

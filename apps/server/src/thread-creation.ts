@@ -17,7 +17,6 @@ import {
   provisionalBranch,
   readCheckout,
   switchBranch,
-  worktreeSlug,
 } from './git-checkout.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
@@ -94,7 +93,7 @@ export const threadCreationLayer = <E>(
 
       const pending = new Map<InputId, Deferred.Deferred<CreatedThread, WorkspaceError>>()
 
-      const checkout = ({ project, checkout: choice, inputId, text }: CreateThread) =>
+      const checkout = ({ project, checkout: choice, inputId }: CreateThread) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
             return { cwd: project, automaticBranch: undefined }
@@ -119,7 +118,6 @@ export const threadCreationLayer = <E>(
             const created = yield* allocateWorktree({
               ...choice,
               automaticName: provisionalBranch(inputId),
-              messageSlug: worktreeSlug(text, inputId),
               project,
               root: worktrees(project),
               branches,

@@ -147,7 +147,7 @@ test('submits the first input once before naming and refines only the branch aft
       expect(scenario.concurrent).toBe(id)
       expect(yield* scenario.create).toBe(id)
       expect(scenario.provider.requests.map(({ threadId }) => threadId)).toEqual([id])
-      expect(path).toBe(join(scenario.root, 'fix-login'))
+      expect(yield* git(project, ['worktree', 'list', '--porcelain'])).not.toContain('fix-login')
       expect((yield* readCheckout(path)).branch).toBe('harness/f7a313785dd5')
 
       yield* scenario.reclaim.exclusive(git(project, ['branch', 'fix/recovery']))

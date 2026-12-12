@@ -47,7 +47,6 @@ const scenario = Effect.gen(function* () {
         root,
         base: 'main',
         automaticName: 'chore/investigate',
-        messageSlug: 'investigate',
         branches: ['main'],
         reserved: reclaim.reserved,
       })

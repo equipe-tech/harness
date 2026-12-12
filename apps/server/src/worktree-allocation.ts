@@ -158,7 +158,6 @@ export const branchCandidates = ({ name, automaticName, branches }: BranchChoice
 
 export const allocateWorktree = (
   options: BranchChoice & {
-    readonly messageSlug: string
     readonly project: string
     readonly base: string
     readonly root: string
@@ -168,7 +167,7 @@ export const allocateWorktree = (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const candidates = yield* branchCandidates(options)
-    const slug = slugPart(options.name ?? '') || options.messageSlug
+    const slug = slugPart(options.name ?? '') || crypto.randomUUID()
 
     for (const { branch, suffix } of candidates) {
       const directory = `${slug}${suffix}`
