@@ -20,10 +20,19 @@ const runningLevels = [0, 4, 8, 12, 16, 12, 8, 4]
 const restFrame = 4
 const pitch = 3
 
+const runningCell = ({ x, y, threshold }: Cell, frame: number) =>
+  threshold < (runningLevels[(frame - x - y + runningLevels.length) % runningLevels.length] ?? 0)
+
+const runningFrames = runningLevels
+  .flatMap((_, frame) =>
+    cells.flatMap((cell) =>
+      runningCell(cell, frame) ? [`M${cell.x * pitch} ${frame * 11 + cell.y * pitch}h2v2h-2z`] : [],
+    ),
+  )
+  .join('')
+
 const lit: Record<Status, (cell: Cell) => boolean> = {
-  Running: ({ x, y, threshold }) =>
-    threshold <
-    (runningLevels[(restFrame - x - y + runningLevels.length) % runningLevels.length] ?? 0),
+  Running: (cell) => runningCell(cell, restFrame),
   Waiting: ({ threshold }) => threshold < 8,
   Done: () => true,
   Failed: ({ x, y }) => x === y || x + y === 3,
@@ -47,11 +56,7 @@ export const threadStatus = <M>(h: Html.H<M>, status: Status) =>
         cells.map((cell) =>
           h.rect
             .key(`${cell.x}:${cell.y}`)
-            .class(
-              lit[status](cell) && 'lit',
-              `band-${Math.floor(cell.threshold / 4)}`,
-              `lag-${cell.x + cell.y}`,
-            )
+            .class(lit[status](cell) && 'lit')
             .attrs({
               x: String(cell.x * pitch),
               y: String(cell.y * pitch),
@@ -59,5 +64,6 @@ export const threadStatus = <M>(h: Html.H<M>, status: Status) =>
               height: '2',
             }),
         ),
+        status === 'Running' && h.path.attr('d', runningFrames),
       ),
     )

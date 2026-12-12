@@ -20,7 +20,7 @@ import { workToolsLayer } from './work-tools.ts'
 
 const code = `
 const started = await tools.exec_command({
-  cmd: 'read word; printf "received:%s" "$word"', shell: '/bin/sh', login: false, yield_time_ms: 250,
+  stream_stdin: true, cmd: 'read word; printf "received:%s" "$word"', shell: '/bin/sh', login: false, yield_time_ms: 250,
 });
 const result = await tools.write_stdin({ session_id: started.session_id, chars: 'fixture\\n', yield_time_ms: 30000 });
 text({exit_code: result.exit_code, output: result.output, truncated_tokens: result.truncated_tokens});`

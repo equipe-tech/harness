@@ -26,6 +26,7 @@ type ExecCommand = CommandYieldOptions & {
   readonly shell?: string
   readonly login?: boolean
   readonly tty?: boolean
+  readonly stream_stdin?: boolean
 }
 
 type WriteStdin = CommandYieldOptions & {

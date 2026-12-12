@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { threadRunIsLive, trackThreadRun } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Fiber, FileSystem } from 'effect'
@@ -223,10 +224,16 @@ test('the list keeps healthy threads when one activity file or saved run is unre
         yield* fs.writeFileString(join(locks, `${key}.lock.active`), 'not a SQLite file'.repeat(16))
 
         const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
-        const { threads } = yield* reader.readWorkspace()
+        const original = yield* reader.readWorkspace()
+
+        yield* Effect.asVoid(ThreadStore).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+        const indexed = yield* reader.readWorkspace()
+
+        expect(indexed).toEqual(original)
 
         return {
-          threads: threads.map(({ id: threadId, status }) => [String(threadId), status]),
+          threads: indexed.threads.map(({ id: threadId, status }) => [String(threadId), status]),
           detail: yield* reader.GetThread({ id: active }),
         }
       }),

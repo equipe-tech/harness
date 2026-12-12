@@ -116,6 +116,7 @@ test('delivers stdin, polls only unread output, and collects the final exit once
         const launched = yield* sessions.exec(
           {
             ...shell,
+            stream_stdin: true,
             cmd: 'printf "first\\n"; : > first; read one; printf "middle:%s\\n" "$one"; : > middle; read two; printf "last:%s\\n" "$two"; exit 23',
           },
           working,
@@ -193,6 +194,7 @@ test('sends SIGINT for U+0003 in pipe mode', () =>
         const launched = yield* sessions.exec(
           {
             ...shell,
+            stream_stdin: true,
             cmd: `trap 'printf SIGINT; exit 17' INT; : > ready; read line; exit 18`,
           },
           working,
@@ -238,7 +240,12 @@ test('does not expose a session to another thread and can close one thread', () 
       const sessions = yield* CommandSessions
 
       const launched = yield* sessions.exec(
-        { ...shell, cmd: 'read value; printf "%s" "$value"', yield_time_ms: 250 },
+        {
+          ...shell,
+          stream_stdin: true,
+          cmd: 'read value; printf "%s" "$value"',
+          yield_time_ms: 250,
+        },
         context,
         stopNow,
       )
@@ -337,7 +344,7 @@ test('shell exit kills background jobs without waiting for layer teardown', () =
         const sessions = yield* CommandSessions
 
         const launched = yield* sessions.exec(
-          { ...shell, cmd: `${command} & read line; exit 7` },
+          { ...shell, stream_stdin: true, cmd: `${command} & read line; exit 7` },
           working,
           stopAt(Deferred.await(connected)),
         )
@@ -360,7 +367,7 @@ test('a write rejected before commit does not send any characters', async () => 
       const sessions = yield* CommandSessions
 
       const launched = yield* sessions.exec(
-        { ...shell, cmd: 'read line; printf "%s" "$line"' },
+        { ...shell, stream_stdin: true, cmd: 'read line; printf "%s" "$line"' },
         context,
         stopNow,
       )
@@ -394,7 +401,7 @@ test('prunes the least recently used session when a thread reaches 64', () =>
 
       const launch = Effect.gen(function* () {
         const result = yield* sessions.exec(
-          { ...shell, cmd: 'read text; printf "%s" "$text"' },
+          { ...shell, stream_stdin: true, cmd: 'read text; printf "%s" "$text"' },
           context,
           stopNow,
         )
@@ -427,6 +434,32 @@ test('prunes the least recently used session when a thread reaches 64', () =>
       expect(retained).toMatchObject({ _tag: 'Exited', exitCode: 0, output: 'retained' })
     }),
   ))
+
+test('searches the working directory when rg receives no path and still supports shell pipelines', () =>
+  withDirectory(async (workingDirectory) => {
+    await writeFile(join(workingDirectory, 'sample.txt'), 'needle\n')
+
+    await run(
+      Effect.gen(function* () {
+        const sessions = yield* CommandSessions
+
+        const result = yield* sessions.exec(
+          {
+            ...shell,
+            cmd: 'rg -n needle --glob "*.txt" && printf "piped\\n" | rg piped',
+            yield_time_ms: 1000,
+          },
+          { ...context, workingDirectory },
+        )
+
+        expect(result).toMatchObject({
+          _tag: 'Exited',
+          exitCode: 0,
+          output: 'sample.txt:1:needle\npiped\n',
+        })
+      }),
+    )
+  }))
 
 test('puts the bundled rg first even when login startup replaces PATH', () =>
   withDirectory(async (cwd) => {
@@ -675,6 +708,7 @@ const collectAfter = (
             code: [
               `const launched = await tools.exec_command(${JSON.stringify({
                 ...shell,
+                stream_stdin: true,
                 cmd: ': > ready; read text; printf "collected:%s" "$text"; exit 11',
                 yield_time_ms: yieldTime,
               })});`,
@@ -902,6 +936,7 @@ test('exec_command holds the exclusive lock across its yield window and returns 
               arguments: {
                 ...shell,
                 workdir: cwd,
+                stream_stdin: true,
                 cmd: ': > ready; read text',
                 yield_time_ms: 30_000,
               },
@@ -990,7 +1025,7 @@ test('write_stdin serializes nonempty writes with a same-run read and lets empty
         const { execute, run } = yield* commandPipeline(heldRead)
 
         const launched = yield* sessions.exec(
-          { ...shell, cmd: 'IFS= read -r line; printf "%s" "$line"' },
+          { ...shell, stream_stdin: true, cmd: 'IFS= read -r line; printf "%s" "$line"' },
           context,
           stopNow,
         )
@@ -1059,7 +1094,13 @@ test('interrupting an in-flight idle poll returns the running session without ad
       const sessions = yield* CommandSessions
       const pipeline = yield* commandPipeline()
       const stop = yield* Deferred.make<void>()
-      const launched = yield* sessions.exec({ ...shell, cmd: 'read value' }, context, stopNow)
+
+      const launched = yield* sessions.exec(
+        { ...shell, stream_stdin: true, cmd: 'read value' },
+        context,
+        stopNow,
+      )
+
       const id = sessionId(launched)
 
       const poll = yield* Effect.forkScoped(
@@ -1092,7 +1133,13 @@ test('closing a thread wakes an in-flight idle poll', async () => {
     Effect.gen(function* () {
       const sessions = yield* CommandSessions
       const waiting = yield* Deferred.make<void>()
-      const launched = yield* sessions.exec({ ...shell, cmd: 'read value' }, context, stopNow)
+
+      const launched = yield* sessions.exec(
+        { ...shell, stream_stdin: true, cmd: 'read value' },
+        context,
+        stopNow,
+      )
+
       const id = sessionId(launched)
 
       const poll = yield* Effect.forkScoped(

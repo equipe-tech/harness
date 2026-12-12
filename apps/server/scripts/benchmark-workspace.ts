@@ -2,12 +2,16 @@ import { Database } from 'bun:sqlite'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { Console, Effect, FileSystem } from 'effect'
 
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 
-const threadCount = 200
-const eventsPerThread = 2000
+const longRuns = Bun.argv.includes('--long-runs')
+const threadCount = longRuns ? 60 : 200
+const eventsPerThread = longRuns ? 600 : 2000
+const eventsPerRun = longRuns ? eventsPerThread : 10
+const responseText = longRuns ? 'a'.repeat(1600) : 'I found one change worth checking.'
 
 const seed = (filename: string) => {
   using database = new Database(filename)
@@ -35,9 +39,9 @@ const seed = (filename: string) => {
       insertThread.run(id)
 
       for (let index = 0; index < eventsPerThread; index += 1) {
-        const runId = `run-${Math.floor(index / 10)}`
+        const runId = `run-${Math.floor(index / eventsPerRun)}`
         const inputId = `input-${runId}`
-        const offset = index % 10
+        const offset = index % eventsPerRun
 
         const payload =
           offset === 0
@@ -51,13 +55,13 @@ const seed = (filename: string) => {
               }
             : offset === 1
               ? { _tag: 'InputAccepted', inputId, runId }
-              : offset === 9
+              : offset === eventsPerRun - 1
                 ? { _tag: 'RunEnded', runId }
                 : {
                     _tag: 'ItemCompleted',
                     runId,
                     responseId: `response-${runId}`,
-                    item: { _tag: 'AssistantText', text: 'I found one change worth checking.' },
+                    item: { _tag: 'AssistantText', text: responseText },
                   }
 
         insertEvent.run(id, index + 1, JSON.stringify(payload), index + 1)
@@ -72,17 +76,13 @@ const seed = (filename: string) => {
   }
 }
 
-const benchmark = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-workspace-bench-' })
-  const filename = join(directory, 'threads.sqlite')
-
-  seed(filename)
-
+const measure = Effect.fnUntraced(function* (filename: string, indexed: boolean) {
   const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
   const samples: Array<number> = []
+  const cpu: Array<number> = []
 
   for (let index = 0; index < 7; index += 1) {
+    const usage = process.cpuUsage()
     const start = performance.now()
     const { threads } = yield* reader.readWorkspace()
     const sample = performance.now() - start
@@ -92,7 +92,11 @@ const benchmark = Effect.gen(function* () {
     }
 
     if (index >= 2) {
+      const { user, system } = process.cpuUsage(usage)
+
       samples.push(sample)
+
+      cpu.push((user + system) / 1000)
     }
   }
 
@@ -100,10 +104,27 @@ const benchmark = Effect.gen(function* () {
     JSON.stringify({
       threads: threadCount,
       eventsPerThread,
+      eventsPerRun,
+      indexed,
+      cpuMilliseconds: cpu,
       reads: samples.length,
       milliseconds: samples,
     }),
   )
+})
+
+const benchmark = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-workspace-bench-' })
+  const filename = join(directory, 'threads.sqlite')
+
+  seed(filename)
+
+  yield* measure(filename, false)
+
+  yield* Effect.asVoid(ThreadStore).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+  yield* measure(filename, true)
 })
 
 await Effect.runPromise(benchmark.pipe(Effect.scoped, Effect.provide(BunServices.layer)))
