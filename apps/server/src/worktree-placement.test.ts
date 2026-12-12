@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { RunId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Option, Stream } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Option, Stream } from 'effect'
 
 import {
   assistantText,
@@ -13,8 +13,7 @@ import {
 import { branchExists, git, localBranches, readCheckout } from './git-checkout.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { run } from './scenario.test-utils.ts'
-import type { ProjectNameSuggestion } from './thread-naming.ts'
-import { commit, placement } from './worktree-placement.fixture.ts'
+import { commit, placement, waitingForName } from './worktree-placement.fixture.ts'
 
 test('rejects a tag-only base and rechecks the local base before placement without naming', async () => {
   await run(
@@ -45,49 +44,6 @@ test('rejects a tag-only base and rechecks the local base before placement witho
       expect(yield* localBranches(project)).toEqual(['main'])
     }),
   )
-})
-
-const waitingForName = Effect.fnUntraced(function* (
-  provider?: ReturnType<typeof scriptedProvider>,
-) {
-  const entered = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>()
-  const release = yield* Deferred.make<string | null>()
-  const interrupted = yield* Deferred.make<void>()
-  const prompts: Array<Parameters<ProjectNameSuggestion>> = []
-
-  const scenario = yield* placement({
-    ...(provider && { provider }),
-    suggest: (...args) =>
-      Effect.gen(function* () {
-        prompts.push(args)
-
-        yield* Deferred.succeed(entered, yield* Effect.fiber)
-
-        return yield* Deferred.await(release).pipe(
-          Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
-        )
-      }),
-  })
-
-  const { request, creation, threads, execution } = scenario
-  const input = { ...request, checkout: { ...request.checkout, base: 'main' }, account: 'work' }
-  const create = creation.create(input)
-
-  const creating = yield* Effect.all([create, create], { concurrency: 'unbounded' }).pipe(
-    Effect.forkChild,
-  )
-
-  const naming = yield* Deferred.await(entered)
-
-  const [id, concurrent] = yield* Fiber.join(creating)
-  const path = Option.getOrThrow(yield* threads.find(id)).cwd
-
-  const outputs = yield* Stream.runCollect(execution.follow({ id, after: 0, resume: false }))
-
-  const finish = (name: string | null) =>
-    Deferred.succeed(release, name).pipe(Effect.andThen(Fiber.join(naming)))
-
-  return { ...scenario, id, concurrent, path, prompts, create, finish, interrupted, outputs }
 })
 
 const pendingSuggestion = waitingForName()
@@ -145,9 +101,10 @@ test('submits the first input once before naming and refines only the branch aft
       const { id, project, path, threads, execution } = scenario
 
       expect(scenario.concurrent).toBe(id)
+      expect(scenario.receipts).toEqual(['InputQueued'])
       expect(yield* scenario.create).toBe(id)
       expect(scenario.provider.requests.map(({ threadId }) => threadId)).toEqual([id])
-      expect(path).toBe(join(scenario.root, 'fix-login'))
+      expect(yield* git(project, ['worktree', 'list', '--porcelain'])).not.toContain('fix-login')
       expect((yield* readCheckout(path)).branch).toBe('harness/f7a313785dd5')
 
       yield* scenario.reclaim.exclusive(git(project, ['branch', 'fix/recovery']))
@@ -173,6 +130,107 @@ test('submits the first input once before naming and refines only the branch aft
       ])
 
       expect(yield* inbox.take).toContain('Branch')
+    }),
+  )
+})
+
+test('names an accepted creation once even when its caller disconnects before the receipt', async () => {
+  await run(
+    Effect.gen(function* () {
+      const running = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+      const named = yield* Deferred.make<void>()
+      const prompts: Array<string> = []
+
+      const { creation, request, execution, threads } = yield* placement({
+        beforeRun: Deferred.succeed(running, undefined).pipe(
+          Effect.andThen(Deferred.await(proceed)),
+        ),
+        suggest: (_project, { text }) => {
+          prompts.push(text)
+
+          return Deferred.succeed(named, undefined).pipe(Effect.as(null))
+        },
+      })
+
+      const create = creation.create({
+        ...request,
+        checkout: { ...request.checkout, base: 'main' },
+      })
+
+      const caller = yield* Effect.forkChild(create)
+
+      yield* Deferred.await(running)
+
+      yield* Fiber.interrupt(caller)
+
+      expect(Exit.hasInterrupts(yield* Fiber.await(caller))).toBe(true)
+
+      expect(prompts).toEqual([])
+
+      yield* Deferred.succeed(proceed, undefined)
+
+      const id = Option.getOrThrow(yield* threads.createdBy(request.inputId))
+
+      yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
+
+      yield* Deferred.await(named)
+
+      expect(yield* create).toBe(id)
+      expect(prompts).toEqual(['Fix login'])
+    }),
+  )
+})
+
+test('wakes every thread on the renamed checkout but not a different checkout', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { id, threads, execution, path, project, finish, fs } = yield* pendingSuggestion
+
+      const create = (cwd: string) =>
+        threads.create({
+          cwd,
+          project,
+          systemPrompt: '',
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        })
+
+      const shared = yield* create(path)
+      const physical = yield* create(yield* fs.realPath(path))
+      const separate = yield* create(project)
+      const owner = yield* execution.changes.subscribe(id)
+      const reused = yield* execution.changes.subscribe(shared)
+      const canonical = yield* execution.changes.subscribe(physical)
+      const unrelated = yield* execution.changes.subscribe(separate)
+
+      yield* finish('fix/shared')
+
+      for (const inbox of [owner, reused, canonical, unrelated]) {
+        inbox.wake('Text')
+      }
+
+      expect(yield* owner.take).toContain('Branch')
+      expect(yield* reused.take).toContain('Branch')
+      expect(yield* canonical.take).toContain('Branch')
+      expect(yield* unrelated.take).not.toContain('Branch')
+    }),
+  )
+})
+
+test('fits the numeric suffix before checking long suggestion collisions', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, path, finish } = yield* pendingSuggestion
+
+      yield* git(project, ['branch', 'fix/123456789012345678901234567890123-ab'])
+
+      yield* git(project, ['branch', 'fix/123456789012345678901234567890123-2'])
+
+      yield* finish('fix/123456789012345678901234567890123-ab')
+
+      expect((yield* readCheckout(path)).branch).toBe('fix/123456789012345678901234567890123-3')
     }),
   )
 })

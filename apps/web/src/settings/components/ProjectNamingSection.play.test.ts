@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test'
 import type { ProjectNamingSettings } from '@harness/contracts/project-folders'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { NewChat } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Queue } from 'effect'
+import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
@@ -29,11 +30,14 @@ const choices: NewChat = {
 
 const model = HtmlLocator.role('combobox', { name: 'Naming model' })
 
-const sectionFor = (projects: Map<string, ProjectNamingSettings>) =>
+const sectionFor = (
+  projects: Map<string, ProjectNamingSettings>,
+  catalog = Effect.succeed(choices),
+) =>
   ProjectNamingSectionNoDeps.pipe(
     Component.provide(
       Layer.mergeAll(
-        GetNewChat.toLayer(Effect.succeed(() => Effect.succeed(choices))),
+        GetNewChat.toLayer(Effect.succeed(() => catalog)),
         GetProjectNamingSettings.toLayer(
           Effect.succeed(({ project }) => {
             const settings = projects.get(project)
@@ -97,6 +101,53 @@ test('a title edit from a stale tab shows the model reset by another tab', async
 
   expect(projects.get('/work/ledger')).toEqual({ automaticTitles: true, namingModel: null })
   expect(projects.get('/work/atlas')).toEqual({ automaticTitles: true })
+})
+
+test('allows only clearing the saved override while model choices refresh', async () => {
+  const project = '/work/ledger'
+
+  const projects = new Map<string, ProjectNamingSettings>([
+    [project, { automaticTitles: true, namingModel: 'sol' }],
+  ])
+
+  await Effect.gen(function* () {
+    const catalog = yield* Queue.unbounded<NewChat>()
+
+    yield* Queue.offer(catalog, choices)
+
+    const play = yield* HtmlPlay.make(sectionFor(projects, Queue.take(catalog)), {
+      project,
+      live: true,
+    })
+
+    const other = HtmlLocator.role('option', { name: 'Claude: Sol' })
+
+    yield* play.click(model)
+
+    yield* play.expect(other).toHaveAttribute('aria-disabled', false)
+
+    yield* TestHost.setVisible(false)
+
+    yield* TestHost.setVisible(true)
+
+    yield* play.expect(other).toHaveAttribute('aria-disabled', 'true')
+
+    play.root.send({ _tag: 'EditedSettings', change: { field: 'namingModel', value: 'sol-2' } })
+
+    yield* TestHost.settle
+
+    expect(projects.get(project)?.namingModel).toBe('sol')
+
+    yield* play.click(HtmlLocator.role('option', { name: 'Use conversation model' }))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer()),
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(projects.get(project)?.namingModel).toBeNull()
 })
 
 test('resets an unavailable saved model without changing the other naming settings', async () => {

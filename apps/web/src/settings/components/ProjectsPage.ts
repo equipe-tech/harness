@@ -27,7 +27,6 @@ const ProjectChange = Schema.Struct({ path: Schema.String, name: Schema.NullOr(S
 
 const ProjectsPageMessage = UiSchema.TaggedEnum({
   PickedProject: { project: Schema.NullOr(Schema.String) },
-  StartedChange: { path: Schema.String },
   ChangedProject: { change: ProjectChange },
   RefreshedProjects: {},
   EditedFolder: { folder: Schema.String },
@@ -40,7 +39,6 @@ const ProjectsPageMessage = UiSchema.TaggedEnum({
 type Message = typeof ProjectsPageMessage.Type
 
 const ProjectsPageModel = Schema.Struct({
-  changing: Schema.NullOr(Schema.String),
   pending: Schema.NullOr(ProjectChange),
   draft: Schema.NullOr(Schema.String),
   saving: Schema.Boolean,
@@ -55,7 +53,7 @@ type ProjectList = AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, Worksp
 
 const currentProjects = (
   projects: ProjectList,
-  { changing, pending }: ProjectsPageModel,
+  pending: ProjectsPageModel['pending'],
   selection: string | null,
 ) => {
   if (!projects.waiting) {
@@ -63,7 +61,7 @@ const currentProjects = (
   }
 
   if (pending === null) {
-    return changing !== null && changing === selection ? projects : AsyncResult.initial(true)
+    return selection === null ? AsyncResult.initial(true) : projects
   }
 
   const { path, name } = pending
@@ -260,7 +258,6 @@ const detailPage = (h: Html.H<Message>, path: string, projects: ProjectList, liv
           key: project.path,
           props: { live, project, refreshing: projects.waiting },
           onEmit: {
-            StartedChange: () => ProjectsPageMessage.StartedChange({ path }),
             RenamedProject: ({ project: change }) => ProjectsPageMessage.ChangedProject({ change }),
             RemovedProject: () =>
               ProjectsPageMessage.ChangedProject({ change: { path, name: null } }),
@@ -306,18 +303,17 @@ export const ProjectsPageNoDeps = Html.component({
   events: ProjectsPageEvents,
   queries,
 }).make({
-  init: () => ({ changing: null, pending: null, draft: null, saving: false, error: null }),
+  init: () => ({ pending: null, draft: null, saving: false, error: null }),
   update: {
     PickedProject: ($, { project }) => $.emit(ProjectsPageEvents.OpenedProject({ project })),
-    StartedChange: ($, { path }) => $.evolve({ changing: path }),
     ChangedProject: ($, { change }) => {
-      const next = $.evolve({ changing: null, pending: $.queries.projects.waiting ? change : null })
+      const next = $.evolve({ pending: $.queries.projects.waiting ? change : null })
 
       return change.name === null && change.path === $.props.project
         ? next.emit(ProjectsPageEvents.OpenedProject({ project: null }))
         : next
     },
-    RefreshedProjects: ($) => $.evolve({ changing: null, pending: null }),
+    RefreshedProjects: ($) => $.evolve({ pending: null }),
     EditedFolder: ($, { folder }) => $.evolve({ draft: folder, error: null }),
     RequestedSave: ($) => {
       const { defaults } = $.queries
@@ -347,7 +343,7 @@ export const ProjectsPageNoDeps = Html.component({
   },
   view: (h, model) => {
     const { defaults } = h.queries
-    const projects = currentProjects(h.queries.projects, model, h.props.project)
+    const projects = currentProjects(h.queries.projects, model.pending, h.props.project)
 
     if (h.props.project !== null) {
       return detailPage(h, h.props.project, projects, h.props.live)

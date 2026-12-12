@@ -15,13 +15,18 @@ import { changedWorkspace, deletingThread } from './workspace/thread-changes.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
 import { shownWorker } from './workspace/worker-panel.ts'
 
-const listed = (workspace: Workspace, id: ThreadId | null) =>
-  workspace.threads.find((thread) => thread.id === id)?.id
+export const listedThread = (
+  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
+  id: string | null,
+) =>
+  AsyncResult.isSuccess(workspace)
+    ? workspace.value.threads.find((thread) => thread.id === id)
+    : undefined
 
 export const threadListed = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
   id: ThreadId | null,
-) => AsyncResult.isSuccess(workspace) && listed(workspace.value, id) !== undefined
+) => listedThread(workspace, id) !== undefined
 
 export const defaultThread = (workspace: Workspace, changes: AppModel['threadChanges']) =>
   workspace.threads.find(
@@ -42,13 +47,13 @@ export const selectedId = (
   if (
     selected !== null &&
     !deletingThread(deleted, selected) &&
-    (selected === created || listed(workspace.value, selected))
+    (selected === created || threadListed(workspace, selected))
   ) {
     return selected
   }
 
   return (
-    (!deletingThread(deleted, initial) ? listed(workspace.value, initial) : undefined) ??
+    (!deletingThread(deleted, initial) ? listedThread(workspace, initial)?.id : undefined) ??
     defaultThread(workspace.value, deleted)
   )
 }

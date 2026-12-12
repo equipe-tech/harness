@@ -115,11 +115,9 @@ export const ProjectNamingSectionNoDeps = Html.component({
       const { naming, choices } = $.queries
 
       if (
-        !$.props.live ||
-        $.model.save._tag === 'Saving' ||
+        !canEdit($.props.live, $.model.save, naming.waiting) ||
         !AsyncResult.isSuccess(naming) ||
-        naming.waiting ||
-        (change.field === 'namingModel' && choices.waiting)
+        (change.field === 'namingModel' && change.value !== null && choices.waiting)
       ) {
         return $.model
       }
@@ -163,7 +161,7 @@ export const ProjectNamingSectionNoDeps = Html.component({
               titleRow(h, naming.value.automaticTitles, disabled),
               namingModelRow(h, choices, naming.value.namingModel ?? null, {
                 open: model.open,
-                disabled: disabled || choices.waiting,
+                disabled,
                 picked: (namingModel) =>
                   ProjectNamingSectionMessage.EditedSettings({
                     change: { field: 'namingModel', value: namingModel },

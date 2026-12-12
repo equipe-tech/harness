@@ -487,6 +487,7 @@ test('lists saved threads before the event table exists', async () => {
   expect(result.revision).toEqual({
     sequence: 0,
     readSequence: 0,
+    branch: null,
     live: false,
     model: 'gpt-6.2-sol',
     thinking: 'high',

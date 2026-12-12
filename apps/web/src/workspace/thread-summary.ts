@@ -1,9 +1,24 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
+import type { ArchiveChange } from './components/ThreadArchive.ts'
+
 export const isWorker = (thread: ThreadSummary) => thread.coordinator !== undefined
 
-export const isArchived = (thread: ThreadSummary) => thread.archivedAt !== undefined
+export const isArchived = (thread: ThreadSummary, change?: ArchiveChange) =>
+  change?.target ? change.target === 'Archived' : thread.archivedAt !== undefined
+
+export const archiveState = (
+  thread: ThreadSummary,
+  change: ArchiveChange | undefined,
+  summary = thread,
+) => {
+  const archived = isArchived(summary, change)
+  const busy = change?.sending === true
+  const open = thread.status === 'Running' || thread.status === 'Waiting'
+
+  return { archived, busy, archiveDisabled: busy || (!archived && open) }
+}
 
 type Attention = Extract<ThreadSummary['status'], 'Done' | 'Waiting' | 'Failed'>
 

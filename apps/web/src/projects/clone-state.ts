@@ -27,6 +27,7 @@ export const CloneMessage = UiSchema.TaggedEnum({
   MovedSelection: { step: Schema.Int },
   EditedPath: { path: Schema.String },
   RequestedClone: { key: Schema.optionalKey(Schema.String) },
+  RequestedTargetCheck: {},
   RetriedClone: {},
   Progressed: { event: CloneProgress },
   FailedClone: { reason: Reason },
@@ -163,6 +164,8 @@ export const retryJob = (model: CloneModel, queries: CloneQueries) =>
 
 export const cloneFailureText = (reason: WorkspaceError['reason']) => {
   switch (reason) {
+    case 'InvalidAccount':
+      return 'The GitHub account changed. Go back and select a repository again'
     case 'InvalidInput':
       return 'This folder already exists'
     case 'ReadOnly':

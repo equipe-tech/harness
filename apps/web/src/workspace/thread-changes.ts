@@ -16,6 +16,7 @@ export const ThreadChange = Schema.Struct({
   sequence: Schema.Natural,
   edit: ThreadEdit,
   sending: Schema.Boolean,
+  overlay: Schema.Boolean,
 })
 
 export type ThreadChange = typeof ThreadChange.Type
@@ -31,7 +32,7 @@ export const startedThreadChange = (
 
   return {
     threadChangeSequence: sequence,
-    threadChanges: [...state.threadChanges, { id, sequence, edit, sending: true }],
+    threadChanges: [...state.threadChanges, { id, sequence, edit, sending: true, overlay: true }],
   }
 }
 
@@ -74,7 +75,7 @@ const outstanding = (row: ThreadSummary, edit: ThreadChange['edit']) => {
         row.archivedAt === undefined
       )
     case 'Rename':
-      return row.title === edit.previous
+      return row.title !== edit.title
     case 'Delete':
       return true
   }
@@ -87,6 +88,7 @@ export const pendingThreadChanges = (changes: Changes, workspace: Workspace): Ch
     const row = workspace.threads.find((thread) => thread.id === change.id)
 
     if (
+      change.overlay &&
       row &&
       (outstanding(row, change.edit) || pending.some((prior) => sameThreadField(prior, change)))
     ) {

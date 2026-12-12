@@ -2,6 +2,7 @@ import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import type { InputHandoff, RunObserver } from '@harness/thread-runtime/run-observation'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FiberSet } from 'effect'
+import type { FileSystem } from 'effect'
 
 import type { BranchOwnership } from './automatic-branch.ts'
 import { renameAutomaticBranch } from './rename-branch.ts'
@@ -20,6 +21,7 @@ export const automaticBranchName =
     catalog: ThreadCatalog['Service'],
     reclaim: WorktreeReclaim['Service'],
     { changes, withIdleCheckout }: Pick<ThreadExecution['Service'], 'changes' | 'withIdleCheckout'>,
+    fs: FileSystem.FileSystem,
     suggest: ProjectNameSuggestion,
   ) =>
   (provisional: BranchOwnership, { project, text, model, account }: CreateThread) =>
@@ -30,14 +32,26 @@ export const automaticBranchName =
         return
       }
 
+      const refresh = Effect.gen(function* () {
+        changes.publish(provisional.owner, 'Branch')
+
+        const { path } = provisional
+        const real = yield* fs.realPath(path).pipe(Effect.orElseSucceed(() => path))
+        const users = yield* catalog.archives.worktreeUsers(path, real)
+
+        for (const { id, cwd } of users) {
+          if (id !== provisional.owner && (cwd === path || cwd === real)) {
+            changes.publish(id, 'Branch')
+          }
+        }
+      }).pipe(Effect.catch(() => Effect.logWarning('Could not notify shared checkout watchers.')))
+
       yield* renameAutomaticBranch(
         catalog,
         reclaim,
-        { _tag: 'Suggestion', provisional, withIdleCheckout },
+        { _tag: 'Suggestion', provisional, withIdleCheckout, refresh },
         name,
       )
-
-      changes.publish(provisional.owner, 'Branch')
     }).pipe(Effect.ignore)
 
 export const automaticThreadTitle =

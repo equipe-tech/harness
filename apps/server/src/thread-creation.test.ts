@@ -4,7 +4,7 @@ import { basename, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { InputId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem, Layer, Option, Stream } from 'effect'
+import { Effect, FileSystem, Layer, Option, Schema, Stream } from 'effect'
 
 import {
   assistantText,
@@ -152,7 +152,8 @@ const scenario = Effect.gen(function* () {
 test('creates a thread in a new worktree and keeps the project checkout', async () => {
   const observed = await Effect.runPromise(scenario)
 
-  const worktree = join(observed.root, 'fix-the-login-form')
+  const directory = basename(observed.stored.cwd)
+  const worktree = join(observed.root, directory)
   const name = basename(observed.project)
 
   expect(observed.browsed).toEqual([
@@ -178,6 +179,7 @@ test('creates a thread in a new worktree and keeps the project checkout', async 
   })
 
   expect(observed.repeated).toBe(observed.id)
+  expect(Schema.is(Schema.String.check(Schema.isUUID(4)))(directory)).toBe(true)
   expect(observed.stored.cwd).toBe(worktree)
   expect(observed.worktreeCheckout).toEqual({ git: true, branch: 'harness/f1f7eee744cf' })
 

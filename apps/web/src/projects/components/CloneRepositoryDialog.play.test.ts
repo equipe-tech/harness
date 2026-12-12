@@ -1,89 +1,17 @@
 import { expect, test } from 'bun:test'
 
-import { GitHubStatus } from '@harness/contracts/github-connection'
-import type {
-  CloneProgress,
-  CloneRepository,
-  GitHubRepository,
-} from '@harness/contracts/github-repositories'
-import { Deferred, Effect, Layer, Stream } from 'effect'
+import type { CloneRepository, GitHubRepository } from '@harness/contracts/github-repositories'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
-import { GetGitHubStatus } from '../../queries/GetGitHubStatus.ts'
-import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
-import { InspectProjectTarget } from '../../queries/InspectProjectTarget.ts'
-import { ListGitHubRepositories } from '../../queries/ListGitHubRepositories.ts'
-import { ConnectGitHub } from '../../settings/github-connection.ts'
-import { RefreshGitHub, StartClone } from '../clone-commands.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
-import { CloneRepositoryDialogNoDeps } from './CloneRepositoryDialog.ts'
+import { dialog, receiving, repositories, repository } from './CloneRepositoryDialog.test-utils.ts'
 import { button, run } from './project-dialog-play.test-utils.ts'
 
-const listedAt = Date.UTC(2026, 11, 9, 12)
-
-const repository = (
-  owner: string,
-  name: string,
-  project: GitHubRepository['project'] = null,
-): GitHubRepository => ({
-  owner,
-  name,
-  private: true,
-  language: 'TypeScript',
-  pushedAt: listedAt - 2 * 60 * 60 * 1000,
-  project,
-})
-
-const repositories = [
-  repository('ana', 'ledger'),
-  repository('equipe-tech', 'atlas', {
-    name: 'atlas',
-    path: '/home/ana/Workspaces/atlas',
-    shown: '~/Workspaces/atlas',
-  }),
-  repository('equipe-tech', 'taken'),
-]
-
 const search = HtmlLocator.role('textbox', { name: 'Search repositories' })
-
-const dialog = (
-  clone: (request: CloneRepository) => Stream.Stream<CloneProgress>,
-  inspected: Array<string> = [],
-  listed: Effect.Effect<ReadonlyArray<GitHubRepository>> = Effect.succeed(repositories),
-  exists: (path: string) => boolean = (path) => path.endsWith('/taken'),
-) =>
-  CloneRepositoryDialogNoDeps.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        GetGitHubStatus.toLayer(
-          Effect.succeed(() =>
-            Effect.succeed(GitHubStatus.cases.SignedIn.make({ login: 'ana', ready: true })),
-          ),
-        ),
-        GetProjectDefaults.toLayer(
-          Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
-        ),
-        ListGitHubRepositories.toLayer(
-          Effect.succeed(() => Effect.map(listed, (items) => ({ listedAt, repositories: items }))),
-        ),
-        InspectProjectTarget.toLayer(
-          Effect.succeed(({ path }) => {
-            inspected.push(path)
-
-            return path.endsWith('/pending')
-              ? Effect.never
-              : Effect.succeed({ shown: path, exists: exists(path) })
-          }),
-        ),
-        ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),
-        StartClone.toLayer(Effect.succeed(clone)),
-        RefreshGitHub.layer,
-      ),
-    ),
-  )
 
 test('neither opens a stale project nor substitutes the first repository after refresh', async () => {
   const requests: Array<CloneRepository> = []
@@ -211,7 +139,7 @@ test('checks the last typed clone path and keeps it when reselecting the same re
   )
 
   expect(inspected).toEqual(['~/Workspaces/ledger', '/work/ledger'])
-  expect(requests).toEqual([{ name: 'ledger', owner: 'ana', path: '/work/ledger' }])
+  expect(requests).toEqual([{ login: 'ana', name: 'ledger', owner: 'ana', path: '/work/ledger' }])
 })
 
 test('does not reuse the old inspection when an edited path is restored during debounce', async () => {
@@ -293,19 +221,10 @@ test('clones the selected repository into the default folder and reports the add
         dialog((request) => {
           requests.push(request)
 
-          return Stream.make(
-            {
-              _tag: 'Cloning',
-              phase: 'Receiving objects',
-              percent: 64,
-              done: 8412,
-              total: 13_140,
-            },
-            {
-              _tag: 'Added',
-              project: { name: 'ledger', path: '/home/ana/Workspaces/ledger' },
-            },
-          ).pipe(Stream.concat(Stream.never))
+          return Stream.make(receiving, {
+            _tag: 'Added',
+            project: { name: 'ledger', path: '/home/ana/Workspaces/ledger' },
+          }).pipe(Stream.concat(Stream.never))
         }),
         {},
       )
@@ -320,7 +239,9 @@ test('clones the selected repository into the default folder and reports the add
     }),
   )
 
-  expect(requests).toEqual([{ owner: 'ana', name: 'ledger', path: '~/Workspaces/ledger' }])
+  expect(requests).toEqual([
+    { login: 'ana', owner: 'ana', name: 'ledger', path: '~/Workspaces/ledger' },
+  ])
 
   expect(emitted).toEqual([
     ProjectDialogEvents.Added({
@@ -329,8 +250,57 @@ test('clones the selected repository into the default folder and reports the add
   ])
 })
 
-test('blocks a retry when the failed clone left a folder behind', async () => {
+test('retries a free destination only after the original GitHub login returns', async () => {
+  const requests: Array<CloneRepository> = []
+  const inspected: Array<string> = []
+  let login = 'ana'
+
+  await run(
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(
+        dialog(
+          (request) => {
+            requests.push(request)
+
+            return Stream.fail(new WorkspaceError({ reason: 'InvalidAccount' }))
+          },
+          inspected,
+          Effect.succeed([repository('team', 'ledger')]),
+          () => false,
+          () => login,
+        ),
+        {},
+      )
+
+      login = 'ben'
+
+      yield* play.click(button('Clone and add project'))
+
+      yield* play.expect(button('Try again')).toBeDisabled()
+
+      expect(inspected).toEqual(['~/Workspaces/ledger', '~/Workspaces/ledger'])
+
+      play.root.send({ _tag: 'RetriedClone' })
+
+      expect(requests).toHaveLength(1)
+
+      login = 'ana'
+
+      play.root.send({ _tag: 'RequestedRefresh' })
+
+      yield* play.click(button('Try again'))
+    }),
+  )
+
+  expect(requests).toEqual([
+    { login: 'ana', owner: 'team', name: 'ledger', path: '~/Workspaces/ledger' },
+    { login: 'ana', owner: 'team', name: 'ledger', path: '~/Workspaces/ledger' },
+  ])
+})
+
+test('blocks a retry until a fresh inspection confirms the leftover folder is gone', async () => {
   const started: Array<string> = []
+  let occupied: boolean | Effect.Effect<boolean> = false
 
   await run(
     Effect.gen(function* () {
@@ -339,11 +309,13 @@ test('blocks a retry when the failed clone left a folder behind', async () => {
           ({ path }) => {
             started.push(path)
 
+            occupied = true
+
             return Stream.make({ _tag: 'Failed', message: 'Stopped', left: true })
           },
           [],
           Effect.succeed(repositories),
-          (path) => started.includes(path),
+          () => occupied,
         ),
         {},
       )
@@ -355,33 +327,49 @@ test('blocks a retry when the failed clone left a folder behind', async () => {
       play.root.send({ _tag: 'RetriedClone' })
 
       yield* play.expect(HtmlLocator.role('alert')).toHaveCount(1)
+
+      const inspection = yield* Deferred.make<boolean>()
+
+      occupied = Deferred.await(inspection)
+
+      yield* play.click(button('Recheck folder'))
+
+      yield* play.expect(button('Try again')).toBeDisabled()
+
+      play.root.send({ _tag: 'RetriedClone' })
+
+      expect(started).toEqual(['~/Workspaces/ledger'])
+
+      yield* Deferred.succeed(inspection, false)
+
+      yield* play.click(button('Try again'))
     }),
   )
 
-  expect(started).toEqual(['~/Workspaces/ledger'])
+  expect(started).toEqual(['~/Workspaces/ledger', '~/Workspaces/ledger'])
 })
 
-test('shows clone progress and stops the clone stream when the clone is cancelled', async () => {
+test('stops the clone stream and lets the user recheck after cancellation releases the folder', async () => {
   let stopped = false
+  let reserved = false
+
+  const progress = Stream.make(receiving).pipe(
+    Stream.concat(Stream.never),
+    Stream.ensuring(
+      Effect.sync(() => {
+        stopped = true
+      }),
+    ),
+  )
 
   await run(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(
-        dialog(() =>
-          Stream.make({
-            _tag: 'Cloning' as const,
-            phase: 'Receiving objects',
-            percent: 64,
-            done: 8412,
-            total: 13_140,
-          }).pipe(
-            Stream.concat(Stream.never),
-            Stream.ensuring(
-              Effect.sync(() => {
-                stopped = true
-              }),
-            ),
-          ),
+        dialog(
+          () => progress,
+          [],
+          Effect.succeed(repositories),
+          () => reserved,
         ),
         {},
       )
@@ -390,11 +378,21 @@ test('shows clone progress and stops the clone stream when the clone is cancelle
 
       yield* play.expect(Locator.text('Receiving objects 64% (8,412/13,140)')).toHaveCount(1)
 
+      reserved = true
+
       yield* play.click(button('Cancel clone'))
 
       yield* play.expect(search).toHaveCount(1)
 
       expect(stopped).toBe(true)
+
+      yield* play.expect(button('Clone and add project')).toBeDisabled()
+
+      reserved = false
+
+      yield* play.click(button('Recheck folder'))
+
+      yield* play.expect(button('Clone and add project')).toBeDisabled(false)
     }),
   )
 })

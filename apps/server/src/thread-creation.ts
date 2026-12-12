@@ -8,7 +8,7 @@ import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { personalInstructions, projectPrompt } from '@harness/thread-runtime/project-prompt'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { resolveModelSettings, resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
-import { Context, Deferred, Effect, FileSystem, Layer, Option } from 'effect'
+import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import {
   branchExists,
@@ -17,7 +17,6 @@ import {
   provisionalBranch,
   readCheckout,
   switchBranch,
-  worktreeSlug,
 } from './git-checkout.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
@@ -90,11 +89,11 @@ export const threadCreationLayer = <E>(
       const execution = yield* ThreadExecution
       const reclaim = yield* WorktreeReclaim
 
-      const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, suggest)
+      const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
       const pending = new Map<InputId, Deferred.Deferred<CreatedThread, WorkspaceError>>()
 
-      const checkout = ({ project, checkout: choice, inputId, text }: CreateThread) =>
+      const checkout = ({ project, checkout: choice, inputId }: CreateThread) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
             return { cwd: project, automaticBranch: undefined }
@@ -119,7 +118,6 @@ export const threadCreationLayer = <E>(
             const created = yield* allocateWorktree({
               ...choice,
               automaticName: provisionalBranch(inputId),
-              messageSlug: worktreeSlug(text, inputId),
               project,
               root: worktrees(project),
               branches,
@@ -330,10 +328,16 @@ export const threadCreationLayer = <E>(
             ...(request.mentions !== undefined && { mentions: request.mentions }),
           }
 
-          yield* execution.submit(input, mentions)
+          const submit = execution.submit(input, mentions)
 
           if (created.startNaming) {
-            yield* created.startNaming
+            yield* submit.pipe(
+              Effect.tap(created.startNaming),
+              Effect.forkIn(scope, { startImmediately: true }),
+              Effect.flatMap(Fiber.join),
+            )
+          } else {
+            yield* submit
           }
 
           return id

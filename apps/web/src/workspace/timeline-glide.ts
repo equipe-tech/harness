@@ -1,21 +1,37 @@
-export const timelineGlide = (timeline: HTMLElement, signal: AbortSignal) => {
+const cancelGlideEvent = 'harness:cancel-timeline-glide'
+
+export const cancelTimelineGlide = (timeline: EventTarget) => {
+  if ('dispatchEvent' in timeline) {
+    timeline.dispatchEvent(new Event(cancelGlideEvent))
+  }
+}
+
+export const timelineGlide = (
+  timeline: HTMLElement,
+  signal: AbortSignal,
+  onCancel?: () => void,
+) => {
   let pending: { readonly from: number; readonly finish: () => void } | undefined
 
   const cancel = () => {
     pending = undefined
+
+    onCancel?.()
   }
 
   const settled = () => {
     if (pending !== undefined && timeline.scrollTop !== pending.from) {
       const { finish } = pending
 
-      cancel()
+      pending = undefined
 
       finish()
     }
   }
 
   timeline.addEventListener('scrollend', settled, { signal })
+
+  timeline.addEventListener(cancelGlideEvent, cancel, { signal })
 
   for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
     timeline.parentElement?.addEventListener(event, cancel, { passive: true, signal })
@@ -25,7 +41,7 @@ export const timelineGlide = (timeline: HTMLElement, signal: AbortSignal) => {
     active: () => pending !== undefined,
     cancel,
     start: (top: number, finish: () => void): ScrollBehavior => {
-      cancel()
+      cancelTimelineGlide(timeline)
 
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
         return 'instant'

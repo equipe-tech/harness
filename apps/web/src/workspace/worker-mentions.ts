@@ -27,7 +27,7 @@ const workerRows = <M>(
     worker.title.toLowerCase().includes(query)
       ? [
           {
-            key: worker.id,
+            key: `worker:${worker.id}`,
             icon: { provider: worker.provider },
             label: worker.title,
             description: `Worker of this thread, ${workerStatus(worker)}`,

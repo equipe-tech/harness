@@ -208,7 +208,7 @@ const quoteDraft = 'apps/web/src/quotes/quote-draft.ts'
 const quoteLabel = `@${quoteDraft}`
 
 const archiveChoice = AppMessage.RanCommand({ id, name: 'archive' })
-const archiveTrigger = Trigger.Open({ character: '/', start: 0, query: 'a', active: 0 })
+const archiveTrigger = Trigger.Open({ character: '/', start: 0, query: 'a', active: null })
 
 const archiveDrawer = () =>
   Story.start(AppNoDeps, { selected: id })
@@ -220,29 +220,29 @@ const archiveDrawer = () =>
 test('rejects the previous archive choice and highlight when another character removes the row', () => {
   const story = archiveDrawer()
     .send(typedDraft('/ax'))
-    .send(AppMessage.HighlightedDrawerRow({ id, row: 1, trigger: archiveTrigger }))
+    .send(AppMessage.HighlightedDrawerRow({ id, row: 'archive', trigger: archiveTrigger }))
     .send(archiveChoice)
     .send(AppMessage.RanCommand({ id, name: 'archive', clicked: true }))
     .expectNone()
 
   expect(story.model.drafts[id]).toMatchObject({
     message: { text: '/ax', mentions: [] },
-    trigger: { _tag: 'Open', character: '/', query: 'ax', active: 0 },
+    trigger: { _tag: 'Open', character: '/', query: 'ax', active: null },
   })
 })
 
 test('rejects stale highlights, dismissals and keyboard choices after navigation', () => {
-  const trigger = Trigger.Open({ character: '/', start: 0, query: '', active: 0 })
+  const trigger = Trigger.Open({ character: '/', start: 0, query: '', active: null })
 
   const story = archiveDrawer()
     .send(typedDraft('/'))
-    .send(AppMessage.HighlightedDrawerRow({ id, row: 1, trigger: archiveTrigger }))
+    .send(AppMessage.HighlightedDrawerRow({ id, row: 'archive', trigger: archiveTrigger }))
     .send(AppMessage.ClosedDrawer({ id, trigger: archiveTrigger }))
 
   expect(story.model.drafts[id]?.trigger).toEqual(trigger)
 
   story
-    .send(AppMessage.HighlightedDrawerRow({ id, row: 2, trigger }))
+    .send(AppMessage.HighlightedDrawerRow({ id, row: 'new', trigger }))
     .send(archiveChoice)
     .expectNone()
 
@@ -536,7 +536,7 @@ test('can pick the matching worker with Enter before the first file result', () 
     )
 })
 
-test('keeps a navigated worker selected when files arrive ahead of it', () => {
+test('keeps a worker selected across live reordering and file results', () => {
   const both = threadScene({
     ...coordinatorWorkspace,
     threads: coordinatorWorkspace.threads.map((row) =>
@@ -550,6 +550,9 @@ test('keeps a navigated worker selected when files arrive ahead of it', () => {
     .expect(rows)
     .toHaveCount(2)
     .keydown(draft, 'ArrowDown')
+    .expect(active)
+    .toHaveText(`${workerTitle}Worker of this thread, running`)
+    .loaded('thread', { ...thread, workers: [workerId, otherWorkerId] })
     .expect(active)
     .toHaveText(`${workerTitle}Worker of this thread, running`)
     .loaded('files', [quoteDraft, 'README.md'])

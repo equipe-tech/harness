@@ -4,10 +4,16 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import { listedThread } from './app-queries.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { archiveRecovery, pickedThread, recoveredArchive } from './app-thread-navigation.ts'
+import {
+  archiveRecovery,
+  pickedThread,
+  recoveredArchive,
+  settledAdvance,
+} from './app-thread-navigation.ts'
 import {
   archiveNoticeDuration,
   changedArchive,
@@ -17,14 +23,18 @@ import {
 import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 
-const listedThread = (workspace: WorkspaceResult, id: string) =>
-  AsyncResult.isSuccess(workspace)
-    ? workspace.value.threads.find((thread) => thread.id === id)
-    : undefined
-
-const pendingTarget = (workspace: WorkspaceResult, id: string, target: ArchiveChange['target']) => {
+const pendingTarget = (
+  workspace: WorkspaceResult,
+  id: string,
+  target: ArchiveChange['target'],
+  revision: ArchiveChange['revision'],
+) => {
   if (target === null || !AsyncResult.isSuccess(workspace)) {
     return target
+  }
+
+  if (revision !== null) {
+    return (workspace.value.archiveRevision ?? 0) >= revision ? null : target
   }
 
   const thread = listedThread(workspace, id)
@@ -35,15 +45,16 @@ const pendingTarget = (workspace: WorkspaceResult, id: string, target: ArchiveCh
 const settledArchives = (
   { model, queries }: Parameters<typeof requestedUnarchive>[0],
   id: ThreadId,
-  result: Pick<ArchiveChange, 'worktree'> | Pick<ArchiveChange, 'error'>,
+  result: Pick<ArchiveChange, 'worktree' | 'revision'> | Pick<ArchiveChange, 'error'>,
 ) => {
   const change = model.archives[id]
   const expected = 'error' in result ? change?.previousTarget : change?.target
+  const revision = 'error' in result ? (change?.revision ?? null) : result.revision
 
   return changedArchive(model.archives, id, {
     sending: false,
     previousTarget: null,
-    target: pendingTarget(queries.workspace, id, expected ?? null),
+    target: pendingTarget(queries.workspace, id, expected ?? null, revision),
     ...result,
   })
 }
@@ -64,34 +75,38 @@ const requestedUnarchive = AppDef.update('RequestedUnarchive', ($, { id }) => {
   }).run(
     UnarchiveThread.make({ id }).pipe(
       Command.match({
-        onSuccess: () => AppMessage.UnarchivedThread({ id }),
+        onSuccess: (revision) => AppMessage.UnarchivedThread({ id, revision: revision ?? null }),
         onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
       }),
     ),
   )
 })
 
-const archivedThread = AppDef.update('ArchivedThread', ($, { id, worktree, sequence }) => {
-  const { archiveRecovery: recovery, lastArchiveSuccess } = $.model
-  const thread = listedThread($.queries.workspace, id)
-  const archives = settledArchives($, id, { worktree })
-  const archived = archives[id]?.target === 'Archived' || thread?.archivedAt !== undefined
+const archivedThread = AppDef.update(
+  'ArchivedThread',
+  ($, { id, worktree, revision, sequence, advance }) => {
+    const { manualNavigation, lastArchiveSuccess } = $.model
+    const thread = listedThread($.queries.workspace, id)
+    const archives = settledArchives($, id, { worktree, revision })
+    const archived = archives[id]?.target === 'Archived' || thread?.archivedAt !== undefined
 
-  return $.evolve({
-    archives,
-    archiveRecovery: recovery?.id === id ? null : recovery,
-    lastArchiveSuccess: Math.max(sequence, lastArchiveSuccess),
-    archiveNotice: (notice) =>
-      sequence > lastArchiveSuccess && archived
-        ? {
-            id,
-            title: thread?.title ?? 'this thread',
-            reopens: recovery?.id === id && recovery.advanced,
-            sequence,
-          }
-        : notice,
-  })
-})
+    return $.combine(settledAdvance, ($) =>
+      $.evolve({
+        archives,
+        lastArchiveSuccess: Math.max(sequence, lastArchiveSuccess),
+        archiveNotice: (notice) =>
+          sequence > lastArchiveSuccess && archived
+            ? {
+                id,
+                title: thread?.title ?? 'this thread',
+                reopens: advance?.navigation === manualNavigation,
+                sequence,
+              }
+            : notice,
+      }),
+    )
+  },
+)
 
 const requestedArchiveUndo = AppDef.update('RequestedArchiveUndo', ($) => {
   const notice = $.model.archiveNotice
@@ -121,23 +136,47 @@ const archiveNoticeSubscription = ({ archiveNotice }: AppModel) =>
   )
 
 const reflected = (workspace: WorkspaceResult) => (change: ArchiveChange, id: string) => {
+  if (
+    change.sending &&
+    AsyncResult.isSuccess(workspace) &&
+    workspace.value.archiveRevision !== undefined
+  ) {
+    return false
+  }
+
   const target = change.previousTarget ?? change.target
 
-  return target !== null && pendingTarget(workspace, id, target) === null
+  return target !== null && pendingTarget(workspace, id, target, change.revision) === null
+}
+
+const reopened = ({ archives, archiveNotice }: AppModel, workspace: WorkspaceResult) => {
+  if (archiveNotice === null || !AsyncResult.isSuccess(workspace)) {
+    return false
+  }
+
+  const { id } = archiveNotice
+  const change = archives[id]
+
+  return (
+    change !== undefined &&
+    !change.sending &&
+    pendingTarget(workspace, id, change.target, change.revision) === null &&
+    listedThread(workspace, id)?.archivedAt === undefined
+  )
 }
 
 export const archiveSubscriptions = (model: AppModel, workspace: WorkspaceResult) => [
   archiveNoticeSubscription(model),
-  Record.some(model.archives, reflected(workspace)) &&
+  (Record.some(model.archives, reflected(workspace)) || reopened(model, workspace)) &&
     Subscription.make('reflected-archives', Stream.make(AppMessage.ReflectedArchives())),
 ]
 
 export const threadArchiveUpdates = {
   ArchivedThread: archivedThread,
   RequestedUnarchive: requestedUnarchive,
-  UnarchivedThread: AppDef.update('UnarchivedThread', ($, { id }) =>
+  UnarchivedThread: AppDef.update('UnarchivedThread', ($, { id, revision }) =>
     $.evolve({
-      archives: settledArchives($, id, { worktree: null }),
+      archives: settledArchives($, id, { worktree: null, revision }),
       archiveRecovery: (current) => (current?.id === id ? null : current),
     }),
   ),
@@ -145,6 +184,7 @@ export const threadArchiveUpdates = {
     const confirmed = reflected($.queries.workspace)
 
     return $.evolve({
+      archiveNotice: reopened($.model, $.queries.workspace) ? null : $.model.archiveNotice,
       archives: (archives) =>
         Record.map(archives, (change, id) => {
           if (!confirmed(change, id)) {

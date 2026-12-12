@@ -37,6 +37,7 @@ const dialog = (
   added: Array<string> = [],
   add: Effect.Effect<typeof ledger> = Effect.succeed(ledger),
   inspected: Array<string> = [],
+  exists: (path: string) => boolean = (path) => path.endsWith('/taken'),
 ) =>
   NewProjectDialogNoDeps.pipe(
     Component.provide(
@@ -52,7 +53,7 @@ const dialog = (
           Effect.succeed(({ path }) => {
             inspected.push(path)
 
-            return Effect.succeed({ shown: path, exists: path.endsWith('/taken') })
+            return Effect.succeed({ shown: path, exists: exists(path) })
           }),
         ),
         ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),
@@ -275,19 +276,27 @@ test('keeps the local folder as a project when GitHub refuses the repository', a
 
 test('does not reuse a free destination after GitHub refuses the already created folder', async () => {
   const requests: Array<CreateProject> = []
+  const inspected: Array<string> = []
 
   await run(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(
-        dialog(signedIn, (request) => {
-          requests.push(request)
+        dialog(
+          signedIn,
+          (request) => {
+            requests.push(request)
 
-          return Stream.make(folderCreated, {
-            _tag: 'GitHubFailed' as const,
-            reason: 'Taken' as const,
-            message: 'Taken',
-          })
-        }),
+            return Stream.make(folderCreated, {
+              _tag: 'GitHubFailed' as const,
+              reason: 'Taken' as const,
+              message: 'Taken',
+            })
+          },
+          [],
+          Effect.succeed(ledger),
+          inspected,
+          (path) => requests.length > 0 && path === '~/Workspaces/ledger',
+        ),
         {},
       )
 
@@ -302,6 +311,18 @@ test('does not reuse a free destination after GitHub refuses the already created
       yield* play.keydown(name, 'Enter')
 
       yield* play.expect(button('Create project')).toBeDisabled()
+
+      expect(inspected).toEqual(['~/Workspaces/ledger'])
+
+      yield* TestClock.adjust('1 second')
+
+      yield* play.expect(HtmlLocator.role('alert')).toHaveCount(1)
+
+      expect(inspected).toEqual(['~/Workspaces/ledger', '~/Workspaces/ledger'])
+
+      yield* play.expect(button('Create project')).toBeDisabled()
+
+      yield* play.keydown(name, 'Enter')
     }),
   )
 

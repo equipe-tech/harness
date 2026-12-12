@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -7,9 +8,10 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import { Context, Effect, Layer, Option } from 'effect'
 
 import { git, localBranches, readCheckout } from './git-checkout.ts'
-import { makeRenameBranch } from './rename-branch.ts'
+import { makeRenameBranch, renameAutomaticBranch } from './rename-branch.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
+import { waitingForName } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const commit = [
@@ -47,7 +49,6 @@ const scenario = Effect.gen(function* () {
         root,
         base: 'main',
         automaticName: 'chore/investigate',
-        messageSlug: 'investigate',
         branches: ['main'],
         reserved: reclaim.reserved,
       })
@@ -84,7 +85,87 @@ const scenario = Effect.gen(function* () {
 
   const restore = reclaim.restore(thread, catalog.archives.unarchive(owner))
 
-  return { project, path, fs, rename, archive, restore, catalog }
+  return { project, path, fs, rename, archive, restore, catalog, reclaim, owner }
+})
+
+test('restores the owned branch when SQLite rejects a suggested rename', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, path, project, threads, finish } = yield* waitingForName()
+      using db = new Database(database)
+
+      db.run(`CREATE TRIGGER reject_rename BEFORE UPDATE OF branch ON automatic_branches
+        BEGIN SELECT RAISE(ABORT, 'rejected'); END`)
+
+      yield* finish('fix/unsaved')
+
+      expect((yield* readCheckout(path)).branch).toBe('harness/f7a313785dd5')
+
+      expect(Option.getOrThrow(yield* threads.branches.find(path)).branch).toBe(
+        'harness/f7a313785dd5',
+      )
+
+      expect((yield* localBranches(project)).toSorted()).toEqual(['harness/f7a313785dd5', 'main'])
+    }),
+  )
+})
+
+test('leaves a replaced ownership record alone and wakes watchers after a failed write', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, path, id, threads, execution, finish } = yield* waitingForName()
+      const inbox = yield* execution.changes.subscribe(id)
+      using db = new Database(database)
+
+      db.run(`CREATE TRIGGER replace_owner BEFORE UPDATE OF branch ON automatic_branches
+        BEGIN
+          UPDATE automatic_branches SET token = 'replacement' WHERE path = OLD.path;
+          SELECT RAISE(IGNORE);
+        END`)
+
+      yield* finish('fix/renamed')
+
+      inbox.wake('Text')
+
+      expect(yield* inbox.take).toContain('Branch')
+      expect((yield* readCheckout(path)).branch).toBe('fix/renamed')
+
+      expect(Option.getOrThrow(yield* threads.branches.find(path))).toMatchObject({
+        branch: 'harness/f7a313785dd5',
+        token: 'replacement',
+      })
+    }),
+  )
+})
+
+test('does not roll back a renamed ref that gained a commit during the catalog write', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { catalog, path, owner, reclaim } = yield* scenario
+
+      const failure = yield* renameAutomaticBranch(
+        {
+          ...catalog,
+          branches: {
+            ...catalog.branches,
+            rename: (cwd, _token, name) =>
+              git(cwd, [...commit, '-m', 'Intervening commit']).pipe(
+                Effect.orDie,
+                Effect.andThen(catalog.branches.rename(cwd, 'wrong-token', name)),
+              ),
+          },
+        },
+        reclaim,
+        { _tag: 'Coordinator', owner, path },
+        'fix/changed',
+      ).pipe(Effect.flip)
+
+      expect(failure._tag).toBe('ToolFailure')
+      expect((yield* readCheckout(path)).branch).toBe('fix/changed')
+      expect(yield* git(path, ['log', '-1', '--format=%s'])).toBe('Intervening commit')
+      expect(Option.getOrThrow(yield* catalog.branches.find(path)).branch).toBe('chore/investigate')
+    }),
+  )
 })
 
 test('renames one automatic branch in place and restores its commit without taking a reused name', async () => {

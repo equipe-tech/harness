@@ -19,6 +19,7 @@ type ThreadOptions<M> = {
   readonly open: boolean
   readonly archived: boolean
   readonly busy: boolean
+  readonly archiveDisabled: boolean
   readonly changedOpen: (open: boolean) => M
   readonly archive: M
   readonly unarchive: M
@@ -48,14 +49,20 @@ export const threadOptions = <M>(h: Html.H<M>, options: ThreadOptions<M>) => {
     },
   ]
 
-  const byValue = new Map(choices.map((choice) => [choice.value, choice.message]))
-  const byKey = new Map(choices.map((choice) => [choice.key, choice.message]))
+  const disabled = (value: string) => (value === 'delete' ? options.busy : options.archiveDisabled)
+  const enabled = choices.filter(({ value }) => !disabled(value))
+  const byValue = new Map(enabled.map((choice) => [choice.value, choice.message]))
+  const byKey = new Map(enabled.map((choice) => [choice.key, choice.message]))
 
   return Menu(h, {
     key: 'thread-options',
     props: {
       open: options.open,
-      items: choices.map(({ value, label }) => ({ value, label, disabled: options.busy })),
+      items: choices.map(({ value, label }) => ({
+        value,
+        label,
+        disabled: disabled(value),
+      })),
       id: 'thread-options',
       side: 'bottom',
       align: 'end',
@@ -84,7 +91,7 @@ export const threadOptions = <M>(h: Html.H<M>, options: ThreadOptions<M>) => {
               h.div
                 .class('menu thread-options-menu')
                 .on('keydown', ({ key, ctrl, meta, alt }) =>
-                  ctrl || meta || alt || options.busy ? undefined : byKey.get(key.toLowerCase()),
+                  ctrl || meta || alt ? undefined : byKey.get(key.toLowerCase()),
                 ),
             )
             .children(

@@ -33,7 +33,7 @@ export const namingModelRow = <M>(
 ) => {
   const models = AsyncResult.isSuccess(choices) ? choices.value.models : []
   const missing = value !== null && !models.some(({ id }) => id === value)
-  const disabled = options.disabled || (models.length === 0 && value === null)
+  const disabled = options.disabled || (value === null && (choices.waiting || models.length === 0))
 
   return h.li.class('settings-row naming-model-row').children(
     h.div
@@ -63,7 +63,11 @@ export const namingModelRow = <M>(
               },
             ]
           : []),
-        ...models.map(({ id, name, provider }) => ({ value: id, label: `${provider}: ${name}` })),
+        ...models.map(({ id, name, provider }) => ({
+          value: id,
+          label: `${provider}: ${name}`,
+          disabled: choices.waiting,
+        })),
       ],
       picked: (id) => options.picked(id === '' ? null : id),
       changedOpen: options.changedOpen,

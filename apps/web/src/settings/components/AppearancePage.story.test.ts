@@ -26,15 +26,21 @@ const savedFraming = { zoom: 180, focusX: 20, focusY: 70 }
 test('only clears the wallpaper after the browser accepts removal', () => {
   const story = Story.start(AppearancePageNoDeps, { preferences, image })
 
-  story
-    .send(AppearancePageMessage.ClickedRemoveImage())
-    .fail(RemoveBackgroundImage, 'RemovalFailed')
+  story.send(AppearancePageMessage.ClickedRemoveImage())
 
+  expect(story.current.emitted).toEqual([])
+
+  story.fail(RemoveBackgroundImage, 'RemovalFailed')
+
+  expect(story.current.emitted).toEqual([])
   expect(story.model.failure).toBe('RemovalFailed')
   expect(story.model.reading).toBe(false)
 
+  story.send(AppearancePageMessage.ClickedRemoveImage())
+
+  expect(story.current.emitted).toEqual([])
+
   story
-    .send(AppearancePageMessage.ClickedRemoveImage())
     .resolve(RemoveBackgroundImage, Component.noop)
     .emitted(AppearancePageEvents.ChangedImage({ image: null }))
 })

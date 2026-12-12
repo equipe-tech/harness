@@ -46,4 +46,4 @@ A closed page never announces a thread, because the browser announces only while
 ## Notes
 
 - 2026-12-10: [ADR-0054](0054-preview-github-links-through-the-gh-cli.md) adds `https://avatars.githubusercontent.com` to `img-src` for GitHub avatars. The background image still never leaves the browser.
-- 2026-12-12: The [browser entry](../../../apps/web/src/main.ts) still applies the theme before mounting. It now waits for the first workspace snapshot and the next animation frame before loading the saved background image.
+- 2026-12-12: The [browser entry](../../../apps/web/src/main.ts) still applies the theme before mounting. It loads the saved background image after the first paint, independently of the workspace connection.

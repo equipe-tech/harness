@@ -47,8 +47,10 @@ import {
   blankDraft,
   draftBlocked,
   pendingMessage,
+  queuedRetry,
 } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { archiveState } from './workspace/thread-summary.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
@@ -80,13 +82,16 @@ export const isComposing = (
 ) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
 
-const optionsControl = (h: H, state: AppModel, thread: ThreadDetail | undefined) =>
+const optionsControl = (
+  h: H,
+  state: AppModel,
+  { detail: thread, summary }: Parameters<typeof threadTitleBar>[1],
+) =>
   thread !== undefined &&
   thread.coordinator === undefined &&
   threadOptions(h, {
     open: state.threadOptions,
-    archived: thread.archivedAt !== undefined,
-    busy: (state.archives[thread.id] ?? idleArchiveChange).sending,
+    ...archiveState(thread, state.archives[thread.id], summary),
     changedOpen: (open) => AppMessage.ChangedThreadOptions({ open }),
     archive: AppMessage.RequestedArchive({ id: thread.id }),
     unarchive: AppMessage.RequestedUnarchive({ id: thread.id }),
@@ -124,7 +129,7 @@ const sheetHeader = (
       .on('click', AppMessage.ToggledRail())
       .children(icon(h, 'panel')),
     ...threadTitleBar(h, bar),
-    live && optionsControl(h, state, bar.detail),
+    live && optionsControl(h, state, bar),
     workers && !state.workerPanel.open && workersOpener(h, workerActions),
   )
 
@@ -290,6 +295,7 @@ const threadArea = (
   images: ImageControls<typeof AppMessage.Type> | undefined,
   mentions: Mentionable,
   pending: boolean,
+  summary: ThreadSummary | undefined,
 ) => {
   const live = isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
@@ -303,7 +309,7 @@ const threadArea = (
     return questionArea(h, data, question, live, stop, slots, archive)
   }
 
-  const controls = images && renderDraft(data, state, images, mentions, pending)
+  const controls = images && renderDraft(data, state, images, mentions, pending, summary)
 
   return composer(h, data, controls, slots)
 }
@@ -315,6 +321,7 @@ const threadView = (
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
   sources: MentionSources,
+  summary: ThreadSummary | undefined,
 ) => {
   const data = openThread(thread, state.selected)
   const draft = state.selected === null ? undefined : state.drafts[state.selected]
@@ -327,7 +334,18 @@ const threadView = (
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
   const workers = AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, data) : []
   const mentions = { ...sources, workers }
-  const area = threadArea(h, workspace, data, state, images, mentions, pending !== undefined)
+
+  const area = threadArea(
+    h,
+    workspace,
+    data,
+    state,
+    images,
+    mentions,
+    pending !== undefined,
+    summary,
+  )
+
   const markRead = isLive(workspace) && !covered
   const display = state.preferences.workDisplay
 
@@ -392,7 +410,7 @@ export const sheet = (
       detail !== undefined && AsyncResult.isSuccess(workspace),
       isLive(workspace),
     ),
-    threadView(h, workspace, thread, state, images, sources),
+    threadView(h, workspace, thread, state, images, sources, summary),
     overlay,
   )
 }
@@ -427,12 +445,14 @@ const renderDraft = (
   images: ImageControls<typeof AppMessage.Type>,
   mentionable: Mentionable,
   pending: boolean,
+  summary: ThreadSummary | undefined,
 ) => {
   const { id, runId } = thread
   const draft = state.drafts[id] ?? blankDraft
   const save = state.settingsSaves[id] ?? idleSettingsSave
   const busy = save.saving || pending
-  const context = threadCommandContext(thread, state)
+  const retry = queuedRetry(draft, thread, save.saving)
+  const context = threadCommandContext(thread, state, summary)
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
 
@@ -442,6 +462,7 @@ const renderDraft = (
     continuation: runContinuation(thread, draft, { saving: busy, stopping }),
     sending: draft.sending,
     running: thread.status === 'Running',
+    retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
     stopping,
     picker: state.preferences.models.picker,
     notice: draftNotice(thread, draft, stop, save, archive),

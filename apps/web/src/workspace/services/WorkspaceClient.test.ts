@@ -117,11 +117,39 @@ test('metadata cannot replace a different thread, newer detail or active run', (
   expect(applyThreadFrame(thread, frame)).toBe(thread)
 })
 
-test('emits the replacement workspace after the watch reconnects', async () => {
-  const initial = { threads: [row], preview: false }
+test('keeps equal messages by reference without hiding an edited reply', () => {
+  const prompt = {
+    _tag: 'Message',
+    sequence: 1,
+    role: 'User',
+    text: 'Check',
+    sentAt: null,
+  } as const
+
+  const reply = { ...prompt, sequence: 2, role: 'Assistant', text: 'Pending' } as const
+
+  const updated = applyThreadFrame(
+    { ...thread, timeline: [prompt, reply] },
+    {
+      _tag: 'Detail',
+      thread: { ...thread, timeline: [{ ...prompt }, { ...reply, text: 'Done' }] },
+    },
+  )
+
+  expect(updated?.timeline[0]).toBe(prompt)
+  expect(updated?.timeline[1]).toMatchObject({ text: 'Done' })
+})
+
+test('reuses unchanged rows after reconnect while reflecting reordering and title edits', async () => {
+  const other = { ...row, id: ThreadId.make('other'), title: 'Other' }
+
+  const initial = {
+    threads: [row, other, { ...row, id: ThreadId.make('removed') }],
+    preview: false,
+  }
 
   const replacement = {
-    threads: [{ ...row, id: ThreadId.make('after-reconnect'), title: 'After reconnect' }],
+    threads: [{ ...other, title: 'Renamed' }, { ...row }, { ...row, id: ThreadId.make('added') }],
     preview: false,
   }
 
@@ -181,7 +209,7 @@ test('emits the replacement workspace after the watch reconnects', async () => {
 
       yield* TestClock.adjust('1 second')
 
-      return [first, yield* Fiber.join(next)]
+      return [first, yield* Fiber.join(next)] as const
     }).pipe(
       Effect.provide(workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })),
     )
@@ -193,4 +221,5 @@ test('emits the replacement workspace after the watch reconnects', async () => {
   )
 
   expect(received).toEqual([[initial], [replacement]])
+  expect(received[1][0].threads[1]).toBe(received[0][0].threads[0])
 })

@@ -15,7 +15,6 @@ test('a removed project stays absent during refresh and when reopening stale set
     .keepPending('choices')
     .loaded('naming', { automaticTitles: true })
     .loaded('projects', [ledger, atlas])
-    .childEmit(ProjectDetail, ledger.path, ProjectDetailEvents.StartedChange())
     .loaded('projects', [ledger, atlas], { waiting: true })
     .childEmit(ProjectDetail, ledger.path, ProjectDetailEvents.RemovedProject())
     .emitted({ _tag: 'OpenedProject', project: null })
@@ -41,7 +40,6 @@ test('keeps a confirmed rename through refresh without renaming a different sele
     .keepPending('choices')
     .loaded('naming', { automaticTitles: true })
     .loaded('projects', [ledger, atlas])
-    .childEmit(ProjectDetail, ledger.path, ProjectDetailEvents.StartedChange())
     .loaded('projects', [ledger, atlas], { waiting: true })
     .childEmit(
       ProjectDetail,

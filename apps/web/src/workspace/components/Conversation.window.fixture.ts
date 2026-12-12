@@ -60,16 +60,47 @@ const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => (
 }))
 
 const fixtureProps = Schema.Struct({
+  count: Schema.Natural,
+  completed: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
+  middle: Schema.Boolean,
   tall: Schema.Boolean,
+  zen: Schema.Boolean,
 })
 
-const thoughtStep = (index: number): WorkStep => ({
+const thoughtStep = (index: number, long: boolean): WorkStep => ({
   _tag: 'Thought',
   sequence: 602 + index,
-  text: `Step ${index + 1}` + '\nMore detail'.repeat(index % 50 === 0 ? 8 : 0),
+  text: `Step ${index + 1}` + '\nMore detail'.repeat(long ? 8 : 0),
 })
+
+const stepAt = (index: number, props: typeof fixtureProps.Type) => {
+  if (props.middle) {
+    return thoughtStep(index, index === 24)
+  }
+
+  return props.thoughts && index % 10 === 0
+    ? thoughtStep(index, index % 50 === 0)
+    : readStep(602 + index, `file-${index}.ts`)
+}
+
+const continuation: ReadonlyArray<TimelineEntry> = [
+  ...transcript.slice(0, 2),
+  { _tag: 'RunContinued', sequence: 3 },
+  {
+    _tag: 'Work',
+    sequence: 4,
+    startedAt: null,
+    finishedAt: null,
+    open: false,
+    steps: Array.from({ length: 300 }, (_, index) => ({
+      _tag: 'WorkerQuestion',
+      sequence: 4 + index,
+      text: `Question ${index}?`,
+    })),
+  },
+]
 
 const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => ({
   id: ThreadId.make('history'),
@@ -77,7 +108,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   projectName: 'Workspace',
   title: 'Conversation',
   provider: 'Codex',
-  status: 'Running',
+  status: props.completed ? 'Done' : 'Running',
   lastActivityAt: null,
   sequence: 601 + count,
   runStartedAt: null,
@@ -85,19 +116,15 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   thinking: 'medium',
   speed: 'standard',
   timeline: [
-    ...(props.tall ? tallReplies : transcript),
+    ...(props.zen ? continuation : props.tall ? tallReplies : transcript),
     task,
     {
       _tag: 'Work',
       sequence: 602,
       startedAt: null,
       finishedAt: null,
-      open: true,
-      steps: Array.from({ length: count }, (_, index) =>
-        props.thoughts && index % 10 === 0
-          ? thoughtStep(index)
-          : readStep(602 + index, `file-${index}.ts`),
-      ),
+      open: !props.completed,
+      steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
     },
   ],
 })
@@ -105,13 +132,25 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
 const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
-  model: Schema.Struct({ count: Schema.Natural }),
-  message: Schema.Literal('Appended'),
+  model: Schema.Struct({ count: Schema.Natural, prompted: Schema.Boolean }),
+  message: Schema.Literals(['Appended', 'Prompted', 'Removed']),
 }).make({
-  init: () => ({ count: 150 }),
-  update: ($) => $.evolve({ count: (count) => count + 1 }),
-  view: (h, { count }) => {
-    const thread = detail(count, h.props)
+  init: ($) => ({ count: $.props.count, prompted: false }),
+  update: ($, message) =>
+    message === 'Prompted'
+      ? $.evolve({ prompted: true })
+      : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) }),
+  view: (h, { count, prompted }) => {
+    const previous = detail(count, h.props)
+    const sequence = previous.sequence + 1
+
+    const thread: ThreadDetail = prompted
+      ? {
+          ...previous,
+          sequence,
+          timeline: [...previous.timeline, { ...task, sequence, text: 'Next task' }],
+        }
+      : previous
 
     if (h.props.worker) {
       const worker: ThreadDetail = {
@@ -128,7 +167,9 @@ const Fixture = Html.component({
 
     return h.main.class('sheet').children(
       h.button.id('append').on('click', 'Appended').children('Append'),
-      conversation(h, thread, false, [], 'Full'),
+      h.props.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
+      h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
+      conversation(h, thread, false, [], h.props.zen ? 'Zen' : 'Full'),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
       h.div.class('composer-area').children(
         JumpToLatest(h, {
@@ -143,9 +184,13 @@ Effect.gen(function* () {
   yield* BrowserHost.mountEffect(
     Fixture,
     {
+      count: Number(document.body.dataset['count'] ?? 150),
+      completed: document.body.hasAttribute('data-completed'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),
+      middle: document.body.hasAttribute('data-middle'),
       tall: document.body.hasAttribute('data-tall'),
+      zen: document.body.hasAttribute('data-zen'),
     },
     document.body,
   )
