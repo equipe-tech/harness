@@ -74,16 +74,25 @@ const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) =
     continuedStop: submission.stopSequence,
   }
 
+  const record = savedDraft(id, sending)
+  const autosavePending = $.model.unsavedDrafts.includes(id)
+
   return $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: sending }),
     unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
     stops: (stops) => (stops[id]?.error ? { ...stops, [id]: idleStop } : stops),
     archives: (archives) => withoutArchiveError(archives, id),
   }).run(
-    SaveDraft.make(savedDraft(id, sending)).pipe(
+    SaveDraft.make(record).pipe(
       Command.match({
         onSuccess: () => AppMessage.SavedSubmission({ id, inputId }),
-        onFailure: (reason) => AppMessage.RejectedDraft({ id, inputId, reason }),
+        onFailure: (reason) =>
+          AppMessage.RejectedDraft({
+            id,
+            inputId,
+            reason,
+            restoreAutosave: autosavePending && record.message.text.trim() !== '',
+          }),
       }),
     ),
   )
@@ -119,7 +128,7 @@ export const savedDraftUpdates = {
       ),
     )
   }),
-  RejectedDraft: AppDef.update('RejectedDraft', ($, { id, inputId, reason }) => {
+  RejectedDraft: AppDef.update('RejectedDraft', ($, { id, inputId, reason, restoreAutosave }) => {
     const draft = $.model.drafts[id]
 
     return draft?.submission?.input.inputId === inputId
@@ -128,6 +137,7 @@ export const savedDraftUpdates = {
             ...drafts,
             [id]: { ...draft, sending: false, error: reason, continuedStop: null },
           }),
+          unsavedDrafts: (unsaved) => (restoreAutosave ? withUnsaved(unsaved, id) : unsaved),
         })
       : $.model
   }),

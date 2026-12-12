@@ -35,6 +35,48 @@ const pendingSave = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>) =>
   return SaveDraft.make(Schema.decodeUnknownSync(SavedDraft)(story.pending[0]?.command.args)).effect
 }
 
+const sendBeforeAutosave = () =>
+  Story.start(AppNoDeps, { selected: id })
+    .keepPending('workspace')
+    .send(AppMessage.EditedDraft({ id, message: restored, caret: null }))
+    .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('pending') }))
+    .fail(SaveDraft, 'Unsaved')
+    .expectNone()
+    .subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
+
+test('autosaves the pending edit for reload without sending after the submission save fails', async () => {
+  const story = sendBeforeAutosave()
+
+  const initialDrafts = await pendingSave(story).pipe(
+    Effect.andThen(loadSavedDrafts),
+    Effect.provide(draftStore),
+    Effect.runPromise,
+  )
+
+  story.resolve(SaveDraft, Component.noop).expectNone()
+
+  const reloaded = Story.start(AppNoDeps, { selected: id, initialDrafts }).keepPending('workspace')
+
+  expect(reloaded.model.drafts[id]).toMatchObject({
+    message: restored,
+    submission: { input: { inputId: 'pending' } },
+  })
+
+  reloaded
+    .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('retry') }))
+    .expectExact(SaveDraft)
+    .fail(SaveDraft, 'Unsaved')
+    .expectNone()
+
+  expect(reloaded.subscriptions).not.toContain('draft-save')
+})
+
+test('does not keep retrying when the pending autosave also fails', () => {
+  const story = sendBeforeAutosave().fail(SaveDraft, 'Unsaved').expectNone()
+
+  expect(story.subscriptions).not.toContain('draft-save')
+})
+
 const image = (key: string) => ({
   key: ImageKey.make(key),
   file: new File([imageUpload.bytes], imageUpload.name, { type: imageUpload.mediaType }),
@@ -101,6 +143,8 @@ test('does not send an image-only input when storage can remove but cannot write
   )
 
   story.fail(SaveDraft, failure).expectNone()
+
+  expect(story.subscriptions).not.toContain('draft-save')
 
   expect(story.model.drafts[id]).toMatchObject({
     error: 'Unsaved',
@@ -184,6 +228,18 @@ const stopped = threadDetail({
   provider: 'Codex',
   status: 'Idle',
   lastActivityAt: null,
+})
+
+test('does not autosave blank text over a continuation when its submission save fails', () => {
+  const story = Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', { preview: false, threads: [stopped] })
+    .loaded('thread', { ...stopped, sequence: 4, stopSequence: 4 })
+    .send(AppMessage.EditedDraft({ id, message: { text: ' ', mentions: [] }, caret: null }))
+    .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('continue') }))
+    .fail(SaveDraft, 'Unsaved')
+    .expectNone()
+
+  expect(story.subscriptions).not.toContain('draft-save')
 })
 
 test('retries a lost continuation receipt only for the stop it continued', () => {

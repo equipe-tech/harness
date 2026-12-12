@@ -88,7 +88,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
   SavedSubmission: { id: ThreadId, inputId: InputId },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
-  RejectedDraft: { id: ThreadId, inputId: InputId, reason: DraftFailure },
+  RejectedDraft: {
+    id: ThreadId,
+    inputId: InputId,
+    reason: DraftFailure,
+    restoreAutosave: Schema.optionalKey(Schema.Boolean),
+  },
   ElapsedDraftSaveDelay: {},
   RequestedStop: { id: ThreadId, runId: RunId },
   StoppedRun: { id: ThreadId, runId: RunId },
