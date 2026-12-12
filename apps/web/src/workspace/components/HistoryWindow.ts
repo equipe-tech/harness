@@ -71,8 +71,23 @@ const hasControl = (node: HTMLElement) => {
 
 const tabOrder = () => {
   const skipped = new Set<number>()
+  const offscreenStops = new Set<number>()
   let width = 0
   let order: Props['candidates']
+
+  const inspect = ({ node, index }: Row, plan: Virtualizer.Plan) => {
+    if (!hasControl(node)) {
+      skipped.add(index)
+
+      return
+    }
+
+    skipped.delete(index)
+
+    if (!plan.items.includes(index)) {
+      offscreenStops.add(index)
+    }
+  }
 
   const neighbors = (stops: ReadonlyArray<number>, from: number, direction: number) => {
     const indices: Array<number> = []
@@ -82,14 +97,23 @@ const tabOrder = () => {
 
       if (index !== undefined && !skipped.has(index)) {
         indices.push(index)
+
+        if (offscreenStops.has(index)) {
+          break
+        }
       }
     }
 
     return indices
   }
 
-  return (rows: ReadonlyArray<Row>, candidates: Props['candidates'], model: Virtualizer.Model) => {
-    if (candidates === undefined || candidates.length === 0) {
+  return (
+    rows: ReadonlyArray<Row>,
+    candidates: Props['candidates'],
+    model: Virtualizer.Model,
+    plan: Virtualizer.Plan,
+  ) => {
+    if (!candidates?.length) {
       return []
     }
 
@@ -103,20 +127,18 @@ const tabOrder = () => {
 
     const retained: Array<number> = []
 
-    for (const { node, index } of rows) {
+    offscreenStops.clear()
+
+    for (const row of rows) {
       if (
-        node.querySelector(
+        row.node.querySelector(
           '.work-summary[aria-expanded="true"], .thought-fold[aria-expanded="true"]',
         )
       ) {
-        retained.push(index)
+        retained.push(row.index)
       }
 
-      if (hasControl(node)) {
-        skipped.delete(index)
-      } else {
-        skipped.add(index)
-      }
+      inspect(row, plan)
     }
 
     const at = model.focused === null ? -1 : candidates.indexOf(model.focused.index)
@@ -220,7 +242,7 @@ const TrackHistory = Mount.makeStream(
         }
 
         const render = () => {
-          const retained = retain(rows, current.candidates, model)
+          const retained = retain(rows, current.candidates, model, plan)
 
           const indices = withEdges([...plan.items, ...retained, pinned ?? 0], current)
 
@@ -252,7 +274,7 @@ const TrackHistory = Mount.makeStream(
             Virtualizer.within(plan.first, start) &&
             Virtualizer.within(plan.last, start + height - 1)
           ) {
-            if (committed && model.focused !== null) {
+            if (committed && current.candidates?.length) {
               render()
             }
 

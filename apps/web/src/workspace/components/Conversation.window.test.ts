@@ -168,6 +168,31 @@ test('removes virtual gaps and set positions when the full list shrinks to 48 st
   expect(await page.evaluate('list.querySelector("[aria-posinset], [aria-setsize]")')).toBeNull()
 })
 
+test('finds the first Tab stop past batches of short thoughts without scrolling', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>First thought</title><body data-middle>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.list = document.querySelector('.work-steps-full')
+    list.focus()
+  })()`)
+
+  expect(await waitFor(page, 'list.querySelector(".thought-fold")')).toBe(true)
+
+  expect(await page.evaluate('list.scrollTop')).toBe(0)
+
+  await page.press('Tab')
+
+  expect(
+    await page.evaluate('document.activeElement === list.querySelector(".thought-fold")'),
+  ).toBe(true)
+
+  expect(await page.evaluate('list.childElementCount')).toBeLessThan(50)
+})
+
 test('tabs in both directions through sparse thought controls without mounting every work step', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
 
