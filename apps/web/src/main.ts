@@ -1,5 +1,5 @@
 import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Layer, Stream } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
@@ -14,7 +14,7 @@ import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadSavedDrafts } from './workspace/saved-drafts.ts'
-import { WorkspaceWatch, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
+import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { ThreadHistory, threadEntry, threadOfUrl } from './workspace/thread-history.ts'
 
 const rememberThread = RememberThread.toLayer(({ id, replace }) =>
@@ -34,7 +34,7 @@ const threadHistory = Layer.succeed(
   Stream.map(Stream.fromEventListener(window, 'popstate'), () => threadOfUrl(location.href)),
 )
 
-const workspaceFrame = Effect.callback<void>((resume) => {
+const animationFrame = Effect.callback<void>((resume) => {
   const frame = requestAnimationFrame(() => resume(Effect.void))
 
   return Effect.sync(() => cancelAnimationFrame(frame))
@@ -84,7 +84,6 @@ if (container) {
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
     const initialDrafts = yield* loadSavedDrafts
-    const firstWorkspace = yield* Deferred.make<void>()
 
     applyTheme(document.documentElement, initialPreferences.theme)
 
@@ -92,15 +91,9 @@ if (container) {
       App,
       { selected, initialPreferences, initialDrafts },
       container,
-    ).pipe(
-      Effect.updateService(WorkspaceWatch, (watch) =>
-        Stream.onFirst(watch, () => Deferred.succeed(firstWorkspace, undefined)),
-      ),
     )
 
-    yield* Deferred.await(firstWorkspace)
-
-    yield* workspaceFrame
+    yield* Effect.andThen(animationFrame, animationFrame)
 
     if (root.model()?.backgroundImage === null) {
       const image = yield* loadBackgroundImage
