@@ -195,7 +195,7 @@ Default models chooses the model, thinking level, and speed that New chat starts
 
 Connections shows the active GitHub CLI login on `github.com` from `gh auth status`, because agent commands run `gh` as the user. Outside preview, it starts `gh auth login --web` for a missing or expired login and streams the device code and the sign-in page to the dialog. Closing the dialog stops the `gh` process.
 
-[Projects](../../apps/web/src/settings/components/ProjectsPage.ts) loads the selected project's naming settings and model choices alongside the list. It shows a confirmed rename or removal while the list refreshes. Naming edits patch only the selected field until the server returns the saved settings. Saving the default folder updates its own query rather than invalidating every project.
+[Projects](../../apps/web/src/settings/components/ProjectsPage.ts) loads the selected project's naming settings and model choices alongside the list. While the list refreshes, it keeps the selected project's name draft, disables rename and removal, and shows any confirmed change. Naming edits patch only the selected field until the server returns the saved settings. Saving the default folder updates its own query rather than invalidating every project.
 
 Threads lists archived coordinators and unarchives or deletes them through the thread archive and deletion flows.
 
