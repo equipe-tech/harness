@@ -49,6 +49,8 @@ const workspaceRequests = RpcGroup.make(
     (rpc) =>
       rpc._tag === 'GetThread' ||
       rpc._tag === 'MarkThreadRead' ||
+      rpc._tag === 'PinThread' ||
+      rpc._tag === 'GetThreadLocation' ||
       rpc._tag === 'GetNewChat' ||
       rpc._tag === 'GetProjectCheckout' ||
       rpc._tag === 'SubmitThreadInput' ||
@@ -90,6 +92,8 @@ const app = (
       workspaceRequests.toLayer({
         GetThread: () => Effect.succeed(snapshot),
         MarkThreadRead: markRead,
+        PinThread: () => Effect.void,
+        GetThreadLocation: unavailable,
         GetNewChat: () =>
           Effect.succeed({
             ...settings,
@@ -410,6 +414,40 @@ test('ends the retry wait on the working line when the retry time passes', async
 
     yield* play.expect(activity).toHaveText('Thinking')
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('expires an acknowledged pin after five seconds without a workspace update', async () => {
+  const other = { ...snapshot, id: ThreadId.make('pin-target'), title: 'Pin target' }
+  const target = HtmlLocator.role('button', { name: other.title })
+  const position = (index: string) => Locator.inside(Locator.attr('aria-posinset', index), target)
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [snapshot, other], preview: false }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(position('2')).toExist()
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Pin target options' }))
+
+    yield* play.click(HtmlLocator.role('menuitem', { name: 'Pin to top' }))
+
+    yield* TestClock.adjust('4999 millis')
+
+    yield* play.expect(position('1')).toExist()
+
+    yield* TestClock.adjust('1 millis')
+
+    yield* play.expect(position('2')).toExist()
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 test('opens the created thread before its pushed sidebar row arrives', async () => {
