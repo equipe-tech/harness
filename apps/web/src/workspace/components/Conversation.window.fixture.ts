@@ -66,6 +66,7 @@ const fixtureProps = Schema.Struct({
   thoughts: Schema.Boolean,
   middle: Schema.Boolean,
   tall: Schema.Boolean,
+  zen: Schema.Boolean,
 })
 
 const thoughtStep = (index: number, long: boolean): WorkStep => ({
@@ -84,6 +85,23 @@ const stepAt = (index: number, props: typeof fixtureProps.Type) => {
     : readStep(602 + index, `file-${index}.ts`)
 }
 
+const continuation: ReadonlyArray<TimelineEntry> = [
+  ...transcript.slice(0, 2),
+  { _tag: 'RunContinued', sequence: 3 },
+  {
+    _tag: 'Work',
+    sequence: 4,
+    startedAt: null,
+    finishedAt: null,
+    open: false,
+    steps: Array.from({ length: 300 }, (_, index) => ({
+      _tag: 'WorkerQuestion',
+      sequence: 4 + index,
+      text: `Question ${index}?`,
+    })),
+  },
+]
+
 const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => ({
   id: ThreadId.make('history'),
   project: '/workspace',
@@ -98,7 +116,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   thinking: 'medium',
   speed: 'standard',
   timeline: [
-    ...(props.tall ? tallReplies : transcript),
+    ...(props.zen ? continuation : props.tall ? tallReplies : transcript),
     task,
     {
       _tag: 'Work',
@@ -151,7 +169,7 @@ const Fixture = Html.component({
       h.button.id('append').on('click', 'Appended').children('Append'),
       h.props.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
       h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
-      conversation(h, thread, false, [], 'Full'),
+      conversation(h, thread, false, [], h.props.zen ? 'Zen' : 'Full'),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
       h.div.class('composer-area').children(
         JumpToLatest(h, {
@@ -172,6 +190,7 @@ Effect.gen(function* () {
       thoughts: document.body.hasAttribute('data-thoughts'),
       middle: document.body.hasAttribute('data-middle'),
       tall: document.body.hasAttribute('data-tall'),
+      zen: document.body.hasAttribute('data-zen'),
     },
     document.body,
   )
