@@ -89,7 +89,7 @@ export const threadCreationLayer = <E>(
       const execution = yield* ThreadExecution
       const reclaim = yield* WorktreeReclaim
 
-      const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, suggest)
+      const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
       const pending = new Map<InputId, Deferred.Deferred<CreatedThread, WorkspaceError>>()
 

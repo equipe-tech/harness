@@ -182,6 +182,43 @@ test('names an accepted creation once even when its caller disconnects before th
   )
 })
 
+test('wakes every thread on the renamed checkout but not a different checkout', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { id, threads, execution, path, project, finish, fs } = yield* pendingSuggestion
+
+      const create = (cwd: string) =>
+        threads.create({
+          cwd,
+          project,
+          systemPrompt: '',
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        })
+
+      const shared = yield* create(path)
+      const physical = yield* create(yield* fs.realPath(path))
+      const separate = yield* create(project)
+      const owner = yield* execution.changes.subscribe(id)
+      const reused = yield* execution.changes.subscribe(shared)
+      const canonical = yield* execution.changes.subscribe(physical)
+      const unrelated = yield* execution.changes.subscribe(separate)
+
+      yield* finish('fix/shared')
+
+      for (const inbox of [owner, reused, canonical, unrelated]) {
+        inbox.wake('Text')
+      }
+
+      expect(yield* owner.take).toContain('Branch')
+      expect(yield* reused.take).toContain('Branch')
+      expect(yield* canonical.take).toContain('Branch')
+      expect(yield* unrelated.take).not.toContain('Branch')
+    }),
+  )
+})
+
 test('fits the numeric suffix before checking long suggestion collisions', async () => {
   await run(
     Effect.gen(function* () {

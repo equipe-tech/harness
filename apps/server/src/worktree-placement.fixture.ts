@@ -40,7 +40,7 @@ export const placement = Effect.fnUntraced(function* ({
   originMissing = Effect.void,
 }: Placement = {}) {
   const { directory, database, cwd: project } = yield* threadProject
-  const root = join(directory, 'worktrees')
+  const root = join(directory, 'linked-worktrees')
   const catalog = threadCatalogLayer(database)
   const service = yield* Effect.provide(ModelProvider, provider.layer)
 
@@ -55,6 +55,10 @@ export const placement = Effect.fnUntraced(function* ({
 
   const fs = yield* FileSystem.FileSystem
   const realRoot = join(yield* fs.realPath(directory), 'worktrees')
+
+  yield* fs.makeDirectory(realRoot)
+
+  yield* fs.symlink(realRoot, root)
 
   const files = Layer.succeed(FileSystem.FileSystem, {
     ...fs,

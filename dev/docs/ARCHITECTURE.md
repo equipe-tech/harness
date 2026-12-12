@@ -367,7 +367,7 @@ Unlike a branch switch, a suggested rename uses the [command launch gate](../../
 
 One workspace watcher shares reads across subscribers and stops when the last leaves. It sends only changed snapshots and keeps only the latest for a slow subscriber. Preview sends its list once.
 
-The [shared wake mechanism](../../apps/server/src/thread-changes.ts) coalesces hints by kind. Workspace and thread watchers normally space background reads at least 250 milliseconds apart. Interactive commands such as submission, cancellation, thread rename and archive interrupt that wait. `AddProject`, `RenameProject` and `RemoveProject` wake the workspace watcher directly. A read acknowledgment wakes it only for a `Done` row or while the snapshot is unknown. Text and branch hints stay local to the thread. A five-second tick catches workspace changes without hints.
+The [shared wake mechanism](../../apps/server/src/thread-changes.ts) coalesces hints by kind. Workspace and thread watchers normally space background reads at least 250 milliseconds apart. Interactive commands such as submission, cancellation, thread rename and archive interrupt that wait. `AddProject`, `RenameProject` and `RemoveProject` wake the workspace watcher directly. A read acknowledgment wakes it only for a `Done` row or while the snapshot is unknown. Text hints stay local to the thread. A branch suggestion that renames a checkout wakes every thread on its saved or physical path, not the workspace. A five-second tick catches workspace changes without hints.
 
 ### Thread streaming
 
