@@ -10,6 +10,7 @@ export class BrowseFolders extends Query.Service<BrowseFolders>()('workspace/Bro
   success: Schema.Array(ProjectFolder),
   error: WorkspaceError,
   staleTime: '5 seconds',
+  idleTimeToLive: '30 seconds',
   tags: [ProjectsTag],
 }) {
   static readonly layer = this.toLayer(

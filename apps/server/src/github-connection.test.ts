@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import { GitHubStatus } from '@harness/contracts/github-connection'
 import { Effect, Layer, Stream } from 'effect'
 
 import { running } from './child-processes.test-utils.ts'
-import { GitHubConnection } from './github-connection.ts'
+import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 
 const stub = `#!/bin/sh
 dir="$(dirname "$0")"
@@ -69,6 +70,38 @@ const observe = (command: string) =>
     Effect.provide(GitHubConnection.make(command).pipe(Layer.provide(BunServices.layer))),
     Effect.runPromise,
   )
+
+test('withholds lists when the CLI login changes or expires during pagination', async () => {
+  const ana = GitHubStatus.cases.SignedIn.make({ login: 'ana', ready: true })
+  let current: GitHubStatus = ana
+
+  const listed = (after: GitHubStatus) =>
+    listForGitHubLogin(
+      Effect.sync(() => current),
+      Effect.sync(() => {
+        current = after
+
+        return ['private-team']
+      }),
+    )({ login: 'ana' })
+
+  await Effect.gen(function* () {
+    const changed = yield* listed(
+      GitHubStatus.cases.SignedIn.make({ login: 'ben', ready: true }),
+    ).pipe(Effect.flip)
+
+    expect(changed.reason).toBe('InvalidAccount')
+
+    current = ana
+
+    const expired = yield* listed(
+      GitHubStatus.cases.SignedIn.make({ login: 'ana', ready: false }),
+    ).pipe(Effect.flip)
+
+    expect(expired.reason).toBe('InvalidAccount')
+    expect(yield* listed(ana)).toEqual(['private-team'])
+  }).pipe(Effect.runPromise)
+})
 
 test('connects GitHub through the gh device sign-in and reads the new login', async () => {
   const observed = await withStub(

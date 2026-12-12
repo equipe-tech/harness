@@ -18,28 +18,32 @@ import {
   creationFailureText,
   creationJob,
   initialNewProject,
-  signedInLogin,
+  ownerOf,
   targetOf,
 } from '../new-project-state.ts'
 import type { NewProjectJob, NewProjectQueries } from '../new-project-state.ts'
 import { AddProject } from '../project-commands.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
-import { addFailureText } from '../project-paths.ts'
+import { accountArgs, signedInLogin } from '../project-github.ts'
+import { addFailureText, targetInspection } from '../project-paths.ts'
 import { newProjectDialog } from './new-project-view.ts'
 
 const queries = {
-  github: { query: GetGitHubStatus, args: () => ({}) },
+  github: { query: GetGitHubStatus, restore: false as const, args: () => ({}) },
   defaults: { query: GetProjectDefaults, args: () => ({}) },
   organizations: {
-    query: ListGitHubOrganizations,
-    args: ({ queries: loaded }: { readonly queries: Pick<NewProjectQueries, 'github'> }) => {
-      const login = signedInLogin(loaded.github)
-
-      return login === undefined ? undefined : { login }
-    },
+    queryMany: ListGitHubOrganizations,
+    restore: false as const,
+    args: ({
+      model,
+      queries: loaded,
+    }: {
+      readonly model: NewProjectModel
+      readonly queries: Pick<NewProjectQueries, 'github'>
+    }) => (model.github !== false && model.stage === 'Editing' ? accountArgs(loaded.github) : []),
   },
   target: {
-    query: InspectProjectTarget,
+    ...targetInspection,
     args: ({
       model,
       queries: loaded,
@@ -47,9 +51,9 @@ const queries = {
       readonly model: NewProjectModel
       readonly queries: Pick<NewProjectQueries, 'defaults'>
     }) => {
-      const path = targetOf(model, loaded.defaults)
+      const path = model.stage === 'Editing' ? targetOf(model, loaded.defaults) : undefined
 
-      return path === undefined ? undefined : { path }
+      return path === undefined ? undefined : { path, attempt: model.attempt }
     },
   },
 }
@@ -92,18 +96,34 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
   update: {
     EditedName: ($, { name }) => $.evolve({ name, failure: null }),
     EditedLocation: ($, { location }) => $.evolve({ location, failure: null }),
-    ToggledGitHub: ($, { checked }) => $.evolve({ github: checked }),
-    PickedOwner: ($, { owner }) => $.evolve({ owner, ownerMenu: false }),
+    ToggledGitHub: ($, { checked }) => $.evolve({ github: checked, ownerMenu: false }),
+    PickedOwner: ($, { owner }) => {
+      const login = signedInLogin($.queries.github)
+
+      return $.model.github === false ||
+        login === undefined ||
+        ownerOf({ owner }, login, $.queries.organizations) === undefined
+        ? $.model
+        : $.evolve({ github: true, owner, ownerMenu: false })
+    },
     ChangedOwnerMenu: ($, { open }) => $.evolve({ ownerMenu: open }),
-    PickedVisibility: ($, { visibility }) => $.evolve({ visibility }),
+    PickedVisibility: ($, { visibility }) =>
+      $.model.github === false || signedInLogin($.queries.github) === undefined
+        ? $.model
+        : $.evolve({ github: true, visibility }),
     RequestedCreate: ($) => {
       const job = $.model.stage === 'Editing' ? creationJob($.model, $.queries) : undefined
 
       return job === undefined
         ? $.model
-        : $.evolve({ stage: 'Creating', job, step: 'Folder', refusal: null, failure: null }).run(
-            startCreation(job),
-          )
+        : $.evolve({
+            stage: 'Creating',
+            attempt: $.model.attempt + 1,
+            job,
+            step: 'Folder',
+            refusal: null,
+            failure: null,
+          }).run(startCreation(job))
     },
     Progressed: ($, { event }) => {
       switch (event._tag) {
@@ -150,7 +170,7 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
     ClickedConnect: ($) => $.evolve({ signIn: opened }).run(startSignIn),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
-        ? $.evolve({ signIn: null })
+        ? $.evolve({ signIn: null, github: $.model.github ?? true })
         : $.evolve({
             signIn: (prompt) =>
               prompt === null ? prompt : { ...prompt, url: event.url, code: event.code },

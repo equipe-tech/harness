@@ -1,19 +1,18 @@
 import { FolderPath } from '@harness/contracts/project-folders'
 import { ProjectTarget, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Effect, Schema } from 'effect'
 import { Query } from 'effect/ui'
 
-import { ProjectsTag } from '../workspace/projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
 
 export class InspectProjectTarget extends Query.Service<InspectProjectTarget>()(
   'projects/InspectProjectTarget',
   {
-    args: { path: FolderPath },
+    args: { path: FolderPath, attempt: Schema.Natural },
     success: ProjectTarget,
     error: WorkspaceError,
     staleTime: 0,
-    tags: [ProjectsTag],
+    idleTimeToLive: 0,
   },
 ) {
   static readonly layer = this.toLayer(

@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test'
 import { GitHubStatus } from '@harness/contracts/github-connection'
 import type { CreateProject, ProjectCreation } from '@harness/contracts/project-creation'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Layer, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
@@ -31,23 +32,28 @@ const folderCreated: ProjectCreation = {
 }
 
 const dialog = (
-  status: GitHubStatus,
+  status: GitHubStatus | Effect.Effect<GitHubStatus, WorkspaceError>,
   create: (request: CreateProject) => Stream.Stream<ProjectCreation, WorkspaceError>,
   added: Array<string> = [],
   add: Effect.Effect<typeof ledger> = Effect.succeed(ledger),
+  inspected: Array<string> = [],
 ) =>
   NewProjectDialogNoDeps.pipe(
     Component.provide(
       Layer.mergeAll(
-        GetGitHubStatus.toLayer(Effect.succeed(() => Effect.succeed(status))),
+        GetGitHubStatus.toLayer(
+          Effect.succeed(() => (Effect.isEffect(status) ? status : Effect.succeed(status))),
+        ),
         GetProjectDefaults.toLayer(
           Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
         ),
         ListGitHubOrganizations.toLayer(Effect.succeed(() => Effect.succeed(['equipe-tech']))),
         InspectProjectTarget.toLayer(
-          Effect.succeed(({ path }) =>
-            Effect.succeed({ shown: path, exists: path.endsWith('/taken') }),
-          ),
+          Effect.succeed(({ path }) => {
+            inspected.push(path)
+
+            return Effect.succeed({ shown: path, exists: path.endsWith('/taken') })
+          }),
         ),
         ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),
         StartProjectCreation.toLayer(Effect.succeed(create)),
@@ -64,6 +70,100 @@ const dialog = (
   )
 
 const signedIn = GitHubStatus.cases.SignedIn.make({ login: 'ana', ready: true })
+
+test('does not turn a pending GitHub check into a local project on Enter', async () => {
+  const requests: Array<CreateProject> = []
+
+  await run(
+    Effect.gen(function* () {
+      const status = yield* Deferred.make<GitHubStatus>()
+
+      const play = yield* HtmlPlay.make(
+        dialog(Deferred.await(status), (request) => {
+          requests.push(request)
+
+          return Stream.never
+        }),
+        {},
+      )
+
+      yield* play.type(name, 'ledger')
+
+      yield* TestClock.adjust('1 second')
+
+      yield* play.keydown(name, 'Enter')
+
+      expect(requests).toEqual([])
+
+      yield* play.expect(button('Create project')).toBeDisabled()
+
+      yield* Deferred.succeed(status, signedIn)
+
+      yield* play.expect(HtmlLocator.role('switch')).toHaveAttribute('aria-checked', 'true')
+
+      yield* play.click(button('Create project'))
+    }),
+  )
+
+  expect(requests).toEqual([
+    { name: 'ledger', location: '~/Workspaces/', github: { owner: 'ana', visibility: 'Private' } },
+  ])
+})
+
+test('inspects only the settled destination and keeps an explicit local choice', async () => {
+  const requests: Array<CreateProject> = []
+  const inspected: Array<string> = []
+
+  await run(
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(
+        dialog(
+          signedIn,
+          (request) => {
+            requests.push(request)
+
+            return Stream.never
+          },
+          [],
+          Effect.succeed(ledger),
+          inspected,
+        ),
+        {},
+      )
+
+      yield* play.click(HtmlLocator.role('switch'))
+
+      yield* play.type(name, 'taken')
+
+      yield* TestClock.adjust('1 second')
+
+      yield* play.type(name, 'le')
+
+      yield* play.type(name, 'led')
+
+      yield* play.type(name, 'ledger')
+
+      yield* play.expect(HtmlLocator.role('alert')).toHaveCount(0)
+
+      yield* play.expect(button('Create project')).toBeDisabled()
+
+      yield* TestClock.adjust('1 second')
+
+      yield* play.type(HtmlLocator.role('textbox', { name: 'Location' }), '/work')
+
+      yield* play.keydown(name, 'Enter')
+
+      expect(requests).toEqual([])
+
+      yield* TestClock.adjust('1 second')
+
+      yield* play.keydown(name, 'Enter')
+    }),
+  )
+
+  expect(inspected).toEqual(['~/Workspaces/taken', '~/Workspaces/ledger', '/work/ledger'])
+  expect(requests).toEqual([{ name: 'ledger', location: '/work', github: null }])
+})
 
 test('creates the folder and a private repository for the chosen organization, then reports the project once', async () => {
   const requests: Array<CreateProject> = []
@@ -84,6 +184,8 @@ test('creates the folder and a private repository for the chosen organization, t
       )
 
       yield* play.type(name, 'ledger')
+
+      yield* TestClock.adjust('1 second')
 
       yield* play.click(HtmlLocator.role('combobox', { name: 'Owner' }))
 
@@ -116,6 +218,8 @@ test('refuses a name that already exists in the location', async () => {
 
       yield* play.type(name, 'taken')
 
+      yield* TestClock.adjust('1 second')
+
       yield* play
         .expect(Locator.text('~/Workspaces/taken already exists on studio.'))
         .toHaveCount(1)
@@ -146,6 +250,8 @@ test('keeps the local folder as a project when GitHub refuses the repository', a
 
       yield* play.type(name, 'ledger')
 
+      yield* TestClock.adjust('1 second')
+
       yield* play.click(button('Create project'))
 
       yield* play
@@ -167,6 +273,43 @@ test('keeps the local folder as a project when GitHub refuses the repository', a
   expect(emitted).toEqual([ProjectDialogEvents.Added({ project: ledger })])
 })
 
+test('does not reuse a free destination after GitHub refuses the already created folder', async () => {
+  const requests: Array<CreateProject> = []
+
+  await run(
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(
+        dialog(signedIn, (request) => {
+          requests.push(request)
+
+          return Stream.make(folderCreated, {
+            _tag: 'GitHubFailed' as const,
+            reason: 'Taken' as const,
+            message: 'Taken',
+          })
+        }),
+        {},
+      )
+
+      yield* play.type(name, 'ledger')
+
+      yield* TestClock.adjust('1 second')
+
+      yield* play.click(button('Create project'))
+
+      yield* play.click(button('Back'))
+
+      yield* play.keydown(name, 'Enter')
+
+      yield* play.expect(button('Create project')).toBeDisabled()
+    }),
+  )
+
+  expect(requests).toEqual([
+    { name: 'ledger', location: '~/Workspaces/', github: { owner: 'ana', visibility: 'Private' } },
+  ])
+})
+
 test('creates a local project and offers GitHub sign-in when gh is signed out', async () => {
   const requests: Array<CreateProject> = []
 
@@ -184,6 +327,8 @@ test('creates a local project and offers GitHub sign-in when gh is signed out', 
       yield* play.expect(button('Connect GitHub')).toHaveCount(1)
 
       yield* play.type(name, 'ledger')
+
+      yield* TestClock.adjust('1 second')
 
       yield* play.click(button('Create project'))
 
@@ -218,6 +363,8 @@ test('adds the created folder again after the catalog write fails, without creat
       )
 
       yield* play.type(name, 'ledger')
+
+      yield* TestClock.adjust('1 second')
 
       yield* play.click(button('Create project'))
 
@@ -258,6 +405,8 @@ test('locks the refusal recovery while the local project is added', async () => 
 
       yield* play.type(name, 'ledger')
 
+      yield* TestClock.adjust('1 second')
+
       yield* play.click(button('Create project'))
 
       yield* play
@@ -292,6 +441,8 @@ test('shows a destination over the folder path limit beside the location', async
       yield* play.type(HtmlLocator.role('textbox', { name: 'Location' }), `~/${'a'.repeat(1020)}`)
 
       yield* play.type(name, 'ledger')
+
+      yield* TestClock.adjust('1 second')
 
       yield* play
         .expect(HtmlLocator.role('alert'))

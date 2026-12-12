@@ -6,6 +6,8 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import { ProjectSourcePreparation } from './components/ProjectSourcePreparation.ts'
+
 export const ProjectSource = Schema.Literals(['NewProject', 'CloneRepository', 'OpenFolder'])
 
 export type ProjectSource = typeof ProjectSource.Type
@@ -51,6 +53,7 @@ export const sourcesMenu = <M>(h: Html.H<M>, options: SourcesMenu<M>) =>
     },
     view: (menu) =>
       h.div.class('project-sources').children(
+        menu.mounted && ProjectSourcePreparation(h, { key: 'prepare' }),
         options.anchor === undefined &&
           menu
             .trigger({

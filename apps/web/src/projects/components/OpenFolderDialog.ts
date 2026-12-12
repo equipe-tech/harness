@@ -1,3 +1,4 @@
+import { FolderPath } from '@harness/contracts/project-folders'
 import { ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectDefaults, ProjectFolder } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
@@ -17,6 +18,8 @@ import { ProjectDialogEvents, projectDialog } from '../project-dialog.ts'
 import { addFailureText, folderOf } from '../project-paths.ts'
 
 const Reason = WorkspaceError.fields.reason
+
+const isPath = Schema.is(FolderPath)
 
 const OpenFolderMessage = UiSchema.TaggedEnum({
   EditedPath: { path: Schema.String },
@@ -47,8 +50,9 @@ const typedPath = (model: OpenFolderModel, defaults: Defaults) =>
 
 const queries = {
   defaults: { query: GetProjectDefaults, args: () => ({}) },
-  folders: {
+  initialFolders: {
     query: BrowseFolders,
+    dropPrevious: true as const,
     args: ({
       model,
       queries: loaded,
@@ -58,25 +62,54 @@ const queries = {
     }) => {
       const path = typedPath(model, loaded.defaults)
 
-      return path === undefined ? undefined : { path }
+      return model.path !== null || model.adding || loaded.defaults.waiting || !isPath(path)
+        ? undefined
+        : { path }
     },
+  },
+  matches: {
+    query: BrowseFolders,
+    dropPrevious: true as const,
+    debounce: '120 millis' as const,
+    args: ({ model }: { readonly model: OpenFolderModel }) =>
+      !model.adding && isPath(model.path) ? { path: model.path } : undefined,
   },
 }
 
-const listed = (folders: AsyncResult.AsyncResult<ReadonlyArray<ProjectFolder>, WorkspaceError>) =>
-  AsyncResult.isSuccess(folders) ? folders.value : undefined
+type Folders = AsyncResult.AsyncResult<ReadonlyArray<ProjectFolder>, WorkspaceError>
+
+type FolderQueries = {
+  readonly defaults: Defaults
+  readonly initialFolders: Folders
+  readonly matches: Folders
+}
+
+const currentFolders = ({
+  model,
+  queries,
+}: {
+  readonly model: OpenFolderModel
+  readonly queries: FolderQueries
+}) => (model.path === null ? queries.initialFolders : queries.matches)
+
+const listed = (folders: Folders) =>
+  AsyncResult.isSuccess(folders) && !folders.waiting ? folders.value : undefined
+
+const includesFolder = (folders: Folders, path: string) =>
+  listed(folders)?.some((folder) => folder.path === path)
 
 const targetOf = (
   model: OpenFolderModel,
   folders: ReadonlyArray<ProjectFolder>,
   path: string | undefined,
 ) => {
+  if (model.selected !== null) {
+    return folders.find((folder) => folder.path === model.selected)
+  }
+
   const typed = path?.slice(path.lastIndexOf('/') + 1) ?? ''
 
-  return (
-    folders.find((folder) => folder.path === model.selected) ??
-    (typed === '' ? undefined : (folders.find((folder) => folder.name === typed) ?? folders[0]))
-  )
+  return typed === '' ? undefined : (folders.find((folder) => folder.name === typed) ?? folders[0])
 }
 
 const nextFolder = (
@@ -97,14 +130,13 @@ const OpenFolderDef = Html.component({
   queries,
 })
 
-const folderId = (folders: ReadonlyArray<ProjectFolder>, folder: ProjectFolder) =>
-  `open-folder-${folders.indexOf(folder)}`
+const folderId = (index: number) => `open-folder-${index}`
 
-const folderRow = (h: Html.H<Message>, id: string, folder: ProjectFolder, selected: boolean) =>
+const folderRow = (h: Html.H<Message>, folder: ProjectFolder, index: number, selected: boolean) =>
   h.div
     .key(folder.path)
     .class('folder-row')
-    .attrs({ role: 'option', 'aria-selected': `${selected}`, id })
+    .attrs({ role: 'option', 'aria-selected': `${selected}`, id: folderId(index) })
     .on('click', OpenFolderMessage.SelectedFolder({ path: folder.path }))
     .on('dblclick', OpenFolderMessage.EnteredFolder({ path: folder.path }))
     .children(
@@ -113,26 +145,48 @@ const folderRow = (h: Html.H<Message>, id: string, folder: ProjectFolder, select
       folderMeta(h, folder),
     )
 
-const folderList = (
-  h: Html.H<Message>,
-  folders: AsyncResult.AsyncResult<ReadonlyArray<ProjectFolder>, WorkspaceError>,
-  target: ProjectFolder | undefined,
-  noDefault: boolean,
-) => {
-  const loaded = listed(folders)
-
-  if (noDefault) {
-    return h.div
-      .class('folder-list folder-list-empty')
-      .attr('role', 'alert')
-      .children('Could not read the default folder. Type a folder path on the server.')
+const folderStatus = (model: OpenFolderModel, defaults: Defaults, folders: Folders) => {
+  if (model.adding) {
+    return { text: 'Adding project…', alert: false }
   }
 
+  const path = typedPath(model, defaults)
+
+  if (path === undefined && AsyncResult.isFailure(defaults)) {
+    return {
+      text: 'Could not read the default folder. Type a folder path on the server.',
+      alert: true,
+    }
+  }
+
+  if (path !== undefined && !isPath(path)) {
+    return {
+      text: path === '' ? 'Type a folder path.' : 'Choose a shorter folder path.',
+      alert: path !== '',
+    }
+  }
+
+  return AsyncResult.isFailure(folders) && !folders.waiting
+    ? { text: 'Could not read this folder.', alert: true }
+    : { text: 'Loading folders…', alert: false }
+}
+
+const folderList = (
+  h: Html.H<Message>,
+  model: OpenFolderModel,
+  queries: FolderQueries,
+  target: ProjectFolder | undefined,
+) => {
+  const folders = currentFolders({ model, queries })
+  const loaded = listed(folders)
+
   if (loaded === undefined) {
+    const status = folderStatus(model, queries.defaults, folders)
+
     return h.div
       .class('folder-list folder-list-empty')
-      .attr('role', AsyncResult.isFailure(folders) ? 'alert' : 'status')
-      .children(AsyncResult.isFailure(folders) ? 'Could not read this folder.' : 'Loading folders…')
+      .attr('role', status.alert ? 'alert' : 'status')
+      .children(status.text)
   }
 
   if (loaded.length === 0) {
@@ -143,9 +197,7 @@ const folderList = (
     .class('folder-list')
     .attrs({ role: 'listbox', 'aria-label': 'Folders', id: 'open-folder-list' })
     .children(
-      loaded.map((folder) =>
-        folderRow(h, folderId(loaded, folder), folder, folder.path === target?.path),
-      ),
+      loaded.map((folder, index) => h.lazy(folderRow, folder, index, folder.path === target?.path)),
     )
 }
 
@@ -192,7 +244,7 @@ const pathField = (h: Html.H<Message>, field: PathField) =>
         autocomplete: 'off',
         'aria-controls': 'open-folder-list',
         'aria-activedescendant':
-          field.target === undefined ? undefined : folderId(field.folders, field.target),
+          field.target === undefined ? undefined : folderId(field.folders.indexOf(field.target)),
       })
       .value(field.path ?? '')
       .disabled(field.adding)
@@ -222,22 +274,26 @@ export const OpenFolderDialogNoDeps = OpenFolderDef.make({
     EditedPath: ($, { path }) =>
       $.model.adding ? $.model : $.evolve({ path, selected: null, error: null }),
     SelectedFolder: ($, { path }) =>
-      $.model.adding ? $.model : $.evolve({ selected: path, error: null }),
+      $.model.adding || !includesFolder(currentFolders($), path)
+        ? $.model
+        : $.evolve({ selected: path, error: null }),
     EnteredFolder: ($, { path }) =>
-      $.model.adding ? $.model : $.evolve({ path: folderOf(path), selected: null, error: null }),
+      $.model.adding || !includesFolder(currentFolders($), path)
+        ? $.model
+        : $.evolve({ path: folderOf(path), selected: null, error: null }),
     MovedSelection: ($, { step }) => {
       if ($.model.adding) {
         return $.model
       }
 
-      const folders = listed($.queries.folders) ?? []
+      const folders = listed(currentFolders($)) ?? []
       const target = targetOf($.model, folders, typedPath($.model, $.queries.defaults))
       const next = nextFolder(folders, target, step)
 
       return next === undefined ? $.model : $.evolve({ selected: next.path })
     },
     RequestedAdd: ($) => {
-      const folders = listed($.queries.folders) ?? []
+      const folders = listed(currentFolders($)) ?? []
       const target = targetOf($.model, folders, typedPath($.model, $.queries.defaults))
 
       return $.model.adding || target === undefined
@@ -256,7 +312,8 @@ export const OpenFolderDialogNoDeps = OpenFolderDef.make({
     RequestedClose: ($) => ($.model.adding ? $.model : $.emit(ProjectDialogEvents.Closed())),
   },
   view: (h, model) => {
-    const { defaults, folders } = h.queries
+    const { defaults } = h.queries
+    const folders = currentFolders({ model, queries: h.queries })
     const path = typedPath(model, defaults)
     const target = targetOf(model, listed(folders) ?? [], path)
 
@@ -273,7 +330,7 @@ export const OpenFolderDialogNoDeps = OpenFolderDef.make({
           host: AsyncResult.isSuccess(defaults) ? defaults.value.host : undefined,
           folders: listed(folders) ?? [],
         }),
-        folderList(h, folders, target, path === undefined && AsyncResult.isFailure(defaults)),
+        folderList(h, model, h.queries, target),
       ],
       status: model.error === null ? undefined : { text: addFailureText(model.error), alert: true },
       actions: dialogActions(h, model.adding, target),

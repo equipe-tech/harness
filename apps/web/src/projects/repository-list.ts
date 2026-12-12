@@ -16,10 +16,14 @@ export const visibleRepositories = (
 ) => {
   const query = search.trim().toLowerCase()
 
+  if (query === '' && owner === null) {
+    return repositories
+  }
+
   return repositories.filter(
     (repository) =>
       (owner === null || repository.owner === owner) &&
-      repositoryKey(repository).toLowerCase().includes(query),
+      (query === '' || repositoryKey(repository).toLowerCase().includes(query)),
   )
 }
 

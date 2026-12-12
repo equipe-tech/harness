@@ -2,7 +2,6 @@ import { ProjectDefaults, WorkspaceError } from '@harness/contracts/workspace-rp
 import { Effect } from 'effect'
 import { Query } from 'effect/ui'
 
-import { ProjectsTag } from '../workspace/projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
 
 export class GetProjectDefaults extends Query.Service<GetProjectDefaults>()(
@@ -12,7 +11,6 @@ export class GetProjectDefaults extends Query.Service<GetProjectDefaults>()(
     success: ProjectDefaults,
     error: WorkspaceError,
     staleTime: '1 minute',
-    tags: [ProjectsTag],
   },
 ) {
   static readonly layer = this.toLayer(

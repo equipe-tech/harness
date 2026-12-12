@@ -12,6 +12,7 @@ export class GetGitHubPreview extends Query.Service<GetGitHubPreview>()(
     success: GitHubPreview,
     error: WorkspaceError,
     staleTime: '1 minute',
+    idleTimeToLive: '1 minute',
   },
 ) {
   static readonly layer = this.toLayer(

@@ -7,7 +7,7 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Option, Stream } from 'effect'
 
-import { GitHubConnection } from './github-connection.ts'
+import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
@@ -93,8 +93,8 @@ export const workspaceHandlers = (live: boolean) =>
           MakeDefaultAccount: accounts.makeDefault,
           SignOutAccount: accounts.signOut,
           GetGitHubStatus: () => github.status,
-          ListGitHubRepositories: () => repositories.list,
-          ListGitHubOrganizations: () => repositories.organizations,
+          ListGitHubRepositories: listForGitHubLogin(github.status, repositories.list),
+          ListGitHubOrganizations: listForGitHubLogin(github.status, repositories.organizations),
           GetThreadGitHubRemote: ({ id }) => previews.remote(id),
           GetGitHubPreview: previews.preview,
           InspectProjectTarget: ({ path }) => folders.inspect(path),
