@@ -78,11 +78,14 @@ test('withholds lists when the CLI login changes or expires during pagination', 
   const listed = (after: GitHubStatus) =>
     listForGitHubLogin(
       Effect.sync(() => current),
-      Effect.sync(() => {
-        current = after
+      (login) =>
+        Effect.sync(() => {
+          expect(login).toBe('ana')
 
-        return ['private-team']
-      }),
+          current = after
+
+          return ['private-team']
+        }),
     )({ login: 'ana' })
 
   await Effect.gen(function* () {

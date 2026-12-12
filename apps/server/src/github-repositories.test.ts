@@ -24,7 +24,22 @@ import { ProjectFolders, localProjectFolders } from './project-folders.ts'
 const stub = `#!/bin/sh
 dir="$(dirname "$0")"
 case "$1" in
+  auth)
+    [ "$2" = token ] && [ "$3" = --hostname ] && [ "$4" = github.com ] || exit 1
+    if [ -f "$dir/active" ]; then cat "$dir/active"; else echo fixture-ana; fi
+    ;;
   api)
+    case "$GH_TOKEN" in
+      fixture-ana) login=ana ;;
+      fixture-ben) login=ben ;;
+      *) exit 1 ;;
+    esac
+    if [ "$4" = user ]; then
+      printf '{"login":"%s"}' "$login"
+      exit 0
+    fi
+    [ "$login" = ana ] || exit 1
+    echo fixture-ben > "$dir/active"
     page=1
     for argument in "$@"; do
       case "$argument" in page=*) page="\${argument#page=}" ;; esac
@@ -139,7 +154,7 @@ test('lists repositories and marks the one that an added project tracks', async 
 
         const repositories = yield* GitHubRepositories
 
-        return (yield* repositories.list).repositories
+        return (yield* repositories.list()).repositories
       }),
   )
 
@@ -173,14 +188,14 @@ const page = (count: number, prefix: string) =>
     Array.from({ length: count }, (_, index) => row('octocat', `${prefix}-${index}`, null)),
   )
 
-test('reads every page of repositories until a short page', async () => {
+test('reads repositories through the short page with the same verified credential across a switch', async () => {
   const names = await withRepositories(
     { 'repos-1.json': page(100, 'first'), 'repos-2.json': page(1, 'second') },
     () =>
       Effect.gen(function* () {
         const repositories = yield* GitHubRepositories
 
-        return (yield* repositories.list).repositories.map(({ name }) => name)
+        return (yield* repositories.list('ana')).repositories.map(({ name }) => name)
       }),
   )
 
@@ -192,7 +207,7 @@ test('reads every page of repositories until a short page', async () => {
 const organizationPage = (count: number, page: number) =>
   JSON.stringify(Array.from({ length: count }, (_, index) => ({ login: `org-${page}-${index}` })))
 
-test('reads every page of organizations past the repository page limit', async () => {
+test('keeps the verified credential for organization pages past the repository page limit', async () => {
   const pages = Object.fromEntries(
     [1, 2, 3, 4, 5, 6].map((page) => [
       `orgs-${page}.json`,
@@ -201,12 +216,26 @@ test('reads every page of organizations past the repository page limit', async (
   )
 
   const organizations = await withRepositories(pages, () =>
-    Effect.flatMap(GitHubRepositories, (repositories) => repositories.organizations),
+    Effect.flatMap(GitHubRepositories, (repositories) => repositories.organizations('ana')),
   )
 
   expect(organizations).toHaveLength(501)
 
   expect(organizations.at(-1)).toBe('org-6-0')
+})
+
+test('rejects a different active credential before fetching private lists', async () => {
+  const reasons = await withRepositories({ active: 'fixture-ben' }, () =>
+    Effect.gen(function* () {
+      const repositories = yield* GitHubRepositories
+      const repos = yield* Effect.flip(repositories.list('ana'))
+      const orgs = yield* Effect.flip(repositories.organizations('ana'))
+
+      return [repos.reason, orgs.reason]
+    }),
+  )
+
+  expect(reasons).toEqual(['InvalidAccount', 'InvalidAccount'])
 })
 
 test('clones into a new folder with progress and adds it as a project', async () => {

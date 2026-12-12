@@ -16,7 +16,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
 import { cloneFailure, cloneStep, splitOutput } from './git-clone-output.ts'
-import { gh, gitHubApi, gitHubRemote } from './github-cli.ts'
+import { gh, gitHubRemote, gitHubSession } from './github-cli.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -91,8 +91,8 @@ const pagesFrom = <A>(
 export class GitHubRepositories extends Context.Service<
   GitHubRepositories,
   {
-    readonly list: Effect.Effect<GitHubRepositoryList, WorkspaceError>
-    readonly organizations: Effect.Effect<ReadonlyArray<string>, WorkspaceError>
+    readonly list: (login?: string) => Effect.Effect<GitHubRepositoryList, WorkspaceError>
+    readonly organizations: (login?: string) => Effect.Effect<ReadonlyArray<string>, WorkspaceError>
     readonly clone: (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>
   }
 >()('@harness/server/GitHubRepositories') {
@@ -101,8 +101,8 @@ export class GitHubRepositories extends Context.Service<
     organizations: ReadonlyArray<string> = [],
   ) =>
     Layer.succeed(GitHubRepositories, {
-      list: Effect.succeed(list),
-      organizations: Effect.succeed(organizations),
+      list: () => Effect.succeed(list),
+      organizations: () => Effect.succeed(organizations),
       clone: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     })
 
@@ -114,26 +114,24 @@ export class GitHubRepositories extends Context.Service<
         const fs = yield* FileSystem.FileSystem
         const catalog = yield* ThreadCatalog
         const folders = yield* ProjectFolders
-        const api = yield* gitHubApi(command)
 
-        const page = (index: number) =>
-          api(
-            'user/repos',
-            [
-              `per_page=${pageSize}`,
-              'sort=pushed',
-              'affiliation=owner,collaborator,organization_member',
-              `page=${index}`,
-            ],
-            decodePage,
+        const session = (login?: string) =>
+          gitHubSession(command, login).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           )
 
-        const organizationPage = (index: number) =>
-          api('user/orgs', [`per_page=${pageSize}`, `page=${index}`], decodeOrganizations)
+        const organizations = (login?: string) =>
+          Effect.gen(function* () {
+            const { api } = yield* session(login)
 
-        const organizations = pagesFrom(organizationPage, Number.POSITIVE_INFINITY).pipe(
-          Effect.map((rows) => rows.map(({ login }) => login).filter(isSegment)),
-        )
+            const rows = yield* pagesFrom(
+              (index) =>
+                api('user/orgs', [`per_page=${pageSize}`, `page=${index}`], decodeOrganizations),
+              Number.POSITIVE_INFINITY,
+            )
+
+            return rows.map((row) => row.login).filter(isSegment)
+          })
 
         const addedRepositories = Effect.gen(function* () {
           const paths = yield* catalog.projects.pipe(Effect.mapError(unavailable))
@@ -160,21 +158,36 @@ export class GitHubRepositories extends Context.Service<
           return new Map(remotes.flat())
         })
 
-        const list = Effect.gen(function* () {
-          const { rows, added } = yield* Effect.all(
-            { rows: pagesFrom(page, pageLimit), added: addedRepositories },
-            { concurrency: 2 },
-          )
+        const list = (login?: string) =>
+          Effect.gen(function* () {
+            const { api } = yield* session(login)
 
-          const listedAt = yield* Clock.currentTimeMillis
+            const page = (index: number) =>
+              api(
+                'user/repos',
+                [
+                  `per_page=${pageSize}`,
+                  'sort=pushed',
+                  'affiliation=owner,collaborator,organization_member',
+                  `page=${index}`,
+                ],
+                decodePage,
+              )
 
-          return {
-            listedAt,
-            repositories: rows
-              .filter((row) => isSegment(row.owner.login) && isSegment(row.name))
-              .map((row) => repository(row, added, home)),
-          }
-        })
+            const { rows, added } = yield* Effect.all(
+              { rows: pagesFrom(page, pageLimit), added: addedRepositories },
+              { concurrency: 2 },
+            )
+
+            const listedAt = yield* Clock.currentTimeMillis
+
+            return {
+              listedAt,
+              repositories: rows
+                .filter((row) => isSegment(row.owner.login) && isSegment(row.name))
+                .map((row) => repository(row, added, home)),
+            }
+          })
 
         const cleanUp = (staging: string, target: string) => discardStaging(fs, staging, target)
 
