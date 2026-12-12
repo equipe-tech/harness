@@ -25,6 +25,26 @@ Effect UI requires `strict` and `exactOptionalPropertyTypes`, which [tsconfig.ba
 - Name a component's Schemas `<Component>Props`, `<Component>Model`, `<Component>Message`, and `<Component>Events`.
 - Never add a no-op message. A component without messages takes `message: Schema.Never`.
 
+## Interaction performance
+
+### Edits and selections
+
+- Deliver the latest edit and caret before Enter, Tab, or a click can consume them. Respect composition and multiline shortcuts. Debounce remote lookup and persistence, not the source of truth. Show local choices without waiting for the network.
+- Key results by their actual owner, including thread, project, path, and account where applicable. Use `dropPrevious: true` on a `query` when an old result could change the target of an action. For `queryMany` entries such as account-specific lists and destination checks, use `restore: false` to keep results out of navigation history. Reject pending or mismatched results in the handler and recheck the current choice on keyboard activation. A disabled button is not a guard for other input paths.
+- Keep unrelated reads parallel. Preload bounded work only on credible intent. Invalidate or reconcile affected keys after a write. Scope caches by identity, bound their retention, and release browser resources on eviction or unmount.
+
+### Writes and live state
+
+- Show a pending state in the same update that starts a write. Separate reversible UI projection from durable success. Preserve destructive confirmations and server-side authorization. Never infer a server ID or an approved checkout from a local selection.
+- Match a receipt and live event by operation and owner, not text, time, or array position. Handle either order. Retry unchanged input with the same identity. Preserve newer edits and navigation on failure. Serialize conflicting writes per owner and field, not across unrelated threads.
+- Keep optional enrichment outside submission and locks. Recheck ownership at the write boundary. Interactive changes must wake the affected view without waiting for background pacing. Prefer metadata or deltas over resending an unchanged history. Keep a full resync for reconnects and incompatible clients.
+
+### Viewports and proof
+
+- Bound mounted rows to the viewport, overscan, and explicitly retained interactions. Use stable identities. Preserve focus, tab order, menus, expansion, and scroll anchors when rows are measured or replaced. Check reduced motion and manual interruption, not just smooth scrolling.
+- Prove event order with controlled completions and the test clock. Exercise a final edit immediately followed by submission, a superseded query or write, and either order of acknowledgment and echo where applicable. Check the submitted value or durable state, not only the screen.
+- Use a real browser for DOM input ordering, measurement, and focus. For scale changes, compare small and large controlled fixtures, including the end of the list. Assert bounded work or visible state, not elapsed milliseconds. For measurements, report sample size and median and tail latency separately for first useful feedback and confirmation. Label injected latency and distinguish DOM updates from paint.
+
 ## Project structure
 
 An Effect UI app lays out its `src/` directory like the guide fixtures:

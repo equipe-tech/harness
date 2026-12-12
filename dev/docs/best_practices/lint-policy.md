@@ -18,6 +18,9 @@ Both presets are npm dependencies. Update them through the lockfile, not by copy
 - Global `landmines` rules cover comments, test placement and names, package exports, GitHub scripts, file length, statement padding, hex encoding, container queries, and silent catches.
 - Test files, fixtures, test utilities, and `test/` directories also enforce the `landmines` test rules: no test doubles, fixed sleeps, flake masking, conditional expectations, cold starts, or unsignaled polls.
 - Production files in `apps/` and `packages/` reject `process.env`, `Bun.env`, and `Date.now`. Package `scripts/` directories are entry points and stay exempt.
+- Web `query` entries that name a service in `identityBoundQueries` must set `dropPrevious: true`. Web `queryMany` entries for GitHub repository and organization lists and project target inspections must set `restore: false`. The rules reject the literal `idleTimeToLive: 'Infinity'`.
+- Editor and submission modules listed in the root configuration reject direct calls to `setTimeout`, `requestAnimationFrame`, `queueMicrotask`, `Effect.sleep` and `Effect.delay`. These checks and the web query checks use `no-restricted-syntax`.
+- These selectors check direct syntax, not aliases, spread values, wrapper functions, or runtime event order. Review new query services against the list. Use [interaction regression tests](effect-ui.md#interaction-performance) for target validity, pending state, and the order of writes and live events.
 - Test files reject `Bun.sleep` and `Schedule.spaced`. A `*.test-utils.ts` module can use `Schedule.spaced` to poll state that emits no signal.
 - `scripts/` and `dev/` allow `console` and a higher complexity limit.
 - Lint ignores `repos/`, `docs/`, `.agents/`, `.claude/`, and build output.
