@@ -216,6 +216,74 @@ test('does not close a manually started chat when the last thread refuses to arc
   expect([story.model.composing, story.model.chatProject]).toEqual([true, '/work/other'])
 })
 
+test('restores a refused row without reopening it after a trip through Settings', () => {
+  const story = storyOf([first, second], first)
+    .send(AppMessage.RequestedArchive({ id: first.id }))
+    .resolve(RememberThread, undefined)
+    .keepPending(ArchiveThread)
+    .loaded('thread', threadDetail(second))
+    .send(AppMessage.OpenedSettings())
+    .send(AppMessage.ClosedSettings())
+    .fail(ArchiveThread, refused)
+    .expectNone()
+
+  expect(story.model.selected).toBe(second.id)
+  expect(story.model.archives[first.id]).toMatchObject({ target: null, error: 'OpenRun' })
+})
+
+test('falls back to the archived project when another client archives the destination', () => {
+  const other = { ...second, project: '/other' }
+
+  const story = storyOf([first, other], first)
+    .send(AppMessage.RequestedArchive({ id: first.id }))
+    .resolve(RememberThread, undefined)
+    .keepPending(ArchiveThread)
+    .loaded('thread', threadDetail(other))
+    .loaded('workspace', { threads: [archived(first), archived(other)], preview: false })
+    .resolve(ArchiveThread, removed)
+    .expectExact(RememberThread.make({ id: first.id, replace: true }))
+
+  expect([story.model.composing, story.model.chatProject]).toEqual([true, '/work/harness'])
+})
+
+const consecutiveArchives = () =>
+  storyOf([first, second, third], first)
+    .send(AppMessage.RequestedArchive({ id: first.id }))
+    .resolve(RememberThread, undefined)
+    .keepPending(ArchiveThread)
+    .loaded('thread', threadDetail(second))
+    .send(AppMessage.RequestedArchive({ id: second.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', threadDetail(third))
+
+test('reopens the second thread on Undo when consecutive advances succeed in order', () => {
+  const story = consecutiveArchives()
+    .resolve(issued(ArchiveThread.make({ id: first.id })), removed)
+    .resolve(issued(ArchiveThread.make({ id: second.id })), removed)
+    .send(AppMessage.RequestedArchiveUndo())
+    .expectExact(
+      issued(UnarchiveThread.make({ id: second.id })),
+      RememberThread.make({ id: second.id }),
+    )
+
+  expect(story.model.selected).toBe(second.id)
+})
+
+test('reopens the first archive on Undo after the second advance rolls back', () => {
+  const story = consecutiveArchives()
+    .fail(issued(ArchiveThread.make({ id: second.id })), refused)
+    .resolve(RememberThread, undefined)
+    .loaded('thread', threadDetail(second))
+    .resolve(issued(ArchiveThread.make({ id: first.id })), removed)
+    .send(AppMessage.RequestedArchiveUndo())
+    .expectExact(
+      issued(UnarchiveThread.make({ id: first.id })),
+      RememberThread.make({ id: first.id }),
+    )
+
+  expect(story.model.selected).toBe(first.id)
+})
+
 test('rolls back only the latest advance when consecutive archives fail', () => {
   const story = storyOf([first, second, third], first)
 

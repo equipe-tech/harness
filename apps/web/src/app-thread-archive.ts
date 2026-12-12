@@ -8,7 +8,12 @@ import { listedThread } from './app-queries.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { archiveRecovery, pickedThread, recoveredArchive } from './app-thread-navigation.ts'
+import {
+  archiveRecovery,
+  pickedThread,
+  recoveredArchive,
+  settledAdvance,
+} from './app-thread-navigation.ts'
 import {
   archiveNoticeDuration,
   changedArchive,
@@ -67,26 +72,27 @@ const requestedUnarchive = AppDef.update('RequestedUnarchive', ($, { id }) => {
   )
 })
 
-const archivedThread = AppDef.update('ArchivedThread', ($, { id, worktree, sequence }) => {
-  const { archiveRecovery: recovery, lastArchiveSuccess } = $.model
+const archivedThread = AppDef.update('ArchivedThread', ($, { id, worktree, sequence, advance }) => {
+  const { manualNavigation, lastArchiveSuccess } = $.model
   const thread = listedThread($.queries.workspace, id)
   const archives = settledArchives($, id, { worktree })
   const archived = archives[id]?.target === 'Archived' || thread?.archivedAt !== undefined
 
-  return $.evolve({
-    archives,
-    archiveRecovery: recovery?.id === id ? null : recovery,
-    lastArchiveSuccess: Math.max(sequence, lastArchiveSuccess),
-    archiveNotice: (notice) =>
-      sequence > lastArchiveSuccess && archived
-        ? {
-            id,
-            title: thread?.title ?? 'this thread',
-            reopens: recovery?.id === id && recovery.advanced,
-            sequence,
-          }
-        : notice,
-  })
+  return $.combine(settledAdvance, ($) =>
+    $.evolve({
+      archives,
+      lastArchiveSuccess: Math.max(sequence, lastArchiveSuccess),
+      archiveNotice: (notice) =>
+        sequence > lastArchiveSuccess && archived
+          ? {
+              id,
+              title: thread?.title ?? 'this thread',
+              reopens: advance?.navigation === manualNavigation,
+              sequence,
+            }
+          : notice,
+    }),
+  )
 })
 
 const requestedArchiveUndo = AppDef.update('RequestedArchiveUndo', ($) => {
