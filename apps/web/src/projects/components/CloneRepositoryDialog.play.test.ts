@@ -8,7 +8,7 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { ProjectDialogEvents } from '../project-dialog.ts'
-import { dialog, repositories, repository } from './CloneRepositoryDialog.test-utils.ts'
+import { dialog, receiving, repositories, repository } from './CloneRepositoryDialog.test-utils.ts'
 import { button, run } from './project-dialog-play.test-utils.ts'
 
 const search = HtmlLocator.role('textbox', { name: 'Search repositories' })
@@ -221,19 +221,10 @@ test('clones the selected repository into the default folder and reports the add
         dialog((request) => {
           requests.push(request)
 
-          return Stream.make(
-            {
-              _tag: 'Cloning',
-              phase: 'Receiving objects',
-              percent: 64,
-              done: 8412,
-              total: 13_140,
-            },
-            {
-              _tag: 'Added',
-              project: { name: 'ledger', path: '/home/ana/Workspaces/ledger' },
-            },
-          ).pipe(Stream.concat(Stream.never))
+          return Stream.make(receiving, {
+            _tag: 'Added',
+            project: { name: 'ledger', path: '/home/ana/Workspaces/ledger' },
+          }).pipe(Stream.concat(Stream.never))
         }),
         {},
       )
@@ -358,27 +349,27 @@ test('blocks a retry until a fresh inspection confirms the leftover folder is go
   expect(started).toEqual(['~/Workspaces/ledger', '~/Workspaces/ledger'])
 })
 
-test('shows clone progress and stops the clone stream when the clone is cancelled', async () => {
+test('stops the clone stream and lets the user recheck after cancellation releases the folder', async () => {
   let stopped = false
+  let reserved = false
+
+  const progress = Stream.make(receiving).pipe(
+    Stream.concat(Stream.never),
+    Stream.ensuring(
+      Effect.sync(() => {
+        stopped = true
+      }),
+    ),
+  )
 
   await run(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(
-        dialog(() =>
-          Stream.make({
-            _tag: 'Cloning' as const,
-            phase: 'Receiving objects',
-            percent: 64,
-            done: 8412,
-            total: 13_140,
-          }).pipe(
-            Stream.concat(Stream.never),
-            Stream.ensuring(
-              Effect.sync(() => {
-                stopped = true
-              }),
-            ),
-          ),
+        dialog(
+          () => progress,
+          [],
+          Effect.succeed(repositories),
+          () => reserved,
         ),
         {},
       )
@@ -387,11 +378,21 @@ test('shows clone progress and stops the clone stream when the clone is cancelle
 
       yield* play.expect(Locator.text('Receiving objects 64% (8,412/13,140)')).toHaveCount(1)
 
+      reserved = true
+
       yield* play.click(button('Cancel clone'))
 
       yield* play.expect(search).toHaveCount(1)
 
       expect(stopped).toBe(true)
+
+      yield* play.expect(button('Clone and add project')).toBeDisabled()
+
+      reserved = false
+
+      yield* play.click(button('Recheck folder'))
+
+      yield* play.expect(button('Clone and add project')).toBeDisabled(false)
     }),
   )
 })

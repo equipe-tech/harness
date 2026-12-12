@@ -18,6 +18,14 @@ import { CloneRepositoryDialogNoDeps } from './CloneRepositoryDialog.ts'
 
 const listedAt = Date.UTC(2026, 11, 9, 12)
 
+export const receiving: CloneProgress = {
+  _tag: 'Cloning',
+  phase: 'Receiving objects',
+  percent: 64,
+  done: 8412,
+  total: 13_140,
+}
+
 export const repository = (
   owner: string,
   name: string,

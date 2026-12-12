@@ -347,6 +347,7 @@ export const cloneDialog = (h: H, model: CloneModel, queries: CloneQueries) => {
         : { text: `Signed in to GitHub as ${login}`, alert: false },
     actions: [
       dialogButton(h, 'ghost', 'Cancel', CloneMessage.RequestedClose()),
+      recheckFolder(h, queries),
       primaryAction(h, model, queries, selection.selected),
     ],
   })
