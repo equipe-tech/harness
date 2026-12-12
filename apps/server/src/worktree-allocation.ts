@@ -10,6 +10,7 @@ import {
   removeWorktree,
   slugPart,
 } from './git-checkout.ts'
+import { suggestedBranchLimit } from './workspace-name-generation.ts'
 
 class BranchNameConflict extends Data.TaggedError('BranchNameConflict') {}
 
@@ -145,7 +146,12 @@ export const branchCandidates = ({ name, automaticName, branches }: BranchChoice
   function* candidates() {
     for (let attempt = 1; attempt <= 50; attempt++) {
       const suffix = attempt === 1 ? '' : `-${attempt}`
-      const branch = name ?? `${automaticName}${suffix}`
+
+      const base = suffix
+        ? automaticName.slice(0, suggestedBranchLimit - suffix.length).replace(/-$/u, '')
+        : automaticName
+
+      const branch = name ?? `${base}${suffix}`
 
       if (!refTaken(branch)) {
         yield { branch, suffix }
@@ -158,7 +164,6 @@ export const branchCandidates = ({ name, automaticName, branches }: BranchChoice
 
 export const allocateWorktree = (
   options: BranchChoice & {
-    readonly messageSlug: string
     readonly project: string
     readonly base: string
     readonly root: string
@@ -168,7 +173,7 @@ export const allocateWorktree = (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const candidates = yield* branchCandidates(options)
-    const slug = slugPart(options.name ?? '') || options.messageSlug
+    const slug = slugPart(options.name ?? '') || crypto.randomUUID()
 
     for (const { branch, suffix } of candidates) {
       const directory = `${slug}${suffix}`

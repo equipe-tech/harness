@@ -58,7 +58,6 @@ test('starts a worktree at the selected local branch tip when an older tag has t
         root,
         base: 'release',
         branches: ['main', 'release'],
-        messageSlug: 'review',
         automaticName: 'harness/review',
         reserved: () => Effect.succeed(false),
       })
@@ -85,20 +84,17 @@ test('keeps explicit refs exact and resolves automatic ref and directory collisi
 
       yield* git(project, ['branch', 'harness/review'])
 
-      yield* fs.makeDirectory(join(root, 'recover-access-2'))
-
       yield* fs.makeDirectory(join(root, 'release-login-v2'))
 
       const place = Effect.fnUntraced(function* (choice: { readonly name?: string }) {
         const { path } = yield* allocateWorktree({
           ...choice,
           base: 'main',
-          messageSlug: 'recover-access',
           automaticName: 'harness/review',
           project,
           root,
           branches: yield* localBranches(project),
-          reserved: () => Effect.succeed(false),
+          reserved: (path) => Effect.succeed(choice.name === undefined && path.endsWith('-2')),
         })
 
         return { path: basename(path), branch: (yield* readCheckout(path)).branch }
@@ -120,6 +116,6 @@ test('keeps explicit refs exact and resolves automatic ref and directory collisi
   expect(result).toEqual({
     manual: { path: 'release-login-v2-2', branch: 'Release/login.v2' },
     conflicts: ['BranchNameConflict', 'BranchNameConflict', 'BranchNameConflict'],
-    automatic: { path: 'recover-access-3', branch: 'harness/review-3' },
+    automatic: { path: expect.stringMatching(/^[a-f0-9-]{36}-3$/u), branch: 'harness/review-3' },
   })
 })

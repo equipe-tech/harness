@@ -1,5 +1,10 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
+import {
+  ArchiveResult,
+  UnarchiveResult,
+  WorkspaceError,
+  WorktreeOutcome,
+} from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -10,27 +15,29 @@ import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.t
 
 export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/ArchiveThread', {
   args: { id: ThreadId },
-  success: WorktreeOutcome,
+  success: ArchiveResult,
   error: WorkspaceError,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return (request) => client.ArchiveThread(request).pipe(Effect.mapError(workspaceFailure))
+      return ({ id }) =>
+        client.ArchiveThread({ id, withRevision: true }).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }
 
 export class UnarchiveThread extends Command.Service<UnarchiveThread>()(
   'workspace/UnarchiveThread',
-  { args: { id: ThreadId }, error: WorkspaceError },
+  { args: { id: ThreadId }, success: UnarchiveResult, error: WorkspaceError },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return (request) => client.UnarchiveThread(request).pipe(Effect.mapError(workspaceFailure))
+      return ({ id }) =>
+        client.UnarchiveThread({ id, withRevision: true }).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }
@@ -41,6 +48,7 @@ export const ArchiveChange = Schema.Struct({
   sending: Schema.Boolean,
   target: ArchiveTarget,
   previousTarget: ArchiveTarget,
+  revision: Schema.NullOr(Schema.Natural),
   worktree: Schema.NullOr(WorktreeOutcome),
   error: Schema.NullOr(WorkspaceError.fields.reason),
 })
@@ -51,6 +59,7 @@ export const idleArchiveChange: ArchiveChange = {
   sending: false,
   target: null,
   previousTarget: null,
+  revision: null,
   worktree: null,
   error: null,
 }

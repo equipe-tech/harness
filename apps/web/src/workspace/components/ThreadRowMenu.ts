@@ -13,7 +13,7 @@ import { isArchived } from '../thread-summary.ts'
 type ThreadRowMenu = {
   readonly thread: ThreadSummary
   readonly menu: ThreadMenu | null
-  readonly openRun: boolean
+  readonly archiveDisabled: boolean
 }
 
 type ThreadRowMenuActions<M> = {
@@ -92,7 +92,7 @@ const organizing = <M>(
 ]
 
 const lifecycle = <M>(
-  { thread, openRun }: ThreadRowMenu,
+  { thread, archiveDisabled }: ThreadRowMenu,
   actions: ThreadRowMenuActions<M>,
 ): ReadonlyArray<Choice<M>> => {
   const archived = isArchived(thread)
@@ -107,7 +107,7 @@ const lifecycle = <M>(
             label: archived ? 'Unarchive' : 'Archive',
             icon: archived ? ('unarchive' as const) : ('archive' as const),
             message: change(thread.id),
-            disabled: !archived && openRun,
+            disabled: archiveDisabled,
           },
         ]),
     ...(actions.deleted === false

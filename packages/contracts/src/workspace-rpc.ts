@@ -36,6 +36,7 @@ import {
 } from './provider-account.ts'
 import { Quota } from './provider-quota.ts'
 import { QuestionReply, Questions } from './question.ts'
+import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import {
   RecordedAt,
@@ -210,11 +211,14 @@ export type ThreadFrame = typeof ThreadFrame.Type
 export const Workspace = Schema.Struct({
   threads: Schema.Array(ThreadSummary),
   preview: Schema.Boolean,
+  archiveRevision: Schema.optionalKey(Schema.Natural),
 })
 
 export type Workspace = typeof Workspace.Type
 
 export { WorkspaceError } from './workspace-error.ts'
+
+export { ArchiveResult, UnarchiveResult } from './thread-archive.ts'
 
 export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 
@@ -412,15 +416,8 @@ export const WorkspaceRpc = RpcGroup.make(
     success: ThreadId,
     error: WorkspaceError,
   }),
-  Rpc.make('ArchiveThread', {
-    payload: { id: ThreadId },
-    success: WorktreeOutcome,
-    error: WorkspaceError,
-  }),
-  Rpc.make('UnarchiveThread', {
-    payload: { id: ThreadId },
-    error: WorkspaceError,
-  }),
+  ArchiveThread,
+  UnarchiveThread,
   Rpc.make('RenameThread', {
     payload: { id: ThreadId, title: ThreadTitle },
     error: WorkspaceError,
