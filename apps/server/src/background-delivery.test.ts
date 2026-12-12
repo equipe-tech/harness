@@ -95,3 +95,45 @@ test('a later successful run cannot authorize a cancelled or failed run’s cont
       expect(history.filter((event) => event._tag === 'InputQueued')).toEqual([])
     }).pipe(Effect.provide(layer)),
   ))
+
+test('delivers an awaited exit even after twenty newer results evict its log', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, start, store, sessions, resumed, release } = yield* heldThread
+      const runId = RunId.make('busy')
+      const first = yield* start(runId, 'resume')
+      const read = yield* start(runId, 'resume')
+
+      sessions.background.acknowledge(id, read)
+
+      yield* Effect.repeat(start(runId, 'notify'), { times: 19 })
+
+      yield* store.append(id, { _tag: 'RunEnded', runId })
+
+      expect(sessions.background.list(id)).toHaveLength(20)
+      expect(sessions.background.log(id, first)).toBeUndefined()
+      expect((yield* sessions.sessionIds(id)).has(first)).toBe(true)
+      expect(sessions.background.pending(id, read)).toBe(false)
+
+      release()
+
+      expect(yield* Queue.take(resumed)).toBe(id)
+
+      const history = yield* store.read(id)
+      const exits = history.filter((event) => event._tag === 'CommandSessionClosed')
+
+      expect(exits).toHaveLength(22)
+
+      expect(exits[0]).toMatchObject({
+        sessionId: first,
+        reason: 'Exited',
+        background: { status: 'completed', exitCode: 0 },
+      })
+
+      expect(history.filter((event) => event._tag === 'InputQueued')).toMatchObject([
+        { background: [{ id: first, status: 'completed', exitCode: 0 }] },
+      ])
+
+      expect((yield* sessions.sessionIds(id)).has(first)).toBe(false)
+    }).pipe(Effect.provide(layer)),
+  ))

@@ -1,7 +1,7 @@
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Result } from 'effect'
+import { Result, Struct } from 'effect'
 import type { Clock } from 'effect'
 
 import { appendBackgroundLog } from './command-output.ts'
@@ -22,7 +22,14 @@ type Listener = (threadId: ThreadId, id: number, command: BackgroundCommand | un
 
 type View = 'Session' | 'Web'
 
+type ExitRecord = Omit<BackgroundCommand, 'command' | 'lastLine'>
+
+type PendingExit = ExitRecord & { acknowledged: boolean }
+
 export type BackgroundCommands = {
+  readonly exits: ReadonlyMap<ThreadId, ReadonlyMap<number, ExitRecord>>
+  readonly trackExits: (wake: (thread: ThreadId) => void) => () => void
+  readonly delivered: (thread: ThreadId, ids: ReadonlyArray<number>) => void
   readonly list: (threadId: ThreadId, view?: View) => ReadonlyArray<BackgroundCommand>
   readonly log: (threadId: ThreadId, id: number) => BackgroundLog | undefined
   readonly stop: (threadId: ThreadId, id: number) => BackgroundCommand | undefined
@@ -165,6 +172,7 @@ export const makeBackgroundCommands = (
   clock: Clock.Clock,
 ) => {
   const listeners = new Map<Listener, View>()
+  const exits = new Map<ThreadId, Map<number, PendingExit>>()
 
   const notify: Listener = (threadId, id, command) => {
     for (const listener of listeners.keys()) {
@@ -209,6 +217,44 @@ export const makeBackgroundCommands = (
   }
 
   const background: BackgroundCommands = {
+    exits,
+    trackExits: (wake) => {
+      const detach = background.subscribe((thread, key, command) => {
+        if (command?.finishedAt === undefined) {
+          return
+        }
+
+        const records = exits.get(thread) ?? new Map<number, PendingExit>()
+
+        records.set(key, {
+          ...Struct.omit(command, ['command', 'lastLine']),
+          acknowledged: visible(byThread.get(thread), key)?.acknowledged ?? false,
+        })
+
+        exits.set(thread, records)
+
+        wake(thread)
+      })
+
+      return () => {
+        detach()
+
+        exits.clear()
+      }
+    },
+    delivered: (thread, ids) => {
+      const records = exits.get(thread)
+
+      for (const key of ids) {
+        records?.delete(key)
+
+        background.acknowledge(thread, key)
+      }
+
+      if (records?.size === 0) {
+        exits.delete(thread)
+      }
+    },
     list: (threadId, view = 'Session') => {
       const sessions = byThread.get(threadId)
 
@@ -262,17 +308,26 @@ export const makeBackgroundCommands = (
     pending: (threadId, id) => {
       const job = visible(byThread.get(threadId), id)
 
+      const record = exits.get(threadId)?.get(id)
+      const command = job?.command ?? record
+
       return (
-        job?.command.completion === 'resume' &&
-        !job.acknowledged &&
-        (job.command.status === 'completed' || job.command.status === 'error')
+        command?.completion === 'resume' &&
+        !(job ?? record)?.acknowledged &&
+        (command.status === 'completed' || command.status === 'error')
       )
     },
     acknowledge: (threadId, id) => {
       const job = visible(byThread.get(threadId), id)
 
+      const record = exits.get(threadId)?.get(id)
+
       if (job) {
         job.acknowledged = true
+      }
+
+      if (record) {
+        record.acknowledged = true
       }
     },
     subscribe: (listener, view = 'Session') => {
@@ -282,5 +337,5 @@ export const makeBackgroundCommands = (
     },
   }
 
-  return { background, create, notify }
+  return { background, create, notify, exits }
 }

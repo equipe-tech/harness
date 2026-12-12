@@ -15,6 +15,8 @@ import type { ThreadChanges } from './thread-changes.ts'
 
 type Commands = CommandSessions['Service']['background']
 
+type ExitRecord = Omit<BackgroundCommand, 'command' | 'lastLine'>
+
 type Delivery = {
   readonly owned: (id: ThreadId) => boolean
   readonly resume: (id: ThreadId) => Effect.Effect<void>
@@ -26,7 +28,7 @@ type Reports = Exclude<
   true | undefined
 >
 
-const report = ({ id, status, exitCode }: BackgroundCommand): Reports =>
+const report = ({ id, status, exitCode }: ExitRecord): Reports =>
   status === 'completed' || status === 'error'
     ? [{ id, status, ...(exitCode !== undefined && { exitCode }) }]
     : []
@@ -43,7 +45,7 @@ const continuation = (reports: Reports): ThreadEventData => ({
 })
 
 export const backgroundClosure = (
-  command: BackgroundCommand,
+  command: ExitRecord,
   runId: RunId | undefined,
 ): ThreadEventData | undefined => {
   const { name, completion, status, finishedAt, exitCode, diagnostic } = command
@@ -83,7 +85,7 @@ const successfulRuns = (events: ReadonlyArray<ThreadEvent>) =>
 const completionBatch = (
   commands: Commands,
   id: ThreadId,
-  ids: ReadonlySet<number>,
+  exits: ReadonlyMap<number, ExitRecord>,
   events: ReadonlyArray<ThreadEvent>,
   coordinator: boolean,
 ) => {
@@ -99,7 +101,7 @@ const completionBatch = (
   const reports: Array<Reports[number]> = []
   const done: Array<number> = []
 
-  for (const command of commands.list(id).filter((entry) => ids.has(entry.id))) {
+  for (const command of exits.values()) {
     const key = command.id
     const origin = open.get(key)
     const resume = coordinator && commands.pending(id, key)
@@ -137,7 +139,7 @@ export const makeBackgroundCompletions = (
 ) =>
   Effect.gen(function* () {
     const queue = yield* Queue.unbounded<ThreadId>()
-    const pending = new Map<ThreadId, Set<number>>()
+    const pending = commands.exits
     const queued = new Set<ThreadId>()
     const delivering = new Set<ThreadId>()
 
@@ -151,21 +153,7 @@ export const makeBackgroundCompletions = (
       }
     }
 
-    const detach = commands.subscribe((id, key, command) => {
-      if (!command) {
-        const ids = pending.get(id)
-
-        if (ids?.delete(key) && ids.size === 0) {
-          pending.delete(id)
-        }
-      } else if (command.finishedAt !== undefined) {
-        const ids = pending.get(id) ?? new Set<number>()
-
-        pending.set(id, ids.add(key))
-
-        wake(id)
-      }
-    })
+    const detach = commands.trackExits(wake)
 
     yield* Effect.addFinalizer(() => Effect.sync(detach))
 
@@ -174,23 +162,23 @@ export const makeBackgroundCompletions = (
         const thread = yield* storedThread(database, id)
 
         if (Option.isNone(thread) || thread.value.archivedAt !== null) {
-          pending.delete(id)
+          commands.delivered(id, Array.from(pending.get(id)?.keys() ?? []))
 
           return false
         }
 
         const store = yield* ThreadStore
         const events = yield* store.read(id)
-        const ids = pending.get(id)
+        const exits = pending.get(id)
 
-        if (!ids || delivery.owned(id)) {
+        if (!exits || delivery.owned(id)) {
           return false
         }
 
         const { batch, done, resumes } = completionBatch(
           commands,
           id,
-          ids,
+          exits,
           events,
           thread.value.coordinator === null,
         )
@@ -201,15 +189,7 @@ export const makeBackgroundCompletions = (
           delivery.changes.publish(id, 'Durable')
         }
 
-        for (const key of done) {
-          ids.delete(key)
-
-          commands.acknowledge(id, key)
-        }
-
-        if (ids.size === 0 && ids === pending.get(id)) {
-          pending.delete(id)
-        }
+        commands.delivered(id, done)
 
         return resumes
       }).pipe(Effect.provide(ThreadStore.sqlite(database)))

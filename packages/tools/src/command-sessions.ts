@@ -144,7 +144,12 @@ export class CommandSessions extends Context.Service<
         )
 
         const byThread = new Map<ThreadId, ThreadSessions>()
-        const { background, create, notify } = makeBackgroundCommands(byThread, yield* Clock.Clock)
+
+        const { background, create, notify, exits } = makeBackgroundCommands(
+          byThread,
+          yield* Clock.Clock,
+        )
+
         const running = new Map<CommandProcess, string>()
         const launches = yield* RcMap.make({ lookup: (_path: string) => Semaphore.make(1) })
 
@@ -183,7 +188,7 @@ export class CommandSessions extends Context.Service<
 
         const sessionIds = (thread: ThreadId) =>
           Effect.sync(() => {
-            const held = new Set<number>()
+            const held = new Set(exits.get(thread)?.keys())
 
             for (const { id, output } of byThread.get(thread)?.values() ?? []) {
               if (output._tag === 'Regular' || output.published) {
@@ -197,6 +202,8 @@ export class CommandSessions extends Context.Service<
         const closeThread = (thread: ThreadId) =>
           Effect.promise(async () => {
             const sessions = byThread.get(thread)
+
+            exits.delete(thread)
 
             if (sessions) {
               const published = background.list(thread)
@@ -258,7 +265,7 @@ export class CommandSessions extends Context.Service<
 
             do {
               id = randomSessionIdCandidate()
-            } while (id < 100_000 || sessions.has(id))
+            } while (id < 100_000 || sessions.has(id) || exits.get(context.threadId)?.has(id))
 
             const prepared: Result.Result<Session['output'], ToolFailure> = job
               ? create(context.threadId, id, job, sessions)
