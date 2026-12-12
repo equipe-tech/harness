@@ -21,14 +21,25 @@ import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
-import { collectWorkerReplies, recordRunEnd, TaskDelegation } from './task-delegation.ts'
-import { idle, interruptResponse, makeControl, makeRun } from './thread-control.ts'
+import {
+  collectWorkerReplies,
+  recordRunEnd,
+  taskContinuation,
+  TaskDelegation,
+} from './task-delegation.ts'
+import {
+  idle,
+  interruptResponse,
+  makeControl,
+  makeRun,
+  pendingInterrupt,
+} from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput } from './thread-input.ts'
 import type { InputRejection, QuestionAnswerInput } from './thread-input.ts'
 import { activeRun, nextStep, pendingInput, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
-import { projectPendingCalls, projectPendingQuestion } from './thread-status.ts'
+import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
@@ -126,6 +137,9 @@ export class AgentLoop extends Context.Service<
         const { gate } = control
         const done = Deferred.makeUnsafe<void>()
 
+        const withReplies = (history: ReadonlyArray<ThreadEvent>) =>
+          collectWorkerReplies(store, threadId, history, output.project)
+
         const failRun = (run: Run, error: ProviderError) =>
           Effect.gen(function* () {
             if (error.reason === 'AccountChanged') {
@@ -142,16 +156,6 @@ export class AgentLoop extends Context.Service<
 
             return yield* error
           })
-
-        const pendingInterrupt = (run: Run) => {
-          const current = control.phase
-
-          return 'stop' in current &&
-            current.run.id === run.id &&
-            !Deferred.isDoneUnsafe(current.stop)
-            ? current.stop
-            : run.cancel
-        }
 
         const openResponse = (
           run: Run,
@@ -173,7 +177,7 @@ export class AgentLoop extends Context.Service<
 
             const modelTools = ToolRegistry.make(
               codeModeTools(cells, owner, restarted, workTools.definitions, (call, project) =>
-                nested(threadId, run, call, project, pendingInterrupt(run)),
+                nested(threadId, run, call, project, pendingInterrupt(control, run)),
               ),
             )
 
@@ -190,6 +194,9 @@ export class AgentLoop extends Context.Service<
               _tag: 'Streaming',
               run,
               request,
+              pendingWorkers: new Set(
+                projectPendingCalls(history, run.id).map(({ worker }) => worker),
+              ),
               stop,
               compactedForOverflow,
               withheldForRejection,
@@ -214,20 +221,13 @@ export class AgentLoop extends Context.Service<
 
               const settled = [...events, ...recovered]
 
-              const collected = yield* collectWorkerReplies(
-                store,
-                threadId,
-                settled,
-                output.project,
-              )
-
-              const history = [...settled, ...collected]
+              const history = yield* withReplies(settled)
               const pending = pendingInput(history)
               const [first] = pending
 
               if (
                 projectPendingQuestion(history) ||
-                projectPendingCalls(history).length > 0 ||
+                (taskContinuation(history) === 'Waiting' && !projectThreadRun(settled).failure) ||
                 (Option.isNone(id) && first === undefined)
               ) {
                 return idle
@@ -295,7 +295,8 @@ export class AgentLoop extends Context.Service<
                   return yield* recoverOrFail(phase, failure, produced)
                 }
 
-                const history = yield* store.read(threadId)
+                const saved = yield* store.read(threadId)
+                const history = phase.pendingWorkers.size > 0 ? yield* withReplies(saved) : saved
 
                 const step = nextStep({
                   toolsRan,

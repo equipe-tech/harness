@@ -63,6 +63,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0053](0053-cap-the-compaction-window.md) | Cap the compaction window at 500,000 tokens | Accepted |
 | [0054](0054-preview-github-links-through-the-gh-cli.md) | Preview GitHub links through the gh CLI | Accepted |
 | [0055](0055-manage-automatic-worktree-branches.md) | Manage automatic worktree branches | Accepted |
+| [0056](0056-resume-the-coordinator-on-worker-questions.md) | Resume the coordinator on worker questions | Accepted |
 
 ## When to write an ADR
 

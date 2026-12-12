@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-07
 
-**Status:** Accepted
+**Status:** Accepted. Item 4 and the wait rules in items 7, 11, and 15 are superseded by [ADR-0056](0056-resume-the-coordinator-on-worker-questions.md).
 
 **Supersedes:** items 7 and 11 of [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md), and its consequences on worker questions and worker messages. Amends items 2, 4, 6, 8, and 10 and the second invariant of the same ADR.
 

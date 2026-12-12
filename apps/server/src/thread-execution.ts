@@ -4,7 +4,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { activeRun } from '@harness/agent-loop/thread-projections'
-import { projectPendingCalls, projectPendingQuestion } from '@harness/agent-loop/thread-status'
+import { runIsObserved } from '@harness/agent-loop/thread-status'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
@@ -445,10 +445,7 @@ export const threadExecutionLayer = <E>(
           id,
           after,
           events: savedEvents(database, id).pipe(Effect.mapError(unavailable)),
-          isOwned: (history) =>
-            attempts.has(id) ||
-            (projectPendingQuestion(history) === undefined &&
-              projectPendingCalls(history).length > 0),
+          isOwned: (history) => runIsObserved(history, attempts.has(id)),
           start: Effect.gen(function* () {
             const found = yield* storedThread(database, id)
 
@@ -477,7 +474,7 @@ export const threadExecutionLayer = <E>(
         submit: submitFromClient,
         acceptedInput: (request) => acceptedInput(database, request),
         cancel: tasks.cancel,
-        cancelInput: (id, inputId) => Effect.andThen(cancelInput(id, inputId), tasks.wake),
+        cancelInput: (id, inputId) => tasks.serializeCancellation(cancelInput(id, inputId)),
         follow,
         updateSettings,
         closeCommandSessions: (ids) =>

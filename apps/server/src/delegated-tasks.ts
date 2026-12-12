@@ -1,12 +1,11 @@
 import {
-  awaitsTaskContinuation,
+  projectCallReply,
   projectStaleWork,
   projectStoppedTasks,
-  projectWorkerReply,
+  taskContinuation,
   taskInputs,
   workerInput,
 } from '@harness/agent-loop/task-delegation'
-import type { WorkerInput } from '@harness/agent-loop/task-delegation'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import {
   projectOpenTasks,
@@ -46,9 +45,6 @@ const watchInterval = '1 second'
 
 const isFailedRun = (events: ReadonlyArray<ThreadEvent>) =>
   projectThreadRun(events).failure !== undefined
-
-const isUnowned = (events: ReadonlyArray<ThreadEvent>, input: WorkerInput) =>
-  Option.isNone(projectWorkerReply(events, input)) && projectPendingQuestion(events) === undefined
 
 const stopStaleWork = (
   execution: TaskExecution,
@@ -90,8 +86,7 @@ export const makeDelegatedTasks = <E>(
 
     const deliver = (coordinator: ThreadId, task: OpenTask, call: WorkerCall) =>
       Effect.gen(function* () {
-        const input = workerInput(call)
-        const { worker, inputId, text } = input
+        const { worker, inputId, text } = workerInput(call)
 
         if (call._tag === 'TaskDelegated') {
           yield* Effect.flatMap(ThreadCatalog, ({ prepareWorker }) =>
@@ -105,13 +100,17 @@ export const makeDelegatedTasks = <E>(
           ? yield* read(worker)
           : saved
 
+        if (Option.isSome(projectCallReply(events, call))) {
+          return 'Saved'
+        }
+
         if (submittedInput(events, inputId) === undefined) {
           yield* execution.submit({ id: worker, inputId, text, attachmentIds: [] }, call.account)
 
           return 'Pending'
         }
 
-        if (!isUnowned(events, input)) {
+        if (projectPendingQuestion(events)) {
           return 'Saved'
         }
 
@@ -147,7 +146,9 @@ export const makeDelegatedTasks = <E>(
       Effect.gen(function* () {
         const events = yield* read(id)
 
-        const pending = projectOpenTasks(events).flatMap((task) =>
+        const paused = isFailedRun(events)
+
+        const pending = (paused ? [] : projectOpenTasks(events)).flatMap((task) =>
           task.pending ? [{ task, call: task.pending }] : [],
         )
 
@@ -162,12 +163,13 @@ export const makeDelegatedTasks = <E>(
         )
 
         const replies = yield* Effect.forEach(calls, (call) =>
-          Effect.map(read(call.worker), (saved) => projectWorkerReply(saved, workerInput(call))),
+          Effect.map(read(call.worker), (saved) => projectCallReply(saved, call)),
         )
 
         const resumable =
+          !paused &&
           projectPendingQuestion(events) === undefined &&
-          (calls.length === 0 ? awaitsTaskContinuation(events) : replies.some(Option.isSome))
+          (replies.some(Option.isSome) || taskContinuation(events) === 'Ready')
 
         return {
           revision,
@@ -355,25 +357,26 @@ export const makeDelegatedTasks = <E>(
       ),
     )
 
+    const serializeCancellation = (action: Effect.Effect<void, WorkspaceError>) =>
+      turn.withPermit(action).pipe(Effect.andThen(wake))
+
     const cancel = (id: ThreadId, runId: RunId) =>
-      turn
-        .withPermit(
-          execution.cancel(id, runId).pipe(
-            Effect.andThen(
-              stopCancelledTasks(id, runId).pipe(
-                Effect.andThen(stopWorkers),
-                Effect.catch((error) =>
-                  Effect.logWarning('Could not cancel delegated tasks.', { id, error }),
-                ),
+      serializeCancellation(
+        execution.cancel(id, runId).pipe(
+          Effect.andThen(
+            stopCancelledTasks(id, runId).pipe(
+              Effect.andThen(stopWorkers),
+              Effect.catch((error) =>
+                Effect.logWarning('Could not cancel delegated tasks.', { id, error }),
               ),
             ),
           ),
-        )
-        .pipe(Effect.andThen(wake))
+        ),
+      )
 
     const taskFinished = (id: ThreadId, runId: RunId) => {
       closed.set(JSON.stringify([id, runId]), { id, runId })
     }
 
-    return { cancel, taskFinished, wake, watch }
+    return { cancel, serializeCancellation, taskFinished, wake, watch }
   })

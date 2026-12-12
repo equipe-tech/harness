@@ -112,7 +112,7 @@ export const readOpenTaskRuns = (filename: string) =>
           MAX(CASE WHEN json_extract(payload, '$._tag')
             IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished') THEN sequence END) AS task,
           MAX(CASE WHEN json_extract(payload, '$._tag')
-            IN ('RunEnded', 'RunCancelled', 'RunPaused') THEN sequence END) AS stopped
+            IN ('RunEnded', 'RunCancelled') THEN sequence END) AS stopped
         FROM thread_events INDEXED BY thread_events_worker_progress
         WHERE ${workerProgress(sql)}
         GROUP BY thread_id

@@ -8,8 +8,14 @@ import { Context, Effect, Layer, Option, Result, Schema, SchemaIssue } from 'eff
 
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
-import { isQueuedInput } from './thread-projections.ts'
-import { projectOpenTasks, projectRunTasks, projectThreadRun } from './thread-status.ts'
+import { isQueuedInput, submittedInput } from './thread-projections.ts'
+import {
+  latestResponseSequence,
+  projectOpenTasks,
+  projectPendingQuestion,
+  projectRunTasks,
+  projectThreadRun,
+} from './thread-status.ts'
 import type { DelegatedTask, OpenTask, WorkerCall } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
@@ -137,7 +143,7 @@ export const taskInputId = (toolCallId: ToolCallId) => InputId.make(`task:${tool
 
 export const messageInputId = (toolCallId: ToolCallId) => InputId.make(`message:${toolCallId}`)
 
-export type WorkerInput = {
+type WorkerInput = {
   readonly worker: ThreadId
   readonly inputId: InputId
   readonly text: string
@@ -350,34 +356,53 @@ export const projectWorkerReply = (
   })
 }
 
-const beforeResponseTags = new Set<ThreadEvent['_tag']>([
-  'InputQueued',
-  'InputAccepted',
-  'InputWithdrawn',
-  'QuestionAnswered',
-  'ProviderAccountBound',
-  'HistoryCompacted',
-])
+export const projectCallReply = (
+  events: ReadonlyArray<ThreadEvent>,
+  call: WorkerCall,
+): Option.Option<WorkerReply> => {
+  const input = workerInput(call)
 
-export const awaitsTaskContinuation = (events: ReadonlyArray<ThreadEvent>) => {
-  const answered = new Set(
-    events.flatMap((event) => (event._tag === 'QuestionAnswered' ? [event.toolCallId] : [])),
-  )
+  if (
+    call._tag === 'WorkerMessaged' &&
+    submittedInput(events, input.inputId) === undefined &&
+    projectPendingQuestion(events) === undefined
+  ) {
+    return Option.some({
+      _tag: 'Stopped',
+      outcome: {
+        _tag: 'Failed',
+        message: `Worker ${call.worker} is no longer waiting for an answer.`,
+      },
+    })
+  }
 
-  const index = events.findLastIndex(
+  return projectWorkerReply(events, input)
+}
+
+export const taskContinuation = (
+  events: ReadonlyArray<ThreadEvent>,
+): 'Idle' | 'Waiting' | 'Ready' => {
+  const { runId } = projectThreadRun(events)
+
+  if (runId === undefined) {
+    return 'Idle'
+  }
+
+  const since = latestResponseSequence(events, runId)
+  const open = projectOpenTasks(events, runId)
+  const pending = open.some((task) => task.pending !== undefined)
+  const waiting = open.some((task) => task.pending === undefined)
+
+  const ready = events.some(
     (event) =>
-      !beforeResponseTags.has(event._tag) &&
-      !(event._tag === 'ToolCallFinished' && answered.has(event.toolCallId)),
+      event.sequence > since &&
+      (event._tag === 'TaskAsked' ||
+        (!pending && event._tag === 'TaskFinished') ||
+        (waiting && event._tag === 'QuestionAnswered')) &&
+      event.runId === runId,
   )
 
-  const last = events[index]
-  const reply = events[index - 1]
-
-  return (
-    last?._tag === 'ToolCallFinished' &&
-    (reply?._tag === 'TaskFinished' || reply?._tag === 'TaskAsked') &&
-    reply.runId === last.runId
-  )
+  return ready ? 'Ready' : pending ? 'Waiting' : 'Idle'
 }
 
 export const projectStoppedTasks = (
@@ -450,7 +475,7 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
         return []
       }
 
-      const reply = projectWorkerReply(yield* store.read(pending.worker), workerInput(pending))
+      const reply = projectCallReply(yield* store.read(pending.worker), pending)
 
       if (Option.isNone(reply)) {
         return []
@@ -466,5 +491,5 @@ export const collectWorkerReplies = Effect.fnUntraced(function* (
     }),
   )
 
-  return collected.flat()
+  return [...history, ...collected.flat()]
 })

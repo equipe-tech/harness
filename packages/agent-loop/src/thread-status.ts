@@ -158,6 +158,23 @@ export const projectPendingCalls = (
 ): ReadonlyArray<WorkerCall> =>
   projectOpenTasks(events, runId).flatMap(({ pending }) => (pending ? [pending] : []))
 
+export const latestResponseSequence = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+  events.findLast(
+    (event) =>
+      (event._tag === 'ResponseEnded' || event._tag === 'ItemCompleted') && event.runId === runId,
+  )?.sequence ?? 0
+
+export const runIsObserved = (
+  events: ReadonlyArray<ThreadEvent>,
+  live: boolean | null,
+  run = projectThreadRun(events),
+) =>
+  live === true ||
+  (run.runId !== undefined &&
+    run.failure === undefined &&
+    projectPendingQuestion(events, run.runId) === undefined &&
+    projectPendingCalls(events, run.runId).length > 0)
+
 type ThreadStatus = Pick<
   ThreadDetail,
   'status' | 'runId' | 'runStartedAt' | 'failure' | 'pendingQuestion'
@@ -170,9 +187,6 @@ const unobservedRunFailure = (live: boolean | null): NonNullable<ThreadStatus['f
         message: 'Could not check whether the run is still active.',
       }
     : { reason: 'RunInterrupted', message: 'The run stopped before it finished.' }
-
-const runIsObserved = (events: ReadonlyArray<ThreadEvent>, runId: RunId, live: boolean | null) =>
-  live === true || projectPendingCalls(events, runId).length > 0
 
 const continuableStatus = ({ status, failure }: Pick<ThreadStatus, 'status' | 'failure'>) =>
   status === 'Failed' && failure?.reason !== 'RunActivityUnavailable'
@@ -200,7 +214,8 @@ export const projectThreadStatus = (
   readSequence: number,
   live: boolean | null,
 ): ThreadStatus => {
-  const { runId, lastRunId, completedSequence, failure } = projectThreadRun(events)
+  const run = projectThreadRun(events)
+  const { runId, lastRunId, completedSequence, failure } = run
 
   const runStartedAt =
     events.find((event) => event._tag === 'InputAccepted' && event.runId === lastRunId)
@@ -220,7 +235,7 @@ export const projectThreadStatus = (
       }
     }
 
-    if (runIsObserved(events, runId, live)) {
+    if (runIsObserved(events, live, run)) {
       return { status: 'Running', runId, runStartedAt }
     }
 
