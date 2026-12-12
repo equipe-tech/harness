@@ -836,6 +836,66 @@ test('deleting keeps a linked checkout that a worktree path reaches through a sy
   expect(observed.kept).toBe('Outside work.\n')
 })
 
+test('startup keeps a dirty worktree when migrating a legacy discard without a revision', async () => {
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const project = yield* gitProject(fs, 'harness-repo-')
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-legacy-discard-' })
+      const database = join(directory, 'threads.sqlite')
+      const root = join(directory, 'worktrees')
+      const path = join(root, 'legacy')
+      const draft = join(path, 'draft.txt')
+
+      yield* git(project, ['worktree', 'add', '--quiet', '-b', 'legacy', path, 'main'])
+
+      yield* fs.writeFileString(draft, 'Unsaved work')
+
+      yield* ThreadCatalog.use((catalog) => catalog.addProject(project)).pipe(
+        Effect.provide(threadCatalogLayer(database)),
+      )
+
+      yield* Effect.promise(async () => {
+        await using sql = new Bun.SQL({ adapter: 'sqlite', filename: database })
+
+        await sql`ALTER TABLE discarded_worktrees DROP COLUMN revision`
+
+        await sql`INSERT INTO discarded_worktrees (path, project, losses)
+          VALUES (${path}, ${project}, '["UncommittedChanges"]')`
+      })
+
+      const services = yield* Layer.build(
+        worktreeReclaimLayer(() => root).pipe(Layer.provideMerge(threadCatalogLayer(database))),
+      )
+
+      const { deletions } = Context.get(services, ThreadCatalog)
+      const migrated = yield* deletions.pendingDiscards
+
+      yield* Context.get(services, WorktreeReclaim).reclaimIdle
+
+      return {
+        path,
+        project,
+        migrated,
+        pending: yield* deletions.pendingDiscards,
+        draft: yield* fs.readFileString(draft),
+      }
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
+  )
+
+  expect(observed.migrated).toEqual([
+    {
+      path: observed.path,
+      project: observed.project,
+      losses: ['UncommittedChanges'],
+      revision: null,
+    },
+  ])
+
+  expect(observed.pending).toEqual([])
+  expect(observed.draft).toBe('Unsaved work')
+})
+
 test('finishes at startup a worktree removal that a deletion saved, within the confirmed scope', async () => {
   const observed = await Effect.runPromise(
     archiveScenario([answered, answered, answered], ({ project, create }) =>
