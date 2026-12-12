@@ -23,7 +23,7 @@ const expiredThreadChange = AppDef.update('ExpiredThreadChange', ($, { sequence,
     (change) => change.sequence === sequence && change.sending === sending,
   )
 
-  if (!expired) {
+  if (!expired || expired.edit._tag === 'Delete') {
     return $.model
   }
 
@@ -84,7 +84,7 @@ export const threadChangeSubscriptions = (scope: Scope) => {
 
   return changes.map((change) =>
     outstanding.includes(change)
-      ? expiration(change)
+      ? change.edit._tag !== 'Delete' && expiration(change)
       : Subscription.make(
           `reflected-thread-change-${change.sequence}`,
           Stream.make(AppMessage.ReflectedThreadChange({ sequence: change.sequence })),

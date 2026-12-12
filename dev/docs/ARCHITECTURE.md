@@ -394,7 +394,7 @@ The sidebar thread menu copies the path and branch from `GetThreadLocation`, ren
 
 The browser overlays [pending edits](../../apps/web/src/workspace/thread-changes.ts) in request order. Renames, pins, unpins and unread marks appear immediately. Rename and pin writes queue separately per thread. The browser drops edits as live data reflects them. A refusal or timeout does not undo a newer edit. [Archive](#a-thread-archive) also manages selection and Undo.
 
-Confirming [deletion](#a-thread-deletion) hides the row from the sidebar and keyboard navigation while the server checks the reviewed revision. A refusal removes the pending change. On `DeletionChanged` the browser fetches a new report and requires confirmation again.
+Confirming [deletion](#a-thread-deletion) hides the row from the sidebar and keyboard navigation until the workspace removes it, without a timeout. A refusal removes the pending change. On `DeletionChanged` the browser fetches a new report and requires confirmation again.
 
 One workspace watcher shares reads across subscribers and stops when the last leaves. It sends only changed snapshots and keeps only the latest for a slow subscriber. Preview sends its list once.
 

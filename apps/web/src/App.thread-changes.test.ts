@@ -231,7 +231,19 @@ test('never reopens a deleted selection from stale history or resurrects its pen
 
   expect(titles(view)).toEqual(['Release'])
 
-  view.resolve(DeleteThread, { _tag: 'None' }).keepPending('thread').fail(MarkThreadUnread, refused)
+  view
+    .keepPending(DeleteThread)
+    .send(AppMessage.ExpiredThreadChange({ sequence: 2, sending: true }))
+
+  expect(titles(view)).toEqual(['Release'])
+
+  view
+    .resolve(DeleteThread, { _tag: 'None' })
+    .keepPending('thread')
+    .fail(MarkThreadUnread, refused)
+    .send(AppMessage.ExpiredThreadChange({ sequence: 2, sending: false }))
+
+  expect(titles(view)).toEqual(['Release'])
 
   expect(view.queryInfo.find(({ name }) => name === 'thread')?.args).toEqual({
     id: next.id,
@@ -246,4 +258,10 @@ test('never reopens a deleted selection from stale history or resurrects its pen
 
   expect(view.model.selected).toBe(next.id)
   expect(view.pending.some(({ command }) => command.name === RememberThread.key)).toBe(false)
+
+  view
+    .loaded('workspace', { threads: [pinned], preview: false })
+    .subscription('reflected-thread-change-2', AppMessage.ReflectedThreadChange({ sequence: 2 }))
+
+  expect(view.model.threadChanges).toEqual([])
 })
