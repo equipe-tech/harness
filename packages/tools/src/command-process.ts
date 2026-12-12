@@ -24,7 +24,7 @@ export const exitCode = (exit: CommandExit) =>
 
 type Capture = {
   readonly drained: Promise<void>
-  readonly write: (text: string) => Promise<void>
+  readonly write: (text: string) => Promise<void | ToolFailure>
   readonly close: () => Promise<void>
 }
 
@@ -204,7 +204,10 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
         capture = {
           write: async (text) => {
             if (!stdin) {
-              throw new Error('Command stdin is closed.')
+              return new ToolFailure({
+                message:
+                  'This session started with stdin disabled. To send input, launch the command with stream_stdin: true or tty: true.',
+              })
             }
 
             await stdin.write(text)

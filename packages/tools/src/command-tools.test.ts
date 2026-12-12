@@ -176,6 +176,8 @@ test('rejects input without stdin streaming but still polls and collects the int
         )
 
         expect(rejected._tag).toBe('ToolFailure')
+        expect(rejected.message).toContain('stream_stdin: true')
+        expect(rejected.message).toContain('tty: true')
 
         const polled = yield* sessions.write({ session_id }, working, stopNow)
 
