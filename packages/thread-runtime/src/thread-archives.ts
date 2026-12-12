@@ -1,4 +1,6 @@
-import type { ThreadId } from '@harness/contracts/ids'
+import { sep } from 'node:path'
+
+import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
@@ -35,9 +37,17 @@ export const migrateThreadArchives = (sql: SqlClient.SqlClient, archivedColumn: 
       CREATE TABLE IF NOT EXISTS discarded_worktrees (
         path TEXT PRIMARY KEY NOT NULL,
         project TEXT NOT NULL,
-        losses TEXT NOT NULL
+        losses TEXT NOT NULL,
+        revision TEXT
       ) WITHOUT ROWID
     `
+
+    const revision =
+      yield* sql`SELECT 1 FROM pragma_table_info('discarded_worktrees') WHERE name = 'revision'`
+
+    if (revision.length === 0) {
+      yield* sql`ALTER TABLE discarded_worktrees ADD COLUMN revision TEXT`
+    }
 
     if (!archivedColumn) {
       yield* sql`ALTER TABLE threads ADD COLUMN archived_at INTEGER`
@@ -70,6 +80,21 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
       sql`SELECT path, project, branch, head FROM reclaimed_worktrees WHERE path = ${path}`,
   })
 
+  const worktreeUsers = SqlSchema.findAll({
+    Request: Schema.Struct({ path: Schema.NonEmptyString, real: Schema.NonEmptyString }),
+    Result: Schema.Struct({
+      id: ThreadId,
+      cwd: Schema.NonEmptyString,
+      project: Schema.NullOr(Schema.NonEmptyString),
+      archivedAt: Schema.NullOr(Schema.Natural),
+    }),
+    execute: ({ path, real }) => sql`
+      SELECT id, cwd, project, archived_at AS archivedAt FROM threads
+      WHERE cwd IN (${path}, ${real}) OR instr(cwd, ${path + sep}) = 1 OR instr(cwd, ${real + sep}) = 1
+        OR project IN (${path}, ${real}) OR instr(project, ${path + sep}) = 1 OR instr(project, ${real + sep}) = 1
+    `,
+  })
+
   return {
     withWorkers: (id: ThreadId) => members(id).pipe(Effect.mapError(onFindError)),
     archive: (id: ThreadId, at: number) =>
@@ -95,11 +120,8 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
         Effect.mapError(onUpdateError),
       ),
     idleWorktrees: idleWorktrees(undefined).pipe(Effect.mapError(onFindError)),
-    worktreeIdle: (path: string) =>
-      sql`SELECT 1 FROM threads WHERE cwd = ${path} AND archived_at IS NULL LIMIT 1`.pipe(
-        Effect.map((rows) => rows.length === 0),
-        Effect.mapError(onFindError),
-      ),
+    worktreeUsers: (path: string, real: string) =>
+      worktreeUsers({ path, real }).pipe(Effect.mapError(onFindError)),
     recordReclaim: ({ path, project, branch, head }: ReclaimedWorktree) =>
       sql`
         INSERT INTO reclaimed_worktrees (path, project, branch, head)

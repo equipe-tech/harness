@@ -165,6 +165,7 @@ export class CommandSessions extends Context.Service<
       stop?: ToolStop,
     ) => Effect.Effect<CommandResult, ToolFailure | ToolStopped>
     readonly sessionIds: (thread: ThreadId) => Effect.Effect<ReadonlySet<number>>
+    readonly hasRunning: (thread: ThreadId) => Effect.Effect<boolean>
     readonly closeThread: (thread: ThreadId) => Effect.Effect<void>
     readonly killAll: () => void
   }
@@ -364,7 +365,16 @@ export class CommandSessions extends Context.Service<
           return yield* readSession(context, sessions, session, started, args)
         })
 
-        return CommandSessions.of({ exec, write, sessionIds, closeThread, killAll })
+        const hasRunning = (threadId: ThreadId) =>
+          Effect.sync(
+            () =>
+              byThread
+                .get(threadId)
+                ?.values()
+                .some(({ state }) => state._tag === 'Running') ?? false,
+          )
+
+        return CommandSessions.of({ exec, write, sessionIds, hasRunning, closeThread, killAll })
       }),
     )
 

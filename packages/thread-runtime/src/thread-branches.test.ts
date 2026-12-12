@@ -41,9 +41,9 @@ test('keeps renamed branch ownership after thread deletion until explicitly forg
 
     yield* catalog.branches.rename('/worktree', 'first', 'fix/login')
 
-    yield* catalog.deletions.remove(visitor, null)
+    yield* catalog.deletions.remove(visitor, [{ id: visitor, sequence: 0 }], null)
 
-    yield* catalog.deletions.remove(owner, null)
+    yield* catalog.deletions.remove(owner, [{ id: owner, sequence: 0 }], null)
 
     const retained = yield* catalog.branches.find('/worktree')
 
@@ -85,7 +85,7 @@ test('replaces stale ownership on path reuse and refuses renames without a match
     const catalog = yield* ThreadCatalog.pipe(Effect.provide(yield* Layer.build(layer)))
     const first = yield* catalog.create({ ...thread, automaticBranch })
 
-    yield* catalog.deletions.remove(first, null)
+    yield* catalog.deletions.remove(first, [{ id: first, sequence: 0 }], null)
 
     const owner = yield* catalog.create({
       ...thread,

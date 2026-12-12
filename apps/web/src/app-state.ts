@@ -30,7 +30,7 @@ import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
 import { HistoryStep } from './workspace/prompt-history.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
-import { ThreadDraft } from './workspace/thread-draft.ts'
+import { DraftFailure, ThreadDraft } from './workspace/thread-draft.ts'
 import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/thread-organization.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
@@ -86,8 +86,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   DraggedFilesIn: {},
   DraggedFilesOut: {},
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
+  SavedSubmission: { id: ThreadId, inputId: InputId },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
-  RejectedDraft: { id: ThreadId, inputId: InputId, reason: WorkspaceError.fields.reason },
+  RejectedDraft: { id: ThreadId, inputId: InputId, reason: DraftFailure },
   ElapsedDraftSaveDelay: {},
   RequestedStop: { id: ThreadId, runId: RunId },
   StoppedRun: { id: ThreadId, runId: RunId },

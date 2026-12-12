@@ -1,24 +1,19 @@
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import { mentionsFit } from '@harness/contracts/mention'
 import type { SubmittedMention } from '@harness/contracts/mention'
-import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 
 import { addedImages, ImageKey, removedImage, uploadedImage } from './attachment-draft.ts'
-import type { DraftImage, PickedImage } from './attachment-draft.ts'
+import type { PickedImage } from './attachment-draft.ts'
 import { editBetween, withoutChips } from './chip-text.ts'
 import { movedTrigger } from './composer-trigger.ts'
-import type { Trigger } from './composer-trigger.ts'
 import { ChipTarget } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import type { ThreadDraft } from './thread-draft.ts'
 
-type ChipDraft = {
-  readonly message: MessageDraft
-  readonly trigger: Trigger
-  readonly images: ReadonlyArray<DraftImage>
-  readonly uploadErrors: ReadonlyArray<WorkspaceError['reason']>
-  readonly sending: boolean
-  readonly error: WorkspaceError['reason'] | null
-}
+type ChipDraft = Pick<
+  ThreadDraft,
+  'message' | 'trigger' | 'images' | 'uploadErrors' | 'sending' | 'error'
+>
 
 const isImage = ChipTarget.is('Image')
 

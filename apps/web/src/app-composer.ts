@@ -9,7 +9,7 @@ import { shownThread } from './app-queries.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import { archiveAdvance } from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
-import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
+import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
 import {
   ArchiveThread,
   changedArchive,
@@ -25,10 +25,9 @@ import {
   withTriggerChip,
 } from './workspace/composer-trigger.ts'
 import type { Trigger } from './workspace/composer-trigger.ts'
-import { draftSubmission } from './workspace/draft-submission.ts'
 import { editedChips } from './workspace/image-chips.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
-import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
+import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { closedPanel, workersOf } from './workspace/worker-panel.ts'
 
@@ -136,49 +135,6 @@ export const pickedMention = AppDef.update('PickedMention', ($, { id, label, tar
 export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open }) =>
   $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),
 )
-
-export const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) => {
-  const draft = $.model.drafts[id] ?? blankDraft
-  const thread = $.queries.thread
-  const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
-  const detail = AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined
-
-  const submission = draftSubmission(draft, {
-    id,
-    inputId: newInputId,
-    busy: running || $.model.settingsSaves[id]?.saving === true,
-    stopping: stopBlocksRun($.model.stops[id] ?? idleStop, detail?.runId),
-    thread: detail,
-  })
-
-  if (submission === undefined) {
-    return $.model
-  }
-
-  const { input, continuedStop } = submission
-  const { inputId } = input
-
-  return $.evolve({
-    drafts: (drafts) =>
-      updateDraft(drafts, id, () => ({
-        ...draft,
-        submitted: input,
-        sending: true,
-        error: null,
-        uploadErrors: [],
-        continuedStop,
-      })),
-    stops: (stops) => (stops[id]?.error ? { ...stops, [id]: idleStop } : stops),
-    archives: (archives) => withoutArchiveError(archives, id),
-  }).run(
-    SendThreadInput.make(input).pipe(
-      Command.match({
-        onSuccess: () => AppMessage.AcceptedDraft({ id, inputId }),
-        onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
-      }),
-    ),
-  )
-})
 
 export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
   $.evolve({

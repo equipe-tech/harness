@@ -1,35 +1,22 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Stream } from 'effect'
-import { Command, Subscription } from 'effect/ui'
+import { AsyncResult } from 'effect/reactivity'
+import { Command, Component, Subscription } from 'effect/ui'
 
-import {
-  editedDraft,
-  pickedMention,
-  ranCommand,
-  steppedPromptHistory,
-  submittedDraft,
-} from './app-composer.ts'
+import { editedDraft, pickedMention, ranCommand, steppedPromptHistory } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
-import { AppMessage } from './app-state.ts'
+import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { SendThreadInput } from './workspace/components/Composer.ts'
+import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
-import {
-  draftSaveDelay,
-  SaveDraft,
-  sameSavedDraft,
-  savedMessage,
-} from './workspace/saved-drafts.ts'
+import { draftSubmission } from './workspace/draft-submission.ts'
+import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
+import type { SavedDraft } from './workspace/saved-drafts.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 
-const storedDraft = (model: AppModel, thread: ThreadId) => {
-  const { message, submitted } = model.drafts[thread] ?? blankDraft
-
-  return {
-    thread,
-    message: savedMessage(message),
-    ...(submitted !== null && { submitted }),
-  }
-}
+const storedDraft = (model: AppModel, thread: ThreadId) =>
+  savedDraft(thread, model.drafts[thread] ?? blankDraft)
 
 const withUnsaved = (unsaved: ReadonlyArray<ThreadId>, id: ThreadId) =>
   unsaved.includes(id) ? unsaved : [...unsaved, id]
@@ -37,8 +24,12 @@ const withUnsaved = (unsaved: ReadonlyArray<ThreadId>, id: ThreadId) =>
 const withoutUnsaved = (unsaved: ReadonlyArray<ThreadId>, id: ThreadId) =>
   unsaved.filter((thread) => thread !== id)
 
-const removedDraft = (thread: ThreadId) =>
-  SaveDraft.make({ thread, message: savedMessage(blankDraft.message) }).pipe(Command.asNoop)
+const autosave = (draft: SavedDraft) =>
+  SaveDraft.make(draft).pipe(
+    Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }),
+  )
+
+const removedDraft = (thread: ThreadId) => autosave(savedDraft(thread, blankDraft))
 
 const changedDraft = (before: AppModel, id: ThreadId) =>
   AppDef.update(($) =>
@@ -54,6 +45,50 @@ export const draftSaveSubscription = ({ unsavedDrafts }: AppModel) =>
     Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), AppMessage.ElapsedDraftSaveDelay())),
   )
 
+const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) => {
+  const draft = $.model.drafts[id] ?? blankDraft
+  const thread = $.queries.thread
+  const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
+  const detail = AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined
+
+  const submission = draftSubmission(draft, {
+    id,
+    inputId: newInputId,
+    busy: running || $.model.settingsSaves[id]?.saving === true,
+    stopping: stopBlocksRun($.model.stops[id] ?? idleStop, detail?.runId),
+    thread: detail,
+  })
+
+  if (submission === undefined) {
+    return $.model
+  }
+
+  const { inputId } = submission.input
+
+  const sending = {
+    ...draft,
+    submission,
+    sending: true,
+    error: null,
+    uploadErrors: [],
+    continuedStop: submission.stopSequence,
+  }
+
+  return $.evolve({
+    drafts: (drafts) => ({ ...drafts, [id]: sending }),
+    unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
+    stops: (stops) => (stops[id]?.error ? { ...stops, [id]: idleStop } : stops),
+    archives: (archives) => withoutArchiveError(archives, id),
+  }).run(
+    SaveDraft.make(savedDraft(id, sending)).pipe(
+      Command.match({
+        onSuccess: () => AppMessage.SavedSubmission({ id, inputId }),
+        onFailure: (reason) => AppMessage.RejectedDraft({ id, inputId, reason }),
+      }),
+    ),
+  )
+})
+
 export const savedDraftUpdates = {
   EditedDraft: AppDef.update('EditedDraft', ($, { id }) =>
     $.combine(editedDraft, changedDraft($.model, id)),
@@ -67,11 +102,37 @@ export const savedDraftUpdates = {
   SteppedPromptHistory: AppDef.update('SteppedPromptHistory', ($, { id }) =>
     $.combine(steppedPromptHistory, changedDraft($.model, id)),
   ),
-  SubmittedDraft: AppDef.update('SubmittedDraft', ($, { id }) =>
-    $.combine(submittedDraft, changedDraft($.model, id)),
-  ),
+  SubmittedDraft: submittedDraft,
+  SavedSubmission: AppDef.update('SavedSubmission', ($, { id, inputId }) => {
+    const draft = $.model.drafts[id]
+
+    if (!draft?.sending || draft.submission?.input.inputId !== inputId) {
+      return $.model
+    }
+
+    return $.run(
+      SendThreadInput.make(draft.submission.input).pipe(
+        Command.match({
+          onSuccess: () => AppMessage.AcceptedDraft({ id, inputId }),
+          onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
+        }),
+      ),
+    )
+  }),
+  RejectedDraft: AppDef.update('RejectedDraft', ($, { id, inputId, reason }) => {
+    const draft = $.model.drafts[id]
+
+    return draft?.submission?.input.inputId === inputId
+      ? $.evolve({
+          drafts: (drafts) => ({
+            ...drafts,
+            [id]: { ...draft, sending: false, error: reason, continuedStop: null },
+          }),
+        })
+      : $.model
+  }),
   AcceptedDraft: AppDef.update('AcceptedDraft', ($, { id, inputId }) =>
-    $.model.drafts[id]?.submitted?.inputId === inputId
+    $.model.drafts[id]?.submission?.input.inputId === inputId
       ? $.evolve({
           drafts: (drafts) => ({
             ...drafts,
@@ -93,9 +154,7 @@ export const savedDraftUpdates = {
   ),
   ElapsedDraftSaveDelay: AppDef.update('ElapsedDraftSaveDelay', ($) =>
     $.evolve({ unsavedDrafts: [] }).run(
-      ...$.model.unsavedDrafts.map((thread) =>
-        SaveDraft.make(storedDraft($.model, thread)).pipe(Command.asNoop),
-      ),
+      ...$.model.unsavedDrafts.map((thread) => autosave(storedDraft($.model, thread))),
     ),
   ),
 }

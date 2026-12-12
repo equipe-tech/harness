@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 
 import {
@@ -14,6 +15,7 @@ import { AppNoDeps } from './App.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
 import { SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { ChipTarget } from './workspace/message-draft.ts'
+import { SaveDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('thread-retry')
 const first = InputId.make('first-input')
@@ -22,7 +24,7 @@ const text = 'Read the saved note.'
 const submit = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>, newInputId: string) => {
   story.send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make(newInputId) }))
 
-  story.expectExact(SendThreadInput)
+  story.resolve(SaveDraft, Component.noop).expectExact(SendThreadInput)
 
   return story.pending.at(-1)?.command.args
 }

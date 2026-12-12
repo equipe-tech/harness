@@ -1,5 +1,9 @@
 import type { CellId, InputId, ResponseId, RunId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type {
+  ResponseDecision,
+  ThreadEvent,
+  ThreadEventData,
+} from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 
@@ -211,6 +215,12 @@ export const heldBeforeCut = (
   workers = modelToolHistory(events).held,
 ) => {
   const owners = collectableCells(events).union(workers)
+
+  for (const event of events) {
+    if (event._tag === 'QuestionAnswered' && event.runId === compacting) {
+      owners.add(callKey(event.runId, event.toolCallId))
+    }
+  }
 
   return (entry: HistoryEntry) =>
     entry._tag === 'Response'
@@ -464,27 +474,20 @@ export const requiredAccount = (events: ReadonlyArray<ThreadEvent>, runId: RunId
   )?.account
 }
 
-type NextStep =
-  | { readonly _tag: 'Continue'; readonly input: ReadonlyArray<PendingInput> }
-  | { readonly _tag: 'FollowUp'; readonly input: PendingInput }
-  | { readonly _tag: 'End' }
+export const replayDecision = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+): ResponseDecision => {
+  const last = events.findLast(
+    (event) =>
+      'runId' in event &&
+      event.runId === runId &&
+      (event._tag === 'ResponseEnded' ||
+        event._tag === 'InputAccepted' ||
+        event._tag === 'ItemCompleted' ||
+        event._tag === 'ResponseRetryScheduled' ||
+        (event._tag === 'RunPaused' && event.reason !== 'ThreadStoreFailed')),
+  )
 
-export const nextStep = ({
-  toolsRan,
-  unfinished,
-  pending,
-}: {
-  readonly toolsRan: boolean
-  readonly unfinished: boolean
-  readonly pending: ReadonlyArray<PendingInput>
-}): NextStep => {
-  const interrupts = pending.filter(({ delivery }) => delivery === 'Interrupt')
-
-  if (toolsRan || unfinished || interrupts.length > 0) {
-    return { _tag: 'Continue', input: interrupts }
-  }
-
-  const [followUp] = pending
-
-  return followUp ? { _tag: 'FollowUp', input: followUp } : { _tag: 'End' }
+  return last?._tag === 'ResponseEnded' ? (last.decision ?? 'Continue') : 'Continue'
 }

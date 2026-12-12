@@ -21,6 +21,7 @@ const reasons: Record<NonNullable<RunStopped['reason']>, string> = {
   BillingRestricted: 'The provider account has a billing restriction.',
   AccountChanged: 'The provider account changed during the run.',
   UsageLimitReached: 'The provider usage limit was reached.',
+  OutputLimitReached: 'The model reached its output limit.',
   InvalidRequest: 'The provider rejected the request.',
   ContextOverflow: 'The thread no longer fits the model context.',
   InvalidResponse: 'The provider sent an invalid response.',

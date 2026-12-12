@@ -2,14 +2,14 @@ import type { RunId } from '@harness/contracts/ids'
 import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-rpc'
 
 import { attachmentFailureCopy, limitNotice, uploadFailureText } from './attachment-draft.ts'
-import type { DraftImage } from './attachment-draft.ts'
 import { withLengthNotice } from './message-draft.ts'
-import type { MessageDraft } from './message-draft.ts'
+import type { ThreadDraft } from './thread-draft.ts'
 
 type Reason = WorkspaceError['reason']
 
-const draftError: Record<Reason, string> = {
+const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
   ...attachmentFailureCopy,
+  Unsaved: 'Message not sent. Free up browser storage or allow site data, then try again.',
   Unavailable: 'Could not confirm the send. Try again to check the same message.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to send a message.',
@@ -44,12 +44,7 @@ const stopError: Record<Reason, string> = {
   DeletionChanged: 'Could not stop the run. Try again.',
 }
 
-type DraftState = {
-  readonly message: MessageDraft
-  readonly error: Reason | null
-  readonly uploadErrors: ReadonlyArray<Reason>
-  readonly images: ReadonlyArray<DraftImage>
-}
+type DraftState = Pick<ThreadDraft, 'message' | 'error' | 'uploadErrors' | 'images'>
 
 type StopState = { readonly runId: RunId | null; readonly error: Reason | null }
 

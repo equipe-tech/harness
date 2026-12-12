@@ -3,6 +3,8 @@ import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-proj
 import type { ToolCallId } from '@harness/contracts/ids'
 import type { Schema } from 'effect'
 
+import type { ClaudeAccount } from './claude-accounts.ts'
+
 export type UserMessage = Extract<ModelMessage, { _tag: 'UserMessage' }>
 
 export type ToolResult = Extract<ModelMessage, { _tag: 'ToolResult' }>
@@ -46,8 +48,9 @@ const hash = (value: Schema.Json) =>
 export const launchSignature = (
   { model, thinking, systemPrompt, tools }: ModelRequest,
   cwd: string,
-  accountDirectory?: string,
-): string => hash([model, thinking, systemPrompt, cwd, tools, accountDirectory ?? null])
+  account: ClaudeAccount | undefined,
+): string =>
+  hash([model, thinking, systemPrompt, cwd, tools, account?.directory ?? null, account?.id ?? null])
 
 const checkpoint = (messages: ReadonlyArray<ModelMessage>): Checkpoint => ({
   length: messages.length,

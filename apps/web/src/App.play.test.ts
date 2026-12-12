@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 
+import type { InputId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import type { SubmitThreadInput, ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
@@ -52,6 +53,7 @@ const workspaceRequests = RpcGroup.make(
       rpc._tag === 'MarkThreadRead' ||
       rpc._tag === 'GetNewChat' ||
       rpc._tag === 'GetProjectCheckout' ||
+      rpc._tag === 'SubmitThreadInput' ||
       rpc._tag === 'CreateThread',
   ),
 )
@@ -71,12 +73,14 @@ const app = (
     workspace = liveValue({ threads: [snapshot], preview }),
     watchThread = () => liveValue(snapshot),
     create = unavailable,
+    submit = unavailable,
     store = KeyValueStore.layerMemory,
   }: {
     readonly preview?: boolean
     readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
     readonly watchThread?: ThreadWatch['Service']
     readonly create?: () => Effect.Effect<ThreadId, WorkspaceError>
+    readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
@@ -130,6 +134,7 @@ const app = (
         GetProjectCheckout: ({ project }) =>
           Effect.succeed({ project, current: null, branches: [], worktrees: [] }),
         CreateThread: create,
+        SubmitThreadInput: submit,
       }),
       Layer.succeed(WorkspaceAccess, (next) => next),
       RpcSerialization.layerJson,
@@ -526,6 +531,104 @@ test('warns in Settings when the browser cannot store a changed preference', asy
 
 const edited = (text: string) =>
   ({ _tag: 'Edited', message: { text, mentions: [] }, caret: null }) as const
+
+test('reuses the submitted input after reloading before the reply or the next draft save', async () => {
+  const send = HtmlLocator.role('button', { name: 'Send message' })
+  const text = 'Check the tests'
+
+  await Effect.gen(function* () {
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
+    const received = yield* Deferred.make<SubmitThreadInput>()
+
+    const first = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(
+          app(() => Effect.void, {
+            store,
+            submit: (input) => Deferred.succeed(received, input).pipe(Effect.andThen(Effect.never)),
+          }),
+          { selected: id },
+        )
+
+        yield* play.expect(transcript).toHaveText(answer)
+
+        yield* play.mounted(ChipEditor, edited(text))
+
+        yield* TestClock.adjust('500 millis')
+
+        yield* play.click(send)
+
+        return yield* Deferred.await(received)
+      }),
+    )
+
+    const initialDrafts = yield* loadSavedDrafts
+    const retry = yield* Deferred.make<SubmitThreadInput>()
+
+    const reloaded = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store,
+        submit: (input) => Deferred.succeed(retry, input).pipe(Effect.as(input.inputId)),
+      }),
+      { selected: id, initialDrafts },
+    )
+
+    yield* reloaded.expect(transcript).toHaveText(answer)
+
+    yield* reloaded.click(send)
+
+    expect(yield* Deferred.await(retry)).toEqual({ id, inputId: first.inputId, text })
+
+    expect(yield* loadSavedDrafts).toEqual([])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('keeps the draft editable without sending when the browser cannot save its identity', async () => {
+  const sent: Array<SubmitThreadInput> = []
+  const message = { text: 'Do not duplicate', mentions: [] }
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store: KeyValueStore.layerStorage(() => fullStorage),
+        submit: (input) =>
+          Effect.sync(() => {
+            sent.push(input)
+
+            return input.inputId
+          }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.mounted(ChipEditor, edited(message.text))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
+
+    expect(sent).toEqual([])
+
+    yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+    yield* play.expectMount(
+      ChipEditor({ value: message, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
 
 test('saves the latest draft half a second after the first unsaved edit', async () => {
   const saved = await Effect.gen(function* () {

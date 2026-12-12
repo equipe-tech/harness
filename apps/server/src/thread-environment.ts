@@ -1,0 +1,83 @@
+import type { ModelProvider } from '@harness/agent-loop/model-provider'
+import { TaskDelegation } from '@harness/agent-loop/task-delegation'
+import type { Tool } from '@harness/agent-loop/tool-registry'
+import type { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { RunObserver } from '@harness/thread-runtime/run-observation'
+import {
+  harnessRuntimeLayer,
+  runtimeConfiguration,
+  workToolServices,
+} from '@harness/thread-runtime/thread-runtime'
+import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
+import { resolveStoredModelSettings } from '@harness/thread-runtime/thread-settings'
+import { CommandSessions } from '@harness/tools/command-sessions'
+import { Context, Duration, Effect, Exit, FileSystem, Layer, ScopedCache } from 'effect'
+
+import { makeCheckoutAccess } from './checkout-access.ts'
+
+const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
+
+export const makeThreadEnvironment = <E>(
+  database: string,
+  providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
+  observe: RunObserver['Service'],
+  renameBranch?: Tool,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const tools = yield* Layer.build(workToolServices(database))
+    const sessions = Context.get(tools, CommandSessions)
+    const checkout = makeCheckoutAccess(sessions)
+
+    const directoryProviders = yield* ScopedCache.makeWith({
+      lookup: (cwd: string) => Layer.build(providers(cwd)),
+      capacity: Number.POSITIVE_INFINITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    })
+
+    const workingDirectory = (thread: SavedThread) =>
+      fs.stat(thread.cwd).pipe(
+        Effect.filterOrFail(({ type }) => type === 'Directory'),
+        Effect.mapError(invalidSettings),
+      )
+
+    const runtime = (thread: SavedThread) =>
+      Effect.gen(function* () {
+        yield* checkout.use(thread.cwd)
+
+        yield* workingDirectory(thread)
+
+        const provider = yield* ScopedCache.get(directoryProviders, thread.cwd).pipe(
+          Effect.mapError(invalidSettings),
+        )
+
+        const selection = yield* resolveStoredModelSettings(thread).pipe(
+          Effect.provideContext(provider),
+          Effect.mapError(invalidSettings),
+        )
+
+        const settings = runtimeConfiguration({ ...thread, ...selection })
+
+        const built = yield* Layer.build(
+          harnessRuntimeLayer(database, thread.cwd, settings, renameBranch).pipe(
+            Layer.provide([
+              Layer.succeedContext(tools),
+              Layer.succeedContext(provider),
+              Layer.succeed(RunObserver, observe),
+              thread.coordinator === null ? TaskDelegation.layer() : Layer.empty,
+            ]),
+          ),
+        )
+
+        return Context.merge(built, provider)
+      })
+
+    return {
+      checkout,
+      workingDirectory,
+      runtime,
+      closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>
+        Effect.forEach(ids, sessions.closeThread, { discard: true }),
+    }
+  })

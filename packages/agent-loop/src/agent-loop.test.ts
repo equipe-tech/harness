@@ -268,6 +268,7 @@ test('commits the usage of each ended response with its model and prompt size', 
       recordedAt: expect.any(Number),
       runId: request.runId,
       responseId: request.responseId,
+      decision: 'End',
       model: 'stub',
       usage,
       promptCharacters: 3035,
@@ -670,6 +671,64 @@ test('continues a cancelled thread in a new run that carries a note instead of a
   ).toHaveLength(1)
 })
 
+test('ends a truncated response as a failure and keeps its partial answer for explicit continuation', async () => {
+  const usage = { input: 12, output: 1024, cacheRead: 0, cacheWrite: 0 }
+
+  const provider = scriptedProvider([
+    () => Stream.make(assistantText('partial'), { ...responseEnded('Length'), usage }),
+    stop,
+  ])
+
+  const { result, failed, events } = await runWithLoop(
+    provider.layer,
+    [],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* loop.submit(thread, 'answer', 'Interrupt')
+
+      const result = yield* Effect.result(loop.run(thread))
+      const failed = yield* store.read(thread)
+
+      yield* loop.run(thread)
+
+      yield* loop.requestContinuation(thread, InputId.make('continue-truncated-answer'))
+
+      yield* loop.run(thread)
+
+      return { result, failed, events: yield* store.read(thread) }
+    }),
+  )
+
+  expect(result).toMatchObject({
+    _tag: 'Failure',
+    failure: { _tag: 'ProviderError', reason: 'OutputLimitReached' },
+  })
+
+  expect(failed.slice(2)).toMatchObject([
+    { _tag: 'ItemCompleted', item: { _tag: 'AssistantText', text: 'partial' } },
+    { _tag: 'ResponseEnded', decision: 'OutputLimitReached', usage },
+    { _tag: 'RunEnded', failure: { reason: 'OutputLimitReached' } },
+  ])
+
+  const resumed = provider.requestAt(1)
+
+  expect(resumed.runId).not.toBe(provider.requestAt(0).runId)
+
+  expect(resumed.messages.at(-2)).toMatchObject({
+    _tag: 'ModelResponse',
+    items: [{ _tag: 'AssistantText', text: 'partial' }],
+  })
+
+  expect(events.slice(failed.length)).toMatchObject([
+    { _tag: 'InputQueued', continuation: true },
+    { _tag: 'InputAccepted', runId: resumed.runId },
+    { _tag: 'ResponseEnded', decision: 'End' },
+    { _tag: 'RunEnded', runId: resumed.runId },
+  ])
+})
+
 const readCell = { code: 'await tools.read({})' }
 
 test('discards an open item at the output limit and runs closed tool calls', async () => {
@@ -703,6 +762,8 @@ test('discards an open item at the output limit and runs closed tool calls', asy
   ).toEqual(['ToolCall'])
 
   expect(JSON.stringify(events)).not.toContain('truncated')
+
+  expect(events.find((event) => event._tag === 'ResponseEnded')?.decision).toBe('Continue')
 
   expect(events.filter((event) => event._tag === 'ToolCallFinished' && event.nested)).toMatchObject(
     [{ nested: { line: 1 }, outcome: { _tag: 'Completed', content: 'kept' } }],

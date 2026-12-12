@@ -14,12 +14,19 @@ export type WorktreeOutcome = typeof WorktreeOutcome.Type
 export const WorktreeLoss = Schema.Literals(['UncommittedChanges', 'UnreachableCommits'])
 
 export const ThreadDeletion = Schema.Struct({
+  revision: Schema.NonEmptyString,
   workers: Schema.Natural,
   worktree: Schema.NullOr(
     Schema.Struct({
       path: Schema.NonEmptyString,
       state: Schema.Literals(['Removable', 'Shared', 'Unavailable']),
       losses: Schema.Array(WorktreeLoss),
+      changes: Schema.optionalKey(
+        Schema.Struct({
+          paths: Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(5)),
+          remaining: Schema.Natural,
+        }),
+      ),
     }),
   ),
 })

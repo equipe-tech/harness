@@ -235,10 +235,10 @@ test('a follower of an idle thread replays the events after its cursor and ends'
   expect(labels).toEqual([2, 3])
 })
 
-test('a follower reads history again when ownership changes during its read', async () => {
+const followDuringRead = (append: (thread: ReturnType<typeof scenario>) => void) => {
   const thread = scenario(0)
 
-  const labels = await Effect.runPromise(
+  return Effect.runPromise(
     Effect.gen(function* () {
       const reading = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
@@ -258,7 +258,7 @@ test('a follower reads history again when ownership changes during its read', as
 
       yield* Deferred.await(reading)
 
-      thread.saved.push(ended(2))
+      append(thread)
 
       thread.end()
 
@@ -267,8 +267,48 @@ test('a follower reads history again when ownership changes during its read', as
       return yield* following
     }),
   )
+}
+
+test('a follower reads history again when ownership changes during its read', async () => {
+  const labels = await followDuringRead((thread) => thread.saved.push(ended(2)))
 
   expect(labels).toEqual([1, 2])
+})
+
+test('a follower fills a gap when an observed append overtakes the history snapshot', async () => {
+  const labels = await followDuringRead((thread) => {
+    thread.saved.push(accepted(2))
+
+    thread.commit(ended(3))
+  })
+
+  expect(labels).toEqual([1, 2, 3])
+})
+
+test('a follower fails instead of skipping an event or rereading a stalled gap forever', async () => {
+  const thread = scenario(0)
+
+  const error = await Effect.runPromise(
+    Effect.gen(function* () {
+      const snapshots = [[accepted(1)], [accepted(1)]]
+
+      const following = yield* thread.follow(
+        Effect.suspend(() => {
+          const snapshot = snapshots.shift()
+
+          return snapshot ? Effect.succeed(snapshot) : Effect.die('Repeated a stalled gap read')
+        }),
+      )
+
+      thread.commit(ended(3))
+
+      thread.end()
+
+      return yield* Effect.flip(following)
+    }),
+  )
+
+  expect(error).toMatchObject({ _tag: 'WorkspaceError', reason: 'Unavailable' })
 })
 
 test('a follower that joins after execution released the thread receives no abandoned text', async () => {

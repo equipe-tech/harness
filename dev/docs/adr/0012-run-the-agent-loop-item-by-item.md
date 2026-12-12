@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0057](0057-recover-from-committed-response-decisions.md) amends response completion and recovery.
 
 ## Context
 

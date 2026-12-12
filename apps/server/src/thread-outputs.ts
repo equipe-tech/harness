@@ -5,6 +5,8 @@ import type { ThreadOutput, WorkspaceError } from '@harness/contracts/workspace-
 import type { RunOutput } from '@harness/thread-runtime/run-observation'
 import { Effect, Option, Queue, Stream } from 'effect'
 
+import { unavailable } from './workspace-unavailable.ts'
+
 type Signal = RunOutput | { readonly _tag: 'OwnershipChanged' }
 
 type ItemIndex = number | undefined
@@ -234,7 +236,7 @@ const makeCursor = (after: number) => {
         output.push({ _tag: 'TextDelta', runId, responseId, text: draft.text })
       }
     },
-    merge: (signals: ReadonlyArray<Signal>, complete: boolean) => {
+    merge: (signals: ReadonlyArray<Signal>, coveredCount: number) => {
       const output: Array<ThreadOutput> = []
 
       emitSavedBefore(output, firstStreamed(saved, signals))
@@ -247,8 +249,8 @@ const makeCursor = (after: number) => {
         } else if (signal._tag === 'EventAppended') {
           emitSavedBefore(output, signal.event.sequence)
 
-          if (!complete && signal.event.sequence > sequence + 1) {
-            return { output, rest: signals.slice(index) }
+          if (signal.event.sequence > sequence + 1) {
+            return index < coveredCount ? undefined : { output, rest: signals.slice(index) }
           }
 
           emit(output, signal.event)
@@ -340,12 +342,14 @@ export const makeThreadOutputs = () => {
           const loaded = reload || pending.some(({ _tag }) => _tag === 'OwnershipChanged')
           const history = loaded ? yield* options.events : undefined
 
-          const { idle, stale } = yield* Effect.sync(() => {
+          const { idle, stale, coveredCount } = yield* Effect.sync(() => {
+            const coveredCount = history === undefined ? 0 : pending.length
             const arrived = drain(queue)
 
             pending = [...pending, ...arrived]
 
             return {
+              coveredCount,
               idle: history !== undefined && !options.isOwned(history),
               stale: arrived.some(({ _tag }) => _tag === 'OwnershipChanged'),
             }
@@ -359,7 +363,11 @@ export const makeThreadOutputs = () => {
             cursor.open(output, tail)
           }
 
-          const merged = cursor.merge(pending, loaded)
+          const merged = cursor.merge(pending, coveredCount)
+
+          if (merged === undefined) {
+            return yield* unavailable()
+          }
 
           output.push(...merged.output)
 

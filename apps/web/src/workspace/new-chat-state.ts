@@ -113,7 +113,7 @@ export const failureCopy = {
   UncommittedChanges: 'Commit or stash the changes in this checkout before switching branches.',
   WorkerThread: 'A worker takes messages only from its coordinator.',
   Archived: 'This thread is archived.',
-  OpenRun: 'This thread has an open run.',
+  OpenRun: 'Another run or command is using this checkout. Choose a new worktree or stop it first.',
   DeletionChanged: 'Could not start the thread. Try again.',
 }
 

@@ -128,7 +128,11 @@ test('sends the draft on Enter, keeps Shift+Enter for a new line, and clears it 
 
   expect(view.defaultPrevented).toBe(true)
 
-  view.expectExact(SendThreadInput).expect(draft).toHaveAttribute('aria-readonly', 'true')
+  view
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+    .expect(draft)
+    .toHaveAttribute('aria-readonly', 'true')
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: 'Run the checks.' })
 
@@ -229,6 +233,7 @@ test('continues a cancelled run from an empty draft and offers Send once the dra
     .toBeAbsent()
     .mounted(ChipEditor, typed('  '))
     .click(continueRun)
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '', continuation: true })
@@ -238,6 +243,7 @@ test('offers Continue again only after the thread shows a new stop', () => {
   scene(cancelledThread)
     .expectMount(editor(emptyMessage, false))
     .click(continueRun)
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
     .resolve(SendThreadInput, InputId.make('continued'))
     .expectExact(SaveDraft)
@@ -289,6 +295,7 @@ test('offers only Continue for a paused run and holds it until /stop succeeds', 
     .expect(continueRun)
     .toBeDisabled(false)
     .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
 })
 
@@ -296,6 +303,7 @@ test('shows the latest Stop failure only while its run is open', () => {
   const view = scene(thread)
     .mounted(ChipEditor, typed('Start the run.'))
     .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
     .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
     .expect(HtmlLocator.role('alert'))
@@ -416,6 +424,7 @@ test('holds Enter and Send until the last image of the reply finishes uploading'
     .expect(send)
     .toBeDisabled(false)
     .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({
@@ -446,6 +455,7 @@ test('keeps Stop for an open run until an image without text uploads, then sends
     .expect(stop)
     .toBeAbsent()
     .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
 
   expect(view.pending.at(-1)?.command.args).toEqual({

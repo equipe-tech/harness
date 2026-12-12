@@ -4,6 +4,7 @@ import {
   inputRun,
   withdrawSavedInput,
 } from '@harness/agent-loop/run-cancellation'
+import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -12,7 +13,6 @@ import { readStoredThread, withThreadLock } from '@harness/thread-runtime/thread
 import { Effect, FileSystem, Option, Queue } from 'effect'
 import type { Cause } from 'effect'
 
-import { savedEvents } from './thread-attempt.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export type RunOwner = {
@@ -21,8 +21,27 @@ export type RunOwner = {
   readonly withdrawInput: (inputId: InputId) => Effect.Effect<void, WorkspaceError>
 }
 
-const cancelled = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
-  events.some((event) => event._tag === 'RunCancelled' && event.runId === runId)
+export type CancelledRun = {
+  readonly runId: RunId
+  readonly events: ReadonlyArray<ThreadEvent>
+}
+
+type Target = (events: ReadonlyArray<ThreadEvent>) => RunId | undefined
+
+const cancelledRun = (id: ThreadId, target: Target) =>
+  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
+    Effect.map((events) => {
+      const runId = target(events)
+
+      if (runId === undefined || projectThreadRun(events).lastRunId !== runId) {
+        return Option.none<CancelledRun>()
+      }
+
+      return events.some((event) => event._tag === 'RunCancelled' && event.runId === runId)
+        ? Option.some({ runId, events })
+        : Option.none()
+    }),
+  )
 
 export const makeThreadCancellation = <A>(options: {
   readonly database: string
@@ -34,7 +53,7 @@ export const makeThreadCancellation = <A>(options: {
 }) => {
   const { database, fs } = options
 
-  const cancelSaved = (id: ThreadId, cancel: Effect.Effect<void, unknown, ThreadStore>) =>
+  const cancelSaved = <R>(id: ThreadId, cancel: Effect.Effect<R, unknown, ThreadStore>) =>
     withThreadLock(
       database,
       id,
@@ -50,7 +69,7 @@ export const makeThreadCancellation = <A>(options: {
     id: ThreadId,
     saved: Effect.Effect<void, unknown, ThreadStore>,
     owned: (owner: RunOwner) => Effect.Effect<void, WorkspaceError>,
-    target: (events: ReadonlyArray<ThreadEvent>) => RunId | undefined,
+    target?: Target,
   ) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
@@ -61,33 +80,34 @@ export const makeThreadCancellation = <A>(options: {
         }
 
         const owner = options.owner(id)
+        const outcome = target ? cancelledRun(id, target) : Effect.succeedNone
 
         if (owner === undefined) {
           if (options.isRunning(id)) {
             return yield* new WorkspaceError({ reason: 'Busy' })
           }
 
-          yield* cancelSaved(id, saved)
+          const result = yield* cancelSaved(id, Effect.andThen(saved, outcome))
 
           options.ownershipChanged(id)
 
-          return
+          return result
         }
 
         yield* owned(owner)
 
-        const events = yield* savedEvents(database, id).pipe(Effect.mapError(unavailable))
-        const runId = target(events)
-
-        if (runId === undefined || !cancelled(events, runId)) {
-          return
-        }
+        const result = yield* outcome.pipe(
+          Effect.provide(ThreadStore.sqlite(database)),
+          Effect.mapError(unavailable),
+        )
 
         const inbox = options.pausedInbox(id)
 
-        if (inbox !== undefined) {
+        if (inbox !== undefined && Option.isSome(result)) {
           yield* Queue.end(inbox)
         }
+
+        return result
       }),
     )
 
@@ -107,11 +127,8 @@ export const makeThreadCancellation = <A>(options: {
         (events) => Option.getOrUndefined(inputRun(events, inputId)),
       ),
     withdrawInput: (id: ThreadId, inputId: InputId) =>
-      cancelIn(
-        id,
-        withdrawSavedInput(id, inputId),
-        (owner) => owner.withdrawInput(inputId),
-        () => undefined,
+      cancelIn(id, withdrawSavedInput(id, inputId), (owner) => owner.withdrawInput(inputId)).pipe(
+        Effect.asVoid,
       ),
   }
 }

@@ -64,6 +64,8 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0054](0054-preview-github-links-through-the-gh-cli.md) | Preview GitHub links through the gh CLI | Accepted |
 | [0055](0055-manage-automatic-worktree-branches.md) | Manage automatic worktree branches | Accepted |
 | [0056](0056-resume-the-coordinator-on-worker-questions.md) | Resume the coordinator on worker questions | Accepted |
+| [0057](0057-recover-from-committed-response-decisions.md) | Recover from committed response decisions | Accepted |
+| [0058](0058-bind-deletion-to-reviewed-work.md) | Bind deletion to reviewed work | Accepted |
 
 ## When to write an ADR
 

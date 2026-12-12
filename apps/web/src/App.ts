@@ -168,16 +168,6 @@ export const AppNoDeps = AppDef.make({
       }),
     DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
     DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
-    RejectedDraft: ($, { id, inputId, reason }) =>
-      $.evolve({
-        drafts: (drafts) => {
-          const draft = drafts[id]
-
-          return draft?.submitted?.inputId === inputId
-            ? { ...drafts, [id]: { ...draft, sending: false, error: reason, continuedStop: null } }
-            : drafts
-        },
-      }),
     RequestedStop: requestedStop,
     StoppedRun: ($, { id, runId }) =>
       $.evolve({

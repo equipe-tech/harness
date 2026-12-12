@@ -2,7 +2,6 @@ import { homedir } from 'node:os'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
-import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { runIsObserved } from '@harness/agent-loop/thread-status'
 import type { Tool } from '@harness/agent-loop/tool-registry'
@@ -15,34 +14,27 @@ import type {
   SubmitThreadInput,
   ThreadOutput,
 } from '@harness/contracts/workspace-rpc'
-import { RunObserver } from '@harness/thread-runtime/run-observation'
+import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
-  harnessRuntimeLayer,
-  runtimeConfiguration,
   threadCatalogLayer,
   trackThreadRun,
   withThreadLock,
-  workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import type { SavedThread, StoredThread } from '@harness/thread-runtime/thread-runtime'
-import { resolveStoredModelSettings } from '@harness/thread-runtime/thread-settings'
-import { CommandSessions } from '@harness/tools/command-sessions'
 import {
   Cause,
   Context,
   Deferred,
-  Duration,
   Effect,
   Exit,
   FileSystem,
   Layer,
   Option,
   Queue,
-  ScopedCache,
   Stream,
   SubscriptionRef,
 } from 'effect'
 
+import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
@@ -64,6 +56,7 @@ import { makeThreadCancellation } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import { makeThreadEnvironment } from './thread-environment.ts'
 import { makeTitleObserver } from './thread-naming.ts'
 import type { automaticThreadTitle } from './thread-naming.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
@@ -75,6 +68,7 @@ export class ThreadExecution extends Context.Service<
   ThreadExecution,
   ReturnType<typeof threadAttachments> & {
     readonly changes: ThreadChanges
+    readonly checkout: CheckoutAccess
     readonly tail: (id: ThreadId) => ThreadTail | undefined
     readonly submit: (
       request: SubmitThreadInput,
@@ -93,6 +87,10 @@ export class ThreadExecution extends Context.Service<
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
     changes: makeThreadChanges(),
+    checkout: {
+      use: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+      reserveSwitch: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    },
     tail: () => undefined,
     uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     validateSubmission: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -106,12 +104,6 @@ export class ThreadExecution extends Context.Service<
     working: Stream.make(false),
   })
 }
-
-const configuration = (thread: StoredThread) =>
-  resolveStoredModelSettings(thread).pipe(
-    Effect.map((selection) => runtimeConfiguration({ ...thread, ...selection })),
-    Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
-  )
 
 const pausedRunHold = '5 minutes'
 
@@ -128,7 +120,6 @@ export const threadExecutionLayer = <E>(
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const fs = yield* FileSystem.FileSystem
-      const tools = yield* Layer.build(workToolServices(database))
 
       const attempts = new Map<ThreadId, Attempt>()
       const paused = new Map<ThreadId, Queue.Queue<Attempt, Cause.Done>>()
@@ -139,12 +130,6 @@ export const threadExecutionLayer = <E>(
       const observeTitle = yield* makeTitleObserver(changes, titleOnHandoff)
       const attempt = runAttempt(database, fs, home)
       const executions = yield* SubscriptionRef.make(0)
-
-      const directoryProviders = yield* ScopedCache.makeWith({
-        lookup: (cwd: string) => Layer.build(providers(cwd)),
-        capacity: Number.POSITIVE_INFINITY,
-        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-      })
 
       const counted = <A, E, R>(execution: Effect.Effect<A, E, R>) =>
         Effect.acquireUseRelease(
@@ -177,35 +162,7 @@ export const threadExecutionLayer = <E>(
         changes.publish(id, 'Durable')
       }
 
-      const workingDirectory = (thread: SavedThread) =>
-        fs.stat(thread.cwd).pipe(
-          Effect.filterOrFail(({ type }) => type === 'Directory'),
-          Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
-        )
-
-      const runtime = (thread: SavedThread) =>
-        Effect.gen(function* () {
-          yield* workingDirectory(thread)
-
-          const provider = yield* ScopedCache.get(directoryProviders, thread.cwd).pipe(
-            Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
-          )
-
-          const settings = yield* configuration(thread).pipe(Effect.provideContext(provider))
-
-          const built = yield* Layer.build(
-            harnessRuntimeLayer(database, thread.cwd, settings, renameBranch).pipe(
-              Layer.provide([
-                Layer.succeedContext(tools),
-                Layer.succeedContext(provider),
-                Layer.succeed(RunObserver, observe),
-                thread.coordinator === null ? TaskDelegation.layer() : Layer.empty,
-              ]),
-            ),
-          )
-
-          return Context.merge(built, provider)
-        })
+      const environment = yield* makeThreadEnvironment(database, providers, observe, renameBranch)
 
       const settle = (
         current: Attempt,
@@ -253,7 +210,7 @@ export const threadExecutionLayer = <E>(
             return yield* new WorkspaceError({ reason: 'NotFound' })
           }
 
-          const context = yield* runtime(found.value)
+          const context = yield* environment.runtime(found.value)
           const loop = Context.get(context, AgentLoop)
           const inbox = yield* Queue.unbounded<Attempt, Cause.Done>()
           let current = first
@@ -433,6 +390,7 @@ export const threadExecutionLayer = <E>(
         submit,
         resume,
         cancel: cancelRun,
+        cancelInput,
         withdrawInput: (id, inputId) =>
           withdrawInput(id, inputId).pipe(
             Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
@@ -454,7 +412,7 @@ export const threadExecutionLayer = <E>(
             }
 
             if (resumes && clientInputRejection(found) === undefined && !attempts.has(id)) {
-              yield* workingDirectory(found.value)
+              yield* environment.workingDirectory(found.value)
 
               yield* Effect.suspend(() =>
                 attempts.has(id) ? Effect.void : Effect.flatMap(continuation(id), Deferred.await),
@@ -469,18 +427,16 @@ export const threadExecutionLayer = <E>(
 
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
+        checkout: environment.checkout,
         changes,
         tail: outputs.tail,
         submit: submitFromClient,
         acceptedInput: (request) => acceptedInput(database, request),
         cancel: tasks.cancel,
-        cancelInput: (id, inputId) => tasks.serializeCancellation(cancelInput(id, inputId)),
+        cancelInput: tasks.cancelInput,
         follow,
         updateSettings,
-        closeCommandSessions: (ids) =>
-          Effect.forEach(ids, Context.get(tools, CommandSessions).closeThread, {
-            discard: true,
-          }),
+        closeCommandSessions: environment.closeCommandSessions,
         working: SubscriptionRef.changes(executions).pipe(
           Stream.map((count) => count > 0),
           Stream.changes,

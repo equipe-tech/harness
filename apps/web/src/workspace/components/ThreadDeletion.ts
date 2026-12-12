@@ -110,7 +110,7 @@ const removalCopy = (losses: ReadonlyArray<WorktreeLoss>) => {
 
   return unreachable
     ? 'Harness removes the worktree with commits that no branch holds.'
-    : 'Harness removes the worktree and keeps its branch.'
+    : 'Harness removes the worktree and may remove its unused automatic branch.'
 }
 
 const worktreeCopy = ({ state, losses }: NonNullable<ThreadDeletion['worktree']>) =>
@@ -118,7 +118,8 @@ const worktreeCopy = ({ state, losses }: NonNullable<ThreadDeletion['worktree']>
 
 const keptCopy: Record<KeptWorktree['reason'], string> = {
   Shared: 'Harness kept the worktree because another thread started to use it.',
-  UncommittedChanges: 'Harness kept the worktree because it gained uncommitted changes.',
+  UncommittedChanges:
+    'Harness kept the worktree because its uncommitted changes no longer match what you reviewed.',
   UnreachableCommits: 'Harness kept the worktree because it gained commits that no branch holds.',
   Unavailable: 'Harness could not remove the worktree.',
 }
@@ -142,6 +143,30 @@ const fact = <M>(h: Html.H<M>, label: string, value: string, full?: string) =>
       .children(value),
   )
 
+const changedFiles = <M>(h: Html.H<M>, worktree: NonNullable<ThreadDeletion['worktree']>) => {
+  const { changes } = worktree
+
+  if (changes === undefined) {
+    return undefined
+  }
+
+  const count = changes.paths.length + changes.remaining
+
+  return h.div
+    .class('dialog-fact deletion-files')
+    .children(
+      h.dt(count === 1 ? 'Changed file' : `Changed files (${count})`),
+      h.dd
+        .class('dialog-mono')
+        .children(
+          ...changes.paths.map((path) =>
+            h.div.class('truncate').attr('title', path).children(path),
+          ),
+          changes.remaining > 0 && h.div(`And ${changes.remaining} more`),
+        ),
+    )
+}
+
 const facts = <M>(h: Html.H<M>, thread: Thread, impact: ThreadDeletion | null) =>
   h.dl
     .class('dialog-facts')
@@ -152,19 +177,25 @@ const facts = <M>(h: Html.H<M>, thread: Thread, impact: ThreadDeletion | null) =
       impact !== null && impact.workers > 0 && fact(h, 'Workers', String(impact.workers)),
       impact?.worktree &&
         fact(h, 'Worktree', shortPath(impact.worktree.path), impact.worktree.path),
+      impact?.worktree && changedFiles(h, impact.worktree),
     )
 
-const worktreeNotice = <M>(h: Html.H<M>, impact: ThreadDeletion | null) => {
+const worktreeNotices = <M>(h: Html.H<M>, impact: ThreadDeletion | null) => {
   if (impact === null) {
-    return h.p.class('dialog-note').attr('role', 'status').children('Checking the worktree…')
+    return [h.p.class('dialog-note').attr('role', 'status').children('Checking the worktree…')]
   }
 
-  return (
-    impact.worktree !== null &&
+  if (impact.worktree === null) {
+    return []
+  }
+
+  return [
     h.p
       .class(losesWork(impact.worktree) ? 'dialog-note dialog-warning' : 'dialog-note')
-      .children(worktreeCopy(impact.worktree))
-  )
+      .children(worktreeCopy(impact.worktree)),
+    impact.worktree.state === 'Removable' &&
+      h.p.class('dialog-note').children('Ignored files in this worktree are also deleted.'),
+  ]
 }
 
 const deletionError = <M>(h: Html.H<M>, error: DeletionPrompt['error'] | undefined) =>
@@ -223,7 +254,7 @@ const confirmContent = <M>(
           .description(h.p.class('dialog-description'))
           .children(`${consequence(impact?.workers ?? 0)} This can't be undone.`),
       ),
-    h.div.class('dialog-body').children(facts(h, thread, impact), worktreeNotice(h, impact)),
+    h.div.class('dialog-body').children(facts(h, thread, impact), ...worktreeNotices(h, impact)),
     h.div.class('dialog-footer').children(
       deletionError(h, prompt?.error),
       h.div.class('dialog-actions').children(
@@ -265,7 +296,7 @@ export const deletionDialog = <M>(
             ?.children(
               dialog.backdrop(h.div.class('dialog-backdrop')),
               dialog
-                .viewport(h.div.class('dialog-viewport'))
+                .viewport(h.div.class('dialog-viewport deletion-viewport'))
                 .children(
                   dialog
                     .popup(h.div.class('dialog'))

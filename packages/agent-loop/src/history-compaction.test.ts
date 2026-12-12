@@ -317,6 +317,90 @@ test('holds the input of the compacting run before the cut and sizes the tail ar
   ])
 })
 
+test('budgets and holds the whole answered question exchange only for the compacting run', () => {
+  const inputId = InputId.make('draft')
+  const responseId = ResponseId.make('delivery')
+  const toolCallId = ToolCallId.make('ask-delivery')
+  const question = 'How should I share the draft?'
+  const text = 'Do not send email.'
+
+  const ask = {
+    _tag: 'ToolCall',
+    toolCallId,
+    name: 'ask',
+    arguments: { questions: [{ question }] },
+  } as const
+
+  const exec = {
+    _tag: 'ToolCall',
+    toolCallId: ToolCallId.make('preview'),
+    name: 'exec',
+    arguments: { code: 'await tools.read({ path: "draft.txt" })' },
+  } as const
+
+  const preview = { _tag: 'Completed', content: 'Private draft contents' } as const
+  const invalid = { ...ask, toolCallId: ToolCallId.make('invalid'), arguments: {} }
+  const last = ResponseId.make('last')
+
+  const events = sequenced([
+    ...turn(0, 1500),
+    {
+      _tag: 'InputQueued',
+      attachments: [],
+      mentions: [],
+      inputId,
+      text: 'Review my draft.',
+      delivery: 'Interrupt',
+    },
+    { _tag: 'InputAccepted', inputId, runId },
+    { _tag: 'ItemCompleted', runId, responseId, item: exec },
+    { _tag: 'ToolCallStarted', runId, toolCallId: exec.toolCallId },
+    { _tag: 'ItemCompleted', runId, responseId, item: ask },
+    { _tag: 'ToolCallFinished', runId, toolCallId: exec.toolCallId, outcome: preview },
+    {
+      _tag: 'QuestionAsked',
+      runId,
+      toolCallId,
+      questions: [{ question, field: 'ShortText', options: [] }],
+    },
+    { _tag: 'QuestionAnswered', runId, toolCallId, inputId: InputId.make('reply'), text },
+    { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'Completed', content: text } },
+    { _tag: 'ItemCompleted', runId, responseId: ResponseId.make('invalid'), item: invalid },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: invalid.toolCallId,
+      outcome: { _tag: 'Failed', message: 'Missing questions.' },
+    },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: last,
+      item: { _tag: 'AssistantText', text: 'Done.' },
+    },
+  ])
+
+  const compaction = Option.getOrThrow(plan(events, 'Trigger', 400))
+  const compacted = sequenced([...events, compaction])
+
+  expect(contextMessages(modelContext(compacted))).toEqual([
+    { _tag: 'RunNote', text: compaction.summary },
+    { _tag: 'UserMessage', attachments: [], mentions: [], text: 'Review my draft.' },
+    { _tag: 'ModelResponse', responseId, items: [exec, ask] },
+    { _tag: 'ToolResult', toolCallId: exec.toolCallId, outcome: preview },
+    { _tag: 'ToolResult', toolCallId, outcome: { _tag: 'Completed', content: text } },
+    { _tag: 'ModelResponse', responseId: last, items: [{ _tag: 'AssistantText', text: 'Done.' }] },
+  ])
+
+  expect(compaction.firstKept).toBe(16)
+  expect(compaction.summary).not.toContain(text)
+  expect(compaction.summary).not.toContain(preview.content)
+
+  const later = { ...compaction, runId: RunId.make('later') }
+
+  expect(modelContext(compacted, Option.some(later)).held).toEqual([])
+})
+
 test('holds a response between the summary and the tail until the model collects its cell', () => {
   const cellId = CellId.make('cell-1')
   const toolCallId = ToolCallId.make('call-exec')

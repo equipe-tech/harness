@@ -39,6 +39,10 @@ const ResponseTiming = Schema.Struct({
 
 export type ResponseTiming = typeof ResponseTiming.Type
 
+const ResponseDecision = Schema.Literals(['Continue', 'End', 'OutputLimitReached'])
+
+export type ResponseDecision = typeof ResponseDecision.Type
+
 export const ThreadSequence = Schema.Int.check(Schema.isGreaterThan(0))
 
 export const RecordedAt = Schema.NullOr(Schema.Natural)
@@ -70,6 +74,7 @@ export const ProviderFailureReason = Schema.Literals([
   'BillingRestricted',
   'AccountChanged',
   'UsageLimitReached',
+  'OutputLimitReached',
   'InvalidRequest',
   'ContextOverflow',
   'InvalidResponse',
@@ -117,6 +122,7 @@ export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('ResponseEnded', {
     runId: RunId,
     responseId: ResponseId,
+    decision: Schema.optionalKey(ResponseDecision),
     model: Schema.NonEmptyString,
     usage: ModelUsage,
     timing: Schema.optionalKey(ResponseTiming),

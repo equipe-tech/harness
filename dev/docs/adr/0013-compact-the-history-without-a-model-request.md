@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-04
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0057](0057-recover-from-committed-response-decisions.md) retains answered questions from the compacting run.
 
 ## Context
 
