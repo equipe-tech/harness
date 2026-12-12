@@ -56,19 +56,23 @@ test('opens the thread below immediately, then the one above, whether the list o
 
   story
     .send(AppMessage.RequestedArchive({ id: second.id }))
-    .expectExact(ArchiveThread, RememberThread.make({ id: third.id }))
+    .expectExact(ArchiveThread, RememberThread.make({ id: third.id, replace: true }))
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(third))
     .loaded('workspace', { threads: [first, archived(second), third], preview: false })
     .resolve(ArchiveThread, removed)
+    .expectExact(RememberThread.make({ id: third.id, commitFrom: second.id }))
+    .resolve(RememberThread, undefined)
     .expectNone()
 
   expect(story.model.selected).toBe(third.id)
 
   story
     .send(AppMessage.RequestedArchive({ id: third.id }))
-    .expectExact(ArchiveThread, RememberThread.make({ id: first.id }))
+    .expectExact(ArchiveThread, RememberThread.make({ id: first.id, replace: true }))
+    .resolve(RememberThread, undefined)
     .resolve(ArchiveThread, removed)
+    .expectExact(RememberThread.make({ id: first.id, commitFrom: third.id }))
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(first))
     .loaded('workspace', {
@@ -139,7 +143,7 @@ test('skips pending sidebar archives and keeps Undo for the newest archive when 
     .expectExact(
       issued(ArchiveThread.make({ id: second.id })),
       issued(ArchiveThread.make({ id: first.id })),
-      RememberThread.make({ id: third.id }),
+      RememberThread.make({ id: third.id, replace: true }),
     )
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(third))
@@ -153,6 +157,8 @@ test('skips pending sidebar archives and keeps Undo for the newest archive when 
     .resolve(issued(ArchiveThread.make({ id: second.id })), removed)
     .resolve(issued(ArchiveThread.make({ id: fourth.id })), removed)
     .resolve(issued(ArchiveThread.make({ id: first.id })), removed)
+    .expectExact(RememberThread.make({ id: third.id, commitFrom: first.id }))
+    .resolve(RememberThread, undefined)
     .expectNone()
     .send(AppMessage.RequestedArchiveUndo())
     .expectExact(issued(UnarchiveThread.make({ id: fourth.id })))
@@ -171,7 +177,7 @@ test('rolls back the selected sidebar row and replaces the optimistic history en
   scene(threadDetail(second))
     .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
-    .expectExact(ArchiveThread, RememberThread.make({ id: third.id }))
+    .expectExact(ArchiveThread, RememberThread.make({ id: third.id, replace: true }))
     .resolve(RememberThread, undefined)
     .expect(row(second))
     .toBeAbsent()
@@ -260,6 +266,8 @@ test('reopens the second thread on Undo when consecutive advances succeed in ord
   const story = consecutiveArchives()
     .resolve(issued(ArchiveThread.make({ id: first.id })), removed)
     .resolve(issued(ArchiveThread.make({ id: second.id })), removed)
+    .expectExact(RememberThread.make({ id: third.id, commitFrom: second.id }))
+    .resolve(RememberThread, undefined)
     .send(AppMessage.RequestedArchiveUndo())
     .expectExact(
       issued(UnarchiveThread.make({ id: second.id })),
@@ -317,6 +325,8 @@ test('keeps the advance through a concurrent sidebar refusal and offers Undo for
     .send(AppMessage.RequestedArchive({ id: third.id }))
     .fail(issued(ArchiveThread.make({ id: third.id })), refused)
     .resolve(issued(ArchiveThread.make({ id: first.id })), removed)
+    .expectExact(RememberThread.make({ id: second.id, commitFrom: first.id }))
+    .resolve(RememberThread, undefined)
     .expectNone()
 
   expect(story.model.selected).toBe(second.id)
@@ -494,13 +504,14 @@ const archiveOpenSecond = () =>
       MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null }),
     )
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
-    .expectExact(ArchiveThread, RememberThread.make({ id: third.id }))
+    .expectExact(ArchiveThread, RememberThread.make({ id: third.id, replace: true }))
+    .resolve(RememberThread, undefined)
     .expect(row(second))
     .toBeAbsent()
     .expect(row(third))
     .toHaveAttribute('aria-current', 'true')
     .resolve(ArchiveThread, removed)
-    .expectExact(RememberThread.make({ id: third.id }))
+    .expectExact(RememberThread.make({ id: third.id, commitFrom: second.id }))
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(third))
     .mounted(FollowLatestTurn)

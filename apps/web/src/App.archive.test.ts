@@ -112,7 +112,7 @@ test('offers the same archive action in both menus while the watches catch up to
     .expect(archiveOption)
     .toExist()
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
-    .expectExact(ArchiveThread, RememberThread.make({ id }))
+    .expectExact(ArchiveThread, RememberThread.make({ id, replace: true }))
 })
 
 test('archives the selected thread from Thread options and opens New chat in its project', () => {

@@ -116,7 +116,9 @@ export const archiveAdvance = (
 }
 
 export const advancedThread = ($: Parameters<typeof pickedThread>[0], id: ThreadId) =>
-  $.evolve(openedThread($.queries, id)).run(RememberThread.make({ id }).pipe(Command.asNoop))
+  $.evolve(openedThread($.queries, id)).run(
+    RememberThread.make({ id, replace: true }).pipe(Command.asNoop),
+  )
 
 export const settledAdvance = AppDef.update('ArchivedThread', ($, { id, advance }) => {
   const recovery = $.model.archiveRecovery
@@ -125,7 +127,13 @@ export const settledAdvance = AppDef.update('ArchivedThread', ($, { id, advance 
     return $.model
   }
 
-  if (advance !== null && advance.next !== null && AsyncResult.isSuccess($.queries.workspace)) {
+  const settled = $.evolve({ archiveRecovery: null })
+
+  if (advance === null || advance.next === null) {
+    return settled
+  }
+
+  if (AsyncResult.isSuccess($.queries.workspace)) {
     const thread = listedThread($.queries.workspace, advance.next)
 
     if (!thread || isWorker(thread) || isArchived(thread, $.model.archives[thread.id])) {
@@ -135,7 +143,7 @@ export const settledAdvance = AppDef.update('ArchivedThread', ($, { id, advance 
     }
   }
 
-  return $.evolve({ archiveRecovery: null })
+  return settled.run(RememberThread.make({ id: advance.next, commitFrom: id }).pipe(Command.asNoop))
 })
 
 export const archiveRecovery = (
