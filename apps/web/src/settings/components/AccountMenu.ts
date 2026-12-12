@@ -30,6 +30,7 @@ export const accountMenu = <M>(h: Html.H<M>, options: AccountMenu<M>) => {
   return Menu(h, {
     key: `${options.id}-menu`,
     props: {
+      disabled: options.busy,
       open: options.open,
       items: choices.map(({ value, label }) => ({ value, label, disabled: options.busy })),
       id: options.id,

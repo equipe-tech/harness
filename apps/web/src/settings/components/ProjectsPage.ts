@@ -1,3 +1,4 @@
+import { FolderPath } from '@harness/contracts/project-folders'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectDefaults, ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
@@ -9,7 +10,9 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { SetDefaultFolder } from '../../projects/project-commands.ts'
+import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
+import { GetProjectNamingSettings } from '../../queries/GetProjectNamingSettings.ts'
 import { ListProjects } from '../../queries/ListProjects.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { ProjectDetail } from './ProjectDetail.ts'
@@ -20,8 +23,12 @@ const ProjectsPageEvents = UiSchema.TaggedEnum({
   OpenedProject: { project: Schema.NullOr(Schema.String) },
 })
 
+const ProjectChange = Schema.Struct({ path: Schema.String, name: Schema.NullOr(Schema.String) })
+
 const ProjectsPageMessage = UiSchema.TaggedEnum({
   PickedProject: { project: Schema.NullOr(Schema.String) },
+  ChangedProject: { change: ProjectChange },
+  RefreshedProjects: {},
   EditedFolder: { folder: Schema.String },
   RequestedSave: {},
   SavedFolder: {},
@@ -32,6 +39,7 @@ const ProjectsPageMessage = UiSchema.TaggedEnum({
 type Message = typeof ProjectsPageMessage.Type
 
 const ProjectsPageModel = Schema.Struct({
+  pending: Schema.NullOr(ProjectChange),
   draft: Schema.NullOr(Schema.String),
   saving: Schema.Boolean,
   error: Schema.NullOr(Reason),
@@ -39,9 +47,30 @@ const ProjectsPageModel = Schema.Struct({
 
 type ProjectsPageModel = typeof ProjectsPageModel.Type
 
-const queries = {
-  defaults: { query: GetProjectDefaults, args: () => ({}) },
-  projects: { query: ListProjects, args: () => ({}) },
+const isFolderPath = Schema.is(FolderPath)
+
+type ProjectList = AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, WorkspaceError>
+
+const currentProjects = (
+  projects: ProjectList,
+  pending: ProjectsPageModel['pending'],
+  selection: string | null,
+) => {
+  if (!projects.waiting) {
+    return projects
+  }
+
+  if (pending === null) {
+    return selection === null ? AsyncResult.initial(true) : projects
+  }
+
+  const { path, name } = pending
+
+  return AsyncResult.map(projects, (rows) =>
+    name === null
+      ? rows.filter((row) => row.path !== path)
+      : rows.map((row) => (row.path === path ? { ...row, name } : row)),
+  )
 }
 
 const saveFailureText = (reason: WorkspaceError['reason'], host: string) => {
@@ -122,7 +151,7 @@ const folderRow = (
         h.button
           .class(buttonClass({ variant: 'secondary', size: 'xs' }))
           .attr('type', 'button')
-          .disabled(model.saving)
+          .disabled(!live || model.saving)
           .on('click', ProjectsPageMessage.RequestedSave())
           .children(model.saving ? 'Saving…' : 'Save'),
     ),
@@ -136,6 +165,26 @@ const statusRow = (h: Html.H<Message>, failed: string | null) =>
       .attr('role', failed === null ? 'status' : 'alert')
       .children(failed ?? 'Loading…'),
   )
+
+const defaultFolder = (
+  h: Html.H<Message>,
+  model: ProjectsPageModel,
+  defaults: AsyncResult.AsyncResult<ProjectDefaults, WorkspaceError>,
+  live: boolean,
+) => {
+  if (!AsyncResult.isSuccess(defaults)) {
+    return statusRow(
+      h,
+      AsyncResult.isFailure(defaults) ? 'Could not read the default folder.' : null,
+    )
+  }
+
+  return [
+    (!defaults.waiting || model.draft !== null) &&
+      folderRow(h, model, defaults.value, live && !defaults.waiting),
+    defaults.waiting && statusRow(h, null),
+  ]
+}
 
 const projectRow = (h: Html.H<Message>, project: ProjectSummary) =>
   h.li.key(project.path).children(
@@ -158,10 +207,7 @@ const projectRow = (h: Html.H<Message>, project: ProjectSummary) =>
       ),
   )
 
-const projectList = (
-  h: Html.H<Message>,
-  projects: AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, WorkspaceError>,
-) => {
+const projectList = (h: Html.H<Message>, projects: ProjectList) => {
   if (!AsyncResult.isSuccess(projects)) {
     return h.ul
       .class('settings-rows')
@@ -177,9 +223,11 @@ const projectList = (
         .children(h.p.class('settings-row settings-row-empty').children('No projects yet.'))
 }
 
-const missingProjectText = (
-  projects: AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, WorkspaceError>,
-) => {
+const missingProjectText = (projects: ProjectList) => {
+  if (projects.waiting) {
+    return null
+  }
+
   if (AsyncResult.isFailure(projects)) {
     return 'Could not read the projects.'
   }
@@ -187,12 +235,7 @@ const missingProjectText = (
   return AsyncResult.isSuccess(projects) ? 'This project is no longer listed.' : null
 }
 
-const detailPage = (
-  h: Html.H<Message>,
-  path: string,
-  projects: AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, WorkspaceError>,
-  live: boolean,
-) => {
+const detailPage = (h: Html.H<Message>, path: string, projects: ProjectList, live: boolean) => {
   const project = AsyncResult.isSuccess(projects)
     ? projects.value.find((entry) => entry.path === path)
     : undefined
@@ -206,17 +249,53 @@ const detailPage = (
         .children(icon(h, 'chevronLeft'), 'Projects'),
       h.h1.class('settings-title truncate').children(project?.name ?? ''),
     ),
+    project !== undefined &&
+      projects.waiting &&
+      h.p.class('settings-status').attr('role', 'status').children('Refreshing project…'),
     project === undefined
       ? h.ul.class('settings-rows').children(statusRow(h, missingProjectText(projects)))
       : ProjectDetail(h, {
           key: project.path,
-          props: { live, project },
-          onEmit: { RemovedProject: () => ProjectsPageMessage.PickedProject({ project: null }) },
+          props: { live, project, refreshing: projects.waiting },
+          onEmit: {
+            RenamedProject: ({ project: change }) => ProjectsPageMessage.ChangedProject({ change }),
+            RemovedProject: () =>
+              ProjectsPageMessage.ChangedProject({ change: { path, name: null } }),
+          },
         }),
   )
 }
 
-const ProjectsPageNoDeps = Html.component({
+type ProjectInput = {
+  readonly props: { readonly project: string | null }
+  readonly model: ProjectsPageModel
+}
+
+const queries = {
+  defaults: {
+    query: GetProjectDefaults,
+    args: ({ props, model }: ProjectInput) =>
+      props.project === null || model.saving ? {} : undefined,
+  },
+  projects: {
+    query: ListProjects,
+    args: () => ({}),
+    onChange: (result: ProjectList) =>
+      result.waiting ? undefined : ProjectsPageMessage.RefreshedProjects(),
+  },
+  naming: {
+    query: GetProjectNamingSettings,
+    dropPrevious: true as const,
+    args: ({ props }: ProjectInput) =>
+      isFolderPath(props.project) ? { project: props.project } : undefined,
+  },
+  choices: {
+    query: GetNewChat,
+    args: ({ props }: ProjectInput) => (props.project === null ? undefined : {}),
+  },
+}
+
+export const ProjectsPageNoDeps = Html.component({
   name: 'ProjectsPage',
   props: Schema.Struct({ live: Schema.Boolean, project: Schema.NullOr(Schema.String) }),
   model: ProjectsPageModel,
@@ -224,14 +303,28 @@ const ProjectsPageNoDeps = Html.component({
   events: ProjectsPageEvents,
   queries,
 }).make({
-  init: () => ({ draft: null, saving: false, error: null }),
+  init: () => ({ pending: null, draft: null, saving: false, error: null }),
   update: {
     PickedProject: ($, { project }) => $.emit(ProjectsPageEvents.OpenedProject({ project })),
+    ChangedProject: ($, { change }) => {
+      const next = $.evolve({ pending: $.queries.projects.waiting ? change : null })
+
+      return change.name === null && change.path === $.props.project
+        ? next.emit(ProjectsPageEvents.OpenedProject({ project: null }))
+        : next
+    },
+    RefreshedProjects: ($) => $.evolve({ pending: null }),
     EditedFolder: ($, { folder }) => $.evolve({ draft: folder, error: null }),
     RequestedSave: ($) => {
       const { defaults } = $.queries
 
-      if ($.model.saving || !AsyncResult.isSuccess(defaults) || !changed($.model, defaults.value)) {
+      if (
+        !$.props.live ||
+        $.model.saving ||
+        defaults.waiting ||
+        !AsyncResult.isSuccess(defaults) ||
+        !changed($.model, defaults.value)
+      ) {
         return $.model
       }
 
@@ -249,7 +342,8 @@ const ProjectsPageNoDeps = Html.component({
     ResetFolder: ($) => $.evolve({ draft: null, error: null }),
   },
   view: (h, model) => {
-    const { defaults, projects } = h.queries
+    const { defaults } = h.queries
+    const projects = currentProjects(h.queries.projects, model.pending, h.props.project)
 
     if (h.props.project !== null) {
       return detailPage(h, h.props.project, projects, h.props.live)
@@ -259,25 +353,23 @@ const ProjectsPageNoDeps = Html.component({
       .class('settings-page')
       .children(
         h.h1.class('settings-title').children('Projects'),
+        projects.waiting &&
+          AsyncResult.isSuccess(projects) &&
+          h.p.class('settings-status').attr('role', 'status').children('Refreshing projects…'),
         projectList(h, projects),
-        h.ul
-          .class('settings-rows')
-          .children(
-            AsyncResult.isSuccess(defaults)
-              ? folderRow(h, model, defaults.value, h.props.live)
-              : statusRow(
-                  h,
-                  AsyncResult.isFailure(defaults) ? 'Could not read the default folder.' : null,
-                ),
-          ),
+        h.ul.class('settings-rows').children(defaultFolder(h, model, defaults, h.props.live)),
       )
   },
 })
 
 export const ProjectsPage = ProjectsPageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(GetProjectDefaults.layer, ListProjects.layer, SetDefaultFolder.layer).pipe(
-      Layer.provide(WorkspaceClient.layer),
-    ),
+    Layer.mergeAll(
+      GetProjectDefaults.layer,
+      ListProjects.layer,
+      SetDefaultFolder.layer,
+      GetProjectNamingSettings.layer,
+      GetNewChat.layer,
+    ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )

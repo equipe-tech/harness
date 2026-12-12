@@ -9,7 +9,7 @@ export class ListProjects extends Query.Service<ListProjects>()('projects/ListPr
   args: {},
   success: Schema.Array(ProjectSummary),
   error: WorkspaceError,
-  staleTime: 0,
+  staleTime: '5 seconds',
   tags: [ProjectsTag],
 }) {
   static readonly layer = this.toLayer(

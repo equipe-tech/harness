@@ -7,6 +7,7 @@ import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
 import { accessToken, lockAccess } from './Access.ts'
+import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
 import { pairBrowser } from './Pairing.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
@@ -34,6 +35,12 @@ const threadHistory = Layer.succeed(
   ThreadHistory,
   Stream.map(Stream.fromEventListener(window, 'popstate'), () => threadOfUrl(location.href)),
 )
+
+const animationFrame = Effect.callback<void>((resume) => {
+  const frame = requestAnimationFrame(() => resume(Effect.void))
+
+  return Effect.sync(() => cancelAnimationFrame(frame))
+})
 
 const container = document.getElementById('app')
 const pairing = document.getElementById('pairing')
@@ -78,24 +85,36 @@ if (container) {
 
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
-    const initialBackground = yield* loadBackgroundImage
     const initialDrafts = yield* loadSavedDrafts
 
     applyTheme(document.documentElement, initialPreferences.theme)
 
-    return yield* BrowserHost.mount(
+    const root = yield* BrowserHost.mountEffect(
       App,
-      { selected, initialPreferences, initialBackground, initialDrafts },
+      { selected, initialPreferences, initialDrafts },
       container,
-    ).pipe(
-      Layer.provide([
-        http,
-        rememberThread,
-        threadHistory,
-        preferences,
-        workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
-      ]),
-      Layer.launch,
     )
-  }).pipe(Effect.provide(preferences), Effect.runFork)
+
+    yield* Effect.andThen(animationFrame, animationFrame)
+
+    if (root.model()?.backgroundImage === null) {
+      const image = yield* loadBackgroundImage
+
+      if (image !== null && root.model()?.backgroundImage === null) {
+        root.send(AppMessage.ChangedBackgroundImage({ image }))
+      }
+    }
+
+    return yield* Effect.never
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      http,
+      rememberThread,
+      threadHistory,
+      preferences,
+      workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
+    ]),
+    Effect.runFork,
+  )
 }

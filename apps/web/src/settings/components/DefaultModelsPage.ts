@@ -238,7 +238,7 @@ export const DefaultModelsPageNoDeps = Html.component({
 
     return h.div.class('settings-page').children(
       h.h1.class('settings-title').children('Default models'),
-      AsyncResult.isSuccess(newChat)
+      AsyncResult.isSuccess(newChat) && !newChat.waiting
         ? [
             defaultSection(h, newChat.value, h.props.preferences, model),
             pickerSection(h, newChat.value, h.props.preferences),
