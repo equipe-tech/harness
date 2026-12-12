@@ -12,6 +12,7 @@ import {
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 
+import { GetProjectDefaults } from '../queries/GetProjectDefaults.ts'
 import { GetProjectNamingSettings } from '../queries/GetProjectNamingSettings.ts'
 import { ProjectsTag } from '../workspace/projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
@@ -92,7 +93,8 @@ export class SetDefaultFolder extends Command.Service<SetDefaultFolder>()(
     args: { path: Schema.NonEmptyString },
     success: ProjectDefaults,
     error: WorkspaceError,
-    invalidates: () => [ProjectsTag],
+    invalidates: () => [GetProjectDefaults],
+    writes: (defaults) => [GetProjectDefaults.set({}, defaults)],
   },
 ) {
   static readonly layer = this.toLayer(
