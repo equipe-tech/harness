@@ -99,7 +99,7 @@ const inputMessage = (
   input: PendingInput,
 ): Extract<ModelMessage, { _tag: 'UserMessage' | 'RunNote' }> =>
   input.continuation
-    ? { _tag: 'RunNote', text: continuationNote }
+    ? { _tag: 'RunNote', text: continuationNote(input) }
     : {
         _tag: 'UserMessage',
         text: input.text,

@@ -453,6 +453,12 @@ test('prunes the least recently used session when a thread reaches 64', () =>
         return result.sessionId
       })
 
+      const background = yield* sessions.startBackground(
+        { command: 'exec tail -f /dev/null' },
+        context,
+        () => Effect.void,
+      )
+
       const first = yield* launch
       const second = yield* launch
 
@@ -465,6 +471,9 @@ test('prunes the least recently used session when a thread reaches 64', () =>
       const pruned = yield* Effect.flip(sessions.write({ session_id: second }, context, stopNow))
 
       expect(pruned.message).toBe(`Unknown session ID ${second}.`)
+      expect((yield* sessions.sessionIds(threadId)).has(background.id)).toBe(true)
+      expect(sessions.background.list(threadId)).toMatchObject([{ id: background.id }])
+      expect(sessions.background.stop(threadId, first)).toBeUndefined()
 
       const retained = yield* sessions.write(
         { session_id: first, chars: 'retained\n', yield_time_ms: 30_000 },

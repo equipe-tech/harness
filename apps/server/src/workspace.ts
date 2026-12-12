@@ -25,6 +25,7 @@ import { Context, Effect, Layer, Option, Schema } from 'effect'
 import type { FileSystem } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import type { backgroundWatch } from './background-watch.ts'
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
@@ -96,6 +97,7 @@ type WorkspaceSnapshots<R = never> = {
 export class WorkspaceReader extends Context.Service<
   WorkspaceReader,
   WorkspaceSnapshots & {
+    readonly background?: ReturnType<typeof backgroundWatch>
     readonly GetThread: (request: {
       readonly id: ThreadId
     }) => Effect.Effect<ThreadDetail, WorkspaceError>

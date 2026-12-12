@@ -1,0 +1,101 @@
+import { Schema } from 'effect'
+
+import { BackgroundCommand } from './background-command.ts'
+import { InputId } from './ids.ts'
+import { AttachmentName, InputAttachment } from './input-attachment.ts'
+import { Mention } from './mention.ts'
+import { QuestionReply } from './question.ts'
+import { RecordedAt, RetriedFailure, RunFailure, ThreadSequence } from './thread-event.ts'
+import { RunUsage } from './thread-meters.ts'
+
+export const ToolKind = Schema.Literals([
+  'Command',
+  'CommandSession',
+  'Read',
+  'Edit',
+  'Search',
+  'Files',
+  'Recall',
+  'BranchRename',
+  'Script',
+  'Question',
+  'Task',
+  'WorkerMessage',
+  'Other',
+])
+
+const ToolStatus = Schema.Literals([
+  'Running',
+  'Waiting',
+  'Completed',
+  'Failed',
+  'Cancelled',
+  'Interrupted',
+])
+
+const WorkStep = Schema.TaggedUnion({
+  Thought: { sequence: ThreadSequence, text: Schema.String },
+  Tool: {
+    sequence: ThreadSequence,
+    kind: ToolKind,
+    name: Schema.String,
+    target: Schema.String,
+    status: ToolStatus,
+    changes: Schema.optionalKey(Schema.Struct({ added: Schema.Natural, removed: Schema.Natural })),
+    startedAt: RecordedAt,
+    finishedAt: RecordedAt,
+  },
+  Retry: {
+    sequence: ThreadSequence,
+    reason: RetriedFailure,
+    attempt: Schema.Int.check(Schema.isGreaterThan(0)),
+    retryAt: Schema.Natural,
+  },
+  Compaction: { sequence: ThreadSequence },
+  Instructions: { sequence: ThreadSequence, paths: Schema.Array(Schema.NonEmptyString) },
+  WorkerQuestion: { sequence: ThreadSequence, text: Schema.String },
+})
+
+export type WorkStep = typeof WorkStep.Type
+
+export const TimelineEntry = Schema.TaggedUnion({
+  Message: {
+    sequence: ThreadSequence,
+    role: Schema.Literals(['User', 'Assistant']),
+    inputId: Schema.optionalKey(InputId),
+    text: Schema.String,
+    final: Schema.optionalKey(Schema.Literal(true)),
+    runUsage: Schema.optionalKey(RunUsage),
+    attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
+    mentions: Schema.optionalKey(Schema.Array(Mention)),
+    sentAt: RecordedAt,
+  },
+  Answer: {
+    sequence: ThreadSequence,
+    inputId: Schema.optionalKey(InputId),
+    questions: Schema.Array(Schema.String),
+    reply: Schema.Union([QuestionReply, Schema.TaggedStruct('Text', { text: Schema.String })]),
+  },
+  AttachmentsWithheld: { sequence: ThreadSequence, names: Schema.Array(AttachmentName) },
+  Work: {
+    sequence: ThreadSequence,
+    steps: Schema.Array(WorkStep),
+    open: Schema.Boolean,
+    startedAt: RecordedAt,
+    finishedAt: RecordedAt,
+  },
+  RunStopped: {
+    sequence: ThreadSequence,
+    cause: Schema.Literals(['Cancelled', 'Paused', 'Failed']),
+    reason: Schema.optionalKey(RunFailure.fields.reason),
+  },
+  BackgroundFinished: {
+    sequence: ThreadSequence,
+    name: BackgroundCommand.fields.name,
+    status: BackgroundCommand.fields.status,
+    exitCode: BackgroundCommand.fields.exitCode,
+  },
+  RunContinued: { sequence: ThreadSequence, background: Schema.optionalKey(Schema.Literal(true)) },
+})
+
+export type TimelineEntry = typeof TimelineEntry.Type

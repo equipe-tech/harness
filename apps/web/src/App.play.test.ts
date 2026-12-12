@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
 import type { InputId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
@@ -55,6 +56,7 @@ const workspaceRequests = RpcGroup.make(
       rpc._tag === 'GetNewChat' ||
       rpc._tag === 'GetProjectCheckout' ||
       rpc._tag === 'SubmitThreadInput' ||
+      rpc._tag === 'DeleteBackgroundCommand' ||
       rpc._tag === 'ArchiveThread' ||
       rpc._tag === 'CreateThread',
   ),
@@ -74,6 +76,8 @@ const app = (
     preview = false,
     workspace = liveValue({ threads: [snapshot], preview }),
     watchThread = () => liveValue(snapshot),
+    background,
+    deleteCommand = unavailable,
     create = unavailable,
     submit = unavailable,
     archive = unavailable,
@@ -82,6 +86,12 @@ const app = (
     readonly preview?: boolean
     readonly workspace?: Stream.Stream<Workspace>
     readonly watchThread?: (id: ThreadId) => Stream.Stream<ThreadDetail>
+    readonly background?: Parameters<typeof workspaceProtocol>[2]
+    readonly deleteCommand?: (request: {
+      readonly id: ThreadId
+      readonly commandId: number
+      readonly startedAt: number
+    }) => Effect.Effect<void, WorkspaceError>
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
@@ -120,6 +130,7 @@ const app = (
           Effect.succeed({ project, current: null, branches: [], worktrees: [] }),
         CreateThread: create,
         SubmitThreadInput: submit,
+        DeleteBackgroundCommand: deleteCommand,
         ArchiveThread: archive,
       }),
     ),
@@ -129,7 +140,7 @@ const app = (
     Component.provide(
       Layer.mergeAll(
         client,
-        workspaceWatches(workspaceProtocol(workspace, watchThread), {
+        workspaceWatches(workspaceProtocol(workspace, watchThread, background), {
           token: () => undefined,
           lock: () => undefined,
         }),
@@ -172,6 +183,242 @@ const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
 
 const sidebarButton = (title: string) =>
   Locator.inside(sidebar, HtmlLocator.role('button', { name: title }))
+
+const build: BackgroundCommand = {
+  id: 17,
+  command: 'bun run build',
+  name: 'Build',
+  completion: 'silent',
+  status: 'running',
+  startedAt: 0,
+  lastLine: 'Bundling',
+}
+
+const dock = HtmlLocator.role('region', { name: 'Background commands' })
+const commandBadge = HtmlLocator.role('button', { name: 'Background commands' })
+const commandButton = (name: string) => Locator.inside(dock, HtmlLocator.role('button', { name }))
+
+test('opens commands from Overview in a closable tab without enabling deletion in preview', async () => {
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(unavailable, {
+        preview: true,
+        workspace: liveValue({
+          preview: true,
+          threads: [
+            snapshot,
+            {
+              ...snapshot,
+              id: ThreadId.make('worker'),
+              coordinator: id,
+              title: 'Review',
+              status: 'Running',
+            },
+          ],
+        }),
+        background: {
+          commands: () =>
+            Stream.make([
+              build,
+              { ...build, id: 42, name: 'Tests', status: 'completed', finishedAt: 8000 },
+            ]),
+          log: () => Stream.make({ output: 'Bundling', truncated: false }),
+        },
+      }),
+      { selected: id },
+    )
+
+    const tab = HtmlLocator.role('button', { name: 'Build' })
+    const output = HtmlLocator.role('region', { name: 'Command output' })
+    const close = HtmlLocator.role('button', { name: 'Close command tab' })
+
+    yield* play.expect(commandBadge).toHaveText('1 command')
+
+    yield* play.expect(HtmlLocator.role('button', { name: 'Workers: 1 running' })).toExist()
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
+
+    yield* play.expect(commandButton('Delete Tests (#42)')).toBeDisabled()
+
+    yield* play.expect(commandButton('Stop and delete Build (#17)')).toBeDisabled()
+
+    yield* play.expect(close).toBeAbsent()
+
+    yield* play.click(commandButton('View log for Build (#17)'))
+
+    yield* play.expect(output).toHaveText('Bundling')
+
+    yield* play.expect(tab).toHaveAttribute('aria-pressed', 'true')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Overview' }))
+
+    yield* play.expect(commandButton('View log for Tests (#42)')).toExist()
+
+    yield* play.click(tab)
+
+    yield* play.expect(output).toHaveText('Bundling')
+
+    yield* play.click(close)
+
+    yield* play.expect(tab).toBeAbsent()
+
+    yield* play.expect(commandButton('View log for Build (#17)')).toExist()
+
+    yield* play.expect(HtmlLocator.role('region', { name: 'All workers' })).toExist()
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('deletes only the selected command, retaining pending state until live removal', async () => {
+  const waiting: BackgroundCommand = { ...build, id: 32, name: 'Tests', completion: 'resume' }
+  const stopping: BackgroundCommand = { ...build, id: 33, status: 'stopping' }
+  const finished: BackgroundCommand = { ...build, id: 34, status: 'completed', finishedAt: 6000 }
+
+  await Effect.gen(function* () {
+    const commands = yield* Queue.unbounded<ReadonlyArray<BackgroundCommand>>()
+
+    const requests = yield* Queue.unbounded<{
+      readonly id: ThreadId
+      readonly commandId: number
+      readonly startedAt: number
+    }>()
+
+    const removeBuild = commandButton('Stop and delete Build (#17)')
+    const removeTests = commandButton('Stop and delete Tests (#32)')
+
+    yield* Queue.offer(commands, [build, waiting, stopping, finished])
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        background: { commands: () => Stream.fromQueue(commands), log: () => Stream.never },
+        deleteCommand: (request) =>
+          Queue.offer(requests, request).pipe(
+            Effect.andThen(request.commandId === 17 ? unavailable() : Effect.void),
+          ),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(commandBadge).toHaveText('3 commands')
+
+    yield* play.click(commandBadge)
+
+    yield* play
+      .expect(Locator.inside(HtmlLocator.role('region', { name: 'Reply' }), dock))
+      .toExist()
+
+    yield* play.expect(commandButton('View log for Build (#34)')).toBeAbsent()
+
+    yield* play.click(removeBuild)
+
+    expect(yield* Queue.take(requests)).toEqual({ id, commandId: 17, startedAt: 0 })
+
+    yield* play.expect(Locator.inside(dock, HtmlLocator.role('alert'))).toExist()
+
+    yield* play.expect(removeBuild).toBeDisabled(false)
+
+    yield* play.click(removeTests)
+
+    expect(yield* Queue.take(requests)).toEqual({ id, commandId: 32, startedAt: 0 })
+
+    yield* play.expect(removeTests).toBeDisabled()
+
+    yield* Queue.offer(commands, [build, { ...waiting, status: 'stopping' }])
+
+    yield* play.expect(removeTests).toBeDisabled()
+
+    yield* Queue.offer(commands, [build, { ...waiting, startedAt: 9000 }])
+
+    yield* play.expect(removeTests).toBeDisabled(false)
+
+    yield* Queue.offer(commands, [finished])
+
+    yield* play.expect(dock).toBeAbsent()
+
+    yield* play.expect(commandBadge).toBeAbsent()
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('opens a tray row in the side panel and releases its log on close and thread change', async () => {
+  const other = { ...snapshot, id: ThreadId.make('next-thread'), title: 'Other' }
+  const output = HtmlLocator.role('region', { name: 'Command output' })
+  const open = commandButton('View log for Build (#17)')
+
+  await Effect.gen(function* () {
+    const logs = yield* Queue.unbounded<BackgroundLog>()
+    const closed = yield* Queue.unbounded<number>()
+    const opened: Array<[ThreadId, number]> = []
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [snapshot, other], preview: false }),
+        watchThread: (thread) => liveValue(thread === id ? snapshot : other),
+        background: {
+          commands: () => liveValue([build]),
+          log: (thread, commandId) => {
+            opened.push([thread, commandId])
+
+            return Stream.fromQueue(logs).pipe(Stream.ensuring(Queue.offer(closed, commandId)))
+          },
+        },
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(commandBadge)
+
+    expect(opened).toEqual([])
+
+    yield* play.click(open)
+
+    yield* Queue.offer(logs, { output: 'first', truncated: false })
+
+    const panel = HtmlLocator.role('complementary', { name: 'Background commands' })
+
+    yield* play.expect(Locator.inside(panel, output)).toHaveText('first')
+
+    yield* Queue.offer(logs, { output: 'second', truncated: true })
+
+    yield* play.expect(output).toHaveText('second')
+
+    yield* play.type(HtmlLocator.role('searchbox', { name: 'Filter log lines' }), 'error')
+
+    yield* Queue.offer(logs, { output: 'Info\nError: directory missing', truncated: true })
+
+    yield* play.expect(output).toHaveText('Error: directory missing')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Close the commands panel' }))
+
+    expect(yield* Queue.take(closed)).toBe(17)
+
+    yield* play.click(open)
+
+    yield* Queue.offer(logs, { output: 'latest', truncated: true })
+
+    yield* play.expect(output).toHaveText('latest')
+
+    yield* play.click(sidebarButton('Other'))
+
+    expect(yield* Queue.take(closed)).toBe(17)
+
+    yield* play.expect(commandBadge).toHaveAttribute('aria-expanded', 'false')
+
+    yield* play.click(commandBadge)
+
+    yield* play.click(open)
+
+    yield* play.expect(output).toBeAbsent()
+
+    yield* Queue.offer(logs, { output: 'other', truncated: false })
+
+    yield* play.expect(output).toHaveText('other')
+
+    expect(opened).toEqual([
+      [id, 17],
+      [id, 17],
+      [other.id, 17],
+    ])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
 
 test('releases confirmed and superseded archive overlays from the live list', async () => {
   const confirmed = { ...snapshot, id: ThreadId.make('confirmed'), title: 'Confirmed' }

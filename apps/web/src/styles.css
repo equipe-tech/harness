@@ -2569,11 +2569,19 @@ textarea:focus-visible {
 }
 .run-stop,
 .run-continue,
+.background-finished,
 .working-line {
   color: var(--ink-text-muted);
   font-size: var(--type-small-size);
   line-height: var(--type-small-leading);
 }
+.background-finished {
+  display: flex;
+  align-items: first baseline;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.background-finished[data-failed],
 .run-stop[data-cause='Paused'],
 .run-stop[data-cause='Failed'] {
   color: var(--status-failed);
@@ -2696,6 +2704,15 @@ textarea:focus-visible {
 .composer-pills > .worker-badge {
   pointer-events: auto;
 }
+.composer-pills > .worker-badge + .command-badge {
+  margin-inline-start: var(--space-2);
+}
+@container sheet (max-width: 399px) {
+  .composer-pills:has(.command-badge) {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+}
 .jump-latest {
   position: absolute;
   bottom: calc(100% + var(--space-2));
@@ -2761,6 +2778,119 @@ textarea:focus-visible {
       color 150ms var(--ease-out),
       padding-inline 320ms var(--ease-out);
   }
+}
+.command-row {
+  display: flex;
+  align-items: center;
+}
+.command-row .worker-row {
+  flex: 1;
+  min-width: 0;
+}
+.command-row .button {
+  color: var(--ink-text-faint);
+}
+.background-detail,
+.background-log {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.background-detail {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+.background-log {
+  flex: 1;
+}
+.background-tools,
+.background-alert {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.background-meta,
+.background-alert {
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+.background-meta {
+  font-variant-numeric: tabular-nums;
+}
+.background-description code,
+.background-output {
+  font-family: var(--type-mono);
+}
+.background-tools {
+  flex: none;
+  padding: var(--space-1);
+}
+.background-tools input {
+  min-width: 0;
+  font-size: var(--type-small-size);
+}
+.background-tools input:focus-visible {
+  box-shadow: inset 0 0 0 var(--control-focus-width) var(--control-focus-ring);
+}
+.background-output,
+.background-description {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.background-alert {
+  flex-flow: row wrap;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink-text);
+}
+.background-description {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 25dvh;
+  margin: 0 var(--space-2) var(--space-1);
+  overflow-wrap: anywhere;
+}
+.background-description code,
+.background-output pre {
+  margin: 0;
+  font-size: var(--type-mini-size);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.background-output {
+  display: flex;
+  flex-direction: column-reverse;
+  flex: 1;
+  min-height: 0;
+  margin: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--rounded-md);
+  background: var(--surface-frame);
+  user-select: text;
+}
+.background-output pre {
+  flex: none;
+  margin-block-end: auto;
+  font-family: inherit;
+}
+.background-log > p {
+  padding: var(--space-2);
+}
+@media (pointer: coarse) {
+  .background-tools input {
+    font-size: var(--type-large-size);
+  }
+}
+.composer-area:has(.worker-tray) .question-card {
+  max-height: 40dvh;
+}
+.composer-area:has(.worker-tray) .message-field {
+  max-height: 16dvh;
 }
 .composer {
   display: flex;
@@ -3338,7 +3468,7 @@ textarea:focus-visible {
 .worker-badge:focus-visible {
   outline-offset: var(--control-focus-width);
 }
-.worker-badge > .icon {
+.worker-badge .icon {
   width: var(--badge-icon);
   height: var(--badge-icon);
   color: var(--ink-text-muted);
@@ -3500,6 +3630,26 @@ textarea:focus-visible {
   flex: none;
   margin-inline-start: auto;
 }
+.worker-tab-list:has(> :nth-child(3)) {
+  display: grid;
+  grid-template-columns: auto repeat(2, minmax(0, 1fr));
+}
+.worker-tab-list:has(> :nth-child(3)) .worker-tab-select:has(.thread-status) {
+  flex: 1;
+}
+@container workers (max-width: 395px) {
+  .worker-tab-list:has(> :nth-child(3)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .worker-tab-list:has(> :nth-child(3)) > :first-child {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .worker-tabs:has(.worker-tab-list > :nth-child(3)) {
+    height: auto;
+    padding-block: var(--space-2);
+  }
+}
 @container workers (max-width: 240px) {
   .worker-tabs,
   .worker-tab-list {
@@ -3519,6 +3669,9 @@ textarea:focus-visible {
   padding: var(--space-2) var(--space-3) var(--space-4);
   overflow: auto;
   scrollbar-width: thin;
+}
+.worker-overview > section + section {
+  margin-block-start: var(--space-3);
 }
 .worker-overview-heading {
   display: flex;

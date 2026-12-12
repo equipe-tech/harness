@@ -52,6 +52,7 @@ const savedSingleQuestion = described('Question', 'question').describe
 
 export const toolTargets = new Map<string, ToolTarget>([
   ['exec_command', described('Command')],
+  ['background_command', described('Command')],
   ['write_stdin', described('CommandSession')],
   ['read', described('Read', 'path')],
   ['search', described('Search', 'pattern')],

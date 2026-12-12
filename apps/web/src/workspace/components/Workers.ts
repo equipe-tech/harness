@@ -12,11 +12,15 @@ import { styleLength } from '#components/StyleLength'
 import { threadStatus } from '#components/ThreadStatus'
 
 import type { WorkDisplay } from '../../settings/preferences.ts'
+import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
+import type { CommandList, CommandTarget } from '../background-commands.ts'
 import { activityAge } from '../thread-summary.ts'
 import { workingElapsed } from '../work-summary.ts'
 import { panelWidthLimits, shownWorker } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
+import { activityRow, overviewHeading, trayHeading } from './ActivityRow.ts'
+import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
 
 type Status = ThreadSummary['status']
@@ -27,6 +31,11 @@ export type WorkerActions<M> = {
   readonly toggledTray: M
   readonly openedWorker: (id: ThreadId) => M
   readonly openedOverview: M
+  readonly openedCommand: (target: CommandTarget) => M
+  readonly toggledCommands: M
+  readonly closedCommand: M
+  readonly deletedCommand: (id: ThreadId, target: CommandTarget) => M
+  readonly retriedCommands: M
   readonly closedTab: M
   readonly closedPanel: M
   readonly toggledMaximized: M
@@ -79,10 +88,31 @@ export const workerBadge = <M>(
     )
 }
 
+export const commandBadge = <M>(h: Html.H<M>, count: number, actions: WorkerActions<M>) =>
+  h.button
+    .class('worker-badge command-badge')
+    .attrs({
+      type: 'button',
+      'aria-label': 'Background commands',
+      'aria-description': `${count} active`,
+      'aria-expanded': 'false',
+    })
+    .on('click', actions.toggledCommands)
+    .children(
+      h.span
+        .class('worker-count')
+        .children(icon(h, 'terminal'), `${count} ${count === 1 ? 'command' : 'commands'}`),
+      icon(h, 'chevronUp'),
+    )
+
 export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>
   h.button
     .class(`toggle-workers ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
-    .attrs({ type: 'button', 'aria-label': 'Open the workers panel' })
+    .attrs({
+      type: 'button',
+      'aria-label': 'Open the workers panel',
+      title: 'Workers and commands',
+    })
     .on('click', actions.openedOverview)
     .children(icon(h, 'panelRight'))
 
@@ -110,22 +140,9 @@ const workerRow = <M>(
   current: boolean,
   open: M,
 ) =>
-  h.li.key(worker.id).children(
-    h.button
-      .class('worker-row')
-      .attrs({
-        type: 'button',
-        title: worker.title,
-        'data-status': worker.status,
-        'aria-current': current ? 'true' : undefined,
-      })
-      .on('click', open)
-      .children(
-        threadStatus(h, worker.status),
-        h.span.class('thread-title').children(worker.title),
-        time !== undefined && h.span.class('worker-age').children(time),
-      ),
-  )
+  h.li
+    .key(worker.id)
+    .children(activityRow(h, { title: worker.title, status: worker.status, time, current, open }))
 
 const trayGroupLabels: Partial<Record<Status, string>> = { Running: 'Running', Waiting: 'Waiting' }
 
@@ -150,28 +167,28 @@ export const workerTray = <M>(
     .attr('role', 'group')
     .children(
       groups.map(({ status, members }, index) =>
-        h.section.key(status).children(
-          h.div.class('worker-group').children(
-            h.h2.children(trayGroupLabels[status]),
-            index === 0 &&
-              h.button
-                .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-                .attrs({ type: 'button', 'aria-label': 'Hide active workers' })
-                .on('click', actions.toggledTray)
-                .children(icon(h, 'chevronDown')),
-          ),
-          h.ul(
-            members.map((worker) =>
-              workerRow(
-                h,
-                worker,
-                workerTrayTime(worker, now),
-                worker.id === current,
-                actions.openedWorker(worker.id),
+        h.section
+          .key(status)
+          .children(
+            trayHeading(
+              h,
+              trayGroupLabels[status] ?? status,
+              index === 0
+                ? { label: 'Hide active workers', action: actions.toggledTray }
+                : undefined,
+            ),
+            h.ul(
+              members.map((worker) =>
+                workerRow(
+                  h,
+                  worker,
+                  workerTrayTime(worker, now),
+                  worker.id === current,
+                  actions.openedWorker(worker.id),
+                ),
               ),
             ),
           ),
-        ),
       ),
     )
 }
@@ -189,7 +206,7 @@ const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerAction
   resizer(
     h,
     {
-      label: 'Resize the workers panel',
+      label: panel.view === 'Command' ? 'Resize the commands panel' : 'Resize the workers panel',
       placement: 'panel-resizer',
       width: panel.width,
       ...panelWidthLimits,
@@ -205,27 +222,61 @@ const tab = <M>(h: Html.H<M>, pressed: boolean, open: M) =>
     .attrs({ type: 'button', 'aria-pressed': `${pressed}` })
     .on('click', open)
 
+const activityTab = <M>(
+  h: Html.H<M>,
+  title: string,
+  status: Status,
+  active: boolean,
+  open: M,
+  close: M,
+  label: string,
+) =>
+  h.div
+    .key(label)
+    .class('worker-tab')
+    .children(
+      tab(h, active, open)
+        .attr('title', title)
+        .children(threadStatus(h, status), h.span.class('truncate').children(title)),
+      h.button
+        .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+        .attrs({ type: 'button', 'aria-label': label, title: label })
+        .onMount(ReturnFocus({ container: '.worker-tab-list', target: '[data-worker-overview]' }))
+        .on('click', close)
+        .children(icon(h, 'close')),
+    )
+
 const overview = <M>(
   h: Html.H<M>,
-  workers: ReadonlyArray<ThreadSummary>,
-  now: number | null,
+  { workers, list, panel, now, markRead }: PanelView,
   actions: WorkerActions<M>,
 ) =>
-  h.section
+  h.div
     .class('worker-overview')
-    .attr('aria-label', 'All workers')
     .children(
-      h.h2
-        .class('worker-overview-heading')
-        .children('Workers', h.span.class('worker-age').children(String(workers.length))),
-      h.ul(
-        workers.map((worker) =>
-          workerRow(h, worker, workerAge(worker, now), false, actions.openedWorker(worker.id)),
-        ),
-      ),
+      (workers.length > 0 || !list?.commands.length) &&
+        h.section
+          .attr('aria-label', 'All workers')
+          .children(
+            overviewHeading(h, 'Workers', workers.length),
+            h.ul(
+              workers.map((worker) =>
+                workerRow(
+                  h,
+                  worker,
+                  workerAge(worker, now),
+                  false,
+                  actions.openedWorker(worker.id),
+                ),
+              ),
+            ),
+          ),
+      list && commandOverview(h, { list, panel, now, live: markRead }, actions),
     )
 
 type PanelView = {
+  readonly id: ThreadId
+  readonly list: CommandList | null
   readonly workers: ReadonlyArray<ThreadSummary>
   readonly panel: WorkerPanel
   readonly now: number | null
@@ -243,10 +294,42 @@ const workerView = <M>(h: Html.H<M>, view: PanelView, id: ThreadId) => {
     : workspaceNotice(h, view.workspace, detail, id)
 }
 
-export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerActions<M>) => {
-  const { panel, workers } = view
+const panelActions = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) => {
+  const commands = panel.view === 'Command'
+
+  return h.div.class('worker-actions').children(
+    h.button
+      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+      .attrs({
+        type: 'button',
+        'aria-label': commands ? 'Maximize the commands panel' : 'Maximize the workers panel',
+        'aria-pressed': `${panel.maximized}`,
+      })
+      .on('click', actions.toggledMaximized)
+      .children(icon(h, panel.maximized ? 'collapse' : 'expand')),
+    h.button
+      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+      .attrs({
+        type: 'button',
+        'aria-label': commands ? 'Close the commands panel' : 'Close the workers panel',
+      })
+      .on('click', actions.closedPanel)
+      .children(icon(h, 'close')),
+  )
+}
+
+const panelSelection = ({ panel, list, workers }: PanelView) => {
+  const command = list?.commands.find((item) => sameCommand(item, panel.command))
+  const selected = panel.view === 'Command' ? command : undefined
   const worker = workers.find(({ id }) => id === panel.worker)
   const shown = shownWorker(panel) === worker?.id ? worker : undefined
+
+  return { command, selected, worker, shown }
+}
+
+export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerActions<M>) => {
+  const { panel } = view
+  const { command, selected, worker, shown } = panelSelection(view)
 
   return h.div
     .class('worker-dock')
@@ -255,7 +338,7 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
       !panel.maximized && panelResizer(h, panel, actions),
       h.aside
         .class('worker-panel')
-        .attr('aria-label', 'Workers')
+        .attr('aria-label', selected ? 'Background commands' : 'Workers')
         .children(
           h.header.class('worker-tabs').children(
             h.nav
@@ -263,55 +346,38 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
               .attr('aria-label', 'Worker views')
               .children(
                 h.div.class('worker-tab').children(
-                  tab(h, shown === undefined, actions.openedOverview)
+                  tab(h, !selected && !shown, actions.openedOverview)
                     .attr('data-worker-overview', '')
                     .children('Overview'),
                 ),
                 worker &&
-                  h.div.class('worker-tab').children(
-                    tab(h, shown !== undefined, actions.openedWorker(worker.id))
-                      .attr('title', worker.title)
-                      .children(
-                        threadStatus(h, worker.status),
-                        h.span.class('truncate').children(worker.title),
-                      ),
-                    h.button
-                      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-                      .attrs({
-                        type: 'button',
-                        'aria-label': 'Close worker tab',
-                        title: 'Close worker tab',
-                      })
-                      .onMount(
-                        ReturnFocus({
-                          container: '.worker-tab-list',
-                          target: '[data-worker-overview]',
-                        }),
-                      )
-                      .on('click', actions.closedTab)
-                      .children(icon(h, 'close')),
+                  activityTab(
+                    h,
+                    worker.title,
+                    worker.status,
+                    shown !== undefined,
+                    actions.openedWorker(worker.id),
+                    actions.closedTab,
+                    'Close worker tab',
+                  ),
+                command &&
+                  activityTab(
+                    h,
+                    command.name,
+                    commandGlyph(command),
+                    selected !== undefined,
+                    actions.openedCommand(targetOf(command)),
+                    actions.closedCommand,
+                    'Close command tab',
                   ),
               ),
-            h.div.class('worker-actions').children(
-              h.button
-                .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-                .attrs({
-                  type: 'button',
-                  'aria-label': 'Maximize the workers panel',
-                  'aria-pressed': `${panel.maximized}`,
-                })
-                .on('click', actions.toggledMaximized)
-                .children(icon(h, panel.maximized ? 'collapse' : 'expand')),
-              h.button
-                .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-                .attrs({ type: 'button', 'aria-label': 'Close the workers panel' })
-                .on('click', actions.closedPanel)
-                .children(icon(h, 'close')),
-            ),
+            panelActions(h, panel, actions),
           ),
-          shown === undefined
-            ? overview(h, workers, view.now, actions)
-            : workerView(h, view, shown.id),
+          selected
+            ? commandDetail(h, view.id, selected, view.now)
+            : shown
+              ? workerView(h, view, shown.id)
+              : overview(h, view, actions),
         ),
     )
 }

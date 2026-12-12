@@ -1,0 +1,173 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import type { Html } from 'effect/ui/html'
+
+import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
+import { ReturnFocus } from '#components/ReturnFocus'
+
+import {
+  activeCommand,
+  commandGlyph,
+  commandStatus,
+  commandTime,
+  removalState,
+  sameCommand,
+  targetOf,
+} from '../background-commands.ts'
+import type { CommandList, CommandSummary } from '../background-commands.ts'
+import type { WorkerPanel } from '../worker-panel.ts'
+import { activityRow, overviewHeading, trayHeading } from './ActivityRow.ts'
+import { BackgroundLogView } from './BackgroundLogView.ts'
+import type { WorkerActions } from './Workers.ts'
+
+type ListView = {
+  readonly list: CommandList
+  readonly now: number | null
+  readonly panel: WorkerPanel
+  readonly live: boolean
+}
+
+const compactIcon = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
+
+const deleteButton = <M>(
+  h: Html.H<M>,
+  { list, live }: ListView,
+  command: CommandSummary,
+  actions: WorkerActions<M>,
+) => {
+  const pending = removalState(list, command) === 'Pending'
+  const verb = activeCommand(command) ? 'Stop and delete' : 'Delete'
+  const label = `${verb} ${command.name} (#${command.id})`
+
+  return h.button
+    .class(compactIcon)
+    .attrs({ type: 'button', 'aria-label': label, title: label, 'aria-busy': `${pending}` })
+    .disabled(!live || pending)
+    .onMount(ReturnFocus({ container: '.command-list', target: '.worker-row' }))
+    .on('click', actions.deletedCommand(list.id, targetOf(command)))
+    .children(icon(h, 'trash'))
+}
+
+const commandRow = <M>(
+  h: Html.H<M>,
+  view: ListView,
+  command: CommandSummary,
+  actions: WorkerActions<M>,
+) => {
+  const { name, id } = command
+  const { panel, list } = view
+
+  return h.li.key(`${id}-${command.startedAt}`).children(
+    h.div.class('command-row').children(
+      activityRow(h, {
+        title: name,
+        status: commandGlyph(command),
+        label: `View log for ${name} (#${id})`,
+        description: `${commandStatus(command)} · ${command.command}`,
+        current: panel.view === 'Command' && sameCommand(command, panel.command),
+        time: commandTime(command, view.now),
+        open: actions.openedCommand(targetOf(command)),
+      }),
+      deleteButton(h, view, command, actions),
+    ),
+    removalState(list, command) === 'Failed' &&
+      h.p
+        .class('background-alert')
+        .attr('role', 'alert')
+        .children('Could not delete command. Try again.'),
+  )
+}
+
+const commandRows = <M>(
+  h: Html.H<M>,
+  view: ListView,
+  rows: ReadonlyArray<CommandSummary>,
+  actions: WorkerActions<M>,
+) =>
+  h.ul.class('command-list').children(rows.map((command) => commandRow(h, view, command, actions)))
+
+export const commandTray = <M>(
+  h: Html.H<M>,
+  view: ListView,
+  commands: ReadonlyArray<CommandSummary>,
+  actions: WorkerActions<M>,
+) =>
+  h.section
+    .class('worker-tray')
+    .attr('aria-label', 'Background commands')
+    .children(
+      trayHeading(h, 'Commands', {
+        label: 'Hide background commands',
+        action: actions.toggledCommands,
+      }),
+      commandRows(h, view, commands, actions),
+    )
+
+export const commandOverview = <M>(h: Html.H<M>, view: ListView, actions: WorkerActions<M>) => {
+  const { list } = view
+
+  if (list.failed) {
+    return h.div
+      .class('background-alert')
+      .attr('role', 'alert')
+      .children(
+        'Could not load background commands.',
+        h.button
+          .class(buttonClass({ variant: 'ghost', size: 'xs' }))
+          .attr('type', 'button')
+          .on('click', actions.retriedCommands)
+          .children('Retry'),
+      )
+  }
+
+  const rows = list.commands.toSorted(
+    (a, b) => (b.finishedAt ?? Number.MAX_SAFE_INTEGER) - (a.finishedAt ?? Number.MAX_SAFE_INTEGER),
+  )
+
+  return (
+    rows.length > 0 &&
+    h.section
+      .attr('aria-label', 'Background commands')
+      .children(overviewHeading(h, 'Commands', rows.length), commandRows(h, view, rows, actions))
+  )
+}
+
+const completionLabels = {
+  resume: 'Resumes the thread on exit',
+  notify: 'Notifies on exit',
+  silent: 'Silent on exit',
+}
+
+export const commandDetail = <M>(
+  h: Html.H<M>,
+  id: ThreadId,
+  command: CommandSummary,
+  now: number | null,
+) =>
+  h.section
+    .class('background-detail')
+    .attr('aria-label', 'Command details')
+    .children(
+      h.div
+        .class('background-description')
+        .children(
+          h.span
+            .class('background-meta')
+            .children(
+              [
+                commandStatus(command),
+                commandTime(command, now),
+                `#${command.id}`,
+                completionLabels[command.completion],
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            ),
+          command.diagnostic !== undefined && h.p.children(command.diagnostic),
+          h.code.children(command.command),
+        ),
+      BackgroundLogView(h, {
+        key: `log-${id}-${command.id}-${command.startedAt}`,
+        props: { id, commandId: command.id },
+      }),
+    )

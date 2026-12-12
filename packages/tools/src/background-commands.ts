@@ -1,0 +1,286 @@
+import { ToolFailure } from '@harness/agent-loop/tool-registry'
+import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
+import type { ThreadId } from '@harness/contracts/ids'
+import { Result } from 'effect'
+import type { Clock } from 'effect'
+
+import { appendBackgroundLog } from './command-output.ts'
+import { exitCode } from './command-process.ts'
+import type { CommandExit, CommandProcess } from './command-process.ts'
+import type { ThreadSessions } from './command-session.ts'
+
+export const backgroundNameLimit = 120
+
+export type BackgroundStart = {
+  readonly command: string
+  readonly name?: string
+  readonly completion?: BackgroundCommand['completion']
+  readonly timeout?: number
+}
+
+type Listener = (threadId: ThreadId, id: number, command: BackgroundCommand | undefined) => void
+
+type View = 'Session' | 'Web'
+
+export type BackgroundCommands = {
+  readonly list: (threadId: ThreadId, view?: View) => ReadonlyArray<BackgroundCommand>
+  readonly log: (threadId: ThreadId, id: number) => BackgroundLog | undefined
+  readonly stop: (threadId: ThreadId, id: number) => BackgroundCommand | undefined
+  readonly dismiss: (threadId: ThreadId, id: number, startedAt: number) => boolean
+  readonly pending: (threadId: ThreadId, id: number) => boolean
+  readonly acknowledge: (threadId: ThreadId, id: number) => void
+  readonly subscribe: (listener: Listener, view?: View) => () => void
+}
+
+const outcome = (
+  result: Result.Result<CommandExit, ToolFailure>,
+  command: BackgroundCommand,
+): Pick<BackgroundCommand, 'status' | 'exitCode' | 'diagnostic'> => {
+  if (Result.isFailure(result)) {
+    return { status: 'error', diagnostic: result.failure.message }
+  }
+
+  const code = exitCode(result.success)
+
+  if (command.status === 'stopping') {
+    return { status: command.diagnostic ? 'error' : 'stopped', exitCode: code }
+  }
+
+  return { status: code === 0 ? 'completed' : 'error', exitCode: code }
+}
+
+export class BackgroundSession {
+  readonly _tag = 'Background'
+  command: BackgroundCommand
+  log: BackgroundLog = { output: '', truncated: false }
+  published = false
+  acknowledged = false
+  dismissOnExit = false
+  private readonly changed: (command: BackgroundCommand) => void
+  private readonly clock: Clock.Clock
+
+  constructor(
+    id: number,
+    args: BackgroundStart,
+    clock: Clock.Clock,
+    changed: (command: BackgroundCommand) => void,
+  ) {
+    this.clock = clock
+    this.changed = changed
+
+    this.command = {
+      id,
+      command: args.command,
+      name: args.name?.trim() || 'Background command',
+      completion: args.completion ?? 'notify',
+      status: 'running',
+      startedAt: clock.currentTimeMillisUnsafe(),
+      lastLine: '',
+    }
+  }
+
+  append(text: string): void {
+    if (!text || this.command.finishedAt !== undefined) {
+      return
+    }
+
+    this.log = appendBackgroundLog(this.log, text)
+
+    const tail = this.log.output.trimEnd().slice(-300)
+    const start = Math.max(tail.lastIndexOf('\n'), tail.lastIndexOf('\r')) + 1
+    const lastLine = tail.slice(start).replace(/^[\uDC00-\uDFFF]/, '')
+
+    this.command = { ...this.command, lastLine }
+
+    if (this.published) {
+      this.changed(this.command)
+    }
+  }
+
+  stop(process: CommandProcess, timeout?: number): void {
+    if (this.command.status !== 'running' || process.hasExited()) {
+      return
+    }
+
+    this.command = { ...this.command, status: 'stopping' }
+
+    if (timeout !== undefined) {
+      this.command = { ...this.command, diagnostic: `Timed out after ${timeout} seconds.` }
+    }
+
+    process.kill()
+
+    if (this.published) {
+      this.changed(this.command)
+    }
+  }
+
+  finish(result: Result.Result<CommandExit, ToolFailure>): void {
+    this.command = {
+      ...this.command,
+      ...outcome(result, this.command),
+      finishedAt: this.clock.currentTimeMillisUnsafe(),
+    }
+
+    if (this.published) {
+      this.changed(this.command)
+    }
+  }
+
+  publish(): BackgroundCommand {
+    this.published = true
+
+    this.changed(this.command)
+
+    return this.command
+  }
+}
+
+const visible = (sessions: ThreadSessions | undefined, id: number) => {
+  const output = sessions?.get(id)?.output
+
+  return output?._tag === 'Background' && output.published ? output : undefined
+}
+
+const expiredCommands = (sessions: ThreadSessions, id: number) => {
+  const session = sessions.get(id)
+
+  if (session?.state._tag !== 'Exited') {
+    return []
+  }
+
+  sessions.delete(id)
+
+  sessions.set(id, session)
+
+  const finished = Array.from(sessions.keys()).filter(
+    (key) => visible(sessions, key)?.command.finishedAt !== undefined,
+  )
+
+  return finished.slice(0, -20)
+}
+
+export const makeBackgroundCommands = (
+  byThread: ReadonlyMap<ThreadId, ThreadSessions>,
+  clock: Clock.Clock,
+) => {
+  const listeners = new Map<Listener, View>()
+
+  const notify: Listener = (threadId, id, command) => {
+    for (const listener of listeners.keys()) {
+      listener(threadId, id, command)
+    }
+  }
+
+  const create = (
+    threadId: ThreadId,
+    id: number,
+    args: BackgroundStart,
+    sessions: ThreadSessions,
+  ) => {
+    const active = Array.from(sessions.values()).filter(
+      ({ output, state }) =>
+        output._tag === 'Background' && (!output.published || state._tag === 'Running'),
+    )
+
+    if (active.length >= 8) {
+      return Result.fail(
+        new ToolFailure({ message: 'This thread has 8 active background commands.' }),
+      )
+    }
+
+    return Result.succeed(
+      new BackgroundSession(id, args, clock, (command) => {
+        if (byThread.get(threadId) !== sessions || !sessions.has(id)) {
+          return
+        }
+
+        if (command.finishedAt !== undefined) {
+          for (const expired of expiredCommands(sessions, id)) {
+            sessions.delete(expired)
+
+            notify(threadId, expired, undefined)
+          }
+        }
+
+        notify(threadId, id, command)
+      }),
+    )
+  }
+
+  const background: BackgroundCommands = {
+    list: (threadId, view = 'Session') => {
+      const sessions = byThread.get(threadId)
+
+      return Array.from(sessions?.keys() ?? []).flatMap((id) => {
+        const job = visible(sessions, id)
+
+        if (!job || (view === 'Web' && job.dismissOnExit && job.command.finishedAt !== undefined)) {
+          return []
+        }
+
+        return [job.command]
+      })
+    },
+    log: (threadId, id) => visible(byThread.get(threadId), id)?.log,
+    stop: (threadId, id) => {
+      const sessions = byThread.get(threadId)
+      const job = visible(sessions, id)
+      const state = sessions?.get(id)?.state
+
+      if (state?._tag === 'Running') {
+        job?.stop(state.process)
+      }
+
+      return job?.command
+    },
+    dismiss: (threadId, id, startedAt) => {
+      const job = visible(byThread.get(threadId), id)
+
+      if (!job || job.command.startedAt !== startedAt) {
+        return false
+      }
+
+      if (job.dismissOnExit) {
+        return true
+      }
+
+      job.dismissOnExit = true
+
+      if (job.command.finishedAt === undefined) {
+        background.stop(threadId, id)
+      } else {
+        for (const [listener, view] of listeners) {
+          if (view === 'Web') {
+            listener(threadId, id, undefined)
+          }
+        }
+      }
+
+      return true
+    },
+    pending: (threadId, id) => {
+      const job = visible(byThread.get(threadId), id)
+
+      return (
+        job?.command.completion === 'resume' &&
+        !job.acknowledged &&
+        (job.command.status === 'completed' || job.command.status === 'error')
+      )
+    },
+    acknowledge: (threadId, id) => {
+      const job = visible(byThread.get(threadId), id)
+
+      if (job) {
+        job.acknowledged = true
+      }
+    },
+    subscribe: (listener, view = 'Session') => {
+      listeners.set(listener, view)
+
+      return () => listeners.delete(listener)
+    },
+  }
+
+  return { background, create, notify }
+}

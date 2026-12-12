@@ -264,6 +264,7 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
       return {
         pid: child.pid,
         exited,
+        hasExited: () => child.exitCode !== null || child.signalCode !== null,
         resourceUsage: () => child.resourceUsage(),
         kill: () => signalGroup('SIGKILL'),
         write: (text: string) =>

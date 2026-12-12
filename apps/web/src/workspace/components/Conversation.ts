@@ -9,6 +9,7 @@ import type { Html } from 'effect/ui/html'
 import { icon, providerIcon } from '#components/Icon'
 
 import type { WorkDisplay } from '../../settings/preferences.ts'
+import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { fileName } from '../file-mentions.ts'
@@ -19,7 +20,7 @@ import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { cancelTimelineGlide } from '../timeline-glide.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
-import { latestTurn } from '../turns.ts'
+import { continuationText, latestTurn } from '../turns.ts'
 import { userMessageParts } from '../user-message-parts.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
@@ -265,8 +266,18 @@ const entryView = <M>(
         .class('run-stop')
         .attr('data-cause', entry.cause)
         .children(runStopText(entry))
+    case 'BackgroundFinished':
+      return h.p
+        .key(String(entry.sequence))
+        .class('background-finished')
+        .attrs({
+          role: 'note',
+          'aria-label': 'Background command',
+          'data-failed': entry.status === 'error' ? '' : undefined,
+        })
+        .children(icon(h, 'terminal'), `${entry.name} · ${commandOutcome(entry)}`)
     case 'RunContinued':
-      return h.p.key(String(entry.sequence)).class('run-continue').children('Run continued.')
+      return h.p.key(String(entry.sequence)).class('run-continue').children(continuationText(entry))
     case 'Message':
       return messageView(h, entry, thread.id, workers)
   }

@@ -1,5 +1,6 @@
 import { Schema, SchemaTransformation, Tuple } from 'effect'
 
+import { BackgroundCommand } from './background-command.ts'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
@@ -115,6 +116,7 @@ export const ThreadEventData = Schema.Union([
     mentions: Mentions,
     account: Schema.optionalKey(Schema.NonEmptyString),
     continuation: Schema.optionalKey(Schema.Literal(true)),
+    background: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
   Schema.TaggedStruct('InputWithdrawn', { inputId: InputId }),
@@ -153,11 +155,25 @@ export const ThreadEventData = Schema.Union([
     outcome: ToolOutcome,
     nested: Schema.optionalKey(Schema.Struct({ cellId: CellId, line: ScriptLine })),
   }),
-  Schema.TaggedStruct('CommandSessionOpened', { runId: RunId, sessionId: CommandSessionId }),
+  Schema.TaggedStruct('CommandSessionOpened', {
+    runId: RunId,
+    sessionId: CommandSessionId,
+    background: Schema.optionalKey(BackgroundCommand),
+  }),
   Schema.TaggedStruct('CommandSessionClosed', {
     runId: RunId,
     sessionId: CommandSessionId,
     reason: Schema.Literals(['Exited', 'Lost']),
+    background: Schema.optionalKey(
+      Schema.Struct({
+        name: BackgroundCommand.fields.name,
+        completion: BackgroundCommand.fields.completion,
+        status: Schema.Literals(['completed', 'error', 'stopped']),
+        finishedAt: Schema.Natural,
+        exitCode: BackgroundCommand.fields.exitCode,
+        diagnostic: BackgroundCommand.fields.diagnostic,
+      }),
+    ),
   }),
   Schema.TaggedStruct('QuestionAsked', {
     runId: RunId,

@@ -9,7 +9,7 @@ export const retainedSessions = (events: ReadonlyArray<ThreadEvent>): RetainedSe
   const sessions = new Map<RunId, Array<number>>()
 
   for (const event of events) {
-    if (event._tag === 'CommandSessionOpened') {
+    if (event._tag === 'CommandSessionOpened' && !event.background) {
       sessions.set(event.runId, [...(sessions.get(event.runId) ?? []), event.sessionId])
     } else if (event._tag === 'CommandSessionClosed') {
       sessions.set(
@@ -27,8 +27,10 @@ const cancellationNote = (sessions: ReadonlyArray<number>) =>
     ? 'The user cancelled the run. Tools may have partly run, and command sessions may still be running.'
     : `The user cancelled the run. Tools may have partly run. The run left command sessions ${sessions.join(', ')} running. Use write_stdin to poll or stop them.`
 
-export const continuationNote =
-  'The user asked you to continue. Pick up the work where the last run stopped.'
+export const continuationNote = (input: Extract<ThreadEvent, { _tag: 'InputQueued' }>) =>
+  input.background
+    ? input.text
+    : 'The user asked you to continue. Pick up the work where the last run stopped.'
 
 const instructionsNote = (files: ReadonlyArray<InstructionFile>) =>
   [

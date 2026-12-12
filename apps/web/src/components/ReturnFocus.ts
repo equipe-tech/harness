@@ -4,11 +4,11 @@ import { Component, Mount } from 'effect/ui'
 export const ReturnFocus = Mount.make(
   'ReturnFocus',
   { args: { container: Schema.String, target: Schema.String } },
-  (button: HTMLButtonElement, { container, target }) =>
+  (element: HTMLElement, { container, target }) =>
     Effect.addFinalizer(() =>
       Effect.sync(() => {
-        if (button.ownerDocument?.activeElement === button) {
-          button
+        if (element.ownerDocument?.activeElement === element) {
+          element
             .closest(container)
             ?.querySelector<HTMLElement>(target)
             ?.focus({ preventScroll: true })

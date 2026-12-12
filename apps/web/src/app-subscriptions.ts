@@ -4,6 +4,7 @@ import { Subscription } from 'effect/ui'
 import { HtmlSubscription } from 'effect/ui/html'
 
 import { attentionSubscription } from './app-attention.ts'
+import { commandSubscription } from './app-background.ts'
 import { AppDef } from './app-definition.ts'
 import { escapeMessage } from './app-escape.ts'
 import { selectedId, threadListed } from './app-queries.ts'
@@ -53,6 +54,10 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
       `listed-${model.created}`,
       Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
     ),
+  commandSubscription(
+    model.composing ? undefined : selectedId(queries.workspace, model, props.selected),
+    model.commandAttempt,
+  ),
   threadStatusSubscription(queries.workspace),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),

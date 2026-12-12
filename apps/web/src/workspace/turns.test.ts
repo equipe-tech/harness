@@ -40,6 +40,22 @@ test('starts a turn at a continuation so the timeline follows it', () => {
   ])
 })
 
+test('labels an automatic continuation in the navigator without starting a turn for the notice', () => {
+  const timeline: ThreadDetail['timeline'] = [
+    { _tag: 'BackgroundFinished', sequence: 4, name: 'Build', status: 'completed' },
+    { _tag: 'RunContinued', sequence: 5, background: true },
+    message(6, 'Assistant', 'Build passed.'),
+  ]
+
+  expect(turnPreviews(timeline)).toEqual([
+    {
+      sequence: 5,
+      prompt: 'Run resumed automatically after a background command finished.',
+      reply: 'Build passed.',
+    },
+  ])
+})
+
 test('names the images of a turn that has no text', () => {
   const timeline: ThreadDetail['timeline'] = [
     {

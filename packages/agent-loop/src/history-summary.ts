@@ -215,7 +215,11 @@ const toolExcerpts = (
 
 const inputExcerpt = (input: PendingInput): SummaryExcerpt =>
   input.continuation
-    ? { category: 'RunNote', source: input.sequence, text: continuationNote }
+    ? {
+        category: 'RunNote',
+        source: input.sequence,
+        text: continuationNote(input).slice(0, excerptLimit),
+      }
     : { category: 'Request', source: input.sequence, text: inputText(input, excerptLimit) }
 
 const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<SummaryExcerpt> => {

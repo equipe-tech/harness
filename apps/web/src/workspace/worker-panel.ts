@@ -2,6 +2,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
+import { CommandTarget } from './background-commands.ts'
 import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const panelWidthLimits = { min: 320, max: 640, step: 16 }
@@ -9,10 +10,11 @@ export const panelWidthLimits = { min: 320, max: 640, step: 16 }
 export const overlaidPanelQuery = '(max-width: 1020px)'
 
 export const WorkerPanel = Schema.Struct({
-  tray: Schema.Boolean,
+  tray: Schema.NullOr(Schema.Literals(['Workers', 'Commands'])),
   open: Schema.Boolean,
   worker: Schema.NullOr(ThreadId),
-  overview: Schema.Boolean,
+  view: Schema.Literals(['Overview', 'Worker', 'Command']),
+  command: Schema.NullOr(CommandTarget),
   maximized: Schema.Boolean,
   width: Schema.Number,
   resize: Schema.NullOr(WidthDrag),
@@ -21,10 +23,11 @@ export const WorkerPanel = Schema.Struct({
 export type WorkerPanel = typeof WorkerPanel.Type
 
 export const closedWorkerPanel: WorkerPanel = {
-  tray: false,
+  tray: null,
   open: false,
   worker: null,
-  overview: false,
+  view: 'Overview',
+  command: null,
   maximized: false,
   width: 420,
   resize: null,
@@ -39,21 +42,27 @@ export const openedWorker = (panel: WorkerPanel, worker: ThreadId): WorkerPanel 
   ...panel,
   open: true,
   worker,
-  overview: false,
+  view: 'Worker',
 })
 
 export const openedOverview = (panel: WorkerPanel): WorkerPanel => ({
   ...panel,
-  tray: false,
+  tray: null,
   open: true,
-  overview: true,
+  view: 'Overview',
+})
+
+export const closedCommandTab = (panel: WorkerPanel): WorkerPanel => ({
+  ...panel,
+  command: null,
+  view: panel.view === 'Command' ? 'Overview' : panel.view,
 })
 
 export const coversCoordinator = ({ open, maximized }: WorkerPanel, overlaid: boolean) =>
   open && (maximized || overlaid)
 
-export const shownWorker = ({ open, overview, worker }: WorkerPanel) =>
-  open && !overview ? worker : null
+export const shownWorker = ({ open, view, worker }: WorkerPanel) =>
+  open && view === 'Worker' ? worker : null
 
 export const nudgedWidth = (panel: WorkerPanel, steps: number): WorkerPanel => ({
   ...panel,

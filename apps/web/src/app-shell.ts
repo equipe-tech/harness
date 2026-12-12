@@ -66,6 +66,8 @@ export const workerDock = (
   return workerPanel(
     h,
     {
+      id: coordinator.id,
+      list: state.commandList?.id === coordinator.id ? state.commandList : null,
       workers: workersOf(workspace.value, coordinator),
       panel: state.workerPanel,
       now: state.sidebarNow,

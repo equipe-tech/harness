@@ -1,6 +1,12 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
+import {
+  DeleteBackgroundCommand,
+  StopBackgroundCommands,
+  WatchBackgroundCommands,
+  WatchBackgroundLog,
+} from './background-command.ts'
 import { ProjectCheckout } from './checkout.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
@@ -9,12 +15,10 @@ import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
   AttachmentContent,
   AttachmentId,
-  AttachmentName,
   AttachmentUpload,
   InputAttachment,
 } from './input-attachment.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
-import { Mention } from './mention.ts'
 import { CreateProject, GitHubOrganizations, ProjectCreation } from './project-creation.ts'
 import {
   FolderPath,
@@ -35,20 +39,15 @@ import {
   ProviderUsage,
 } from './provider-account.ts'
 import { Quota } from './provider-quota.ts'
-import { QuestionReply, Questions } from './question.ts'
+import { Questions } from './question.ts'
 import { ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
-import {
-  RecordedAt,
-  RetriedFailure,
-  RunFailure,
-  ThreadEvent,
-  ThreadSequence,
-} from './thread-event.ts'
+import { RecordedAt, RunFailure, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, SubmitThreadInput } from './thread-input.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
+import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { WorkspaceError } from './workspace-error.ts'
 
 const ThreadStatus = Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle'])
@@ -85,91 +84,7 @@ export const ThreadSummary = Schema.Struct({
 
 export type ThreadSummary = typeof ThreadSummary.Type
 
-const ToolKind = Schema.Literals([
-  'Command',
-  'CommandSession',
-  'Read',
-  'Edit',
-  'Search',
-  'Files',
-  'Recall',
-  'BranchRename',
-  'Script',
-  'Question',
-  'Task',
-  'WorkerMessage',
-  'Other',
-])
-
-const ToolStatus = Schema.Literals([
-  'Running',
-  'Waiting',
-  'Completed',
-  'Failed',
-  'Cancelled',
-  'Interrupted',
-])
-
-const WorkStep = Schema.TaggedUnion({
-  Thought: { sequence: ThreadSequence, text: Schema.String },
-  Tool: {
-    sequence: ThreadSequence,
-    kind: ToolKind,
-    name: Schema.String,
-    target: Schema.String,
-    status: ToolStatus,
-    changes: Schema.optionalKey(Schema.Struct({ added: Schema.Natural, removed: Schema.Natural })),
-    startedAt: RecordedAt,
-    finishedAt: RecordedAt,
-  },
-  Retry: {
-    sequence: ThreadSequence,
-    reason: RetriedFailure,
-    attempt: Schema.Int.check(Schema.isGreaterThan(0)),
-    retryAt: Schema.Natural,
-  },
-  Compaction: { sequence: ThreadSequence },
-  Instructions: { sequence: ThreadSequence, paths: Schema.Array(Schema.NonEmptyString) },
-  WorkerQuestion: { sequence: ThreadSequence, text: Schema.String },
-})
-
-export type WorkStep = typeof WorkStep.Type
-
-const TimelineEntry = Schema.TaggedUnion({
-  Message: {
-    sequence: ThreadSequence,
-    role: Schema.Literals(['User', 'Assistant']),
-    inputId: Schema.optionalKey(InputId),
-    text: Schema.String,
-    final: Schema.optionalKey(Schema.Literal(true)),
-    runUsage: Schema.optionalKey(RunUsage),
-    attachments: Schema.optionalKey(Schema.Array(InputAttachment)),
-    mentions: Schema.optionalKey(Schema.Array(Mention)),
-    sentAt: RecordedAt,
-  },
-  Answer: {
-    sequence: ThreadSequence,
-    inputId: Schema.optionalKey(InputId),
-    questions: Schema.Array(Schema.String),
-    reply: Schema.Union([QuestionReply, Schema.TaggedStruct('Text', { text: Schema.String })]),
-  },
-  AttachmentsWithheld: { sequence: ThreadSequence, names: Schema.Array(AttachmentName) },
-  Work: {
-    sequence: ThreadSequence,
-    steps: Schema.Array(WorkStep),
-    open: Schema.Boolean,
-    startedAt: RecordedAt,
-    finishedAt: RecordedAt,
-  },
-  RunStopped: {
-    sequence: ThreadSequence,
-    cause: Schema.Literals(['Cancelled', 'Paused', 'Failed']),
-    reason: Schema.optionalKey(RunFailure.fields.reason),
-  },
-  RunContinued: { sequence: ThreadSequence },
-})
-
-export type TimelineEntry = typeof TimelineEntry.Type
+export type { TimelineEntry, WorkStep } from './thread-timeline.ts'
 
 export const ThreadDetail = Schema.Struct({
   ...ThreadSummary.fields,
@@ -303,6 +218,8 @@ export const WorkspaceUploadRpc = RpcGroup.make(UploadAttachment).middleware(Wor
 const GitHubListRequest = Schema.UndefinedOr(Schema.Struct({ login: Schema.NonEmptyString }))
 
 export const WorkspaceRpc = RpcGroup.make(
+  DeleteBackgroundCommand,
+  StopBackgroundCommands,
   Rpc.make('GetThread', {
     payload: { id: ThreadId },
     success: ThreadDetail,
@@ -462,6 +379,8 @@ export const WorkspaceRpc = RpcGroup.make(
 ).middleware(WorkspaceAccess)
 
 export const WorkspaceLiveRpc = RpcGroup.make(
+  WatchBackgroundCommands,
+  WatchBackgroundLog,
   Rpc.make('WatchWorkspace', { success: Workspace, error: WorkspaceError, stream: true }),
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },

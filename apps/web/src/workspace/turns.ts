@@ -38,9 +38,14 @@ export const latestTurn = (timeline: Timeline) => timeline.findLast(startsTurn)?
 
 const preview = (text: string) => text.replaceAll(/\s+/gu, ' ').trim().slice(0, previewLength)
 
+export const continuationText = (entry: Extract<TimelineEntry, { _tag: 'RunContinued' }>) =>
+  entry.background
+    ? 'Run resumed automatically after a background command finished.'
+    : 'Run continued.'
+
 const promptPreview = (prompt: TimelineEntry) => {
   if (prompt._tag === 'RunContinued') {
-    return 'Run continued.'
+    return continuationText(prompt)
   }
 
   return isUserMessage(prompt)

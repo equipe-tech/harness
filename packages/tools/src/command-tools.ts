@@ -1,9 +1,15 @@
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { defineTool, ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolContext } from '@harness/agent-loop/tool-registry'
+import {
+  BackgroundCommand,
+  BackgroundCompletion,
+  BackgroundLog,
+} from '@harness/contracts/background-command'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Schema } from 'effect'
 
+import { backgroundNameLimit } from './background-commands.ts'
 import { CommandSessions } from './command-sessions.ts'
 
 type CommandResult = Effect.Success<ReturnType<typeof CommandSessions.Service.exec>>
@@ -27,6 +33,47 @@ const CommandOutput = Schema.Struct({
   session_id: Schema.optionalKey(Schema.Int),
   exit_code: Schema.optionalKey(Schema.Int),
 })
+
+const BackgroundInput = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal('start'),
+    command: Schema.NonEmptyString.check(Schema.isMaxLength(8192), Schema.isPattern(/\S/)),
+    name: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(backgroundNameLimit))),
+    completion: Schema.optionalKey(BackgroundCompletion),
+    timeout: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+  }),
+  Schema.Struct({ action: Schema.Literal('list') }),
+  Schema.Struct({
+    action: Schema.Literals(['output', 'stop']),
+    id: BackgroundCommand.fields.id,
+  }),
+])
+
+const metadata = Schema.Record(
+  Schema.String,
+  Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]),
+)
+
+const summary = { id: BackgroundCommand.fields.id, status: BackgroundCommand.fields.status }
+
+const BackgroundOutput = Schema.Union([
+  Schema.StructWithRest(
+    Schema.Struct({
+      ...summary,
+      exitCode: BackgroundCommand.fields.exitCode,
+      diagnostic: BackgroundCommand.fields.diagnostic,
+      output: Schema.optionalKey(BackgroundLog.fields.output),
+      truncated: Schema.optionalKey(BackgroundLog.fields.truncated),
+    }),
+    [metadata],
+  ),
+  Schema.Array(
+    Schema.StructWithRest(
+      Schema.Struct({ ...summary, name: Schema.String, lastLine: Schema.String }),
+      [metadata],
+    ),
+  ),
+])
 
 const toOutput = (result: CommandResult): typeof CommandOutput.Type => ({
   wall_time_seconds: result.wallTimeSeconds,
@@ -158,5 +205,64 @@ export const makeCommandTools = Effect.gen(function* () {
       ),
   })
 
-  return [exec, write]
+  const background = sessions.background
+
+  const backgroundCommand = defineTool({
+    name: 'background_command',
+    description:
+      'Run across turns without stdin. Timeout in seconds. Default notify; resume wakes the agent. Output snapshots the last 50 KiB/2000 lines.',
+    inputSchema: BackgroundInput,
+    outputSchema: BackgroundOutput,
+    lockMode: ({ action }) => (action === 'start' || action === 'stop' ? 'exclusive' : 'none'),
+    yieldOnStop: true,
+    run: (args, context, stop) => {
+      const { threadId, runId } = context
+
+      if (args.action === 'start') {
+        return sessions.startBackground(
+          args,
+          context,
+          (command) =>
+            record(context, {
+              _tag: 'CommandSessionOpened',
+              runId,
+              sessionId: command.id,
+              background: command,
+            }).pipe(Effect.asVoid),
+          stop,
+        )
+      }
+
+      const invoke = () =>
+        Effect.gen(function* () {
+          if (args.action === 'list') {
+            return background.list(threadId)
+          }
+
+          const { id } = args
+          const unknown = new ToolFailure({ message: `Unknown background command ID ${id}.` })
+
+          if (args.action === 'stop') {
+            return background.stop(threadId, id) ?? (yield* unknown)
+          }
+
+          const command = background.list(threadId).find((entry) => entry.id === id)
+          const log = background.log(threadId, id)
+
+          if (!command || !log) {
+            return yield* unknown
+          }
+
+          if (command.finishedAt !== undefined) {
+            background.acknowledge(threadId, id)
+          }
+
+          return { ...command, ...log }
+        })
+
+      return stop ? stop.commit(invoke) : invoke()
+    },
+  })
+
+  return [exec, write, backgroundCommand]
 })

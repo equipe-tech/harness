@@ -1,3 +1,5 @@
+import { WatchBackgroundLog } from '@harness/contracts/background-command'
+import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
@@ -9,9 +11,17 @@ import { RpcClient, RpcSerialization, RpcServer } from 'effect/rpc'
 
 const watchedThread = Schema.decodeUnknownSync(Schema.Struct({ id: ThreadId }))
 
+const watchedLog = Schema.decodeUnknownSync(WatchBackgroundLog.payloadSchema)
+
+type BackgroundStreams = {
+  readonly commands: (id: ThreadId) => Stream.Stream<ReadonlyArray<BackgroundCommand>>
+  readonly log: (id: ThreadId, commandId: number) => Stream.Stream<BackgroundLog>
+}
+
 export const workspaceProtocol = (
   workspace: Stream.Stream<Workspace>,
   thread: (id: ThreadId) => Stream.Stream<ThreadDetail>,
+  background?: BackgroundStreams,
 ) =>
   Layer.effect(
     RpcClient.Protocol,
@@ -21,23 +31,36 @@ export const workspaceProtocol = (
         supportsAck: false,
         supportsTransferables: false,
         send: (clientId, request) => {
-          if (
-            request._tag !== 'Request' ||
-            (request.tag !== 'WatchThread' && request.tag !== 'WatchWorkspace')
-          ) {
+          if (request._tag !== 'Request') {
             return Effect.void
           }
 
-          const frames: Stream.Stream<Workspace | ThreadFrame> =
-            request.tag === 'WatchWorkspace'
-              ? workspace
-              : thread(watchedThread(request.payload).id).pipe(
-                  Stream.map((detail): ThreadFrame => ({ _tag: 'Detail', thread: detail })),
-                )
+          const send = <A>(frames: Stream.Stream<A>) =>
+            Stream.runForEach(frames, (frame) =>
+              write(clientId, { _tag: 'Chunk', requestId: request.id, values: [frame] }),
+            )
 
-          return Stream.runForEach(frames, (frame) =>
-            write(clientId, { _tag: 'Chunk', requestId: request.id, values: [frame] }),
-          )
+          switch (request.tag) {
+            case 'WatchWorkspace':
+              return send(workspace)
+            case 'WatchThread':
+              return send(
+                thread(watchedThread(request.payload).id).pipe(
+                  Stream.map((detail): ThreadFrame => ({ _tag: 'Detail', thread: detail })),
+                ),
+              )
+            case 'WatchBackgroundCommands':
+              return send(
+                background?.commands(watchedThread(request.payload).id) ?? Stream.succeed([]),
+              )
+            case 'WatchBackgroundLog': {
+              const { id, commandId } = watchedLog(request.payload)
+
+              return send(background?.log(id, commandId) ?? Stream.empty)
+            }
+            default:
+              return Effect.void
+          }
         },
       }),
     ),
