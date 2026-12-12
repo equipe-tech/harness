@@ -287,6 +287,10 @@ test('stops only the named job after its turn, without resuming for a stop, sile
       )
 
       expect(foreign.reason).toBe('NotFound')
+
+      const mixed = yield* Effect.flip(stopBackgroundCommands(commands, id, [server.id, 1]))
+
+      expect(mixed.reason).toBe('NotFound')
       expect(commands?.list(id).find((item) => item.id === server.id)?.status).toBe('running')
 
       yield* stopBackgroundCommands(commands, id, [server.id])
