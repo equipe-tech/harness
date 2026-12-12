@@ -1,0 +1,79 @@
+import { GitHubStatus } from '@harness/contracts/github-connection'
+import type {
+  CloneProgress,
+  CloneRepository,
+  GitHubRepository,
+} from '@harness/contracts/github-repositories'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Effect, Layer, Stream } from 'effect'
+import { Component } from 'effect/ui'
+
+import { GetGitHubStatus } from '../../queries/GetGitHubStatus.ts'
+import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
+import { InspectProjectTarget } from '../../queries/InspectProjectTarget.ts'
+import { ListGitHubRepositories } from '../../queries/ListGitHubRepositories.ts'
+import { ConnectGitHub } from '../../settings/github-connection.ts'
+import { RefreshGitHub, StartClone } from '../clone-commands.ts'
+import { CloneRepositoryDialogNoDeps } from './CloneRepositoryDialog.ts'
+
+const listedAt = Date.UTC(2026, 11, 9, 12)
+
+export const repository = (
+  owner: string,
+  name: string,
+  project: GitHubRepository['project'] = null,
+): GitHubRepository => ({
+  owner,
+  name,
+  private: true,
+  language: 'TypeScript',
+  pushedAt: listedAt - 2 * 60 * 60 * 1000,
+  project,
+})
+
+export const repositories = [
+  repository('ana', 'ledger'),
+  repository('equipe-tech', 'atlas', {
+    name: 'atlas',
+    path: '/home/ana/Workspaces/atlas',
+    shown: '~/Workspaces/atlas',
+  }),
+  repository('equipe-tech', 'taken'),
+]
+
+export const dialog = (
+  clone: (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>,
+  inspected: Array<string> = [],
+  listed: Effect.Effect<ReadonlyArray<GitHubRepository>> = Effect.succeed(repositories),
+  exists: (path: string) => boolean = (path) => path.endsWith('/taken'),
+  login: () => string = () => 'ana',
+) =>
+  CloneRepositoryDialogNoDeps.pipe(
+    Component.provide(
+      Layer.mergeAll(
+        GetGitHubStatus.toLayer(
+          Effect.succeed(() =>
+            Effect.succeed(GitHubStatus.cases.SignedIn.make({ login: login(), ready: true })),
+          ),
+        ),
+        GetProjectDefaults.toLayer(
+          Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
+        ),
+        ListGitHubRepositories.toLayer(
+          Effect.succeed(() => Effect.map(listed, (items) => ({ listedAt, repositories: items }))),
+        ),
+        InspectProjectTarget.toLayer(
+          Effect.succeed(({ path }) => {
+            inspected.push(path)
+
+            return path.endsWith('/pending')
+              ? Effect.never
+              : Effect.succeed({ shown: path, exists: exists(path) })
+          }),
+        ),
+        ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),
+        StartClone.toLayer(Effect.succeed(clone)),
+        RefreshGitHub.layer,
+      ),
+    ),
+  )

@@ -1,89 +1,17 @@
 import { expect, test } from 'bun:test'
 
-import { GitHubStatus } from '@harness/contracts/github-connection'
-import type {
-  CloneProgress,
-  CloneRepository,
-  GitHubRepository,
-} from '@harness/contracts/github-repositories'
-import { Deferred, Effect, Layer, Stream } from 'effect'
+import type { CloneRepository, GitHubRepository } from '@harness/contracts/github-repositories'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
-import { GetGitHubStatus } from '../../queries/GetGitHubStatus.ts'
-import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
-import { InspectProjectTarget } from '../../queries/InspectProjectTarget.ts'
-import { ListGitHubRepositories } from '../../queries/ListGitHubRepositories.ts'
-import { ConnectGitHub } from '../../settings/github-connection.ts'
-import { RefreshGitHub, StartClone } from '../clone-commands.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
-import { CloneRepositoryDialogNoDeps } from './CloneRepositoryDialog.ts'
+import { dialog, repositories, repository } from './CloneRepositoryDialog.test-utils.ts'
 import { button, run } from './project-dialog-play.test-utils.ts'
 
-const listedAt = Date.UTC(2026, 11, 9, 12)
-
-const repository = (
-  owner: string,
-  name: string,
-  project: GitHubRepository['project'] = null,
-): GitHubRepository => ({
-  owner,
-  name,
-  private: true,
-  language: 'TypeScript',
-  pushedAt: listedAt - 2 * 60 * 60 * 1000,
-  project,
-})
-
-const repositories = [
-  repository('ana', 'ledger'),
-  repository('equipe-tech', 'atlas', {
-    name: 'atlas',
-    path: '/home/ana/Workspaces/atlas',
-    shown: '~/Workspaces/atlas',
-  }),
-  repository('equipe-tech', 'taken'),
-]
-
 const search = HtmlLocator.role('textbox', { name: 'Search repositories' })
-
-const dialog = (
-  clone: (request: CloneRepository) => Stream.Stream<CloneProgress>,
-  inspected: Array<string> = [],
-  listed: Effect.Effect<ReadonlyArray<GitHubRepository>> = Effect.succeed(repositories),
-  exists: (path: string) => boolean = (path) => path.endsWith('/taken'),
-) =>
-  CloneRepositoryDialogNoDeps.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        GetGitHubStatus.toLayer(
-          Effect.succeed(() =>
-            Effect.succeed(GitHubStatus.cases.SignedIn.make({ login: 'ana', ready: true })),
-          ),
-        ),
-        GetProjectDefaults.toLayer(
-          Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
-        ),
-        ListGitHubRepositories.toLayer(
-          Effect.succeed(() => Effect.map(listed, (items) => ({ listedAt, repositories: items }))),
-        ),
-        InspectProjectTarget.toLayer(
-          Effect.succeed(({ path }) => {
-            inspected.push(path)
-
-            return path.endsWith('/pending')
-              ? Effect.never
-              : Effect.succeed({ shown: path, exists: exists(path) })
-          }),
-        ),
-        ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),
-        StartClone.toLayer(Effect.succeed(clone)),
-        RefreshGitHub.layer,
-      ),
-    ),
-  )
 
 test('neither opens a stale project nor substitutes the first repository after refresh', async () => {
   const requests: Array<CloneRepository> = []
@@ -328,6 +256,54 @@ test('clones the selected repository into the default folder and reports the add
     ProjectDialogEvents.Added({
       project: { name: 'ledger', path: '/home/ana/Workspaces/ledger' },
     }),
+  ])
+})
+
+test('retries a free destination only after the original GitHub login returns', async () => {
+  const requests: Array<CloneRepository> = []
+  const inspected: Array<string> = []
+  let login = 'ana'
+
+  await run(
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(
+        dialog(
+          (request) => {
+            requests.push(request)
+
+            return Stream.fail(new WorkspaceError({ reason: 'InvalidAccount' }))
+          },
+          inspected,
+          Effect.succeed([repository('team', 'ledger')]),
+          () => false,
+          () => login,
+        ),
+        {},
+      )
+
+      login = 'ben'
+
+      yield* play.click(button('Clone and add project'))
+
+      yield* play.expect(button('Try again')).toBeDisabled()
+
+      expect(inspected).toEqual(['~/Workspaces/ledger', '~/Workspaces/ledger'])
+
+      play.root.send({ _tag: 'RetriedClone' })
+
+      expect(requests).toHaveLength(1)
+
+      login = 'ana'
+
+      play.root.send({ _tag: 'RequestedRefresh' })
+
+      yield* play.click(button('Try again'))
+    }),
+  )
+
+  expect(requests).toEqual([
+    { login: 'ana', owner: 'team', name: 'ledger', path: '~/Workspaces/ledger' },
+    { login: 'ana', owner: 'team', name: 'ledger', path: '~/Workspaces/ledger' },
   ])
 })
 
