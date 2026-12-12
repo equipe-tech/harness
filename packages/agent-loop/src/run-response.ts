@@ -40,6 +40,7 @@ export type Streaming = {
   readonly _tag: 'Streaming'
   readonly run: Run
   readonly request: ModelRequest
+  readonly pendingWorkers: ReadonlySet<ThreadId>
   readonly stop: Deferred.Deferred<void>
   readonly compactedForOverflow: boolean
   readonly withheldForRejection: boolean
@@ -177,7 +178,7 @@ export const makeResponseRunner = (
     Effect.scopedWith((toolScope) =>
       Effect.gen(function* () {
         const tools: Array<ToolFiber> = []
-        const { request, stop, startAt } = phase
+        const { request, stop, startAt, pendingWorkers } = phase
         let ended = Option.none<ResponseEnded>()
         const waits: Array<RunWait> = []
         let account = Option.getOrUndefined(request.account)
@@ -196,7 +197,13 @@ export const makeResponseRunner = (
 
         const workerCalls = () => waits.filter((wait) => wait._tag !== 'QuestionAsked')
 
-        const workerCallLimit = `One response can make at most ${taskLimit} worker calls. Make the rest after these return.`
+        const atCapacity = () =>
+          taskLimit !== undefined && pendingWorkers.size + workerCalls().length >= taskLimit
+
+        const workerCallLimit =
+          pendingWorkers.size === 0
+            ? `One response can make at most ${taskLimit} worker calls. Make the rest after these return.`
+            : `At most ${taskLimit} worker calls can be pending at once. Make the rest after these return.`
 
         const question = ({ toolCallId, arguments: args }: StagedCall) => {
           const decoded = decodeAsk(args)
@@ -234,7 +241,7 @@ export const makeResponseRunner = (
               return yield* refuse(toolCallId, decoded.failure)
             }
 
-            if (workerCalls().length === taskLimit) {
+            if (atCapacity()) {
               return yield* refuse(toolCallId, workerCallLimit)
             }
 
@@ -284,14 +291,17 @@ export const makeResponseRunner = (
 
             const { worker } = decoded.value
 
-            if (workerCalls().some((call) => call.worker === worker)) {
+            if (
+              pendingWorkers.has(worker) ||
+              workerCalls().some((call) => call.worker === worker)
+            ) {
               return yield* refuse(
                 toolCallId,
                 'A worker takes one message at a time. Send the next message after this one returns.',
               )
             }
 
-            if (workerCalls().length === taskLimit) {
+            if (atCapacity()) {
               return yield* refuse(toolCallId, workerCallLimit)
             }
 
@@ -411,11 +421,32 @@ export const makeResponseRunner = (
 
   const releaseSession = provider.releaseSession ?? (() => Effect.void)
 
+  const waitingForSiblings = (
+    { pendingWorkers, stop }: Streaming,
+    { toolsRan, ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
+  ) =>
+    pendingWorkers.size > 0 &&
+    !toolsRan &&
+    !Deferred.isDoneUnsafe(stop) &&
+    Result.isSuccess(response) &&
+    Option.exists(ended, (event) => !event.unfinished)
+
   const settleWaits = Effect.fnUntraced(function* (
-    { request, stop }: Streaming,
-    { waits, ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
+    phase: Streaming,
+    settled: Effect.Success<ReturnType<typeof streamResponse>>,
     closeCells: Effect.Effect<void>,
   ) {
+    const { request, stop } = phase
+    const { waits, ended, response } = settled
+
+    if (waitingForSiblings(phase, settled)) {
+      yield* releaseSession(request)
+
+      yield* closeCells
+
+      return true
+    }
+
     if (waits.length === 0) {
       return false
     }

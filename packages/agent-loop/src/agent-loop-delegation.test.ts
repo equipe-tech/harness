@@ -526,6 +526,13 @@ const delegateFiles = () =>
     responseEnded('ToolUse'),
   )
 
+const delegatePair = () =>
+  Stream.make(
+    toolCall('delegate', 'task-files', { task: 'Count the files.' }),
+    toolCall('delegate', 'task-tests', { task: 'Count the tests.' }),
+    responseEnded('ToolUse'),
+  )
+
 const askFolder = () =>
   Stream.make(
     toolCall('ask', 'question', {
@@ -662,6 +669,233 @@ test('gives a worker question to the coordinator and finishes the task with the 
 
       expect(projectStoppedTasks(finished, runId)).toEqual([])
       expect(finished.at(-1)).toMatchObject({ _tag: 'RunEnded', runId })
+    }),
+  )
+})
+
+test('answers a worker before its sibling returns and keeps both results on the same run', async () => {
+  const provider: ReturnType<typeof scriptedProvider> = scriptedProvider([
+    delegatePair,
+    askFolder,
+    () =>
+      Stream.make(
+        toolCall('message_worker', 'reply', {
+          worker: provider.requestAt(1).threadId,
+          text: 'src',
+        }),
+        toolCall('delegate', 'extra', { task: 'Count the lines.' }),
+        responseEnded('ToolUse'),
+      ),
+    answer('Seven files.'),
+    answer('Nine tests.'),
+    stop,
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const worker = yield* startWorker
+
+      yield* loop.run(thread)
+
+      const messaged = yield* store.read(thread)
+      const [reply, sibling] = projectPendingCalls(messaged)
+
+      expect([reply, sibling]).toMatchObject([
+        { _tag: 'WorkerMessaged', worker, toolCallId: 'reply', text: 'src' },
+        { _tag: 'TaskDelegated', toolCallId: 'task-tests' },
+      ])
+
+      expect(messaged).toContainEqual(
+        expect.objectContaining({
+          _tag: 'ToolCallFinished',
+          toolCallId: 'extra',
+          outcome: expect.objectContaining({ _tag: 'Failed' }),
+        }),
+      )
+
+      if (sibling?._tag !== 'TaskDelegated') {
+        throw new Error('Expected the second worker to keep its task.')
+      }
+
+      yield* loop.submit(worker, 'src', 'Interrupt', messageInputId(ToolCallId.make('reply')))
+
+      yield* loop.run(worker)
+
+      yield* loop.run(thread)
+
+      expect(provider.requests).toHaveLength(4)
+
+      yield* loop.submit(sibling.worker, sibling.task, 'Interrupt', taskInputId(sibling.toolCallId))
+
+      yield* loop.run(sibling.worker)
+
+      yield* loop.run(thread)
+
+      const last = provider.requestAt(5)
+
+      expect(last.runId).toBe(provider.requestAt(0).runId)
+
+      expect(last.messages.filter(({ _tag }) => _tag === 'ToolResult')).toMatchObject([
+        {
+          toolCallId: 'task-files',
+          outcome: { content: expect.stringContaining('Which folder?') },
+        },
+        {
+          toolCallId: 'task-tests',
+          outcome: { content: `Worker ${sibling.worker} finished:\n\nNine tests.` },
+        },
+        { toolCallId: 'reply', outcome: { content: `Worker ${worker} finished:\n\nSeven files.` } },
+        { toolCallId: 'extra', outcome: { _tag: 'Failed' } },
+      ])
+
+      expect((yield* store.read(thread)).at(-1)).toMatchObject({ _tag: 'RunEnded' })
+    }),
+  )
+})
+
+test('resumes an escalated worker question on user input without waiting for a busy worker', async () => {
+  const provider: ReturnType<typeof scriptedProvider> = scriptedProvider([
+    delegatePair,
+    askFolder,
+    askFolder,
+    () =>
+      Stream.make(
+        toolCall('message_worker', 'busy', { worker: sibling, text: 'Hurry up.' }),
+        toolCall('message_worker', 'reply', {
+          worker: provider.requestAt(1).threadId,
+          text: 'src',
+        }),
+        responseEnded('ToolUse'),
+      ),
+  ])
+
+  let sibling: ThreadId
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const worker = yield* startWorker
+
+      yield* loop.run(thread)
+
+      const waiting = yield* store.read(thread)
+
+      expect(projectThreadStatus(waiting, 0, false)).toMatchObject({ status: 'Waiting' })
+
+      const [running] = projectPendingCalls(waiting)
+
+      if (!running) {
+        throw new Error('Expected the second worker to keep its task.')
+      }
+
+      sibling = running.worker
+
+      yield* loop.run(thread)
+
+      expect(provider.requests).toHaveLength(3)
+
+      yield* loop.submit(thread, 'src', 'Interrupt')
+
+      yield* loop.run(thread)
+
+      const resumed = yield* store.read(thread)
+
+      expect(projectPendingCalls(resumed)).toMatchObject([
+        { _tag: 'WorkerMessaged', worker, text: 'src' },
+        { _tag: 'TaskDelegated', worker: sibling, toolCallId: 'task-tests' },
+      ])
+
+      expect(resumed).toContainEqual(
+        expect.objectContaining({
+          _tag: 'ToolCallFinished',
+          toolCallId: 'busy',
+          outcome: expect.objectContaining({ _tag: 'Failed' }),
+        }),
+      )
+
+      yield* loop.cancel(thread)
+
+      expect((yield* store.read(thread)).slice(resumed.length)).toMatchObject([
+        { _tag: 'TaskFinished', toolCallId: 'task-files' },
+        { _tag: 'ToolCallFinished', toolCallId: 'reply', outcome: { _tag: 'Cancelled' } },
+        { _tag: 'TaskFinished', toolCallId: 'task-tests' },
+        { _tag: 'ToolCallFinished', toolCallId: 'task-tests', outcome: { _tag: 'Cancelled' } },
+        { _tag: 'RunCancelled' },
+      ])
+    }),
+  )
+})
+
+test('parks after a text response instead of closing a still running sibling or repeatedly waking', async () => {
+  const provider = scriptedProvider([delegatePair, askFolder, answer('I need to check.')])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* startWorker
+
+      yield* loop.run(thread)
+
+      yield* loop.run(thread)
+
+      const parked = yield* store.read(thread)
+
+      expect(provider.requests).toHaveLength(3)
+      expect(projectPendingCalls(parked)).toMatchObject([{ toolCallId: 'task-tests' }])
+      expect(parked.at(-1)).toMatchObject({ _tag: 'ResponseEnded' })
+    }),
+  )
+})
+
+test('shows a coordinator failure and lets the user retry while a sibling is pending', async () => {
+  const provider: ReturnType<typeof scriptedProvider> = scriptedProvider([
+    delegatePair,
+    askFolder,
+    (request) =>
+      Stream.make(
+        assistantText('Checking the folder.'),
+        toolCall('message_worker', 'task-files', { worker: request.threadId, text: 'src' }),
+      ),
+    () =>
+      Stream.make(
+        toolCall('message_worker', 'reply', {
+          worker: provider.requestAt(1).threadId,
+          text: 'src',
+        }),
+        responseEnded('ToolUse'),
+      ),
+  ])
+
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const worker = yield* startWorker
+
+      yield* Effect.result(loop.run(thread))
+
+      expect(projectThreadStatus(yield* store.read(thread), 0, false)).toMatchObject({
+        status: 'Failed',
+        failure: { reason: 'DuplicateToolCall' },
+      })
+
+      yield* loop.requestContinuation(thread, InputId.make('retry'))
+
+      yield* loop.run(thread)
+
+      expect(projectPendingCalls(yield* store.read(thread))).toMatchObject([
+        { _tag: 'WorkerMessaged', worker, text: 'src' },
+        { _tag: 'TaskDelegated', toolCallId: 'task-tests' },
+      ])
     }),
   )
 })

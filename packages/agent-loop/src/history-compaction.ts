@@ -60,8 +60,14 @@ const measuredMessages = (
   events: ReadonlyArray<ThreadEvent>,
   measured: Extract<ThreadEvent, { _tag: 'ResponseEnded' }>,
   model: ModelImageInput,
+  tail: ReadonlyArray<HistoryEntry>,
 ) => {
-  const measuredEvents = events.filter(({ sequence }) => sequence <= measured.sequence)
+  const answered = tail.find(
+    (entry) => entry._tag === 'Response' && entry.response.responseId === measured.responseId,
+  )
+
+  const until = answered?.sequence ?? measured.sequence
+  const measuredEvents = events.filter(({ sequence }) => sequence < until)
 
   const context = projectRequestInput(
     modelContext(measuredEvents),
@@ -69,20 +75,9 @@ const measuredMessages = (
     withheldThrough(measuredEvents),
   )
 
-  const entries = [...context.held, ...context.tail]
+  const sent = contextMessages(context)
 
-  const index = entries.findIndex(
-    (entry) => entry._tag === 'Response' && entry.response.responseId === measured.responseId,
-  )
-
-  const answered = entries[index]
-
-  const sent =
-    answered?._tag === 'Response'
-      ? [...entries.slice(0, index).flatMap(entryMessages), answered.response]
-      : entries.flatMap(entryMessages)
-
-  return contextMessages({ summary: context.summary, held: [], tail: [] }).concat(sent)
+  return answered?._tag === 'Response' ? [...sent, answered.response] : sent
 }
 
 export const estimateContext = (
@@ -123,7 +118,7 @@ export const estimateContext = (
 
   const { input, output, cacheRead, cacheWrite } = measured.usage
   const used = input + output + cacheRead + cacheWrite
-  const sent = requestSize(measuredMessages(events, measured, model))
+  const sent = requestSize(measuredMessages(events, measured, model, context.tail))
   const textTokens = Math.max(0, used - sent.imageTokens)
   const sentCharacters = measured.promptCharacters + sent.characters
   const assumed = model.contextWindow * assumedFraction

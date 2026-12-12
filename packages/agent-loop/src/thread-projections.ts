@@ -5,7 +5,10 @@ import { Option } from 'effect'
 
 import { callKey, collectableCells, uncollectedCells } from './cell-collection.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
+import type { RetainedSessions } from './run-notes.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
+import { modelToolHistory, toolProgress } from './tool-history.ts'
+import type { ModelToolHistory } from './tool-history.ts'
 
 export type PendingInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -50,8 +53,6 @@ export type ModelContext = {
 
 type FinishedCall = Extract<ThreadEventData, { _tag: 'ToolCallFinished' }>
 
-type CallProgress = Extract<ThreadEvent, { _tag: 'ToolCallStarted' | 'ToolCallFinished' }>
-
 type ResponseDraft = {
   readonly _tag: 'ResponseDraft'
   readonly sequence: number
@@ -60,22 +61,7 @@ type ResponseDraft = {
   readonly items: Array<ResponseItem>
 }
 
-const toolProgress = (events: ReadonlyArray<ThreadEvent>) => {
-  const calls = new Map<string, CallProgress>()
-
-  for (const event of events) {
-    if (event._tag === 'ToolCallStarted' || event._tag === 'ToolCallFinished') {
-      calls.set(callKey(event.runId, event.toolCallId, event.nested?.cellId), event)
-    }
-  }
-
-  return calls
-}
-
-const responseEntry = (
-  draft: ResponseDraft,
-  calls: ReadonlyMap<string, CallProgress>,
-): HistoryEntry => {
+const responseEntry = (draft: ResponseDraft, tools: ModelToolHistory): HistoryEntry => {
   const results: Array<Extract<ModelMessage, { _tag: 'ToolResult' }>> = []
 
   for (const item of draft.items) {
@@ -83,13 +69,13 @@ const responseEntry = (
       continue
     }
 
-    const call = calls.get(callKey(draft.runId, item.toolCallId))
+    const outcome = tools.outcome(callKey(draft.runId, item.toolCallId))
 
-    if (call?._tag === 'ToolCallFinished') {
+    if (outcome) {
       const message = {
         _tag: 'ToolResult',
         toolCallId: item.toolCallId,
-        outcome: call.outcome,
+        outcome,
       } as const
 
       results.push(item.format ? { ...message, format: item.format } : message)
@@ -117,7 +103,19 @@ const inputMessage = (
         mentions: input.mentions,
       }
 
-const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<HistoryEntry> => {
+const historyNote = (
+  event: ThreadEvent,
+  sessions: RetainedSessions,
+  notice: ModelToolHistory['notice'],
+): ReturnType<typeof runNote> =>
+  event._tag === 'ToolCallFinished' && event.sequence === notice?.sequence
+    ? { runId: event.runId, message: { _tag: 'RunNote', text: notice.text } }
+    : runNote(event, sessions)
+
+const historyEntries = (
+  events: ReadonlyArray<ThreadEvent>,
+  tools: ModelToolHistory,
+): ReadonlyArray<HistoryEntry> => {
   const inputs = new Map<PendingInput['inputId'], PendingInput>()
   const responses = new Map<ResponseId, ResponseDraft>()
   const history: Array<Extract<HistoryEntry, { _tag: 'Message' }> | ResponseDraft> = []
@@ -145,7 +143,7 @@ const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<Histo
       }
     }
 
-    const note = runNote(event, sessions)
+    const note = historyNote(event, sessions, tools.notice)
 
     if (note) {
       history.push({ _tag: 'Message', sequence, runId: note.runId, message: note.message })
@@ -180,10 +178,8 @@ const historyEntries = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<Histo
     }
   }
 
-  const calls = toolProgress(events)
-
   return history.map((entry) =>
-    entry._tag === 'ResponseDraft' ? responseEntry(entry, calls) : entry,
+    entry._tag === 'ResponseDraft' ? responseEntry(entry, tools) : entry,
   )
 }
 
@@ -209,8 +205,12 @@ export const latestCompaction = (events: ReadonlyArray<ThreadEvent>) =>
     ),
   )
 
-export const heldBeforeCut = (events: ReadonlyArray<ThreadEvent>, compacting: RunId) => {
-  const owners = collectableCells(events)
+export const heldBeforeCut = (
+  events: ReadonlyArray<ThreadEvent>,
+  compacting: RunId,
+  workers = modelToolHistory(events).held,
+) => {
+  const owners = collectableCells(events).union(workers)
 
   return (entry: HistoryEntry) =>
     entry._tag === 'Response'
@@ -224,14 +224,15 @@ export const modelContext = (
   events: ReadonlyArray<ThreadEvent>,
   cut: Option.Option<HistoryCut> = latestCompaction(events),
 ): ModelContext => {
-  const entries = historyEntries(events)
+  const tools = modelToolHistory(events)
+  const entries = historyEntries(events, tools)
 
   if (Option.isNone(cut)) {
     return { summary: Option.none(), held: [], tail: entries }
   }
 
   const { firstKept, summary, runId } = cut.value
-  const held = heldBeforeCut(events, runId)
+  const held = heldBeforeCut(events, runId, tools.held)
 
   return {
     summary: Option.some(summary),

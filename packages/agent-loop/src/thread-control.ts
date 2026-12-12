@@ -24,6 +24,11 @@ export type ThreadControl = {
 
 export const idle: Idle = { _tag: 'Idle' }
 
+export const pendingInterrupt = ({ phase }: ThreadControl, run: Run) =>
+  'stop' in phase && phase.run.id === run.id && !Deferred.isDoneUnsafe(phase.stop)
+    ? phase.stop
+    : run.cancel
+
 export const interruptResponse = (control: ThreadControl) =>
   'stop' in control.phase ? Deferred.succeed(control.phase.stop, undefined) : Effect.void
 
