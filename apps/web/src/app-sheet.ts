@@ -46,7 +46,7 @@ import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isAtTimelineEnd } from './workspace/timeline-scroll.ts'
-import { turnPreviews } from './workspace/turns.ts'
+import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
 import { zenProgress, zenTranscript } from './workspace/zen-timeline.ts'
@@ -251,10 +251,15 @@ const questionArea = (
     )
 }
 
-const turnNavigator = (h: H, thread: ThreadDetail, display: Preferences['workDisplay']) => {
-  const turns = turnPreviews(display === 'Zen' ? zenTranscript(thread.timeline) : thread.timeline)
+const turnNavigator = (
+  h: H,
+  timeline: ThreadDetail['timeline'],
+  id: ThreadId,
+  display: Preferences['workDisplay'],
+) => {
+  const turns = turnPreviews(display === 'Zen' ? zenTranscript(timeline) : timeline)
 
-  return turns.length > 1 && TurnNavigator(h, { key: `turns-${thread.id}`, props: { turns } })
+  return TurnNavigator(h, { key: `turns-${id}`, props: { turns } })
 }
 
 const isLive = (workspace: WorkspaceResult) =>
@@ -353,7 +358,8 @@ const threadView = (
 
   return [
     conversation(h, data, isLive(workspace) && !covered, workers, state.preferences.workDisplay),
-    turnNavigator(h, data, state.preferences.workDisplay),
+    hasMultipleTurns(data.timeline) &&
+      h.lazy(turnNavigator, data.timeline, data.id, state.preferences.workDisplay),
     area.onMount(InsetTimeline()),
   ]
 }

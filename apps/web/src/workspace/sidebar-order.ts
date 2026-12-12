@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
+import type { ArchiveChange } from './components/ThreadArchive.ts'
 import { isArchived, isWorker, pinnedFirst } from './thread-summary.ts'
 
 export const ThreadStep = Schema.Literals(['Previous', 'Next'])
@@ -12,6 +13,7 @@ type SidebarOrderState = {
   readonly view: 'Threads' | 'Activity' | 'Archived'
   readonly collapsed: ReadonlyArray<string>
   readonly search: string | null
+  readonly archives?: Readonly<Record<string, ArchiveChange>>
 }
 
 const statuses: ReadonlyArray<ThreadSummary['status']> = [
@@ -22,14 +24,31 @@ const statuses: ReadonlyArray<ThreadSummary['status']> = [
   'Idle',
 ]
 
-export const sidebarLists = ({ threads }: Workspace) => {
-  const coordinators = threads.filter((thread) => !isWorker(thread))
+export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState['archives']) => {
+  const live: Array<ThreadSummary> = []
+  const archived: Array<ThreadSummary> = []
+
+  for (const thread of threads) {
+    if (isWorker(thread)) {
+      continue
+    }
+
+    const target = archives?.[thread.id]?.target
+
+    if (isArchived(thread) && target === 'Active') {
+      const { archivedAt: _, ...restored } = thread
+
+      live.push(restored)
+    } else if (isArchived(thread)) {
+      archived.push(thread)
+    } else if (target !== 'Archived') {
+      live.push(thread)
+    }
+  }
 
   return {
-    live: coordinators.filter((thread) => !isArchived(thread)),
-    archived: coordinators
-      .filter(isArchived)
-      .toSorted((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0)),
+    live,
+    archived: archived.sort((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0)),
   }
 }
 
@@ -66,7 +85,7 @@ export const searchMatches = (threads: ReadonlyArray<ThreadSummary>, value: stri
 }
 
 export const sidebarOrder = (workspace: Workspace, state: SidebarOrderState) => {
-  const { live, archived } = sidebarLists(workspace)
+  const { live, archived } = sidebarLists(workspace, state.archives)
 
   if (state.search !== null) {
     return searchMatches(live, state.search)

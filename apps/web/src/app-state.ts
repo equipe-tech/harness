@@ -17,9 +17,9 @@ import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
 import { ImageKey, PickedImages } from './workspace/attachment-draft.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import {
-  ArchiveAdvance,
   ArchiveChange,
   ArchiveNotice,
+  ArchiveRecovery,
 } from './workspace/components/ThreadArchive.ts'
 import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
@@ -36,6 +36,8 @@ import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   PickedThread: { id: ThreadId },
+  HoveredThread: { id: Schema.NullOr(ThreadId) },
+  ExpiredPreviousThread: { id: ThreadId },
   RestoredThreadFromHistory: { id: Schema.NullOr(ThreadId) },
   SteppedThread: { step: ThreadStep },
   StartedChat: { project: Schema.optionalKey(Schema.NonEmptyString) },
@@ -100,10 +102,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
   ChangedSettingsSave: { id: ThreadId, ...SettingsSave.fields },
   RequestedArchive: { id: ThreadId },
-  ArchivedThread: { id: ThreadId, worktree: WorktreeOutcome },
+  ArchivedThread: { id: ThreadId, worktree: WorktreeOutcome, sequence: Schema.Natural },
   RequestedUnarchive: { id: ThreadId },
   UnarchivedThread: { id: ThreadId },
   FailedArchiveChange: { id: ThreadId, reason: WorkspaceError.fields.reason },
+  ReflectedArchives: {},
   RequestedArchiveUndo: {},
   ElapsedArchiveNotice: { sequence: Schema.Natural },
   ChangedThreadOptions: { open: Schema.Boolean },
@@ -157,6 +160,8 @@ export const AppModel = Schema.Struct({
   view: SidebarView,
   sidebarNow: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(ThreadId),
+  hoveredThread: Schema.NullOr(ThreadId),
+  previousThread: Schema.NullOr(ThreadId),
   created: Schema.NullOr(ThreadId),
   collapsed: Schema.Array(Schema.String),
   search: Schema.NullOr(Schema.String),
@@ -179,7 +184,9 @@ export const AppModel = Schema.Struct({
   settingsSaves: Schema.Record(Schema.String, SettingsSave),
   modelMenu: Schema.NullOr(ThreadId),
   archives: Schema.Record(Schema.String, ArchiveChange),
-  archiveAdvance: Schema.NullOr(ArchiveAdvance),
+  archiveRecovery: Schema.NullOr(ArchiveRecovery),
+  archiveSequence: Schema.Natural,
+  lastArchiveSuccess: Schema.Natural,
   archiveNotice: Schema.NullOr(ArchiveNotice),
   threadOptions: Schema.Boolean,
   deletion: Schema.NullOr(DeletionPrompt),
@@ -205,6 +212,8 @@ export const initialModel = (
   view: 'Threads',
   sidebarNow: null,
   selected: null,
+  hoveredThread: null,
+  previousThread: null,
   created: null,
   collapsed: [],
   search: null,
@@ -227,7 +236,9 @@ export const initialModel = (
   settingsSaves: {},
   modelMenu: null,
   archives: {},
-  archiveAdvance: null,
+  archiveRecovery: null,
+  archiveSequence: 0,
+  lastArchiveSuccess: 0,
   archiveNotice: null,
   threadOptions: false,
   deletion: null,

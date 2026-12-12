@@ -35,15 +35,25 @@ export class UnarchiveThread extends Command.Service<UnarchiveThread>()(
   )
 }
 
+const ArchiveTarget = Schema.NullOr(Schema.Literals(['Archived', 'Active']))
+
 export const ArchiveChange = Schema.Struct({
   sending: Schema.Boolean,
+  target: ArchiveTarget,
+  previousTarget: ArchiveTarget,
   worktree: Schema.NullOr(WorktreeOutcome),
   error: Schema.NullOr(WorkspaceError.fields.reason),
 })
 
 export type ArchiveChange = typeof ArchiveChange.Type
 
-export const idleArchiveChange: ArchiveChange = { sending: false, worktree: null, error: null }
+export const idleArchiveChange: ArchiveChange = {
+  sending: false,
+  target: null,
+  previousTarget: null,
+  worktree: null,
+  error: null,
+}
 
 export const changedArchive = (
   archives: Readonly<Record<string, ArchiveChange>>,
@@ -51,19 +61,35 @@ export const changedArchive = (
   change: Partial<ArchiveChange>,
 ) => ({ ...archives, [id]: { ...(archives[id] ?? idleArchiveChange), ...change } })
 
+export const startedArchiveChange = (
+  archives: Readonly<Record<string, ArchiveChange>>,
+  id: ThreadId,
+  target: NonNullable<ArchiveChange['target']>,
+): Readonly<Record<string, ArchiveChange>> | undefined => {
+  const current = archives[id] ?? idleArchiveChange
+
+  return current.sending || current.target === target
+    ? undefined
+    : changedArchive(archives, id, {
+        sending: true,
+        target,
+        previousTarget: current.target,
+        worktree: target === 'Archived' ? null : current.worktree,
+        error: null,
+      })
+}
+
 export const withoutArchiveError = (
   archives: Readonly<Record<string, ArchiveChange>>,
   id: ThreadId,
 ) =>
   (archives[id]?.error ?? null) === null ? archives : changedArchive(archives, id, { error: null })
 
-export const ArchiveAdvance = Schema.Struct({
+export const ArchiveRecovery = Schema.Struct({
   id: ThreadId,
-  project: Schema.NonEmptyString,
-  next: Schema.NullOr(ThreadId),
+  advanced: Schema.Boolean,
+  destination: Schema.NullOr(ThreadId),
 })
-
-export type ArchiveAdvance = typeof ArchiveAdvance.Type
 
 export const ArchiveNotice = Schema.Struct({
   id: ThreadId,

@@ -77,12 +77,18 @@ export const cancelledResize = (panel: WorkerPanel): WorkerPanel =>
   panel.resize === null ? panel : { ...panel, width: panel.resize.width, resize: null }
 
 export const workersOf = (workspace: Workspace, coordinator: ThreadDetail) => {
-  const order = coordinator.workers ?? []
-  const rank = (id: ThreadId) => (order.includes(id) ? order.indexOf(id) : order.length)
+  const workers = workspace.threads.filter((thread) => thread.coordinator === coordinator.id)
+  const order = coordinator.workers
 
-  return workspace.threads
-    .filter((thread) => thread.coordinator === coordinator.id)
-    .toSorted((left, right) => rank(left.id) - rank(right.id))
+  if (workers.length < 2 || order === undefined) {
+    return workers
+  }
+
+  const ranks = new Map(order.map((id, rank) => [id, rank]))
+
+  return workers.sort(
+    (left, right) => (ranks.get(left.id) ?? order.length) - (ranks.get(right.id) ?? order.length),
+  )
 }
 
 export const isActiveWorker = ({ status }: ThreadSummary) =>

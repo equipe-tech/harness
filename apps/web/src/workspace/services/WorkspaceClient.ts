@@ -12,7 +12,7 @@ import {
   workspaceRpcPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Redacted, Schedule, Stream } from 'effect'
+import { Context, Effect, Equal, Layer, Redacted, Schedule, Stream } from 'effect'
 import type { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
@@ -41,9 +41,44 @@ export class WorkspaceClient extends Context.Service<WorkspaceClient, Client>()(
 
 const watchClient = RpcClient.make(WorkspaceLiveRpc)
 
+const workspaceSnapshot = (previous: Workspace | undefined, next: Workspace) => {
+  if (previous === undefined) {
+    return next
+  }
+
+  const rows = new Map(previous.threads.map((row) => [row.id, row]))
+
+  return {
+    ...next,
+    threads: next.threads.map((row) => {
+      const current = rows.get(row.id)
+
+      return current !== undefined && Equal.equals(current, row) ? current : row
+    }),
+  }
+}
+
+const threadSnapshot = (previous: ThreadDetail | undefined, next: ThreadDetail) => {
+  if (previous?.id !== next.id) {
+    return next
+  }
+
+  const timeline = next.timeline.map((entry, index) => {
+    const current = previous.timeline[index]
+
+    return current !== undefined && Equal.equals(current, entry) ? current : entry
+  })
+
+  const unchanged =
+    timeline.length === previous.timeline.length &&
+    timeline.every((entry, index) => entry === previous.timeline[index])
+
+  return { ...next, timeline: unchanged ? previous.timeline : timeline }
+}
+
 export const applyThreadFrame = (thread: ThreadDetail | undefined, frame: ThreadFrame) => {
   if (frame._tag === 'Detail') {
-    return frame.thread
+    return threadSnapshot(thread, frame.thread)
   }
 
   if (thread === undefined) {
@@ -138,7 +173,10 @@ export const workspaceWatches = (
   return Layer.mergeAll(
     Layer.succeed(
       WorkspaceWatch,
-      watch((client, headers) => client.WatchWorkspace(undefined, { headers })),
+      watch((client, headers) => client.WatchWorkspace(undefined, { headers })).pipe(
+        Stream.scan((): Workspace | undefined => undefined, workspaceSnapshot),
+        Stream.filter((workspace) => workspace !== undefined),
+      ),
     ),
     Layer.succeed(AccountSignInStream, (provider) =>
       open((client, headers) => client.AddAccount({ provider }, { headers })),

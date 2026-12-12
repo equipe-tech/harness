@@ -3,7 +3,12 @@ import { expect, test } from 'bun:test'
 import type { InputId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
-import type { SubmitThreadInput, ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import type {
+  SubmitThreadInput,
+  ThreadDetail,
+  Workspace,
+  WorktreeOutcome,
+} from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
@@ -54,6 +59,7 @@ const workspaceRequests = RpcGroup.make(
       rpc._tag === 'GetNewChat' ||
       rpc._tag === 'GetProjectCheckout' ||
       rpc._tag === 'SubmitThreadInput' ||
+      rpc._tag === 'ArchiveThread' ||
       rpc._tag === 'CreateThread',
   ),
 )
@@ -74,6 +80,7 @@ const app = (
     watchThread = () => liveValue(snapshot),
     create = unavailable,
     submit = unavailable,
+    archive = unavailable,
     store = KeyValueStore.layerMemory,
   }: {
     readonly preview?: boolean
@@ -81,6 +88,7 @@ const app = (
     readonly watchThread?: ThreadWatch['Service']
     readonly create?: () => Effect.Effect<ThreadId, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
+    readonly archive?: () => Effect.Effect<WorktreeOutcome, WorkspaceError>
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
@@ -135,6 +143,7 @@ const app = (
           Effect.succeed({ project, current: null, branches: [], worktrees: [] }),
         CreateThread: create,
         SubmitThreadInput: submit,
+        ArchiveThread: archive,
       }),
       Layer.succeed(WorkspaceAccess, (next) => next),
       RpcSerialization.layerJson,
@@ -183,6 +192,76 @@ test('shows saved work while acknowledging it is still pending', async () => {
     expect(yield* Deferred.await(received)).toEqual({ id, sequence: 12 })
 
     yield* Deferred.succeed(release, undefined)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('opens the prepared successor before archive completes without reading it ahead of the user', async () => {
+  const other: ThreadDetail = {
+    ...snapshot,
+    id: ThreadId.make('next-thread'),
+    title: 'Prepare next release',
+    timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: 'Ready.', sentAt: null }],
+  }
+
+  await Effect.gen(function* () {
+    const result = yield* Deferred.make<WorktreeOutcome>()
+    const released = yield* Deferred.make<void>()
+    const prepared = yield* Deferred.make<void>()
+    const read: Array<ThreadId> = []
+
+    const play = yield* HtmlPlay.make(
+      app(
+        ({ id: seen }) =>
+          Effect.sync(() => {
+            read.push(seen)
+          }),
+        {
+          workspace: liveValue({ threads: [snapshot, other], preview: false }),
+          watchThread: (thread) =>
+            thread === id
+              ? liveValue(snapshot).pipe(Stream.ensuring(Deferred.succeed(released, undefined)))
+              : Stream.unwrap(
+                  Effect.map(Deferred.succeed(prepared, undefined), (first) =>
+                    first ? liveValue(other) : Stream.never,
+                  ),
+                ),
+          archive: () => Deferred.await(result),
+        },
+      ),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    const selectedRow = Locator.make('current thread row', (root) =>
+      Locator.tag('li')
+        .all(root)
+        .filter((row) => Locator.attr('aria-current', 'true').all(row).length > 0),
+    )
+
+    yield* play.fire(selectedRow, 'pointerenter', { pointerType: 'mouse' })
+
+    yield* TestClock.adjust('1 second')
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(read).toEqual([id])
+    expect(yield* Deferred.isDone(prepared)).toBe(true)
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Archive Check mounted thread' }))
+
+    yield* play.expect(transcript).toHaveText('Ready.')
+
+    expect(read).toEqual([id, other.id])
+    expect(yield* Deferred.isDone(released)).toBe(false)
+
+    yield* Deferred.succeed(result, { _tag: 'None' })
+
+    yield* TestClock.adjust('20 seconds')
+
+    yield* play.expect(transcript).toHaveText('Ready.')
+
+    expect(yield* Deferred.isDone(released)).toBe(true)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 

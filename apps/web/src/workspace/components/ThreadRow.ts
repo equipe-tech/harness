@@ -25,6 +25,7 @@ export type ThreadRowState = {
 
 export type ThreadRowActions<M> = {
   readonly pickedThread: (id: ThreadId) => M
+  readonly hoveredThread: (id: ThreadId | null) => M
   readonly archivedThread: ((id: ThreadId) => M) | false
   readonly unarchivedThread: ((id: ThreadId) => M) | false
   readonly deletedThread: ((id: ThreadId) => M) | false
@@ -35,10 +36,8 @@ export type ThreadRowActions<M> = {
   readonly cancelledThreadRename: M
 }
 
-const rowAge = <M>(h: Html.H<M>, thread: ThreadSummary, now: number | null) =>
-  thread.lastActivityAt !== null &&
-  now !== null &&
-  h.span.class('row-age').children(activityAge(thread.lastActivityAt, now))
+const rowAge = (thread: ThreadSummary, now: number | null) =>
+  thread.lastActivityAt !== null && now !== null ? activityAge(thread.lastActivityAt, now) : null
 
 const avatar = <M>(h: Html.H<M>, thread: ThreadSummary) =>
   h.span
@@ -71,12 +70,11 @@ const archiveButton = <M>(h: Html.H<M>, thread: ThreadSummary, actions: ThreadRo
 const rowActions = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
-  state: ThreadRowState,
+  menu: ThreadMenu | null,
   actions: ThreadRowActions<M>,
 ) => {
   const archive = archiveButton(h, thread, actions)
   const changedMenu = actions.changedThreadMenu
-  const menu = state.threadMenu?.id === thread.id ? state.threadMenu : null
 
   const options =
     changedMenu !== false &&
@@ -127,35 +125,36 @@ const renameRow = <M>(
       ),
     )
 
-const actionFailure = <M>(
-  h: Html.H<M>,
-  thread: ThreadSummary,
-  failure: ThreadActionFailure | null,
-) =>
-  failure?.id === thread.id &&
+const actionFailure = <M>(h: Html.H<M>, failure: ThreadActionFailure | null) =>
+  failure !== null &&
   h.p.class('thread-row-error').attr('role', 'alert').children(threadActionFailureText(failure))
 
-export const threadRow = <M>(
+const listedRow = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
-  state: ThreadRowState,
   actions: ThreadRowActions<M>,
   tree: boolean,
+  selected: boolean,
+  age: string | null,
+  menu: ThreadMenu | null,
+  failure: ThreadActionFailure | null,
 ) => {
-  if (state.threadRename?.target === thread.id) {
-    return renameRow(h, thread, state.threadRename, actions, tree)
-  }
+  const time = age !== null && h.span.class('row-age').children(age)
 
   return h.li
     .key(thread.id)
     .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
-    .attr('data-menu-open', state.threadMenu?.id === thread.id ? '' : undefined)
+    .attr('data-menu-open', menu !== null ? '' : undefined)
+    .on('pointerenter', ({ pointerType }) =>
+      pointerType === 'mouse' ? actions.hoveredThread(thread.id) : undefined,
+    )
+    .on('pointerleave', actions.hoveredThread(null))
     .children(
       h.button
         .class('thread-row')
         .attrs({
           type: 'button',
-          'aria-current': state.selected === thread.id ? 'true' : 'false',
+          'aria-current': selected ? 'true' : 'false',
           'data-status': thread.status,
           title: `${thread.title} (${thread.projectName}, ${threadStatusLabel[thread.status]})`,
         })
@@ -165,14 +164,30 @@ export const threadRow = <M>(
           providerIcon(h, thread.provider),
           h.span.class('thread-title').children(thread.title),
           ...(tree
-            ? [
-                thread.status === 'Idle'
-                  ? rowAge(h, thread, state.sidebarNow)
-                  : threadStatus(h, thread.status),
-              ]
-            : [rowAge(h, thread, state.sidebarNow), avatar(h, thread)]),
+            ? [thread.status === 'Idle' ? time : threadStatus(h, thread.status)]
+            : [time, avatar(h, thread)]),
         ),
-      rowActions(h, thread, state, actions),
-      actionFailure(h, thread, state.threadActionFailure),
+      rowActions(h, thread, menu, actions),
+      actionFailure(h, failure),
     )
 }
+
+export const threadRow = <M>(
+  h: Html.H<M>,
+  thread: ThreadSummary,
+  state: ThreadRowState,
+  actions: ThreadRowActions<M>,
+  tree: boolean,
+) =>
+  state.threadRename?.target === thread.id
+    ? renameRow(h, thread, state.threadRename, actions, tree)
+    : h.lazy(
+        listedRow<M>,
+        thread,
+        actions,
+        tree,
+        state.selected === thread.id,
+        tree && thread.status !== 'Idle' ? null : rowAge(thread, state.sidebarNow),
+        state.threadMenu?.id === thread.id ? state.threadMenu : null,
+        state.threadActionFailure?.id === thread.id ? state.threadActionFailure : null,
+      )

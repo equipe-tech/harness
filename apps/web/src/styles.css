@@ -2587,6 +2587,12 @@ textarea:focus-visible {
   width: min(100%, var(--conversation));
   margin-inline: auto;
   padding: var(--space-8) var(--space-4) var(--space-6);
+  animation: reveal-loading 0s 150ms backwards;
+}
+@keyframes reveal-loading {
+  from {
+    opacity: 0;
+  }
 }
 .timeline-loading span {
   height: var(--space-4);

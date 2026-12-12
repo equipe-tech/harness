@@ -178,6 +178,14 @@ export const liveSidebar = (
   }
 
   const { id, status, lastActivityAt } = thread.value
+  const current = workspace.threads.find((entry) => entry.id === id)
+
+  if (
+    current === undefined ||
+    (current.status === status && current.lastActivityAt === lastActivityAt)
+  ) {
+    return workspace
+  }
 
   return {
     ...workspace,

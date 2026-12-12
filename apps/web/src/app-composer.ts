@@ -5,14 +5,14 @@ import { Command } from 'effect/ui'
 import { threadCommandContext, threadCommands } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
-import { shownThread } from './app-queries.ts'
+import { selectedId, shownThread } from './app-queries.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
-import { archiveAdvance } from './app-thread-navigation.ts'
+import { archiveAdvance, archiveRecovery, pickedThread } from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
 import {
   ArchiveThread,
-  changedArchive,
+  startedArchiveChange,
   withoutArchiveError,
 } from './workspace/components/ThreadArchive.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
@@ -139,6 +139,9 @@ export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open
 export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
   $.evolve({
     composing: true,
+    previousThread: shownThread($.queries.thread),
+    hoveredThread: null,
+    archiveRecovery: null,
     chatProject: project ?? null,
     chatStart: (start) => (project === undefined ? start : start + 1),
     panelOpen: false,
@@ -170,25 +173,50 @@ export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =
       ),
 )
 
-export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) =>
-  $.model.archives[id]?.sending === true
-    ? $.evolve({ threadOptions: false, threadMenu: null })
-    : $.evolve({
-        selected: (selected) => selected ?? shownThread($.queries.thread),
+export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) => {
+  const archives = startedArchiveChange($.model.archives, id, 'Archived')
+
+  if (archives === undefined) {
+    return $.evolve({ threadOptions: false, threadMenu: null })
+  }
+
+  const advance = archiveAdvance($.queries, $.model, $.props.selected, id)
+  const sequence = $.model.archiveSequence + 1
+
+  return $.combine(
+    ($) =>
+      $.evolve({
+        selected:
+          selectedId($.queries.workspace, $.model, $.props.selected) ??
+          $.model.selected ??
+          shownThread($.queries.thread),
         threadOptions: false,
         threadMenu: null,
-        archives: (archives) =>
-          changedArchive(archives, id, { sending: true, worktree: null, error: null }),
-        archiveAdvance: (plan) => archiveAdvance($.queries, $.model, $.props.selected, id) ?? plan,
+        archiveSequence: sequence,
+        archives,
       }).run(
         ArchiveThread.make({ id }).pipe(
           Command.match({
-            onSuccess: (worktree) => AppMessage.ArchivedThread({ id, worktree }),
+            onSuccess: (worktree) => AppMessage.ArchivedThread({ id, worktree, sequence }),
             onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
           }),
         ),
       ),
-)
+    ($) => {
+      if (advance === undefined) {
+        return $.model
+      }
+
+      return advance.next === null
+        ? startedChat($, AppMessage.StartedChat({ project: advance.project }))
+        : pickedThread($, AppMessage.PickedThread({ id: advance.next }))
+    },
+    ($) =>
+      $.evolve({
+        archiveRecovery: archiveRecovery($, id, advance === undefined ? 'InPlace' : 'Advance'),
+      }),
+  )
+})
 
 const commandStep = ($: Update, message: ThreadCommandMessage) => {
   switch (message._tag) {
