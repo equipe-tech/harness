@@ -153,6 +153,44 @@ test('delivers stdin, polls only unread output, and collects the final exit once
     )
   }))
 
+test('rejects input without stdin streaming but still polls and collects the interrupted command', () =>
+  withDirectory(async (cwd) => {
+    await run(
+      Effect.gen(function* () {
+        const sessions = yield* CommandSessions
+        const working = { ...context, workingDirectory: cwd }
+
+        const launched = yield* sessions.exec(
+          {
+            ...shell,
+            cmd: `mkfifo gate && exec 3<>gate; trap 'exit 17' INT; : > ready; read line <&3`,
+          },
+          working,
+          stopAt(marker(cwd, 'ready')),
+        )
+
+        const session_id = sessionId(launched)
+
+        const rejected = yield* Effect.flip(
+          sessions.write({ session_id, chars: 'text\n' }, working),
+        )
+
+        expect(rejected._tag).toBe('ToolFailure')
+
+        const polled = yield* sessions.write({ session_id }, working, stopNow)
+
+        expect(polled).toMatchObject({ _tag: 'Running', sessionId: session_id })
+
+        const exited = yield* sessions.write(
+          { session_id, chars: '\u0003', yield_time_ms: 30_000 },
+          working,
+        )
+
+        expect(exited).toMatchObject({ _tag: 'Exited', exitCode: 17 })
+      }),
+    )
+  }))
+
 test('pty supports terminal programs and returns their process exit', () =>
   withDirectory(async (cwd) => {
     await run(
