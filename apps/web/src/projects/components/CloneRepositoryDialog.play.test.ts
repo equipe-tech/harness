@@ -211,7 +211,7 @@ test('checks the last typed clone path and keeps it when reselecting the same re
   )
 
   expect(inspected).toEqual(['~/Workspaces/ledger', '/work/ledger'])
-  expect(requests).toEqual([{ name: 'ledger', owner: 'ana', path: '/work/ledger' }])
+  expect(requests).toEqual([{ login: 'ana', name: 'ledger', owner: 'ana', path: '/work/ledger' }])
 })
 
 test('does not reuse the old inspection when an edited path is restored during debounce', async () => {
@@ -320,7 +320,9 @@ test('clones the selected repository into the default folder and reports the add
     }),
   )
 
-  expect(requests).toEqual([{ owner: 'ana', name: 'ledger', path: '~/Workspaces/ledger' }])
+  expect(requests).toEqual([
+    { login: 'ana', owner: 'ana', name: 'ledger', path: '~/Workspaces/ledger' },
+  ])
 
   expect(emitted).toEqual([
     ProjectDialogEvents.Added({

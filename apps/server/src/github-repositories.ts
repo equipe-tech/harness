@@ -10,13 +10,24 @@ import type {
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectChoice } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Clock, Context, Effect, FileSystem, Layer, Option, Queue, Schema, Stream } from 'effect'
-import { ChildProcessSpawner } from 'effect/process'
+import {
+  Clock,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Queue,
+  Redacted,
+  Schema,
+  Stream,
+} from 'effect'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
 import { cloneFailure, cloneStep, splitOutput } from './git-clone-output.ts'
-import { gh, gitHubRemote, gitHubSession } from './github-cli.ts'
+import { gh, gitHubHost, gitHubRemote, gitHubSession } from './github-cli.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -24,6 +35,17 @@ import { unavailable } from './workspace-unavailable.ts'
 const pageSize = 100
 
 const pageLimit = 5
+
+const cloneCredentials = ChildProcess.setEnv({
+  GIT_ALLOW_PROTOCOL: 'https',
+  GIT_CONFIG_COUNT: '3',
+  GIT_CONFIG_KEY_0: `http.https://${gitHubHost}/.extraHeader`,
+  GIT_CONFIG_VALUE_0: '',
+  GIT_CONFIG_KEY_1: `credential.https://${gitHubHost}.helper`,
+  GIT_CONFIG_VALUE_1: '',
+  GIT_CONFIG_KEY_2: `credential.https://${gitHubHost}.helper`,
+  GIT_CONFIG_VALUE_2: '!gh auth git-credential',
+})
 
 const RepositoryPage = Schema.Array(
   Schema.Struct({
@@ -203,6 +225,7 @@ export class GitHubRepositories extends Context.Service<
 
         const runClone = (
           request: CloneRepository,
+          token: Redacted.Redacted<string>,
           target: string,
           queue: Queue.Enqueue<CloneProgress, WorkspaceError>,
         ) =>
@@ -214,10 +237,17 @@ export class GitHubRepositories extends Context.Service<
             const child = yield* spawner.spawn(
               gh(
                 command,
-                ['repo', 'clone', `${request.owner}/${request.name}`, target, '--', '--progress'],
+                [
+                  'repo',
+                  'clone',
+                  `https://${gitHubHost}/${request.owner}/${request.name}.git`,
+                  target,
+                  '--',
+                  '--progress',
+                ],
                 'stderr',
-                { processGroup: true },
-              ),
+                { processGroup: true, token },
+              ).pipe(cloneCredentials),
             )
 
             const report = (line: string) =>
@@ -255,17 +285,24 @@ export class GitHubRepositories extends Context.Service<
 
             const code = yield* child.exitCode
 
-            return code === 0 ? Option.none() : Option.some(cloneFailure(lines))
+            return code === 0
+              ? Option.none()
+              : Option.some(
+                  cloneFailure(
+                    lines.map((line) => line.replaceAll(Redacted.value(token), '[redacted]')),
+                  ),
+                )
           }).pipe(Effect.scoped, Effect.mapError(unavailable))
 
         const clone = (request: CloneRepository) =>
           Stream.callback<CloneProgress, WorkspaceError>((queue) =>
             Effect.gen(function* () {
+              const { token } = yield* session(request.login)
               const target = expandPath(request.path, home)
 
               const staging = yield* stageFolder(fs, target)
 
-              const outcome = yield* runClone(request, staging, queue).pipe(
+              const outcome = yield* runClone(request, token, staging, queue).pipe(
                 Effect.flatMap((message): Effect.Effect<CloneOutcome, WorkspaceError> =>
                   Option.isSome(message)
                     ? Effect.succeed({ _tag: 'Failed', message: message.value })

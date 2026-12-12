@@ -35,6 +35,7 @@ case "$1" in
       *) exit 1 ;;
     esac
     if [ "$4" = user ]; then
+      if [ -f "$dir/switch" ]; then echo fixture-ben > "$dir/active"; fi
       printf '{"login":"%s"}' "$login"
       exit 0
     fi
@@ -49,6 +50,9 @@ case "$1" in
     if [ -f "$dir/$resource-$page.json" ]; then cat "$dir/$resource-$page.json"; else cat "$dir/$resource.json"; fi
     ;;
   repo)
+    [ "$GH_TOKEN" = fixture-ana ] && [ "$GIT_ALLOW_PROTOCOL" = https ] || exit 1
+    [ "$3" = https://github.com/octocat/ledger.git ] || exit 1
+    case "$*" in *fixture-ana*) exit 1 ;; esac
     target="$4"
     if [ -f "$dir/hang" ]; then
       sleep 30 &
@@ -58,6 +62,10 @@ case "$1" in
     printf 'Receiving objects:  10%% (1/10)\\rReceiving objects:  60%% (6/10)\\r' >&2
     printf 'Receiving objects: 100%% (10/10), done.\\n' >&2
     if [ -f "$dir/hang" ]; then wait; fi
+    if [ -f "$dir/diagnostic" ]; then
+      printf 'fatal: rejected fixture-ana\\n' >&2
+      exit 1
+    fi
     if [ -f "$dir/fail" ]; then
       printf 'remote: Repository not found.\\nfatal: repository not found\\n' >&2
       exit 128
@@ -180,7 +188,9 @@ const cloneLedger = (path: string) =>
   Effect.gen(function* () {
     const repositories = yield* GitHubRepositories
 
-    return yield* Stream.runCollect(repositories.clone({ owner: 'octocat', name: 'ledger', path }))
+    return yield* Stream.runCollect(
+      repositories.clone({ login: 'ana', owner: 'octocat', name: 'ledger', path }),
+    )
   }).pipe(Effect.match({ onSuccess: (events) => events, onFailure: ({ reason }) => reason }))
 
 const page = (count: number, prefix: string) =>
@@ -238,8 +248,30 @@ test('rejects a different active credential before fetching private lists', asyn
   expect(reasons).toEqual(['InvalidAccount', 'InvalidAccount'])
 })
 
-test('clones into a new folder with progress and adds it as a project', async () => {
-  const observed = await withRepositories({}, (directory) =>
+test('rejects an account switch before reserving the clone destination', async () => {
+  const result = await withRepositories({ active: 'fixture-ben' }, (directory) =>
+    Effect.gen(function* () {
+      const work = join(directory, 'work')
+      const reason = yield* cloneLedger(join(work, 'ledger'))
+
+      return { reason, reserved: yield* Effect.promise(() => exists(work)) }
+    }),
+  )
+
+  expect(result).toEqual({ reason: 'InvalidAccount', reserved: false })
+})
+
+test('keeps the verified credential out of clone failure events', async () => {
+  const events = await withRepositories({ diagnostic: '' }, (directory) =>
+    cloneLedger(join(directory, 'ledger')),
+  )
+
+  expect(events).toContainEqual(expect.objectContaining({ _tag: 'Failed', left: false }))
+  expect(JSON.stringify(events)).not.toContain('fixture-ana')
+})
+
+test('clones with the verified credential after a switch and adds the checkout as a project', async () => {
+  const observed = await withRepositories({ switch: '' }, (directory) =>
     Effect.gen(function* () {
       const target = join(directory, 'work', 'ledger')
       const events = yield* cloneLedger(target)
@@ -316,7 +348,9 @@ test('stops gh and its git child and removes the partial folder when the client 
       const repositories = yield* GitHubRepositories
 
       const first = yield* Stream.runCollect(
-        repositories.clone({ owner: 'octocat', name: 'ledger', path: target }).pipe(Stream.take(1)),
+        repositories
+          .clone({ login: 'ana', owner: 'octocat', name: 'ledger', path: target })
+          .pipe(Stream.take(1)),
       )
 
       const child = Number(yield* Effect.promise(() => readFile(join(directory, 'child'), 'utf8')))

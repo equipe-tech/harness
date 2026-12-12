@@ -87,8 +87,8 @@ const startSignIn = ConnectGitHub.make().pipe(
   }),
 )
 
-const startClone = (job: CloneJob) =>
-  StartClone.make({ owner: job.owner, name: job.name, path: job.path }).pipe(
+const startClone = ({ login, owner, name, path }: CloneJob) =>
+  StartClone.make({ login, owner, name, path }).pipe(
     Command.match({
       onSuccess: (event) => CloneMessage.Progressed({ event }),
       onFailure: ({ reason }) => CloneMessage.FailedClone({ reason }),
@@ -221,13 +221,20 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
           return $.emit(ProjectDialogEvents.Added({ project: event.project }))
       }
     },
-    FailedClone: ($, { reason }) =>
-      $.model.stage === 'Cloning'
-        ? $.evolve({
-            stage: 'Failed',
-            failure: { message: cloneFailureText(reason), left: null },
-          })
-        : $.model,
+    FailedClone: ($, { reason }) => {
+      if ($.model.stage !== 'Cloning') {
+        return $.model
+      }
+
+      const failed = $.evolve({
+        stage: 'Failed',
+        failure: { message: cloneFailureText(reason), left: null },
+      })
+
+      return reason === 'InvalidAccount'
+        ? failed.run(RefreshGitHub.make().pipe(Command.asNoop))
+        : failed
+    },
     CancelledClone: ($) =>
       $.evolve({ stage: 'Choosing', job: null, step: null }).run(Command.interrupt(StartClone)),
     ReturnedToList: ($) => $.evolve({ stage: 'Choosing', job: null, step: null, failure: null }),

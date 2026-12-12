@@ -163,6 +163,8 @@ export const retryJob = (model: CloneModel, queries: CloneQueries) =>
 
 export const cloneFailureText = (reason: WorkspaceError['reason']) => {
   switch (reason) {
+    case 'InvalidAccount':
+      return 'The GitHub account changed. Go back and select a repository again'
     case 'InvalidInput':
       return 'This folder already exists'
     case 'ReadOnly':
