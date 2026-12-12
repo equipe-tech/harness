@@ -2,9 +2,10 @@ import { basename, dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { readInputReceiptEvents } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Stream } from 'effect'
+import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effect'
 
 import {
   assistantText,
@@ -26,6 +27,8 @@ type Placement = {
   readonly suggest?: ProjectNameSuggestion
   readonly beforeInstructions?: (cwd: string) => Effect.Effect<void>
   readonly beforeCheckout?: (project: string) => Effect.Effect<void>
+  readonly beforeRun?: Effect.Effect<void>
+  readonly originMissing?: Effect.Effect<void>
 }
 
 export const placement = Effect.fnUntraced(function* ({
@@ -33,6 +36,8 @@ export const placement = Effect.fnUntraced(function* ({
   suggest,
   beforeInstructions,
   beforeCheckout,
+  beforeRun,
+  originMissing = Effect.void,
 }: Placement = {}) {
   const { directory, database, cwd: project } = yield* threadProject
   const root = join(directory, 'worktrees')
@@ -44,7 +49,9 @@ export const placement = Effect.fnUntraced(function* ({
     accounts: () => Effect.succeed([{ provider: 'Codex', id: 'work', label: 'Work' }]),
   })
 
-  const execution = threadExecutionLayer(database, () => connected)
+  const execution = threadExecutionLayer(database, () =>
+    beforeRun ? Layer.unwrap(Effect.as(beforeRun, connected)) : connected,
+  )
 
   const fs = yield* FileSystem.FileSystem
   const realRoot = join(yield* fs.realPath(directory), 'worktrees')
@@ -73,6 +80,14 @@ export const placement = Effect.fnUntraced(function* ({
         () => root,
         directory,
         suggest,
+      ).pipe(
+        Layer.updateService(ThreadCatalog, (threads) => ({
+          ...threads,
+          createdBy: (inputId) =>
+            threads
+              .createdBy(inputId)
+              .pipe(Effect.tap((id) => (Option.isNone(id) ? originMissing : Effect.void))),
+        })),
       ),
       threadArchiveLayer(database),
     ).pipe(
@@ -107,6 +122,7 @@ export const placement = Effect.fnUntraced(function* ({
   }
 
   return {
+    database,
     fs,
     threads,
     project,
@@ -117,5 +133,84 @@ export const placement = Effect.fnUntraced(function* ({
     execution: Context.get(services, ThreadExecution),
     reclaim: Context.get(services, WorktreeReclaim),
     archive: Context.get(services, ThreadArchive),
+  }
+})
+
+export const waitingForName = Effect.fnUntraced(function* (
+  provider?: ReturnType<typeof scriptedProvider>,
+) {
+  const placing = yield* Deferred.make<void>()
+  const joining = yield* Deferred.make<void>()
+  const proceed = yield* Deferred.make<void>()
+  const entered = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>()
+  const release = yield* Deferred.make<string | null>()
+  const interrupted = yield* Deferred.make<void>()
+  const prompts: Array<Parameters<ProjectNameSuggestion>> = []
+  const receipts: Array<string | undefined> = []
+
+  const scenario: Effect.Success<ReturnType<typeof placement>> = yield* placement({
+    ...(provider && { provider }),
+    beforeInstructions: () =>
+      Deferred.succeed(placing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+    originMissing: Deferred.isDone(placing).pipe(
+      Effect.flatMap((held) => (held ? Deferred.succeed(joining, undefined) : Effect.void)),
+      Effect.asVoid,
+    ),
+    suggest: (...args) =>
+      Effect.gen(function* () {
+        prompts.push(args)
+
+        const id = Option.getOrThrow(yield* threads.createdBy(request.inputId).pipe(Effect.orDie))
+
+        const [receipt] = yield* readInputReceiptEvents(database, id, request.inputId).pipe(
+          Effect.orDie,
+        )
+
+        receipts.push(receipt?._tag)
+
+        yield* Deferred.succeed(entered, yield* Effect.fiber)
+
+        return yield* Deferred.await(release).pipe(
+          Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+        )
+      }),
+  })
+
+  const { request, creation, threads, execution, database } = scenario
+  const input = { ...request, checkout: { ...request.checkout, base: 'main' }, account: 'work' }
+  const create = creation.create(input)
+
+  const creating = yield* Effect.forkChild(create)
+
+  yield* Deferred.await(placing)
+
+  const duplicate = yield* Effect.forkChild(create)
+
+  yield* Deferred.await(joining)
+
+  yield* Deferred.succeed(proceed, undefined)
+
+  const naming = yield* Deferred.await(entered)
+
+  const id = yield* Fiber.join(creating)
+  const concurrent = yield* Fiber.join(duplicate)
+  const path = Option.getOrThrow(yield* threads.find(id)).cwd
+
+  const outputs = yield* Stream.runCollect(execution.follow({ id, after: 0, resume: false }))
+
+  const finish = (name: string | null) =>
+    Deferred.succeed(release, name).pipe(Effect.andThen(Fiber.join(naming)))
+
+  return {
+    ...scenario,
+    id,
+    concurrent,
+    path,
+    prompts,
+    receipts,
+    create,
+    finish,
+    interrupted,
+    outputs,
   }
 })
