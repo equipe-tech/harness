@@ -1,5 +1,5 @@
 import { WatchBackgroundLog } from '@harness/contracts/background-command'
-import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
+import type { BackgroundLog, CommandSummary } from '@harness/contracts/background-command'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
@@ -14,7 +14,7 @@ const watchedThread = Schema.decodeUnknownSync(Schema.Struct({ id: ThreadId }))
 const watchedLog = Schema.decodeUnknownSync(WatchBackgroundLog.payloadSchema)
 
 type BackgroundStreams = {
-  readonly commands: (id: ThreadId) => Stream.Stream<ReadonlyArray<BackgroundCommand>>
+  readonly commands: (id: ThreadId) => Stream.Stream<ReadonlyArray<CommandSummary>>
   readonly log: (id: ThreadId, commandId: number) => Stream.Stream<BackgroundLog>
 }
 

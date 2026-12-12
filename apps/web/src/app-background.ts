@@ -1,19 +1,14 @@
 import { DeleteBackgroundCommand as DeleteRpc } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema, Stream, Struct } from 'effect'
+import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
-import {
-  activeCommand,
-  CommandSummary,
-  removalState,
-  sameCommand,
-} from './workspace/background-commands.ts'
+import { activeCommand, removalState, sameCommand } from './workspace/background-commands.ts'
 import {
   BackgroundWatch,
   WorkspaceClient,
@@ -34,14 +29,10 @@ export class DeleteBackgroundCommand extends Command.Service<DeleteBackgroundCom
   )
 }
 
-const sameList = Schema.toEquivalence(Schema.Array(CommandSummary))
-
 export const commandSubscription = (id: ThreadId | undefined, attempt: number) =>
   id !== undefined &&
   Subscription.make('background-commands', [id, attempt], ([thread]) =>
     Stream.unwrap(Effect.map(BackgroundWatch, (watch) => watch.commands(thread))).pipe(
-      Stream.map((rows) => rows.map((row) => Struct.omit(row, ['lastLine']))),
-      Stream.changesWith(sameList),
       Stream.map((commands) =>
         AppMessage.ReceivedCommands({ id: thread, commands, failed: false }),
       ),

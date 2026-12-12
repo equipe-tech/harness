@@ -1,20 +1,18 @@
-import { BackgroundCommand } from '@harness/contracts/background-command'
+import { CommandSummary } from '@harness/contracts/background-command'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Schema, String, Struct } from 'effect'
+import { Schema, String } from 'effect'
 
 import { elapsedText } from './work-summary.ts'
 
+export { CommandSummary }
+
 export const CommandTarget = Schema.Struct({
-  id: BackgroundCommand.fields.id,
-  startedAt: BackgroundCommand.fields.startedAt,
+  id: CommandSummary.fields.id,
+  startedAt: CommandSummary.fields.startedAt,
 })
 
 export type CommandTarget = typeof CommandTarget.Type
-
-export const CommandSummary = Schema.Struct(Struct.omit(BackgroundCommand.fields, ['lastLine']))
-
-export type CommandSummary = typeof CommandSummary.Type
 
 const Removal = Schema.Struct({
   ...CommandTarget.fields,
@@ -48,7 +46,7 @@ export const commandTime = (command: CommandSummary, now: number | null) => {
 export const commandOutcome = ({
   status,
   exitCode,
-}: Pick<BackgroundCommand, 'status' | 'exitCode'>) => {
+}: Pick<CommandSummary, 'status' | 'exitCode'>) => {
   const label = String.capitalize(status)
 
   return exitCode === undefined ? label : `${label} · exit ${exitCode}`

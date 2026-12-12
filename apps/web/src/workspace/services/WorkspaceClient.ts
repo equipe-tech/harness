@@ -1,4 +1,4 @@
-import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
+import type { BackgroundLog, CommandSummary } from '@harness/contracts/background-command'
 import type { GitHubSignIn } from '@harness/contracts/github-connection'
 import type { CloneProgress, CloneRepository } from '@harness/contracts/github-repositories'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -121,7 +121,7 @@ export class BackgroundWatch extends Context.Service<
   {
     readonly commands: (
       id: ThreadId,
-    ) => Stream.Stream<ReadonlyArray<BackgroundCommand>, WorkspaceError>
+    ) => Stream.Stream<ReadonlyArray<CommandSummary>, WorkspaceError>
     readonly log: (id: ThreadId, commandId: number) => Stream.Stream<BackgroundLog, WorkspaceError>
   }
 >()('web/BackgroundWatch') {}

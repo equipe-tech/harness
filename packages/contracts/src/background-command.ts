@@ -8,15 +8,21 @@ export const BackgroundCompletion = Schema.Literals(['silent', 'notify', 'resume
 
 const commandId = Schema.Int.check(Schema.isGreaterThan(0))
 
-export const BackgroundCommand = Schema.Struct({
+export const CommandSummary = Schema.Struct({
   id: commandId,
-  command: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
   completion: BackgroundCompletion,
   status: Schema.Literals(['running', 'stopping', 'completed', 'error', 'stopped']),
   startedAt: Schema.Natural,
   finishedAt: Schema.optionalKey(Schema.Natural),
   exitCode: Schema.optionalKey(Schema.Int),
+})
+
+export type CommandSummary = typeof CommandSummary.Type
+
+export const BackgroundCommand = Schema.Struct({
+  ...CommandSummary.fields,
+  command: Schema.NonEmptyString,
   diagnostic: Schema.optionalKey(Schema.String),
   lastLine: Schema.String,
 })
@@ -29,7 +35,7 @@ export type BackgroundLog = typeof BackgroundLog.Type
 
 export const WatchBackgroundCommands = Rpc.make('WatchBackgroundCommands', {
   payload: { id: ThreadId },
-  success: Schema.Array(BackgroundCommand),
+  success: Schema.Array(CommandSummary),
   error: WorkspaceError,
   stream: true,
 })

@@ -2821,10 +2821,6 @@ textarea:focus-visible {
 .background-meta {
   font-variant-numeric: tabular-nums;
 }
-.background-description code,
-.background-output {
-  font-family: var(--type-mono);
-}
 .background-tools {
   flex: none;
   padding: var(--space-1);
@@ -2849,17 +2845,8 @@ textarea:focus-visible {
   color: var(--ink-text);
 }
 .background-description {
-  display: grid;
-  gap: var(--space-1);
   max-height: 25dvh;
   margin: 0 var(--space-2) var(--space-1);
-  overflow-wrap: anywhere;
-}
-.background-description code,
-.background-output pre {
-  margin: 0;
-  font-size: var(--type-mini-size);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .background-output {
@@ -2871,11 +2858,15 @@ textarea:focus-visible {
   padding: var(--space-2);
   border-radius: var(--rounded-md);
   background: var(--surface-frame);
+  font-family: var(--type-mono);
   user-select: text;
 }
 .background-output pre {
   flex: none;
-  margin-block-end: auto;
+  margin: 0 0 auto;
+  font-size: var(--type-mini-size);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-family: inherit;
 }
 .background-log > p {

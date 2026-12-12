@@ -185,7 +185,9 @@ test('delivers a background exit once after the browser reads and dismisses the 
         Effect.map(Option.getOrThrow),
       )
 
-      expect(command).toMatchObject({ name: 'Build', exitCode: 7, lastLine: 'failed' })
+      expect(command).toMatchObject({ name: 'Build', exitCode: 7 })
+      expect(command).not.toHaveProperty('command')
+      expect(command).not.toHaveProperty('lastLine')
 
       const log = yield* watch
         .WatchBackgroundLog({ id, commandId: command.id })

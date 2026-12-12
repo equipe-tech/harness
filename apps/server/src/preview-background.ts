@@ -4,6 +4,7 @@ import { legacyQuestion } from '@harness/contracts/question'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Clock, Schedule, Stream } from 'effect'
 
+import { commandSummary } from './background-watch.ts'
 import type { backgroundWatch } from './background-watch.ts'
 import { record } from './preview-recorder.ts'
 import type { PreviewCase } from './preview-recorder.ts'
@@ -274,7 +275,10 @@ export const previewBackground = (now: number) => {
 
   const background: ReturnType<typeof backgroundWatch> = {
     WatchBackgroundCommands: ({ id }) =>
-      samples(id).pipe(Stream.map((entries) => entries.map((entry) => entry.command))),
+      samples(id).pipe(
+        Stream.map((entries) => entries.map((entry) => commandSummary(entry.command))),
+        Stream.changes,
+      ),
     WatchBackgroundLog: ({ id, commandId }) =>
       samples(id).pipe(
         Stream.flatMap((entries) => {

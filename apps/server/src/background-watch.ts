@@ -1,15 +1,26 @@
-import type { DeleteBackgroundCommand } from '@harness/contracts/background-command'
+import { CommandSummary } from '@harness/contracts/background-command'
+import type {
+  BackgroundCommand,
+  DeleteBackgroundCommand,
+} from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CommandSessions } from '@harness/tools/command-sessions'
-import { Clock, Effect, Stream } from 'effect'
+import { Clock, Effect, Stream, Struct } from 'effect'
 
 import { makeInbox, pace } from './thread-changes.ts'
 
 type Commands = CommandSessions['Service']['background']
 
+type CommandSource = Pick<Commands, 'list' | 'log' | 'subscribe'>
+
+const summaryFields = Struct.keys(CommandSummary.fields)
+
+export const commandSummary = (command: BackgroundCommand): CommandSummary =>
+  Struct.pick(command, summaryFields)
+
 const watch = <A>(
-  commands: Commands,
+  commands: CommandSource,
   id: ThreadId,
   target: number | undefined,
   read: () => A | undefined,
@@ -45,9 +56,15 @@ const watch = <A>(
     }),
   )
 
-export const backgroundWatch = (commands: Commands | undefined) => ({
-  WatchBackgroundCommands: ({ id }: { readonly id: ThreadId }) =>
-    commands ? watch(commands, id, undefined, () => commands.list(id, 'Web')) : Stream.make([]),
+export const backgroundWatch = (commands: CommandSource | undefined) => ({
+  WatchBackgroundCommands: ({
+    id,
+  }: {
+    readonly id: ThreadId
+  }): Stream.Stream<ReadonlyArray<CommandSummary>, WorkspaceError> =>
+    commands
+      ? watch(commands, id, undefined, () => commands.list(id, 'Web').map(commandSummary))
+      : Stream.make([]),
   WatchBackgroundLog: ({ id, commandId }: { readonly id: ThreadId; readonly commandId: number }) =>
     commands
       ? watch(commands, id, commandId, () => commands.log(id, commandId))

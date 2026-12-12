@@ -63,7 +63,7 @@ const commandRow = <M>(
         title: name,
         status: commandGlyph(command),
         label: `View log for ${name} (#${id})`,
-        description: `${commandStatus(command)} · ${command.command}`,
+        description: commandStatus(command),
         current: panel.view === 'Command' && sameCommand(command, panel.command),
         time: commandTime(command, view.now),
         open: actions.openedCommand(targetOf(command)),
@@ -149,22 +149,16 @@ export const commandDetail = <M>(
     .attr('aria-label', 'Command details')
     .children(
       h.div
-        .class('background-description')
+        .class('background-description background-meta')
         .children(
-          h.span
-            .class('background-meta')
-            .children(
-              [
-                commandStatus(command),
-                commandTime(command, now),
-                `#${command.id}`,
-                completionLabels[command.completion],
-              ]
-                .filter(Boolean)
-                .join(' · '),
-            ),
-          command.diagnostic !== undefined && h.p.children(command.diagnostic),
-          h.code.children(command.command),
+          [
+            commandStatus(command),
+            commandTime(command, now),
+            `#${command.id}`,
+            completionLabels[command.completion],
+          ]
+            .filter(Boolean)
+            .join(' · '),
         ),
       BackgroundLogView(h, {
         key: `log-${id}-${command.id}-${command.startedAt}`,
