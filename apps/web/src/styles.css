@@ -3531,15 +3531,14 @@ textarea:focus-visible {
   --timeline-start: var(--space-8);
   padding-inline: var(--space-5);
 }
-.worker-panel .step:has(.step-prose) {
+.worker-panel .step-label:has(.step-prose) {
   flex-wrap: wrap;
 }
-.worker-panel .step:has(.step-prose) .step-label {
+.worker-panel .step-prose {
   flex: 1 1 0;
 }
-.worker-panel .step:has(.step-prose) .step-note {
+.worker-panel .step-label:has(.step-prose) .step-note {
   flex-basis: 100%;
-  padding-inline-start: calc(var(--control-icon) + var(--space-2));
 }
 @media (hover: hover) and (pointer: fine) {
   .worker-badge:hover {
