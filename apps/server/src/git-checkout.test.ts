@@ -18,6 +18,24 @@ const seedRepository = (project: string) =>
     Effect.andThen(git(project, [...commit, '--allow-empty', '-m', 'Seed'])),
   )
 
+test('reports the exact checkout root when its name ends in whitespace', async () => {
+  const root = await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+      const project = join(directory, 'project ')
+
+      yield* fs.makeDirectory(project)
+
+      yield* seedRepository(project)
+
+      return basename(yield* git(project, ['rev-parse', '--show-toplevel']))
+    }),
+  )
+
+  expect(root).toBe('project ')
+})
+
 test('starts a worktree at the selected local branch tip when an older tag has the same name', async () => {
   const hasBranchFile = await run(
     Effect.gen(function* () {

@@ -54,7 +54,7 @@ export const git = (cwd: string, args: ReadonlyArray<string>, input?: string) =>
   }).pipe(
     Effect.flatMap(({ code, stdout, stderr }) =>
       code === 0
-        ? Effect.succeed(stdout.trimEnd())
+        ? Effect.succeed(stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout)
         : Effect.fail(new GitFailure({ args, output: stderr.trim() })),
     ),
   )
