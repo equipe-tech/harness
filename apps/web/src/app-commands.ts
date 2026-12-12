@@ -15,12 +15,14 @@ import type { ChipTarget } from './workspace/message-draft.ts'
 import { skillDrawer, slashDrawer } from './workspace/skill-mentions.ts'
 import type { SkillList } from './workspace/skill-mentions.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { isArchived } from './workspace/thread-summary.ts'
 import { mentionDrawer } from './workspace/worker-mentions.ts'
 
 type ThreadCommandContext = {
   readonly thread: ThreadDetail
   readonly stop: typeof Stop.Type
   readonly archive: ArchiveChange
+  readonly archived: boolean
 }
 
 export type ThreadCommandMessage = Extract<
@@ -50,9 +52,9 @@ export const threadCommands: ReadonlyArray<
   {
     name: 'archive',
     description: 'Archive this thread',
-    run: ({ thread, archive }) =>
+    run: ({ thread, archive, archived }) =>
       thread.runId === undefined &&
-      thread.archivedAt === undefined &&
+      !archived &&
       thread.coordinator === undefined &&
       !archive.sending
         ? AppMessage.RequestedArchive({ id: thread.id })
@@ -68,10 +70,12 @@ export const threadCommands: ReadonlyArray<
 export const threadCommandContext = (
   thread: ThreadDetail,
   model: Pick<AppModel, 'stops' | 'archives'>,
+  summary: ThreadSummary = thread,
 ): ThreadCommandContext => ({
   thread,
   stop: model.stops[thread.id] ?? idleStop,
   archive: model.archives[thread.id] ?? idleArchiveChange,
+  archived: isArchived(summary, model.archives[thread.id]),
 })
 
 export type MentionSources = { readonly files: FileSearch; readonly skills: SkillList }

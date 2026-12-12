@@ -4,11 +4,19 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { defaultThread, liveSidebar, selectedId, shownThread, threadListed } from './app-queries.ts'
+import {
+  defaultThread,
+  listedThread,
+  liveSidebar,
+  selectedId,
+  shownThread,
+  threadListed,
+} from './app-queries.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { adjacentThread, sidebarOrder } from './workspace/sidebar-order.ts'
+import { isArchived, isWorker } from './workspace/thread-summary.ts'
 import { closedPanel } from './workspace/worker-panel.ts'
 
 type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
@@ -18,10 +26,33 @@ type Queries = {
   readonly thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
 }
 
+export const navigated = {
+  manualNavigation: (current: number) => current + 1,
+  archiveRecovery: null,
+}
+
+export const openedChat = (queries: Queries, project: string | undefined) => ({
+  composing: true,
+  previousThread: shownThread(queries.thread),
+  hoveredThread: null,
+  archiveRecovery: null,
+  chatProject: project ?? null,
+  chatStart: (start: number) => (project === undefined ? start : start + 1),
+  panelOpen: false,
+  search: null,
+  workerPanel: closedPanel,
+  settings: null,
+  modelMenu: null,
+})
+
 const openedThread = (queries: Queries, id: ThreadId | null) => ({
   selected: id,
   hoveredThread: null,
-  previousThread: shownThread(queries.thread),
+  previousThread: (previous: ThreadId | null) => {
+    const current = shownThread(queries.thread)
+
+    return current === null || current === id ? previous : current
+  },
   archiveRecovery: null,
   panelOpen: false,
   composing: false,
@@ -77,11 +108,43 @@ export const archiveAdvance = (
 
   return (
     archived && {
+      navigation: model.manualNavigation,
       project: archived.project,
       next: successor(workspace.value, thread, model, id),
     }
   )
 }
+
+export const advancedThread = ($: Parameters<typeof pickedThread>[0], id: ThreadId) =>
+  $.evolve(openedThread($.queries, id)).run(
+    RememberThread.make({ id, replace: true }).pipe(Command.asNoop),
+  )
+
+export const settledAdvance = AppDef.update('ArchivedThread', ($, { id, advance }) => {
+  const recovery = $.model.archiveRecovery
+
+  if (recovery?.id !== id) {
+    return $.model
+  }
+
+  const settled = $.evolve({ archiveRecovery: null })
+
+  if (advance === null || advance.next === null) {
+    return settled
+  }
+
+  if (AsyncResult.isSuccess($.queries.workspace)) {
+    const thread = listedThread($.queries.workspace, advance.next)
+
+    if (!thread || isWorker(thread) || isArchived(thread, $.model.archives[thread.id])) {
+      return $.evolve(openedChat($.queries, advance.project)).run(
+        RememberThread.make({ id, replace: true }).pipe(Command.asNoop),
+      )
+    }
+  }
+
+  return settled.run(RememberThread.make({ id: advance.next, commitFrom: id }).pipe(Command.asNoop))
+})
 
 export const archiveRecovery = (
   { queries, model, props }: Parameters<typeof pickedThread>[0],
@@ -136,7 +199,7 @@ export const pickedThread = AppDef.update('PickedThread', ($, { id }) => {
       ? shownThreadId(workspace, $.model, $.props.selected)
       : null
 
-  return $.evolve(openedThread($.queries, id)).run(
+  return $.evolve({ ...openedThread($.queries, id), ...navigated }).run(
     RememberThread.make(shown === id ? { id, replace: true } : { id }).pipe(Command.asNoop),
   )
 })
@@ -152,7 +215,10 @@ const restoredThread = (
     : (defaultThread(workspace.value) ?? null)
 
 const restoredThreadFromHistory = AppDef.update('RestoredThreadFromHistory', ($, { id }) =>
-  $.evolve(openedThread($.queries, restoredThread($.queries.workspace, $.model.created, id))),
+  $.evolve({
+    ...openedThread($.queries, restoredThread($.queries.workspace, $.model.created, id)),
+    ...navigated,
+  }),
 )
 
 const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
@@ -173,7 +239,9 @@ const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
 
   return id === undefined
     ? $.model
-    : $.evolve(openedThread($.queries, id)).run(RememberThread.make({ id }).pipe(Command.asNoop))
+    : $.evolve({ ...openedThread($.queries, id), ...navigated }).run(
+        RememberThread.make({ id }).pipe(Command.asNoop),
+      )
 })
 
 export const threadNavigationUpdates = {

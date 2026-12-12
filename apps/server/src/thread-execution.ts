@@ -22,6 +22,7 @@ import {
 } from '@harness/thread-runtime/thread-runtime'
 import {
   Cause,
+  Clock,
   Context,
   Deferred,
   Effect,
@@ -131,7 +132,7 @@ export const threadExecutionLayer = <E>(
       const owners = new Map<ThreadId, RunOwner>()
       const wakes = new Set<ThreadId>()
       const outputs = makeThreadOutputs()
-      const changes = makeThreadChanges()
+      const changes = makeThreadChanges(yield* Clock.currentTimeMillis)
       const observeTitle = yield* makeTitleObserver(changes, titleOnHandoff)
       const attempt = runAttempt(database, fs, home)
       const executions = yield* SubscriptionRef.make(0)

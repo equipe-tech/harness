@@ -33,15 +33,15 @@ export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState
       continue
     }
 
-    const target = archives?.[thread.id]?.target
-
-    if (isArchived(thread) && target === 'Active') {
+    if (isArchived(thread, archives?.[thread.id])) {
+      if (isArchived(thread)) {
+        archived.push(thread)
+      }
+    } else if (isArchived(thread)) {
       const { archivedAt: _, ...restored } = thread
 
       live.push(restored)
-    } else if (isArchived(thread)) {
-      archived.push(thread)
-    } else if (target !== 'Archived') {
+    } else {
       live.push(thread)
     }
   }

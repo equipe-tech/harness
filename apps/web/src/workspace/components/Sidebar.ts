@@ -14,7 +14,7 @@ import type { ProjectSource } from '../../projects/project-sources.ts'
 import type { InlineRename } from '../inline-rename.ts'
 import { projectGroups, searchMatches, sidebarLists, statusGroups } from '../sidebar-order.ts'
 import { archiveNotice } from './ThreadArchive.ts'
-import type { ArchiveChange, ArchiveNotice } from './ThreadArchive.ts'
+import type { ArchiveNotice } from './ThreadArchive.ts'
 import { threadRow } from './ThreadRow.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
 
@@ -35,7 +35,6 @@ type SidebarState = ThreadRowState & {
   readonly noProjects: boolean
   readonly projectOptions: string | null
   readonly projectRename: InlineRename | null
-  readonly archives: Readonly<Record<string, ArchiveChange>>
   readonly archiveNotice: ArchiveNotice | null
 }
 

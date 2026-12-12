@@ -4,12 +4,13 @@ import type { InputId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type {
+  ArchiveResult,
   SubmitThreadInput,
   ThreadDetail,
   Workspace,
   WorktreeOutcome,
 } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
@@ -88,7 +89,10 @@ const app = (
     readonly watchThread?: ThreadWatch['Service']
     readonly create?: () => Effect.Effect<ThreadId, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
-    readonly archive?: () => Effect.Effect<WorktreeOutcome, WorkspaceError>
+    readonly archive?: (request: {
+      readonly id: ThreadId
+      readonly withRevision?: boolean
+    }) => Effect.Effect<typeof ArchiveResult.Type, WorkspaceError>
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
@@ -195,6 +199,139 @@ test('shows saved work while acknowledging it is still pending', async () => {
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
+
+const sidebarButton = (title: string) =>
+  Locator.inside(sidebar, HtmlLocator.role('button', { name: title }))
+
+test('releases confirmed and superseded archive overlays from the live list', async () => {
+  const confirmed = { ...snapshot, id: ThreadId.make('confirmed'), title: 'Confirmed' }
+  const skipped = { ...snapshot, id: ThreadId.make('skipped'), title: 'Skipped' }
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<Workspace>()
+
+    yield* Queue.offer(frames, {
+      threads: [snapshot, confirmed, skipped],
+      preview: false,
+      archiveRevision: 7,
+    })
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: Stream.fromQueue(frames),
+        archive: ({ id: target, withRevision }) =>
+          Effect.succeed(
+            withRevision
+              ? { revision: target === confirmed.id ? 8 : 9, worktree: { _tag: 'None' } }
+              : { _tag: 'None' },
+          ),
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(sidebarButton('Archive Confirmed'))
+
+    yield* play.expect(sidebarButton('Undo')).toHaveCount(1)
+
+    yield* play.expect(sidebarButton(confirmed.title)).toHaveCount(0)
+
+    yield* Queue.offer(frames, {
+      threads: [
+        { ...snapshot, title: 'After confirmation' },
+        { ...confirmed, archivedAt: 100 },
+        skipped,
+      ],
+      preview: false,
+      archiveRevision: 8,
+    })
+
+    yield* play.expect(sidebarButton('After confirmation')).toHaveCount(1)
+
+    yield* Queue.offer(frames, {
+      threads: [snapshot, confirmed, skipped],
+      preview: false,
+      archiveRevision: 8,
+    })
+
+    yield* play.expect(sidebarButton(confirmed.title)).toHaveCount(1)
+
+    yield* play.expect(sidebarButton('Undo')).toHaveCount(0)
+
+    yield* play.click(sidebarButton('Archive Skipped'))
+
+    yield* play.expect(sidebarButton('Undo')).toHaveCount(1)
+
+    yield* play.expect(sidebarButton(skipped.title)).toHaveCount(0)
+
+    yield* Queue.offer(frames, {
+      threads: [snapshot, confirmed, { ...skipped, status: 'Running' }],
+      preview: false,
+      archiveRevision: 10,
+    })
+
+    yield* play.expect(sidebarButton(skipped.title)).toHaveCount(1)
+
+    yield* play.expect(sidebarButton('Undo')).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+const hoverRow = (name: string) =>
+  Locator.make(name, (root) =>
+    Locator.tag('li')
+      .all(root)
+      .filter((row) => HtmlLocator.role('button', { name }).all(row).length > 0),
+  )
+
+test('skips a passing hover and releases the next speculative watch while still hovered', async () => {
+  const skipped = { ...snapshot, id: ThreadId.make('passing'), title: 'Passing' }
+  const held = { ...snapshot, id: ThreadId.make('held'), title: 'Held' }
+
+  await Effect.gen(function* () {
+    const watches: Array<ThreadId> = []
+    const released = yield* Deferred.make<void>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [snapshot, skipped, held], preview: false }),
+        watchThread: (thread) =>
+          Stream.suspend(() => {
+            watches.push(thread)
+
+            return thread === held.id
+              ? liveValue(held).pipe(Stream.ensuring(Deferred.succeed(released, undefined)))
+              : liveValue(thread === id ? snapshot : skipped)
+          }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.fire(hoverRow(skipped.title), 'pointerenter', { pointerType: 'mouse' })
+
+    yield* TestClock.adjust('80 millis')
+
+    yield* play.fire(hoverRow(skipped.title), 'pointerleave', { pointerType: 'mouse' })
+
+    yield* play.fire(hoverRow(held.title), 'pointerenter', { pointerType: 'mouse' })
+
+    yield* TestClock.adjust('80 millis')
+
+    expect(watches).toEqual([id])
+
+    yield* TestClock.adjust('1 second')
+
+    expect(watches).toEqual([id, held.id])
+    expect(yield* Deferred.isDone(released)).toBe(false)
+
+    yield* TestClock.adjust('15 seconds')
+
+    expect(yield* Deferred.isDone(released)).toBe(true)
+    expect(watches).toEqual([id, held.id])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('opens the prepared successor before archive completes without reading it ahead of the user', async () => {
   const other: ThreadDetail = {
     ...snapshot,
@@ -233,13 +370,7 @@ test('opens the prepared successor before archive completes without reading it a
 
     yield* play.expect(transcript).toHaveText(answer)
 
-    const selectedRow = Locator.make('current thread row', (root) =>
-      Locator.tag('li')
-        .all(root)
-        .filter((row) => Locator.attr('aria-current', 'true').all(row).length > 0),
-    )
-
-    yield* play.fire(selectedRow, 'pointerenter', { pointerType: 'mouse' })
+    yield* play.fire(hoverRow(snapshot.title), 'pointerenter', { pointerType: 'mouse' })
 
     yield* TestClock.adjust('1 second')
 
@@ -257,7 +388,15 @@ test('opens the prepared successor before archive completes without reading it a
 
     yield* Deferred.succeed(result, { _tag: 'None' })
 
-    yield* TestClock.adjust('20 seconds')
+    yield* TestClock.adjust('10 seconds')
+
+    yield* play.click(sidebarButton(other.title))
+
+    yield* TestClock.adjust('1 second')
+
+    expect(yield* Deferred.isDone(released)).toBe(false)
+
+    yield* TestClock.adjust('5 seconds')
 
     yield* play.expect(transcript).toHaveText('Ready.')
 
@@ -748,7 +887,6 @@ test('saves the latest draft half a second after the first unsaved edit', async 
 
 const workerId = ThreadId.make('mounted-worker')
 const workerNote = 'Reading src/api.'
-const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
 const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
 
 const worker: ThreadDetail = {

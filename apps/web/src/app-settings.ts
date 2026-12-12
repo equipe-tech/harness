@@ -7,6 +7,7 @@ import { icon } from '#components/Icon'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { navigated } from './app-thread-navigation.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
 import { composerPage } from './settings/components/ComposerPage.ts'
 import { ConnectionsPage } from './settings/components/ConnectionsPage.ts'
@@ -40,6 +41,7 @@ export const settingsLayer = Layer.mergeAll(
 )
 
 export const openedSettings = {
+  ...navigated,
   settings: 'Appearance',
   settingsProject: null,
   search: null,

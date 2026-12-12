@@ -139,8 +139,22 @@ export const workspaceHandlers = (live: boolean) =>
               Effect.tap((id) => folders.restoreThreadProject(id)),
               Effect.tap(changed),
             ),
-          ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.tap(changed(id))),
-          UnarchiveThread: ({ id }) => archive.unarchive(id).pipe(Effect.tap(changed(id))),
+          ArchiveThread: ({ id, withRevision }) =>
+            archive.archive(id).pipe(
+              Effect.map((worktree) => {
+                const revision = execution.changes.publishArchive(id)
+
+                return withRevision ? { revision, worktree } : worktree
+              }),
+            ),
+          UnarchiveThread: ({ id, withRevision }) =>
+            archive.unarchive(id).pipe(
+              Effect.map(() => {
+                const revision = execution.changes.publishArchive(id)
+
+                return withRevision ? revision : undefined
+              }),
+            ),
           RenameThread: ({ id, title }) =>
             organization.rename(id, title).pipe(Effect.tap(changed(id))),
           PinThread: ({ id, pinned }) => organization.pin(id, pinned).pipe(Effect.tap(changed(id))),
