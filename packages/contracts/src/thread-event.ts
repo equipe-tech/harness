@@ -116,7 +116,18 @@ export const ThreadEventData = Schema.Union([
     mentions: Mentions,
     account: Schema.optionalKey(Schema.NonEmptyString),
     continuation: Schema.optionalKey(Schema.Literal(true)),
-    background: Schema.optionalKey(Schema.Literal(true)),
+    background: Schema.optionalKey(
+      Schema.Union([
+        Schema.Literal(true),
+        Schema.Array(
+          Schema.Struct({
+            id: CommandSessionId,
+            status: Schema.Literals(['completed', 'error']),
+            exitCode: BackgroundCommand.fields.exitCode,
+          }),
+        ),
+      ]),
+    ),
   }),
   Schema.TaggedStruct('InputAccepted', { inputId: InputId, runId: RunId }),
   Schema.TaggedStruct('InputWithdrawn', { inputId: InputId }),

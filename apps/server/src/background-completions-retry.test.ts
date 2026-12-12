@@ -110,7 +110,12 @@ test('delivers an exit and follow-up once after four failed writes without delay
 
       expect((yield* store.read(id)).slice(2)).toMatchObject([
         { _tag: 'CommandSessionClosed', sessionId: command.id, reason: 'Exited' },
-        { _tag: 'InputQueued', delivery: 'FollowUp', continuation: true, background: true },
+        {
+          _tag: 'InputQueued',
+          delivery: 'FollowUp',
+          continuation: true,
+          background: [{ id: command.id, status: 'completed', exitCode: 0 }],
+        },
       ])
     }).pipe(
       Effect.provide(CommandSessions.layerWithEnvironment({ SHELL: '/unsupported' })),

@@ -29,7 +29,15 @@ const cancellationNote = (sessions: ReadonlyArray<number>) =>
 
 export const continuationNote = (input: Extract<ThreadEvent, { _tag: 'InputQueued' }>) =>
   input.background
-    ? input.text
+    ? [
+        'Background work finished. Use background_command with action "output" and the command ID to inspect results.',
+        ...(input.background === true
+          ? []
+          : input.background.map(
+              ({ id, status, exitCode }) =>
+                `#${id}: ${status}${exitCode === undefined ? '' : ` (exit ${exitCode})`}`,
+            )),
+      ].join('\n')
     : 'The user asked you to continue. Pick up the work where the last run stopped.'
 
 const instructionsNote = (files: ReadonlyArray<InstructionFile>) =>
