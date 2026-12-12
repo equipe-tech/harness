@@ -16,6 +16,7 @@ import type { ThreadAction } from './workspace/thread-organization.ts'
 
 const sidebarActions = (preview: boolean) => ({
   pickedThread: (id: ThreadId) => AppMessage.PickedThread({ id }),
+  hoveredThread: (id: ThreadId | null) => AppMessage.HoveredThread({ id }),
   switchedView: (view: SidebarView) => AppMessage.SwitchedView({ view }),
   toggledProject: (project: string) => AppMessage.ToggledProject({ project }),
   changedSearch: (text: string) => AppMessage.ChangedSearch({ text }),
@@ -49,6 +50,9 @@ const sidebarActions = (preview: boolean) => ({
   cancelledThreadRename: AppMessage.CancelledThreadRename(),
 })
 
+const previewActions = sidebarActions(true)
+const liveActions = sidebarActions(false)
+
 type Queries = {
   readonly workspace: WorkspaceResult
   readonly thread: ThreadResult
@@ -80,7 +84,7 @@ export const navigation = (
         ...(isComposing(workspace, state.composing, state.selected) && { selected: null }),
         noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
       },
-      sidebarActions(workspace.value.preview),
+      workspace.value.preview ? previewActions : liveActions,
     )
   )
 }

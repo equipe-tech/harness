@@ -30,7 +30,9 @@ export const makeWorkspaceWatch = (
 
       reads.mark()
 
-      const workspace = yield* reader.readWorkspace()
+      const archiveRevision = changes.archiveRevision()
+      const snapshot = yield* reader.readWorkspace()
+      const workspace = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
 
       if (!Equal.equals(sent, workspace)) {
         sent = workspace

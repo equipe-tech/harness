@@ -108,26 +108,18 @@ const answeredInPlace = (step: Work['steps'][number]) =>
 
 const workView = <M>(
   h: Html.H<M>,
-  thread: ThreadDetail,
   work: Work,
+  thread: ThreadId,
+  worker: boolean,
+  active: boolean,
   display: Exclude<WorkDisplay, 'Zen'>,
 ) => {
-  const worker = thread.coordinator !== undefined
   const steps = worker ? work.steps : work.steps.filter((step) => !answeredInPlace(step))
 
-  return (
-    steps.length > 0 &&
-    WorkBlock(h, {
-      key: `work-${thread.id}-${work.sequence}`,
-      props: {
-        thread: thread.id,
-        work: { ...work, steps },
-        active: isActive(thread),
-        worker,
-        display,
-      },
-    })
-  )
+  return WorkBlock(h, {
+    key: `work-${thread}-${work.sequence}`,
+    props: { thread, work: { ...work, steps }, active, worker, display },
+  })
 }
 
 type Workers = ReadonlyArray<ThreadSummary>
@@ -140,7 +132,7 @@ const workerIcon = <M>(h: Html.H<M>, workers: Workers, id: ThreadId) => {
 
 const linkView = <M>(
   h: Html.H<M>,
-  thread: ThreadDetail,
+  thread: ThreadId,
   key: string,
   part: Exclude<ReturnType<typeof messageLinkParts>[number], string>,
 ) => {
@@ -152,9 +144,9 @@ const linkView = <M>(
     key,
     props:
       part._tag === 'Url'
-        ? { thread: thread.id, label: part.url, source: { _tag: 'Url', url: part.url } }
+        ? { thread, label: part.url, source: { _tag: 'Url', url: part.url } }
         : {
-            thread: thread.id,
+            thread,
             label: part.label,
             source: { _tag: 'Reference', reference: part.reference },
           },
@@ -165,7 +157,7 @@ type MentionPart = Exclude<ReturnType<typeof mentionParts>[number], string>
 
 const mentionView = <M>(
   h: Html.H<M>,
-  thread: ThreadDetail,
+  thread: ThreadId,
   workers: Workers,
   entry: Message,
   part: MentionPart,
@@ -173,8 +165,8 @@ const mentionView = <M>(
   MentionTarget.match(part.mention.target, {
     Image: ({ attachmentId }) =>
       SentImageMention(h, {
-        key: `mention-${thread.id}-${entry.sequence}-${part.mention.start}`,
-        props: { thread: thread.id, attachmentId, label: part.label },
+        key: `mention-${thread}-${entry.sequence}-${part.mention.start}`,
+        props: { thread, attachmentId, label: part.label },
       }),
     File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path), path),
     Worker: ({ thread: worker }) =>
@@ -182,7 +174,7 @@ const mentionView = <M>(
     Skill: ({ name }) => mentionChip(h, icon(h, 'package'), name),
   })
 
-const userText = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry: Message) =>
+const userText = <M>(h: Html.H<M>, thread: ThreadId, workers: Workers, entry: Message) =>
   Array.from(userMessageParts(entry.text, entry.mentions ?? []), (part, index) => {
     if (typeof part === 'string') {
       return part
@@ -190,10 +182,10 @@ const userText = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry
 
     return 'mention' in part
       ? mentionView(h, thread, workers, entry, part)
-      : linkView(h, thread, `${thread.id}-${entry.sequence}-link-${index}`, part)
+      : linkView(h, thread, `${thread}-${entry.sequence}-link-${index}`, part)
   })
 
-const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, entry: Message) => {
+const userMessage = <M>(h: Html.H<M>, entry: Message, thread: ThreadId, workers: Workers) => {
   const bubble = h.p.class('message message-user').children(userText(h, thread, workers, entry))
   const attachments = entry.attachments ?? []
 
@@ -207,28 +199,40 @@ const userMessage = <M>(h: Html.H<M>, thread: ThreadDetail, workers: Workers, en
     .attrs({ role: 'group', 'aria-label': entry.role })
     .children(
       SentImages(h, {
-        key: `sent-images-${thread.id}-${entry.sequence}`,
-        props: { thread: thread.id, attachments },
+        key: `sent-images-${thread}-${entry.sequence}`,
+        props: { thread, attachments },
       }),
       (entry.text.trim().length > 0 || (entry.mentions ?? []).length > 0) && bubble,
     )
 }
 
-const assistantMessage = <M>(h: Html.H<M>, thread: ThreadDetail, entry: Message) =>
+const assistantMessage = <M>(h: Html.H<M>, entry: Message, thread: ThreadId) =>
   h.div
     .key(String(entry.sequence))
     .class('message message-assistant')
     .attrs({ 'aria-label': entry.role })
     .children(
-      messageMarkdown(h, thread.id, String(entry.sequence), entry.text),
+      messageMarkdown(h, thread, String(entry.sequence), entry.text),
       h.div.class('message-actions').children(
         entry.runUsage && usageSummary(h, entry.runUsage),
         CopyButton(h, {
-          key: `copy-${thread.id}-${entry.sequence}`,
+          key: `copy-${thread}-${entry.sequence}`,
           props: { text: entry.text, label: 'Copy message' },
         }),
       ),
     )
+
+const noWorkers: Workers = []
+
+const messageView = <M>(h: Html.H<M>, entry: Message, thread: ThreadId, workers: Workers) => {
+  if (entry.role === 'Assistant') {
+    return h.lazy(assistantMessage<M>, entry, thread)
+  }
+
+  const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
+
+  return h.lazy(userMessage<M>, entry, thread, mentionsWorker ? workers : noWorkers)
+}
 
 const entryView = <M>(
   h: Html.H<M>,
@@ -243,7 +247,15 @@ const entryView = <M>(
         ? zenWorkNotices(entry.steps, thread).map(({ sequence, text }) =>
             h.p.key(`step-notice-${sequence}`).class('workspace-notice').children(text),
           )
-        : workView(h, thread, entry, display)
+        : entry.steps.some((step) => thread.coordinator !== undefined || !answeredInPlace(step)) &&
+            h.lazy(
+              workView<M>,
+              entry,
+              thread.id,
+              thread.coordinator !== undefined,
+              isActive(thread),
+              display,
+            )
     case 'Answer':
       return answerCard(h, entry, thread.coordinator !== undefined)
     case 'AttachmentsWithheld':
@@ -260,9 +272,7 @@ const entryView = <M>(
     case 'RunContinued':
       return h.p.key(String(entry.sequence)).class('run-continue').children('Run continued.')
     case 'Message':
-      return entry.role === 'Assistant'
-        ? assistantMessage(h, thread, entry)
-        : userMessage(h, thread, workers, entry)
+      return messageView(h, entry, thread.id, workers)
   }
 }
 

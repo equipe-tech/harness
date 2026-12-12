@@ -120,6 +120,45 @@ test('refreshes a list when a durable hint arrives during its first read', async
   })
 })
 
+test('does not stamp an in-flight list with a later archive or suppress a coalesced Undo', async () => {
+  const result = await Effect.gen(function* () {
+    const changes = makeThreadChanges(7)
+    const captured = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+
+    const watch = yield* makeWorkspaceWatch(
+      {
+        readWorkspace: () =>
+          Deferred.succeed(captured, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ threads: [thread], preview: false }),
+          ),
+      },
+      changes,
+    )
+
+    const pull = yield* Stream.toPull(watch)
+    const initial = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* Deferred.await(captured)
+
+    const archived = changes.publishArchive(thread.id)
+    const undone = changes.publishArchive(thread.id)
+
+    yield* Deferred.succeed(release, undefined)
+
+    const [first] = yield* Fiber.join(initial)
+
+    yield* TestClock.adjust('250 millis')
+
+    const [next] = yield* pull
+
+    return [first.archiveRevision, archived, undone, next.archiveRevision]
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual([7, 8, 9, 9])
+})
+
 test('checks at the five-second tick without sending an unchanged list', async () => {
   const result = await Effect.gen(function* () {
     const workspace = yield* fixture()

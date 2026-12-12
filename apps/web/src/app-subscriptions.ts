@@ -13,7 +13,8 @@ import { composerThread } from './app-sheet.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { archiveNoticeSubscription } from './app-thread-archive.ts'
+import { archiveSubscriptions } from './app-thread-archive.ts'
+import { threadPrefetch } from './app-thread-prefetch.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
@@ -54,7 +55,8 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   threadStatusSubscription(queries.workspace),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),
-  archiveNoticeSubscription(model),
+  ...archiveSubscriptions(model, queries.workspace),
+  ...threadPrefetch(model, queries, props.selected),
   Subscription.make(
     'thread-history',
     Stream.map(Stream.unwrap(Effect.service(ThreadHistory)), (id) =>

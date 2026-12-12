@@ -45,8 +45,9 @@ import { runContinuation } from './workspace/run-continuation.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { archiveState } from './workspace/thread-summary.ts'
 import { isAtTimelineEnd } from './workspace/timeline-scroll.ts'
-import { turnPreviews } from './workspace/turns.ts'
+import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
 import { zenProgress, zenTranscript } from './workspace/zen-timeline.ts'
@@ -105,13 +106,16 @@ export const isComposing = (
 ) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && (composing || selected === null)
 
-const optionsControl = (h: H, state: AppModel, thread: ThreadDetail | undefined) =>
+const optionsControl = (
+  h: H,
+  state: AppModel,
+  { detail: thread, summary }: Parameters<typeof threadTitleBar>[1],
+) =>
   thread !== undefined &&
   thread.coordinator === undefined &&
   threadOptions(h, {
     open: state.threadOptions,
-    archived: thread.archivedAt !== undefined,
-    busy: (state.archives[thread.id] ?? idleArchiveChange).sending,
+    ...archiveState(thread, state.archives[thread.id], summary),
     changedOpen: (open) => AppMessage.ChangedThreadOptions({ open }),
     archive: AppMessage.RequestedArchive({ id: thread.id }),
     unarchive: AppMessage.RequestedUnarchive({ id: thread.id }),
@@ -149,7 +153,7 @@ const sheetHeader = (
       .on('click', AppMessage.ToggledRail())
       .children(icon(h, 'panel')),
     ...threadTitleBar(h, bar),
-    live && optionsControl(h, state, bar.detail),
+    live && optionsControl(h, state, bar),
     workers && !state.workerPanel.open && workersOpener(h, workerActions),
   )
 
@@ -251,10 +255,15 @@ const questionArea = (
     )
 }
 
-const turnNavigator = (h: H, thread: ThreadDetail, display: Preferences['workDisplay']) => {
-  const turns = turnPreviews(display === 'Zen' ? zenTranscript(thread.timeline) : thread.timeline)
+const turnNavigator = (
+  h: H,
+  timeline: ThreadDetail['timeline'],
+  id: ThreadId,
+  display: Preferences['workDisplay'],
+) => {
+  const turns = turnPreviews(display === 'Zen' ? zenTranscript(timeline) : timeline)
 
-  return turns.length > 1 && TurnNavigator(h, { key: `turns-${thread.id}`, props: { turns } })
+  return TurnNavigator(h, { key: `turns-${id}`, props: { turns } })
 }
 
 const isLive = (workspace: WorkspaceResult) =>
@@ -317,6 +326,7 @@ const threadArea = (
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
   mentions: Mentionable,
+  summary: ThreadSummary | undefined,
 ) => {
   const live = isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
@@ -330,7 +340,7 @@ const threadArea = (
     return questionArea(h, data, question, live, stop, slots, archive)
   }
 
-  return composer(h, data, images && renderDraft(data, state, images, mentions), slots)
+  return composer(h, data, images && renderDraft(data, state, images, mentions, summary), slots)
 }
 
 const threadView = (
@@ -340,6 +350,7 @@ const threadView = (
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
   sources: MentionSources,
+  summary: ThreadSummary | undefined,
 ) => {
   const data = openThread(thread, state.selected)
 
@@ -349,11 +360,12 @@ const threadView = (
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
   const workers = AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, data) : []
-  const area = threadArea(h, workspace, data, state, images, { ...sources, workers })
+  const area = threadArea(h, workspace, data, state, images, { ...sources, workers }, summary)
 
   return [
     conversation(h, data, isLive(workspace) && !covered, workers, state.preferences.workDisplay),
-    turnNavigator(h, data, state.preferences.workDisplay),
+    hasMultipleTurns(data.timeline) &&
+      h.lazy(turnNavigator, data.timeline, data.id, state.preferences.workDisplay),
     area.onMount(InsetTimeline()),
   ]
 }
@@ -412,7 +424,7 @@ export const sheet = (
       detail !== undefined && AsyncResult.isSuccess(workspace),
       isLive(workspace),
     ),
-    threadView(h, workspace, thread, state, images, sources),
+    threadView(h, workspace, thread, state, images, sources, summary),
     overlay,
   )
 }
@@ -446,11 +458,12 @@ const renderDraft = (
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type>,
   mentionable: Mentionable,
+  summary: ThreadSummary | undefined,
 ) => {
   const { id, runId } = thread
   const draft = state.drafts[id] ?? blankDraft
   const save = state.settingsSaves[id] ?? idleSettingsSave
-  const context = threadCommandContext(thread, state)
+  const context = threadCommandContext(thread, state, summary)
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
 

@@ -1,5 +1,10 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
+import {
+  ArchiveResult,
+  UnarchiveResult,
+  WorkspaceError,
+  WorktreeOutcome,
+} from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -10,40 +15,54 @@ import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.t
 
 export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/ArchiveThread', {
   args: { id: ThreadId },
-  success: WorktreeOutcome,
+  success: ArchiveResult,
   error: WorkspaceError,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return (request) => client.ArchiveThread(request).pipe(Effect.mapError(workspaceFailure))
+      return ({ id }) =>
+        client.ArchiveThread({ id, withRevision: true }).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }
 
 export class UnarchiveThread extends Command.Service<UnarchiveThread>()(
   'workspace/UnarchiveThread',
-  { args: { id: ThreadId }, error: WorkspaceError },
+  { args: { id: ThreadId }, success: UnarchiveResult, error: WorkspaceError },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return (request) => client.UnarchiveThread(request).pipe(Effect.mapError(workspaceFailure))
+      return ({ id }) =>
+        client.UnarchiveThread({ id, withRevision: true }).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }
 
+const ArchiveTarget = Schema.NullOr(Schema.Literals(['Archived', 'Active']))
+
 export const ArchiveChange = Schema.Struct({
   sending: Schema.Boolean,
+  target: ArchiveTarget,
+  previousTarget: ArchiveTarget,
+  revision: Schema.NullOr(Schema.Natural),
   worktree: Schema.NullOr(WorktreeOutcome),
   error: Schema.NullOr(WorkspaceError.fields.reason),
 })
 
 export type ArchiveChange = typeof ArchiveChange.Type
 
-export const idleArchiveChange: ArchiveChange = { sending: false, worktree: null, error: null }
+export const idleArchiveChange: ArchiveChange = {
+  sending: false,
+  target: null,
+  previousTarget: null,
+  revision: null,
+  worktree: null,
+  error: null,
+}
 
 export const changedArchive = (
   archives: Readonly<Record<string, ArchiveChange>>,
@@ -51,19 +70,35 @@ export const changedArchive = (
   change: Partial<ArchiveChange>,
 ) => ({ ...archives, [id]: { ...(archives[id] ?? idleArchiveChange), ...change } })
 
+export const startedArchiveChange = (
+  archives: Readonly<Record<string, ArchiveChange>>,
+  id: ThreadId,
+  target: NonNullable<ArchiveChange['target']>,
+): Readonly<Record<string, ArchiveChange>> | undefined => {
+  const current = archives[id] ?? idleArchiveChange
+
+  return current.sending || current.target === target
+    ? undefined
+    : changedArchive(archives, id, {
+        sending: true,
+        target,
+        previousTarget: current.target,
+        worktree: target === 'Archived' ? null : current.worktree,
+        error: null,
+      })
+}
+
 export const withoutArchiveError = (
   archives: Readonly<Record<string, ArchiveChange>>,
   id: ThreadId,
 ) =>
   (archives[id]?.error ?? null) === null ? archives : changedArchive(archives, id, { error: null })
 
-export const ArchiveAdvance = Schema.Struct({
+export const ArchiveRecovery = Schema.Struct({
   id: ThreadId,
-  project: Schema.NonEmptyString,
-  next: Schema.NullOr(ThreadId),
+  advanced: Schema.Boolean,
+  destination: Schema.NullOr(ThreadId),
 })
-
-export type ArchiveAdvance = typeof ArchiveAdvance.Type
 
 export const ArchiveNotice = Schema.Struct({
   id: ThreadId,

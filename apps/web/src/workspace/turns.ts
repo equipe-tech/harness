@@ -22,6 +22,9 @@ const isAssistantMessage = (entry: TimelineEntry): entry is Message =>
 
 const startsTurn = (entry: TimelineEntry) => isUserMessage(entry) || entry._tag === 'RunContinued'
 
+export const hasMultipleTurns = (timeline: Timeline) =>
+  timeline.findIndex(startsTurn) !== timeline.findLastIndex(startsTurn)
+
 export const turnsOf = (timeline: Timeline) => {
   const starts = timeline.flatMap((entry, index) => (startsTurn(entry) ? [index] : []))
 

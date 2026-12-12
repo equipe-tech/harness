@@ -14,13 +14,18 @@ import { listsSkills } from './workspace/skill-mentions.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
 import { shownWorker } from './workspace/worker-panel.ts'
 
-const listed = (workspace: Workspace, id: ThreadId | null) =>
-  workspace.threads.find((thread) => thread.id === id)?.id
+export const listedThread = (
+  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
+  id: string | null,
+) =>
+  AsyncResult.isSuccess(workspace)
+    ? workspace.value.threads.find((thread) => thread.id === id)
+    : undefined
 
 export const threadListed = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
   id: ThreadId | null,
-) => AsyncResult.isSuccess(workspace) && listed(workspace.value, id) !== undefined
+) => listedThread(workspace, id) !== undefined
 
 export const defaultThread = (workspace: Workspace) =>
   workspace.threads.find((thread) => !isWorker(thread) && !isArchived(thread))?.id
@@ -32,8 +37,8 @@ export const selectedId = (
 ) =>
   AsyncResult.isSuccess(workspace)
     ? ((selected !== null && selected === created ? selected : undefined) ??
-      listed(workspace.value, selected) ??
-      listed(workspace.value, initial) ??
+      listedThread(workspace, selected)?.id ??
+      listedThread(workspace, initial)?.id ??
       defaultThread(workspace.value))
     : undefined
 
@@ -178,6 +183,14 @@ export const liveSidebar = (
   }
 
   const { id, status, lastActivityAt } = thread.value
+  const current = workspace.threads.find((entry) => entry.id === id)
+
+  if (
+    current === undefined ||
+    (current.status === status && current.lastActivityAt === lastActivityAt)
+  ) {
+    return workspace
+  }
 
   return {
     ...workspace,

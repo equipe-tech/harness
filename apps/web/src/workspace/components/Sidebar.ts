@@ -236,7 +236,7 @@ export const sidebar = <M>(
   state: SidebarState,
   actions: Actions<M>,
 ) => {
-  const { live, archived } = sidebarLists(shown)
+  const { live, archived } = sidebarLists(shown, state.archives)
   const workspace = { threads: live, preview: shown.preview }
   const waiting = workspace.threads.filter((thread) => thread.status === 'Waiting').length
   const filters: ReadonlyArray<SidebarView> = ['Threads', 'Activity', 'Archived']

@@ -5,14 +5,20 @@ import { Command } from 'effect/ui'
 import { threadCommandContext, threadCommands } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
-import { shownThread } from './app-queries.ts'
+import { listedThread, selectedId, shownThread } from './app-queries.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
-import { archiveAdvance } from './app-thread-navigation.ts'
+import {
+  advancedThread,
+  archiveAdvance,
+  archiveRecovery,
+  navigated,
+  openedChat,
+} from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
 import {
   ArchiveThread,
-  changedArchive,
+  startedArchiveChange,
   withoutArchiveError,
 } from './workspace/components/ThreadArchive.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
@@ -29,7 +35,7 @@ import { editedChips } from './workspace/image-chips.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { closedPanel, workersOf } from './workspace/worker-panel.ts'
+import { workersOf } from './workspace/worker-panel.ts'
 
 type Update = Parameters<typeof startedChat>[0]
 
@@ -137,16 +143,7 @@ export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open
 )
 
 export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
-  $.evolve({
-    composing: true,
-    chatProject: project ?? null,
-    chatStart: (start) => (project === undefined ? start : start + 1),
-    panelOpen: false,
-    search: null,
-    workerPanel: closedPanel,
-    settings: null,
-    modelMenu: null,
-  }),
+  $.evolve({ ...openedChat($.queries, project), ...navigated }),
 )
 
 export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =>
@@ -170,25 +167,56 @@ export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =
       ),
 )
 
-export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) =>
-  $.model.archives[id]?.sending === true
-    ? $.evolve({ threadOptions: false, threadMenu: null })
-    : $.evolve({
-        selected: (selected) => selected ?? shownThread($.queries.thread),
+export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) => {
+  const archives = startedArchiveChange($.model.archives, id, 'Archived')
+
+  if (archives === undefined) {
+    return $.evolve({ threadOptions: false, threadMenu: null })
+  }
+
+  const advance = archiveAdvance($.queries, $.model, $.props.selected, id)
+  const sequence = $.model.archiveSequence + 1
+
+  return $.combine(
+    ($) =>
+      $.evolve({
+        selected:
+          selectedId($.queries.workspace, $.model, $.props.selected) ??
+          $.model.selected ??
+          shownThread($.queries.thread),
         threadOptions: false,
         threadMenu: null,
-        archives: (archives) =>
-          changedArchive(archives, id, { sending: true, worktree: null, error: null }),
-        archiveAdvance: (plan) => archiveAdvance($.queries, $.model, $.props.selected, id) ?? plan,
+        archiveSequence: sequence,
+        archives,
       }).run(
         ArchiveThread.make({ id }).pipe(
           Command.match({
-            onSuccess: (worktree) => AppMessage.ArchivedThread({ id, worktree }),
+            onSuccess: (result) =>
+              AppMessage.ArchivedThread({
+                id,
+                sequence,
+                advance: advance ?? null,
+                ...('revision' in result ? result : { worktree: result, revision: null }),
+              }),
             onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
           }),
         ),
       ),
-)
+    ($) => {
+      if (advance === undefined) {
+        return $.model
+      }
+
+      return advance.next === null
+        ? $.evolve(openedChat($.queries, advance.project))
+        : advancedThread($, advance.next)
+    },
+    ($) =>
+      $.evolve({
+        archiveRecovery: archiveRecovery($, id, advance === undefined ? 'InPlace' : 'Advance'),
+      }),
+  )
+})
 
 const commandStep = ($: Update, message: ThreadCommandMessage) => {
   switch (message._tag) {
@@ -210,7 +238,11 @@ export const ranCommand = AppDef.update('RanCommand', ($, { id, name }) => {
 
   const message =
     AsyncResult.isSuccess(thread) && thread.value.id === id && !draft.sending
-      ? commandMessage(threadCommands, threadCommandContext(thread.value, $.model), name)
+      ? commandMessage(
+          threadCommands,
+          threadCommandContext(thread.value, $.model, listedThread($.queries.workspace, id)),
+          name,
+        )
       : undefined
 
   const kept = trigger._tag === 'Open' ? withoutTriggerText(draft.message, trigger) : undefined

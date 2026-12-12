@@ -7,6 +7,7 @@ import type { Chip } from './chip-text.ts'
 import { Caret } from './composer-trigger.ts'
 import { ChipTarget, emptyMessage, sameMessage } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
+import { isUserMessage } from './turns.ts'
 
 export const HistoryStep = Schema.Literals(['Previous', 'Next'])
 
@@ -65,23 +66,22 @@ const recallable = (
 
 type PromptEntry = { readonly sequence: number; readonly message: MessageDraft }
 
-const promptEntries = (
-  timeline: ThreadDetail['timeline'],
-  workers: ReadonlyArray<ThreadSummary>,
-): ReadonlyArray<PromptEntry> =>
-  timeline
-    .flatMap((entry) =>
-      entry._tag === 'Message' && entry.role === 'User'
-        ? [
-            {
-              sequence: entry.sequence,
-              message: recallable(entry.text, entry.mentions ?? [], workers),
-            },
-          ]
-        : [],
-    )
-    .filter(({ message }) => /\S/u.test(message.text))
-    .toReversed()
+type Prompts = {
+  readonly timeline: ThreadDetail['timeline']
+  readonly workers: ReadonlyArray<ThreadSummary>
+}
+
+const promptAt = ({ timeline, workers }: Prompts, index: number): PromptEntry | undefined => {
+  const entry = timeline[index]
+
+  if (entry === undefined || !isUserMessage(entry)) {
+    return undefined
+  }
+
+  const message = recallable(entry.text, entry.mentions ?? [], workers)
+
+  return /\S/u.test(message.text) ? { sequence: entry.sequence, message } : undefined
+}
 
 type HistoryDraft = {
   readonly message: MessageDraft
@@ -116,26 +116,51 @@ const recalledAt = (
   return { message, recall: { sequence, caret: placed, placed } }
 }
 
-const firstRecall = (draft: HistoryDraft, entries: () => ReadonlyArray<PromptEntry>) => {
-  const newest = draft.message.text === '' && draft.images.length === 0 ? entries()[0] : undefined
+const adjacentPrompt = (
+  prompts: Prompts,
+  index: number,
+  step: HistoryStep,
+  message: MessageDraft,
+) => {
+  const direction = step === 'Previous' ? -1 : 1
+
+  for (let i = index + direction; i >= 0 && i < prompts.timeline.length; i += direction) {
+    const entry = promptAt(prompts, i)
+
+    if (entry !== undefined && !sameMessage(entry.message, message)) {
+      return entry
+    }
+  }
+
+  return undefined
+}
+
+const firstRecall = (draft: HistoryDraft, prompts: Prompts) => {
+  if (draft.message.text !== '' || draft.images.length > 0) {
+    return undefined
+  }
+
+  const newest = adjacentPrompt(prompts, prompts.timeline.length, 'Previous', draft.message)
 
   return newest && recalledAt(draft.message, null, newest)
 }
 
 const historyStep = (
   draft: HistoryDraft,
-  entries: () => ReadonlyArray<PromptEntry>,
+  prompts: Prompts,
   step: HistoryStep,
 ): Recalled | undefined => {
   const { recall, message } = draft
 
   if (recall === null) {
-    return step === 'Previous' ? firstRecall(draft, entries) : undefined
+    return step === 'Previous' ? firstRecall(draft, prompts) : undefined
   }
 
-  const listed = entries()
-  const active = listed.findIndex(({ sequence }) => sequence === recall.sequence)
-  const shown = listed[active]
+  const active = prompts.timeline.findLastIndex(
+    (entry) => entry.sequence === recall.sequence && isUserMessage(entry),
+  )
+
+  const shown = promptAt(prompts, active)
 
   if (
     shown === undefined ||
@@ -145,19 +170,13 @@ const historyStep = (
     return undefined
   }
 
-  const differs = (entry: PromptEntry) => !sameMessage(entry.message, message)
+  const next = adjacentPrompt(prompts, active, step, message)
 
-  if (step === 'Previous') {
-    const older = listed.slice(active + 1).find(differs)
-
-    return older && recalledAt(message, recall.caret, older)
+  if (next !== undefined) {
+    return recalledAt(message, recall.caret, next)
   }
 
-  const newer = listed.slice(0, active).findLast(differs)
-
-  return newer === undefined
-    ? { message: emptyMessage, recall: null }
-    : recalledAt(message, recall.caret, newer)
+  return step === 'Next' ? { message: emptyMessage, recall: null } : undefined
 }
 
 export const steppedPrompt = (
@@ -165,10 +184,7 @@ export const steppedPrompt = (
   thread: Pick<ThreadDetail, 'timeline'>,
   workers: ReadonlyArray<ThreadSummary>,
   step: HistoryStep,
-) =>
-  draft.sending
-    ? undefined
-    : historyStep(draft, () => promptEntries(thread.timeline, workers), step)
+) => (draft.sending ? undefined : historyStep(draft, { timeline: thread.timeline, workers }, step))
 
 export const movedRecall = (recall: PromptRecall | null, caret: Caret) =>
   recall === null ? null : { ...recall, caret }
