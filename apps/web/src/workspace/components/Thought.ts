@@ -15,6 +15,8 @@ const renderedLines = (node: HTMLElement) => {
   return leading > 0 ? Math.round(node.scrollHeight / leading) : undefined
 }
 
+export const canFoldThought = (node: HTMLElement) => (renderedLines(node) ?? 0) > foldedLines
+
 export const MeasureLines = Mount.makeStream(
   'MeasureLines',
   { args: { text: Schema.String } },

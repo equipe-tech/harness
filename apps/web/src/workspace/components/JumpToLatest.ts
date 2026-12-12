@@ -7,7 +7,8 @@ import { icon } from '#components/Icon'
 
 import { followTimeline, releaseFollowEvent } from '../timeline-follow.ts'
 import type { FollowChange } from '../timeline-follow.ts'
-import { jumpBehavior, turnAnchor } from './Conversation.ts'
+import { timelineGlide } from '../timeline-glide.ts'
+import { turnAnchor } from './Conversation.ts'
 
 const Progress = Schema.Struct({
   sequence: Schema.Number,
@@ -72,13 +73,22 @@ export const FollowTimeline = Mount.makeStream(
         )
 
         const listening = new AbortController()
-        const resizes = new ResizeObserver(follow.resized)
+        const glide = timelineGlide(timeline, listening.signal)
+
+        const resizes = new ResizeObserver(() => {
+          if (!glide.active()) {
+            follow.resized()
+          }
+        })
+
         const content = timeline.querySelector(':scope > .timeline-content')
 
         timeline.addEventListener('scroll', follow.scrolled, {
           passive: true,
           signal: listening.signal,
         })
+
+        timeline.addEventListener(releaseFollowEvent, glide.cancel, { signal: listening.signal })
 
         timeline.addEventListener(releaseFollowEvent, follow.released, {
           signal: listening.signal,
@@ -114,7 +124,7 @@ export const FollowTimeline = Mount.makeStream(
 
             jumped = jump
 
-            follow.jumped(jumpBehavior())
+            follow.jumped(glide.start(timeline.scrollHeight, follow.resized))
           }),
         ).pipe(Effect.forkScoped)
       }),

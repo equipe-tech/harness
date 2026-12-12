@@ -1,4 +1,4 @@
-import { test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
@@ -41,8 +41,29 @@ const worker: ThreadDetail = {
   model: 'codex',
   thinking: 'medium',
   speed: 'standard',
-  timeline: [],
+  timeline: Array.from({ length: 200 }, (_, index) => ({
+    _tag: 'Work',
+    sequence: index + 1,
+    startedAt: null,
+    finishedAt: null,
+    open: false,
+    steps: [{ _tag: 'WorkerQuestion', sequence: index + 1, text: `Question ${index}?` }],
+  })),
 }
+
+test('bounds worker notices inside a single long Zen turn and includes both ends', () => {
+  const zen = HtmlScene.start(Timeline, {
+    thread: {
+      ...worker,
+      timeline: [{ _tag: 'RunContinued', sequence: 1 }, ...worker.timeline.slice(1)],
+    },
+    display: 'Zen',
+  })
+
+  zen.expect(Locator.text('Question 1?')).toExist().expect(Locator.text('Question 199?')).toExist()
+
+  expect(zen.all(Locator.tag('p')).length).toBeLessThan(64)
+})
 
 test('exposes pending input without presenting it as a committed user message', () => {
   const view = HtmlScene.start(Timeline, {

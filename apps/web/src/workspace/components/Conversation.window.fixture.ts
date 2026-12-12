@@ -1,0 +1,204 @@
+import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
+import { Effect, Schema } from 'effect'
+import { FetchHttpClient } from 'effect/http'
+import { BrowserHost, Html } from 'effect/ui/html'
+
+import { WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { turnPreviews } from '../turns.ts'
+import { conversation } from './Conversation.ts'
+import { JumpToLatest } from './JumpToLatest.ts'
+import { TurnNavigator } from './TurnNavigator.ts'
+
+const transcript = Array.from({ length: 300 }, (_, index): ReadonlyArray<TimelineEntry> => [
+  { _tag: 'Message', sequence: 2 * index + 1, role: 'User', text: `Task ${index}`, sentAt: null },
+  {
+    _tag: 'Message',
+    sequence: 2 * index + 2,
+    role: 'Assistant',
+    text: `**Reply ${index}**` + '\n\nAnother paragraph.'.repeat(index % 4),
+    sentAt: null,
+    final: true,
+  },
+]).flat()
+
+const tallReplies = transcript.map((entry) =>
+  entry._tag === 'Message' && entry.role === 'Assistant' && entry.sequence < 60
+    ? { ...entry, text: entry.text + '\n\nMore detail.'.repeat(20) }
+    : entry,
+)
+
+const task: TimelineEntry = {
+  _tag: 'Message',
+  role: 'User',
+  sentAt: null,
+  sequence: 601,
+  text: 'Latest task',
+}
+
+const readStep = (sequence: number, target: string): WorkStep => ({
+  _tag: 'Tool',
+  sequence,
+  kind: 'Read',
+  name: 'read',
+  target,
+  status: 'Completed',
+  startedAt: null,
+  finishedAt: null,
+})
+
+const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => ({
+  _tag: 'Work',
+  sequence: index + 1,
+  startedAt: null,
+  finishedAt: null,
+  open: false,
+  steps:
+    index % 25 === 1
+      ? [readStep(index + 1, `history-${index}-a.ts`), readStep(index + 2, `history-${index}-b.ts`)]
+      : [readStep(index + 1, `source-${index}.ts`)],
+}))
+
+const fixtureProps = Schema.Struct({
+  count: Schema.Natural,
+  completed: Schema.Boolean,
+  worker: Schema.Boolean,
+  thoughts: Schema.Boolean,
+  middle: Schema.Boolean,
+  tall: Schema.Boolean,
+  zen: Schema.Boolean,
+})
+
+const thoughtStep = (index: number, long: boolean): WorkStep => ({
+  _tag: 'Thought',
+  sequence: 602 + index,
+  text: `Step ${index + 1}` + '\nMore detail'.repeat(long ? 8 : 0),
+})
+
+const stepAt = (index: number, props: typeof fixtureProps.Type) => {
+  if (props.middle) {
+    return thoughtStep(index, index === 24)
+  }
+
+  return props.thoughts && index % 10 === 0
+    ? thoughtStep(index, index % 50 === 0)
+    : readStep(602 + index, `file-${index}.ts`)
+}
+
+const continuation: ReadonlyArray<TimelineEntry> = [
+  ...transcript.slice(0, 2),
+  { _tag: 'RunContinued', sequence: 3 },
+  {
+    _tag: 'Work',
+    sequence: 4,
+    startedAt: null,
+    finishedAt: null,
+    open: false,
+    steps: Array.from({ length: 300 }, (_, index) => ({
+      _tag: 'WorkerQuestion',
+      sequence: 4 + index,
+      text: `Question ${index}?`,
+    })),
+  },
+]
+
+const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => ({
+  id: ThreadId.make('history'),
+  project: '/workspace',
+  projectName: 'Workspace',
+  title: 'Conversation',
+  provider: 'Codex',
+  status: props.completed ? 'Done' : 'Running',
+  lastActivityAt: null,
+  sequence: 601 + count,
+  runStartedAt: null,
+  model: 'codex',
+  thinking: 'medium',
+  speed: 'standard',
+  timeline: [
+    ...(props.zen ? continuation : props.tall ? tallReplies : transcript),
+    task,
+    {
+      _tag: 'Work',
+      sequence: 602,
+      startedAt: null,
+      finishedAt: null,
+      open: !props.completed,
+      steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
+    },
+  ],
+})
+
+const Fixture = Html.component({
+  name: 'ConversationFixture',
+  props: fixtureProps,
+  model: Schema.Struct({ count: Schema.Natural, prompted: Schema.Boolean }),
+  message: Schema.Literals(['Appended', 'Prompted', 'Removed']),
+}).make({
+  init: ($) => ({ count: $.props.count, prompted: false }),
+  update: ($, message) =>
+    message === 'Prompted'
+      ? $.evolve({ prompted: true })
+      : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) }),
+  view: (h, { count, prompted }) => {
+    const previous = detail(count, h.props)
+    const sequence = previous.sequence + 1
+
+    const thread: ThreadDetail = prompted
+      ? {
+          ...previous,
+          sequence,
+          timeline: [...previous.timeline, { ...task, sequence, text: 'Next task' }],
+        }
+      : previous
+
+    if (h.props.worker) {
+      const worker: ThreadDetail = {
+        ...thread,
+        status: 'Done',
+        coordinator: ThreadId.make('parent'),
+        timeline: workerHistory,
+      }
+
+      return h.main
+        .class('sheet')
+        .children(conversation(h, worker, false, [], 'Full', 'Worker conversation'))
+    }
+
+    return h.main.class('sheet').children(
+      h.button.id('append').on('click', 'Appended').children('Append'),
+      h.props.count === 49 && h.button.id('remove').on('click', 'Removed').children('Remove'),
+      h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
+      conversation(h, thread, false, [], h.props.zen ? 'Zen' : 'Full'),
+      TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
+      h.div.class('composer-area').children(
+        JumpToLatest(h, {
+          props: { progress: { sequence: thread.sequence, streamed: 0, notice: null } },
+        }),
+      ),
+    )
+  },
+})
+
+Effect.gen(function* () {
+  yield* BrowserHost.mountEffect(
+    Fixture,
+    {
+      count: Number(document.body.dataset['count'] ?? 150),
+      completed: document.body.hasAttribute('data-completed'),
+      worker: document.body.hasAttribute('data-worker'),
+      thoughts: document.body.hasAttribute('data-thoughts'),
+      middle: document.body.hasAttribute('data-middle'),
+      tall: document.body.hasAttribute('data-tall'),
+      zen: document.body.hasAttribute('data-zen'),
+    },
+    document.body,
+  )
+
+  yield* Effect.never
+}).pipe(
+  Effect.scoped,
+  Effect.provide(WorkspaceClient.layer),
+  Effect.provide(FetchHttpClient.layer),
+  Effect.runFork,
+)
