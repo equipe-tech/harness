@@ -1,5 +1,5 @@
 import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Layer, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
@@ -7,13 +7,14 @@ import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
 import { accessToken, lockAccess } from './Access.ts'
+import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
 import { pairBrowser } from './Pairing.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadSavedDrafts } from './workspace/saved-drafts.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
+import { WorkspaceWatch, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { ThreadHistory, threadEntry, threadOfUrl } from './workspace/thread-history.ts'
 
 const rememberThread = RememberThread.toLayer(({ id, replace }) =>
@@ -32,6 +33,12 @@ const threadHistory = Layer.succeed(
   ThreadHistory,
   Stream.map(Stream.fromEventListener(window, 'popstate'), () => threadOfUrl(location.href)),
 )
+
+const workspaceFrame = Effect.callback<void>((resume) => {
+  const frame = requestAnimationFrame(() => resume(Effect.void))
+
+  return Effect.sync(() => cancelAnimationFrame(frame))
+})
 
 const container = document.getElementById('app')
 const pairing = document.getElementById('pairing')
@@ -76,24 +83,43 @@ if (container) {
 
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
-    const initialBackground = yield* loadBackgroundImage
     const initialDrafts = yield* loadSavedDrafts
+    const firstWorkspace = yield* Deferred.make<void>()
 
     applyTheme(document.documentElement, initialPreferences.theme)
 
-    return yield* BrowserHost.mount(
+    const root = yield* BrowserHost.mountEffect(
       App,
-      { selected, initialPreferences, initialBackground, initialDrafts },
+      { selected, initialPreferences, initialDrafts },
       container,
     ).pipe(
-      Layer.provide([
-        http,
-        rememberThread,
-        threadHistory,
-        preferences,
-        workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
-      ]),
-      Layer.launch,
+      Effect.updateService(WorkspaceWatch, (watch) =>
+        Stream.onFirst(watch, () => Deferred.succeed(firstWorkspace, undefined)),
+      ),
     )
-  }).pipe(Effect.provide(preferences), Effect.runFork)
+
+    yield* Deferred.await(firstWorkspace)
+
+    yield* workspaceFrame
+
+    if (root.model()?.backgroundImage === null) {
+      const image = yield* loadBackgroundImage
+
+      if (image !== null && root.model()?.backgroundImage === null) {
+        root.send(AppMessage.ChangedBackgroundImage({ image }))
+      }
+    }
+
+    return yield* Effect.never
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      http,
+      rememberThread,
+      threadHistory,
+      preferences,
+      workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
+    ]),
+    Effect.runFork,
+  )
 }

@@ -61,7 +61,22 @@ const titleRow = (h: H, checked: boolean, disabled: boolean) =>
     }),
   )
 
-const saveFeedback = (status: typeof SaveStatus.Type, live: boolean) => {
+const namingFailure = (reason: WorkspaceError['reason']) => {
+  switch (reason) {
+    case 'ReadOnly':
+      return 'This workspace is read-only.'
+    case 'NotFound':
+      return 'This project is no longer listed.'
+    default:
+      return 'Could not save naming settings. Try again.'
+  }
+}
+
+const saveFeedback = (status: typeof SaveStatus.Type, live: boolean, refreshing: boolean) => {
+  if (refreshing && (status._tag === 'Idle' || status._tag === 'Saved')) {
+    return 'Refreshing naming settings…'
+  }
+
   switch (status._tag) {
     case 'Idle':
       return live ? '' : 'Read-only'
@@ -70,18 +85,14 @@ const saveFeedback = (status: typeof SaveStatus.Type, live: boolean) => {
     case 'Saved':
       return 'Saved'
     case 'Failed':
-      switch (status.reason) {
-        case 'ReadOnly':
-          return 'This workspace is read-only.'
-        case 'NotFound':
-          return 'This project is no longer listed.'
-        default:
-          return 'Could not save naming settings. Try again.'
-      }
+      return namingFailure(status.reason)
   }
 }
 
 const choices = { query: GetNewChat, args: () => ({}) }
+
+const canEdit = (live: boolean, status: typeof SaveStatus.Type, refreshing: boolean) =>
+  live && status._tag !== 'Saving' && !refreshing
 
 export const ProjectNamingSectionNoDeps = Html.component({
   name: 'ProjectNamingSection',
@@ -90,20 +101,25 @@ export const ProjectNamingSectionNoDeps = Html.component({
   message: ProjectNamingSectionMessage,
   queries: {
     choices,
-    naming: { query: GetProjectNamingSettings, args: ({ props }) => ({ project: props.project }) },
+    naming: {
+      query: GetProjectNamingSettings,
+      dropPrevious: true,
+      args: ({ props }) => ({ project: props.project }),
+    },
   },
 }).make({
   init: () => ({ open: false, save: SaveStatus.Idle() }),
   update: {
     ChangedMenu: ($, { open }) => $.evolve({ open }),
     EditedSettings: ($, { change }) => {
-      const { naming } = $.queries
+      const { naming, choices } = $.queries
 
       if (
         !$.props.live ||
         $.model.save._tag === 'Saving' ||
         !AsyncResult.isSuccess(naming) ||
-        naming.waiting
+        naming.waiting ||
+        (change.field === 'namingModel' && choices.waiting)
       ) {
         return $.model
       }
@@ -125,9 +141,10 @@ export const ProjectNamingSectionNoDeps = Html.component({
     FailedSave: ($, { reason }) => $.evolve({ save: SaveStatus.Failed({ reason }) }),
   },
   view: (h, model) => {
-    const { naming } = h.queries
+    const { naming, choices } = h.queries
     const { live } = h.props
-    const disabled = !live || model.save._tag === 'Saving' || naming.waiting
+    const refreshing = naming.waiting || h.patched.naming
+    const disabled = !canEdit(live, model.save, refreshing)
     const failed = model.save._tag === 'Failed'
 
     return h.section
@@ -139,14 +156,14 @@ export const ProjectNamingSectionNoDeps = Html.component({
           h.span
             .class(failed ? 'settings-row-error' : 'settings-row-detail')
             .attr('role', failed ? 'alert' : 'status')
-            .children(saveFeedback(model.save, live)),
+            .children(saveFeedback(model.save, live, refreshing && AsyncResult.isSuccess(naming))),
         ),
         AsyncResult.isSuccess(naming)
           ? h.ul.class('settings-rows').children(
               titleRow(h, naming.value.automaticTitles, disabled),
-              namingModelRow(h, h.queries.choices, naming.value.namingModel ?? null, {
+              namingModelRow(h, choices, naming.value.namingModel ?? null, {
                 open: model.open,
-                disabled,
+                disabled: disabled || choices.waiting,
                 picked: (namingModel) =>
                   ProjectNamingSectionMessage.EditedSettings({
                     change: { field: 'namingModel', value: namingModel },

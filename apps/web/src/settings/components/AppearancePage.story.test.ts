@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test'
 
+import { Component } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 
+import { RemoveBackgroundImage } from '../background-image.ts'
 import { defaultBackground } from '../background.ts'
 import { defaultPreferences } from '../preferences.ts'
 import {
@@ -20,6 +22,22 @@ const preferences: typeof defaultPreferences = {
 const image = new Blob(['saved'], { type: 'image/jpeg' })
 
 const savedFraming = { zoom: 180, focusX: 20, focusY: 70 }
+
+test('only clears the wallpaper after the browser accepts removal', () => {
+  const story = Story.start(AppearancePageNoDeps, { preferences, image })
+
+  story
+    .send(AppearancePageMessage.ClickedRemoveImage())
+    .fail(RemoveBackgroundImage, 'RemovalFailed')
+
+  expect(story.model.failure).toBe('RemovalFailed')
+  expect(story.model.reading).toBe(false)
+
+  story
+    .send(AppearancePageMessage.ClickedRemoveImage())
+    .resolve(RemoveBackgroundImage, Component.noop)
+    .emitted(AppearancePageEvents.ChangedImage({ image: null }))
+})
 
 test('choosing a work display closes the menu and preserves the other preferences', () => {
   const story = Story.start(AppearancePageNoDeps, { preferences, image })

@@ -1,4 +1,4 @@
-import { Cache, Data, Deferred, Duration, Effect, Exit, Schema } from 'effect'
+import { Cache, Data, Deferred, Duration, Effect, Exit, Option, Schema } from 'effect'
 
 import type { DitherRequest, DitherSettings } from './background-dither.ts'
 
@@ -86,8 +86,22 @@ export const makeDitheredImage = (start: () => RenderWorker) => {
     }),
   )
 
-  return (image: Blob, settings: typeof DitherSettings.Type) =>
-    Cache.get(images, { image, settings }).pipe(Effect.orElseSucceed(() => image))
+  return (image: Blob, settings: typeof DitherSettings.Type, adjusting = false) =>
+    Effect.gen(function* () {
+      const request = { image, settings }
+
+      if (adjusting) {
+        const cached = yield* Cache.getOption(images, request)
+
+        if (Option.isSome(cached)) {
+          return cached.value
+        }
+
+        yield* Effect.sleep('80 millis')
+      }
+
+      return yield* Cache.get(images, request)
+    }).pipe(Effect.orElseSucceed(() => image))
 }
 
 export const ditheredImage = makeDitheredImage(() => new Worker(workerPath, { type: 'module' }))

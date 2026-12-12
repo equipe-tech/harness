@@ -87,6 +87,8 @@ const UsagePageNoDeps = Html.component({
       .class('settings-page')
       .children(
         h.h1.class('settings-title').children('Usage'),
+        (usage.waiting || h.patched.usage) &&
+          h.p.class('settings-status').attr('role', 'status').children('Refreshing usage…'),
         usage.value.accounts.length === 0
           ? h.p.class('settings-status').children('Connect a provider account to see its usage.')
           : usage.value.accounts.map((account) => accountSection(h, account, h.props.now)),

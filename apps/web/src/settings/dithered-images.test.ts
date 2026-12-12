@@ -35,3 +35,18 @@ test('retries the same image on a fresh worker after a startup error', async () 
   expect(first).toBe(image)
   expect(retry.type).toBe('image/png')
 })
+
+test('returning to a cached dither level supplies the existing PNG synchronously', async () => {
+  const draw = makeDitheredImage(() =>
+    Object.assign(new EventTarget(), {
+      postMessage: (_request: unknown, [reply]: [MessagePort]) =>
+        reply.postMessage(new Blob(['rendered'], { type: 'image/png' })),
+      terminate: () => undefined,
+    }),
+  )
+
+  const rendered = await Effect.runPromise(draw(image, settings))
+
+  expect(rendered.type).toBe('image/png')
+  expect(Effect.runSync(draw(image, { ...settings }, true))).toBe(rendered)
+})

@@ -8,9 +8,21 @@ import { settingsSelect } from './SettingsSelect.ts'
 
 const ModelSelect = makeSelect({ value: Schema.String })
 
+type Choices = AsyncResult.AsyncResult<NewChat, WorkspaceError>
+
+const modelHint = (choices: Choices) => {
+  if (choices.waiting) {
+    return 'Loading model choices…'
+  }
+
+  return AsyncResult.isFailure(choices)
+    ? 'Could not load model choices.'
+    : 'Used for automatic thread titles and suggested branch names.'
+}
+
 export const namingModelRow = <M>(
   h: Html.H<M>,
-  choices: AsyncResult.AsyncResult<NewChat, WorkspaceError>,
+  choices: Choices,
   value: string | null,
   options: {
     readonly open: boolean
@@ -24,17 +36,15 @@ export const namingModelRow = <M>(
   const disabled = options.disabled || (models.length === 0 && value === null)
 
   return h.li.class('settings-row naming-model-row').children(
-    h.div.class('settings-row-text').children(
-      h.span.class('settings-row-title').attr('id', 'naming-model').children('Naming model'),
-      h.span
-        .class('settings-row-detail')
-        .attr('id', 'naming-model-detail')
-        .children(
-          AsyncResult.isFailure(choices)
-            ? 'Could not load model choices.'
-            : 'Used for automatic thread titles and suggested branch names.',
-        ),
-    ),
+    h.div
+      .class('settings-row-text')
+      .children(
+        h.span.class('settings-row-title').attr('id', 'naming-model').children('Naming model'),
+        h.span
+          .class('settings-row-detail')
+          .attr('id', 'naming-model-detail')
+          .children(modelHint(choices)),
+      ),
     settingsSelect(h, ModelSelect, {
       key: 'naming-model',
       labelledBy: 'naming-model',

@@ -69,27 +69,35 @@ const gitHubRow = (
   h: Html.H<Message>,
   status: AsyncResult.AsyncResult<GitHubStatus, unknown>,
   live: boolean,
-) =>
-  h.li.class('settings-row').children(
-    h.div.class('settings-row-text').children(
-      h.span.class('settings-row-title').children('GitHub'),
-      AsyncResult.isSuccess(status)
-        ? gitHubDetail(h, status.value)
-        : h.span
-            .class(AsyncResult.isFailure(status) ? 'settings-row-error' : 'settings-row-detail')
-            .attr('role', AsyncResult.isFailure(status) ? 'alert' : 'status')
-            .children(
-              AsyncResult.isFailure(status)
-                ? 'Could not read the GitHub sign-in'
-                : 'Checking sign-in…',
-            ),
-    ),
-    live && AsyncResult.isSuccess(status) && gitHubAction(h, status.value),
-  )
+) => {
+  const checking = status.waiting || h.isRunning(ConnectGitHub)
+
+  return h.li
+    .class('settings-row')
+    .children(
+      h.div
+        .class('settings-row-text')
+        .children(
+          h.span.class('settings-row-title').children('GitHub'),
+          checking || AsyncResult.isInitial(status)
+            ? h.span
+                .class('settings-row-detail')
+                .attr('role', 'status')
+                .children('Checking sign-in…')
+            : AsyncResult.isSuccess(status)
+              ? gitHubDetail(h, status.value)
+              : h.span
+                  .class('settings-row-error')
+                  .attr('role', 'alert')
+                  .children('Could not read the GitHub sign-in'),
+        ),
+      live && !checking && AsyncResult.isSuccess(status) && gitHubAction(h, status.value),
+    )
+}
 
 const queries = { github: { query: GetGitHubStatus, args: () => ({}) } }
 
-const ConnectionsPageNoDeps = Html.component({
+export const ConnectionsPageNoDeps = Html.component({
   name: 'ConnectionsPage',
   props: Schema.Struct({ live: Schema.Boolean }),
   model: ConnectionsPageModel,
@@ -98,7 +106,10 @@ const ConnectionsPageNoDeps = Html.component({
 }).make({
   init: () => ({ signIn: null }),
   update: {
-    ClickedConnect: ($) => $.evolve({ signIn: opened }).run(startSignIn),
+    ClickedConnect: ($) =>
+      !$.props.live || ($.queries.github.waiting && $.model.signIn === null)
+        ? $.model
+        : $.evolve({ signIn: opened }).run(startSignIn),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
         ? $.evolve({ signIn: null })

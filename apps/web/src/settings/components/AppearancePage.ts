@@ -82,6 +82,7 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
   SavedImage: { image: Schema.instanceOf(Blob) },
   FailedImage: { reason: BackgroundImageFailure },
   ClickedRemoveImage: {},
+  RemovedImage: {},
   ChangedEffectMenu: { open: Schema.Boolean },
   PickedEffect: { effect: BackgroundEffect },
   MovedLevel: { level: Level, value: Schema.Number },
@@ -111,6 +112,7 @@ const failureText: Record<BackgroundImageFailure, string> = {
   Unreadable: 'Could not read that image. Choose a PNG, JPEG, WebP, or GIF file.',
   TooLarge: 'That image is too large. Choose one under 32 MB and 40 megapixels.',
   Unstorable: 'The browser could not store that image. Choose a smaller one.',
+  RemovalFailed: 'The browser could not remove the saved image. Try again.',
 }
 
 const themeWindow = (h: H) =>
@@ -163,7 +165,7 @@ const themeSection = (h: H, theme: Theme) =>
       ),
     )
 
-const imageInput = (h: H, label: string, glyph: IconName) =>
+const imageInput = (h: H, label: string, glyph: IconName, disabled: boolean) =>
   h.label
     .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
     .attr('title', label)
@@ -172,6 +174,7 @@ const imageInput = (h: H, label: string, glyph: IconName) =>
       h.span.class('visually-hidden').children(label),
       h.input
         .attrs({ type: 'file', accept: 'image/*' })
+        .disabled(disabled)
         .class('visually-hidden')
         .value('')
         .on('change', ({ files }) => AppearancePageMessage.ChoseImage({ files })),
@@ -181,6 +184,7 @@ const imageRow = (h: H, image: Blob | null, reading: boolean) =>
   h.div.class('settings-row').children(
     h.span.class('settings-row-title').children('Dashboard background'),
     h.div.class('settings-row-control background-actions').children(
+      reading && h.span.class('settings-row-detail').attr('role', 'status').children('Saving…'),
       image !== null &&
         h.span
           .class('background-thumbnail')
@@ -190,12 +194,14 @@ const imageRow = (h: H, image: Blob | null, reading: boolean) =>
         h.button
           .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
           .attrs({ type: 'button', 'aria-label': 'Crop background', title: 'Crop background' })
+          .disabled(reading)
           .on('click', AppearancePageMessage.OpenedCrop())
           .children(icon(h, 'crop')),
       imageInput(
         h,
         image === null ? 'Choose background' : 'Change background',
         image === null ? 'plus' : 'imageEdit',
+        h.isRunning(RemoveBackgroundImage),
       ),
       image !== null &&
         h.button
@@ -363,9 +369,20 @@ export const AppearancePageNoDeps = Html.component({
         .emit(withBackground($.props.preferences, framingOf(defaultBackground))),
     FailedImage: ($, { reason }) => $.evolve({ reading: false, failure: reason }),
     ClickedRemoveImage: ($) =>
-      $.evolve({ failure: null, crop: null })
-        .emit(AppearancePageEvents.ChangedImage({ image: null }))
-        .run(RemoveBackgroundImage.make().pipe(Command.asNoop)),
+      $.model.reading
+        ? $.model
+        : $.evolve({ reading: true, failure: null }).run(
+            RemoveBackgroundImage.make().pipe(
+              Command.match({
+                onSuccess: () => AppearancePageMessage.RemovedImage(),
+                onFailure: (reason) => AppearancePageMessage.FailedImage({ reason }),
+              }),
+            ),
+          ),
+    RemovedImage: ($) =>
+      $.evolve({ reading: false, crop: null }).emit(
+        AppearancePageEvents.ChangedImage({ image: null }),
+      ),
     ChangedEffectMenu: ($, { open }) => $.evolve({ effectMenu: open }),
     PickedEffect: ($, { effect }) =>
       $.evolve({ effectMenu: false }).emit(withBackground($.props.preferences, { effect })),

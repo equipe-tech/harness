@@ -1,4 +1,4 @@
-import { projectNameLimit, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { ProjectChoice, projectNameLimit, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -16,7 +16,7 @@ const Reason = WorkspaceError.fields.reason
 const ProjectDetailMessage = UiSchema.TaggedEnum({
   EditedName: { name: Schema.String },
   RequestedSave: {},
-  SavedName: {},
+  SavedName: { project: ProjectChoice },
   FailedSave: { reason: Reason },
   ResetName: {},
   OpenedRemoval: {},
@@ -27,6 +27,8 @@ const ProjectDetailMessage = UiSchema.TaggedEnum({
 })
 
 export const ProjectDetailEvents = UiSchema.TaggedEnum({
+  StartedChange: {},
+  RenamedProject: { project: ProjectChoice },
   RemovedProject: {},
 })
 
@@ -43,6 +45,7 @@ type ProjectDetailModel = typeof ProjectDetailModel.Type
 
 const ProjectDetailProps = Schema.Struct({
   live: Schema.Boolean,
+  refreshing: Schema.optionalKey(Schema.Boolean),
   project: Schema.Struct({ name: Schema.String, path: Schema.String, shown: Schema.String }),
 })
 
@@ -127,7 +130,7 @@ const nameRow = (
         h.button
           .class(buttonClass({ variant: 'secondary', size: 'xs' }))
           .attr('type', 'button')
-          .disabled(model.saving)
+          .disabled(!live || model.saving)
           .on('click', ProjectDetailMessage.RequestedSave())
           .children(model.saving ? 'Saving…' : 'Save'),
     ),
@@ -243,53 +246,68 @@ export const ProjectDetailNoDeps = Html.component({
     RequestedSave: ($) => {
       const name = nextName($.model, $.props.project)
 
-      if ($.model.saving || name === null) {
+      if (!$.props.live || $.props.refreshing || $.model.saving || name === null) {
         return $.model
       }
 
-      return $.evolve({ saving: true, error: null }).run(
-        RenameProject.make({ path: $.props.project.path, name }).pipe(
-          Command.match({
-            onSuccess: () => ProjectDetailMessage.SavedName(),
-            onFailure: ({ reason }) => ProjectDetailMessage.FailedSave({ reason }),
-          }),
-        ),
-      )
+      return $.evolve({ saving: true, error: null })
+        .emit(ProjectDetailEvents.StartedChange())
+        .run(
+          RenameProject.make({ path: $.props.project.path, name }).pipe(
+            Command.match({
+              onSuccess: (project) => ProjectDetailMessage.SavedName({ project }),
+              onFailure: ({ reason }) => ProjectDetailMessage.FailedSave({ reason }),
+            }),
+          ),
+        )
     },
-    SavedName: ($) => $.evolve({ draft: null, saving: false }),
+    SavedName: ($, { project }) =>
+      $.evolve({ draft: null, saving: false }).emit(
+        ProjectDetailEvents.RenamedProject({ project }),
+      ),
     FailedSave: ($, { reason }) => $.evolve({ saving: false, error: reason }),
     ResetName: ($) => $.evolve({ draft: null, error: null }),
     OpenedRemoval: ($) =>
-      $.props.live ? $.evolve({ removal: { removing: false, error: null } }) : $.model,
+      $.props.live && !$.props.refreshing && !$.model.saving
+        ? $.evolve({ removal: { removing: false, error: null } })
+        : $.model,
     ClosedRemoval: ($) => $.evolve({ removal: null }),
     ConfirmedRemoval: ($) => {
-      if ($.model.removal === null || $.model.removal.removing) {
+      if (
+        !$.props.live ||
+        $.props.refreshing ||
+        $.model.removal === null ||
+        $.model.removal.removing
+      ) {
         return $.model
       }
 
-      return $.evolve({ removal: { removing: true, error: null } }).run(
-        RemoveProject.make({ path: $.props.project.path }).pipe(
-          Command.match({
-            onSuccess: () => ProjectDetailMessage.Removed(),
-            onFailure: ({ reason }) => ProjectDetailMessage.FailedRemoval({ reason }),
-          }),
-        ),
-      )
+      return $.evolve({ removal: { removing: true, error: null } })
+        .emit(ProjectDetailEvents.StartedChange())
+        .run(
+          RemoveProject.make({ path: $.props.project.path }).pipe(
+            Command.match({
+              onSuccess: () => ProjectDetailMessage.Removed(),
+              onFailure: ({ reason }) => ProjectDetailMessage.FailedRemoval({ reason }),
+            }),
+          ),
+        )
     },
     FailedRemoval: ($, { reason }) => $.evolve({ removal: { removing: false, error: reason } }),
     Removed: ($) => $.evolve({ removal: null }).emit(ProjectDetailEvents.RemovedProject()),
   },
   view: (h, model) => {
     const { project, live } = h.props
+    const editable = live && !h.props.refreshing
 
     return h.div
       .class('settings-section')
       .children(
         h.ul
           .class('settings-rows')
-          .children(nameRow(h, model, project, live), folderRow(h, project)),
+          .children(nameRow(h, model, project, editable), folderRow(h, project)),
         ProjectNamingSection(h, { key: project.path, props: { live, project: project.path } }),
-        h.ul.class('settings-rows').children(removeRow(h, live)),
+        h.ul.class('settings-rows').children(removeRow(h, editable && !model.saving)),
         removalDialog(h, model.removal, project),
       )
   },

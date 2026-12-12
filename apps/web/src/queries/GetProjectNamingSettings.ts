@@ -11,7 +11,7 @@ export class GetProjectNamingSettings extends Query.Service<GetProjectNamingSett
     args: { project: FolderPath },
     success: ProjectNamingSettings,
     error: WorkspaceError,
-    staleTime: 0,
+    staleTime: '5 seconds',
   },
 ) {
   static readonly layer = this.toLayer(

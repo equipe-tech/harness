@@ -1,9 +1,15 @@
-import { Data, Effect, Schema } from 'effect'
+import { Data, Effect, Result, Schema } from 'effect'
+import { Base64 } from 'effect/encoding'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
 
-export const BackgroundImageFailure = Schema.Literals(['Unreadable', 'TooLarge', 'Unstorable'])
+export const BackgroundImageFailure = Schema.Literals([
+  'Unreadable',
+  'TooLarge',
+  'Unstorable',
+  'RemovalFailed',
+])
 
 export type BackgroundImageFailure = typeof BackgroundImageFailure.Type
 
@@ -31,9 +37,9 @@ const imageBlob = (dataUrl: string) => {
   }
 
   const [, type = 'image/jpeg', encoded = ''] = match
-  const binary = atob(encoded)
+  const bytes = Base64.decodeLenient(encoded)
 
-  return new Blob([Uint8Array.from(binary, (character) => character.charCodeAt(0))], { type })
+  return Result.isSuccess(bytes) ? new Blob([new Uint8Array(bytes.success)], { type }) : null
 }
 
 export const loadBackgroundImage = Effect.gen(function* () {
@@ -143,12 +149,12 @@ export class SaveBackgroundImage extends Command.Service<SaveBackgroundImage>()(
 
 export class RemoveBackgroundImage extends Command.Service<RemoveBackgroundImage>()(
   'settings/RemoveBackgroundImage',
-  {},
+  { error: Schema.Literal('RemovalFailed') },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
       KeyValueStore.KeyValueStore,
-      (store) => () => store.remove(imageKey).pipe(Effect.ignore),
+      (store) => () => store.remove(imageKey).pipe(Effect.mapError(() => 'RemovalFailed' as const)),
     ),
   )
 }
