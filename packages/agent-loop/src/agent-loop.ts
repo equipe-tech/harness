@@ -135,6 +135,7 @@ export class AgentLoop extends Context.Service<
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
         const { gate } = control
         const done = Deferred.makeUnsafe<void>()
+        let deferredOutputLimit: ProviderError | undefined
 
         const withReplies = (history: ReadonlyArray<ThreadEvent>) =>
           collectWorkerReplies(store, threadId, history, output.project)
@@ -222,23 +223,29 @@ export class AgentLoop extends Context.Service<
             return yield* openResponse(run, history, interrupts, { ...firstRequest, retries })
           }
 
-          if (decision === 'OutputLimitReached') {
-            return yield* failRun(
-              run,
-              new ProviderError({
-                reason: decision,
-                message: 'The answer is incomplete because the model reached its output limit.',
-              }),
-            )
-          }
+          const failure =
+            decision === 'OutputLimitReached'
+              ? {
+                  reason: decision,
+                  message: 'The answer is incomplete because the model reached its output limit.',
+                }
+              : undefined
 
           yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
 
-          yield* recordRunEnd(store, threadId, run.id)
+          yield* recordRunEnd(store, threadId, run.id, failure)
 
           control.phase = idle
 
-          return pending.length === 0 ? idle : yield* startRun(yield* store.read(threadId))
+          if (failure) {
+            deferredOutputLimit = new ProviderError(failure)
+          }
+
+          if (pending.length > 0) {
+            return yield* startRun(yield* store.read(threadId))
+          }
+
+          return deferredOutputLimit ? yield* deferredOutputLimit : idle
         })
 
         const start = gate.withPermit(
