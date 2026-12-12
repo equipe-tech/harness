@@ -27,6 +27,7 @@ Read only the documents that the task needs.
 | Code conventions | [Coding standards](dev/docs/CODING_STANDARDS.md) |
 | Effect services and composition | [Effect](dev/docs/best_practices/effect.md) |
 | Effect UI components | [Effect UI](dev/docs/best_practices/effect-ui.md) |
+| Interactive writes, live updates, and rendering budgets | [Interaction performance](dev/docs/best_practices/effect-ui.md#interaction-performance) |
 | Automated lint policy | [Lint policy](dev/docs/best_practices/lint-policy.md) |
 | Live system procedures | [Runbooks](dev/docs/runbooks/README.md) |
 | Documentation placement and style | [Developer documentation](dev/docs/README.md) |
@@ -58,6 +59,12 @@ Treat installed dependencies as the authority on available APIs.
 Before writing a helper, parser, or manual cache, search the installed Effect for an equivalent API.
 Run `bun run repos:sync` to read the pinned Effect source, `LLMS.md`, and the Effect UI guides under `repos/effect/ai-docs/src/90_ui/`.
 When upgrading Effect, read the release notes, update the `repos.json` pin, and assess new APIs against the existing code.
+
+## Interaction changes
+
+- For an editor, picker, mutation, live view, or virtualized list, follow the [interaction rules](dev/docs/best_practices/effect-ui.md#interaction-performance). Check immediate input, reversals, and stale replies before optimizing elapsed time.
+- Keep the last edit and the user's target authoritative. Never use a timer to sequence submission, silently reuse another scope's query result, or report a pending operation as complete.
+- For performance claims, compare the same fixture and event boundaries before and after. Separate first feedback, confirmed state, and background work. Keep timings out of test assertions.
 
 ## Verification and authorization
 

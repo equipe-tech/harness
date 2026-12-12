@@ -52,6 +52,42 @@ const realClockWaits = [
   },
 ]
 
+const identityBoundQueries =
+  'BrowseFolders|GetProjectCheckout|GetProjectNamingSettings|GetThread|GetThreadAttachment|InspectProjectTarget|ListSkills|SearchFiles'
+
+const currentResult = {
+  selector:
+    `ObjectExpression:has(> Property[key.name="query"][value.name=/^(${identityBoundQueries})$/])` +
+    ':not(:has(> Property[key.name="dropPrevious"]:matches([value.value=true],[value.expression.value=true])))',
+  message:
+    'Use dropPrevious: true for identity-bound queries. Never act on data for the previous path, scope, or thread.',
+}
+
+const liveSelection = {
+  selector:
+    'ObjectExpression:has(> Property[key.name="queryMany"][value.name=/^(InspectProjectTarget|ListGitHubOrganizations|ListGitHubRepositories)$/])' +
+    ':not(:has(> Property[key.name="restore"]:matches([value.value=false],[value.expression.value=false])))',
+  message:
+    'Set restore: false when selecting an account or destination. An old snapshot cannot authorize the next action.',
+}
+
+const boundedIdleQuery = {
+  selector: 'Property[key.name="idleTimeToLive"][value.value="Infinity"]',
+  message:
+    'Set a finite idle lifetime so offscreen queries do not keep every visited item in memory.',
+}
+
+const webQueryRules = [currentResult, liveSelection, boundedIdleQuery]
+
+const immediateEdit = {
+  selector:
+    'CallExpression:matches([callee.name=/^(setTimeout|queueMicrotask|requestAnimationFrame)$/],' +
+    '[callee.object.name=/^(window|globalThis)$/][callee.property.name=/^(setTimeout|queueMicrotask|requestAnimationFrame)$/],' +
+    '[callee.object.name="Effect"][callee.property.name=/^(sleep|delay)$/])',
+  message:
+    'Deliver edits and capture the submission in event order. Schedule persistence, remote searches, and viewport work outside the input path.',
+}
+
 export default {
   extends: [cloudflare],
   env: cloudflare.env,
@@ -106,6 +142,18 @@ export default {
     {
       files: ['apps/server/src/preview-workspace.ts', '{apps,packages}/*/scripts/**'],
       rules: { 'no-restricted-properties': 'off' },
+    },
+    {
+      files: ['apps/web/src/**/*.ts'],
+      rules: { 'no-restricted-syntax': ['error', ...webQueryRules] },
+    },
+    {
+      files: [
+        'apps/web/src/app-composer.ts',
+        'apps/web/src/workspace/{chip-field,draft-submission}.ts',
+        'apps/web/src/workspace/components/{ChipEditor,Composer,NewChat}.ts',
+      ],
+      rules: { 'no-restricted-syntax': ['error', ...webQueryRules, immediateEdit] },
     },
     {
       files: [

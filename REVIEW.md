@@ -16,6 +16,17 @@ Report a change that:
 - reads configuration or ambient environment outside composition;
 - imports from `repos/` or depends on an Effect API that the pinned version does not export.
 
+## Interaction regressions
+
+Apply the [interaction rules](dev/docs/best_practices/effect-ui.md#interaction-performance). Report a concrete path that:
+
+- sends a stale edit or selection, repeats a write, or lets a late reply replace a newer choice;
+- loses pending input between acknowledgment and its matching live event, or leaves a failed action blocked;
+- makes user feedback wait for unrelated work, paces an interactive change like a background refresh, or rereads a full history for metadata alone;
+- makes mounted work grow with offscreen history, or drops focus, navigation, reading position, or explicit expansion across a window boundary.
+
+Name the triggering event order or data size. Do not infer a regression from a render count, a timeout constant, or a cold external service alone.
+
 ## Tests
 
 Follow [Testing philosophy](dev/docs/TESTING_PHILOSOPHY.md). Report a finding when the diff:
