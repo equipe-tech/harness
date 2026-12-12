@@ -81,7 +81,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   EditedDraft: { id: ThreadId, message: MessageDraft, caret: Caret },
   MovedCaret: { id: ThreadId, caret: Caret },
   SteppedPromptHistory: { id: ThreadId, step: HistoryStep },
-  HighlightedDrawerRow: { id: ThreadId, row: Schema.Int, trigger: Trigger.cases.Open },
+  HighlightedDrawerRow: {
+    id: ThreadId,
+    row: Schema.NullOr(Schema.String),
+    trigger: Trigger.cases.Open,
+  },
   ClosedDrawer: { id: ThreadId, trigger: Trigger.cases.Open },
   RanCommand: {
     id: ThreadId,

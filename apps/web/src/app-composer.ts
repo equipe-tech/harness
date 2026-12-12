@@ -163,7 +163,8 @@ export const highlightedDrawerRow = AppDef.update(
   ($, { id, row, trigger }) => {
     const current = currentDrawer($, id)
 
-    return current?.drawer.rows.at(row) === undefined || !Equal.equals(current.trigger, trigger)
+    return !current?.drawer.rows.some(({ key }) => key === row) ||
+      !Equal.equals(current.trigger, trigger)
       ? $.model
       : withTrigger($, id, (draft) => highlightedRow(draft.trigger, row))
   },
