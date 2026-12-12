@@ -113,11 +113,12 @@ test('filters across all threads without losing search focus or expanding the DO
 
   expect(await page.evaluate(rows)).toBeLessThan(80)
 
-  const filter = async (value: string) => {
-    await page.evaluate(`${search}.value = '${value}'`)
-
-    await page.evaluate(`${search}.dispatchEvent(new Event('input', { bubbles: true }))`)
-  }
+  const filter = (value: string) =>
+    page.evaluate(`(() => {
+      const field = ${search}
+      field.value = ${JSON.stringify(value)}
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
 
   await filter('Task 171')
 
