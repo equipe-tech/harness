@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
@@ -56,19 +55,23 @@ test('opens the thread below immediately, then the one above, whether the list o
 
   story
     .send(AppMessage.RequestedArchive({ id: second.id }))
-    .expectExact(ArchiveThread, RememberThread.make({ id: third.id }))
+    .expectExact(ArchiveThread, RememberThread.make({ id: third.id, replace: true }))
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(third))
     .loaded('workspace', { threads: [first, archived(second), third], preview: false })
     .resolve(ArchiveThread, removed)
+    .expectExact(RememberThread.make({ id: third.id, commitFrom: second.id }))
+    .resolve(RememberThread, undefined)
     .expectNone()
 
   expect(story.model.selected).toBe(third.id)
 
   story
     .send(AppMessage.RequestedArchive({ id: third.id }))
-    .expectExact(ArchiveThread, RememberThread.make({ id: first.id }))
+    .expectExact(ArchiveThread, RememberThread.make({ id: first.id, replace: true }))
+    .resolve(RememberThread, undefined)
     .resolve(ArchiveThread, removed)
+    .expectExact(RememberThread.make({ id: first.id, commitFrom: third.id }))
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(first))
     .loaded('workspace', {
@@ -139,7 +142,7 @@ test('skips pending sidebar archives and keeps Undo for the newest archive when 
     .expectExact(
       issued(ArchiveThread.make({ id: second.id })),
       issued(ArchiveThread.make({ id: first.id })),
-      RememberThread.make({ id: third.id }),
+      RememberThread.make({ id: third.id, replace: true }),
     )
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(third))
@@ -153,6 +156,8 @@ test('skips pending sidebar archives and keeps Undo for the newest archive when 
     .resolve(issued(ArchiveThread.make({ id: second.id })), removed)
     .resolve(issued(ArchiveThread.make({ id: fourth.id })), removed)
     .resolve(issued(ArchiveThread.make({ id: first.id })), removed)
+    .expectExact(RememberThread.make({ id: third.id, commitFrom: first.id }))
+    .resolve(RememberThread, undefined)
     .expectNone()
     .send(AppMessage.RequestedArchiveUndo())
     .expectExact(issued(UnarchiveThread.make({ id: fourth.id })))
@@ -171,7 +176,7 @@ test('rolls back the selected sidebar row and replaces the optimistic history en
   scene(threadDetail(second))
     .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
-    .expectExact(ArchiveThread, RememberThread.make({ id: third.id }))
+    .expectExact(ArchiveThread, RememberThread.make({ id: third.id, replace: true }))
     .resolve(RememberThread, undefined)
     .expect(row(second))
     .toBeAbsent()
@@ -216,6 +221,76 @@ test('does not close a manually started chat when the last thread refuses to arc
   expect([story.model.composing, story.model.chatProject]).toEqual([true, '/work/other'])
 })
 
+test('restores a refused row without reopening it after a trip through Settings', () => {
+  const story = storyOf([first, second], first)
+    .send(AppMessage.RequestedArchive({ id: first.id }))
+    .resolve(RememberThread, undefined)
+    .keepPending(ArchiveThread)
+    .loaded('thread', threadDetail(second))
+    .send(AppMessage.OpenedSettings())
+    .send(AppMessage.ClosedSettings())
+    .fail(ArchiveThread, refused)
+    .expectNone()
+
+  expect(story.model.selected).toBe(second.id)
+  expect(story.model.archives[first.id]).toMatchObject({ target: null, error: 'OpenRun' })
+})
+
+test('falls back to the archived project when another client archives the destination', () => {
+  const other = { ...second, project: '/other' }
+
+  const story = storyOf([first, other], first)
+    .send(AppMessage.RequestedArchive({ id: first.id }))
+    .resolve(RememberThread, undefined)
+    .keepPending(ArchiveThread)
+    .loaded('thread', threadDetail(other))
+    .loaded('workspace', { threads: [archived(first), archived(other)], preview: false })
+    .resolve(ArchiveThread, removed)
+    .expectExact(RememberThread.make({ id: first.id, replace: true }))
+
+  expect([story.model.composing, story.model.chatProject]).toEqual([true, '/work/harness'])
+})
+
+const consecutiveArchives = () =>
+  storyOf([first, second, third], first)
+    .send(AppMessage.RequestedArchive({ id: first.id }))
+    .resolve(RememberThread, undefined)
+    .keepPending(ArchiveThread)
+    .loaded('thread', threadDetail(second))
+    .send(AppMessage.RequestedArchive({ id: second.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', threadDetail(third))
+
+test('reopens the second thread on Undo when consecutive advances succeed in order', () => {
+  const story = consecutiveArchives()
+    .resolve(issued(ArchiveThread.make({ id: first.id })), removed)
+    .resolve(issued(ArchiveThread.make({ id: second.id })), removed)
+    .expectExact(RememberThread.make({ id: third.id, commitFrom: second.id }))
+    .resolve(RememberThread, undefined)
+    .send(AppMessage.RequestedArchiveUndo())
+    .expectExact(
+      issued(UnarchiveThread.make({ id: second.id })),
+      RememberThread.make({ id: second.id }),
+    )
+
+  expect(story.model.selected).toBe(second.id)
+})
+
+test('reopens the first archive on Undo after the second advance rolls back', () => {
+  const story = consecutiveArchives()
+    .fail(issued(ArchiveThread.make({ id: second.id })), refused)
+    .resolve(RememberThread, undefined)
+    .loaded('thread', threadDetail(second))
+    .resolve(issued(ArchiveThread.make({ id: first.id })), removed)
+    .send(AppMessage.RequestedArchiveUndo())
+    .expectExact(
+      issued(UnarchiveThread.make({ id: first.id })),
+      RememberThread.make({ id: first.id }),
+    )
+
+  expect(story.model.selected).toBe(first.id)
+})
+
 test('rolls back only the latest advance when consecutive archives fail', () => {
   const story = storyOf([first, second, third], first)
 
@@ -249,6 +324,8 @@ test('keeps the advance through a concurrent sidebar refusal and offers Undo for
     .send(AppMessage.RequestedArchive({ id: third.id }))
     .fail(issued(ArchiveThread.make({ id: third.id })), refused)
     .resolve(issued(ArchiveThread.make({ id: first.id })), removed)
+    .expectExact(RememberThread.make({ id: second.id, commitFrom: first.id }))
+    .resolve(RememberThread, undefined)
     .expectNone()
 
   expect(story.model.selected).toBe(second.id)
@@ -320,7 +397,7 @@ test('keeps the open thread when a sidebar row archives another one and undoes i
     .subscription('reflected-archives', AppMessage.ReflectedArchives())
     .expect(row(second))
     .toExist()
-    .resolve(UnarchiveThread, Component.noop)
+    .resolve(UnarchiveThread, undefined)
     .expect(row(second))
     .toExist()
     .loaded('workspace', { threads: [third, first, second], preview: false })
@@ -366,6 +443,28 @@ test('respects a live unarchive after the archive appeared but before its reply'
     .toBeAbsent()
 })
 
+test('keeps Undo visible through a delayed archive snapshot until its own revision arrives', () => {
+  scene(threadDetail(first))
+    .expectMount(blankEditor)
+    .loaded('workspace', { threads: [first, second], preview: false, archiveRevision: 7 })
+    .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
+    .resolve(ArchiveThread, { revision: 8, worktree: removed })
+    .click(undo)
+    .resolve(UnarchiveThread, 9)
+    .loaded('workspace', { threads: [first, archived(second)], preview: false, archiveRevision: 8 })
+    .expect(row(second))
+    .toExist()
+    .loaded('workspace', { threads: [first, second], preview: false, archiveRevision: 9 })
+    .subscription('reflected-archives', AppMessage.ReflectedArchives())
+    .loaded('workspace', {
+      threads: [first, archived(second)],
+      preview: false,
+      archiveRevision: 10,
+    })
+    .expect(row(second))
+    .toBeAbsent()
+})
+
 test('keeps a confirmed archive hidden when Undo fails before the workspace catches up', () => {
   scene(threadDetail(first))
     .expectMount(blankEditor)
@@ -388,7 +487,7 @@ test('restores the last successful Undo if a repeat archive fails against a stal
     .loaded('workspace', { threads: [first, archived(second), third], preview: false })
     .resolve(ArchiveThread, removed)
     .click(undo)
-    .resolve(UnarchiveThread, Component.noop)
+    .resolve(UnarchiveThread, undefined)
     .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
     .fail(ArchiveThread, refused)
     .expect(row(second))
@@ -426,13 +525,14 @@ const archiveOpenSecond = () =>
       MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null }),
     )
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
-    .expectExact(ArchiveThread, RememberThread.make({ id: third.id }))
+    .expectExact(ArchiveThread, RememberThread.make({ id: third.id, replace: true }))
+    .resolve(RememberThread, undefined)
     .expect(row(second))
     .toBeAbsent()
     .expect(row(third))
     .toHaveAttribute('aria-current', 'true')
     .resolve(ArchiveThread, removed)
-    .expectExact(RememberThread.make({ id: third.id }))
+    .expectExact(RememberThread.make({ id: third.id, commitFrom: second.id }))
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(third))
     .mounted(FollowLatestTurn)

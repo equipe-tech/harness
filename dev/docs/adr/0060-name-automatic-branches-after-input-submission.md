@@ -16,7 +16,7 @@ Allocate an automatic branch under `harness/` from a short hash of the input ID.
 
 1. Record the provisional branch and ownership with the thread. Only a new automatic branch with nonblank input text qualifies for a suggestion. Concurrent creates for the same input ID start at most one suggestion. A repeated create for a saved thread does not restart naming.
 2. Under the worktree lock, require the original ownership record, an unarchived owner and the same project and checkout. Archive takes that lock when recording the archive time. Use the same Git checks and `git branch -m` without force as `rename_branch`. A late suggestion cannot replace a coordinator's rename. During these checks and the rename, hold the command launch gate for the thread's checkout. Skip the suggestion if a command launched from that checkout is still running, even if the command chose a different working directory.
-3. A successful rename updates the catalog and wakes the owner's thread watchers. It does not move the directory. Manual names and reused checkouts stay outside this flow.
+3. A successful rename updates the catalog and wakes watchers of every thread that shares the checkout. It does not move the directory. Manual names and reused checkouts never start a suggestion.
 
 ## Alternatives considered
 

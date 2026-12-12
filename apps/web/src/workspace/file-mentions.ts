@@ -106,7 +106,7 @@ export const fileDrawer = <M>(
       {
         label: 'Files',
         rows: settled.map((path) => ({
-          key: path,
+          key: `file:${path}`,
           icon: fileIcon(path),
           label: fileName(path),
           description: fileFolder(path),

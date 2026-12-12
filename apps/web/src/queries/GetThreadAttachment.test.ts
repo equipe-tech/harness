@@ -61,7 +61,10 @@ const client = WorkspaceClient.layer.pipe(
   Layer.provide(
     attachments.toLayer({
       UploadAttachment: () => Effect.succeed(imageAttachment),
-      GetThreadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
+      GetThreadAttachment: ({ id: target }) =>
+        target === 'authorized'
+          ? Effect.succeed({ attachment: imageAttachment, bytes: imageUpload.bytes })
+          : Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
     }),
   ),
 )
@@ -73,8 +76,8 @@ const session = Layer.mergeAll(
   GetThread.toLayer((args) => Stream.succeed(thread(args.id)).pipe(Stream.concat(Stream.never))),
 ).pipe(Layer.provide(client))
 
-const watch = Effect.fnUntraced(function* (threadId: ThreadId) {
-  const args = { id: threadId, preview: false }
+const watch = Effect.fnUntraced(function* (threadId: ThreadId, preview = false) {
+  const args = { id: threadId, preview }
 
   yield* GetThread.changes(args).pipe(
     Stream.runDrain,
@@ -84,7 +87,7 @@ const watch = Effect.fnUntraced(function* (threadId: ThreadId) {
   yield* GetThread.get(args)
 })
 
-test('reuses a recent upload only when the live thread confirms the attachment', async () => {
+test('a recent upload still requires authorization even with matching live detail', async () => {
   await Effect.gen(function* () {
     yield* UploadImage.make({ file }).effect
 
@@ -96,10 +99,22 @@ test('reuses a recent upload only when the live thread confirms the attachment',
 
     expect(mismatch.reason).toBe('Unauthorized')
 
-    const blob = yield* GetThreadAttachment.get(request)
+    expect((yield* GetThreadAttachment.get(request).pipe(Effect.flip)).reason).toBe('Unauthorized')
+
+    const blob = yield* GetThreadAttachment.get({ ...request, id: ThreadId.make('authorized') })
 
     expect(blob.type).toBe('image/png')
     expect(yield* Effect.promise(() => blob.bytes())).toEqual(new Uint8Array(imageUpload.bytes))
+  }).pipe(Effect.scoped, Effect.provide(session), Effect.runPromise)
+})
+
+test('preview detail alone cannot authorize a recent upload', async () => {
+  await Effect.gen(function* () {
+    yield* UploadImage.make({ file }).effect
+
+    yield* watch(id, true)
+
+    expect((yield* GetThreadAttachment.get(request).pipe(Effect.flip)).reason).toBe('Unauthorized')
   }).pipe(Effect.scoped, Effect.provide(session), Effect.runPromise)
 })
 

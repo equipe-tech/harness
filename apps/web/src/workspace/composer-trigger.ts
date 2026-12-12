@@ -18,7 +18,7 @@ export const Trigger = UiSchema.TaggedEnum({
     character: TriggerCharacter,
     start: Schema.Int,
     query: Schema.String,
-    active: Schema.Int,
+    active: Schema.NullOr(Schema.String),
   },
   Dismissed: { start: Schema.Int },
 })
@@ -80,7 +80,7 @@ export const nextTrigger = <T>(previous: Trigger, value: ChipText<T>, caret: Car
     return previous
   }
 
-  return keepsRow(previous, found) ? previous : Trigger.Open({ ...found, active: 0 })
+  return keepsRow(previous, found) ? previous : Trigger.Open({ ...found, active: null })
 }
 
 export const movedTrigger = <T>(trigger: Trigger, before: ChipText<T>, after: ChipText<T>) => {
@@ -100,7 +100,7 @@ export const movedTrigger = <T>(trigger: Trigger, before: ChipText<T>, after: Ch
     : closedTrigger
 }
 
-export const highlightedRow = (trigger: Trigger, row: number): Trigger =>
+export const highlightedRow = (trigger: Trigger, row: string | null): Trigger =>
   trigger._tag === 'Open' ? { ...trigger, active: row } : trigger
 
 export const dismissedTrigger = (trigger: Trigger): Trigger =>

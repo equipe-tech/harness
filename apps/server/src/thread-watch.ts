@@ -19,6 +19,17 @@ type Sent = {
   readonly unseen: ReadonlyArray<ThreadEvent>
 }
 
+const detailRevision = (
+  revision: Sent['revision'],
+  detail: ThreadDetail,
+  live: ThreadRevision['live'],
+): Sent['revision'] => ({
+  ...revision,
+  branch: detail.branch ?? null,
+  live,
+  quota: detail.meters?.quota,
+})
+
 const changedReadStatus = ({ completedSequence, status }: Sent, readSequence: number) => {
   if (completedSequence === undefined) {
     return
@@ -142,7 +153,7 @@ export const watchThread = (
       const streaming = streamingText(current, detail.sequence, unseen)
 
       sent = {
-        revision: { ...revision, live, quota: detail.meters?.quota },
+        revision: detailRevision(revision, detail, live),
         sequence: detail.sequence,
         completedSequence: projectThreadRun(events).completedSequence,
         status: detail.status,

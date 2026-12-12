@@ -6,10 +6,16 @@ import { Command } from 'effect/ui'
 import { threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
-import { selectedId, shownThread, titledWorkspace } from './app-queries.ts'
+import { listedThread, selectedId, shownThread, titledWorkspace } from './app-queries.ts'
 import { composerThread } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
-import { archiveAdvance, archiveRecovery, pickedThread } from './app-thread-navigation.ts'
+import {
+  advancedThread,
+  archiveAdvance,
+  archiveRecovery,
+  navigated,
+  openedChat,
+} from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
 import { hasDrawerChoice } from './workspace/components/ComposerDrawer.ts'
@@ -32,7 +38,7 @@ import { editedChips } from './workspace/image-chips.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { closedPanel, coversCoordinator, workersOf } from './workspace/worker-panel.ts'
+import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
 
 type Update = Parameters<typeof startedChat>[0]
 
@@ -146,7 +152,7 @@ const currentDrawer = ($: Update, id: ThreadId) => {
       ? workersOf(workspace.value, detail)
       : []
 
-  const context = threadCommandContext(detail, model)
+  const context = threadCommandContext(detail, model, listedThread(workspace, id))
 
   const drawer = threadDrawer(
     draft,
@@ -163,7 +169,8 @@ export const highlightedDrawerRow = AppDef.update(
   ($, { id, row, trigger }) => {
     const current = currentDrawer($, id)
 
-    return current?.drawer.rows.at(row) === undefined || !Equal.equals(current.trigger, trigger)
+    return !current?.drawer.rows.some(({ key }) => key === row) ||
+      !Equal.equals(current.trigger, trigger)
       ? $.model
       : withTrigger($, id, (draft) => highlightedRow(draft.trigger, row))
   },
@@ -196,19 +203,7 @@ export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open
 )
 
 export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
-  $.evolve({
-    composing: true,
-    previousThread: shownThread($.queries.thread),
-    hoveredThread: null,
-    archiveRecovery: null,
-    chatProject: project ?? null,
-    chatStart: (start) => (project === undefined ? start : start + 1),
-    panelOpen: false,
-    search: null,
-    workerPanel: closedPanel,
-    settings: null,
-    modelMenu: null,
-  }),
+  $.evolve({ ...openedChat($.queries, project), ...navigated }),
 )
 
 export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =>
@@ -256,7 +251,13 @@ export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) =>
       }).run(
         ArchiveThread.make({ id }).pipe(
           Command.match({
-            onSuccess: (worktree) => AppMessage.ArchivedThread({ id, worktree, sequence }),
+            onSuccess: (result) =>
+              AppMessage.ArchivedThread({
+                id,
+                sequence,
+                advance: advance ?? null,
+                ...('revision' in result ? result : { worktree: result, revision: null }),
+              }),
             onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
           }),
         ),
@@ -267,8 +268,8 @@ export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) =>
       }
 
       return advance.next === null
-        ? startedChat($, AppMessage.StartedChat({ project: advance.project }))
-        : pickedThread($, AppMessage.PickedThread({ id: advance.next }))
+        ? $.evolve(openedChat($.queries, advance.project))
+        : advancedThread($, advance.next)
     },
     ($) =>
       $.evolve({

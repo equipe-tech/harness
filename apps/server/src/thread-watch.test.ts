@@ -89,6 +89,7 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
         return {
           sequence: events.at(-1)?.sequence ?? 0,
           readSequence,
+          branch: null,
           model: 'fixture',
           thinking: 'low',
           speed: 'standard',

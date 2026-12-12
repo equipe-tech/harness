@@ -79,9 +79,65 @@ test('uses the trimmed rename immediately, recovers an editable draft on failure
 
   expect(titles(view)).toEqual(['Plan', 'Release'])
 
-  view.loaded('workspace', { threads: [{ ...first, title: 'Newer title' }, next], preview: false })
+  view
+    .loaded('workspace', { threads: [{ ...first, title: 'Plan' }, next], preview: false })
+    .subscription('reflected-thread-change-2', AppMessage.ReflectedThreadChange({ sequence: 2 }))
+    .loaded('workspace', { threads: [{ ...first, title: 'Newer title' }, next], preview: false })
 
   expect(titles(view)).toEqual(['Newer title', 'Release'])
+})
+
+test('keeps a newer rename over an expired rename’s late snapshot', () => {
+  const view = rename(story(), 'Earlier').resolve(RenameThread, Component.noop)
+
+  rename(view, 'Latest')
+    .keepPending(RenameThread)
+    .subscription(
+      'thread-change-1-sent',
+      AppMessage.ExpiredThreadChange({ sequence: 1, sending: false }),
+    )
+    .loaded('workspace', { ...workspace, threads: [{ ...first, title: 'Earlier' }, pinned] })
+
+  expect(titles(view)).toEqual(['Release', 'Latest'])
+
+  view.resolve(RenameThread, Component.noop)
+
+  expect(titles(view)).toEqual(['Release', 'Latest'])
+})
+
+test('an unrelated snapshot cannot settle a rename or hide its refusal', () => {
+  const view = rename(story(), 'Local')
+    .keepPending(RenameThread)
+    .loaded('workspace', { ...workspace, threads: [{ ...first, title: 'Remote' }, pinned] })
+
+  expect(titles(view)).toEqual(['Release', 'Local'])
+
+  view.fail(RenameThread, refused)
+
+  expect(titles(view)).toEqual(['Release', 'Remote'])
+  expect(view.model.threadRename).toMatchObject({ draft: 'Local', error: 'Unavailable' })
+})
+
+test('reports late rename and pin refusals after their visual changes expire', () => {
+  const view = rename(story(), 'Recover me')
+    .keepPending(RenameThread)
+    .send(AppMessage.PickedThreadAction({ id, action: 'Pin' }))
+    .keepPending(PinThread)
+    .subscription(
+      'thread-change-1-sending',
+      AppMessage.ExpiredThreadChange({ sequence: 1, sending: true }),
+    )
+    .subscription(
+      'thread-change-2-sending',
+      AppMessage.ExpiredThreadChange({ sequence: 2, sending: true }),
+    )
+
+  expect(titles(view)).toEqual(['Release', 'Design'])
+
+  view.fail(RenameThread, refused).fail(PinThread, refused)
+
+  expect(view.model.threadRename).toMatchObject({ draft: 'Recover me', error: 'Unavailable' })
+  expect(view.model.threadActionFailure).toEqual({ id, action: 'Pin', reason: 'Unavailable' })
 })
 
 test('uses the newest pending pin and accepts a repin when the unpin snapshot beats its response', () => {
@@ -231,7 +287,19 @@ test('never reopens a deleted selection from stale history or resurrects its pen
 
   expect(titles(view)).toEqual(['Release'])
 
-  view.resolve(DeleteThread, { _tag: 'None' }).keepPending('thread').fail(MarkThreadUnread, refused)
+  view
+    .keepPending(DeleteThread)
+    .send(AppMessage.ExpiredThreadChange({ sequence: 2, sending: true }))
+
+  expect(titles(view)).toEqual(['Release'])
+
+  view
+    .resolve(DeleteThread, { _tag: 'None' })
+    .keepPending('thread')
+    .fail(MarkThreadUnread, refused)
+    .send(AppMessage.ExpiredThreadChange({ sequence: 2, sending: false }))
+
+  expect(titles(view)).toEqual(['Release'])
 
   expect(view.queryInfo.find(({ name }) => name === 'thread')?.args).toEqual({
     id: next.id,
@@ -246,4 +314,10 @@ test('never reopens a deleted selection from stale history or resurrects its pen
 
   expect(view.model.selected).toBe(next.id)
   expect(view.pending.some(({ command }) => command.name === RememberThread.key)).toBe(false)
+
+  view
+    .loaded('workspace', { threads: [pinned], preview: false })
+    .subscription('reflected-thread-change-2', AppMessage.ReflectedThreadChange({ sequence: 2 }))
+
+  expect(view.model.threadChanges).toEqual([])
 })

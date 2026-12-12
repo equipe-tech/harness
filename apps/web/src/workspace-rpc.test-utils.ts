@@ -1,9 +1,47 @@
+import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer } from 'effect'
+import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
+import { Effect, Layer, Schema, Stream } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import type { Rpc, RpcGroup } from 'effect/rpc'
-import { RpcSerialization, RpcServer } from 'effect/rpc'
+import { RpcClient, RpcSerialization, RpcServer } from 'effect/rpc'
+
+const watchedThread = Schema.decodeUnknownSync(Schema.Struct({ id: ThreadId }))
+
+export const workspaceProtocol = (
+  workspace: Stream.Stream<Workspace>,
+  thread: (id: ThreadId) => Stream.Stream<ThreadDetail>,
+) =>
+  Layer.effect(
+    RpcClient.Protocol,
+    RpcClient.Protocol.make((write) =>
+      Effect.succeed({
+        codecFor: RpcSerialization.json.codecFor,
+        supportsAck: false,
+        supportsTransferables: false,
+        send: (clientId, request) => {
+          if (
+            request._tag !== 'Request' ||
+            (request.tag !== 'WatchThread' && request.tag !== 'WatchWorkspace')
+          ) {
+            return Effect.void
+          }
+
+          const frames: Stream.Stream<Workspace | ThreadFrame> =
+            request.tag === 'WatchWorkspace'
+              ? workspace
+              : thread(watchedThread(request.payload).id).pipe(
+                  Stream.map((detail): ThreadFrame => ({ _tag: 'Detail', thread: detail })),
+                )
+
+          return Stream.runForEach(frames, (frame) =>
+            write(clientId, { _tag: 'Chunk', requestId: request.id, values: [frame] }),
+          )
+        },
+      }),
+    ),
+  )
 
 export const workspaceHttp = <R extends Rpc.Any>(group: RpcGroup.RpcGroup<R>) =>
   Layer.effect(

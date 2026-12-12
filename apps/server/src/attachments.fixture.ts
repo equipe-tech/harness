@@ -30,7 +30,7 @@ import { mentionSourcesLayer } from './mention-sources.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
 import { threadCreationLayer } from './thread-creation.ts'
-import { threadExecutionLayer } from './thread-execution.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { localWorkspace } from './workspace.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -176,14 +176,16 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
 
   const reclaim = worktreeReclaimLayer(worktrees).pipe(Layer.provide([catalog, BunServices.layer]))
 
+  const execution = yield* Layer.build(
+    threadExecutionLayer(database, providers, catalog, home).pipe(Layer.provide(BunServices.layer)),
+  )
+
   const { url } = yield* serveWorkspace({
     port: 0,
     token: access,
     workspace: localWorkspace(database),
     folders: localProjectFolders(models).pipe(Layer.provide([catalog, BunServices.layer])),
-    execution: threadExecutionLayer(database, providers, catalog, home).pipe(
-      Layer.provide(BunServices.layer),
-    ),
+    execution: Layer.succeedContext(execution),
     creation: threadCreationLayer(providers, worktrees, home).pipe(
       Layer.provide([catalog, reclaim, BunServices.layer]),
     ),
@@ -200,6 +202,7 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     images,
     threads,
     store,
+    changes: Context.get(execution, ThreadExecution).changes,
     id,
     other,
     waiting,
