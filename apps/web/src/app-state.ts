@@ -110,6 +110,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledWorkerTray: {},
   OpenedWorker: { id: ThreadId },
   OpenedWorkerOverview: {},
+  ClosedWorkerTab: {},
   ClosedWorkerPanel: {},
   ToggledWorkerPanelSize: {},
   StartedPanelResize: { x: Schema.Number, pointer: Schema.Number },

@@ -231,6 +231,21 @@ test('lists every worker in delegation order on the Overview tab', () => {
   ])
 })
 
+test('closes only the worker tab and lets the user reopen it from Overview', () => {
+  const worker = HtmlLocator.role('button', { name: 'Audit src/api' })
+  const tab = Locator.inside(HtmlLocator.role('navigation', { name: 'Worker views' }), worker)
+  const overview = HtmlLocator.role('region', { name: 'All workers' })
+
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .click(HtmlLocator.role('button', { name: 'Close worker tab' }))
+    .expect(tab)
+    .toBeAbsent()
+    .click(Locator.inside(overview, worker))
+    .expect(tab)
+    .toHaveAttribute('aria-pressed', 'true')
+})
+
 test('resizes the workers panel with the arrow keys', () => {
   openWorker('Audit src/api')
     .keepPending('worker')
