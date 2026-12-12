@@ -152,6 +152,16 @@ export const worktreeSnapshot = Effect.fn('Worktree.snapshot')(function* (
     return yield* new UnverifiedWorktree()
   }
 
+  if ((yield* fs.realPath(real)) !== real) {
+    return yield* new UnverifiedWorktree()
+  }
+
+  const current = yield* fs.lstat(real)
+
+  if (current.dev !== directory.dev || !Option.contains(current.ino, inode)) {
+    return yield* new UnverifiedWorktree()
+  }
+
   const preview = paths.slice(0, 5)
 
   return {

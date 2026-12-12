@@ -991,6 +991,52 @@ test('a file created while a pending discard checks other files keeps the checko
   expect(observed).toBe('Not reviewed')
 })
 
+test('discard keeps a linked worktree replaced with an identical copy during hashing', async () => {
+  const observed = await Effect.runPromise(
+    archiveScenario([], ({ project, root }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const reclaim = yield* WorktreeReclaim
+        const cwd = join(root, 'reviewed')
+        const original = join(root, 'original')
+
+        yield* git(project, ['worktree', 'add', '--quiet', '-b', 'reviewed', cwd, 'main'])
+
+        const real = yield* fs.realPath(cwd)
+        const draft = join(real, 'draft.txt')
+
+        yield* fs.writeFileString(draft, 'Reviewed')
+
+        const plan = yield* reclaim.planDiscard({ project, cwd }, [])
+        const pending = yield* Effect.fromNullishOr(plan.pending)
+
+        const replace = yield* Effect.cached(
+          fs.rename(real, original).pipe(Effect.andThen(fs.copy(original, real)), Effect.orDie),
+        )
+
+        const outcome = yield* WorktreeReclaim.use((service) => service.discard(pending)).pipe(
+          Effect.provide(worktreeReclaimLayer(() => root)),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            lstat: (path) =>
+              path === draft ? Effect.andThen(replace, fs.lstat(path)) : fs.lstat(path),
+          }),
+        )
+
+        return {
+          outcome,
+          original: yield* fs.exists(original),
+          replacement: yield* fs.readFileString(draft).pipe(Effect.option),
+        }
+      }),
+    ),
+  )
+
+  expect(observed.original).toBe(true)
+  expect(observed.outcome).toMatchObject({ _tag: 'Kept', reason: 'Unavailable' })
+  expect(observed.replacement).toEqual(Option.some('Reviewed'))
+})
+
 test('archive and deletion cannot discard modifications hidden from Git status', async () => {
   const observed = await Effect.runPromise(
     archiveScenario([answered], ({ create }) =>
