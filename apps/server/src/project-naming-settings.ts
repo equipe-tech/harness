@@ -7,7 +7,7 @@ import { SqlClient } from 'effect/sql'
 
 import { unavailable } from './workspace-unavailable.ts'
 
-const defaults: ProjectNamingSettings = { automaticTitles: true, branchNaming: 'message' }
+const defaults: ProjectNamingSettings = { automaticTitles: true }
 
 const stored = Schema.fromJsonString(ProjectNamingSettings)
 const decode = Schema.decodeUnknownEffect(stored)

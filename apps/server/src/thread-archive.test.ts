@@ -15,7 +15,7 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { access, watch, workspaceClient } from './attachments.fixture.ts'
-import { branchExists, git, readCheckout } from './git-checkout.ts'
+import { branchExists, git, localBranches, readCheckout } from './git-checkout.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { TraceRetention } from './server-trace.ts'
 import { serveWorkspace } from './server.ts'
@@ -341,6 +341,7 @@ test('a reply over SubmitThreadInput reopens an archived thread, and a retry of 
         const retried = yield* rpc.SubmitThreadInput({ id, inputId: first, text: 'Resume later' })
 
         const afterRetry = {
+          branches: yield* localBranches(project),
           archivedAt: (yield* rpc.GetThread({ id })).archivedAt,
           checkout: yield* fs.exists(cwd),
         }
@@ -373,8 +374,9 @@ test('a reply over SubmitThreadInput reopens an archived thread, and a retry of 
   expect(observed.retried).toBe(InputId.make('first'))
   expect(observed.afterRetry.archivedAt).toBeNumber()
   expect(observed.afterRetry.checkout).toBe(false)
+  expect(observed.afterRetry.branches).toEqual(['main'])
   expect(observed.replied).toBe(InputId.make('reply'))
-  expect(observed.restored).toEqual({ git: true, branch: 'harness/resume-later' })
+  expect(observed.restored).toEqual({ git: true, branch: 'harness/a7937b64b8ca' })
   expect(observed.reopened).toBeUndefined()
 })
 
@@ -385,7 +387,13 @@ test('keeps a thread archived when Git cannot restore its worktree', async () =>
         const fs = yield* FileSystem.FileSystem
         const archive = yield* ThreadArchive
         const reader = yield* WorkspaceReader
-        const id = yield* create('Busy branch', { _tag: 'NewWorktree', base: 'main' })
+
+        const id = yield* create('Busy branch', {
+          _tag: 'NewWorktree',
+          base: 'main',
+          name: 'harness/busy-branch',
+        })
+
         const elsewhere = join(yield* fs.makeTempDirectoryScoped(), 'elsewhere')
         const outcome = yield* archive.archive(id)
 
@@ -448,7 +456,7 @@ test('protects a reclaimed worktree path from new threads and foreign checkouts'
   expect(observed.stale).toMatchObject({ _tag: 'WorkspaceError', reason: 'NotFound' })
   expect(observed.foreign).toBe(observed.expected)
   expect(observed.occupied).toMatchObject({ _tag: 'WorkspaceError', reason: 'Unavailable' })
-  expect(observed.restored).toEqual({ git: true, branch: 'harness/fix-the-login-form' })
+  expect(observed.restored).toEqual({ git: true, branch: 'harness/aaa4bfda2f46' })
   expect(observed.threads).toBe(2)
 })
 
@@ -493,7 +501,7 @@ test('deleting a coordinator erases its workers and history and forces out its l
           dirtyImpact,
           removed,
           gone: !(yield* fs.exists(cwd)),
-          branchKept: yield* branchExists(project, 'harness/shared-work'),
+          branchKept: yield* branchExists(project, 'harness/2ce9f9e9a932'),
           workerKept: Option.isSome(yield* catalog.find(worker)),
           listed: listed.threads.length,
           history,
@@ -632,6 +640,8 @@ test('finishes at startup a worktree removal that a deletion saved, within the c
 
         return {
           cleanGone: !(yield* fs.exists(cleanCwd)),
+          branches: yield* localBranches(project),
+          cleanOwnership: yield* catalog.branches.find(cleanCwd),
           dirtyKept: yield* fs.readFileString(join(dirtyCwd, 'late.txt')),
           pending: yield* catalog.deletions.pendingDiscards,
         }
@@ -640,6 +650,8 @@ test('finishes at startup a worktree removal that a deletion saved, within the c
   )
 
   expect(observed.cleanGone).toBe(true)
+  expect(observed.cleanOwnership).toEqual(Option.none())
+  expect(observed.branches.toSorted()).toEqual(['harness/1bf544f59953', 'main'])
   expect(observed.dirtyKept).toBe('Unconfirmed.\n')
   expect(observed.pending).toEqual([])
 })

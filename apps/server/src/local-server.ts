@@ -44,6 +44,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { makeRenameBranch } from './rename-branch.ts'
 import { makeServerTrace, TraceRetention } from './server-trace.ts'
 import { watchServerVitals } from './server-vitals.ts'
 import { serveWorkspace } from './server.ts'
@@ -163,26 +164,26 @@ const serve = Effect.fnUntraced(function* (
   const suggest: ProjectNameSuggestion = (project, request) =>
     getProjectNamingSettings(project).pipe(
       Effect.provideContext(namingContext),
-      Effect.flatMap(({ automaticTitles, branchNaming, namingModel }) =>
-        (request.kind === 'title' ? automaticTitles : branchNaming === 'semantic')
+      Effect.flatMap(({ automaticTitles, namingModel }) =>
+        request.kind === 'branch' || automaticTitles
           ? suggestWorkspaceName({ ...request, namingModel })
           : Effect.succeed(null),
       ),
       Effect.orElseSucceed(() => null),
     )
 
-  const titleOnHandoff = automaticThreadTitle(
-    Context.get(catalogContext, ThreadCatalog).organization,
-    suggest,
-  )
-
-  const tools = yield* runtimeToolDefinitions(database, models)
+  const threads = Context.get(catalogContext, ThreadCatalog)
+  const titleOnHandoff = automaticThreadTitle(threads.organization, suggest)
 
   const reclaim = yield* Layer.build(
     worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer])),
   )
 
-  yield* Effect.forkScoped(Context.get(reclaim, WorktreeReclaim).reclaimIdle)
+  const worktrees = Context.get(reclaim, WorktreeReclaim)
+  const renameBranch = makeRenameBranch(threads, worktrees)
+  const tools = yield* runtimeToolDefinitions(database, models, renameBranch)
+
+  yield* Effect.forkScoped(worktrees.reclaimIdle)
 
   const archive = threadArchiveLayer(database).pipe(
     Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
@@ -217,6 +218,7 @@ const serve = Effect.fnUntraced(function* (
       catalog,
       homedir(),
       titleOnHandoff,
+      renameBranch,
     ).pipe(
       Layer.tap((execution) =>
         Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),

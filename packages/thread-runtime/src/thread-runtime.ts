@@ -14,13 +14,14 @@ import { runLifecycleTags } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import type { Tool } from '@harness/agent-loop/tool-registry'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { ThreadSettings } from '@harness/contracts/thread-settings'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
-import { workToolsLayer } from '@harness/tools/work-tools'
+import { makeWorkToolsLayer, workToolsLayer } from '@harness/tools/work-tools'
 import { Context, Data, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
@@ -29,6 +30,8 @@ import { storedProjects } from './saved-projects.ts'
 import type { SavedProject } from './saved-projects.ts'
 import { storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
+import { storedThreadBranches } from './thread-branches.ts'
+import type { AutomaticBranch, ThreadBranches } from './thread-branches.ts'
 import { onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
 import { migrateThreadCatalog } from './thread-catalog-schema.ts'
 import { storedThreadDeletions } from './thread-deletions.ts'
@@ -69,6 +72,7 @@ export class ThreadCatalog extends Context.Service<
     readonly create: (
       thread: Omit<StoredThread, 'account'> & {
         readonly account?: string | undefined
+        readonly automaticBranch?: AutomaticBranch | undefined
         readonly project?: string | undefined
         readonly origin?: InputId | undefined
       },
@@ -108,6 +112,7 @@ export class ThreadCatalog extends Context.Service<
       settings: ThreadSettings & { readonly account?: string | null | undefined },
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
     readonly archives: ThreadArchives
+    readonly branches: ThreadBranches
     readonly deletions: ThreadDeletions
     readonly organization: ThreadOrganization
   }
@@ -196,18 +201,36 @@ const makeThreadCatalog = Effect.gen(function* () {
   const settings = storedThreadSettings(sql)
   const workspaceSettings = storedWorkspaceSettings(sql)
   const savedProjects = storedProjects(sql)
+  const { record, branches } = storedThreadBranches(sql)
 
   return ThreadCatalog.of({
-    create: ({ project, origin, account, ...thread }) => {
+    create: ({ project, origin, account, automaticBranch, ...thread }) => {
       const id = ThreadId.make(crypto.randomUUID())
 
-      return insert({
+      const save = insert({
         id,
         ...thread,
         account: account ?? null,
         project: project ?? null,
         origin: origin ?? null,
-      }).pipe(
+      })
+
+      const create =
+        automaticBranch === undefined
+          ? save
+          : sql.withTransaction(
+              Effect.andThen(
+                save,
+                record({
+                  ...automaticBranch,
+                  path: thread.cwd,
+                  project: project ?? thread.cwd,
+                  owner: id,
+                }),
+              ),
+            )
+
+      return create.pipe(
         Effect.as(id),
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )
@@ -256,6 +279,7 @@ const makeThreadCatalog = Effect.gen(function* () {
       settings.ensureEditable(id).pipe(Effect.mapError(onSettingsError)),
     updateSettings: (id, next) => settings.update(id, next).pipe(Effect.mapError(onSettingsError)),
     archives: storedThreadArchives(sql),
+    branches,
     deletions: storedThreadDeletions(sql),
     organization: storedThreadOrganization(sql),
   })
@@ -377,14 +401,21 @@ const patchLocks = (filename: string) =>
 export const workToolServices = (filename: string) =>
   Layer.mergeAll(patchLocks(filename), CommandSessions.layer).pipe(Layer.provide(BunServices.layer))
 
-const workTools = workToolsLayer.pipe(Layer.provide(BunServices.layer))
+const workTools = (renameBranch?: Tool) =>
+  (renameBranch ? makeWorkToolsLayer(renameBranch) : workToolsLayer).pipe(
+    Layer.provide(BunServices.layer),
+  )
 
-export const runtimeToolDefinitions = (filename: string, models: ReadonlyArray<ModelCapability>) =>
+export const runtimeToolDefinitions = (
+  filename: string,
+  models: ReadonlyArray<ModelCapability>,
+  renameBranch?: Tool,
+) =>
   Effect.map(ToolRegistry, ({ definitions }) => ({
     coordinator: modelToolDefinitions(definitions, models),
     worker: modelToolDefinitions(definitions),
   })).pipe(
-    Effect.provide(workTools),
+    Effect.provide(workTools(renameBranch)),
     Effect.provide([ThreadStore.sqlite(filename), workToolServices(filename)]),
   )
 
@@ -421,11 +452,12 @@ export const harnessRuntimeLayer = (
   filename: string,
   cwd: string,
   configuration: typeof ModelSettings.Service,
+  renameBranch?: Tool,
 ) =>
   closeLostSessionsBeforeRun.pipe(
     Layer.provide(AgentLoop.layer),
     Layer.provide([
-      workTools,
+      workTools(renameBranch),
       AttachmentStore.sqlite(filename).pipe(Layer.provide(BunServices.layer)),
       QuotaLedger.sqlite(filename).pipe(
         Layer.catch(() =>

@@ -8,11 +8,11 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Data, Effect, FileSystem, Layer, Option, Semaphore } from 'effect'
 
 import {
-  inspectWorktree,
-  isLinkedWorktree,
-  removeWorktree,
-  restoreWorktree,
-} from './git-checkout.ts'
+  forgetAutomaticBranch,
+  releaseAutomaticBranch,
+  reopenWorktree,
+} from './automatic-branch.ts'
+import { inspectWorktree, isLinkedWorktree, removeWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
 
 export const worktreeRoot = (project: string) =>
@@ -80,7 +80,7 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
     WorktreeReclaim,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      const { archives, deletions } = yield* ThreadCatalog
+      const { archives, branches, deletions } = yield* ThreadCatalog
       const changes = yield* Semaphore.make(1)
       const exclusive = changes.withPermits(1)
 
@@ -152,6 +152,9 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
           })
 
           return yield* removeWorktree(project, real, false).pipe(
+            Effect.tap(() =>
+              releaseAutomaticBranch(branches, project, path, inspection, 'archive'),
+            ),
             Effect.as<WorktreeOutcome>({ _tag: 'Removed', path }),
             Effect.catch(() =>
               archives.forgetReclaim(path).pipe(Effect.as(kept(path, 'Unavailable'))),
@@ -186,7 +189,9 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
             return
           }
 
-          yield* restoreWorktree(saved.value).pipe(Effect.provideService(FileSystem.FileSystem, fs))
+          yield* reopenWorktree(branches, saved.value).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+          )
 
           yield* archives.forgetReclaim(path)
         }).pipe(
@@ -257,6 +262,9 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
             real,
             inspection.losses.includes('UncommittedChanges'),
           ).pipe(
+            Effect.tap(() =>
+              releaseAutomaticBranch(branches, project, path, inspection, 'discard'),
+            ),
             Effect.as<WorktreeOutcome>({ _tag: 'Removed', path }),
             Effect.orElseSucceed(() => kept(path, 'Unavailable')),
           )
@@ -265,7 +273,12 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
           Effect.tap((outcome) =>
             Effect.all([
               deletions.forgetDiscard(path),
-              outcome._tag === 'Kept' ? Effect.void : archives.forgetReclaim(path),
+              outcome._tag === 'Kept'
+                ? Effect.void
+                : Effect.andThen(
+                    forgetAutomaticBranch(branches, project, path),
+                    archives.forgetReclaim(path),
+                  ),
             ]).pipe(Effect.ignore),
           ),
         )

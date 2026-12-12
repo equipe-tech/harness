@@ -179,22 +179,22 @@ test('creates a thread in a new worktree and keeps the project checkout', async 
 
   expect(observed.repeated).toBe(observed.id)
   expect(observed.stored.cwd).toBe(worktree)
-  expect(observed.worktreeCheckout).toEqual({ git: true, branch: 'harness/fix-the-login-form' })
+  expect(observed.worktreeCheckout).toEqual({ git: true, branch: 'harness/f1f7eee744cf' })
 
   expect(observed.checkout).toMatchObject({
     current: 'main',
-    worktrees: [{ path: worktree, branch: 'harness/fix-the-login-form' }],
+    worktrees: [{ path: worktree, branch: 'harness/f1f7eee744cf' }],
   })
 
   expect(observed.checkout.branches).toEqual(
-    expect.arrayContaining(['main', 'feature', 'harness/fix-the-login-form']),
+    expect.arrayContaining(['main', 'feature', 'harness/f1f7eee744cf']),
   )
 
   expect(observed.listed.threads).toMatchObject([
     { id: observed.id, project: observed.project, projectName: name },
   ])
 
-  expect(observed.detail).toMatchObject({ branch: 'harness/fix-the-login-form' })
+  expect(observed.detail).toMatchObject({ branch: 'harness/f1f7eee744cf' })
   expect(observed.dirty).toMatchObject({ reason: 'UncommittedChanges' })
   expect(observed.projectCheckout).toEqual({ git: true, branch: 'main' })
 })

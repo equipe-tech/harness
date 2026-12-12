@@ -2,7 +2,14 @@ import { join } from 'node:path'
 
 import { Data, Effect, FileSystem } from 'effect'
 
-import { git, GitFailure, removeWorktree, slugPart } from './git-checkout.ts'
+import {
+  createBranch,
+  git,
+  GitFailure,
+  hasOtherRef,
+  removeWorktree,
+  slugPart,
+} from './git-checkout.ts'
 
 class BranchNameConflict extends Data.TaggedError('BranchNameConflict') {}
 
@@ -111,20 +118,7 @@ const releaseAllocation = (
       return
     }
 
-    const holders = yield* git(project, [
-      'for-each-ref',
-      '--contains',
-      head,
-      '--format=%(refname)%00%(symref)',
-      'refs/heads',
-      'refs/remotes',
-      'refs/tags',
-    ])
-
-    if (
-      holders.split('\n').some((holder) => holder.endsWith('\0') && holder !== `${ref}\0`) &&
-      (yield* originalRef(allocation))
-    ) {
+    if ((yield* hasOtherRef(project, ref, head)) && (yield* originalRef(allocation))) {
       yield* git(project, ['update-ref', '--no-deref', '-d', ref, head])
     }
   }).pipe(Effect.catch(() => Effect.logWarning('Could not release a new worktree allocation.')))
@@ -132,11 +126,12 @@ const releaseAllocation = (
 type WorktreeNaming = {
   readonly name?: string
   readonly semanticName: string | null
+  readonly fallback: string
   readonly messageSlug: string
   readonly branches: ReadonlyArray<string>
 }
 
-const worktreeNames = ({ name, semanticName, messageSlug, branches }: WorktreeNaming) => {
+const worktreeNames = ({ name, semanticName, fallback, messageSlug, branches }: WorktreeNaming) => {
   const namespaceTaken = (branch: string) => branches.some((ref) => branch.startsWith(`${ref}/`))
 
   const refTaken = (branch: string) =>
@@ -144,7 +139,7 @@ const worktreeNames = ({ name, semanticName, messageSlug, branches }: WorktreeNa
 
   const semantic = semanticName !== null && !namespaceTaken(semanticName) ? semanticName : null
   const preferred = name ?? semantic
-  const requested = preferred ?? `harness/${messageSlug}`
+  const requested = preferred ?? fallback
   const slug = slugPart(preferred ?? '') || messageSlug
 
   if (namespaceTaken(requested) || (name !== undefined && refTaken(name))) {
@@ -199,16 +194,18 @@ export const allocateWorktree = (
 
       const token = `harness-placement-${crypto.randomUUID()}`
 
-      yield* Effect.acquireRelease(
-        git(project, ['update-ref', '--no-deref', '--create-reflog', '-m', token, ref, head, '']),
-        () => releaseAllocation({ project, path, real, ref, head, token }, options.reserved),
+      yield* Effect.acquireRelease(createBranch(project, ref, head, token), () =>
+        releaseAllocation({ project, path, real, ref, head, token }, options.reserved),
       )
 
       yield* git(project, ['worktree', 'add', '--lock', '--reason', token, real, branch]).pipe(
         Effect.uninterruptible,
       )
 
-      return { path, branch }
+      return {
+        path,
+        automaticBranch: options.name === undefined ? { branch, head, token } : undefined,
+      }
     }
 
     return yield* Effect.fail(

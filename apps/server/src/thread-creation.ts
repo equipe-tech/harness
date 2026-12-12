@@ -63,6 +63,12 @@ export const existingWorktree = (
     return path
   })
 
+const automaticBranchPolicy = [
+  'Harness created the branch for this worktree. Reuse it. Do not create or switch branches unless explicitly asked.',
+  'Once the task is clear, the coordinator must check the current name before committing. If it is provisional (harness/<hash>) or inaccurate, use await tools.rename_branch({name: "fix/login-form"}) in exec with a suitable English type/short-description.',
+  'Workers must not rename branches. If the tool refuses, keep the current branch. Do not bypass the tool with Git.',
+].join(' ')
+
 export const threadCreationLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   worktrees: (project: string) => string = worktreeRoot,
@@ -84,11 +90,14 @@ export const threadCreationLayer = <E>(
       ) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
-            return project
+            return { cwd: project, automaticBranch: undefined }
           }
 
           if (choice._tag === 'Worktree') {
-            return yield* existingWorktree(catalog, reclaim, project, choice.path)
+            return {
+              cwd: yield* existingWorktree(catalog, reclaim, project, choice.path),
+              automaticBranch: undefined,
+            }
           }
 
           const branches = yield* localBranches(project).pipe(
@@ -116,7 +125,7 @@ export const threadCreationLayer = <E>(
               ),
             )
 
-            return created.path
+            return { cwd: created.path, automaticBranch: created.automaticBranch }
           }
 
           if (!branches.includes(choice.branch)) {
@@ -139,7 +148,7 @@ export const threadCreationLayer = <E>(
             )
           }
 
-          return project
+          return { cwd: project, automaticBranch: undefined }
         })
 
       const make = (request: CreateThread) =>
@@ -204,7 +213,7 @@ export const threadCreationLayer = <E>(
               request.mentions ?? [],
             )
 
-            const cwd = yield* checkout(request.project, choice)
+            const { cwd, automaticBranch } = yield* checkout(request.project, choice)
 
             const mentions = yield* located(cwd)
 
@@ -215,12 +224,20 @@ export const threadCreationLayer = <E>(
 
             const skills = yield* skillCatalog(fs, cwd, home)
 
-            const systemPrompt = [instructions, skills].filter(Boolean).join('\n\n')
+            const branchPolicy =
+              automaticBranch !== undefined
+                ? automaticBranchPolicy
+                : cwd !== request.project
+                  ? 'Reuse this worktree and its selected branch. Do not rename, create or switch branches unless explicitly asked.'
+                  : ''
+
+            const systemPrompt = [instructions, branchPolicy, skills].filter(Boolean).join('\n\n')
 
             const id = yield* catalog
               .create({
                 cwd,
                 systemPrompt,
+                automaticBranch,
                 ...chosen,
                 origin: request.inputId,
                 project: cwd === request.project ? undefined : request.project,

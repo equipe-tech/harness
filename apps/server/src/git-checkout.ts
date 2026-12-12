@@ -33,10 +33,14 @@ export const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
     ),
   )
 
-export const git = (cwd: string, args: ReadonlyArray<string>) =>
+export const git = (cwd: string, args: ReadonlyArray<string>, input?: string) =>
   Effect.tryPromise({
     try: async () => {
-      const child = Bun.spawn(['git', ...args], { ...gitProcess(cwd), stderr: 'pipe' })
+      const child = Bun.spawn(['git', ...args], {
+        ...gitProcess(cwd),
+        stdin: input === undefined ? 'ignore' : Buffer.from(input),
+        stderr: 'pipe',
+      })
 
       const [code, stdout, stderr] = await Promise.all([
         child.exited,
@@ -92,6 +96,24 @@ export const localBranches = (directory: string) =>
     'refs/heads',
   ]).pipe(Effect.map((output) => output.split('\n').filter(Boolean)))
 
+export const createBranch = (project: string, ref: string, head: string, token: string) =>
+  git(project, ['update-ref', '--no-deref', '--create-reflog', '-m', token, ref, head, ''])
+
+export const hasOtherRef = (project: string, ref: string, head: string) =>
+  Effect.gen(function* () {
+    const holders = yield* git(project, [
+      'for-each-ref',
+      '--contains',
+      head,
+      '--format=%(refname)%00%(symref)',
+      'refs/heads',
+      'refs/remotes',
+      'refs/tags',
+    ])
+
+    return holders.split('\n').some((holder) => holder.endsWith('\0') && holder !== `${ref}\0`)
+  })
+
 export const branchFiles = (directory: string, branch: string) =>
   git(directory, ['ls-tree', '-r', '-z', '--name-only', `refs/heads/${branch}`]).pipe(
     Effect.map((output) => output.split('\0').filter(Boolean)),
@@ -112,9 +134,13 @@ export const slugPart = (text: string) =>
     .slice(0, 40)
     .replace(/-+$/u, '')
 
+const inputHash = (inputId: string) =>
+  new Bun.CryptoHasher('sha256').update(inputId).digest('hex').slice(0, 12)
+
+export const provisionalBranch = (inputId: string) => `harness/${inputHash(inputId)}`
+
 export const worktreeSlug = (text: string, inputId: string) =>
-  slugPart(text.trimStart().split('\n', 1)[0] ?? '') ||
-  `thread-${new Bun.CryptoHasher('sha256').update(inputId).digest('hex').slice(0, 12)}`
+  slugPart(text.trimStart().split('\n', 1)[0] ?? '') || `thread-${inputHash(inputId)}`
 
 export const cleanCheckout = (directory: string) =>
   git(directory, ['status', '--porcelain', '--untracked-files=no']).pipe(

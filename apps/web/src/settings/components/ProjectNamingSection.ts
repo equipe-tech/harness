@@ -1,29 +1,16 @@
-import {
-  FolderPath,
-  ProjectNamingChange,
-  ProjectNamingSettings,
-} from '@harness/contracts/project-folders'
+import { FolderPath, ProjectNamingChange } from '@harness/contracts/project-folders'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { makeSelect, Switch } from 'effect/ui/kit'
+import { Switch } from 'effect/ui/kit'
 
 import { UpdateProjectNamingSetting } from '../../projects/project-commands.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectNamingSettings } from '../../queries/GetProjectNamingSettings.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { namingModelRow } from './NamingModelRow.ts'
-import { settingsSelect } from './SettingsSelect.ts'
-
-const { branchNaming } = ProjectNamingSettings.fields
-const BranchSelect = makeSelect({ value: branchNaming })
-
-const branchNames = [
-  { value: 'message', label: 'First message' },
-  { value: 'semantic', label: 'Model suggestion' },
-] as const
 
 const SaveStatus = UiSchema.TaggedEnum({
   Idle: {},
@@ -32,10 +19,8 @@ const SaveStatus = UiSchema.TaggedEnum({
   Failed: { reason: WorkspaceError.fields.reason },
 })
 
-const Menu = Schema.NullOr(Schema.Literals(['branch', 'model']))
-
 const ProjectNamingSectionMessage = UiSchema.TaggedEnum({
-  ChangedMenu: { menu: Menu },
+  ChangedMenu: { open: Schema.Boolean },
   EditedSettings: { change: ProjectNamingChange },
   SavedSettings: {},
   FailedSave: { reason: WorkspaceError.fields.reason },
@@ -76,39 +61,6 @@ const titleRow = (h: H, checked: boolean, disabled: boolean) =>
     }),
   )
 
-const branchRow = (
-  h: H,
-  value: ProjectNamingSettings['branchNaming'],
-  open: boolean,
-  disabled: boolean,
-) =>
-  h.li.class('settings-row').children(
-    h.div
-      .class('settings-row-text')
-      .children(
-        h.span.class('settings-row-title').attr('id', 'branch-naming').children('Branch naming'),
-        h.span
-          .class('settings-row-detail')
-          .attr('id', 'branch-naming-detail')
-          .children('How to name a new worktree branch when you leave its name blank.'),
-      ),
-    settingsSelect(h, BranchSelect, {
-      key: 'branch-naming',
-      labelledBy: 'branch-naming',
-      describedBy: 'branch-naming-detail',
-      open: open && !disabled,
-      disabled,
-      value,
-      items: branchNames,
-      picked: (branchNaming) =>
-        ProjectNamingSectionMessage.EditedSettings({
-          change: { field: 'branchNaming', value: branchNaming },
-        }),
-      changedOpen: (open) =>
-        ProjectNamingSectionMessage.ChangedMenu({ menu: open ? 'branch' : null }),
-    }),
-  )
-
 const saveFeedback = (status: typeof SaveStatus.Type, live: boolean) => {
   switch (status._tag) {
     case 'Idle':
@@ -134,16 +86,16 @@ const choices = { query: GetNewChat, args: () => ({}) }
 export const ProjectNamingSectionNoDeps = Html.component({
   name: 'ProjectNamingSection',
   props: Schema.Struct({ live: Schema.Boolean, project: FolderPath }),
-  model: Schema.Struct({ menu: Menu, save: SaveStatus }),
+  model: Schema.Struct({ open: Schema.Boolean, save: SaveStatus }),
   message: ProjectNamingSectionMessage,
   queries: {
     choices,
     naming: { query: GetProjectNamingSettings, args: ({ props }) => ({ project: props.project }) },
   },
 }).make({
-  init: () => ({ menu: null, save: SaveStatus.Idle() }),
+  init: () => ({ open: false, save: SaveStatus.Idle() }),
   update: {
-    ChangedMenu: ($, { menu }) => $.evolve({ menu }),
+    ChangedMenu: ($, { open }) => $.evolve({ open }),
     EditedSettings: ($, { change }) => {
       const { naming } = $.queries
 
@@ -157,10 +109,10 @@ export const ProjectNamingSectionNoDeps = Html.component({
       }
 
       if ((naming.value[change.field] ?? null) === change.value) {
-        return $.evolve({ menu: null })
+        return $.evolve({ open: false })
       }
 
-      return $.evolve({ menu: null, save: SaveStatus.Saving() }).run(
+      return $.evolve({ open: false, save: SaveStatus.Saving() }).run(
         UpdateProjectNamingSetting.make({ project: $.props.project, change }).pipe(
           Command.match({
             onSuccess: () => ProjectNamingSectionMessage.SavedSettings(),
@@ -192,16 +144,14 @@ export const ProjectNamingSectionNoDeps = Html.component({
         AsyncResult.isSuccess(naming)
           ? h.ul.class('settings-rows').children(
               titleRow(h, naming.value.automaticTitles, disabled),
-              branchRow(h, naming.value.branchNaming, model.menu === 'branch', disabled),
               namingModelRow(h, h.queries.choices, naming.value.namingModel ?? null, {
-                open: model.menu === 'model',
+                open: model.open,
                 disabled,
                 picked: (namingModel) =>
                   ProjectNamingSectionMessage.EditedSettings({
                     change: { field: 'namingModel', value: namingModel },
                   }),
-                changedOpen: (open) =>
-                  ProjectNamingSectionMessage.ChangedMenu({ menu: open ? 'model' : null }),
+                changedOpen: (open) => ProjectNamingSectionMessage.ChangedMenu({ open }),
               }),
             )
           : AsyncResult.isFailure(naming)

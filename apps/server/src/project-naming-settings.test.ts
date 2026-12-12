@@ -1,9 +1,10 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { retiredModel } from '@harness/agent-loop/model-provider'
 import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Layer, Scheduler } from 'effect'
+import { Context, Effect, Layer, Scheduler } from 'effect'
 
 import { withOtherProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { access, workspaceClient } from './attachments.fixture.ts'
@@ -13,6 +14,40 @@ import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-s
 import { run, threadProject } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
 import { ThreadExecution } from './thread-execution.ts'
+
+test('keeps title and model preferences but drops the legacy branch mode on the next write', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, cwd } = yield* threadProject
+      using db = new Database(database)
+      const key = `project_naming:${cwd}`
+
+      db.run('INSERT INTO workspace_settings (name, value) VALUES (?, ?)', [
+        key,
+        '{"automaticTitles":false,"branchNaming":"message","namingModel":"stub"}',
+      ])
+
+      const store = Context.get(
+        yield* Layer.build(ProjectNamingStore.sqlite(database)),
+        ProjectNamingStore,
+      )
+
+      expect(yield* store.get(cwd)).toEqual({ automaticTitles: false, namingModel: 'stub' })
+
+      yield* store.update(cwd, { field: 'automaticTitles', value: true }, [])
+
+      expect(yield* store.get(cwd)).toEqual({ automaticTitles: true, namingModel: 'stub' })
+
+      expect(
+        db
+          .query(
+            "SELECT json_type(value, '$.branchNaming') AS mode FROM workspace_settings WHERE name = ?",
+          )
+          .get(key),
+      ).toEqual({ mode: null })
+    }),
+  )
+})
 
 test('keeps concurrent field edits when reopening a project without changing other projects', async () => {
   const result = await run(
@@ -25,7 +60,7 @@ test('keeps concurrent field edits when reopening a project without changing oth
         Effect.all(
           [
             store.update(cwd, { field: 'automaticTitles', value: false }, []),
-            store.update(cwd, { field: 'branchNaming', value: 'semantic' }, []),
+            store.update(cwd, { field: 'namingModel', value: 'stub' }, [{ id: 'stub' }]),
           ],
           { concurrency: 'unbounded' },
         ),
@@ -34,20 +69,13 @@ test('keeps concurrent field edits when reopening a project without changing oth
       const saved = yield* getProjectNamingSettings(cwd).pipe(Effect.provide(reopen()))
       const other = yield* getProjectNamingSettings(`${cwd}-two`).pipe(Effect.provide(reopen()))
 
-      yield* ProjectNamingStore.use((store) =>
-        store.update(cwd, { field: 'namingModel', value: 'stub' }, [{ id: 'stub' }]),
-      ).pipe(Effect.provide(reopen()))
-
-      const updated = yield* getProjectNamingSettings(cwd).pipe(Effect.provide(reopen()))
-
-      return { saved, other, updated }
+      return { saved, other }
     }),
   )
 
   expect(result).toEqual({
-    saved: { automaticTitles: false, branchNaming: 'semantic' },
-    other: { automaticTitles: true, branchNaming: 'message' },
-    updated: { automaticTitles: false, branchNaming: 'semantic', namingModel: 'stub' },
+    saved: { automaticTitles: false, namingModel: 'stub' },
+    other: { automaticTitles: true },
   })
 })
 
@@ -65,7 +93,7 @@ const namingWorkspace = Effect.gen(function* () {
   return { client: yield* workspaceClient(live.url), options }
 })
 
-test('a stale branch edit cannot restore a revoked naming model, including from a legacy client', async () => {
+test('a stale title edit cannot restore a revoked naming model, including from a legacy client', async () => {
   await run(
     Effect.gen(function* () {
       const { client } = yield* namingWorkspace
@@ -83,21 +111,17 @@ test('a stale branch edit cannot restore a revoked naming model, including from 
       yield* model(null)
 
       const rejected = yield* Effect.flip(
-        client.SetProjectNamingSettings({ ...target, ...stale, branchNaming: 'semantic' }),
+        client.SetProjectNamingSettings({ ...target, ...stale, automaticTitles: false }),
       )
 
       expect(rejected).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidSettings' })
 
       const saved = yield* client.UpdateProjectNamingSetting({
         ...target,
-        change: { field: 'branchNaming', value: 'semantic' },
+        change: { field: 'automaticTitles', value: false },
       })
 
-      const expected = {
-        automaticTitles: true,
-        branchNaming: 'semantic',
-        namingModel: null,
-      } as const
+      const expected = { automaticTitles: false, namingModel: null }
 
       expect(saved).toEqual(expected)
       expect(yield* client.GetProjectNamingSettings(target)).toEqual(expected)
@@ -129,9 +153,9 @@ test('limits naming RPCs to listed projects and keeps the preview read-only', as
     }),
   )
 
-  expect(result.saved).toEqual({ automaticTitles: false, branchNaming: 'message' })
+  expect(result.saved).toEqual({ automaticTitles: false })
   expect(result.unknown).toMatchObject({ _tag: 'WorkspaceError', reason: 'NotFound' })
-  expect(result.defaults).toEqual({ automaticTitles: true, branchNaming: 'message' })
+  expect(result.defaults).toEqual({ automaticTitles: true })
   expect(result.rejected).toMatchObject({ _tag: 'WorkspaceError', reason: 'ReadOnly' })
 })
 
@@ -172,14 +196,10 @@ test('allows a retired naming model to be kept or reset but not newly selected',
 
       yield* client.UpdateProjectNamingSetting({
         ...target,
-        change: { field: 'branchNaming', value: 'semantic' },
+        change: { field: 'automaticTitles', value: false },
       })
 
-      const edited = {
-        automaticTitles: true,
-        branchNaming: 'semantic',
-        namingModel: 'stub',
-      } as const
+      const edited = { automaticTitles: false, namingModel: 'stub' }
 
       const unknown = yield* Effect.flip(model('missing-model'))
 

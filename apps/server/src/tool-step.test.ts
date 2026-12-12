@@ -4,13 +4,20 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolRegistry } from '@harness/agent-loop/tool-registry'
-import { runtimeToolDefinitions, workToolServices } from '@harness/thread-runtime/thread-runtime'
-import { workToolsLayer } from '@harness/tools/work-tools'
-import { Effect, FileSystem, Layer, Option, Schema } from 'effect'
+import {
+  runtimeToolDefinitions,
+  ThreadCatalog,
+  threadCatalogLayer,
+  workToolServices,
+} from '@harness/thread-runtime/thread-runtime'
+import { makeWorkToolsLayer } from '@harness/tools/work-tools'
+import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 
 import { withOtherProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { makeRenameBranch } from './rename-branch.ts'
 import { run } from './scenario.test-utils.ts'
 import { toolTargets } from './tool-step.ts'
+import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const SchemaNode = Schema.Struct({
   properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
@@ -33,20 +40,43 @@ const registeredTools = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-tool-step-' })
   const database = join(directory, 'threads.sqlite')
 
+  const services = yield* Layer.build(
+    worktreeReclaimLayer().pipe(
+      Layer.provideMerge(threadCatalogLayer(database)),
+      Layer.provide(BunServices.layer),
+    ),
+  )
+
+  const renameBranch = makeRenameBranch(
+    Context.get(services, ThreadCatalog),
+    Context.get(services, WorktreeReclaim),
+  )
+
   const work = yield* Effect.map(ToolRegistry, ({ definitions }) => definitions).pipe(
-    Effect.provide(workToolsLayer.pipe(Layer.provide(BunServices.layer))),
+    Effect.provide(makeWorkToolsLayer(renameBranch).pipe(Layer.provide(BunServices.layer))),
     Effect.provide([ThreadStore.sqlite(database), workToolServices(database)]),
   )
 
-  const { coordinator } = yield* runtimeToolDefinitions(database, withOtherProvider)
+  const { coordinator } = yield* runtimeToolDefinitions(database, withOtherProvider, renameBranch)
 
-  return new Map(
-    [...work, ...coordinator].map(({ name, inputSchema }) => [name, inputKeys(inputSchema)]),
-  )
+  return {
+    tools: new Map(
+      [...work, ...coordinator].map(({ name, inputSchema }) => [name, inputKeys(inputSchema)]),
+    ),
+    description: coordinator.find(({ name }) => name === 'exec')?.description ?? '',
+  }
+})
+
+test('fits all server tools in the Claude exec description', async () => {
+  const { description } = await run(registeredTools)
+
+  expect(description).toContain('tools.rename_branch(')
+
+  expect(Buffer.byteLength(description)).toBeLessThanOrEqual(4096)
 })
 
 test('describes every registered tool by keys of its own input schema', async () => {
-  const tools = await run(registeredTools)
+  const { tools } = await run(registeredTools)
 
   const untracked = [...tools.keys()].filter((name) => !toolTargets.has(name))
 

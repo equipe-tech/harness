@@ -92,6 +92,7 @@ const ToolKind = Schema.Literals([
   'Search',
   'Files',
   'Recall',
+  'BranchRename',
   'Script',
   'Question',
   'Task',
