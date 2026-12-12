@@ -235,6 +235,29 @@ test('an echo before a transport failure supersedes the unconfirmed send', () =>
     .expectNone()
 })
 
+test('an early echo unlocks the composer and a late transport failure cannot undo it', () => {
+  const view = submit()
+  const { inputId } = sent(view)
+
+  view
+    .keepPending(SendThreadInput)
+    .loaded('thread', echoed(inputId))
+    .subscription(`echo-${id}-${inputId}`, AppMessage.EchoedDraft({ id, inputId }))
+    .resolve(SaveDraft, Component.noop)
+    .expectMount(emptyEditor(false))
+    .mounted(ChipEditor, typed('The next draft'))
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+    .expect(HtmlLocator.role('alert'))
+    .toBeAbsent()
+    .expect(send)
+    .toBeDisabled(false)
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  expect(sent(view).text).toBe('The next draft')
+})
+
 test('acknowledgement off screen belongs only to the originating thread', () => {
   const view = submit()
   const { inputId } = sent(view)

@@ -644,6 +644,71 @@ test('warns in Settings when the browser cannot store a changed preference', asy
 const edited = (text: string) =>
   ({ _tag: 'Edited', message: { text, mentions: [] }, caret: null }) as const
 
+const withEcho = (input: SubmitThreadInput): ThreadDetail => ({
+  ...snapshot,
+  sequence: 13,
+  timeline: [
+    ...snapshot.timeline,
+    {
+      _tag: 'Message',
+      role: 'User',
+      sequence: 13,
+      sentAt: null,
+      text: input.text,
+      inputId: input.inputId,
+    },
+  ],
+})
+
+test('a live message clears a failed send from storage without another HTTP request', async () => {
+  await Effect.gen(function* () {
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
+    const received = yield* Deferred.make<SubmitThreadInput>()
+    const echo = yield* Deferred.make<ThreadDetail>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store,
+        submit: (input) => Deferred.succeed(received, input).pipe(Effect.andThen(unavailable)),
+        watchThread: () =>
+          Stream.make(snapshot).pipe(
+            Stream.concat(Stream.fromEffect(Deferred.await(echo))),
+            Stream.concat(Stream.never),
+          ),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.mounted(ChipEditor, edited('Check the invoice'))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
+
+    yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+    const input = yield* Deferred.await(received)
+
+    expect((yield* loadSavedDrafts)[0]?.submitted?.inputId).toBe(input.inputId)
+
+    yield* Deferred.succeed(echo, withEcho(input))
+
+    yield* play.expect(transcript).toHaveText(answer + 'Check the invoice')
+
+    yield* play.expect(HtmlLocator.role('alert')).toBeAbsent()
+
+    expect(yield* loadSavedDrafts).toEqual([])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('reuses the submitted input after reloading before the reply or the next draft save', async () => {
   const send = HtmlLocator.role('button', { name: 'Send message' })
   const text = 'Check the tests'

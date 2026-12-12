@@ -120,7 +120,7 @@ export const draftEchoSubscription = ({ drafts }: AppModel, thread: ThreadResult
 
   const { id } = thread.value
   const draft = drafts[id]
-  const inputId = draft && !draft.sending ? echoedInput(thread.value, draft) : undefined
+  const inputId = draft && echoedInput(thread.value, draft)
 
   return (
     inputId !== undefined &&
@@ -226,7 +226,7 @@ export const savedDraftUpdates = {
       })
     }
 
-    return draft?.submission?.input.inputId === inputId && !draft.sending
+    return draft?.submission?.input.inputId === inputId
       ? confirmedDraft($, draft, draft.submission.input)
       : $.model
   }),
