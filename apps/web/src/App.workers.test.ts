@@ -246,6 +246,18 @@ test('closes only the worker tab and lets the user reopen it from Overview', () 
     .toHaveAttribute('aria-pressed', 'true')
 })
 
+test('keeps the active workers tray open when closing an inactive worker tab', () => {
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .click(HtmlLocator.role('button', { name: 'Overview' }))
+    .click(badge)
+    .click(HtmlLocator.role('button', { name: 'Close worker tab' }))
+    .expect(HtmlLocator.role('group', { name: 'Active workers' }))
+    .toExist()
+    .expect(HtmlLocator.role('button', { name: 'Close worker tab' }))
+    .toBeAbsent()
+})
+
 test('resizes the workers panel with the arrow keys', () => {
   openWorker('Audit src/api')
     .keepPending('worker')

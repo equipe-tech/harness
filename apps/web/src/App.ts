@@ -256,7 +256,7 @@ export const AppNoDeps = AppDef.make({
     OpenedWorker: ($, { id }) => $.evolve({ workerPanel: (panel) => openedWorker(panel, id) }),
     OpenedWorkerOverview: ($) => $.evolve({ workerPanel: openedOverview }),
     ClosedWorkerTab: ($) =>
-      $.evolve({ workerPanel: (panel) => ({ ...openedOverview(panel), worker: null }) }),
+      $.evolve({ workerPanel: (panel) => ({ ...panel, worker: null, overview: true }) }),
     ToggledWorkerPanelSize: ($) =>
       $.evolve({
         workerPanel: (panel) => ({ ...panel, resize: null, maximized: !panel.maximized }),
