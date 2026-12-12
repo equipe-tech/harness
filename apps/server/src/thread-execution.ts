@@ -40,7 +40,6 @@ import { threadAttachments } from './thread-attachments.ts'
 import {
   cancelledBy,
   clientInputRejection,
-  clientReceipt,
   confirmInput,
   isAnswered,
   joinAttempt,
@@ -51,6 +50,7 @@ import {
   savedEvents,
   savedReceipt,
   storedThread,
+  submitReply,
   threadOf,
 } from './thread-attempt.ts'
 import type { Attempt } from './thread-attempt.ts'
@@ -76,7 +76,10 @@ export class ThreadExecution extends Context.Service<
       request: SubmitThreadInput,
       mentions?: ReadonlyArray<Mention>,
     ) => Effect.Effect<InputId, WorkspaceError>
-    readonly clientReceipt: (request: SubmitThreadInput) => ReturnType<typeof clientReceipt>
+    readonly submitReply: (
+      request: SubmitThreadInput,
+      reopen: Effect.Effect<void, WorkspaceError>,
+    ) => ReturnType<typeof submitReply>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
     readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
     readonly follow: (request: FollowThread) => Stream.Stream<ThreadOutput, WorkspaceError>
@@ -97,7 +100,7 @@ export class ThreadExecution extends Context.Service<
     uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     validateSubmission: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    clientReceipt: () => Effect.succeed(Option.none()),
+    submitReply: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancelInput: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -357,20 +360,25 @@ export const threadExecutionLayer = <E>(
             const current = attempts.get(request.id)
 
             if (Option.isSome(saved) && !needsAttempt(saved.value, thread.value, current)) {
-              return saved.value.inputId
+              return { inputId: saved.value.inputId, started: false }
             }
 
             if (current) {
-              return yield* restore(joinAttempt(current, request))
+              const inputId = yield* restore(joinAttempt(current, request))
+
+              return { inputId, started: false }
             }
 
             const accepted = Deferred.makeUnsafe<InputId, WorkspaceError>()
 
             yield* schedule({ _tag: 'Input', request, account, mentions, accepted })
 
-            return Option.isSome(saved) && saved.value.resume === 'Answer'
-              ? saved.value.inputId
-              : yield* restore(Deferred.await(accepted))
+            const inputId =
+              Option.isSome(saved) && saved.value.resume === 'Answer'
+                ? saved.value.inputId
+                : yield* restore(Deferred.await(accepted))
+
+            return { inputId, started: true }
           }),
         )
 
@@ -395,7 +403,8 @@ export const threadExecutionLayer = <E>(
       })
 
       const tasks = yield* makeDelegatedTasks(database, catalogLayer, {
-        submit,
+        submit: (request, account) =>
+          Effect.map(submit(request, account), ({ inputId }) => inputId),
         resume,
         cancel: cancelRun,
         cancelInput,
@@ -438,8 +447,10 @@ export const threadExecutionLayer = <E>(
         checkout: environment.checkout,
         changes,
         tail: outputs.tail,
-        submit: submitFromClient,
-        clientReceipt: (request) => clientReceipt(database, request),
+        submit: (request, mentions) =>
+          Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId),
+        submitReply: (request, reopen) =>
+          submitReply(database, request, reopen, submitFromClient(request)),
         cancel: tasks.cancel,
         cancelInput: tasks.cancelInput,
         follow,

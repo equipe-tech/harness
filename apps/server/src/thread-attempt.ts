@@ -187,7 +187,12 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
     return Option.some<Receipt>({ inputId: prior.inputId, resume: receiptResume(prior, last) })
   })
 
-export const clientReceipt = (database: string, request: SubmitThreadInput) =>
+export const submitReply = (
+  database: string,
+  request: SubmitThreadInput,
+  reopen: Effect.Effect<void, WorkspaceError>,
+  submit: Effect.Effect<{ readonly inputId: InputId; readonly started: boolean }, WorkspaceError>,
+) =>
   Effect.gen(function* () {
     const found = yield* storedThread(database, request.id)
 
@@ -195,7 +200,17 @@ export const clientReceipt = (database: string, request: SubmitThreadInput) =>
       return yield* new WorkspaceError({ reason: 'WorkerThread' })
     }
 
-    return yield* savedReceipt(database, request)
+    const saved = Option.getOrUndefined(yield* savedReceipt(database, request))
+
+    if (saved && saved.resume === undefined) {
+      return { inputId: saved.inputId, started: false }
+    }
+
+    if (saved?.resume !== 'Queued') {
+      yield* reopen
+    }
+
+    return yield* submit
   })
 
 const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))

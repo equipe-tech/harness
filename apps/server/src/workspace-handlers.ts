@@ -5,7 +5,7 @@ import {
   WorkspaceLiveRpc,
   WorkspaceRpc,
 } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Option, Stream } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -68,22 +68,19 @@ export const workspaceHandlers = (live: boolean) =>
           GetThreadAttachment: reader.GetThreadAttachment,
           SubmitThreadInput: (request) =>
             Effect.gen(function* () {
-              const saved = Option.getOrUndefined(yield* execution.clientReceipt(request))
+              const { inputId, started } = yield* execution.submitReply(
+                request,
+                archive.reopen(request.id),
+              )
 
-              if (saved && saved.resume === undefined) {
-                return saved.inputId
+              if (started) {
+                yield* folders.restoreThreadProject(request.id)
+
+                yield* changed(request.id)
               }
-
-              if (saved?.resume !== 'Queued') {
-                yield* archive.reopen(request.id)
-              }
-
-              const inputId = yield* execution.submit(request)
-
-              yield* folders.restoreThreadProject(request.id)
 
               return inputId
-            }).pipe(Effect.tap(changed(request.id))),
+            }),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           CancelThreadInput: ({ id, inputId }) =>

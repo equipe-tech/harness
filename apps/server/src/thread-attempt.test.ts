@@ -158,6 +158,42 @@ test('concurrent retries recover one queued input and echo it before the provide
   expect(result.requests).toHaveLength(1)
 })
 
+test.each([
+  { kind: 'queued input', thread: 'id' },
+  { kind: 'answer', thread: 'waiting' },
+] as const)(
+  'submitting the $kind wakes the workspace but replaying its receipt does not',
+  async ({ thread }) => {
+    const result = await run(
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>()
+        const fixture = yield* setup(() => hold(entered))
+        const { id, store, rpc, changes } = fixture
+
+        yield* store.append(id, queued)
+
+        const inbox = yield* changes.subscribeWorkspace(() => true)
+        const send = rpc.SubmitThreadInput(retry(fixture[thread]))
+
+        yield* send
+
+        yield* Deferred.await(entered)
+
+        const submitted = yield* inbox.take
+
+        yield* send
+
+        changes.publish(fixture[thread], 'Durable')
+
+        return { submitted, replayed: yield* inbox.take }
+      }),
+    )
+
+    expect(result.submitted.has('Interactive')).toBe(true)
+    expect(result.replayed).toEqual(new Set(['Durable']))
+  },
+)
+
 test('only a recovered queued input restores a removed project, not a receipt replay', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -304,7 +340,7 @@ test('a retry cannot start withdrawn or cancelled work or deliver directly to a 
 
   expect(result.worker.reason).toBe('WorkerThread')
   expect(result.withdrawn.reason).toBe('InvalidInput')
-  expect(result.cancelled).toBe('lost-receipt')
+  expect(result.cancelled).toBe(InputId.make('lost-receipt'))
 
   expect(result.events.map(({ _tag }) => _tag)).toEqual([
     'InputQueued',

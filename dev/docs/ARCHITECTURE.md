@@ -349,6 +349,8 @@ For an automatic branch the server records the coordinator, project, path, branc
 
 One workspace watcher shares reads across subscribers and stops when the last leaves. It sends only changed snapshots and keeps only the latest for a slow subscriber. Preview sends its list once.
 
+Returning a saved input receipt without starting work does not wake the watchers. After two consecutive early workspace reads, further hints coalesce until the next paced read.
+
 The [shared wake mechanism](../../apps/server/src/thread-changes.ts) coalesces hints by kind. Workspace and thread watchers normally space background reads at least 250 milliseconds apart. Interactive commands such as submission, cancellation, thread rename and archive interrupt that wait. `AddProject`, `RenameProject` and `RemoveProject` wake the workspace watcher directly. A read acknowledgment wakes it only for a `Done` row or while the snapshot is unknown. Text and branch hints stay local to the thread. A five-second tick catches workspace changes without hints.
 
 ### Thread streaming

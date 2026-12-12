@@ -272,7 +272,7 @@ test('shares one read for a burst of hints across subscribers', async () => {
   expect(result).toEqual({ left: updated, right: updated, reads: 2 })
 })
 
-test('thread and project commands interrupt pacing and consume pending background hints', async () => {
+test('thread and project commands interrupt pacing but sustained wakes coalesce into one refresh', async () => {
   const result = await Effect.gen(function* () {
     const workspace = yield* fixture()
     const pull = yield* Stream.toPull(workspace.watch)
@@ -301,15 +301,29 @@ test('thread and project commands interrupt pacing and consume pending backgroun
     const second = yield* Effect.forkChild(pull, { startImmediately: true })
     const project = second.pollUnsafe()
 
+    workspace.save('Idle')
+
+    workspace.changes.publish(thread.id, 'Read')
+
+    yield* TestClock.adjust('1 millis')
+
+    const burst = workspace.reads()
+
+    workspace.save('Failed')
+
+    workspace.changes.publishWorkspace()
+
     yield* TestClock.adjust('250 millis')
 
-    return { command, project, reads: workspace.reads() }
+    return { command, project, burst, latest: yield* pull, reads: workspace.reads() }
   }).pipe(runTimed, Effect.runPromise)
 
   expect(result).toEqual({
     command: Exit.succeed([{ threads: [{ ...thread, status: 'Running' }], preview: false }]),
     project: Exit.succeed([{ threads: [{ ...thread, status: 'Done' }], preview: false }]),
-    reads: 3,
+    burst: 3,
+    latest: [{ threads: [{ ...thread, status: 'Failed' }], preview: false }],
+    reads: 4,
   })
 })
 
