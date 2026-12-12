@@ -135,12 +135,15 @@ export const makeBackgroundCompletions = (
     const queue = yield* Queue.unbounded<ThreadId>()
     const pending = new Map<ThreadId, Set<number>>()
     const queued = new Set<ThreadId>()
+    const delivering = new Set<ThreadId>()
 
     const wake = (id: ThreadId) => {
       if (pending.has(id) && !queued.has(id) && !delivery.owned(id)) {
         queued.add(id)
 
-        Queue.offerUnsafe(queue, id)
+        if (!delivering.has(id)) {
+          Queue.offerUnsafe(queue, id)
+        }
       }
     }
 
@@ -208,6 +211,8 @@ export const makeBackgroundCompletions = (
       }).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
     const deliver = Effect.fnUntraced(function* (id: ThreadId) {
+      queued.delete(id)
+
       if (delivery.owned(id) || !pending.has(id)) {
         return
       }
@@ -217,19 +222,34 @@ export const makeBackgroundCompletions = (
       }
     })
 
+    const backoff = Schedule.min([
+      Schedule.exponential('100 millis'),
+      Schedule.spaced('30 seconds'),
+    ])
+
     yield* Effect.gen(function* () {
       const id = yield* Queue.take(queue)
 
-      queued.delete(id)
+      delivering.add(id)
 
       yield* deliver(id).pipe(
-        Effect.retry({ times: 3, schedule: Schedule.exponential('100 millis') }),
-        Effect.catch((error) =>
+        Effect.tapError((error) =>
           Effect.logWarning('Could not deliver a background command result.', {
             id,
             reason: error._tag,
           }),
         ),
+        Effect.retry(backoff),
+        Effect.ensuring(
+          Effect.sync(() => {
+            delivering.delete(id)
+
+            if (queued.delete(id)) {
+              wake(id)
+            }
+          }),
+        ),
+        Effect.forkScoped,
       )
     }).pipe(Effect.forever, Effect.forkScoped({ startImmediately: true }))
 
