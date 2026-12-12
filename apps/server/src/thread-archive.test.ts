@@ -6,7 +6,7 @@ import { InputId, ThreadId as ThreadIds } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, FileSystem, Layer, Option, Stream } from 'effect'
+import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import {
@@ -273,6 +273,45 @@ test('a switch prevents a command from starting in its checkout from another pro
   expect(events.find((event) => event._tag === 'ToolCallFinished' && event.nested)).toMatchObject({
     outcome: { _tag: 'Failed' },
   })
+})
+
+test('records the archive time only after acquiring the worktree lock', async () => {
+  await Effect.runPromise(
+    archiveScenario([answered], ({ create, database }) =>
+      Effect.gen(function* () {
+        const id = yield* create('Lock', { _tag: 'NewWorktree', base: 'main' })
+        const catalog = yield* ThreadCatalog
+        const worktrees = yield* WorktreeReclaim
+        const attempted = yield* Deferred.make<void>()
+        const signal = Deferred.succeed(attempted, undefined)
+
+        const archive = ThreadArchive.use((service) => service.archive(id)).pipe(
+          Effect.provide(threadArchiveLayer(database)),
+          Effect.provideService(WorktreeReclaim, {
+            ...worktrees,
+            exclusive: (work) => signal.pipe(Effect.andThen(worktrees.exclusive(work))),
+            reclaim: (thread) => signal.pipe(Effect.andThen(worktrees.reclaim(thread))),
+          }),
+        )
+
+        const pending = yield* worktrees.exclusive(
+          Effect.gen(function* () {
+            const fiber = yield* Effect.forkChild(archive)
+
+            yield* Deferred.await(attempted)
+
+            expect(Option.getOrThrow(yield* catalog.find(id)).archivedAt).toBeNull()
+
+            return fiber
+          }),
+        )
+
+        yield* Fiber.join(pending)
+
+        expect(Option.getOrThrow(yield* catalog.find(id)).archivedAt).toBeNumber()
+      }),
+    ),
+  )
 })
 
 test('archiving removes a clean worktree with its ignored files and unarchiving restores it', async () => {
