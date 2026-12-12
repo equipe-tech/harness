@@ -94,7 +94,7 @@ export const threadArchiveLayer = (database: string) =>
           const thread = yield* coordinator(id)
 
           if (thread.archivedAt === null) {
-            yield* commitArchive(id)
+            yield* worktrees.exclusive(commitArchive(id))
           }
 
           yield* catalog.archives

@@ -123,38 +123,42 @@ const releaseAllocation = (
     }
   }).pipe(Effect.catch(() => Effect.logWarning('Could not release a new worktree allocation.')))
 
-type WorktreeNaming = {
+type BranchChoice = {
   readonly name?: string
-  readonly semanticName: string | null
-  readonly fallback: string
-  readonly messageSlug: string
+  readonly automaticName: string
   readonly branches: ReadonlyArray<string>
 }
 
-const worktreeNames = ({ name, semanticName, fallback, messageSlug, branches }: WorktreeNaming) => {
-  const namespaceTaken = (branch: string) => branches.some((ref) => branch.startsWith(`${ref}/`))
+export const branchCandidates = ({ name, automaticName, branches }: BranchChoice) => {
+  const requested = name ?? automaticName
 
   const refTaken = (branch: string) =>
     branches.some((ref) => ref === branch || ref.startsWith(`${branch}/`))
 
-  const semantic = semanticName !== null && !namespaceTaken(semanticName) ? semanticName : null
-  const preferred = name ?? semantic
-  const requested = preferred ?? fallback
-  const slug = slugPart(preferred ?? '') || messageSlug
-
-  if (namespaceTaken(requested) || (name !== undefined && refTaken(name))) {
+  if (
+    branches.some((ref) => requested.startsWith(`${ref}/`)) ||
+    (name !== undefined && refTaken(name))
+  ) {
     return Effect.fail(new BranchNameConflict())
   }
 
-  return Effect.succeed((suffix: string) => {
-    const branch = name ?? `${requested}${suffix}`
+  function* candidates() {
+    for (let attempt = 1; attempt <= 50; attempt++) {
+      const suffix = attempt === 1 ? '' : `-${attempt}`
+      const branch = name ?? `${automaticName}${suffix}`
 
-    return refTaken(branch) ? null : { branch, directory: `${slug}${suffix}` }
-  })
+      if (!refTaken(branch)) {
+        yield { branch, suffix }
+      }
+    }
+  }
+
+  return Effect.sync(candidates)
 }
 
 export const allocateWorktree = (
-  options: WorktreeNaming & {
+  options: BranchChoice & {
+    readonly messageSlug: string
     readonly project: string
     readonly base: string
     readonly root: string
@@ -163,16 +167,11 @@ export const allocateWorktree = (
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const candidate = yield* worktreeNames(options)
+    const candidates = yield* branchCandidates(options)
+    const slug = slugPart(options.name ?? '') || options.messageSlug
 
-    for (let attempt = 1; attempt <= 50; attempt++) {
-      const names = candidate(attempt === 1 ? '' : `-${attempt}`)
-
-      if (names === null) {
-        continue
-      }
-
-      const { branch, directory } = names
+    for (const { branch, suffix } of candidates) {
+      const directory = `${slug}${suffix}`
       const path = join(options.root, directory)
 
       if ((yield* fs.exists(path)) || (yield* options.reserved(path))) {

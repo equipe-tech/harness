@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-11
 
-**Status:** Accepted
+**Status:** Accepted. The naming order in item 1 is superseded by [ADR-0060](0060-name-automatic-branches-after-input-submission.md).
 
 ## Context
 

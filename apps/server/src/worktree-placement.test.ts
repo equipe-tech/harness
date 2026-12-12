@@ -1,86 +1,34 @@
 import { expect, test } from 'bun:test'
-import { basename, dirname, join } from 'node:path'
+import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
-import { InputId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, Fiber, FileSystem, Layer } from 'effect'
+import { RunId, ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber, Option, Stream } from 'effect'
 
-import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { branchExists, git, localBranches } from './git-checkout.ts'
-import { run, threadProject } from './scenario.test-utils.ts'
-import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
-import { threadExecutionLayer } from './thread-execution.ts'
+import {
+  assistantText,
+  exec,
+  responseEnded,
+  scriptedProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { branchExists, git, localBranches, readCheckout } from './git-checkout.ts'
+import { makeRenameBranch } from './rename-branch.ts'
+import { run } from './scenario.test-utils.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
-import { worktreeReclaimLayer } from './worktree-reclaim.ts'
+import { commit, placement } from './worktree-placement.fixture.ts'
 
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
-
-const placement = Effect.fnUntraced(function* (
-  suggest?: ProjectNameSuggestion,
-  beforeInstructions?: (cwd: string) => Effect.Effect<void>,
-) {
-  const { directory, database, cwd: project } = yield* threadProject
-  const root = join(directory, 'worktrees')
-  const catalog = threadCatalogLayer(database)
-  const provider = scriptedProvider([])
-  const execution = threadExecutionLayer(database, () => provider.layer)
-
-  const fs = yield* FileSystem.FileSystem
-  const realRoot = join(yield* fs.realPath(directory), 'worktrees')
-
-  const files = Layer.succeed(FileSystem.FileSystem, {
-    ...fs,
-    readFileString: (path, encoding) =>
-      beforeInstructions && dirname(dirname(path)) === realRoot && basename(path) === 'AGENTS.md'
-        ? beforeInstructions(join(root, basename(dirname(path)))).pipe(
-            Effect.andThen(fs.readFileString(path, encoding)),
-          )
-        : fs.readFileString(path, encoding),
-  })
-
-  const services = yield* Layer.build(
-    threadCreationLayer(
-      () => provider.layer,
-      () => root,
-      directory,
-      suggest,
-    ).pipe(
-      Layer.provide([execution, worktreeReclaimLayer(() => root)]),
-      Layer.provide(files),
-      Layer.provide(catalog),
-      Layer.provide(BunServices.layer),
-    ),
-  )
-
-  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
-
-  yield* git(project, [...commit, '--allow-empty', '-m', 'Seed'])
-
-  yield* ThreadCatalog.use((threads) => threads.addProject(project)).pipe(Effect.provide(catalog))
-
-  const request = {
-    project,
-    inputId: InputId.make('new-worktree'),
-    text: 'Fix login',
-    checkout: { _tag: 'NewWorktree', base: 'selected' } as const,
-    model: 'stub',
-    thinking: 'low',
-    speed: 'standard',
-  }
-
-  return { fs, catalog, project, root, request, creation: Context.get(services, ThreadCreation) }
-})
-
-test('rejects a tag-only base before naming and rechecks a local base after naming', async () => {
+test('rejects a tag-only base and rechecks the local base before placement without naming', async () => {
   await run(
     Effect.gen(function* () {
       const prompts: Array<string> = []
 
-      const { project, request, creation } = yield* placement((cwd, { text }) => {
-        prompts.push(text)
+      const { project, request, creation } = yield* placement({
+        suggest: (_cwd, { text }) => {
+          prompts.push(text)
 
-        return git(cwd, ['branch', '-D', 'selected']).pipe(Effect.orDie, Effect.as('fix/login'))
+          return Effect.succeed('fix/login')
+        },
+        beforeCheckout: (cwd) =>
+          git(cwd, ['branch', '-D', 'selected']).pipe(Effect.orDie, Effect.asVoid),
       })
 
       yield* git(project, ['tag', 'selected'])
@@ -93,8 +41,212 @@ test('rejects a tag-only base before naming and rechecks a local base after nami
       yield* git(project, ['branch', 'selected'])
 
       expect((yield* create).reason).toBe('InvalidSettings')
-      expect(prompts).toEqual(['Fix login'])
+      expect(prompts).toEqual([])
       expect(yield* localBranches(project)).toEqual(['main'])
+    }),
+  )
+})
+
+const waitingForName = Effect.fnUntraced(function* (
+  provider?: ReturnType<typeof scriptedProvider>,
+) {
+  const entered = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>()
+  const release = yield* Deferred.make<string | null>()
+  const interrupted = yield* Deferred.make<void>()
+  const prompts: Array<Parameters<ProjectNameSuggestion>> = []
+
+  const scenario = yield* placement({
+    ...(provider && { provider }),
+    suggest: (...args) =>
+      Effect.gen(function* () {
+        prompts.push(args)
+
+        yield* Deferred.succeed(entered, yield* Effect.fiber)
+
+        return yield* Deferred.await(release).pipe(
+          Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+        )
+      }),
+  })
+
+  const { request, creation, threads, execution } = scenario
+  const input = { ...request, checkout: { ...request.checkout, base: 'main' }, account: 'work' }
+  const create = creation.create(input)
+
+  const creating = yield* Effect.all([create, create], { concurrency: 'unbounded' }).pipe(
+    Effect.forkChild,
+  )
+
+  const naming = yield* Deferred.await(entered)
+
+  const [id, concurrent] = yield* Fiber.join(creating)
+  const path = Option.getOrThrow(yield* threads.find(id)).cwd
+
+  const outputs = yield* Stream.runCollect(execution.follow({ id, after: 0, resume: false }))
+
+  const finish = (name: string | null) =>
+    Deferred.succeed(release, name).pipe(Effect.andThen(Fiber.join(naming)))
+
+  return { ...scenario, id, concurrent, path, prompts, create, finish, interrupted, outputs }
+})
+
+const pendingSuggestion = waitingForName()
+
+test('skips a late suggestion when a command outlives the first run', async () => {
+  await run(
+    Effect.gen(function* () {
+      const provider = scriptedProvider([
+        () =>
+          Stream.make(
+            exec(
+              'switch',
+              'await tools.exec_command({ shell: "/bin/sh", login: false, cmd: "read go && git switch -c fix/manual", stream_stdin: true, yield_time_ms: 0 })',
+            ),
+            responseEnded('ToolUse'),
+          ),
+        () => Stream.make(assistantText('Waiting for input.'), responseEnded()),
+      ])
+
+      const { outputs, finish, id, path, execution, threads } = yield* waitingForName(provider)
+
+      expect(outputs).toContainEqual(
+        expect.objectContaining({
+          _tag: 'EventAppended',
+          event: expect.objectContaining({ _tag: 'CommandSessionOpened' }),
+        }),
+      )
+
+      const inbox = yield* execution.changes.subscribe(id)
+
+      yield* finish('fix/late')
+
+      inbox.wake('Text')
+
+      expect(yield* inbox.take).not.toContain('Branch')
+      expect((yield* readCheckout(path)).branch).toBe('harness/f7a313785dd5')
+
+      expect(Option.getOrThrow(yield* threads.branches.find(path)).branch).toBe(
+        'harness/f7a313785dd5',
+      )
+
+      yield* execution.closeCommandSessions([id])
+
+      expect(yield* execution.withIdleCheckout(path, Effect.succeed('idle'))).toEqual(
+        Option.some('idle'),
+      )
+    }),
+  )
+})
+
+test('submits the first input once before naming and refines only the branch after a collision', async () => {
+  await run(
+    Effect.gen(function* () {
+      const scenario = yield* pendingSuggestion
+      const { id, project, path, threads, execution } = scenario
+
+      expect(scenario.concurrent).toBe(id)
+      expect(yield* scenario.create).toBe(id)
+      expect(scenario.provider.requests.map(({ threadId }) => threadId)).toEqual([id])
+      expect(path).toBe(join(scenario.root, 'fix-login'))
+      expect((yield* readCheckout(path)).branch).toBe('harness/f7a313785dd5')
+
+      yield* scenario.reclaim.exclusive(git(project, ['branch', 'fix/recovery']))
+
+      const inbox = yield* execution.changes.subscribe(id)
+
+      yield* scenario.finish('fix/recovery')
+
+      expect(scenario.prompts).toEqual([
+        [
+          project,
+          { kind: 'branch', cwd: project, text: 'Fix login', model: 'stub', account: 'work' },
+        ],
+      ])
+
+      expect((yield* readCheckout(path)).branch).toBe('fix/recovery-2')
+      expect(Option.getOrThrow(yield* threads.branches.find(path)).branch).toBe('fix/recovery-2')
+
+      expect((yield* localBranches(project)).toSorted()).toEqual([
+        'fix/recovery',
+        'fix/recovery-2',
+        'main',
+      ])
+
+      expect(yield* inbox.take).toContain('Branch')
+    }),
+  )
+})
+
+test('does not replace a coordinator rename with a late suggestion', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { threads, reclaim, path, id, finish } = yield* pendingSuggestion
+      const tool = makeRenameBranch(threads, reclaim)
+      const call = yield* tool.prepare({ name: 'fix/coordinator' })
+
+      yield* call.run({
+        threadId: id,
+        workingDirectory: path,
+        runId: RunId.make('run'),
+        toolCallId: ToolCallId.make('rename'),
+      })
+
+      yield* finish('fix/late')
+
+      expect((yield* readCheckout(path)).branch).toBe('fix/coordinator')
+      expect(Option.getOrThrow(yield* threads.branches.find(path)).branch).toBe('fix/coordinator')
+    }),
+  )
+})
+
+test('leaves an archived owner’s dirty worktree alone when naming finishes', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { id, fs, path, archive, finish, threads } = yield* pendingSuggestion
+
+      yield* fs.writeFileString(join(path, 'draft'), 'unfinished')
+
+      expect(yield* archive.archive(id)).toMatchObject({
+        _tag: 'Kept',
+        reason: 'UncommittedChanges',
+      })
+
+      yield* finish('fix/late')
+
+      expect((yield* readCheckout(path)).branch).toBe('harness/f7a313785dd5')
+
+      expect(Option.getOrThrow(yield* threads.branches.find(path)).branch).toBe(
+        'harness/f7a313785dd5',
+      )
+    }),
+  )
+})
+
+test.each([null, 'invalid', 'feat/recovery', 'fix/published'])(
+  'keeps the provisional branch when the suggestion %j is unusable',
+  async (name) => {
+    await run(
+      Effect.gen(function* () {
+        const { project, path, finish } = yield* pendingSuggestion
+
+        yield* git(project, ['branch', 'feat'])
+
+        yield* git(project, ['update-ref', 'refs/remotes/origin/fix/published', 'HEAD'])
+
+        yield* finish(name)
+
+        expect((yield* readCheckout(path)).branch).toBe('harness/f7a313785dd5')
+      }),
+    )
+  },
+)
+
+test('interrupts pending branch naming when the creation layer closes', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { interrupted } = yield* Effect.scoped(pendingSuggestion)
+
+      expect(yield* Deferred.isDone(interrupted)).toBe(true)
     }),
   )
 })
@@ -102,7 +254,16 @@ test('rejects a tag-only base before naming and rechecks a local base after nami
 test('releases the exact name and path for retry after unreadable project instructions', async () => {
   await run(
     Effect.gen(function* () {
-      const { fs, creation, request, project, root } = yield* placement()
+      const prompts: Array<string> = []
+
+      const { fs, creation, request, project, root, execution } = yield* placement({
+        suggest: (_project, { text }) => {
+          prompts.push(text)
+
+          return Effect.succeed('fix/other')
+        },
+      })
+
       const checkout = { ...request.checkout, base: 'main', name: 'Fix/Login' }
 
       yield* fs.makeDirectory(join(project, 'AGENTS.md'))
@@ -123,7 +284,11 @@ test('releases the exact name and path for retry after unreadable project instru
 
       yield* git(project, [...commit, '-m', 'Remove invalid instructions'])
 
-      yield* create
+      const id = yield* create
+
+      yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
+
+      expect(prompts).toEqual([])
 
       expect(yield* git(join(root, 'fix-login'), ['symbolic-ref', 'HEAD'])).toBe(
         'refs/heads/Fix/Login',
@@ -135,9 +300,9 @@ test('releases the exact name and path for retry after unreadable project instru
 const pausedPlacement = Effect.gen(function* () {
   const entered = yield* Deferred.make<string>()
 
-  const scenario = yield* placement(undefined, (cwd) =>
-    Deferred.succeed(entered, cwd).pipe(Effect.andThen(Effect.never)),
-  )
+  const scenario = yield* placement({
+    beforeInstructions: (cwd) => Deferred.succeed(entered, cwd).pipe(Effect.andThen(Effect.never)),
+  })
 
   const { request, creation } = scenario
   const ref = 'refs/heads/Fix/Login'
@@ -165,18 +330,16 @@ test('interruption before catalog ownership releases the allocation', async () =
 test('interruption preserves a new catalog owner of the allocated path', async () => {
   await run(
     Effect.gen(function* () {
-      const { catalog, path, project, interrupt, ref } = yield* pausedPlacement
+      const { threads, path, project, interrupt, ref } = yield* pausedPlacement
 
-      yield* ThreadCatalog.use((threads) =>
-        threads.create({
-          cwd: path,
-          project,
-          systemPrompt: '',
-          model: 'stub',
-          thinking: 'low',
-          speed: 'standard',
-        }),
-      ).pipe(Effect.provide(catalog))
+      yield* threads.create({
+        cwd: path,
+        project,
+        systemPrompt: '',
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+      })
 
       yield* interrupt
 

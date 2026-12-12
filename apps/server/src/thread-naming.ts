@@ -3,35 +3,42 @@ import type { InputHandoff, RunObserver } from '@harness/thread-runtime/run-obse
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FiberSet } from 'effect'
 
-import { provisionalBranch, worktreeSlug } from './git-checkout.ts'
+import type { BranchOwnership } from './automatic-branch.ts'
+import { renameAutomaticBranch } from './rename-branch.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import type { ThreadExecution } from './thread-execution.ts'
 import type { suggestWorkspaceName } from './workspace-naming.ts'
+import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export type ProjectNameSuggestion = (
   project: string,
   request: Parameters<typeof suggestWorkspaceName>[0],
 ) => Effect.Effect<string | null>
 
-export const namedCheckout = Effect.fnUntraced(function* (
-  { checkout, project, text, model, account, inputId }: CreateThread,
-  suggest?: ProjectNameSuggestion,
-) {
-  if (checkout._tag !== 'NewWorktree') {
-    return checkout
-  }
+export const automaticBranchName =
+  (
+    catalog: ThreadCatalog['Service'],
+    reclaim: WorktreeReclaim['Service'],
+    { changes, withIdleCheckout }: Pick<ThreadExecution['Service'], 'changes' | 'withIdleCheckout'>,
+    suggest: ProjectNameSuggestion,
+  ) =>
+  (provisional: BranchOwnership, { project, text, model, account }: CreateThread) =>
+    Effect.gen(function* () {
+      const name = yield* suggest(project, { kind: 'branch', text, cwd: project, model, account })
 
-  const semanticName =
-    checkout.name === undefined && suggest && text.trim()
-      ? yield* suggest(project, { kind: 'branch', text, cwd: project, model, account })
-      : null
+      if (name === null) {
+        return
+      }
 
-  return {
-    ...checkout,
-    semanticName,
-    fallback: provisionalBranch(inputId),
-    messageSlug: worktreeSlug(text, inputId),
-  }
-})
+      yield* renameAutomaticBranch(
+        catalog,
+        reclaim,
+        { _tag: 'Suggestion', provisional, withIdleCheckout },
+        name,
+      )
+
+      changes.publish(provisional.owner, 'Branch')
+    }).pipe(Effect.ignore)
 
 export const automaticThreadTitle =
   (organization: ThreadCatalog['Service']['organization'], suggest: ProjectNameSuggestion) =>

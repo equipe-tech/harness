@@ -1,0 +1,121 @@
+import { basename, dirname, join } from 'node:path'
+
+import { BunServices } from '@effect/platform-bun'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { InputId } from '@harness/contracts/ids'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, FileSystem, Layer, Stream } from 'effect'
+
+import {
+  assistantText,
+  responseEnded,
+  scriptedProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { git } from './git-checkout.ts'
+import { threadProject } from './scenario.test-utils.ts'
+import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
+import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import type { ProjectNameSuggestion } from './thread-naming.ts'
+import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
+
+export const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
+
+type Placement = {
+  readonly provider?: ReturnType<typeof scriptedProvider>
+  readonly suggest?: ProjectNameSuggestion
+  readonly beforeInstructions?: (cwd: string) => Effect.Effect<void>
+  readonly beforeCheckout?: (project: string) => Effect.Effect<void>
+}
+
+export const placement = Effect.fnUntraced(function* ({
+  provider = scriptedProvider([() => Stream.make(assistantText('Done.'), responseEnded())]),
+  suggest,
+  beforeInstructions,
+  beforeCheckout,
+}: Placement = {}) {
+  const { directory, database, cwd: project } = yield* threadProject
+  const root = join(directory, 'worktrees')
+  const catalog = threadCatalogLayer(database)
+  const service = yield* Effect.provide(ModelProvider, provider.layer)
+
+  const connected = Layer.succeed(ModelProvider, {
+    ...service,
+    accounts: () => Effect.succeed([{ provider: 'Codex', id: 'work', label: 'Work' }]),
+  })
+
+  const execution = threadExecutionLayer(database, () => connected)
+
+  const fs = yield* FileSystem.FileSystem
+  const realRoot = join(yield* fs.realPath(directory), 'worktrees')
+
+  const files = Layer.succeed(FileSystem.FileSystem, {
+    ...fs,
+    readFileString: (path, encoding) => {
+      if (beforeCheckout && path === join(directory, '.harness', 'AGENTS.md')) {
+        return beforeCheckout(project).pipe(Effect.andThen(fs.readFileString(path, encoding)))
+      }
+
+      return beforeInstructions &&
+        dirname(dirname(path)) === realRoot &&
+        basename(path) === 'AGENTS.md'
+        ? beforeInstructions(join(root, basename(dirname(path)))).pipe(
+            Effect.andThen(fs.readFileString(path, encoding)),
+          )
+        : fs.readFileString(path, encoding)
+    },
+  })
+
+  const services = yield* Layer.build(
+    Layer.merge(
+      threadCreationLayer(
+        () => connected,
+        () => root,
+        directory,
+        suggest,
+      ),
+      threadArchiveLayer(database),
+    ).pipe(
+      Layer.provideMerge(
+        Layer.merge(
+          execution,
+          worktreeReclaimLayer(() => root),
+        ),
+      ),
+      Layer.provide(files),
+      Layer.provideMerge(catalog),
+      Layer.provide(BunServices.layer),
+    ),
+  )
+
+  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+  yield* git(project, [...commit, '--allow-empty', '-m', 'Seed'])
+
+  const threads = Context.get(services, ThreadCatalog)
+
+  yield* threads.addProject(project)
+
+  const request = {
+    project,
+    inputId: InputId.make('new-worktree'),
+    text: 'Fix login',
+    checkout: { _tag: 'NewWorktree', base: 'selected' } as const,
+    model: 'stub',
+    thinking: 'low',
+    speed: 'standard',
+  }
+
+  return {
+    fs,
+    threads,
+    project,
+    root,
+    request,
+    provider,
+    creation: Context.get(services, ThreadCreation),
+    execution: Context.get(services, ThreadExecution),
+    reclaim: Context.get(services, WorktreeReclaim),
+    archive: Context.get(services, ThreadArchive),
+  }
+})

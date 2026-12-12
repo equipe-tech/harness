@@ -13,7 +13,7 @@ import type { WorktreeInspection } from './git-checkout.ts'
 
 type Branches = ThreadCatalog['Service']['branches']
 
-type Ownership = Option.Option.Value<Effect.Success<ReturnType<Branches['find']>>>
+export type BranchOwnership = Option.Option.Value<Effect.Success<ReturnType<Branches['find']>>>
 
 const anchor = (token: string) => `refs/harness/reclaimed/${token}`
 
@@ -22,7 +22,7 @@ export const remoteNames = (project: string) =>
     Effect.map((refs) => refs.split('\n').filter(Boolean)),
   )
 
-export const pristineBranch = ({ project, branch, head, token }: Ownership) =>
+export const pristineBranch = ({ project, branch, head, token }: BranchOwnership) =>
   Effect.gen(function* () {
     const ref = `refs/heads/${branch}`
 
@@ -51,7 +51,7 @@ export const pristineBranch = ({ project, branch, head, token }: Ownership) =>
     )
   })
 
-const removeUnusedRef = (ownership: Ownership, mode: 'archive' | 'discard' | 'rollback') =>
+const removeUnusedRef = (ownership: BranchOwnership, mode: 'archive' | 'discard' | 'rollback') =>
   Effect.gen(function* () {
     const { project, branch, head, token } = ownership
     const ref = `refs/heads/${branch}`

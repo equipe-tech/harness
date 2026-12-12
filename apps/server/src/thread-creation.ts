@@ -14,13 +14,15 @@ import {
   branchExists,
   cleanCheckout,
   localBranches,
+  provisionalBranch,
   readCheckout,
   switchBranch,
+  worktreeSlug,
 } from './git-checkout.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
-import { namedCheckout } from './thread-naming.ts'
+import { automaticBranchName } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
@@ -34,7 +36,11 @@ export class ThreadCreation extends Context.Service<
   })
 }
 
-type CreatedThread = { readonly id: ThreadId; readonly mentions?: ReadonlyArray<Mention> }
+type CreatedThread = {
+  readonly id: ThreadId
+  readonly mentions?: ReadonlyArray<Mention>
+  readonly startNaming?: Effect.Effect<void>
+}
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
 
@@ -78,16 +84,17 @@ export const threadCreationLayer = <E>(
   return Layer.effect(
     ThreadCreation,
     Effect.gen(function* () {
+      const scope = yield* Effect.scope
       const fs = yield* FileSystem.FileSystem
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
       const reclaim = yield* WorktreeReclaim
+
+      const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, suggest)
+
       const pending = new Map<InputId, Deferred.Deferred<CreatedThread, WorkspaceError>>()
 
-      const checkout = (
-        project: string,
-        choice: Effect.Success<ReturnType<typeof namedCheckout>>,
-      ) =>
+      const checkout = ({ project, checkout: choice, inputId, text }: CreateThread) =>
         Effect.gen(function* () {
           if (choice._tag === 'Current') {
             return { cwd: project, automaticBranch: undefined }
@@ -111,6 +118,8 @@ export const threadCreationLayer = <E>(
 
             const created = yield* allocateWorktree({
               ...choice,
+              automaticName: provisionalBranch(inputId),
+              messageSlug: worktreeSlug(text, inputId),
               project,
               root: worktrees(project),
               branches,
@@ -200,8 +209,6 @@ export const threadCreationLayer = <E>(
             return yield* new WorkspaceError({ reason: 'InvalidSettings' })
           }
 
-          const choice = yield* namedCheckout(request, suggest)
-
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
               unreadable,
@@ -216,7 +223,7 @@ export const threadCreationLayer = <E>(
               request.mentions ?? [],
             )
 
-            const { cwd, automaticBranch } = yield* checkout(request.project, choice)
+            const { cwd, automaticBranch } = yield* checkout(request)
 
             const mentions = yield* located(cwd)
 
@@ -236,7 +243,7 @@ export const threadCreationLayer = <E>(
 
             const systemPrompt = [instructions, branchPolicy, skills].filter(Boolean).join('\n\n')
 
-            const id = yield* catalog
+            const created = yield* catalog
               .create({
                 cwd,
                 systemPrompt,
@@ -245,18 +252,36 @@ export const threadCreationLayer = <E>(
                 origin: request.inputId,
                 project: cwd === request.project ? undefined : request.project,
               })
-              .pipe(
-                Effect.catch(() =>
-                  catalog
-                    .createdBy(request.inputId)
-                    .pipe(
-                      Effect.flatMap(Effect.fromOption),
-                      Effect.mapError(rejected('Unavailable')),
-                    ),
-                ),
-              )
+              .pipe(Effect.option)
 
-            return { id, mentions, cwd }
+            if (Option.isNone(created)) {
+              const id = yield* catalog
+                .createdBy(request.inputId)
+                .pipe(Effect.flatMap(Effect.fromOption), Effect.mapError(rejected('Unavailable')))
+
+              return { id, mentions, cwd }
+            }
+
+            const id = created.value
+
+            if (!nameBranch || !automaticBranch || !request.text.trim()) {
+              return { id, mentions, cwd }
+            }
+
+            const provisional = {
+              ...automaticBranch,
+              owner: id,
+              path: cwd,
+              project: request.project,
+            }
+
+            const startNaming = yield* nameBranch(provisional, request).pipe(
+              Effect.forkIn(scope),
+              Effect.asVoid,
+              Effect.cached,
+            )
+
+            return { id, mentions, cwd, startNaming }
           })
 
           return yield* reclaim.exclusive(
@@ -306,6 +331,10 @@ export const threadCreationLayer = <E>(
           }
 
           yield* execution.submit(input, mentions)
+
+          if (created.startNaming) {
+            yield* created.startNaming
+          }
 
           return id
         }).pipe(Effect.scoped)

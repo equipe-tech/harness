@@ -1,14 +1,10 @@
 import { expect, test } from 'bun:test'
 import { basename, join } from 'node:path'
 
-import { InputId } from '@harness/contracts/ids'
-import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { Effect, FileSystem } from 'effect'
 
 import { git, localBranches, readCheckout } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
-import { namedCheckout } from './thread-naming.ts'
-import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
 
 const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.com', 'commit']
@@ -62,9 +58,8 @@ test('starts a worktree at the selected local branch tip when an older tag has t
         root,
         base: 'release',
         branches: ['main', 'release'],
-        semanticName: null,
         messageSlug: 'review',
-        fallback: 'harness/review',
+        automaticName: 'harness/review',
         reserved: () => Effect.succeed(false),
       })
 
@@ -88,40 +83,18 @@ test('keeps explicit refs exact and resolves automatic ref and directory collisi
 
       yield* git(project, ['branch', 'feat'])
 
-      yield* fs.makeDirectory(join(root, 'fix-login-form-2'))
+      yield* git(project, ['branch', 'harness/review'])
+
+      yield* fs.makeDirectory(join(root, 'recover-access-2'))
 
       yield* fs.makeDirectory(join(root, 'release-login-v2'))
 
-      const suggested: Array<Pick<Parameters<ProjectNameSuggestion>[1], 'kind' | 'account'>> = []
-
-      const place = Effect.fnUntraced(function* (
-        checkout: CreateThread['checkout'],
-        suggestion: string | null,
-      ) {
-        const chosen = yield* namedCheckout(
-          {
-            inputId: InputId.make('first-input'),
-            checkout,
-            project,
-            text: 'Recover access\nKeep the form',
-            model: 'stub',
-            account: 'selected-account',
-            thinking: 'low',
-            speed: 'standard',
-          },
-          (_project, { kind, account }) => {
-            suggested.push({ kind, account })
-
-            return Effect.succeed(suggestion)
-          },
-        )
-
-        if (chosen._tag !== 'NewWorktree') {
-          return
-        }
-
+      const place = Effect.fnUntraced(function* (choice: { readonly name?: string }) {
         const { path } = yield* allocateWorktree({
-          ...chosen,
+          ...choice,
+          base: 'main',
+          messageSlug: 'recover-access',
+          automaticName: 'harness/review',
           project,
           root,
           branches: yield* localBranches(project),
@@ -131,34 +104,22 @@ test('keeps explicit refs exact and resolves automatic ref and directory collisi
         return { path: basename(path), branch: (yield* readCheckout(path)).branch }
       })
 
-      const checkout = { _tag: 'NewWorktree', base: 'main' } as const
-      const manual = yield* place({ ...checkout, name: 'Release/login.v2' }, null)
+      const manual = yield* place({ name: 'Release/login.v2' })
 
       const conflicts = yield* Effect.forEach(['fix/login-form', 'fix', 'feat/account'], (name) =>
-        place({ ...checkout, name }, null).pipe(
+        place({ name }).pipe(
           Effect.flip,
           Effect.map((error) => error._tag),
         ),
       )
 
-      const semantic = yield* place(checkout, 'fix/login-form')
-      const namespaceFallback = yield* place(checkout, 'feat/login-form')
-      const fallback = yield* place(checkout, null)
-
-      return { manual, conflicts, semantic, namespaceFallback, fallback, suggested }
+      return { manual, conflicts, automatic: yield* place({}) }
     }),
   )
 
   expect(result).toEqual({
     manual: { path: 'release-login-v2-2', branch: 'Release/login.v2' },
     conflicts: ['BranchNameConflict', 'BranchNameConflict', 'BranchNameConflict'],
-    semantic: { path: 'fix-login-form-3', branch: 'fix/login-form-3' },
-    namespaceFallback: { path: 'recover-access', branch: 'harness/f1f7eee744cf' },
-    fallback: { path: 'recover-access-2', branch: 'harness/f1f7eee744cf-2' },
-    suggested: [
-      { kind: 'branch', account: 'selected-account' },
-      { kind: 'branch', account: 'selected-account' },
-      { kind: 'branch', account: 'selected-account' },
-    ],
+    automatic: { path: 'recover-access-3', branch: 'harness/review-3' },
   })
 })
