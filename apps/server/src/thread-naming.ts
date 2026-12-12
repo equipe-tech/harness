@@ -32,24 +32,26 @@ export const automaticBranchName =
         return
       }
 
+      const refresh = Effect.gen(function* () {
+        changes.publish(provisional.owner, 'Branch')
+
+        const { path } = provisional
+        const real = yield* fs.realPath(path).pipe(Effect.orElseSucceed(() => path))
+        const users = yield* catalog.archives.worktreeUsers(path, real)
+
+        for (const { id, cwd } of users) {
+          if (id !== provisional.owner && (cwd === path || cwd === real)) {
+            changes.publish(id, 'Branch')
+          }
+        }
+      }).pipe(Effect.catch(() => Effect.logWarning('Could not notify shared checkout watchers.')))
+
       yield* renameAutomaticBranch(
         catalog,
         reclaim,
-        { _tag: 'Suggestion', provisional, withIdleCheckout },
+        { _tag: 'Suggestion', provisional, withIdleCheckout, refresh },
         name,
       )
-
-      changes.publish(provisional.owner, 'Branch')
-
-      const { path } = provisional
-      const real = yield* fs.realPath(path).pipe(Effect.orElseSucceed(() => path))
-      const users = yield* catalog.archives.worktreeUsers(path, real)
-
-      for (const { id, cwd } of users) {
-        if (id !== provisional.owner && (cwd === path || cwd === real)) {
-          changes.publish(id, 'Branch')
-        }
-      }
     }).pipe(Effect.ignore)
 
 export const automaticThreadTitle =
