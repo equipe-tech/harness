@@ -5,7 +5,7 @@ import {
   WorkspaceLiveRpc,
   WorkspaceRpc,
 } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Option, Stream } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -67,19 +67,20 @@ export const workspaceHandlers = (live: boolean) =>
           UploadAttachment: execution.uploadAttachment,
           GetThreadAttachment: reader.GetThreadAttachment,
           SubmitThreadInput: (request) =>
-            execution.acceptedInput(request).pipe(
-              Effect.flatMap(
-                Option.match({
-                  onSome: Effect.succeed,
-                  onNone: () =>
-                    archive.reopen(request.id).pipe(
-                      Effect.andThen(execution.submit(request)),
-                      Effect.tap(() => folders.restoreThreadProject(request.id)),
-                    ),
-                }),
-              ),
-              Effect.tap(changed(request.id)),
-            ),
+            Effect.gen(function* () {
+              const { inputId, started } = yield* execution.submitReply(
+                request,
+                archive.reopen(request.id),
+              )
+
+              if (started) {
+                yield* folders.restoreThreadProject(request.id)
+
+                yield* changed(request.id)
+              }
+
+              return inputId
+            }),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           CancelThreadInput: ({ id, inputId }) =>
@@ -138,8 +139,22 @@ export const workspaceHandlers = (live: boolean) =>
               Effect.tap((id) => folders.restoreThreadProject(id)),
               Effect.tap(changed),
             ),
-          ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.tap(changed(id))),
-          UnarchiveThread: ({ id }) => archive.unarchive(id).pipe(Effect.tap(changed(id))),
+          ArchiveThread: ({ id, withRevision }) =>
+            archive.archive(id).pipe(
+              Effect.map((worktree) => {
+                const revision = execution.changes.publishArchive(id)
+
+                return withRevision ? { revision, worktree } : worktree
+              }),
+            ),
+          UnarchiveThread: ({ id, withRevision }) =>
+            archive.unarchive(id).pipe(
+              Effect.map(() => {
+                const revision = execution.changes.publishArchive(id)
+
+                return withRevision ? revision : undefined
+              }),
+            ),
           RenameThread: ({ id, title }) =>
             organization.rename(id, title).pipe(Effect.tap(changed(id))),
           PinThread: ({ id, pinned }) => organization.pin(id, pinned).pipe(Effect.tap(changed(id))),

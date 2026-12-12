@@ -18,9 +18,12 @@ export const makeWorkspaceWatch = (
 
     return watchChanges(changes.subscribeWorkspace(unread), '5 seconds', (inbox, clock) => {
       const reads = pace(clock, 250_000_000n)
+      let bypasses = 0
 
       const take = inbox.takeAfter((pending) =>
-        pending.has('Interactive') || pending.has('Read') ? 0n : reads.remaining(),
+        bypasses < 2 && (pending.has('Interactive') || pending.has('Read'))
+          ? 0n
+          : reads.remaining(),
       )
 
       return Effect.gen(function* (): Effect.fn.Return<Workspace | undefined, WorkspaceError> {
@@ -30,6 +33,8 @@ export const makeWorkspaceWatch = (
 
         if (sent !== undefined) {
           yield* take
+
+          bypasses = reads.remaining() > 0n ? bypasses + 1 : 0
         }
 
         const previous = sent
@@ -38,7 +43,10 @@ export const makeWorkspaceWatch = (
 
         reads.mark()
 
-        sent = yield* reader.readWorkspace()
+        const archiveRevision = changes.archiveRevision()
+        const snapshot = yield* reader.readWorkspace()
+
+        sent = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
 
         if (!Equal.equals(previous, sent)) {
           return sent

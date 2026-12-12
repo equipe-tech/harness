@@ -39,7 +39,7 @@ import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.t
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
 import { threadArchiveUpdates } from './app-thread-archive.ts'
-import { threadNavigationUpdates } from './app-thread-navigation.ts'
+import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
@@ -115,9 +115,13 @@ export const AppNoDeps = AppDef.make({
     PickedSettingsProject: ($, { project }) => $.evolve({ settingsProject: project }),
     ...threadOrganizationUpdates,
     CreatedThread: ($, { id }) =>
-      $.evolve({ selected: id, created: id, composing: false, workerPanel: closedPanel }).run(
-        RememberThread.make({ id }).pipe(Command.asNoop),
-      ),
+      $.evolve({
+        ...navigated,
+        selected: id,
+        created: id,
+        composing: false,
+        workerPanel: closedPanel,
+      }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
     ListedCreatedThread: ($, { id }) =>
       $.evolve({ created: (created) => (created === id ? null : created) }),
     SwitchedView: ($, { view }) => $.evolve({ view, search: null }),
