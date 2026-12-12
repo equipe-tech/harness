@@ -139,9 +139,6 @@ const inputHash = (inputId: string) =>
 
 export const provisionalBranch = (inputId: string) => `harness/${inputHash(inputId)}`
 
-export const worktreeSlug = (text: string, inputId: string) =>
-  slugPart(text.trimStart().split('\n', 1)[0] ?? '') || `thread-${inputHash(inputId)}`
-
 export const cleanCheckout = (directory: string) =>
   git(directory, ['status', '--porcelain', '--untracked-files=no']).pipe(
     Effect.map((output) => output.length === 0),

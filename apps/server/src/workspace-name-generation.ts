@@ -18,6 +18,7 @@ type NamingRequest = {
 
 const inputLimit = 4096
 const responseLimit = 1024
+export const suggestedBranchLimit = 40
 
 const branchTypes = [
   'feat',
@@ -36,7 +37,7 @@ const branchTypes = [
 const semanticBranch = new RegExp(`^(?:${branchTypes.join('|')})/[a-z0-9]+(?:-[a-z0-9]+)*$`, 'u')
 
 export const SuggestedBranch = Schema.String.check(
-  Schema.isMaxLength(40),
+  Schema.isMaxLength(suggestedBranchLimit),
   Schema.isPattern(semanticBranch),
 )
 
@@ -57,7 +58,7 @@ const formats = {
     ),
   },
   branch: {
-    instruction: `Write an English Git branch name of at most 40 characters: <type>/<short-description>, for example feat/add-search or docs/thread-naming. Choose the type from ${branchTypes.join(', ')}. Use lowercase ASCII words separated by single hyphens in the description; digits are allowed.`,
+    instruction: `Write an English Git branch name of at most ${suggestedBranchLimit} characters: <type>/<short-description>, for example feat/add-search or docs/thread-naming. Choose the type from ${branchTypes.join(', ')}. Use lowercase ASCII words separated by single hyphens in the description; digits are allowed.`,
     decode: nameSchema(Schema.NullOr(SuggestedBranch)),
   },
 }

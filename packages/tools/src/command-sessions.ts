@@ -3,7 +3,17 @@ import { dirname, resolve } from 'node:path'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolContext, ToolStop, ToolStopped } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Context, Deferred, Effect, FileSystem, Layer, Option, Result } from 'effect'
+import {
+  Context,
+  Deferred,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  RcMap,
+  Result,
+  Semaphore,
+} from 'effect'
 
 import { CommandOutput } from './command-output.ts'
 import { traceCommandProcess } from './command-process-span.ts'
@@ -165,6 +175,10 @@ export class CommandSessions extends Context.Service<
       stop?: ToolStop,
     ) => Effect.Effect<CommandResult, ToolFailure | ToolStopped>
     readonly sessionIds: (thread: ThreadId) => Effect.Effect<ReadonlySet<number>>
+    readonly withIdleCheckout: <A, E>(
+      path: string,
+      work: Effect.Effect<A, E>,
+    ) => Effect.Effect<Option.Option<A>, E>
     readonly closeThread: (thread: ThreadId) => Effect.Effect<void>
     readonly killAll: () => void
   }
@@ -202,6 +216,27 @@ export class CommandSessions extends Context.Service<
         )
 
         const byThread = new Map<ThreadId, ThreadSessions>()
+        const running = new Map<CommandProcess, string>()
+        const launches = yield* RcMap.make({ lookup: (_path: string) => Semaphore.make(1) })
+
+        const withIdleCheckout = <A, E>(path: string, work: Effect.Effect<A, E>) =>
+          Effect.gen(function* () {
+            const resolved = yield* fs.realPath(path).pipe(Effect.option)
+
+            if (Option.isNone(resolved)) {
+              return Option.none<A>()
+            }
+
+            const checkout = resolved.value
+            const gate = yield* RcMap.get(launches, checkout)
+            const idle = Effect.sync(() => !running.values().some((cwd) => cwd === checkout))
+
+            return yield* work.pipe(
+              Effect.when(idle),
+              gate.withPermitsIfAvailable(1),
+              Effect.map(Option.flatten),
+            )
+          }).pipe(Effect.scoped)
 
         const killAll = () => {
           for (const sessions of byThread.values()) {
@@ -256,9 +291,14 @@ export class CommandSessions extends Context.Service<
           context: ToolContext,
           stop?: ToolStop,
         ) {
-          const cwd = yield* workingDirectory(
-            resolve(context.workingDirectory, args.workdir ?? '.'),
-          )
+          const root = resolve(context.workingDirectory)
+          const directory = resolve(root, args.workdir ?? '.')
+          const cwd = yield* workingDirectory(directory)
+
+          const checkout =
+            directory === root
+              ? cwd
+              : yield* fs.realPath(root).pipe(Effect.catch((error) => cannotStart(error.message)))
 
           const launch = (record: RecordLaunch, release: (() => void) | undefined) => {
             const output = new CommandOutput()
@@ -282,6 +322,8 @@ export class CommandSessions extends Context.Service<
 
             const process = launched.success
 
+            running.set(process, checkout)
+
             const session: Session = {
               id,
               output,
@@ -294,6 +336,8 @@ export class CommandSessions extends Context.Service<
             byThread.set(context.threadId, sessions)
 
             const finish = (result: Result.Result<CommandExit, ToolFailure>) => {
+              running.delete(process)
+
               release?.()
 
               if (session.state._tag === 'Running') {
@@ -330,13 +374,18 @@ export class CommandSessions extends Context.Service<
               )
             })
 
-          const { sessions, session, started } = yield* stop
+          const commit = stop
             ? stop.commit(start, ({ sessions, session }) =>
                 Effect.promise(() => terminate(sessions, session)).pipe(
                   Effect.ensuring(forgetEmpty(context.threadId, sessions)),
                 ),
               )
             : Effect.uninterruptible(start())
+
+          const { sessions, session, started } = yield* RcMap.get(launches, checkout).pipe(
+            Effect.flatMap((gate) => gate.withPermit(commit)),
+            Effect.scoped,
+          )
 
           yield* wait(session, clamp(args.yield_time_ms ?? 10_000, 250, 30_000), stop)
 
@@ -377,7 +426,14 @@ export class CommandSessions extends Context.Service<
           return yield* readSession(context, sessions, session, started, args)
         })
 
-        return CommandSessions.of({ exec, write, sessionIds, closeThread, killAll })
+        return CommandSessions.of({
+          exec,
+          write,
+          sessionIds,
+          withIdleCheckout,
+          closeThread,
+          killAll,
+        })
       }),
     )
 

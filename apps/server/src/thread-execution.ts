@@ -20,6 +20,7 @@ import {
   trackThreadRun,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
+import type { CommandSessions } from '@harness/tools/command-sessions'
 import {
   Cause,
   Clock,
@@ -88,6 +89,7 @@ export class ThreadExecution extends Context.Service<
       request: UpdateThreadSettings,
     ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
     readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
+    readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
     readonly working: Stream.Stream<boolean>
   }
 >()('@harness/server/ThreadExecution') {
@@ -107,6 +109,7 @@ export class ThreadExecution extends Context.Service<
     follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     closeCommandSessions: () => Effect.void,
+    withIdleCheckout: () => Effect.succeedNone,
     working: Stream.make(false),
   })
 }
@@ -457,6 +460,7 @@ export const threadExecutionLayer = <E>(
         follow,
         updateSettings,
         closeCommandSessions: environment.closeCommandSessions,
+        withIdleCheckout: environment.withIdleCheckout,
         working: SubscriptionRef.changes(executions).pipe(
           Stream.map((count) => count > 0),
           Stream.changes,

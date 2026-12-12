@@ -78,6 +78,7 @@ export const makeThreadEnvironment = <E>(
       checkout,
       workingDirectory,
       runtime,
+      withIdleCheckout: sessions.withIdleCheckout,
       closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>
         Effect.forEach(ids, sessions.closeThread, { discard: true }),
     }
