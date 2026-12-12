@@ -359,7 +359,7 @@ For an automatic branch the server records the coordinator, project, path, branc
 
 After the first input submission succeeds, the server can request an English `<type>/<description>` name from nonblank input text without delaying `CreateThread`. Repeating the same request reuses the thread without restarting naming. A suggestion can rename only the original provisional branch of an unarchived owner, under the same worktree lock and Git checks as `rename_branch`. It never moves the directory or replaces a coordinator rename. See [ADR-0060](adr/0060-name-automatic-branches-after-input-submission.md).
 
-Unlike a branch switch, a suggested rename uses the [command launch gate](../../packages/tools/src/command-sessions.ts) keyed by the thread's checkout, not the command's chosen working directory. The server skips the suggestion if a command from that checkout is running and holds the gate during the final checks and rename.
+Unlike a branch switch, a suggested rename uses the [command launch gate](../../packages/tools/src/command-sessions.ts) keyed by the real path of the thread's checkout, not the command's chosen working directory. The server skips the suggestion if a command from that checkout is running and holds the gate during the final checks and rename.
 
 ### Workspace streaming
 
