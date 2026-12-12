@@ -63,6 +63,19 @@ test('aligns the second offscreen turn when its rail jump interrupts a glide', a
   ).toBe(true)
 })
 
+test('stays with the new prompt when it interrupts a smooth rail jump', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await interruptGlide(page, '#prompt')
+
+  expect(
+    await waitFor(
+      page,
+      `aligned(timeline.querySelector('.turn-latest')) && current() === "Next task"`,
+    ),
+  ).toBe(true)
+})
+
 test('marks the historical Zen continuation current after its first page unmounts', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
 

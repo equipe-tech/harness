@@ -17,6 +17,7 @@ import type { messageLinkParts } from '../message-links.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { cancelTimelineGlide } from '../timeline-glide.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { latestTurn } from '../turns.ts'
 import { userMessageParts } from '../user-message-parts.ts'
@@ -89,6 +90,8 @@ export const FollowLatestTurn = Mount.make(
   (timeline: HTMLElement, _initial, changes) =>
     Stream.runForEach(changes, ({ turn }) =>
       Effect.sync(() => {
+        cancelTimelineGlide(timeline)
+
         if (!scrollToTurn(timeline, turn, 'instant')) {
           timeline.scrollTop = timeline.scrollHeight
         }

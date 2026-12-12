@@ -38,8 +38,11 @@ const turnIndices = Function.memoize(
 )
 
 const trackTurnJumps = (timeline: HTMLElement, signal: AbortSignal) => {
-  const glide = timelineGlide(timeline, signal)
   let waiting: number | undefined
+
+  const glide = timelineGlide(timeline, signal, () => {
+    waiting = undefined
+  })
 
   const start = () => {
     if (waiting === undefined) {
