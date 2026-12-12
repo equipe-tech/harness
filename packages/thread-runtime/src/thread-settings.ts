@@ -1,6 +1,7 @@
 import { ModelProvider, selectModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelSettings } from '@harness/agent-loop/model-provider'
-import { projectThreadRun, runLifecycleTags } from '@harness/agent-loop/thread-status'
+import { projectThreadRun } from '@harness/agent-loop/thread-status'
+import { lifecycleEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { ThreadSettings } from '@harness/contracts/thread-settings'
@@ -81,6 +82,10 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
     `,
   })
 
+  const hasEvents = sql`SELECT 1 FROM pragma_table_info('thread_events') LIMIT 1`.pipe(
+    Effect.map((rows) => rows.length > 0),
+  )
+
   const lastLifecycle = SqlSchema.findOneOption({
     Request: ThreadId,
     Result: Schema.Struct({
@@ -88,16 +93,35 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
       data: Schema.fromJsonString(StoredThreadEventData),
     }),
     execute: (id) => sql`
-      SELECT sequence, payload AS data FROM thread_events WHERE thread_id = ${id}
-        AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN ${sql.in(runLifecycleTags)} ELSE 1 END
+      SELECT sequence, payload AS data FROM thread_events
+      WHERE thread_id = ${id} AND ${lifecycleEvent(sql)}
       ORDER BY sequence DESC LIMIT 1
     `,
   })
 
-  const ensureEditable = Effect.fnUntraced(function* (id: ThreadId) {
-    const eventTable = yield* sql`SELECT 1 FROM pragma_table_info('thread_events') LIMIT 1`
+  const openDirectories = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ cwd: Schema.NonEmptyString }),
+    execute: () => sql`
+      SELECT DISTINCT cwd FROM threads t
+      WHERE archived_at IS NULL AND (
+        SELECT json_extract(payload, '$._tag') FROM thread_events
+        WHERE thread_id = t.id AND ${lifecycleEvent(sql)}
+        ORDER BY sequence DESC LIMIT 1
+      ) NOT IN ('RunEnded', 'RunCancelled')
+    `,
+  })
 
-    if (eventTable.length === 0) {
+  const openRunDirectories = Effect.gen(function* () {
+    if (!(yield* hasEvents)) {
+      return []
+    }
+
+    return (yield* openDirectories()).map(({ cwd }) => cwd)
+  })
+
+  const ensureEditable = Effect.fnUntraced(function* (id: ThreadId) {
+    if (!(yield* hasEvents)) {
       return
     }
 
@@ -132,7 +156,7 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
       }),
     )
 
-  return { ensureEditable, update }
+  return { ensureEditable, openRunDirectories, update }
 }
 
 export const newThreadDefaults: Omit<typeof ModelSettings.Service, 'systemPrompt'> = {

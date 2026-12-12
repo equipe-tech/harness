@@ -4,7 +4,7 @@ import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect } from 'effect'
-import type { Scope } from 'effect'
+import type { FileSystem, Scope } from 'effect'
 
 import { git } from './git-checkout.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -26,7 +26,7 @@ export type CheckoutAccess = {
   readonly reserveSwitch: (project: string, catalog: ThreadCatalog['Service']) => Reservation
 }
 
-export const makeCheckoutAccess = () => {
+export const makeCheckoutAccess = (fs: FileSystem.FileSystem) => {
   const active = new Set<Access>()
 
   const acquire = (request: Access) =>
@@ -52,33 +52,37 @@ export const makeCheckoutAccess = () => {
     Effect.acquireRelease(acquire(request), (release) => Effect.sync(release)).pipe(Effect.asVoid)
 
   const checkout: CheckoutAccess = {
-    use: (cwd) => reserve({ cwd, switching: false }),
+    use: (cwd) =>
+      fs.realPath(cwd).pipe(
+        Effect.mapError(() => new WorkspaceError({ reason: 'InvalidSettings' })),
+        Effect.flatMap((real) => reserve({ cwd: real, switching: false })),
+      ),
     reserveSwitch: (project, catalog) =>
       Effect.gen(function* () {
         const root = yield* git(project, ['rev-parse', '--show-toplevel']).pipe(
+          Effect.flatMap((path) => fs.realPath(path)),
           Effect.mapError(unavailable),
         )
 
         yield* reserve({ cwd: root, switching: true })
 
-        const users = yield* catalog.archives
-          .worktreeUsers(root, root)
-          .pipe(Effect.mapError(unavailable))
+        const directories = yield* catalog.openRunDirectories.pipe(Effect.mapError(unavailable))
 
-        for (const { id, cwd, archivedAt } of users) {
-          if (archivedAt !== null || !contains(root, cwd)) {
-            continue
-          }
-
-          yield* catalog
-            .ensureSettingsEditable(id)
-            .pipe(
-              Effect.mapError((error) =>
-                error._tag === 'ThreadSettingsOpenRun'
-                  ? new WorkspaceError({ reason: 'OpenRun' })
-                  : unavailable(),
+        for (const cwd of directories) {
+          const inCheckout =
+            contains(root, cwd) ||
+            (yield* fs.realPath(cwd).pipe(
+              Effect.map((real) => contains(root, real)),
+              Effect.catchIf(
+                (error) => error.reason._tag === 'NotFound',
+                () => Effect.succeed(false),
               ),
-            )
+              Effect.mapError(unavailable),
+            ))
+
+          if (inCheckout) {
+            return yield* new WorkspaceError({ reason: 'OpenRun' })
+          }
         }
       }),
   }

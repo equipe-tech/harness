@@ -26,7 +26,7 @@ export const makeThreadEnvironment = <E>(
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
-    const { checkout, reserveCommand } = makeCheckoutAccess()
+    const { checkout, reserveCommand } = makeCheckoutAccess(fs)
     const commands = CommandSessions.layerWithEnvironment(undefined, reserveCommand)
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)

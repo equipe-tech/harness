@@ -32,7 +32,7 @@ import { storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
 import { storedThreadBranches } from './thread-branches.ts'
 import type { AutomaticBranch, ThreadBranches } from './thread-branches.ts'
-import { onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
+import { onFindError, onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
 import { migrateThreadCatalog } from './thread-catalog-schema.ts'
 import { storedThreadDeletions } from './thread-deletions.ts'
 import type { ThreadDeletions } from './thread-deletions.ts'
@@ -104,6 +104,7 @@ export class ThreadCatalog extends Context.Service<
       sequence: number,
     ) => Effect.Effect<boolean, ThreadCatalogError>
     readonly find: (id: ThreadId) => Effect.Effect<Option.Option<SavedThread>, ThreadCatalogError>
+    readonly openRunDirectories: Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
     readonly ensureSettingsEditable: (
       id: ThreadId,
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
@@ -275,6 +276,7 @@ const makeThreadCatalog = Effect.gen(function* () {
       find(id).pipe(
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'find', cause })),
       ),
+    openRunDirectories: settings.openRunDirectories.pipe(Effect.mapError(onFindError)),
     ensureSettingsEditable: (id) =>
       settings.ensureEditable(id).pipe(Effect.mapError(onSettingsError)),
     updateSettings: (id, next) => settings.update(id, next).pipe(Effect.mapError(onSettingsError)),
