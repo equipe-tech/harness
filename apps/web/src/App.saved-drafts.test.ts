@@ -353,7 +353,7 @@ test('restores a blank continuation only for its original stop after reload', as
   ])
 })
 
-test('restores a saved draft and clears its stored entry once the input is accepted', () => {
+test('keeps the exact submitted mentions after a receipt clears the editor', () => {
   const story = Story.start(AppNoDeps, {
     selected: id,
     initialDrafts: [{ thread: id, message: restored }],
@@ -372,6 +372,8 @@ test('restores a saved draft and clears its stored entry once the input is accep
 
   story.resolve(SaveDraft, Component.noop).resolve(SendThreadInput, InputId.make('sent'))
 
+  expect(story.model.drafts[id]?.message).toEqual(emptyMessage)
+
   expect([shown, saved, savedArgs(story), story.model.unsavedDrafts]).toEqual([
     restored,
     [
@@ -381,7 +383,14 @@ test('restores a saved draft and clears its stored entry once the input is accep
         submitted: { id, inputId: 'sent', text: edited.text, mentions: edited.mentions },
       },
     ],
-    [{ thread: id, message: emptyMessage }],
+    [
+      {
+        thread: id,
+        message: emptyMessage,
+        submitted: { id, inputId: 'sent', text: edited.text, mentions: edited.mentions },
+        queued: true,
+      },
+    ],
     [],
   ])
 })

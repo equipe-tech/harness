@@ -96,6 +96,7 @@ test('keeps the acknowledged message until its own echo and protects a newer dra
     .expect(pending)
     .toBeAbsent()
     .subscription(`echo-${id}-${inputId}`, AppMessage.EchoedDraft({ id, inputId }))
+    .resolve(SaveDraft, Component.noop)
     .loaded('thread', thread)
     .expect(pending)
     .toBeAbsent()
@@ -165,6 +166,7 @@ test('settles a normal send accepted as an answer when a question races submissi
     .expect(pending)
     .toBeAbsent()
     .subscription(`echo-${id}-${inputId}`, AppMessage.EchoedDraft({ id, inputId }))
+    .resolve(SaveDraft, Component.noop)
     .expect(send)
     .toBeDisabled(false)
     .keydown(draft, 'Enter')
@@ -338,6 +340,19 @@ test('keeps an attachment-only send identifiable without an empty bubble', () =>
     .resolve(SendThreadInput, inputId)
     .expect(pending)
     .toHaveText('calibration.png')
+    .resolve(SaveDraft, Component.noop)
+    .subscription(`delayed-echo-${id}-${inputId}`, AppMessage.DelayedDraftEcho({ id, inputId }))
+    .click(HtmlLocator.role('button', { name: 'Retry pending message' }))
+    .expectExact(SendThreadInput)
+
+  expect(sent(view)).toEqual({ id, inputId, text: '', attachmentIds: [imageAttachment.id] })
+
+  view
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+    .expect(HtmlLocator.role('button', { name: 'Retry pending message' }))
+    .toBeDisabled(false)
+    .expect(pending)
+    .toHaveText('calibration.png')
     .loaded('thread', {
       ...thread,
       timeline: [
@@ -353,5 +368,9 @@ test('keeps an attachment-only send identifiable without an empty bubble', () =>
       ],
     })
     .expect(pending)
+    .toBeAbsent()
+    .subscription(`echo-${id}-${inputId}`, AppMessage.EchoedDraft({ id, inputId }))
+    .resolve(SaveDraft, Component.noop)
+    .expect(HtmlLocator.role('alert'))
     .toBeAbsent()
 })

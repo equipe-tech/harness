@@ -741,11 +741,17 @@ test('reuses the submitted input after reloading before the reply or the next dr
 
     const initialDrafts = yield* loadSavedDrafts
     const retry = yield* Deferred.make<SubmitThreadInput>()
+    const echo = yield* Deferred.make<ThreadDetail>()
 
     const reloaded = yield* HtmlPlay.make(
       app(() => Effect.void, {
         store,
         submit: (input) => Deferred.succeed(retry, input).pipe(Effect.as(input.inputId)),
+        watchThread: () =>
+          Stream.make(snapshot).pipe(
+            Stream.concat(Stream.fromEffect(Deferred.await(echo))),
+            Stream.concat(Stream.never),
+          ),
       }),
       { selected: id, initialDrafts },
     )
@@ -756,7 +762,106 @@ test('reuses the submitted input after reloading before the reply or the next dr
 
     expect(yield* Deferred.await(retry)).toEqual({ id, inputId: first.inputId, text })
 
+    expect((yield* loadSavedDrafts)[0]?.submitted).toEqual(first)
+
+    yield* Deferred.succeed(echo, withEcho(first))
+
+    yield* reloaded.expect(transcript).toHaveText(answer + text)
+
     expect(yield* loadSavedDrafts).toEqual([])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('retries the queued request after reload without overwriting the next draft', async () => {
+  const retry = HtmlLocator.role('button', { name: 'Retry pending message' })
+  const pending = HtmlLocator.role('status', { name: 'Pending user message' })
+  const next = { text: 'Next question', mentions: [] }
+
+  await Effect.gen(function* () {
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
+    const sent = yield* Deferred.make<SubmitThreadInput>()
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(
+          app(() => Effect.void, {
+            store,
+            submit: (input) => Deferred.succeed(sent, input).pipe(Effect.as(input.inputId)),
+          }),
+          { selected: id },
+        )
+
+        yield* play.expect(transcript).toHaveText(answer)
+
+        yield* play.mounted(ChipEditor, edited('First question'))
+
+        yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
+
+        yield* play.expect(pending).toHaveText('First question')
+
+        yield* play.expect(retry).toBeAbsent()
+
+        yield* play.mounted(ChipEditor, edited(next.text))
+
+        yield* TestClock.adjust('5 seconds')
+
+        yield* play.expect(retry).toExist()
+      }),
+    )
+
+    const original = yield* Deferred.await(sent)
+
+    const initialDrafts = yield* loadSavedDrafts
+
+    expect(initialDrafts).toEqual([
+      { thread: id, message: next, submitted: original, queued: true },
+    ])
+
+    const retried = yield* Deferred.make<SubmitThreadInput>()
+    const echo = yield* Deferred.make<ThreadDetail>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store,
+        submit: (input) => Deferred.succeed(retried, input).pipe(Effect.as(input.inputId)),
+        watchThread: () =>
+          Stream.make(snapshot).pipe(
+            Stream.concat(Stream.fromEffect(Deferred.await(echo))),
+            Stream.concat(Stream.never),
+          ),
+      }),
+      { selected: id, initialDrafts },
+    )
+
+    yield* play.expect(pending).toHaveText('First question')
+
+    yield* play.click(retry)
+
+    expect(yield* Deferred.await(retried)).toEqual({
+      id,
+      inputId: original.inputId,
+      text: 'First question',
+    })
+
+    yield* play.expect(pending).toHaveText('First question')
+
+    yield* Deferred.succeed(echo, withEcho(original))
+
+    yield* play.expect(pending).toBeAbsent()
+
+    yield* play.expectMount(
+      ChipEditor({ value: next, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
+
+    expect(yield* loadSavedDrafts).toEqual([{ thread: id, message: next }])
   }).pipe(
     Effect.scoped,
     Effect.provide([

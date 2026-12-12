@@ -47,6 +47,7 @@ import {
   blankDraft,
   draftBlocked,
   pendingMessage,
+  queuedRetry,
 } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
@@ -432,6 +433,7 @@ const renderDraft = (
   const draft = state.drafts[id] ?? blankDraft
   const save = state.settingsSaves[id] ?? idleSettingsSave
   const busy = save.saving || pending
+  const retry = queuedRetry(draft, thread, save.saving)
   const context = threadCommandContext(thread, state)
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
@@ -442,6 +444,7 @@ const renderDraft = (
     continuation: runContinuation(thread, draft, { saving: busy, stopping }),
     sending: draft.sending,
     running: thread.status === 'Running',
+    retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
     stopping,
     picker: state.preferences.models.picker,
     notice: draftNotice(thread, draft, stop, save, archive),

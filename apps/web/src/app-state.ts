@@ -109,6 +109,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   SavedSubmission: { id: ThreadId, inputId: InputId },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
   EchoedDraft: { id: ThreadId, inputId: InputId },
+  DelayedDraftEcho: { id: ThreadId, inputId: InputId },
+  RetryQueuedDraft: { id: ThreadId, inputId: InputId },
   RejectedDraft: {
     id: ThreadId,
     inputId: InputId,
