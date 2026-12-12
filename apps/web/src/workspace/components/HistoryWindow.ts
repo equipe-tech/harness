@@ -185,12 +185,13 @@ const anchorAt = (rows: ReadonlyArray<Row>, viewport: HTMLElement) => {
 
   const { node } = row
 
-  return { node, top: node.getBoundingClientRect().top, scroll: viewport.scrollTop }
+  return { node, top: node.getBoundingClientRect().top - line, scroll: viewport.scrollTop }
 }
 
 const restoreAnchor = (anchor: ReturnType<typeof anchorAt>, viewport: HTMLElement) => {
   if (anchor?.node.isConnected) {
-    const delta = anchor.node.getBoundingClientRect().top - anchor.top
+    const delta =
+      anchor.node.getBoundingClientRect().top - viewport.getBoundingClientRect().top - anchor.top
 
     if (Math.abs(delta) >= 1 && Math.abs(viewport.scrollTop - anchor.scroll) < 1) {
       viewport.scrollTop += delta
@@ -253,12 +254,12 @@ const TrackHistory = Mount.makeStream(
             return
           }
 
-          anchor = anchorAt(rows, viewport)
-
           Queue.offerUnsafe(queue, indices)
         }
 
         const refreshWindow = (committed: boolean) => {
+          anchor = anchorAt(rows, viewport)
+
           const start = external
             ? viewport.getBoundingClientRect().top - list.getBoundingClientRect().top
             : viewport.scrollTop
@@ -312,11 +313,7 @@ const TrackHistory = Mount.makeStream(
 
           spaceRows(rows, plan)
 
-          if (committed) {
-            restoreAnchor(anchor, viewport)
-
-            anchor = undefined
-          }
+          restoreAnchor(anchor, viewport)
 
           refreshWindow(committed)
         }

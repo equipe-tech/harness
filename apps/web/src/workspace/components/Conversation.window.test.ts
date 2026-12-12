@@ -69,6 +69,43 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
   expect(await waitFor(page, 'previous() && aligned() && dash.ariaCurrent === "true"')).toBe(true)
 })
 
+test('keeps the reading position when a mounted reply above it wraps onto more lines', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await page.navigate('data:text/html,<title>Reflow</title>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.timeline = document.querySelector('.timeline')
+    window.turns = () => [...timeline.querySelectorAll('[data-history-window] [data-turn]')]
+    window.line = timeline.getBoundingClientRect().top
+    timeline.scrollTop = timeline.scrollHeight / 2
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      'turns().some(row => row.getBoundingClientRect().top <= line && row.getBoundingClientRect().bottom > line)',
+    ),
+  ).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.reading = turns().find(row => row.getBoundingClientRect().bottom > line)
+    window.offset = reading.getBoundingClientRect().top
+    window.above = reading.previousElementSibling.querySelector('.message-assistant')
+    window.heightBefore = above.offsetHeight
+    above.style.width = '48px'
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      'above.offsetHeight > heightBefore && Math.abs(reading.getBoundingClientRect().top - offset) < 1',
+    ),
+  ).toBe(true)
+})
+
 test('keeps an expanded recent thought through both work range changes', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
 
