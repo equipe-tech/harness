@@ -14,20 +14,22 @@ export const CommandTarget = Schema.Struct({
 
 export type CommandTarget = typeof CommandTarget.Type
 
-const Removal = Schema.Struct({
+export const CommandRemoval = Schema.Struct({
   ...CommandTarget.fields,
+  threadId: ThreadId,
   request: Schema.Natural,
   state: Schema.Literals(['Pending', 'Failed']),
 })
 
-export const CommandList = Schema.Struct({
+export const CommandSnapshot = Schema.Struct({
   id: ThreadId,
   commands: Schema.Array(CommandSummary),
-  removals: Schema.Array(Removal),
   failed: Schema.Boolean,
 })
 
-export type CommandList = typeof CommandList.Type
+export type CommandList = typeof CommandSnapshot.Type & {
+  readonly removals: ReadonlyArray<typeof CommandRemoval.Type>
+}
 
 export const targetOf = ({ id, startedAt }: CommandTarget): CommandTarget => ({ id, startedAt })
 

@@ -1,13 +1,15 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
+import { DeleteBackgroundCommand } from './app-background.ts'
 import { issued, threadScene } from './app-scene.test-utils.ts'
-import { AppMessage } from './app-state.ts'
+import { AppMessage, commandListFor } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { defaultPreferences } from './settings/preferences.ts'
@@ -173,6 +175,57 @@ const listedStory = (selected: ThreadId) =>
   Story.start(AppNoDeps, { selected })
     .loaded('workspace', { threads: [first, second], preview: false })
     .keepPending('thread')
+
+test('keeps command deletions and late failures with their thread across navigation', () => {
+  const target = { id: 17, startedAt: 42 }
+  const build = { ...target, name: 'Build', completion: 'silent', status: 'running' } as const
+
+  const listed = (id: ThreadId) =>
+    AppMessage.ReceivedCommands({ id, commands: [build], failed: false })
+
+  const remove = (id: ThreadId) => AppMessage.RequestedCommandDeletion({ id, target })
+
+  const request = (id: ThreadId) =>
+    issued(DeleteBackgroundCommand.make({ id, commandId: target.id, startedAt: target.startedAt }))
+
+  const story = listedStory(first.id)
+    .send(listed(first.id))
+    .send(remove(first.id))
+    .keepPending(DeleteBackgroundCommand)
+
+  const visit = (id: ThreadId) =>
+    story.send(AppMessage.RestoredThreadFromHistory({ id })).keepPending('thread').send(listed(id))
+
+  visit(second.id)
+
+  visit(first.id)
+    .send(AppMessage.ReceivedCommands({ id: first.id, commands: [], failed: true }))
+    .send(AppMessage.RetriedCommands())
+    .send(listed(first.id))
+    .send(remove(first.id))
+    .expectExact(request(first.id))
+
+  visit(second.id)
+    .send(remove(second.id))
+    .expectExact(request(first.id), request(second.id))
+    .keepPending(request(second.id))
+    .fail(request(first.id), new WorkspaceError({ reason: 'Unavailable' }))
+
+  visit(first.id)
+
+  expect(commandListFor(story.model, first.id)?.removals).toMatchObject([{ state: 'Failed' }])
+
+  story
+    .send(remove(first.id))
+    .expectExact(request(second.id), request(first.id))
+    .keepPending(request(first.id))
+    .send(AppMessage.ReceivedCommands({ id: first.id, commands: [], failed: false }))
+    .fail(request(first.id), new WorkspaceError({ reason: 'Unavailable' }))
+
+  expect(commandListFor(story.model, first.id)?.removals).toEqual([])
+
+  visit(second.id).send(remove(second.id)).expectExact(request(second.id))
+})
 
 test('opens an unlisted created thread again from Forward', () => {
   const created = ThreadId.make('thread-created')

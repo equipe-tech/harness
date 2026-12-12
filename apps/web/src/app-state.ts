@@ -15,7 +15,8 @@ import { Preferences } from './settings/preferences.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
 import { ImageKey, PickedImages } from './workspace/attachment-draft.ts'
-import { CommandList, CommandSummary, CommandTarget } from './workspace/background-commands.ts'
+import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
+import type { CommandList } from './workspace/background-commands.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import {
   ArchiveChange,
@@ -152,11 +153,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedDeletion: {},
   ToggledWorkerTray: {},
   ToggledCommandTray: {},
-  ReceivedCommands: {
-    id: ThreadId,
-    commands: Schema.Array(CommandSummary),
-    failed: Schema.Boolean,
-  },
+  ReceivedCommands: CommandSnapshot.fields,
   RetriedCommands: {},
   RequestedCommandDeletion: { id: ThreadId, target: CommandTarget },
   FailedCommandDeletion: { id: ThreadId, target: CommandTarget, request: Schema.Natural },
@@ -238,7 +235,8 @@ export const AppModel = Schema.Struct({
   archiveNotice: Schema.NullOr(ArchiveNotice),
   threadOptions: Schema.Boolean,
   deletion: Schema.NullOr(DeletionPrompt),
-  commandList: Schema.NullOr(CommandList),
+  commandList: Schema.NullOr(CommandSnapshot),
+  commandRemovals: Schema.Array(CommandRemoval),
   commandAttempt: Schema.Natural,
   commandRequest: Schema.Natural,
   workerPanel: WorkerPanel,
@@ -254,6 +252,14 @@ export const AppModel = Schema.Struct({
 })
 
 export type AppModel = typeof AppModel.Type
+
+export const commandListFor = (
+  { commandList, commandRemovals }: AppModel,
+  id: ThreadId,
+): CommandList | null =>
+  commandList?.id === id
+    ? { ...commandList, removals: commandRemovals.filter((item) => item.threadId === id) }
+    : null
 
 export const initialModel = (
   preferences: Preferences,
@@ -297,6 +303,7 @@ export const initialModel = (
   threadOptions: false,
   deletion: null,
   commandList: null,
+  commandRemovals: [],
   commandAttempt: 0,
   commandRequest: 0,
   workerPanel: closedWorkerPanel,

@@ -7,7 +7,7 @@ import { Command, Component, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
-import { AppMessage } from './app-state.ts'
+import { AppMessage, commandListFor } from './app-state.ts'
 import { activeCommand, removalState, sameCommand } from './workspace/background-commands.ts'
 import {
   BackgroundWatch,
@@ -47,15 +47,15 @@ const received = AppDef.update('ReceivedCommands', ($, { id, commands, failed })
     return $.model
   }
 
-  const previous = $.model.commandList
-
-  const removals =
-    previous?.id === id
-      ? previous.removals.filter((item) => commands.some((command) => sameCommand(command, item)))
-      : []
-
   return $.evolve({
-    commandList: { id, commands, removals, failed },
+    commandList: { id, commands, failed },
+    commandRemovals: (removals) =>
+      failed
+        ? removals
+        : removals.filter(
+            (item) =>
+              item.threadId !== id || commands.some((command) => sameCommand(command, item)),
+          ),
     workerPanel: (panel) => {
       const next =
         panel.command && !commands.some((item) => sameCommand(item, panel.command))
@@ -70,14 +70,14 @@ const received = AppDef.update('ReceivedCommands', ($, { id, commands, failed })
 })
 
 const requested = AppDef.update('RequestedCommandDeletion', ($, { id, target }) => {
-  const { commandList } = $.model
+  const commandList = commandListFor($.model, id)
   const workspace = $.queries.workspace
 
   if (
     !AsyncResult.isSuccess(workspace) ||
     workspace.value.preview ||
     selectedId(workspace, $.model, $.props.selected) !== id ||
-    commandList?.id !== id ||
+    commandList === null ||
     !commandList.commands.some((item) => sameCommand(item, target)) ||
     removalState(commandList, target) === 'Pending'
   ) {
@@ -85,11 +85,14 @@ const requested = AppDef.update('RequestedCommandDeletion', ($, { id, target }) 
   }
 
   const request = $.model.commandRequest + 1
-  const other = commandList.removals.filter((item) => !sameCommand(item, target))
+
+  const other = $.model.commandRemovals.filter(
+    (item) => item.threadId !== id || !sameCommand(item, target),
+  )
 
   return $.evolve({
     commandRequest: request,
-    commandList: { ...commandList, removals: [...other, { ...target, request, state: 'Pending' }] },
+    commandRemovals: [...other, { ...target, threadId: id, request, state: 'Pending' }],
   }).run(
     DeleteBackgroundCommand.make({ id, commandId: target.id, startedAt: target.startedAt }).pipe(
       Command.match({
@@ -104,19 +107,17 @@ export const commandUpdates = {
   ReceivedCommands: received,
   RequestedCommandDeletion: requested,
   FailedCommandDeletion: AppDef.update('FailedCommandDeletion', ($, { id, target, request }) => {
-    const list = $.model.commandList
+    const removal = $.model.commandRemovals.find(
+      (item) => item.threadId === id && item.request === request && sameCommand(item, target),
+    )
 
-    if (list?.id !== id || !list.removals.some((item) => item.request === request)) {
+    if (removal?.state !== 'Pending') {
       return $.model
     }
 
     return $.evolve({
-      commandList: {
-        ...list,
-        removals: list.removals.map((item) =>
-          sameCommand(item, target) ? { ...item, state: 'Failed' } : item,
-        ),
-      },
+      commandRemovals: (removals) =>
+        removals.map((item) => (item === removal ? { ...item, state: 'Failed' } : item)),
     })
   }),
 }

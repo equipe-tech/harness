@@ -1,6 +1,7 @@
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import type { H } from './app-sheet.ts'
+import { commandListFor } from './app-state.ts'
 import type { AppMessage, AppModel } from './app-state.ts'
 import { activeCommand } from './workspace/background-commands.ts'
 import { commandTray } from './workspace/components/BackgroundCommands.ts'
@@ -17,9 +18,10 @@ const commandSlots = (
   live: boolean,
   actions: Actions,
 ) => {
-  const { workerPanel: panel, sidebarNow: now, commandList: list } = state
+  const { workerPanel: panel, sidebarNow: now } = state
+  const list = commandListFor(state, thread.id)
 
-  if (list?.id !== thread.id) {
+  if (list === null) {
     return {}
   }
 
