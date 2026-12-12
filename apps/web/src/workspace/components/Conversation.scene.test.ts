@@ -4,7 +4,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { Html } from 'effect/ui/html'
-import { HtmlScene } from 'effect/ui/html/testing'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { WorkDisplay } from '../../settings/preferences.ts'
@@ -13,13 +13,52 @@ import { WorkingLine } from './WorkingLine.ts'
 
 const Timeline = Html.component({
   name: 'ConversationScene',
-  props: Schema.Struct({ thread: ThreadDetail, display: WorkDisplay }),
+  props: Schema.Struct({
+    thread: ThreadDetail,
+    display: WorkDisplay,
+    pending: Schema.optionalKey(Schema.Struct({ text: Schema.String })),
+  }),
   model: Schema.Struct({}),
   message: Schema.Never,
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  view: (h) => conversation(h, h.props.thread, false, [], h.props.display),
+  view: (h) =>
+    conversation(h, h.props.thread, false, [], h.props.display, undefined, h.props.pending),
+})
+
+const worker: ThreadDetail = {
+  id: ThreadId.make('worker'),
+  coordinator: ThreadId.make('coordinator'),
+  project: '/workspace',
+  projectName: 'Workspace',
+  title: 'Inspect',
+  provider: 'Codex',
+  status: 'Done',
+  lastActivityAt: null,
+  sequence: 200,
+  runStartedAt: null,
+  model: 'codex',
+  thinking: 'medium',
+  speed: 'standard',
+  timeline: [],
+}
+
+test('exposes pending input without presenting it as a committed user message', () => {
+  const view = HtmlScene.start(Timeline, {
+    thread: {
+      ...worker,
+      timeline: [{ _tag: 'Message', role: 'User', text: 'Saved', sequence: 1, sentAt: null }],
+    },
+    display: 'Zen',
+    pending: { text: 'Sending next task' },
+  })
+
+  view
+    .expect(HtmlLocator.role('status', { name: /pending/iu }))
+    .toHaveText('Sending next task')
+    .expect(Locator.className('message-user'))
+    .toHaveCount(1)
 })
 
 test('shows the same usage on the working line and once below a multipart final answer', () => {

@@ -6,9 +6,7 @@ import type {
   Workspace,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -25,6 +23,7 @@ import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
+import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
@@ -43,9 +42,13 @@ import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { runNotice } from './workspace/run-notice.ts'
-import { blankDraft, draftBlocked } from './workspace/thread-draft.ts'
+import {
+  acceptsImages,
+  blankDraft,
+  draftBlocked,
+  pendingMessage,
+} from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { isAtTimelineEnd } from './workspace/timeline-scroll.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
@@ -65,34 +68,6 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
 }
 
 export type H = Html.H<typeof AppMessage.Type>
-
-const insetTimeline = (area: HTMLElement) => {
-  const sheet = area.parentElement
-  const timeline = sheet?.querySelector<HTMLElement>(':scope > .timeline')
-
-  const atEnd = timeline !== null && timeline !== undefined && isAtTimelineEnd(timeline)
-
-  sheet?.style.setProperty('--composer-block', `${area.offsetHeight}px`)
-
-  if (atEnd) {
-    timeline.scrollTop = timeline.scrollHeight
-  }
-}
-
-export const InsetTimeline = Mount.make('InsetTimeline', {}, (area: HTMLElement) =>
-  typeof ResizeObserver === 'undefined'
-    ? Effect.succeed(Component.noop)
-    : Effect.acquireRelease(
-        Effect.sync(() => {
-          const observer = new ResizeObserver(() => insetTimeline(area))
-
-          observer.observe(area)
-
-          return observer
-        }),
-        (observer) => Effect.sync(() => observer.disconnect()),
-      ).pipe(Effect.andThen(Effect.never)),
-)
 
 export type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
 
@@ -162,7 +137,7 @@ const newChat = (
   NewChat(h, {
     key: `new-chat-${start}`,
     props: { project, live: true, models, skillsInSlashMenu },
-    onEmit: { Created: ({ id }) => AppMessage.CreatedThread({ id }) },
+    onEmit: { Created: AppMessage.CreatedThread },
     fallback: () =>
       h.div
         .class('workspace-notice')
@@ -282,14 +257,6 @@ export const composerThread = (
     : undefined
 }
 
-const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>
-  thread.imageInput === true &&
-  thread.coordinator === undefined &&
-  thread.status !== 'Waiting' &&
-  thread.status !== 'Running' &&
-  !draft.sending &&
-  !saving
-
 const imageControls = (
   workspace: WorkspaceResult,
   thread: ThreadDetail | undefined,
@@ -322,6 +289,7 @@ const threadArea = (
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
   mentions: Mentionable,
+  pending: boolean,
 ) => {
   const live = isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
@@ -335,7 +303,9 @@ const threadArea = (
     return questionArea(h, data, question, live, stop, slots, archive)
   }
 
-  return composer(h, data, images && renderDraft(data, state, images, mentions), slots)
+  const controls = images && renderDraft(data, state, images, mentions, pending)
+
+  return composer(h, data, controls, slots)
 }
 
 const threadView = (
@@ -347,20 +317,24 @@ const threadView = (
   sources: MentionSources,
 ) => {
   const data = openThread(thread, state.selected)
+  const draft = state.selected === null ? undefined : state.drafts[state.selected]
+  const pending = pendingMessage(draft ?? blankDraft, data)
 
   if (data === undefined) {
-    return workspaceNotice(h, workspace, thread, state.selected)
+    return workspaceNotice(h, workspace, thread, state.selected, pending?.text)
   }
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
   const workers = AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, data) : []
-  const area = threadArea(h, workspace, data, state, images, { ...sources, workers })
+  const mentions = { ...sources, workers }
+  const area = threadArea(h, workspace, data, state, images, mentions, pending !== undefined)
+  const markRead = isLive(workspace) && !covered
+  const display = state.preferences.workDisplay
 
   return [
-    conversation(h, data, isLive(workspace) && !covered, workers, state.preferences.workDisplay),
-    hasMultipleTurns(data.timeline) &&
-      h.lazy(turnNavigator, data.timeline, data.id, state.preferences.workDisplay),
-    area.onMount(InsetTimeline()),
+    conversation(h, data, markRead, workers, display, undefined, pending),
+    hasMultipleTurns(data.timeline) && h.lazy(turnNavigator, data.timeline, data.id, display),
+    area.onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
   ]
 }
 
@@ -452,18 +426,20 @@ const renderDraft = (
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type>,
   mentionable: Mentionable,
+  pending: boolean,
 ) => {
   const { id, runId } = thread
   const draft = state.drafts[id] ?? blankDraft
   const save = state.settingsSaves[id] ?? idleSettingsSave
+  const busy = save.saving || pending
   const context = threadCommandContext(thread, state)
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
 
   return {
     message: draft.message,
-    blocked: draftBlocked(draft, save.saving || thread.status === 'Running'),
-    continuation: runContinuation(thread, draft, { saving: save.saving, stopping }),
+    blocked: draftBlocked(draft, busy || thread.status === 'Running'),
+    continuation: runContinuation(thread, draft, { saving: busy, stopping }),
     sending: draft.sending,
     running: thread.status === 'Running',
     stopping,

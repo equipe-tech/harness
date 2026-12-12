@@ -2,10 +2,10 @@ import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/
 import { Command, Component } from 'effect/ui'
 import { HtmlScene } from 'effect/ui/html/testing'
 
-import { InsetTimeline } from './app-sheet.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 
 export const threadScene =
   (workspace: Workspace, preferences?: Preferences) => (detail: ThreadDetail) =>

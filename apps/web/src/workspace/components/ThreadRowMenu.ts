@@ -163,20 +163,21 @@ export const threadRowMenu = <M>(
               .attrs({ 'aria-label': `${thread.title} options`, title: 'Thread options' }),
           })
           .children(icon(h, 'more')),
-        menu.positioner(h.div.class('menu-positioner')).children(
-          menu.popup(h.div.class('menu thread-row-menu')).children(
-            choices.map((choice) =>
-              menu
-                .item({
-                  element: h.div
-                    .key(choice.value)
-                    .class(choice.danger === true ? 'menu-item menu-item-danger' : 'menu-item'),
-                  value: choice.value,
-                })
-                .children(icon(h, choice.icon), h.span.class('truncate').children(choice.label)),
+        menu.mounted &&
+          menu.positioner(h.div.class('menu-positioner')).children(
+            menu.popup(h.div.class('menu thread-row-menu')).children(
+              choices.map((choice) =>
+                menu
+                  .item({
+                    element: h.div
+                      .key(choice.value)
+                      .class(choice.danger === true ? 'menu-item menu-item-danger' : 'menu-item'),
+                    value: choice.value,
+                  })
+                  .children(icon(h, choice.icon), h.span.class('truncate').children(choice.label)),
+              ),
             ),
           ),
-        ),
       ),
   })
 }

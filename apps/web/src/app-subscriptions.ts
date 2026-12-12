@@ -7,13 +7,14 @@ import { attentionSubscription } from './app-attention.ts'
 import { AppDef } from './app-definition.ts'
 import { escapeMessage } from './app-escape.ts'
 import { selectedId, threadListed } from './app-queries.ts'
-import { draftSaveSubscription } from './app-saved-drafts.ts'
+import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
 import { threadStatusSubscription } from './app-settings.ts'
 import { composerThread } from './app-sheet.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { archiveSubscriptions } from './app-thread-archive.ts'
+import { threadChangeSubscriptions } from './app-thread-changes.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
@@ -55,7 +56,9 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   threadStatusSubscription(queries.workspace),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),
+  draftEchoSubscription(model, queries.thread),
   ...archiveSubscriptions(model, queries.workspace),
+  ...threadChangeSubscriptions({ model, props, queries }),
   ...threadPrefetch(model, queries, props.selected),
   Subscription.make(
     'thread-history',

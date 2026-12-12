@@ -1,6 +1,6 @@
 import { Effect, Queue, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
+import { Html } from 'effect/ui/html'
 
 import { iconElement, providerIconElement } from '#components/Icon'
 
@@ -8,7 +8,7 @@ import { pickedImages } from '../attachment-draft.ts'
 import type { ChipNodes } from '../chip-field-surface.ts'
 import { attachChipField } from '../chip-field.ts'
 import { attachComposerFocus } from '../composer-focus.ts'
-import type { Caret } from '../composer-trigger.ts'
+import { Caret } from '../composer-trigger.ts'
 import { fileName } from '../file-mentions.ts'
 import { renewedChip } from '../image-chips.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
@@ -67,9 +67,17 @@ const chipNodes = (document: Document): ChipNodes<ChipTarget> => ({
   },
 })
 
-export type FieldChange =
-  | { readonly _tag: 'Edited'; readonly message: MessageDraft; readonly caret: Caret }
-  | { readonly _tag: 'Moved'; readonly caret: Caret }
+const FieldChange = Schema.TaggedUnion({
+  Edited: { message: ShownMessage, caret: Caret },
+  Moved: { caret: Caret },
+})
+
+export type FieldChange = typeof FieldChange.Type
+
+const messageField = Html.customElement({
+  tag: 'message-field',
+  events: { 'field-change': FieldChange },
+})
 
 const fileChips = (files: ReadonlyArray<File>) =>
   pickedImages(files).map((image) => ({ label: image.file.name, target: ChipTarget.Image(image) }))
@@ -87,8 +95,16 @@ export const ChipEditor = Mount.makeStream(
   (node: HTMLElement, { value, readOnly, acceptsImages, autofocus }, changes) =>
     typeof MutationObserver === 'undefined'
       ? Stream.never
-      : Stream.callback<FieldChange>((queue) =>
-          Effect.gen(function* () {
+      : Stream.callback<FieldChange>((queue) => {
+          const publish = (detail: FieldChange) => {
+            const event = new CustomEvent('field-change', { detail, cancelable: true })
+
+            if (node.dispatchEvent(event)) {
+              Queue.offerUnsafe(queue, detail)
+            }
+          }
+
+          return Effect.gen(function* () {
             const field = yield* Effect.acquireRelease(
               Effect.sync(() =>
                 attachChipField(
@@ -100,9 +116,8 @@ export const ChipEditor = Mount.makeStream(
                     chips: chipNodes(node.ownerDocument),
                     fileChips,
                     renewed: renewedChip,
-                    changed: (message, caret) =>
-                      Queue.offerUnsafe(queue, { _tag: 'Edited', message, caret }),
-                    moved: (caret) => Queue.offerUnsafe(queue, { _tag: 'Moved', caret }),
+                    changed: (message, caret) => publish({ _tag: 'Edited', message, caret }),
+                    moved: (caret) => publish({ _tag: 'Moved', caret }),
                   },
                 ),
               ),
@@ -126,8 +141,8 @@ export const ChipEditor = Mount.makeStream(
                 focus.receive({ autofocus: next.autofocus === true, readOnly: next.readOnly })
               }),
             ).pipe(Effect.forkScoped)
-          }),
-        ),
+          })
+        }),
 )
 
 type Drop<M> = { readonly draggedIn: M; readonly draggedOut: M }
@@ -175,8 +190,9 @@ const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) =>
 
 export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
   const { autofocusKey } = field
+  const host = messageField(h)
 
-  const editor = (autofocusKey === undefined ? h.div : h.div.key(autofocusKey))
+  const editor = (autofocusKey === undefined ? host : host.key(autofocusKey))
     .class('message-field')
     .attrs({
       role: 'textbox',
@@ -189,6 +205,7 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       'aria-controls': field.drawer?.list,
       'aria-activedescendant': field.drawer?.active,
     })
+    .on('field-change', (change) => changeMessage(field, change), { preventDefault: true })
     .on('keydown', (press) => (press.composing ? undefined : pressedKey(field, press)), {
       preventDefault: true,
     })

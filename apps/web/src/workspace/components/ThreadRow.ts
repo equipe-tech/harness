@@ -95,35 +95,50 @@ const rowActions = <M>(
     : h.span.class('row-actions').children(archive, options)
 }
 
+const item = <M>(
+  h: Html.H<M>,
+  thread: ThreadSummary,
+  tree: boolean,
+  position: number,
+  count: number,
+) =>
+  h.li
+    .key(`thread:${thread.id}`)
+    .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
+    .attrs({
+      'data-sidebar-key': `thread:${thread.id}`,
+      'aria-posinset': String(position),
+      'aria-setsize': String(count),
+    })
+
 const renameRow = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
   rename: InlineRename,
   actions: ThreadRowActions<M>,
   tree: boolean,
+  position: number,
+  count: number,
 ) =>
-  h.li
-    .key(thread.id)
-    .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
-    .children(
-      inlineRenameField(
-        h,
-        {
-          label: `Rename ${thread.title}`,
-          limit: threadTitleLimit,
-          leading: [
-            tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
-            providerIcon(h, thread.provider),
-          ],
-          rename,
-        },
-        {
-          edited: actions.editedThreadTitle,
-          submitted: actions.submittedThreadTitle,
-          cancelled: actions.cancelledThreadRename,
-        },
-      ),
-    )
+  item(h, thread, tree, position, count).children(
+    inlineRenameField(
+      h,
+      {
+        label: `Rename ${thread.title}`,
+        limit: threadTitleLimit,
+        leading: [
+          tree && h.span.class('tree-branch').attr('aria-hidden', 'true'),
+          providerIcon(h, thread.provider),
+        ],
+        rename,
+      },
+      {
+        edited: actions.editedThreadTitle,
+        submitted: actions.submittedThreadTitle,
+        cancelled: actions.cancelledThreadRename,
+      },
+    ),
+  )
 
 const actionFailure = <M>(h: Html.H<M>, failure: ThreadActionFailure | null) =>
   failure !== null &&
@@ -138,12 +153,12 @@ const listedRow = <M>(
   age: string | null,
   menu: ThreadMenu | null,
   failure: ThreadActionFailure | null,
+  position: number,
+  count: number,
 ) => {
   const time = age !== null && h.span.class('row-age').children(age)
 
-  return h.li
-    .key(thread.id)
-    .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
+  return item(h, thread, tree, position, count)
     .attr('data-menu-open', menu !== null ? '' : undefined)
     .on('pointerenter', ({ pointerType }) =>
       pointerType === 'mouse' ? actions.hoveredThread(thread.id) : undefined,
@@ -178,9 +193,11 @@ export const threadRow = <M>(
   state: ThreadRowState,
   actions: ThreadRowActions<M>,
   tree: boolean,
+  position: number,
+  count: number,
 ) =>
   state.threadRename?.target === thread.id
-    ? renameRow(h, thread, state.threadRename, actions, tree)
+    ? renameRow(h, thread, state.threadRename, actions, tree, position, count)
     : h.lazy(
         listedRow<M>,
         thread,
@@ -190,4 +207,6 @@ export const threadRow = <M>(
         tree && thread.status !== 'Idle' ? null : rowAge(thread, state.sidebarNow),
         state.threadMenu?.id === thread.id ? state.threadMenu : null,
         state.threadActionFailure?.id === thread.id ? state.threadActionFailure : null,
+        position,
+        count,
       )

@@ -2,18 +2,17 @@ import { expect, test } from 'bun:test'
 
 import type { InputId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type {
+  CreateThread,
   SubmitThreadInput,
   ThreadDetail,
   Workspace,
   WorktreeOutcome,
 } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream } from 'effect'
-import type { HttpClientError } from 'effect/http'
-import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
-import { RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc'
+import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, TestMediaQueries } from 'effect/ui/html/testing'
@@ -21,6 +20,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { App } from './App.ts'
 import { loadPreferences } from './settings/preferences.ts'
+import { workspaceHttp } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadSavedDrafts } from './workspace/saved-drafts.ts'
@@ -86,38 +86,14 @@ const app = (
     readonly preview?: boolean
     readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
     readonly watchThread?: ThreadWatch['Service']
-    readonly create?: () => Effect.Effect<ThreadId, WorkspaceError>
+    readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: () => Effect.Effect<WorktreeOutcome, WorkspaceError>
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
-  const client = Layer.effect(
-    HttpClient.HttpClient,
-    Effect.map(RpcServer.toHttpEffect(workspaceRequests), (serve) =>
-      HttpClient.makeWith<
-        HttpClientError.HttpClientError,
-        never,
-        HttpClientError.HttpClientError,
-        never
-      >(
-        Effect.flatMap((request) =>
-          serve.pipe(
-            Effect.provideService(
-              HttpServerRequest.HttpServerRequest,
-              HttpServerRequest.fromClientRequest(request),
-            ),
-            Effect.map((response) =>
-              HttpClientResponse.fromWeb(request, HttpServerResponse.toWeb(response)),
-            ),
-            Effect.scoped,
-          ),
-        ),
-        Effect.succeed,
-      ),
-    ),
-  ).pipe(
-    Layer.provide([
+  const client = workspaceHttp(workspaceRequests).pipe(
+    Layer.provide(
       workspaceRequests.toLayer({
         GetThread: () => Effect.succeed(snapshot),
         MarkThreadRead: markRead,
@@ -145,9 +121,7 @@ const app = (
         SubmitThreadInput: submit,
         ArchiveThread: archive,
       }),
-      Layer.succeed(WorkspaceAccess, (next) => next),
-      RpcSerialization.layerJson,
-    ]),
+    ),
   )
 
   return App.pipe(
@@ -461,9 +435,13 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
   }
 
   const row = HtmlLocator.role('button', { name: title })
+  const pending = HtmlLocator.role('status', { name: 'Pending user message' })
 
   await Effect.gen(function* () {
     const pushed = yield* Deferred.make<Workspace>()
+    const request = yield* Deferred.make<CreateThread>()
+    const accepted = yield* Deferred.make<ThreadId>()
+    const detail = yield* Deferred.make<ThreadDetail>()
 
     const workspace = Stream.succeed<Workspace>({ threads: [snapshot], preview: false }).pipe(
       Stream.concat(Stream.fromEffect(Deferred.await(pushed))),
@@ -473,8 +451,12 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
         workspace,
-        watchThread: (thread) => liveValue(thread === newId ? created : snapshot),
-        create: () => Effect.succeed(newId),
+        watchThread: (thread) =>
+          thread === newId
+            ? Stream.fromEffect(Deferred.await(detail)).pipe(Stream.concat(Stream.never))
+            : liveValue(snapshot),
+        create: (input) =>
+          Deferred.succeed(request, input).pipe(Effect.andThen(Deferred.await(accepted))),
       }),
       { selected: id },
     )
@@ -491,7 +473,29 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
 
     yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
 
-    yield* play.expect(transcript).toHaveText(reply)
+    yield* play.expect(pending).toHaveText(title)
+
+    yield* play.expect(Locator.text('Starting chat…')).toExist()
+
+    const { inputId } = yield* Deferred.await(request)
+
+    yield* Deferred.succeed(accepted, newId)
+
+    yield* play.expect(Locator.text('Opening conversation…')).toExist()
+
+    yield* play.expect(pending).toHaveText(title)
+
+    yield* Deferred.succeed(detail, {
+      ...created,
+      timeline: [
+        { _tag: 'Message', role: 'User', sequence: 10, sentAt: null, text: title, inputId },
+        ...created.timeline,
+      ],
+    })
+
+    yield* play.expect(transcript).toHaveText(title + reply)
+
+    yield* play.expect(pending).toBeAbsent()
 
     yield* play.expect(row).toHaveCount(0)
 

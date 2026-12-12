@@ -1,15 +1,18 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import { Equal } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
-import { threadCommandContext, threadCommands } from './app-commands.ts'
+import { threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
-import { selectedId, shownThread } from './app-queries.ts'
+import { selectedId, shownThread, titledWorkspace } from './app-queries.ts'
+import { composerThread } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import { archiveAdvance, archiveRecovery, pickedThread } from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
+import { hasDrawerChoice } from './workspace/components/ComposerDrawer.ts'
 import {
   ArchiveThread,
   startedArchiveChange,
@@ -29,7 +32,7 @@ import { editedChips } from './workspace/image-chips.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { closedPanel, workersOf } from './workspace/worker-panel.ts'
+import { closedPanel, coversCoordinator, workersOf } from './workspace/worker-panel.ts'
 
 type Update = Parameters<typeof startedChat>[0]
 
@@ -109,22 +112,78 @@ export const steppedPromptHistory = AppDef.update('SteppedPromptHistory', ($, { 
       })
 })
 
-export const highlightedDrawerRow = AppDef.update('HighlightedDrawerRow', ($, { id, row }) =>
-  withTrigger($, id, (draft) => highlightedRow(draft.trigger, row)),
+export const activeComposer = ({ model, queries, props }: Update, id: ThreadId) => {
+  const selected = AsyncResult.isSuccess(queries.workspace)
+    ? selectedId(queries.workspace, model, props.selected)
+    : (model.selected ?? props.selected)
+
+  return !model.composing && model.settings === null && selected === id
+}
+
+const currentDrawer = ($: Update, id: ThreadId) => {
+  const { model, queries } = $
+  const draft = model.drafts[id]
+
+  if (
+    draft?.trigger._tag !== 'Open' ||
+    !activeComposer($, id) ||
+    coversCoordinator(model.workerPanel, model.overlaidPanel)
+  ) {
+    return undefined
+  }
+
+  const { thread, files, skills } = queries
+  const state = { ...model, selected: id }
+  const workspace = titledWorkspace(queries.workspace, state)
+  const detail = composerThread(workspace, thread, state)
+
+  if (detail === undefined) {
+    return undefined
+  }
+
+  const workers =
+    draft.trigger.character === '@' && AsyncResult.isSuccess(workspace)
+      ? workersOf(workspace.value, detail)
+      : []
+
+  const context = threadCommandContext(detail, model)
+
+  const drawer = threadDrawer(
+    draft,
+    context,
+    { files, skills, workers },
+    model.preferences.skillsInSlashMenu,
+  )
+
+  return drawer && { drawer, draft, trigger: draft.trigger, context }
+}
+
+export const highlightedDrawerRow = AppDef.update(
+  'HighlightedDrawerRow',
+  ($, { id, row, trigger }) => {
+    const current = currentDrawer($, id)
+
+    return current?.drawer.rows.at(row) === undefined || !Equal.equals(current.trigger, trigger)
+      ? $.model
+      : withTrigger($, id, (draft) => highlightedRow(draft.trigger, row))
+  },
 )
 
-export const closedDrawer = AppDef.update('ClosedDrawer', ($, { id }) =>
-  withTrigger($, id, (draft) => dismissedTrigger(draft.trigger)),
+export const closedDrawer = AppDef.update('ClosedDrawer', ($, { id, trigger }) =>
+  activeComposer($, id) && Equal.equals($.model.drafts[id]?.trigger, trigger)
+    ? withTrigger($, id, () => dismissedTrigger(trigger))
+    : $.model,
 )
 
-export const pickedMention = AppDef.update('PickedMention', ($, { id, label, target }) => {
-  const draft = $.model.drafts[id] ?? blankDraft
-  const { trigger } = draft
+export const pickedMention = AppDef.update('PickedMention', ($, choice) => {
+  const { id, label, target } = choice
+  const current = currentDrawer($, id)
 
-  if (trigger._tag !== 'Open' || draft.sending) {
+  if (!current || !hasDrawerChoice(current.drawer, choice)) {
     return $.model
   }
 
+  const { draft, trigger } = current
   const message = withTriggerChip(draft.message, trigger, { label, target })
 
   return $.evolve({
@@ -231,17 +290,17 @@ const commandStep = ($: Update, message: ThreadCommandMessage) => {
   }
 }
 
-export const ranCommand = AppDef.update('RanCommand', ($, { id, name }) => {
-  const draft = $.model.drafts[id] ?? blankDraft
-  const { trigger } = draft
-  const thread = $.queries.thread
+export const ranCommand = AppDef.update('RanCommand', ($, choice) => {
+  const { id, name } = choice
+  const current = currentDrawer($, id)
 
-  const message =
-    AsyncResult.isSuccess(thread) && thread.value.id === id && !draft.sending
-      ? commandMessage(threadCommands, threadCommandContext(thread.value, $.model), name)
-      : undefined
+  if (!current || !hasDrawerChoice(current.drawer, choice)) {
+    return $.model
+  }
 
-  const kept = trigger._tag === 'Open' ? withoutTriggerText(draft.message, trigger) : undefined
+  const { draft, trigger, context } = current
+  const message = commandMessage(threadCommands, context, name)
+  const kept = withoutTriggerText(draft.message, trigger)
 
   if (kept === undefined || message === undefined) {
     return $.model

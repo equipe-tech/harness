@@ -4,15 +4,11 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import { liveSidebar, selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
-import type { AppModel } from './app-state.ts'
-import {
-  editedRename,
-  failedRename,
-  renamedTo,
-  settledRename,
-  startedRename,
-} from './workspace/inline-rename.ts'
+import { editedRename, renamedTo, startedRename } from './workspace/inline-rename.ts'
+import { startedThreadChange } from './workspace/thread-changes.ts'
+import type { ThreadChange } from './workspace/thread-changes.ts'
 import {
   CopyText,
   GetThreadLocation,
@@ -53,12 +49,18 @@ const loadedThreadLocation = AppDef.update('LoadedThreadLocation', ($, { id, ope
 
 type Update = Parameters<typeof loadedThreadLocation>[0]
 
-const threadTitle = ($: Update, id: ThreadId) => {
-  const { workspace } = $.queries
+const sidebarThread = ($: Update, id: string) => {
+  const { workspace, thread } = $.queries
 
-  return AsyncResult.isSuccess(workspace)
-    ? workspace.value.threads.find((thread) => thread.id === id)?.title
-    : undefined
+  if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
+    return undefined
+  }
+
+  const selected = selectedId(workspace, $.model, $.props.selected) ?? null
+
+  return liveSidebar(workspace.value, thread, selected, $.model.threadChanges).threads.find(
+    (entry) => entry.id === id && entry.coordinator === undefined,
+  )
 }
 
 const reported = (id: ThreadId, action: ThreadAction) => ({
@@ -69,55 +71,73 @@ const reported = (id: ThreadId, action: ThreadAction) => ({
     }),
 })
 
-const copied = (id: ThreadId, action: ThreadAction, text: string | null) =>
-  text === null ? [] : [CopyText.make({ text }).pipe(Command.match(reported(id, action)))]
+const closed = { threadMenu: null, threadActionFailure: null }
 
-const serverCommands = (id: ThreadId, action: ThreadAction) => {
-  const report = reported(id, action)
+const copyLocation = ($: Update, id: ThreadId, action: 'CopyPath' | 'CopyBranch') => {
+  const location = $.model.threadMenu?.id === id ? $.model.threadMenu.location : null
 
-  switch (action) {
-    case 'MarkUnread':
-      return [MarkThreadUnread.make({ id }).pipe(Command.match(report))]
-    case 'Pin':
-    case 'Unpin':
-      return [PinThread.make({ id, pinned: action === 'Pin' }).pipe(Command.match(report))]
-    case 'Reveal':
-      return [RevealThreadFolder.make({ id }).pipe(Command.match(report))]
-    default:
-      return []
+  if (location === null) {
+    return $.evolve({ threadMenu: null, threadActionFailure: { id, action, reason: null } })
   }
+
+  const text = action === 'CopyPath' ? location.path : location.branch
+
+  return text === null
+    ? $.evolve(closed)
+    : $.evolve(closed).run(CopyText.make({ text }).pipe(Command.match(reported(id, action))))
 }
 
-const menuLocation = (model: AppModel, id: ThreadId) =>
-  model.threadMenu?.id === id ? model.threadMenu.location : null
+const changeResult = (sequence: number) => ({
+  onSuccess: () => AppMessage.SettledThreadChange({ sequence, error: null }),
+  onFailure: ({ reason }: WorkspaceError) =>
+    AppMessage.SettledThreadChange({ sequence, error: reason }),
+})
 
-const actionCommands = (model: AppModel, id: ThreadId, action: ThreadAction) => {
-  const location = menuLocation(model, id)
+const organize = (
+  $: Update,
+  id: ThreadId,
+  edit: Exclude<ThreadChange['edit'], { _tag: 'Delete' | 'Rename' }>,
+) => {
+  const change = startedThreadChange($.model, id, edit)
+  const result = changeResult(change.threadChangeSequence)
 
-  switch (action) {
-    case 'CopyPath':
-      return location === null ? [] : copied(id, action, location.path)
-    case 'CopyBranch':
-      return location === null ? [] : copied(id, action, location.branch)
-    default:
-      return serverCommands(id, action)
-  }
+  const command =
+    edit._tag === 'MarkUnread'
+      ? MarkThreadUnread.make({ id }).pipe(Command.match(result))
+      : PinThread.make({ id, pinned: edit._tag === 'Pin' }).pipe(Command.match(result))
+
+  return $.evolve({ ...change, ...closed }).run(command)
 }
 
-const unloadedCopy = (model: AppModel, id: ThreadId, action: ThreadAction) =>
-  (action === 'CopyPath' || action === 'CopyBranch') && menuLocation(model, id) === null
-    ? { id, action, reason: null }
+const savedPin = ({ queries: { workspace } }: Update, id: ThreadId) =>
+  AsyncResult.isSuccess(workspace)
+    ? (workspace.value.threads.find((entry) => entry.id === id)?.pinnedAt ?? null)
     : null
 
 const pickedThreadAction = AppDef.update('PickedThreadAction', ($, { id, action }) => {
-  const commands = actionCommands($.model, id, action)
-  const title = action === 'Rename' ? threadTitle($, id) : undefined
+  const row = sidebarThread($, id)
 
-  return $.evolve({
-    threadMenu: null,
-    threadActionFailure: unloadedCopy($.model, id, action),
-    ...(title !== undefined && { threadRename: startedRename(id, title) }),
-  }).run(...commands)
+  if (!row) {
+    return $.evolve({ threadMenu: null })
+  }
+
+  switch (action) {
+    case 'Rename':
+      return $.evolve({ ...closed, threadRename: startedRename(id, row.title) })
+    case 'CopyBranch':
+    case 'CopyPath':
+      return copyLocation($, id, action)
+    case 'Reveal':
+      return $.evolve(closed).run(
+        RevealThreadFolder.make({ id }).pipe(Command.match(reported(id, action))),
+      )
+    case 'Pin':
+      return organize($, id, { _tag: action })
+    case 'Unpin':
+      return organize($, id, { _tag: action, previous: savedPin($, id) })
+    case 'MarkUnread':
+      return organize($, id, { _tag: action, activity: row.lastActivityAt })
+  }
 })
 
 const editedThreadTitle = AppDef.update('EditedThreadTitle', ($, { title }) =>
@@ -137,22 +157,21 @@ const submittedThreadTitle = AppDef.update('SubmittedThreadTitle', ($) => {
     return $.evolve({ threadRename: null })
   }
 
-  const thread = $.queries.workspace
+  const row = sidebarThread($, rename.target)
 
-  const id = AsyncResult.isSuccess(thread)
-    ? thread.value.threads.find((entry) => entry.id === rename.target)?.id
-    : undefined
-
-  if (id === undefined) {
+  if (row === undefined) {
     return $.evolve({ threadRename: null })
   }
 
-  return $.evolve({ threadRename: { ...rename, saving: true, error: null } }).run(
-    RenameThread.make({ id, title }).pipe(
-      Command.match({
-        onSuccess: () => AppMessage.RenamedThread({ id }),
-        onFailure: ({ reason }) => AppMessage.FailedThreadRename({ id, reason }),
-      }),
+  const change = startedThreadChange($.model, row.id, {
+    _tag: 'Rename',
+    previous: row.title,
+    title,
+  })
+
+  return $.evolve({ ...change, threadRename: null }).run(
+    RenameThread.make({ id: row.id, title }).pipe(
+      Command.match(changeResult(change.threadChangeSequence)),
     ),
   )
 })
@@ -166,12 +185,6 @@ export const threadOrganizationUpdates = {
   ),
   EditedThreadTitle: editedThreadTitle,
   SubmittedThreadTitle: submittedThreadTitle,
-  RenamedThread: AppDef.update('RenamedThread', ($, { id }) =>
-    $.evolve({ threadRename: (rename) => settledRename(rename, id) }),
-  ),
-  FailedThreadRename: AppDef.update('FailedThreadRename', ($, { id, reason }) =>
-    $.evolve({ threadRename: (rename) => failedRename(rename, id, reason) }),
-  ),
   CancelledThreadRename: AppDef.update('CancelledThreadRename', ($) =>
     $.model.threadRename?.saving === true ? $.model : $.evolve({ threadRename: null }),
   ),

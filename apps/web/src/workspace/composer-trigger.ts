@@ -25,7 +25,7 @@ export const Trigger = UiSchema.TaggedEnum({
 
 export type Trigger = typeof Trigger.Type
 
-type OpenTrigger = Extract<Trigger, { readonly _tag: 'Open' }>
+export type OpenTrigger = typeof Trigger.cases.Open.Type
 
 export const closedTrigger: Trigger = Trigger.Closed()
 

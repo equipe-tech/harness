@@ -15,6 +15,7 @@ import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
+import { Trigger } from './workspace/composer-trigger.ts'
 import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 
@@ -54,11 +55,17 @@ const workspace: Workspace = {
 
 const scene = threadScene(workspace)
 
-const edited = (text: string, caret = text.length): FieldChange => ({
-  _tag: 'Edited',
+const draftText = (text: string, caret = text.length) => ({
   message: { text, mentions: [] },
   caret: { start: caret, end: caret },
 })
+
+const edited = (text: string, caret = text.length): FieldChange => ({
+  _tag: 'Edited',
+  ...draftText(text, caret),
+})
+
+const typedDraft = (text: string) => AppMessage.EditedDraft({ id, ...draftText(text) })
 
 const moved = (caret: number): FieldChange => ({
   _tag: 'Moved',
@@ -154,7 +161,7 @@ test('runs the active row on Tab and any row on a click that keeps the focus in 
   clicked
     .expect(active)
     .toHaveText(/^\/new/)
-    .click(row('/stop'))
+    .fire(row('/stop'), 'click')
     .expectExact(CancelThreadRun)
 })
 
@@ -190,13 +197,7 @@ test('opens the model menu of the thread and removes the typed command', () => {
   const story = Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
     .loaded('thread', thread)
-    .send(
-      AppMessage.EditedDraft({
-        id,
-        message: { text: 'Use /mo', mentions: [] },
-        caret: { start: 7, end: 7 },
-      }),
-    )
+    .send(typedDraft('Use /mo'))
     .loaded('skills', [])
     .send(AppMessage.RanCommand({ id, name: 'model' }))
 
@@ -205,6 +206,85 @@ test('opens the model menu of the thread and removes the typed command', () => {
 
 const quoteDraft = 'apps/web/src/quotes/quote-draft.ts'
 const quoteLabel = `@${quoteDraft}`
+
+const archiveChoice = AppMessage.RanCommand({ id, name: 'archive' })
+const archiveTrigger = Trigger.Open({ character: '/', start: 0, query: 'a', active: 0 })
+
+const archiveDrawer = () =>
+  Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+    .send(typedDraft('/a'))
+    .loaded('skills', [])
+
+test('rejects the previous archive choice and highlight when another character removes the row', () => {
+  const story = archiveDrawer()
+    .send(typedDraft('/ax'))
+    .send(AppMessage.HighlightedDrawerRow({ id, row: 1, trigger: archiveTrigger }))
+    .send(archiveChoice)
+    .send(AppMessage.RanCommand({ id, name: 'archive', clicked: true }))
+    .expectNone()
+
+  expect(story.model.drafts[id]).toMatchObject({
+    message: { text: '/ax', mentions: [] },
+    trigger: { _tag: 'Open', character: '/', query: 'ax', active: 0 },
+  })
+})
+
+test('rejects stale highlights, dismissals and keyboard choices after navigation', () => {
+  const trigger = Trigger.Open({ character: '/', start: 0, query: '', active: 0 })
+
+  const story = archiveDrawer()
+    .send(typedDraft('/'))
+    .send(AppMessage.HighlightedDrawerRow({ id, row: 1, trigger: archiveTrigger }))
+    .send(AppMessage.ClosedDrawer({ id, trigger: archiveTrigger }))
+
+  expect(story.model.drafts[id]?.trigger).toEqual(trigger)
+
+  story
+    .send(AppMessage.HighlightedDrawerRow({ id, row: 2, trigger }))
+    .send(archiveChoice)
+    .expectNone()
+
+  expect(story.model.drafts[id]?.message.text).toBe('/')
+})
+
+test('cannot execute a slash command from a file trigger or behind Settings', () => {
+  const file = archiveDrawer()
+    .send(typedDraft('@a'))
+    .keepPending('files')
+    .send(archiveChoice)
+    .expectNone()
+
+  const hidden = archiveDrawer().send(AppMessage.OpenedSettings()).send(archiveChoice).expectNone()
+
+  expect([file.model.drafts[id]?.message.text, hidden.model.drafts[id]?.message.text]).toEqual([
+    '@a',
+    '/a',
+  ])
+})
+
+test('rejects an old file choice while the latest query waits for its own results', () => {
+  const story = Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+    .send(typedDraft('@quo'))
+    .loaded('files', [quoteDraft])
+    .send(typedDraft('@quox'))
+    .keepPending('files')
+    .send(
+      AppMessage.PickedMention({
+        id,
+        label: quoteLabel,
+        target: ChipTarget.File({ path: quoteDraft }),
+      }),
+    )
+
+  expect(story.model.drafts[id]).toMatchObject({
+    message: { text: '@quox', mentions: [] },
+    trigger: { _tag: 'Open', character: '@', query: 'quox' },
+  })
+})
 
 const withQuoteChip = (before: string) => ({
   text: `${before}${quoteLabel} `,
@@ -332,13 +412,7 @@ test('starts New chat in the project of the thread that ran /new', () => {
   const story = Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
     .loaded('thread', { ...thread, project: '/work/other' })
-    .send(
-      AppMessage.EditedDraft({
-        id,
-        message: { text: '/new', mentions: [] },
-        caret: { start: 4, end: 4 },
-      }),
-    )
+    .send(typedDraft('/new'))
     .keepPending('skills')
     .send(AppMessage.RanCommand({ id, name: 'new' }))
 
@@ -444,6 +518,55 @@ const withWorkerChip = (before: string) => ({
 })
 
 const agentRow = Locator.and(rows, Locator.text(`${workerTitle}Worker of this thread, running`))
+
+test('can pick the matching worker with Enter before the first file result', () => {
+  coordinatorScene(thread)
+    .mounted(ChipEditor, edited('Ask @reo'))
+    .keepPending('files')
+    .expect(active)
+    .toHaveText(`${workerTitle}Worker of this thread, running`)
+    .keydown(draft, 'Enter')
+    .expectMount(
+      ChipEditor({
+        value: withWorkerChip('Ask '),
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
+})
+
+test('keeps a navigated worker selected when files arrive ahead of it', () => {
+  const both = threadScene({
+    ...coordinatorWorkspace,
+    threads: coordinatorWorkspace.threads.map((row) =>
+      row.id === otherWorkerId ? { ...row, coordinator: id } : row,
+    ),
+  })
+
+  both({ ...thread, workers: [otherWorkerId, workerId] })
+    .mounted(ChipEditor, edited('@'))
+    .keepPending('files')
+    .expect(rows)
+    .toHaveCount(2)
+    .keydown(draft, 'ArrowDown')
+    .expect(active)
+    .toHaveText(`${workerTitle}Worker of this thread, running`)
+    .loaded('files', [quoteDraft, 'README.md'])
+    .expect(rows)
+    .toHaveCount(4)
+    .expect(active)
+    .toHaveText(`${workerTitle}Worker of this thread, running`)
+    .keydown(draft, 'Tab')
+    .expectMount(
+      ChipEditor({
+        value: withWorkerChip(''),
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
+})
 
 test('lists only the workers of the thread under Agents, moves from Files into Agents, and sends the worker', () => {
   const view = coordinatorScene(thread)

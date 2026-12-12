@@ -1,19 +1,31 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Effect, Stream } from 'effect'
+import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
+import { Effect, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
-import { editedDraft, pickedMention, ranCommand, steppedPromptHistory } from './app-composer.ts'
+import {
+  activeComposer,
+  editedDraft,
+  pickedMention,
+  ranCommand,
+  steppedPromptHistory,
+} from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import { openThread } from './app-sheet.ts'
+import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { clearedThreadChanges } from './app-thread-changes.ts'
+import { hasSendableContent } from './workspace/attachment-draft.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission } from './workspace/draft-submission.ts'
 import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
 import type { SavedDraft } from './workspace/saved-drafts.ts'
-import { blankDraft } from './workspace/thread-draft.ts'
+import { blankDraft, echoedInput, pendingMessage } from './workspace/thread-draft.ts'
+import type { ThreadDraft } from './workspace/thread-draft.ts'
 
 const storedDraft = (model: AppModel, thread: ThreadId) =>
   savedDraft(thread, model.drafts[thread] ?? blankDraft)
@@ -47,14 +59,16 @@ export const draftSaveSubscription = ({ unsavedDrafts }: AppModel) =>
 
 const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) => {
   const draft = $.model.drafts[id] ?? blankDraft
-  const thread = $.queries.thread
-  const running = AsyncResult.isSuccess(thread) && thread.value.status === 'Running'
-  const detail = AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined
+  const detail = openThread($.queries.thread, id)
+
+  if (!activeComposer($, id) || pendingMessage(draft, detail) !== undefined) {
+    return $.model
+  }
 
   const submission = draftSubmission(draft, {
     id,
     inputId: newInputId,
-    busy: running || $.model.settingsSaves[id]?.saving === true,
+    busy: detail?.status === 'Running' || $.model.settingsSaves[id]?.saving === true,
     stopping: stopBlocksRun($.model.stops[id] ?? idleStop, detail?.runId),
     thread: detail,
   })
@@ -68,6 +82,7 @@ const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) =
   const sending = {
     ...draft,
     submission,
+    awaitingEcho: null,
     sending: true,
     error: null,
     uploadErrors: [],
@@ -97,6 +112,60 @@ const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) =
     ),
   )
 })
+
+export const draftEchoSubscription = ({ drafts }: AppModel, thread: ThreadResult) => {
+  if (!AsyncResult.isSuccess(thread)) {
+    return false
+  }
+
+  const { id } = thread.value
+  const draft = drafts[id]
+  const inputId = draft && !draft.sending ? echoedInput(thread.value, draft) : undefined
+
+  return (
+    inputId !== undefined &&
+    Subscription.make(`echo-${id}-${inputId}`, Stream.make(AppMessage.EchoedDraft({ id, inputId })))
+  )
+}
+
+const sameInput = Schema.toEquivalence(SubmitThreadInput)
+
+const unchangedDraft = (draft: ThreadDraft, input: SubmitThreadInput) => {
+  if (input.continuation) {
+    return !hasSendableContent({ text: draft.message.text, images: draft.images })
+  }
+
+  const current = draftSubmission(
+    { ...draft, sending: false, submission: null },
+    {
+      id: input.id,
+      inputId: input.inputId,
+      busy: false,
+      stopping: false,
+      thread: undefined,
+    },
+  )
+
+  return current !== undefined && sameInput(current.input, input)
+}
+
+const confirmedDraft = (
+  $: Parameters<typeof submittedDraft>[0],
+  draft: ThreadDraft,
+  input: SubmitThreadInput,
+) => {
+  const { id } = input
+  const awaitingEcho = pendingMessage(draft, openThread($.queries.thread, id)) ?? null
+
+  const next = unchangedDraft(draft, input)
+    ? { ...blankDraft, continuedStop: draft.continuedStop, awaitingEcho }
+    : { ...draft, submission: null, sending: false, error: null, awaitingEcho }
+
+  return $.evolve({
+    drafts: (drafts) => ({ ...drafts, [id]: next }),
+    unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
+  }).run(autosave(savedDraft(id, next)))
+}
 
 export const savedDraftUpdates = {
   EditedDraft: AppDef.update('EditedDraft', ($, { id }) =>
@@ -131,7 +200,7 @@ export const savedDraftUpdates = {
   RejectedDraft: AppDef.update('RejectedDraft', ($, { id, inputId, reason, restoreAutosave }) => {
     const draft = $.model.drafts[id]
 
-    return draft?.submission?.input.inputId === inputId
+    return draft?.sending && draft.submission?.input.inputId === inputId
       ? $.evolve({
           drafts: (drafts) => ({
             ...drafts,
@@ -141,19 +210,29 @@ export const savedDraftUpdates = {
         })
       : $.model
   }),
-  AcceptedDraft: AppDef.update('AcceptedDraft', ($, { id, inputId }) =>
-    $.model.drafts[id]?.submission?.input.inputId === inputId
-      ? $.evolve({
-          drafts: (drafts) => ({
-            ...drafts,
-            [id]: { ...blankDraft, continuedStop: drafts[id]?.continuedStop ?? null },
-          }),
-          unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
-        }).run(removedDraft(id))
-      : $.model,
-  ),
+  AcceptedDraft: AppDef.update('AcceptedDraft', ($, { id, inputId }) => {
+    const draft = $.model.drafts[id]
+
+    return draft?.sending && draft.submission?.input.inputId === inputId
+      ? confirmedDraft($, draft, draft.submission.input)
+      : $.model
+  }),
+  EchoedDraft: AppDef.update('EchoedDraft', ($, { id, inputId }) => {
+    const draft = $.model.drafts[id]
+
+    if (draft?.awaitingEcho?.inputId === inputId) {
+      return $.evolve({
+        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, awaitingEcho: null } }),
+      })
+    }
+
+    return draft?.submission?.input.inputId === inputId && !draft.sending
+      ? confirmedDraft($, draft, draft.submission.input)
+      : $.model
+  }),
   DeletedThread: AppDef.update('DeletedThread', ($, { id, worktree }) =>
     $.evolve({
+      ...clearedThreadChanges($, id),
       deletion: (prompt) => deletedThread(prompt, id, worktree),
       selected: (selected) => (selected === id ? null : selected),
       drafts: ({ [id]: _draft, ...drafts }) => drafts,

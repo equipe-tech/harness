@@ -103,9 +103,10 @@ export const threadDrawer = (
       '@': (query) => mentionDrawer(files, workers, query, picked),
       $: (query) => skillDrawer(skills, query, picked),
     },
-    {
-      highlighted: (row) => AppMessage.HighlightedDrawerRow({ id, row }),
-      closed: AppMessage.ClosedDrawer({ id }),
-    },
+    (trigger) => ({
+      clicked: (choice) => ({ ...choice, clicked: true }),
+      highlighted: (row) => AppMessage.HighlightedDrawerRow({ id, row, trigger }),
+      closed: AppMessage.ClosedDrawer({ id, trigger }),
+    }),
   )
 }

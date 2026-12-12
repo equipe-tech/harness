@@ -150,7 +150,12 @@ const projects = <M>(
             },
             projectHeadingActions(actions, project, first.projectName),
           ),
-          !collapsed && h.ul(threads.map((thread) => threadRow(h, thread, state, actions, true))),
+          !collapsed &&
+            h.ul(
+              threads.map((thread, index) =>
+                threadRow(h, thread, state, actions, true, index + 1, threads.length),
+              ),
+            ),
         )
     }),
   )
@@ -177,7 +182,11 @@ const activity = <M>(
               h.span(label),
               h.span.class('sidebar-count').children(String(threads.length)),
             ),
-          h.ul(threads.map((thread) => threadRow(h, thread, state, actions, false))),
+          h.ul(
+            threads.map((thread, index) =>
+              threadRow(h, thread, state, actions, false, index + 1, threads.length),
+            ),
+          ),
         )
     }),
   )
@@ -193,7 +202,11 @@ const archivedList = <M>(
     .class('activity')
     .children(
       threads.length > 0
-        ? h.ul(threads.map((thread) => threadRow(h, thread, state, actions, false)))
+        ? h.ul(
+            threads.map((thread, index) =>
+              threadRow(h, thread, state, actions, false, index + 1, threads.length),
+            ),
+          )
         : h.p.class('search-empty').children('No archived threads.'),
     )
 
@@ -226,7 +239,11 @@ const search = <M>(
       .value(value)
       .on('input', ({ value: searchText }) => actions.changedSearch(searchText)),
     threads.length > 0
-      ? h.ul(threads.map((thread) => threadRow(h, thread, state, actions, false)))
+      ? h.ul(
+          threads.map((thread, index) =>
+            threadRow(h, thread, state, actions, false, index + 1, threads.length),
+          ),
+        )
       : h.p.class('search-empty').children('No matching threads.'),
   )
 }

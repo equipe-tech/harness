@@ -1,0 +1,249 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
+import { Story } from 'effect/ui/testing'
+
+import { liveSidebar } from './app-queries.ts'
+import { issued, threadDetail } from './app-scene.test-utils.ts'
+import { AppMessage } from './app-state.ts'
+import { AppNoDeps } from './App.ts'
+import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
+import { sidebarOrder } from './workspace/sidebar-order.ts'
+import { MarkThreadUnread, PinThread, RenameThread } from './workspace/thread-organization.ts'
+
+const id = ThreadId.make('design')
+
+const first: ThreadSummary = {
+  id,
+  project: '/project',
+  projectName: 'Project',
+  title: 'Design',
+  provider: 'Codex',
+  status: 'Idle',
+  lastActivityAt: null,
+}
+
+const next = { ...first, id: ThreadId.make('release'), title: 'Release' }
+const pinned = { ...next, pinnedAt: 42 }
+const workspace = { threads: [first, pinned], preview: false }
+
+const story = () =>
+  Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', threadDetail(first))
+
+const titles = ({ model, queries }: ReturnType<typeof story>) => {
+  if (queries.workspace._tag !== 'Success') {
+    throw new Error('Expected a workspace')
+  }
+
+  const shown = liveSidebar(queries.workspace.value, queries.thread, id, model.threadChanges)
+
+  return sidebarOrder(shown, model).map((entry) => entry.title)
+}
+
+const rename = (view: ReturnType<typeof story>, title: string, target = id) =>
+  view
+    .send(AppMessage.PickedThreadAction({ id: target, action: 'Rename' }))
+    .send(AppMessage.EditedThreadTitle({ title }))
+    .send(AppMessage.SubmittedThreadTitle())
+
+const refused = new WorkspaceError({ reason: 'Unavailable' })
+
+test('uses the trimmed rename immediately, recovers an editable draft on failure and accepts a later title', () => {
+  const view = rename(story(), '  Plan  ').expectExact(
+    issued(RenameThread.make({ id, title: 'Plan' })),
+  )
+
+  expect(view.model.threadRename).toBeNull()
+  expect(titles(view)).toEqual(['Release', 'Plan'])
+
+  view.fail(RenameThread, refused)
+
+  expect(titles(view)).toEqual(['Release', 'Design'])
+
+  expect(view.model.threadRename).toMatchObject({
+    draft: 'Plan',
+    error: 'Unavailable',
+    saving: false,
+  })
+
+  view
+    .send(AppMessage.SubmittedThreadTitle())
+    .resolve(RenameThread, Component.noop)
+    .loaded('workspace', { threads: [first, next], preview: false })
+
+  expect(titles(view)).toEqual(['Plan', 'Release'])
+
+  view.loaded('workspace', { threads: [{ ...first, title: 'Newer title' }, next], preview: false })
+
+  expect(titles(view)).toEqual(['Newer title', 'Release'])
+})
+
+test('uses the newest pending pin and accepts a repin when the unpin snapshot beats its response', () => {
+  const view = story()
+    .send(AppMessage.PickedThreadAction({ id, action: 'Pin' }))
+    .resolve(PinThread, Component.noop)
+
+  expect(titles(view)).toEqual(['Design', 'Release'])
+
+  view
+    .send(AppMessage.PickedThreadAction({ id, action: 'Unpin' }))
+    .expectExact(issued(PinThread.make({ id, pinned: false })))
+    .keepPending(PinThread)
+    .loaded('workspace', { threads: [{ ...first, pinnedAt: 43 }, pinned], preview: false })
+    .subscription('reflected-thread-change-1', AppMessage.ReflectedThreadChange({ sequence: 1 }))
+
+  expect(titles(view)).toEqual(['Release', 'Design'])
+
+  view
+    .loaded('workspace', workspace)
+    .subscription('reflected-thread-change-2', AppMessage.ReflectedThreadChange({ sequence: 2 }))
+    .loaded('workspace', { threads: [{ ...first, pinnedAt: 50 }, pinned], preview: false })
+    .resolve(PinThread, Component.noop)
+
+  expect(titles(view)).toEqual(['Design', 'Release'])
+})
+
+test('queues only writes to the same thread and field while showing the latest intent', () => {
+  const view = rename(story(), 'Earlier').keepPending(RenameThread)
+
+  rename(view, 'Latest').keepPending(RenameThread)
+
+  view
+    .send(AppMessage.PickedThreadAction({ id, action: 'Pin' }))
+    .keepPending(PinThread)
+    .send(AppMessage.PickedThreadAction({ id, action: 'Unpin' }))
+    .keepPending(PinThread)
+
+  expect(titles(view)).toEqual(['Release', 'Latest'])
+
+  rename(view, 'Notes', next.id)
+    .keepPending(RenameThread)
+    .send(AppMessage.PickedThreadAction({ id: next.id, action: 'Unpin' }))
+
+  expect(view.pending.map(({ status }) => status)).toEqual([
+    'running',
+    'queued',
+    'running',
+    'queued',
+    'running',
+    'running',
+  ])
+
+  view
+    .resolve(issued(RenameThread.make({ id: next.id, title: 'Notes' })), Component.noop)
+    .fail(issued(PinThread.make({ id: next.id, pinned: false })), refused)
+    .resolve(issued(RenameThread.make({ id, title: 'Earlier' })), Component.noop)
+    .resolve(issued(PinThread.make({ id, pinned: true })), Component.noop)
+
+  expect(view.pending.map(({ status }) => status)).toEqual(['running', 'running'])
+  expect(titles(view)).toEqual(['Notes', 'Latest'])
+
+  view
+    .resolve(issued(RenameThread.make({ id, title: 'Latest' })), Component.noop)
+    .resolve(issued(PinThread.make({ id, pinned: false })), Component.noop)
+    .loaded('workspace', {
+      threads: [{ ...first, title: 'Earlier', pinnedAt: 43 }, pinned],
+      preview: false,
+    })
+
+  expect(titles(view)).toEqual(['Notes', 'Latest'])
+})
+
+test('keeps a later rename visible when the first rename fails and its snapshot never arrives', () => {
+  const view = rename(story(), 'Earlier').keepPending(RenameThread)
+
+  rename(view, 'Latest').fail(issued(RenameThread.make({ id, title: 'Earlier' })), refused)
+
+  expect(view.pending.map(({ status }) => status)).toEqual(['running'])
+  expect(titles(view)).toEqual(['Release', 'Latest'])
+
+  view.resolve(RenameThread, Component.noop)
+
+  expect(titles(view)).toEqual(['Release', 'Latest'])
+  expect(view.model.threadRename).toBeNull()
+})
+
+test('rolls a refused queued unpin back to the successful pin before the watcher catches up', () => {
+  const view = story()
+    .send(AppMessage.PickedThreadAction({ id, action: 'Pin' }))
+    .keepPending(PinThread)
+    .send(AppMessage.PickedThreadAction({ id, action: 'Unpin' }))
+    .resolve(issued(PinThread.make({ id, pinned: true })), Component.noop)
+
+  expect(titles(view)).toEqual(['Release', 'Design'])
+
+  view.fail(issued(PinThread.make({ id, pinned: false })), refused)
+
+  expect(titles(view)).toEqual(['Design', 'Release'])
+
+  expect(view.model.threadActionFailure).toMatchObject({
+    id,
+    action: 'Unpin',
+    reason: 'Unavailable',
+  })
+})
+
+test('expires a pin on a silent watcher but ignores a timeout from before the reply', () => {
+  const view = story()
+    .send(AppMessage.PickedThreadAction({ id, action: 'Pin' }))
+    .resolve(PinThread, Component.noop)
+    .send(AppMessage.ExpiredThreadChange({ sequence: 1, sending: true }))
+
+  expect(titles(view)).toEqual(['Design', 'Release'])
+
+  view.subscription(
+    'thread-change-1-sent',
+    AppMessage.ExpiredThreadChange({ sequence: 1, sending: false }),
+  )
+
+  expect(titles(view)).toEqual(['Release', 'Design'])
+})
+
+test('drops a pending unpin if the thread disappears and its ID returns before the reply', () => {
+  const view = story()
+    .send(AppMessage.PickedThreadAction({ id: next.id, action: 'Unpin' }))
+    .keepPending(PinThread)
+
+  expect(titles(view)).toEqual(['Design', 'Release'])
+
+  view
+    .loaded('workspace', { threads: [first], preview: false })
+    .subscription('reflected-thread-change-1', AppMessage.ReflectedThreadChange({ sequence: 1 }))
+    .loaded('workspace', workspace)
+    .resolve(PinThread, Component.noop)
+
+  expect(titles(view)).toEqual(['Release', 'Design'])
+})
+
+test('never reopens a deleted selection from stale history or resurrects its pending edit on a late reply', () => {
+  const view = story()
+    .send(AppMessage.PickedThreadAction({ id, action: 'MarkUnread' }))
+    .keepPending(MarkThreadUnread)
+    .send(AppMessage.RequestedDelete({ id }))
+    .resolve(GetThreadDeletion, { revision: 'design-revision', workers: 0, worktree: null })
+    .send(AppMessage.ConfirmedDelete())
+
+  expect(titles(view)).toEqual(['Release'])
+
+  view.resolve(DeleteThread, { _tag: 'None' }).keepPending('thread').fail(MarkThreadUnread, refused)
+
+  expect(view.queryInfo.find(({ name }) => name === 'thread')?.args).toEqual({
+    id: next.id,
+    preview: false,
+  })
+
+  expect(view.model.threadActionFailure).toBeNull()
+
+  view
+    .send(AppMessage.RestoredThreadFromHistory({ id }))
+    .send(AppMessage.SteppedThread({ step: 'Next' }))
+
+  expect(view.model.selected).toBe(next.id)
+  expect(view.pending.some(({ command }) => command.name === RememberThread.key)).toBe(false)
+})

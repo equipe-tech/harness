@@ -14,11 +14,14 @@ export const newChatQueries = {
   newChat: { query: GetNewChat, args: () => ({}) },
   folders: {
     query: BrowseFolders,
+    dropPrevious: true as const,
+    debounce: '120 millis' as const,
     args: ({ model }: { readonly model: NewChatModel }) =>
       model.open === 'Project' && isPath(model.search) ? { path: model.search } : undefined,
   },
   checkout: {
     query: GetProjectCheckout,
+    dropPrevious: true as const,
     args: ({
       model,
       props,
@@ -41,6 +44,7 @@ export const newChatQueries = {
   },
   files: {
     query: SearchFiles,
+    dropPrevious: true as const,
     debounce: fileSearchDebounce,
     args: ({
       model,

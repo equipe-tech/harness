@@ -62,6 +62,8 @@ const ThreadTitle = Schema.NonEmptyString
 export class RenameThread extends Command.Service<RenameThread>()('workspace/RenameThread', {
   args: { id: ThreadId, title: ThreadTitle },
   error: WorkspaceError,
+  mode: 'queue',
+  group: ['id'],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -75,6 +77,8 @@ export class RenameThread extends Command.Service<RenameThread>()('workspace/Ren
 export class PinThread extends Command.Service<PinThread>()('workspace/PinThread', {
   args: { id: ThreadId, pinned: Schema.Boolean },
   error: WorkspaceError,
+  mode: 'queue',
+  group: ['id'],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {

@@ -24,13 +24,14 @@ import {
 import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { CommandName } from './workspace/composer-commands.ts'
-import { Caret } from './workspace/composer-trigger.ts'
+import { Caret, Trigger } from './workspace/composer-trigger.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
 import { HistoryStep } from './workspace/prompt-history.ts'
 import { ThreadStep } from './workspace/sidebar-order.ts'
 import { openRail, SidebarRail } from './workspace/sidebar-rail.ts'
-import { DraftFailure, ThreadDraft } from './workspace/thread-draft.ts'
+import { ThreadChange } from './workspace/thread-changes.ts'
+import { DraftFailure, PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
 import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/thread-organization.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
@@ -60,10 +61,14 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedThreadAction: { id: ThreadId, action: ThreadAction },
   EditedThreadTitle: { title: Schema.String },
   SubmittedThreadTitle: {},
-  RenamedThread: { id: ThreadId },
-  FailedThreadRename: { id: ThreadId, reason: WorkspaceError.fields.reason },
+  SettledThreadChange: {
+    sequence: Schema.Natural,
+    error: Schema.NullOr(WorkspaceError.fields.reason),
+  },
+  ReflectedThreadChange: { sequence: Schema.Natural },
+  ExpiredThreadChange: { sequence: Schema.Natural, sending: Schema.Boolean },
   CancelledThreadRename: {},
-  CreatedThread: { id: ThreadId },
+  CreatedThread: { id: ThreadId, pending: PendingMessage },
   ListedCreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
   UpdatedSidebarTime: { now: Schema.Number },
@@ -76,10 +81,19 @@ export const AppMessage = UiSchema.TaggedEnum({
   EditedDraft: { id: ThreadId, message: MessageDraft, caret: Caret },
   MovedCaret: { id: ThreadId, caret: Caret },
   SteppedPromptHistory: { id: ThreadId, step: HistoryStep },
-  HighlightedDrawerRow: { id: ThreadId, row: Schema.Int },
-  ClosedDrawer: { id: ThreadId },
-  RanCommand: { id: ThreadId, name: CommandName },
-  PickedMention: { id: ThreadId, label: Schema.NonEmptyString, target: ChipTarget },
+  HighlightedDrawerRow: { id: ThreadId, row: Schema.Int, trigger: Trigger.cases.Open },
+  ClosedDrawer: { id: ThreadId, trigger: Trigger.cases.Open },
+  RanCommand: {
+    id: ThreadId,
+    name: CommandName,
+    clicked: Schema.optionalKey(Schema.Literal(true)),
+  },
+  PickedMention: {
+    id: ThreadId,
+    label: Schema.NonEmptyString,
+    target: ChipTarget,
+    clicked: Schema.optionalKey(Schema.Literal(true)),
+  },
   ChangedModelMenu: { id: ThreadId, open: Schema.Boolean },
   AddedImages: { id: ThreadId, images: PickedImages },
   UploadedImage: { id: ThreadId, key: ImageKey, attachment: InputAttachment },
@@ -90,6 +104,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
   SavedSubmission: { id: ThreadId, inputId: InputId },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
+  EchoedDraft: { id: ThreadId, inputId: InputId },
   RejectedDraft: {
     id: ThreadId,
     inputId: InputId,
@@ -177,6 +192,8 @@ export const AppModel = Schema.Struct({
   threadMenuOpenings: Schema.Natural,
   threadActionFailure: Schema.NullOr(ThreadActionFailure),
   threadRename: Schema.NullOr(InlineRename),
+  threadChanges: Schema.Array(ThreadChange),
+  threadChangeSequence: Schema.Natural,
   draggingFiles: Schema.Boolean,
   drafts: Schema.Record(Schema.String, ThreadDraft),
   unsavedDrafts: Schema.Array(ThreadId),
@@ -229,6 +246,8 @@ export const initialModel = (
   threadMenuOpenings: 0,
   threadActionFailure: null,
   threadRename: null,
+  threadChanges: [],
+  threadChangeSequence: 0,
   draggingFiles: false,
   drafts,
   unsavedDrafts: [],

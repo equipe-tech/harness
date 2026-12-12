@@ -16,6 +16,14 @@ const searched = (inputValue: string) =>
 
 const picked = (value: string) => ComboboxEvents.Picked({ value, reason: 'item-press' })
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
+
+const restored = ChipEditor({
+  value: { text: 'Hello', mentions: [] },
+  readOnly: false,
+  acceptsImages: false,
+  autofocus: true,
+})
+
 const action = HtmlLocator.role('option', { name: /^Name new branch:/ })
 
 const composer = () =>
@@ -61,6 +69,8 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     .childEmit(Combobox, 'branch', ComboboxEvents.RequestedClose({ reason: 'escape-key' }))
     .keydown(draft, 'Enter')
     .expectExact(CreateThread)
+    .expect(HtmlLocator.role('status', { name: 'Pending user message' }))
+    .toHaveText('Hello')
 
   expect(view.pending.at(-1)?.command.args).toHaveProperty('checkout', {
     _tag: 'NewWorktree',
@@ -69,6 +79,7 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
 
   view
     .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+    .expectMount(restored)
     .childEmit(Combobox, 'branch', opened)
     .childEmit(Combobox, 'branch', searched('feature/Login'))
     .expect(action)
@@ -85,6 +96,7 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
 
   view
     .fail(CreateThread, new WorkspaceError({ reason: 'BranchNameConflict' }))
+    .expectMount(restored)
     .expect(HtmlLocator.role('combobox', { name: 'Choose branch: feature/Login' }))
     .toExist()
     .childEmit(Combobox, 'branch', opened)

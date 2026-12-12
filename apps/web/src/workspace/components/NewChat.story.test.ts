@@ -66,7 +66,9 @@ test('opens the created chat after a model pick while the chat is created', () =
 
   story.resolve(CreateThread, id)
 
-  story.emitted(NewChatEvents.Created({ id }))
+  story.emitted(
+    NewChatEvents.Created({ id, pending: { inputId: InputId.make('input'), text: 'Hello' } }),
+  )
 
   expect(story.model).toMatchObject({ sending: false, settings: null })
 })
@@ -228,6 +230,38 @@ const failedCreate = (story: ReturnType<typeof startedChat>, newInputId: string)
 
   return args
 }
+
+test('rejects a folder pick after the path changes while the next list is pending', () => {
+  const story = startedChat(checkout)
+    .send(NewChatMessage.RequestedOpenMenu({ menu: 'Project' }))
+    .send(NewChatMessage.EditedMenuSearch({ menu: 'Project', text: '/code/' }))
+    .loaded('folders', [
+      { path: '/code/old', name: 'old', git: true, branch: 'main', added: false },
+    ])
+    .send(NewChatMessage.EditedMenuSearch({ menu: 'Project', text: '/code/new' }))
+    .keepPending('folders')
+    .send(NewChatMessage.PickedProject({ value: 'folder:/code/old' }))
+
+  story.expectNone()
+
+  expect(story.model).toMatchObject({ open: 'Project', search: '/code/new', project: null })
+})
+
+const typedCommand = (text: string) =>
+  NewChatMessage.EditedDraft({
+    message: { text, mentions: [] },
+    caret: { start: text.length, end: text.length },
+  })
+
+test('ignores an outdated command selection after the last character changed the query', () => {
+  const story = startedChat(checkout)
+    .send(typedCommand('/mo'))
+    .loaded('skills', [])
+    .send(typedCommand('/mox'))
+    .send(NewChatMessage.RanCommand({ name: 'model' }))
+
+  expect(story.model).toMatchObject({ message: { text: '/mox' }, open: null })
+})
 
 test('creates the chat with the exact text and a fresh input ID when only its spaces change', () => {
   const story = startedChat(checkout)

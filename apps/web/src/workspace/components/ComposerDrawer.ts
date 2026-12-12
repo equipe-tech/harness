@@ -1,10 +1,29 @@
 import type { ProviderName } from '@harness/contracts/provider-account'
+import { Effect, Equal, Schema, Stream } from 'effect'
+import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { icon, providerIcon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
-import type { Trigger, TriggerCharacter } from '../composer-trigger.ts'
+import type { OpenTrigger, Trigger, TriggerCharacter } from '../composer-trigger.ts'
+
+const visibleDrawerLines = 9
+
+const RevealDrawerRow = Mount.make(
+  'RevealDrawerRow',
+  { args: { active: Schema.Int } },
+  (list: HTMLElement, _args, changes) =>
+    Stream.runForEach(changes, ({ active }) =>
+      Effect.sync(() => {
+        if (active === 0) {
+          list.scrollTop = 0
+        } else {
+          list.querySelector('[data-highlighted]')?.scrollIntoView({ block: 'nearest' })
+        }
+      }),
+    ).pipe(Effect.as(Component.noop)),
+)
 
 export type DrawerRow<M> = {
   readonly key: string
@@ -24,18 +43,24 @@ type DrawerGroup<M> = {
 export type DrawerContent<M> = {
   readonly groups: ReadonlyArray<DrawerGroup<M>>
   readonly empty: string
+  readonly status?: string
   readonly searching?: boolean
 }
 
 type DrawerTable<M> = Readonly<Record<TriggerCharacter, (query: string) => DrawerContent<M>>>
 
 type DrawerMessages<M> = {
+  readonly clicked: (choice: M) => M
   readonly highlighted: (row: number) => M
   readonly closed: M
 }
 
 export type Drawer<M> = DrawerContent<M> &
-  DrawerMessages<M> & { readonly active: number; readonly character: TriggerCharacter }
+  DrawerMessages<M> & {
+    readonly rows: ReadonlyArray<DrawerRow<M>>
+    readonly active: number
+    readonly character: TriggerCharacter
+  }
 
 type KeyPress = { readonly key: string; readonly shift: boolean }
 
@@ -48,21 +73,43 @@ export type FieldDrawer<M> = {
 export const openDrawer = <M>(
   trigger: Trigger,
   table: DrawerTable<M>,
-  messages: DrawerMessages<M>,
-): Drawer<M> | undefined =>
-  trigger._tag === 'Open'
-    ? {
-        ...table[trigger.character](trigger.query),
-        ...messages,
-        active: trigger.active,
-        character: trigger.character,
-      }
-    : undefined
+  actions: (trigger: OpenTrigger) => DrawerMessages<M>,
+): Drawer<M> | undefined => {
+  if (trigger._tag !== 'Open') {
+    return undefined
+  }
 
-const rowsOf = <M>(drawer: Drawer<M>) => drawer.groups.flatMap(({ rows }) => rows)
+  const { character, active, query } = trigger
+  const messages = actions(trigger)
+  const content = table[character](query)
+  const rows = content.groups.flatMap((group) => group.rows)
+  const index = active < 0 ? rows.length + active : active
+  const filesPending = character === '@' && content.searching === true
 
-const activeIndex = <M>(drawer: Drawer<M>) =>
-  Math.max(0, Math.min(drawer.active, rowsOf(drawer).length - 1))
+  return {
+    ...content,
+    character,
+    rows,
+    active: Math.max(0, Math.min(index, rows.length - 1)),
+    ...messages,
+    highlighted: filesPending
+      ? (row) => messages.highlighted(row - rows.length)
+      : messages.highlighted,
+  }
+}
+
+export const hasDrawerChoice = <M>(
+  drawer: Drawer<M> | undefined,
+  choice: M & { readonly clicked?: true },
+) => {
+  if (drawer === undefined) {
+    return false
+  }
+
+  return choice.clicked
+    ? drawer.rows.some(({ picked }) => Equal.equals(drawer.clicked(picked), choice))
+    : Equal.equals(drawer.rows[drawer.active]?.picked, choice)
+}
 
 const steps = new Map([
   ['ArrowDown', 1],
@@ -71,14 +118,10 @@ const steps = new Map([
 
 const choices = new Set(['Enter', 'Tab'])
 
-const chosenRow = <M>(drawer: Drawer<M>, { key, shift }: KeyPress) =>
-  choices.has(key) && !shift ? rowsOf(drawer)[activeIndex(drawer)] : undefined
-
 const pressedKey =
   <M>(drawer: Drawer<M>) =>
   (press: KeyPress): M | undefined => {
-    const rows = rowsOf(drawer)
-    const active = activeIndex(drawer)
+    const { rows, active } = drawer
     const step = steps.get(press.key)
 
     if (press.key === 'Escape') {
@@ -89,27 +132,26 @@ const pressedKey =
       return drawer.highlighted((active + step + rows.length) % rows.length)
     }
 
-    const waits =
-      drawer.searching === true && rows.length === 0 && choices.has(press.key) && !press.shift
+    if (press.shift || !choices.has(press.key)) {
+      return undefined
+    }
 
-    return chosenRow(drawer, press)?.picked ?? (waits ? drawer.highlighted(active) : undefined)
+    return rows[active]?.picked ?? (drawer.searching ? drawer.highlighted(active) : undefined)
   }
 
 const listId = <M>(h: Html.H<M>) => h.id('composer-drawer')
 
 const rowId = <M>(h: Html.H<M>, index: number) => h.id('composer-drawer-row', index)
 
-const listed = <M>(drawer: Drawer<M>) => rowsOf(drawer).length > 0
-
 export const fieldDrawer = <M>(h: Html.H<M>, drawer: Drawer<M> | undefined) =>
   drawer && {
-    list: listed(drawer) ? listId(h) : undefined,
-    active: listed(drawer) ? rowId(h, activeIndex(drawer)) : undefined,
+    list: drawer.rows.length > 0 ? listId(h) : undefined,
+    active: drawer.rows.length > 0 ? rowId(h, drawer.active) : undefined,
     pressed: pressedKey(drawer),
   }
 
 const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index: number) => {
-  const active = index === activeIndex(drawer)
+  const active = index === drawer.active
 
   return h.div
     .key(row.key)
@@ -123,7 +165,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
     })
     .on('mousedown', () => drawer.highlighted(index), { preventDefault: true })
     .on('pointermove', () => (active ? undefined : drawer.highlighted(index)))
-    .on('click', () => row.picked)
+    .on('click', () => drawer.clicked(row.picked))
     .children(
       typeof row.icon === 'string'
         ? icon(h, row.icon)
@@ -137,7 +179,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
 export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
   const groups = drawer.groups.filter(({ rows }) => rows.length > 0)
 
-  if (!listed(drawer)) {
+  if (drawer.rows.length === 0) {
     return h.p
       .key('composer-drawer-empty')
       .class('composer-drawer composer-drawer-empty')
@@ -149,7 +191,7 @@ export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
     groups.slice(0, index).reduce((total, { rows }) => total + rows.length, 0),
   )
 
-  return h.div
+  const list = h.div
     .key('composer-drawer')
     .id(listId(h))
     .class('composer-drawer')
@@ -158,18 +200,28 @@ export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
       'aria-label': groups.map(({ label }) => label).join(', '),
       'data-trigger': drawer.character,
     })
-    .children(
-      ...groups.map((group, index) =>
-        h.div
-          .key(group.label)
-          .attrs({ role: 'group', 'aria-labelledby': h.id('composer-drawer-group', index) })
-          .children(
-            h.div
-              .id(h.id('composer-drawer-group', index))
-              .class('menu-group-label')
-              .children(group.label),
-            ...group.rows.map((row, at) => drawerRow(h, drawer, row, (offsets[index] ?? 0) + at)),
-          ),
-      ),
-    )
+
+  const scrolls =
+    drawer.character === '@' && drawer.rows.length + groups.length >= visibleDrawerLines
+
+  return (scrolls ? list.onMount(RevealDrawerRow({ active: drawer.active })) : list).children(
+    drawer.status &&
+      h.div
+        .key('status')
+        .class('composer-drawer-empty')
+        .attr('role', 'status')
+        .children(drawer.status),
+    ...groups.map((group, index) =>
+      h.div
+        .key(group.label)
+        .attrs({ role: 'group', 'aria-labelledby': h.id('composer-drawer-group', index) })
+        .children(
+          h.div
+            .id(h.id('composer-drawer-group', index))
+            .class('menu-group-label')
+            .children(group.label),
+          ...group.rows.map((row, at) => drawerRow(h, drawer, row, (offsets[index] ?? 0) + at)),
+        ),
+    ),
+  )
 }

@@ -10,7 +10,7 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { Command } from 'effect/ui'
 import type { View } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
@@ -25,6 +25,7 @@ import type { DraftImage, ImageKey } from '../attachment-draft.ts'
 import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
+import { RecentUploads } from '../services/RecentUploads.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { chipEditor } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
@@ -72,6 +73,7 @@ export class UploadImage extends Command.Service<UploadImage>()('workspace/Uploa
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
+      const uploads = yield* RecentUploads
 
       return Effect.fnUntraced(function* ({ file }) {
         const name = yield* Schema.decodeUnknownEffect(AttachmentName)(file.name).pipe(
@@ -80,12 +82,16 @@ export class UploadImage extends Command.Service<UploadImage>()('workspace/Uploa
 
         const bytes = yield* HtmlFiles.readAsBytes(file).pipe(Effect.mapError(workspaceFailure))
 
-        return yield* client
+        const attachment = yield* client
           .UploadAttachment({ name, mediaType: file.type, bytes })
           .pipe(Effect.mapError(workspaceFailure))
+
+        yield* uploads.remember({ attachment, bytes })
+
+        return attachment
       })
     }),
-  )
+  ).pipe(Layer.provide(RecentUploads.layer))
 }
 
 type IconName = Parameters<typeof icon>[1]

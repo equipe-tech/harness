@@ -1852,7 +1852,8 @@ textarea:focus-visible {
     opacity: 1;
   }
 }
-.message-user {
+.message-user,
+.message-pending {
   align-self: end;
   max-width: min(100%, 560px);
   padding: var(--space-3) var(--space-4);
@@ -1860,6 +1861,9 @@ textarea:focus-visible {
   background: var(--control-secondary);
   white-space: pre-wrap;
   line-height: 1.55;
+}
+.message-pending {
+  color: var(--ink-text-muted);
 }
 .mention-chip {
   max-width: 100%;
@@ -2759,6 +2763,7 @@ textarea:focus-visible {
 }
 .message-field {
   position: relative;
+  display: block;
   max-height: min(240px, 40dvh);
   overflow-y: auto;
   padding: calc(var(--space-3) - var(--space-1-5) / 2) var(--space-4)

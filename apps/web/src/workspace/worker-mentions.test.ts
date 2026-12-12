@@ -81,7 +81,19 @@ test('lists the matching workers under Agents after Files with provider, status,
   })
 })
 
-test('shows every worker for an empty query and keeps the Files line while files are searched', () => {
+test('filters local workers during debounce and ignores stale file matches until the search settles', () => {
+  expect([
+    shown(AsyncResult.initial(), 'AUD').rows.map((row) => row[2]),
+    shown(AsyncResult.initial(true), '').rows.map((row) => row[2]),
+    shown(AsyncResult.success(['old.ts'], { waiting: true }), 'quo').rows.map((row) => row[2]),
+  ]).toEqual([
+    ['Audit rounding'],
+    ['Quote reopen test', 'Audit rounding', 'Quota report'],
+    ['Quote reopen test', 'Quota report'],
+  ])
+})
+
+test('shows every worker for an empty query and keeps file status when no workers match', () => {
   expect([
     shown(AsyncResult.success([]), '').rows.map(([label, icon, name, description]) => [
       label,
@@ -89,7 +101,8 @@ test('shows every worker for an empty query and keeps the Files line while files
       name,
       description,
     ]),
-    shown(AsyncResult.initial(true), 'quo'),
+    shown(AsyncResult.initial(true), 'zz'),
+    shown(AsyncResult.initial(), 'q'.repeat(257)),
     shown(AsyncResult.success([]), 'zz'),
     shown(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })), 'audit'),
     shown(AsyncResult.success([]), 'zz', []).empty,
@@ -105,6 +118,7 @@ test('shows every worker for an empty query and keeps the Files line while files
       ['Agents', { provider: 'Codex' }, 'Quota report', 'Worker of this thread, done'],
     ],
     { rows: [], empty: 'Searching files…', searching: true },
+    { rows: [], empty: 'The path is too long to search', searching: undefined },
     { rows: [], empty: 'No matching file or agent', searching: undefined },
     {
       rows: [
