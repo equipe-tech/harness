@@ -21,7 +21,11 @@ type Queries = {
 const openedThread = (queries: Queries, id: ThreadId | null) => ({
   selected: id,
   hoveredThread: null,
-  previousThread: shownThread(queries.thread),
+  previousThread: (previous: ThreadId | null) => {
+    const current = shownThread(queries.thread)
+
+    return current === null || current === id ? previous : current
+  },
   archiveRecovery: null,
   panelOpen: false,
   composing: false,

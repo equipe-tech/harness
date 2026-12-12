@@ -195,6 +195,62 @@ test('shows saved work while acknowledging it is still pending', async () => {
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+const hoverRow = (name: string) =>
+  Locator.make(name, (root) =>
+    Locator.tag('li')
+      .all(root)
+      .filter((row) => HtmlLocator.role('button', { name }).all(row).length > 0),
+  )
+
+test('skips a passing hover and releases the next speculative watch while still hovered', async () => {
+  const skipped = { ...snapshot, id: ThreadId.make('passing'), title: 'Passing' }
+  const held = { ...snapshot, id: ThreadId.make('held'), title: 'Held' }
+
+  await Effect.gen(function* () {
+    const watches: Array<ThreadId> = []
+    const released = yield* Deferred.make<void>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [snapshot, skipped, held], preview: false }),
+        watchThread: (thread) =>
+          Stream.suspend(() => {
+            watches.push(thread)
+
+            return thread === held.id
+              ? liveValue(held).pipe(Stream.ensuring(Deferred.succeed(released, undefined)))
+              : liveValue(thread === id ? snapshot : skipped)
+          }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.fire(hoverRow(skipped.title), 'pointerenter', { pointerType: 'mouse' })
+
+    yield* TestClock.adjust('80 millis')
+
+    yield* play.fire(hoverRow(skipped.title), 'pointerleave', { pointerType: 'mouse' })
+
+    yield* play.fire(hoverRow(held.title), 'pointerenter', { pointerType: 'mouse' })
+
+    yield* TestClock.adjust('80 millis')
+
+    expect(watches).toEqual([id])
+
+    yield* TestClock.adjust('1 second')
+
+    expect(watches).toEqual([id, held.id])
+    expect(yield* Deferred.isDone(released)).toBe(false)
+
+    yield* TestClock.adjust('15 seconds')
+
+    expect(yield* Deferred.isDone(released)).toBe(true)
+    expect(watches).toEqual([id, held.id])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('opens the prepared successor before archive completes without reading it ahead of the user', async () => {
   const other: ThreadDetail = {
     ...snapshot,
@@ -233,13 +289,7 @@ test('opens the prepared successor before archive completes without reading it a
 
     yield* play.expect(transcript).toHaveText(answer)
 
-    const selectedRow = Locator.make('current thread row', (root) =>
-      Locator.tag('li')
-        .all(root)
-        .filter((row) => Locator.attr('aria-current', 'true').all(row).length > 0),
-    )
-
-    yield* play.fire(selectedRow, 'pointerenter', { pointerType: 'mouse' })
+    yield* play.fire(hoverRow(snapshot.title), 'pointerenter', { pointerType: 'mouse' })
 
     yield* TestClock.adjust('1 second')
 
@@ -257,7 +307,15 @@ test('opens the prepared successor before archive completes without reading it a
 
     yield* Deferred.succeed(result, { _tag: 'None' })
 
-    yield* TestClock.adjust('20 seconds')
+    yield* TestClock.adjust('10 seconds')
+
+    yield* play.click(Locator.inside(sidebar, HtmlLocator.role('button', { name: other.title })))
+
+    yield* TestClock.adjust('1 second')
+
+    expect(yield* Deferred.isDone(released)).toBe(false)
+
+    yield* TestClock.adjust('5 seconds')
 
     yield* play.expect(transcript).toHaveText('Ready.')
 
