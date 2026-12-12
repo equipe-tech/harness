@@ -392,7 +392,7 @@ Unlike a branch switch, a suggested rename uses the [command launch gate](../../
 
 The sidebar thread menu copies the path and branch from `GetThreadLocation`, renames, pins, marks unread, opens the folder on the server machine, archives, and deletes a coordinator. Pinned threads lead their project. `MarkThreadUnread` resets the read sequence to zero. See [ADR-0047](adr/0047-name-and-remove-projects-and-organize-threads.md).
 
-The browser overlays [pending edits](../../apps/web/src/workspace/thread-changes.ts) in request order. Renames, pins, unpins and unread marks appear immediately. Rename and pin writes queue separately per thread. The browser drops edits as live data reflects them. A refusal or timeout does not undo a newer edit. [Archive](#a-thread-archive) also manages selection and Undo.
+The browser overlays [pending edits](../../apps/web/src/workspace/thread-changes.ts) in request order. Renames, pins, unpins and unread marks appear immediately. Rename and pin writes queue separately per thread. A matching snapshot retires an overlay, but a different title does not confirm a rename. Overlays expire after 30 seconds in flight or five seconds after acknowledgment. The browser keeps the command until its reply so it can report a late refusal without undoing a newer edit. [Archive](#a-thread-archive) also manages selection and Undo.
 
 Confirming [deletion](#a-thread-deletion) hides the row from the sidebar and keyboard navigation until the workspace removes it, without a timeout. A refusal removes the pending change. On `DeletionChanged` the browser fetches a new report and requires confirmation again.
 

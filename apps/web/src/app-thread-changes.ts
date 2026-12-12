@@ -16,6 +16,9 @@ import {
 } from './workspace/thread-changes.ts'
 import type { ThreadChange } from './workspace/thread-changes.ts'
 
+const retiredOverlay = (change: ThreadChange): ReadonlyArray<ThreadChange> =>
+  change.sending && change.edit._tag !== 'Delete' ? [{ ...change, overlay: false }] : []
+
 const expiredThreadChange = AppDef.update('ExpiredThreadChange', ($, { sequence, sending }) => {
   const changes = $.model.threadChanges
 
@@ -27,11 +30,13 @@ const expiredThreadChange = AppDef.update('ExpiredThreadChange', ($, { sequence,
     return $.model
   }
 
-  const remaining = changes.filter(
-    (change) => change.sequence >= sequence || !sameThreadField(change, expired),
-  )
-
-  return $.evolve({ threadChanges: withoutThreadChange(remaining, expired) })
+  return $.evolve({
+    threadChanges: changes.flatMap((change) =>
+      change.sequence <= sequence && sameThreadField(change, expired)
+        ? retiredOverlay(change)
+        : [change],
+    ),
+  })
 })
 
 type Scope = Pick<Parameters<typeof expiredThreadChange>[0], 'model' | 'props' | 'queries'>
@@ -52,7 +57,7 @@ export const clearedThreadChanges = (scope: Scope, id: ThreadId) => {
   const { model } = scope
 
   return {
-    threadChanges: deletedThreadChanges(pending(scope), id),
+    threadChanges: deletedThreadChanges(model.threadChanges, id),
     ...(model.threadMenu?.id === id && { threadMenu: null }),
     ...(model.threadRename?.target === id && { threadRename: null }),
     ...(model.threadActionFailure?.id === id && { threadActionFailure: null }),
@@ -82,28 +87,32 @@ export const threadChangeSubscriptions = (scope: Scope) => {
 
   const outstanding = pending(scope)
 
-  return changes.map((change) =>
-    outstanding.includes(change)
-      ? change.edit._tag !== 'Delete' && expiration(change)
-      : Subscription.make(
-          `reflected-thread-change-${change.sequence}`,
-          Stream.make(AppMessage.ReflectedThreadChange({ sequence: change.sequence })),
-        ),
+  return changes.map(
+    (change) =>
+      change.overlay &&
+      (outstanding.includes(change)
+        ? change.edit._tag !== 'Delete' && expiration(change)
+        : Subscription.make(
+            `reflected-thread-change-${change.sequence}`,
+            Stream.make(AppMessage.ReflectedThreadChange({ sequence: change.sequence })),
+          )),
   )
 }
 
 const settledThreadChange = AppDef.update('SettledThreadChange', ($, { sequence, error }) => {
-  const changes = pending($)
-  const change = changes.find((entry) => entry.sequence === sequence)
+  const changes = $.model.threadChanges
+  const change = changes.find((entry) => entry.sequence === sequence && entry.sending)
 
   if (!change) {
-    return $.evolve({ threadChanges: changes })
+    return $.model
   }
 
   if (error === null) {
+    const visible = change.overlay && pending($).includes(change)
+
     return $.evolve({
-      threadChanges: changes.map((entry) =>
-        entry === change ? { ...entry, sending: false } : entry,
+      threadChanges: changes.flatMap((entry) =>
+        entry !== change ? [entry] : visible ? [{ ...entry, sending: false }] : [],
       ),
     })
   }
@@ -134,7 +143,10 @@ export const threadChangeUpdates = {
   ExpiredThreadChange: expiredThreadChange,
   ReflectedThreadChange: AppDef.update('ReflectedThreadChange', ($, { sequence }) =>
     $.evolve({
-      threadChanges: (changes) => changes.filter((change) => change.sequence !== sequence),
+      threadChanges: (changes) =>
+        changes.flatMap((change) =>
+          change.sequence === sequence ? retiredOverlay(change) : [change],
+        ),
     }),
   ),
 }
