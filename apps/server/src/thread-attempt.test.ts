@@ -196,6 +196,23 @@ test('a queued retry reports a blocked recovery without authorizing another acco
   ])
 })
 
+test('a queued retry stays busy and unaccepted while a question awaits an answer', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { waiting, store, rpc } = yield* setup()
+
+      yield* store.append(waiting, queued)
+
+      const error = yield* Effect.flip(rpc.SubmitThreadInput(retry(waiting)))
+
+      return { error, history: yield* store.read(waiting) }
+    }),
+  )
+
+  expect(result.error.reason).toBe('Busy')
+  expect(result.history.map(({ _tag }) => _tag)).toEqual(['QuestionAsked', 'InputQueued'])
+})
+
 test('a queued follow-up survives cancellation of the older run that never accepted it', async () => {
   const history = await run(
     Effect.gen(function* () {
