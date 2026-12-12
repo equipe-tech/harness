@@ -393,7 +393,13 @@ const execRead = () => {
 const yieldCommand = () => {
   remaining = 1
 
-  const args = { cmd: 'read text', shell: '/bin/sh', login: false, yield_time_ms: 250 }
+  const args = {
+    stream_stdin: true,
+    cmd: 'read text',
+    shell: '/bin/sh',
+    login: false,
+    yield_time_ms: 250,
+  }
 
   messageStart()
 

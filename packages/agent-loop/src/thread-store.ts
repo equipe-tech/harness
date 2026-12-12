@@ -8,6 +8,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 
 import { threadDatabaseWriter } from './thread-database.ts'
+import { runLifecycleTags } from './thread-status.ts'
 
 export class ThreadStoreError extends Data.TaggedError('ThreadStoreError')<{
   readonly operation: 'open' | 'append' | 'read'
@@ -61,7 +62,17 @@ const priorTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progre
 
 const taskIndexes = [workerProgressIndex, ...priorTaskIndexes]
 
-const storeIndexes = ['thread_events_account_binding', workerProgressIndex]
+const storeIndexes = [
+  'thread_events_account_binding',
+  workerProgressIndex,
+  'thread_events_lifecycle',
+]
+
+const lifecycleTags = runLifecycleTags.map((tag) => `'${tag}'`).join(', ')
+
+export const lifecycleEvent = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN (${sql.literal(lifecycleTags)}) ELSE 1 END
+`
 
 export const latestThreadAccount = (
   sql: SqlClient.SqlClient,
@@ -170,6 +181,11 @@ const sqliteStore = (filename: string) =>
             yield* sql`
               CREATE INDEX IF NOT EXISTS thread_events_account_binding
               ON thread_events (thread_id, sequence) WHERE ${accountBinding(sql)}
+            `
+
+            yield* sql`
+              CREATE INDEX IF NOT EXISTS thread_events_lifecycle
+              ON thread_events (thread_id, sequence) WHERE ${lifecycleEvent(sql)}
             `
 
             yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`

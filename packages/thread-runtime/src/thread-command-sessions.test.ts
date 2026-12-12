@@ -24,7 +24,7 @@ const project = await mkdtemp(join(tmpdir(), 'harness-command-sessions-'))
 const startCommand = () =>
   Stream.make(
     toolCall('exec', 'start-command', {
-      code: 'text((await tools.exec_command({ shell: "/bin/sh", login: false, cmd: "read text", yield_time_ms: 250 })).session_id)',
+      code: 'text((await tools.exec_command({ shell: "/bin/sh", login: false, stream_stdin: true, cmd: "read text", yield_time_ms: 250 })).session_id)',
     }),
     responseEnded('ToolUse'),
   )

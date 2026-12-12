@@ -94,7 +94,7 @@ const commandProvider = (polled: Deferred.Deferred<string>) => {
             'const started = await tools.exec_command({',
             '  shell: "/bin/sh",',
             '  login: false,',
-            '  cmd: \'read text; printf "collected:%s" "$text"\',',
+            '  stream_stdin: true, cmd: \'read text; printf "collected:%s" "$text"\',',
             '  yield_time_ms: 250',
             '});',
             'text(`session ID ${started.session_id}`);',

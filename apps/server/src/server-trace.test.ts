@@ -241,7 +241,13 @@ test('keeps a command process span open until the process exits after its call y
       const sessions = yield* CommandSessions
 
       const started = yield* sessions.exec(
-        { cmd: 'read line; exit 4', shell: '/bin/sh', login: false, yield_time_ms: 250 },
+        {
+          stream_stdin: true,
+          cmd: 'read line; exit 4',
+          shell: '/bin/sh',
+          login: false,
+          yield_time_ms: 250,
+        },
         context,
       )
 

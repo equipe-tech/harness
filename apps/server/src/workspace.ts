@@ -1,12 +1,8 @@
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
-import {
-  projectStopSequence,
-  projectThreadStatus,
-  runLifecycleTags,
-} from '@harness/agent-loop/thread-status'
-import { latestThreadAccount } from '@harness/agent-loop/thread-store'
+import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
+import { latestThreadAccount, lifecycleEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
 import type { Quota } from '@harness/contracts/provider-quota'
@@ -224,16 +220,20 @@ const makeReader = Effect.fnUntraced(function* (
   `
 
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
-  const lifecycle = sql`(NOT json_valid(payload) OR ${tag} IN ${sql.in(runLifecycleTags)})`
+  const lifecycle = lifecycleEvent(sql)
+
+  const lifecycleTable = tables.lifecycleIndex
+    ? sql`thread_events INDEXED BY thread_events_lifecycle`
+    : sql`thread_events`
 
   const latestLifecycle = sql`
-    SELECT sequence FROM thread_events WHERE thread_id = t.id AND ${lifecycle}
+    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = t.id AND ${lifecycle}
     ORDER BY sequence DESC LIMIT 1
   `
 
   const previousRunEnd = sql`
-    SELECT sequence FROM thread_events WHERE thread_id = t.id AND sequence < (${latestLifecycle})
-      AND ${tag} IN ('RunEnded', 'RunCancelled')
+    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = t.id AND sequence < (${latestLifecycle})
+      AND ${lifecycle} AND ${tag} IN ('RunEnded', 'RunCancelled')
     ORDER BY sequence DESC LIMIT 1
   `
 
@@ -242,7 +242,7 @@ const makeReader = Effect.fnUntraced(function* (
     (SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
       THEN ${recordedAt} END FROM thread_events WHERE thread_id = t.id ORDER BY sequence DESC LIMIT 1) AS lastActivityAt,
     (SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', ${recordedAt}, 'data', payload) ORDER BY sequence)
-      FROM thread_events WHERE thread_id = t.id AND sequence > COALESCE((${previousRunEnd}), 0)
+      FROM ${lifecycleTable} WHERE thread_id = t.id AND sequence > COALESCE((${previousRunEnd}), 0)
         AND ${lifecycle}) AS lifecycle
   `
     : sql`NULL AS lastActivityAt, '[]' AS lifecycle`

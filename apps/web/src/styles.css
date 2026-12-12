@@ -296,77 +296,21 @@ textarea:focus-visible {
 .thread-status[data-status='Failed'] {
   color: var(--status-failed);
 }
+.thread-status path {
+  display: none;
+}
 @media (prefers-reduced-motion: no-preference) {
   .thread-status[data-status='Running'] rect {
-    animation-duration: 1.2s;
-    animation-timing-function: step-end;
-    animation-iteration-count: infinite;
-  }
-  .thread-status[data-status='Running'] .band-0 {
-    animation-name: thread-status-band-0;
-  }
-  .thread-status[data-status='Running'] .band-1 {
-    animation-name: thread-status-band-1;
-  }
-  .thread-status[data-status='Running'] .band-2 {
-    animation-name: thread-status-band-2;
-  }
-  .thread-status[data-status='Running'] .band-3 {
-    animation-name: thread-status-band-3;
-  }
-  .thread-status .lag-1 {
-    animation-delay: -1050ms;
-  }
-  .thread-status .lag-2 {
-    animation-delay: -900ms;
-  }
-  .thread-status .lag-3 {
-    animation-delay: -750ms;
-  }
-  .thread-status .lag-4 {
-    animation-delay: -600ms;
-  }
-  .thread-status .lag-5 {
-    animation-delay: -450ms;
-  }
-  .thread-status .lag-6 {
-    animation-delay: -300ms;
-  }
-}
-@keyframes thread-status-band-0 {
-  0%,
-  100% {
     opacity: var(--thread-status-dim);
   }
-  12.5% {
-    opacity: 1;
+  .thread-status[data-status='Running'] path {
+    display: inline;
+    animation: thread-status-frames 1.2s steps(8) infinite;
   }
 }
-@keyframes thread-status-band-1 {
-  0%,
-  87.5% {
-    opacity: var(--thread-status-dim);
-  }
-  25% {
-    opacity: 1;
-  }
-}
-@keyframes thread-status-band-2 {
-  0%,
-  75% {
-    opacity: var(--thread-status-dim);
-  }
-  37.5% {
-    opacity: 1;
-  }
-}
-@keyframes thread-status-band-3 {
-  0%,
-  62.5% {
-    opacity: var(--thread-status-dim);
-  }
-  50% {
-    opacity: 1;
+@keyframes thread-status-frames {
+  to {
+    transform: translateY(-800%);
   }
 }
 

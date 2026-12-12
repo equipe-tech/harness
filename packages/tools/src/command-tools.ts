@@ -57,7 +57,7 @@ export const makeCommandTools = Effect.gen(function* () {
   const exec = defineTool({
     name: 'exec_command',
     description:
-      'Runs a shell command and returns output. If it is still running, pass result.session_id to write_stdin. Background jobs started with & end when the shell exits. Run a long-lived server in its own command session.',
+      'Run a shell command. Use stream_stdin or tty for input. Poll result.session_id with write_stdin. Jobs started with & end when the shell exits.',
     lockMode: 'exclusive',
     yieldOnStop: true,
     outputSchema: CommandOutput,
@@ -81,9 +81,14 @@ export const makeCommandTools = Effect.gen(function* () {
             'Request login-shell startup. Defaults to true, except for the /bin/sh that replaces an unsupported user shell.',
         }),
       ),
+      stream_stdin: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: 'Keep stdin open for write_stdin. Defaults to closed unless tty is true.',
+        }),
+      ),
       tty: Schema.optionalKey(
         Schema.Boolean.annotate({
-          description: 'True allocates a PTY for the command; false or omitted uses plain pipes.',
+          description: 'Allocate a PTY with interactive input. Defaults to false.',
         }),
       ),
       yield_time_ms: Schema.optionalKey(
@@ -112,7 +117,7 @@ export const makeCommandTools = Effect.gen(function* () {
   const write = defineTool({
     name: 'write_stdin',
     description:
-      'Writes characters to a command session. Omit chars or pass an empty string to poll for unread output. Send U+0003 to interrupt a PTY job.',
+      'Write to a session started with stream_stdin or tty. Omit chars to poll any session. Send U+0003 to interrupt a job.',
     lockMode: ({ chars }) => (chars ? 'exclusive' : 'none'),
     yieldOnStop: true,
     outputSchema: CommandOutput,

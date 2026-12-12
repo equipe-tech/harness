@@ -10,6 +10,7 @@ type CommandLaunch = {
   readonly shell?: string
   readonly login?: boolean
   readonly tty?: boolean
+  readonly stream_stdin?: boolean
   readonly ripgrepDirectory: string | undefined
   readonly env: NodeJS.ProcessEnv
 }
@@ -23,7 +24,7 @@ export const exitCode = (exit: CommandExit) =>
 
 type Capture = {
   readonly drained: Promise<void>
-  readonly write: (text: string) => Promise<void>
+  readonly write: (text: string) => Promise<void | ToolFailure>
   readonly close: () => Promise<void>
 }
 
@@ -166,7 +167,12 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
               exit: () => terminalClosed.resolve(),
             },
           })
-        : Bun.spawn(args, { ...options, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+        : Bun.spawn(args, {
+            ...options,
+            stdin: launch.stream_stdin ? 'pipe' : 'ignore',
+            stdout: 'pipe',
+            stderr: 'pipe',
+          })
 
       const terminal = child.terminal
       let capture: Capture
@@ -186,7 +192,7 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
       } else {
         const stdin = child.stdin
 
-        if (!stdin || !child.stdout || !child.stderr) {
+        if (!child.stdout || !child.stderr) {
           child.kill('SIGKILL')
 
           throw new Error('Command pipes were not created.')
@@ -197,6 +203,13 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
 
         capture = {
           write: async (text) => {
+            if (!stdin) {
+              return new ToolFailure({
+                message:
+                  'This session started with stdin disabled. To send input, launch the command with stream_stdin: true or tty: true.',
+              })
+            }
+
             await stdin.write(text)
 
             await stdin.flush()
@@ -204,7 +217,7 @@ export const launchCommand = (launch: CommandLaunch, append: (text: string) => v
           close: async () => {
             await Promise.all([
               Promise.resolve()
-                .then(() => stdin.end())
+                .then(() => stdin?.end())
                 .catch(() => undefined),
               stdout.close(),
               stderr.close(),

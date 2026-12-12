@@ -26,6 +26,7 @@ type ExecCommand = CommandYieldOptions & {
   readonly shell?: string
   readonly login?: boolean
   readonly tty?: boolean
+  readonly stream_stdin?: boolean
 }
 
 type WriteStdin = CommandYieldOptions & {
@@ -123,7 +124,7 @@ const writeInput = (session: Session, chars: string) => {
   const process = session.state.process
 
   const pending = (async () => process.write(chars))().then(
-    () => Result.succeed(undefined),
+    (failure) => (failure ? Result.fail(failure) : Result.succeed(undefined)),
     () => Result.fail(new ToolFailure({ message: `Cannot write to session ${session.id}.` })),
   )
 
