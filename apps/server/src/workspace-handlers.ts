@@ -67,19 +67,23 @@ export const workspaceHandlers = (live: boolean) =>
           UploadAttachment: execution.uploadAttachment,
           GetThreadAttachment: reader.GetThreadAttachment,
           SubmitThreadInput: (request) =>
-            execution.acceptedInput(request).pipe(
-              Effect.flatMap(
-                Option.match({
-                  onSome: Effect.succeed,
-                  onNone: () =>
-                    archive.reopen(request.id).pipe(
-                      Effect.andThen(execution.submit(request)),
-                      Effect.tap(() => folders.restoreThreadProject(request.id)),
-                    ),
-                }),
-              ),
-              Effect.tap(changed(request.id)),
-            ),
+            Effect.gen(function* () {
+              const saved = Option.getOrUndefined(yield* execution.clientReceipt(request))
+
+              if (saved && saved.resume === undefined) {
+                return saved.inputId
+              }
+
+              if (saved?.resume !== 'Queued') {
+                yield* archive.reopen(request.id)
+              }
+
+              const inputId = yield* execution.submit(request)
+
+              yield* folders.restoreThreadProject(request.id)
+
+              return inputId
+            }).pipe(Effect.tap(changed(request.id))),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           CancelThreadInput: ({ id, inputId }) =>

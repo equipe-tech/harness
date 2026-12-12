@@ -158,6 +158,38 @@ test('concurrent retries recover one queued input and echo it before the provide
   expect(result.requests).toHaveLength(1)
 })
 
+test('only a recovered queued input restores a removed project, not a receipt replay', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { id, other, waiting, waitingRun, directory, rpc, store } = yield* setup()
+      const runId = RunId.make('completed')
+
+      yield* rpc.CancelThreadRun({ id: waiting, runId: waitingRun })
+
+      yield* store.appendBatch(other, [
+        queued,
+        { _tag: 'InputAccepted', inputId: queued.inputId, runId },
+        { _tag: 'RunEnded', runId },
+      ])
+
+      yield* store.append(id, queued)
+
+      yield* rpc.RemoveProject({ path: directory })
+
+      yield* rpc.SubmitThreadInput(retry(other))
+
+      const hidden = yield* rpc.ListProjects()
+
+      yield* rpc.SubmitThreadInput(retry(id))
+
+      return { hidden, directory, restored: yield* rpc.ListProjects() }
+    }),
+  )
+
+  expect(result.hidden).toEqual([])
+  expect(result.restored.map(({ path }) => path)).toEqual([result.directory])
+})
+
 test('a queued retry reports a blocked recovery without authorizing another account or reopening an archive', async () => {
   const result = await run(
     Effect.gen(function* () {

@@ -38,9 +38,9 @@ import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
-  acceptedInput,
   cancelledBy,
   clientInputRejection,
+  clientReceipt,
   confirmInput,
   isAnswered,
   joinAttempt,
@@ -76,7 +76,7 @@ export class ThreadExecution extends Context.Service<
       request: SubmitThreadInput,
       mentions?: ReadonlyArray<Mention>,
     ) => Effect.Effect<InputId, WorkspaceError>
-    readonly acceptedInput: (request: SubmitThreadInput) => ReturnType<typeof acceptedInput>
+    readonly clientReceipt: (request: SubmitThreadInput) => ReturnType<typeof clientReceipt>
     readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
     readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
     readonly follow: (request: FollowThread) => Stream.Stream<ThreadOutput, WorkspaceError>
@@ -97,7 +97,7 @@ export class ThreadExecution extends Context.Service<
     uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     validateSubmission: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    acceptedInput: () => Effect.succeed(Option.none()),
+    clientReceipt: () => Effect.succeed(Option.none()),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancelInput: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -439,7 +439,7 @@ export const threadExecutionLayer = <E>(
         changes,
         tail: outputs.tail,
         submit: submitFromClient,
-        acceptedInput: (request) => acceptedInput(database, request, submitFromClient(request)),
+        clientReceipt: (request) => clientReceipt(database, request),
         cancel: tasks.cancel,
         cancelInput: tasks.cancelInput,
         follow,
