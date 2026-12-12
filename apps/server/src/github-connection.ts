@@ -44,6 +44,28 @@ const gitHubPrompt = (lines: ReadonlyArray<string>) => {
     : Option.some(GitHubSignIn.cases.Prompted.make({ url, code }))
 }
 
+const activeLogin = (login: string) => (current: GitHubStatus) =>
+  current._tag === 'SignedIn' && current.ready && current.login === login
+
+export const listForGitHubLogin =
+  <A>(
+    status: Effect.Effect<GitHubStatus, WorkspaceError>,
+    list: (login?: string) => Effect.Effect<A, WorkspaceError>,
+  ) =>
+  (request: { readonly login: string } | undefined) =>
+    request === undefined
+      ? list()
+      : list(request.login).pipe(
+          Effect.tap(() =>
+            status.pipe(
+              Effect.filterOrFail(
+                activeLogin(request.login),
+                () => new WorkspaceError({ reason: 'InvalidAccount' }),
+              ),
+            ),
+          ),
+        )
+
 export class GitHubConnection extends Context.Service<
   GitHubConnection,
   {
@@ -133,10 +155,7 @@ export class GitHubConnection extends Context.Service<
         const verified = (login: string) =>
           status.pipe(
             Effect.retry({ times: 2, schedule: Schedule.spaced('1 second') }),
-            Effect.filterOrFail(
-              (current) => current._tag === 'SignedIn' && current.ready && current.login === login,
-              unavailable,
-            ),
+            Effect.filterOrFail(activeLogin(login), unavailable),
           )
 
         const connect = Stream.callback<GitHubSignIn, WorkspaceError>((queue) =>

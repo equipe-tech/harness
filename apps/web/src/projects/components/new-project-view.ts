@@ -14,12 +14,11 @@ import {
   locationOf,
   nameProblem,
   ownerOf,
-  ownersOf,
-  signedInLogin,
   targetTooLong,
 } from '../new-project-state.ts'
 import type { NewProjectJob, NewProjectModel, NewProjectQueries } from '../new-project-state.ts'
 import { dialogButton, projectDialog } from '../project-dialog.ts'
+import { signedInLogin } from '../project-github.ts'
 import { sentence } from '../repository-list.ts'
 
 type H = Html.H<NewProjectMessage>
@@ -79,9 +78,9 @@ const textField = (
         .on('keydown', enterKey, { preventDefault: true }),
     )
 
-const gitHubSwitch = (h: H, checked: boolean, disabled: boolean) =>
+const gitHubSwitch = (h: H, checked: boolean) =>
   Switch(h, {
-    props: { checked, disabled },
+    props: { checked },
     onToggle: ({ checked: next }) => NewProjectMessage.ToggledGitHub({ checked: next }),
     view: (parts) =>
       parts
@@ -94,24 +93,39 @@ const gitHubSwitch = (h: H, checked: boolean, disabled: boolean) =>
   })
 
 const gitHubControl = (h: H, status: NewProjectQueries['github'], model: NewProjectModel) => {
-  if (!AsyncResult.isSuccess(status)) {
-    return AsyncResult.isFailure(status)
-      ? dialogButton(h, 'secondary', 'Check again', NewProjectMessage.RequestedRefresh())
-      : gitHubSwitch(h, false, true)
+  const toggle = gitHubSwitch(h, model.github !== false)
+
+  if (status.waiting || AsyncResult.isInitial(status)) {
+    return [toggle]
   }
+
+  if (AsyncResult.isFailure(status)) {
+    return [
+      dialogButton(h, 'secondary', 'Check again', NewProjectMessage.RequestedRefresh()),
+      toggle,
+    ]
+  }
+
+  const explicit = model.github !== null && toggle
 
   switch (status.value._tag) {
     case 'Missing':
-      return h.a
-        .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-        .attrs({ href: 'https://cli.github.com', target: '_blank', rel: 'noopener noreferrer' })
-        .children('Install the GitHub CLI')
+      return [
+        h.a
+          .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+          .attrs({ href: 'https://cli.github.com', target: '_blank', rel: 'noopener noreferrer' })
+          .children('Install the GitHub CLI'),
+        explicit,
+      ]
     case 'SignedOut':
-      return dialogButton(h, 'secondary', 'Connect GitHub', NewProjectMessage.ClickedConnect())
+      return [
+        dialogButton(h, 'secondary', 'Connect GitHub', NewProjectMessage.ClickedConnect()),
+        explicit,
+      ]
     case 'SignedIn':
       return status.value.ready
-        ? gitHubSwitch(h, model.github, false)
-        : dialogButton(h, 'secondary', 'Reconnect', NewProjectMessage.ClickedConnect())
+        ? [toggle]
+        : [dialogButton(h, 'secondary', 'Reconnect', NewProjectMessage.ClickedConnect()), explicit]
   }
 }
 
@@ -140,28 +154,52 @@ const visibilityGroup = (h: H, visibility: RepositoryVisibility) =>
 const repositoryRows = (h: H, model: NewProjectModel, queries: NewProjectQueries) => {
   const login = signedInLogin(queries.github)
 
-  if (login === undefined || !model.github) {
+  if (login === undefined || model.github === false) {
     return []
   }
 
+  const account = queries.organizations[0]
+  const organizations = account?.args.login === login ? account.result : AsyncResult.initial()
+
+  if (organizations.waiting || AsyncResult.isInitial(organizations)) {
+    return [
+      formRow(h, {
+        id: 'new-project-owner',
+        label: 'Owner',
+        control: [h.span.attr('role', 'status').children('Checking GitHub…')],
+      }),
+    ]
+  }
+
+  if (AsyncResult.isFailure(organizations)) {
+    return [
+      formRow(h, {
+        id: 'new-project-owner',
+        label: 'Owner',
+        error: 'Could not verify GitHub owners. Try again or turn off Create on GitHub.',
+        control: [
+          dialogButton(h, 'secondary', 'Check again', NewProjectMessage.RequestedRefresh()),
+        ],
+      }),
+    ]
+  }
+
   const owner = ownerOf(model, login, queries.organizations)
+  const owners = [login, ...organizations.value.filter((item) => item !== login)]
 
   return [
     formRow(h, {
       id: 'new-project-owner',
       label: 'Owner',
-      error:
-        owner === undefined && AsyncResult.isSuccess(queries.organizations)
-          ? `${login} can’t use ${model.owner ?? ''}. Choose another owner.`
-          : undefined,
+      error: owner === undefined ? 'Choose an owner for the current GitHub account.' : undefined,
       control: [
         ownerSelect(h, {
           key: 'new-project-owner',
           label: 'Owner',
           mark: false,
           open: model.ownerMenu,
-          value: owner ?? model.owner ?? login,
-          items: ownersOf(login, queries.organizations).map((owner) => ({
+          value: owner ?? '',
+          items: owners.map((owner) => ({
             value: owner,
             label: owner,
           })),
@@ -189,6 +227,7 @@ const nameError = (model: NewProjectModel, queries: NewProjectQueries, host: str
 
   return !targetTooLong(model, queries.defaults) &&
     AsyncResult.isSuccess(target) &&
+    !target.waiting &&
     target.value.exists
     ? `${target.value.shown} already exists on ${host}.`
     : undefined
@@ -199,8 +238,27 @@ const locationError = (model: NewProjectModel, queries: NewProjectQueries) => {
     return 'The location and name are longer than 1,024 characters. Choose a shorter location.'
   }
 
-  return AsyncResult.isFailure(queries.target)
+  return AsyncResult.isFailure(queries.target) && !queries.target.waiting
     ? 'Harness can’t use this location. Choose another folder.'
+    : undefined
+}
+
+const editingStatus = (model: NewProjectModel, github: NewProjectQueries['github']) => {
+  if (model.failure !== null) {
+    return { text: model.failure, alert: true }
+  }
+
+  if (model.github === false) {
+    return undefined
+  }
+
+  if (github.waiting || AsyncResult.isInitial(github)) {
+    return { text: 'Checking GitHub…', alert: false }
+  }
+
+  return AsyncResult.isFailure(github) ||
+    (model.github === true && signedInLogin(github) === undefined)
+    ? { text: 'Connect GitHub or turn off Create on GitHub.', alert: true }
     : undefined
 }
 
@@ -244,12 +302,12 @@ const editingDialog = (h: H, model: NewProjectModel, queries: NewProjectQueries,
         formRow(h, {
           id: 'new-project-github',
           label: 'Create on GitHub',
-          control: [gitHubControl(h, queries.github, model)],
+          control: gitHubControl(h, queries.github, model),
         }),
         ...repositoryRows(h, model, queries),
       ),
     ],
-    status: model.failure === null ? undefined : { text: model.failure, alert: true },
+    status: editingStatus(model, queries.github),
     actions: [
       dialogButton(h, 'ghost', 'Cancel', NewProjectMessage.RequestedClose()),
       dialogButton(

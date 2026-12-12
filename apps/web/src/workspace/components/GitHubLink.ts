@@ -211,7 +211,7 @@ const GitHubLinkNoDeps = Html.component({
         h.span.class('github-link').children(
           previewCard.trigger({
             element: anchor,
-            delay: 350,
+            delay: 120,
             closeDelay: 150,
           }),
           previewCard

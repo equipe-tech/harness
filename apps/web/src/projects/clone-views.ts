@@ -1,31 +1,23 @@
 import type { GitHubRepository } from '@harness/contracts/github-repositories'
-import { Effect, Schema, Stream } from 'effect'
-import { Component, Mount } from 'effect/ui'
+import { Schema } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { makeSelect } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
 import { gitHubMark, icon } from '#components/Icon'
+import { styleLength } from '#components/StyleLength'
 import { styleVariables } from '#components/StyleVariables'
 
 import type { CloneFailure } from './clone-state.ts'
+import { CloneRepositoryWindow } from './components/clone-repository-window.ts'
 import { progressDetail, pushedLabel, repositoryKey, sentence } from './repository-list.ts'
 
 const OwnerSelect = makeSelect({ value: Schema.String })
 
 const ProgressFill = styleVariables('CloneProgressFill')
 
-const RevealOption = Mount.make(
-  'RevealRepositoryOption',
-  { args: { option: Schema.String } },
-  (list: HTMLElement, _args, changes) =>
-    Stream.runForEach(changes, ({ option }) =>
-      Effect.sync(() => {
-        list.querySelector(`#${option}`)?.scrollIntoView({ block: 'nearest' })
-      }),
-    ).pipe(Effect.as(Component.noop)),
-)
+const RepositorySpace = styleLength('RepositorySpace', 'min-block-size')
 
 export const allOwners = ''
 
@@ -53,12 +45,11 @@ export const cloneNotice = <M>(h: Html.H<M>, notice: Notice<M>) =>
 export const listMessage = <M>(
   h: Html.H<M>,
   text: string,
-  options: { readonly alert?: boolean; readonly delayed?: boolean } = {},
+  options: { readonly alert?: boolean } = {},
 ) =>
   h.div
     .class(
       'repository-list repository-message',
-      options.delayed === true && 'repository-message-delayed',
       options.alert === true && 'repository-message-alert',
     )
     .attr('role', options.alert === true ? 'alert' : 'status')
@@ -92,7 +83,9 @@ export const ownerSelect = <M>(h: Html.H<M>, options: OwnerOptions<M>) =>
     key: options.key,
     props: {
       open: options.open,
-      value: options.value,
+      ...(options.items.some((item) => item.value === options.value)
+        ? { value: options.value }
+        : { value: null, placeholder: `Choose ${options.label.toLowerCase()}` }),
       items: options.items,
       id: `${options.key}-select`,
       side: 'bottom',
@@ -146,19 +139,20 @@ const repositoryName = <M>(h: Html.H<M>, repository: Pick<GitHubRepository, 'own
   h.span
     .class('repository-name')
     .children(
-      h.span.class('repository-owner').children(`${repository.owner}/`),
+      h.span.class('repository-owner truncate').children(`${repository.owner}/`),
       h.span.class('repository-repo truncate').children(repository.name),
     )
 
 type RowEvents<M> = {
   readonly selected: (key: string) => M
-  readonly opened: M
+  readonly opened: (key: string) => M
 }
 
 const repositoryRow = <M>(
   h: Html.H<M>,
   repository: GitHubRepository,
   index: number,
+  count: number,
   selected: boolean,
   listedAt: number,
   events: RowEvents<M>,
@@ -166,13 +160,20 @@ const repositoryRow = <M>(
   h.div
     .key(repositoryKey(repository))
     .class('repository-row')
-    .attrs({ role: 'option', 'aria-selected': `${selected}`, id: repositoryOptionId(index) })
+    .attrs({
+      role: 'option',
+      'aria-selected': `${selected}`,
+      'aria-posinset': `${index + 1}`,
+      'aria-setsize': `${count}`,
+      id: repositoryOptionId(index),
+    })
     .on('click', events.selected(repositoryKey(repository)))
-    .on('dblclick', events.opened)
+    .on('dblclick', events.opened(repositoryKey(repository)))
     .children(
       icon(h, repository.private ? 'lock' : 'repository'),
       repositoryName(h, repository),
-      repository.language !== null && h.span.class('repository-meta').children(repository.language),
+      repository.language !== null &&
+        h.span.class('repository-meta repository-language truncate').children(repository.language),
       h.span
         .class('repository-meta repository-updated')
         .children(pushedLabel(repository.pushedAt, listedAt)),
@@ -188,23 +189,52 @@ const repositoryRow = <M>(
 export const repositoryRows = <M>(
   h: Html.H<M>,
   repositories: ReadonlyArray<GitHubRepository>,
-  selected: GitHubRepository | undefined,
+  active: number,
   listedAt: number,
   events: RowEvents<M>,
-) =>
-  h.div
-    .class('repository-list')
-    .attrs({ role: 'listbox', 'aria-label': 'Repositories', id: 'clone-repository-list' })
-    .onMount(
-      RevealOption({
-        option: repositoryOptionId(selected === undefined ? 0 : repositories.indexOf(selected)),
-      }),
-    )
-    .children(
-      repositories.map((repository, index) =>
-        repositoryRow(h, repository, index, repository === selected, listedAt, events),
+  filter: string,
+) => {
+  const count = repositories.length
+
+  const space = (key: string, height: number) =>
+    height > 0 &&
+    h.div
+      .key(key)
+      .attr('aria-hidden', 'true')
+      .onMount(RepositorySpace({ width: height }))
+
+  return CloneRepositoryWindow(h, {
+    key: filter,
+    props: { count, active },
+    view: ({ list, plan }) =>
+      list(
+        h.div
+          .class('repository-list')
+          .attrs({ role: 'listbox', 'aria-label': 'Repositories', id: 'clone-repository-list' }),
+      ).children(
+        space('before', plan.before),
+        plan.items.flatMap((index) => {
+          const repository = repositories[index]
+
+          return repository === undefined
+            ? []
+            : [
+                space(`gap:${index}`, plan.gaps.get(index) ?? 0),
+                h.lazy(
+                  repositoryRow<M>,
+                  repository,
+                  index,
+                  count,
+                  index === active,
+                  listedAt,
+                  events,
+                ),
+              ]
+        }),
+        space('after', plan.after),
       ),
-    )
+  })
+}
 
 type CloneJob = {
   readonly owner: string

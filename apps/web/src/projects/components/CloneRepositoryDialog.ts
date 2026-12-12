@@ -1,5 +1,4 @@
 import { Layer } from 'effect'
-import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -16,42 +15,66 @@ import {
   CloneMessage,
   CloneModel,
   cloneFailureText,
+  cloneJob,
   destinationOf,
   initialClone,
-  isReady,
   movedSelection,
+  repositorySelection,
+  retryJob,
+  shownRepositories,
   usablePath,
-  selectedRepository,
 } from '../clone-state.ts'
 import type { CloneJob, CloneQueries } from '../clone-state.ts'
 import { allOwners } from '../clone-views.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
+import { accountArgs } from '../project-github.ts'
+import { repositoryKey } from '../repository-list.ts'
 import { cloneDialog } from './clone-dialog-view.ts'
 
+type DestinationInput = {
+  readonly model: CloneModel
+  readonly queries: Pick<CloneQueries, 'defaults' | 'repositories'>
+}
+
+const destinationArgs = ({ model, queries }: DestinationInput) => {
+  const { selected } = repositorySelection(model, queries.repositories)
+  const path = destinationOf(model, queries.defaults, selected)
+
+  return selected?.project === null && usablePath(path) ? [{ path, attempt: model.attempt }] : []
+}
+
 const queries = {
-  github: { query: GetGitHubStatus, args: () => ({}) },
+  github: { query: GetGitHubStatus, restore: false as const, args: () => ({}) },
   defaults: { query: GetProjectDefaults, args: () => ({}) },
   repositories: {
-    query: ListGitHubRepositories,
-    args: ({ queries: loaded }: { readonly queries: Pick<CloneQueries, 'github'> }) =>
-      isReady(loaded.github) ? {} : undefined,
-  },
-  target: {
-    query: InspectProjectTarget,
+    queryMany: ListGitHubRepositories,
+    restore: false as const,
     args: ({
       model,
       queries: loaded,
     }: {
       readonly model: CloneModel
-      readonly queries: Pick<CloneQueries, 'defaults' | 'repositories'>
-    }) => {
-      const repository = selectedRepository(model, loaded.repositories)
-      const path = destinationOf(model, loaded.defaults, repository)
+      readonly queries: Pick<CloneQueries, 'github'>
+    }) => (model.stage === 'Choosing' ? accountArgs(loaded.github) : []),
+  },
+  initialTarget: {
+    queryMany: InspectProjectTarget,
+    restore: false as const,
+    args: (input: DestinationInput) => {
+      const { model } = input
 
-      return repository !== undefined && repository.project === null && usablePath(path)
-        ? { path }
-        : undefined
+      if (model.stage === 'Failed' && model.job !== null) {
+        return [{ path: model.job.path, attempt: model.attempt }]
+      }
+
+      return model.path === null ? destinationArgs(input) : []
     },
+  },
+  editedTarget: {
+    queryMany: InspectProjectTarget,
+    restore: false as const,
+    debounce: '60 millis' as const,
+    args: (input: DestinationInput) => (input.model.path === null ? [] : destinationArgs(input)),
   },
 }
 
@@ -64,8 +87,8 @@ const startSignIn = ConnectGitHub.make().pipe(
   }),
 )
 
-const startClone = (job: CloneJob) =>
-  StartClone.make({ owner: job.owner, name: job.name, path: job.path }).pipe(
+const startClone = ({ login, owner, name, path }: CloneJob) =>
+  StartClone.make({ login, owner, name, path }).pipe(
     Command.match({
       onSuccess: (event) => CloneMessage.Progressed({ event }),
       onFailure: ({ reason }) => CloneMessage.FailedClone({ reason }),
@@ -80,32 +103,71 @@ const CloneDef = Html.component({
   queries,
 })
 
+const filteredSelection = (
+  model: CloneModel,
+  repositories: CloneQueries['repositories'],
+  change: Pick<CloneModel, 'search' | 'owner'>,
+) => {
+  const keep =
+    model.selected !== null &&
+    shownRepositories(change, repositories).some(
+      (repository) => repositoryKey(repository) === model.selected,
+    )
+
+  return keep ? change : { ...change, selected: null, path: null }
+}
+
 export const CloneRepositoryDialogNoDeps = CloneDef.make({
   init: () => initialClone,
   update: {
-    PickedOwner: ($, { owner }) =>
-      $.evolve({
-        owner: owner === allOwners ? null : owner,
+    PickedOwner: ($, { owner }) => {
+      if (
+        owner !== allOwners &&
+        !shownRepositories({ owner, search: '' }, $.queries.repositories).length
+      ) {
+        return $.model
+      }
+
+      return $.evolve({
+        ...filteredSelection($.model, $.queries.repositories, {
+          owner: owner === allOwners ? null : owner,
+          search: $.model.search,
+        }),
         ownerMenu: false,
-        selected: null,
-        path: null,
-      }),
+      })
+    },
     ChangedOwnerMenu: ($, { open }) => $.evolve({ ownerMenu: open }),
-    EditedSearch: ($, { search }) => $.evolve({ search, selected: null, path: null }),
+    EditedSearch: ($, { search }) =>
+      $.evolve(
+        filteredSelection($.model, $.queries.repositories, { search, owner: $.model.owner }),
+      ),
     SelectedRepository: ($, { key }) =>
-      key === $.model.selected ? $.model : $.evolve({ selected: key, path: null }),
+      key === $.model.selected ||
+      !shownRepositories($.model, $.queries.repositories).some(
+        (repository) => repositoryKey(repository) === key,
+      )
+        ? $.model
+        : $.evolve({ selected: key, path: null }),
     MovedSelection: ($, { step }) => {
       const selected = movedSelection($.model, $.queries.repositories, step)
 
       return selected === $.model.selected ? $.model : $.evolve({ selected, path: null })
     },
-    EditedPath: ($, { path }) => $.evolve({ path }),
-    RequestedClone: ($) => {
-      const repository = selectedRepository($.model, $.queries.repositories)
-      const path = destinationOf($.model, $.queries.defaults, repository)
-      const { target } = $.queries
+    EditedPath: ($, { path }) => {
+      const { selected } = repositorySelection($.model, $.queries.repositories)
 
-      if ($.model.stage !== 'Choosing' || repository === undefined) {
+      return selected?.project === null && path !== $.model.path
+        ? $.evolve({ path, selected: repositoryKey(selected), attempt: $.model.attempt + 1 })
+        : $.model
+    },
+    RequestedClone: ($, { key }) => {
+      const { selected: repository } = repositorySelection($.model, $.queries.repositories)
+
+      if (
+        $.model.stage !== 'Choosing' ||
+        repository === undefined ||
+        (key !== undefined && key !== repositoryKey(repository))
+      ) {
         return $.model
       }
 
@@ -115,28 +177,32 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
         return $.emit(ProjectDialogEvents.Added({ project: { name, path: project } }))
       }
 
-      if (
-        !usablePath(path) ||
-        !AsyncResult.isSuccess(target) ||
-        target.waiting ||
-        target.value.exists
-      ) {
-        return $.model
-      }
+      const job = cloneJob($.model, $.queries, repository)
 
-      const job = {
-        owner: repository.owner,
-        name: repository.name,
-        path,
-        shown: target.value.shown,
-      }
-
-      return $.evolve({ stage: 'Cloning', job, step: null, failure: null }).run(startClone(job))
-    },
-    RetriedClone: ($) =>
-      $.model.job === null
+      return job === undefined
         ? $.model
-        : $.evolve({ stage: 'Cloning', step: null, failure: null }).run(startClone($.model.job)),
+        : $.evolve({
+            stage: 'Cloning',
+            attempt: $.model.attempt + 1,
+            job,
+            step: null,
+            failure: null,
+          }).run(startClone(job))
+    },
+    RequestedTargetCheck: ($) =>
+      $.model.stage === 'Cloning' ? $.model : $.evolve({ attempt: $.model.attempt + 1 }),
+    RetriedClone: ($) => {
+      const job = retryJob($.model, $.queries)
+
+      return job === undefined
+        ? $.model
+        : $.evolve({
+            stage: 'Cloning',
+            attempt: $.model.attempt + 1,
+            step: null,
+            failure: null,
+          }).run(startClone(job))
+    },
     Progressed: ($, { event }) => {
       switch (event._tag) {
         case 'Cloning':
@@ -157,13 +223,20 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
           return $.emit(ProjectDialogEvents.Added({ project: event.project }))
       }
     },
-    FailedClone: ($, { reason }) =>
-      $.model.stage === 'Cloning'
-        ? $.evolve({
-            stage: 'Failed',
-            failure: { message: cloneFailureText(reason), left: null },
-          })
-        : $.model,
+    FailedClone: ($, { reason }) => {
+      if ($.model.stage !== 'Cloning') {
+        return $.model
+      }
+
+      const failed = $.evolve({
+        stage: 'Failed',
+        failure: { message: cloneFailureText(reason), left: null },
+      })
+
+      return reason === 'InvalidAccount'
+        ? failed.run(RefreshGitHub.make().pipe(Command.asNoop))
+        : failed
+    },
     CancelledClone: ($) =>
       $.evolve({ stage: 'Choosing', job: null, step: null }).run(Command.interrupt(StartClone)),
     ReturnedToList: ($) => $.evolve({ stage: 'Choosing', job: null, step: null, failure: null }),

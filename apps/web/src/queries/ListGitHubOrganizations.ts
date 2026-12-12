@@ -9,10 +9,11 @@ import { WorkspaceClient, workspaceFailure } from '../workspace/services/Workspa
 export class ListGitHubOrganizations extends Query.Service<ListGitHubOrganizations>()(
   'projects/ListGitHubOrganizations',
   {
-    args: { login: Schema.String },
+    args: { login: Schema.NonEmptyString },
     success: GitHubOrganizations,
     error: WorkspaceError,
-    staleTime: '5 minutes',
+    staleTime: 0,
+    idleTimeToLive: 0,
     tags: [ConnectionsTag],
   },
 ) {
@@ -20,7 +21,8 @@ export class ListGitHubOrganizations extends Query.Service<ListGitHubOrganizatio
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return () => client.ListGitHubOrganizations().pipe(Effect.mapError(workspaceFailure))
+      return (request) =>
+        client.ListGitHubOrganizations(request).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }

@@ -11,6 +11,7 @@ export class GetGitHubStatus extends Query.Service<GetGitHubStatus>()('settings/
   success: GitHubStatus,
   error: WorkspaceError,
   staleTime: 0,
+  idleTimeToLive: 0,
   tags: [ConnectionsTag],
 }) {
   static readonly layer = this.toLayer(

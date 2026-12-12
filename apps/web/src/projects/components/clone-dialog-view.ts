@@ -1,5 +1,5 @@
 import type { GitHubStatus } from '@harness/contracts/github-connection'
-import type { GitHubRepository, GitHubRepositoryList } from '@harness/contracts/github-repositories'
+import type { GitHubRepository } from '@harness/contracts/github-repositories'
 import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
 
@@ -8,11 +8,12 @@ import { icon } from '#components/Icon'
 
 import {
   CloneMessage,
+  cloneJob,
+  cloneTarget,
   destinationOf,
+  repositorySelection,
+  retryJob,
   tooLongPath,
-  usablePath,
-  selectedRepository,
-  shownRepositories,
 } from '../clone-state.ts'
 import type { CloneModel, CloneQueries } from '../clone-state.ts'
 import {
@@ -27,6 +28,7 @@ import {
   repositoryRows,
 } from '../clone-views.ts'
 import { dialogButton, projectDialog } from '../project-dialog.ts'
+import { signedInLogin } from '../project-github.ts'
 import { repositoryOwners } from '../repository-list.ts'
 
 type H = Html.H<CloneMessage>
@@ -46,19 +48,26 @@ const searchKey = ({ key, composing }: { readonly key: string; readonly composin
     case 'ArrowUp':
       return CloneMessage.MovedSelection({ step: -1 })
     case 'Enter':
-      return CloneMessage.RequestedClone()
+      return CloneMessage.RequestedClone({})
     default:
       return undefined
   }
 }
 
+const rowEvents = {
+  selected: (key: string) => CloneMessage.SelectedRepository({ key }),
+  opened: (key: string) => CloneMessage.RequestedClone({ key }),
+}
+
+type Selection = ReturnType<typeof repositorySelection>
+
 const repositoryList = (
   h: H,
   model: CloneModel,
-  repositories: CloneQueries['repositories'],
-  selected: GitHubRepository | undefined,
+  repositories: CloneQueries['repositories'][number]['result'] | undefined,
+  { shown, active }: Selection,
 ) => {
-  if (AsyncResult.isFailure(repositories)) {
+  if (repositories !== undefined && AsyncResult.isFailure(repositories) && !repositories.waiting) {
     return cloneNotice(h, {
       title: 'Couldn’t load repositories',
       text: 'GitHub didn’t return your repositories.',
@@ -66,11 +75,9 @@ const repositoryList = (
     })
   }
 
-  if (!AsyncResult.isSuccess(repositories)) {
-    return listMessage(h, 'Loading repositories…', { delayed: true })
+  if (repositories === undefined || !AsyncResult.isSuccess(repositories) || repositories.waiting) {
+    return listMessage(h, 'Loading repositories…')
   }
-
-  const shown = shownRepositories(model, repositories)
 
   if (shown.length === 0) {
     return listMessage(
@@ -81,10 +88,14 @@ const repositoryList = (
     )
   }
 
-  return repositoryRows(h, shown, selected, repositories.value.listedAt, {
-    selected: (key) => CloneMessage.SelectedRepository({ key }),
-    opened: CloneMessage.RequestedClone(),
-  })
+  return repositoryRows(
+    h,
+    shown,
+    active,
+    repositories.value.listedAt,
+    rowEvents,
+    `${model.owner ?? ''}/${model.search}`,
+  )
 }
 
 const destinationProblem = ({
@@ -120,8 +131,9 @@ const destination = (
 
   const path = destinationOf(model, queries.defaults, repository)
   const tooLong = tooLongPath(path)
-  const taken = !tooLong && AsyncResult.isSuccess(queries.target) && queries.target.value.exists
-  const unreadable = !tooLong && AsyncResult.isFailure(queries.target)
+  const target = cloneTarget(queries)
+  const taken = !target.waiting && AsyncResult.isSuccess(target) && target.value.exists
+  const unreadable = !target.waiting && AsyncResult.isFailure(target)
   const problem = destinationProblem({ tooLong, taken, unreadable })
 
   return [
@@ -134,11 +146,18 @@ const destination = (
           icon(h, 'folder'),
           h.input
             .class('path-input')
-            .attrs({ 'aria-labelledby': 'clone-to', spellcheck: 'false', autocomplete: 'off' })
+            .attrs({
+              'aria-labelledby': 'clone-to',
+              size: '1',
+              spellcheck: 'false',
+              autocomplete: 'off',
+            })
             .value(path ?? '')
             .on('input', ({ value }) => CloneMessage.EditedPath({ path: value })),
         ),
-      h.span.class('clone-machine').children(icon(h, 'screen'), h.span.children(host)),
+      h.span
+        .class('clone-machine')
+        .children(icon(h, 'screen'), h.span.class('truncate').children(host)),
     ),
     problem !== undefined && h.p.class('clone-error').attr('role', 'alert').children(problem),
   ]
@@ -148,13 +167,17 @@ const readyBody = (
   h: H,
   model: CloneModel,
   queries: CloneQueries,
-  list: AsyncResult.AsyncResult<GitHubRepositoryList, unknown>,
+  selection: Selection,
   login: string,
   host: string,
 ) => {
-  const selected = selectedRepository(model, queries.repositories)
-  const shown = shownRepositories(model, queries.repositories)
-  const owners = AsyncResult.isSuccess(list) ? repositoryOwners(list.value.repositories, login) : []
+  const { active, selected } = selection
+  const list = queries.repositories[0]?.result
+
+  const owners =
+    list !== undefined && AsyncResult.isSuccess(list) && !list.waiting
+      ? repositoryOwners(list.value.repositories, login)
+      : []
 
   return [
     h.div.class('clone-toolbar').children(
@@ -177,28 +200,29 @@ const readyBody = (
           .class('clone-search-input')
           .attrs({
             'aria-label': 'Search repositories',
+            size: '1',
             placeholder: 'Search repositories',
             spellcheck: 'false',
             autocomplete: 'off',
             'aria-controls': 'clone-repository-list',
             'aria-activedescendant':
-              selected === undefined ? undefined : repositoryOptionId(shown.indexOf(selected)),
+              selected === undefined ? undefined : repositoryOptionId(active),
           })
           .value(model.search)
           .on('input', ({ value }) => CloneMessage.EditedSearch({ search: value }))
           .on('keydown', searchKey, { preventDefault: true }),
       ),
     ),
-    repositoryList(h, model, queries.repositories, selected),
+    repositoryList(h, model, list, selection),
     ...(selected === undefined ? [] : destination(h, model, queries, selected, host)),
   ]
 }
 
 const statusBody = (h: H, status: CloneQueries['github'], host: string) => {
-  if (!AsyncResult.isSuccess(status)) {
-    return AsyncResult.isFailure(status)
+  if (!AsyncResult.isSuccess(status) || status.waiting) {
+    return AsyncResult.isFailure(status) && !status.waiting
       ? listMessage(h, 'Could not read the GitHub sign-in', { alert: true })
-      : listMessage(h, 'Checking sign-in…', { delayed: true })
+      : listMessage(h, 'Checking sign-in…')
   }
 
   return gitHubState(h, status.value, host)
@@ -229,29 +253,36 @@ const gitHubState = (h: H, status: GitHubStatus, host: string) => {
   }
 }
 
-const primaryAction = (h: H, model: CloneModel, queries: CloneQueries) => {
-  const repository = selectedRepository(model, queries.repositories)
-
+const primaryAction = (
+  h: H,
+  model: CloneModel,
+  queries: CloneQueries,
+  repository: GitHubRepository | undefined,
+) => {
   if (repository?.project !== null && repository !== undefined) {
-    return dialogButton(h, 'primary', 'Open project', CloneMessage.RequestedClone())
+    return dialogButton(h, 'primary', 'Open project', CloneMessage.RequestedClone({}))
   }
-
-  const free =
-    usablePath(destinationOf(model, queries.defaults, repository)) &&
-    AsyncResult.isSuccess(queries.target) &&
-    !queries.target.waiting &&
-    !queries.target.value.exists
 
   return dialogButton(
     h,
     'primary',
     'Clone and add project',
-    CloneMessage.RequestedClone(),
-    repository === undefined || !free,
+    CloneMessage.RequestedClone({}),
+    cloneJob(model, queries, repository) === undefined,
   )
 }
 
-const jobDialog = (h: H, model: CloneModel, host: string) => {
+const recheckFolder = (h: H, queries: CloneQueries) => {
+  const target = cloneTarget(queries)
+
+  return (
+    !target.waiting &&
+    (AsyncResult.isFailure(target) || (AsyncResult.isSuccess(target) && target.value.exists)) &&
+    dialogButton(h, 'secondary', 'Recheck folder', CloneMessage.RequestedTargetCheck())
+  )
+}
+
+const jobDialog = (h: H, model: CloneModel, queries: CloneQueries, host: string) => {
   const job = model.job
 
   if (job === null) {
@@ -262,6 +293,7 @@ const jobDialog = (h: H, model: CloneModel, host: string) => {
 
   return projectDialog(h, {
     key: 'clone-repository',
+    viewportClass: 'clone-viewport',
     title,
     description,
     closed: cloning ? undefined : CloneMessage.RequestedClose(),
@@ -271,7 +303,14 @@ const jobDialog = (h: H, model: CloneModel, host: string) => {
       ? [dialogButton(h, 'ghost', 'Cancel clone', CloneMessage.CancelledClone())]
       : [
           dialogButton(h, 'ghost', 'Back', CloneMessage.ReturnedToList()),
-          dialogButton(h, 'primary', 'Try again', CloneMessage.RetriedClone()),
+          recheckFolder(h, queries),
+          dialogButton(
+            h,
+            'primary',
+            'Try again',
+            CloneMessage.RetriedClone(),
+            retryJob(model, queries) === undefined,
+          ),
         ],
   })
 }
@@ -282,30 +321,34 @@ export const cloneDialog = (h: H, model: CloneModel, queries: CloneQueries) => {
     : 'this machine'
 
   if (model.stage !== 'Choosing') {
-    return jobDialog(h, model, host)
+    return jobDialog(h, model, queries, host)
   }
 
   const status = queries.github
 
-  const login =
-    AsyncResult.isSuccess(status) && status.value._tag === 'SignedIn' && status.value.ready
-      ? status.value.login
-      : undefined
+  const login = signedInLogin(status)
+  const list = queries.repositories[0]?.result
+  const verified = list !== undefined && AsyncResult.isSuccess(list) && !list.waiting
+  const selection = repositorySelection(model, queries.repositories)
 
   return projectDialog(h, {
     key: 'clone-repository',
+    viewportClass: 'clone-viewport',
     title,
     description,
     closed: CloneMessage.RequestedClose(),
     body:
       login === undefined
         ? [statusBody(h, status, host)]
-        : readyBody(h, model, queries, queries.repositories, login, host),
+        : readyBody(h, model, queries, selection, login, host),
     status:
-      login === undefined ? undefined : { text: `Signed in to GitHub as ${login}`, alert: false },
+      login === undefined || !verified
+        ? undefined
+        : { text: `Signed in to GitHub as ${login}`, alert: false },
     actions: [
       dialogButton(h, 'ghost', 'Cancel', CloneMessage.RequestedClose()),
-      primaryAction(h, model, queries),
+      recheckFolder(h, queries),
+      primaryAction(h, model, queries, selection.selected),
     ],
   })
 }

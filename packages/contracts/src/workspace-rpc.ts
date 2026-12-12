@@ -300,6 +300,8 @@ const UploadAttachment = Rpc.make('UploadAttachment', {
 
 export const WorkspaceUploadRpc = RpcGroup.make(UploadAttachment).middleware(WorkspaceAccess)
 
+const GitHubListRequest = Schema.UndefinedOr(Schema.Struct({ login: Schema.NonEmptyString }))
+
 export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetThread', {
     payload: { id: ThreadId },
@@ -338,8 +340,16 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('MakeDefaultAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('GetGitHubStatus', { success: GitHubStatus, error: WorkspaceError }),
-  Rpc.make('ListGitHubRepositories', { success: GitHubRepositoryList, error: WorkspaceError }),
-  Rpc.make('ListGitHubOrganizations', { success: GitHubOrganizations, error: WorkspaceError }),
+  Rpc.make('ListGitHubRepositories', {
+    payload: GitHubListRequest,
+    success: GitHubRepositoryList,
+    error: WorkspaceError,
+  }),
+  Rpc.make('ListGitHubOrganizations', {
+    payload: GitHubListRequest,
+    success: GitHubOrganizations,
+    error: WorkspaceError,
+  }),
   Rpc.make('GetThreadGitHubRemote', {
     payload: { id: ThreadId },
     success: Schema.NullOr(GitHubRemote),

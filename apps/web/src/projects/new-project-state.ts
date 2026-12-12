@@ -12,9 +12,12 @@ import type { ProjectDefaults, ProjectTarget } from '@harness/contracts/workspac
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
+import type { Component } from 'effect/ui'
 
+import type { ListGitHubOrganizations } from '../queries/ListGitHubOrganizations.ts'
 import { SignInPrompt } from '../settings/components/SignInDialog.ts'
-import { folderOf } from './project-paths.ts'
+import { signedInLogin } from './project-github.ts'
+import { availableTarget, folderOf } from './project-paths.ts'
 
 const Reason = WorkspaceError.fields.reason
 
@@ -61,11 +64,12 @@ export type NewProjectJob = typeof NewProjectJob.Type
 export const NewProjectModel = Schema.Struct({
   name: Schema.String,
   location: Schema.NullOr(Schema.String),
-  github: Schema.Boolean,
+  github: Schema.NullOr(Schema.Boolean),
   owner: Schema.NullOr(Schema.String),
   ownerMenu: Schema.Boolean,
   visibility: RepositoryVisibility,
   stage: Schema.Literals(['Editing', 'Creating', 'Refused', 'Unadded']),
+  attempt: Schema.Natural,
   adding: Schema.Boolean,
   job: Schema.NullOr(NewProjectJob),
   step: Schema.Literals(['Folder', 'GitHub', 'Project']),
@@ -79,14 +83,9 @@ export type NewProjectModel = typeof NewProjectModel.Type
 export type NewProjectQueries = {
   readonly github: AsyncResult.AsyncResult<GitHubStatus, WorkspaceError>
   readonly defaults: AsyncResult.AsyncResult<ProjectDefaults, WorkspaceError>
-  readonly organizations: AsyncResult.AsyncResult<ReadonlyArray<string>, WorkspaceError>
+  readonly organizations: ReadonlyArray<Component.KeyedEntry<typeof ListGitHubOrganizations>>
   readonly target: AsyncResult.AsyncResult<ProjectTarget, WorkspaceError>
 }
-
-export const signedInLogin = (github: NewProjectQueries['github']) =>
-  AsyncResult.isSuccess(github) && github.value._tag === 'SignedIn' && github.value.ready
-    ? github.value.login
-    : undefined
 
 export const locationOf = (
   model: Pick<NewProjectModel, 'location'>,
@@ -117,7 +116,11 @@ export const targetOf = (
 ) => {
   const target = joinedTarget(model, defaults)
 
-  return target !== undefined && isFolderPath(target) ? target : undefined
+  return target !== undefined &&
+    isFolderPath(target) &&
+    !(model.location === null && defaults.waiting)
+    ? target
+    : undefined
 }
 
 export const targetTooLong = (
@@ -129,27 +132,41 @@ export const targetTooLong = (
   return target !== undefined && !isFolderPath(target)
 }
 
-export const ownersOf = (login: string, organizations: NewProjectQueries['organizations']) => [
-  login,
-  ...(AsyncResult.isSuccess(organizations)
-    ? organizations.value.filter((owner) => owner !== login)
-    : []),
-]
-
 export const ownerOf = (
   model: Pick<NewProjectModel, 'owner'>,
   login: string,
-  organizations: NewProjectQueries['organizations'],
-) =>
-  model.owner === null || ownersOf(login, organizations).includes(model.owner)
-    ? (model.owner ?? login)
-    : undefined
+  accounts: NewProjectQueries['organizations'],
+) => {
+  const account = accounts[0]
+
+  if (
+    account?.args.login !== login ||
+    !AsyncResult.isSuccess(account.result) ||
+    account.result.waiting
+  ) {
+    return undefined
+  }
+
+  if (model.owner === null || model.owner === login) {
+    return login
+  }
+
+  return account.result.value.includes(model.owner) ? model.owner : undefined
+}
 
 const repositoryTarget = (model: NewProjectModel, queries: NewProjectQueries) => {
+  if (model.github === false) {
+    return null
+  }
+
+  if (!AsyncResult.isSuccess(queries.github) || queries.github.waiting) {
+    return undefined
+  }
+
   const login = signedInLogin(queries.github)
 
-  if (!model.github || login === undefined) {
-    return null
+  if (login === undefined) {
+    return model.github === null ? null : undefined
   }
 
   const owner = ownerOf(model, login, queries.organizations)
@@ -162,14 +179,13 @@ export const creationJob = (
   queries: NewProjectQueries,
 ): NewProjectJob | undefined => {
   const location = locationOf(model, queries.defaults)
-  const { target } = queries
+  const target = availableTarget(queries.target)
 
   if (
     targetOf(model, queries.defaults) === undefined ||
     location === undefined ||
-    !AsyncResult.isSuccess(target) ||
-    target.waiting ||
-    target.value.exists
+    target === undefined ||
+    model.signIn !== null
   ) {
     return undefined
   }
@@ -184,7 +200,7 @@ export const creationJob = (
     name: model.name.trim(),
     location: location.trim(),
     github,
-    shown: target.value.shown,
+    shown: target.shown,
     path: null,
   }
 }
@@ -205,11 +221,12 @@ export const creationFailureText = (reason: WorkspaceError['reason']) => {
 export const initialNewProject: NewProjectModel = {
   name: '',
   location: null,
-  github: true,
+  github: null,
   owner: null,
   ownerMenu: false,
   visibility: 'Private',
   stage: 'Editing',
+  attempt: 0,
   adding: false,
   job: null,
   step: 'Folder',

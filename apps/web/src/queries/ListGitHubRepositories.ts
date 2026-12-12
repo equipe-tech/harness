@@ -1,6 +1,6 @@
 import { GitHubRepositoryList } from '@harness/contracts/github-repositories'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Effect, Schema } from 'effect'
 import { Query } from 'effect/ui'
 
 import { ConnectionsTag } from '../settings/github-connection.ts'
@@ -10,10 +10,11 @@ import { WorkspaceClient, workspaceFailure } from '../workspace/services/Workspa
 export class ListGitHubRepositories extends Query.Service<ListGitHubRepositories>()(
   'projects/ListGitHubRepositories',
   {
-    args: {},
+    args: { login: Schema.NonEmptyString },
     success: GitHubRepositoryList,
     error: WorkspaceError,
-    staleTime: '1 minute',
+    staleTime: 0,
+    idleTimeToLive: 0,
     tags: [ConnectionsTag, ProjectsTag],
   },
 ) {
@@ -21,7 +22,8 @@ export class ListGitHubRepositories extends Query.Service<ListGitHubRepositories
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return () => client.ListGitHubRepositories().pipe(Effect.mapError(workspaceFailure))
+      return (request) =>
+        client.ListGitHubRepositories(request).pipe(Effect.mapError(workspaceFailure))
     }),
   )
 }

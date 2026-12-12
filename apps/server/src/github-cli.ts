@@ -1,26 +1,40 @@
-import { Effect, Option, Stream } from 'effect'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Effect, Option, Schema, Stream } from 'effect'
+import type { Redacted } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { unavailable } from './workspace-unavailable.ts'
 
 export const gitHubHost = 'github.com'
 
+const nonInteractive = {
+  GH_PROMPT_DISABLED: '1',
+  GH_NO_UPDATE_NOTIFIER: '1',
+  GIT_TERMINAL_PROMPT: '0',
+}
+
 export const gh = (
   command: string,
   args: ReadonlyArray<string>,
   output: 'stdout' | 'stderr',
-  options: { readonly processGroup?: boolean } = {},
+  options: {
+    readonly processGroup?: boolean
+    readonly token?: Redacted.Redacted<string> | undefined
+  } = {},
 ) =>
   ChildProcess.make(command, [...args], {
     extendEnv: true,
-    env: { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GIT_TERMINAL_PROMPT: '0' },
+    env:
+      options.token === undefined
+        ? nonInteractive
+        : { ...nonInteractive, GH_HOST: gitHubHost, GH_TOKEN: options.token, GH_DEBUG: '' },
     stdin: 'ignore',
     ...(output === 'stdout' ? { stderr: 'ignore' } : { stdout: 'ignore' }),
     detached: options.processGroup === true,
     killSignal: 'SIGKILL',
   })
 
-export const gitHubApi = (command: string) =>
+export const gitHubApi = (command: string, token?: Redacted.Redacted<string>) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
 
@@ -43,6 +57,7 @@ export const gitHubApi = (command: string) =>
               ...fields.flatMap((field) => ['-f', field]),
             ],
             'stdout',
+            { token },
           ),
         )
 
@@ -60,6 +75,50 @@ export const gitHubApi = (command: string) =>
         }),
       )
   })
+
+const decodeToken = Schema.decodeOption(
+  Schema.RedactedFromValue(Schema.Trim.check(Schema.isPattern(/^[!-~]+$/u)), {
+    disallowEncode: true,
+  }),
+)
+
+const decodeUser = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Struct({ login: Schema.NonEmptyString })),
+)
+
+const invalidAccount = () => new WorkspaceError({ reason: 'InvalidAccount' })
+
+export const gitHubSession = (command: string, login?: string) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+
+    const child = yield* spawner.spawn(
+      gh(command, ['auth', 'token', '--hostname', gitHubHost], 'stdout'),
+    )
+
+    const token = decodeToken(yield* Stream.mkString(child.stdout.pipe(Stream.decodeText())))
+    const code = yield* child.exitCode
+
+    if (code !== 0 || Option.isNone(token)) {
+      return yield* invalidAccount()
+    }
+
+    const api = yield* gitHubApi(command, token.value)
+
+    if (login !== undefined) {
+      const user = yield* api('user', [], decodeUser)
+
+      if (user.login !== login) {
+        return yield* invalidAccount()
+      }
+    }
+
+    return { api, token: token.value }
+  }).pipe(
+    Effect.scoped,
+    Effect.catchTag('PlatformError', () => Effect.fail(unavailable())),
+    Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(unavailable()) }),
+  )
 
 const remoteRepository =
   /^(?:(?:https?|ssh|git):\/\/(?:[^@/\s]+@)?github\.com(?::\d+)?\/|(?:[^@/:\s]+@)?github\.com:)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/u

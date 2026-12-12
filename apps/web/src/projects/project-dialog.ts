@@ -13,6 +13,7 @@ export const ProjectDialogEvents = UiSchema.TaggedEnum({
 
 type ProjectDialog<M, R> = {
   readonly key: string
+  readonly viewportClass?: string
   readonly title: string
   readonly description?: string
   readonly closed: M | undefined
@@ -49,7 +50,7 @@ export const projectDialog = <M, R = never>(h: Html.H<M>, frame: ProjectDialog<M
       h.div.class('dialog-host').children(
         dialog.portal(h.div)?.children(
           dialog.backdrop(h.div.class('dialog-backdrop')),
-          dialog.viewport(h.div.class('dialog-viewport')).children(
+          dialog.viewport(h.div.class('dialog-viewport', frame.viewportClass)).children(
             dialog.popup(h.div.class('dialog project-dialog')).children(
               h.div
                 .class('dialog-header')
