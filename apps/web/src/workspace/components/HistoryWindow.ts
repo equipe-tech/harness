@@ -314,7 +314,9 @@ const TrackHistory = Mount.makeStream(
                 }),
           )
 
-          render()
+          if (model.height > 0) {
+            render()
+          }
         }
 
         const reveal = (event: Event) => {
@@ -377,6 +379,10 @@ const TrackHistory = Mount.makeStream(
 
             rows = rowsOf(list, args.indices)
 
+            if (model.height === 0) {
+              focused()
+            }
+
             spaceRows(rows, plan)
 
             resizes?.disconnect()
@@ -404,6 +410,12 @@ const TrackHistory = Mount.makeStream(
     ),
 )
 
+const RememberSteps = Mount.makeStream(
+  'RememberSteps',
+  { args: { indices: Indices }, beforeCommit: true },
+  (_node, _initial, changes) => Stream.map(changes, ({ indices }) => indices),
+)
+
 export const HistoryWindow = Html.component({
   name: 'HistoryWindow',
   props: HistoryWindowProps,
@@ -423,15 +435,19 @@ export const HistoryWindow = Html.component({
 
     return {
       indices,
-      list: p.part(['div', 'nav'], (element) =>
-        small
-          ? element
-          : element.onMount(
-              TrackHistory({ ...p.props, indices }).pipe(
-                Mount.map((visible) => HistoryWindowMessage.ChangedWindow({ indices: visible })),
-              ),
-            ),
-      ),
+      list: p.part(['div', 'nav'], (element) => {
+        if (small && !p.props.candidates?.length) {
+          return element
+        }
+
+        const track = small ? RememberSteps({ indices }) : TrackHistory({ ...p.props, indices })
+
+        return element.onMount(
+          track.pipe(
+            Mount.map((visible) => HistoryWindowMessage.ChangedWindow({ indices: visible })),
+          ),
+        )
+      }),
     }
   },
 })

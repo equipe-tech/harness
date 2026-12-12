@@ -69,6 +69,32 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
   expect(await waitFor(page, 'previous() && aligned() && dash.ariaCurrent === "true"')).toBe(true)
 })
 
+test('keeps the focused thought when an append starts windowing the 49th step', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>Append</title><body data-count="48" data-middle>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate('window.list = document.querySelector(".work-steps-full")')
+
+  expect(
+    await waitFor(page, 'list.childElementCount === 48 && list.querySelector(".thought-fold")'),
+  ).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.fold = list.querySelector('.thought-fold')
+    fold.focus({ preventScroll: true })
+    document.querySelector('#append').click()
+  })()`)
+
+  expect(
+    await waitFor(page, 'list.textContent.includes("Step 49") && list.childElementCount < 49'),
+  ).toBe(true)
+
+  expect(await page.evaluate('document.activeElement === fold')).toBe(true)
+})
+
 test('removes virtual gaps and set positions when the full list shrinks to 48 steps', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
 

@@ -64,14 +64,25 @@ const fixtureProps = Schema.Struct({
   completed: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
+  middle: Schema.Boolean,
   tall: Schema.Boolean,
 })
 
-const thoughtStep = (index: number): WorkStep => ({
+const thoughtStep = (index: number, long: boolean): WorkStep => ({
   _tag: 'Thought',
   sequence: 602 + index,
-  text: `Step ${index + 1}` + '\nMore detail'.repeat(index % 50 === 0 ? 8 : 0),
+  text: `Step ${index + 1}` + '\nMore detail'.repeat(long ? 8 : 0),
 })
+
+const stepAt = (index: number, props: typeof fixtureProps.Type) => {
+  if (props.middle) {
+    return thoughtStep(index, index === 24)
+  }
+
+  return props.thoughts && index % 10 === 0
+    ? thoughtStep(index, index % 50 === 0)
+    : readStep(602 + index, `file-${index}.ts`)
+}
 
 const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail => ({
   id: ThreadId.make('history'),
@@ -95,11 +106,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
       startedAt: null,
       finishedAt: null,
       open: !props.completed,
-      steps: Array.from({ length: count }, (_, index) =>
-        props.thoughts && index % 10 === 0
-          ? thoughtStep(index)
-          : readStep(602 + index, `file-${index}.ts`),
-      ),
+      steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
     },
   ],
 })
@@ -163,6 +170,7 @@ Effect.gen(function* () {
       completed: document.body.hasAttribute('data-completed'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),
+      middle: document.body.hasAttribute('data-middle'),
       tall: document.body.hasAttribute('data-tall'),
     },
     document.body,
