@@ -119,7 +119,9 @@ export const restoredDrafts = (
         ...blankDraft,
         message,
         submission:
-          submitted === undefined ? null : { input: submitted, stopSequence: stopSequence ?? null },
+          submitted === undefined
+            ? null
+            : { input: submitted, stopSequence: stopSequence ?? null, restored: true as const },
       },
     ]),
   )

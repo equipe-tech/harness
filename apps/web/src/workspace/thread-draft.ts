@@ -29,6 +29,7 @@ export const submittedMessage = (
 const DraftSubmission = Schema.Struct({
   input: SubmitThreadInput,
   stopSequence: Schema.NullOr(ThreadSequence),
+  restored: Schema.optionalKey(Schema.Literal(true)),
 })
 
 export type DraftSubmission = typeof DraftSubmission.Type

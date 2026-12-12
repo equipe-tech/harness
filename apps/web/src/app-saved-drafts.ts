@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import { sameMentions } from '@harness/contracts/mention'
 import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -18,10 +19,12 @@ import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { clearedThreadChanges } from './app-thread-changes.ts'
 import { hasSendableContent } from './workspace/attachment-draft.ts'
+import { withoutChips } from './workspace/chip-text.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission } from './workspace/draft-submission.ts'
+import { submittedMentions } from './workspace/image-chips.ts'
 import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
 import type { SavedDraft } from './workspace/saved-drafts.ts'
 import { blankDraft, echoedInput, pendingMessage } from './workspace/thread-draft.ts'
@@ -133,6 +136,17 @@ const sameInput = Schema.toEquivalence(SubmitThreadInput)
 const unchangedDraft = (draft: ThreadDraft, input: SubmitThreadInput) => {
   if (input.continuation) {
     return !hasSendableContent({ text: draft.message.text, images: draft.images })
+  }
+
+  if (draft.submission?.restored && draft.images.length === 0) {
+    const saved = withoutChips(
+      { text: input.text, mentions: input.mentions ?? [] },
+      (target) => target._tag === 'Image',
+    )
+
+    return (
+      draft.message.text === saved.text && sameMentions(submittedMentions(draft), saved.mentions)
+    )
   }
 
   const current = draftSubmission(

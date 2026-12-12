@@ -230,6 +230,58 @@ const stopped = threadDetail({
   lastActivityAt: null,
 })
 
+test('a matching echo clears only the restored form of a message sent with images', () => {
+  const inputId = InputId.make('with-image')
+
+  const submitted = {
+    id,
+    inputId,
+    text: 'Open calibration.png@src/app.ts',
+    attachmentIds: [imageAttachment.id],
+    mentions: [
+      { start: 5, end: 20, target: { _tag: 'Image' as const, attachmentId: imageAttachment.id } },
+      { start: 20, end: 31, target: file },
+    ],
+  }
+
+  const reloaded = () =>
+    Story.start(AppNoDeps, {
+      selected: id,
+      initialDrafts: [{ thread: id, message: restored, submitted }],
+    })
+      .loaded('workspace', { preview: false, threads: [stopped] })
+      .loaded('thread', stopped)
+
+  const settle = (story: ReturnType<typeof reloaded>) =>
+    story
+      .loaded('thread', {
+        ...stopped,
+        timeline: [
+          {
+            _tag: 'Message',
+            role: 'User',
+            sequence: 1,
+            sentAt: null,
+            inputId,
+            text: submitted.text,
+            attachments: [imageAttachment],
+          },
+        ],
+      })
+      .subscription(`echo-${id}-${inputId}`, AppMessage.EchoedDraft({ id, inputId }))
+
+  const original = settle(reloaded())
+  const edited = { text: restored.text, mentions: [] }
+
+  const changed = settle(
+    reloaded().send(AppMessage.EditedDraft({ id, message: edited, caret: null })),
+  )
+
+  expect(savedArgs(original)).toEqual([{ thread: id, message: emptyMessage }])
+  expect(original.model.drafts[id]?.message).toEqual(emptyMessage)
+  expect(savedArgs(changed)).toEqual([{ thread: id, message: edited }])
+})
+
 test('does not autosave blank text over a continuation when its submission save fails', () => {
   const story = Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', { preview: false, threads: [stopped] })
