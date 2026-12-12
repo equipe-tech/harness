@@ -2,11 +2,16 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadFrame, ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Redacted, Stream } from 'effect'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 
-import { applyThreadFrame, WorkspaceWatch, workspaceWatches } from './WorkspaceClient.ts'
+import {
+  applyThreadFrame,
+  ThreadWatch,
+  WorkspaceWatch,
+  workspaceWatches,
+} from './WorkspaceClient.ts'
 
 const row: ThreadSummary = {
   id: ThreadId.make('frame-thread'),
@@ -47,6 +52,69 @@ test('a detail replaces the entire previous thread and a streaming frame can cle
 
   expect(applyThreadFrame(held, { _tag: 'Detail', thread: replacement })).toEqual(replacement)
   expect(applyThreadFrame(held, { _tag: 'Streaming', from: 0, text: '' })).toEqual(thread)
+})
+
+test('the authenticated watch opts into read metadata and keeps the timeline across status changes', async () => {
+  const done: ThreadDetail = {
+    ...thread,
+    status: 'Done',
+    timeline: [{ _tag: 'Message', sequence: 1, role: 'Assistant', text: 'Saved', sentAt: null }],
+  }
+
+  const protocol = Layer.effect(
+    RpcClient.Protocol,
+    RpcClient.Protocol.make((write) =>
+      Effect.succeed({
+        codecFor: RpcSerialization.json.codecFor,
+        supportsAck: false,
+        supportsTransferables: false,
+        send: (clientId, request) => {
+          if (request._tag !== 'Request' || request.tag !== 'WatchThread') {
+            return Effect.void
+          }
+
+          const headers = Object.fromEntries(request.headers)
+
+          expect(headers.authorization).toBe('Bearer fixture')
+          expect(headers['x-harness-thread-metadata']).toBe('1')
+
+          return write(clientId, {
+            _tag: 'Chunk',
+            requestId: request.id,
+            values: [
+              { _tag: 'Detail', thread: done },
+              { _tag: 'Metadata', id: thread.id, sequence: 1, status: 'Idle' },
+              { _tag: 'Metadata', id: thread.id, sequence: 1, status: 'Done' },
+            ],
+          })
+        },
+      }),
+    ),
+  )
+
+  const received = await ThreadWatch.use((watch) =>
+    watch(thread.id).pipe(Stream.take(3), Stream.runCollect),
+  ).pipe(
+    Effect.provide(
+      workspaceWatches(protocol, { token: () => Redacted.make('fixture'), lock: () => undefined }),
+    ),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(received).toEqual([done, { ...done, status: 'Idle' }, done])
+  expect(received[1]?.timeline).toBe(received[0]?.timeline)
+})
+
+test('metadata cannot replace a different thread, newer detail or active run', () => {
+  const frame: ThreadFrame = { _tag: 'Metadata', id: thread.id, sequence: 1, status: 'Idle' }
+  const other: ThreadDetail = { ...thread, id: ThreadId.make('other'), status: 'Done' }
+  const newer: ThreadDetail = { ...thread, sequence: 2, status: 'Done' }
+
+  expect(applyThreadFrame(undefined, frame)).toBeUndefined()
+  expect(applyThreadFrame(other, frame)).toBe(other)
+  expect(applyThreadFrame(newer, frame)).toBe(newer)
+  expect(applyThreadFrame(thread, frame)).toBe(thread)
 })
 
 test('emits the replacement workspace after the watch reconnects', async () => {

@@ -219,6 +219,84 @@ test('shares one read for a burst of hints across subscribers', async () => {
   expect(result).toEqual({ left: updated, right: updated, reads: 2 })
 })
 
+test('thread and project commands interrupt pacing and consume pending background hints', async () => {
+  const result = await Effect.gen(function* () {
+    const workspace = yield* fixture()
+    const pull = yield* Stream.toPull(workspace.watch)
+
+    yield* pull
+
+    workspace.changes.publish(anotherThread, 'Durable')
+
+    yield* TestClock.adjust('1 millis')
+
+    workspace.save('Running')
+
+    workspace.changes.publish(thread.id, 'Interactive')
+
+    yield* TestClock.adjust('1 millis')
+
+    const first = yield* Effect.forkChild(pull, { startImmediately: true })
+    const command = first.pollUnsafe()
+
+    workspace.save('Done')
+
+    workspace.changes.publishWorkspace()
+
+    yield* TestClock.adjust('1 millis')
+
+    const second = yield* Effect.forkChild(pull, { startImmediately: true })
+    const project = second.pollUnsafe()
+
+    yield* TestClock.adjust('250 millis')
+
+    return { command, project, reads: workspace.reads() }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    command: Exit.succeed([{ threads: [{ ...thread, status: 'Running' }], preview: false }]),
+    project: Exit.succeed([{ threads: [{ ...thread, status: 'Done' }], preview: false }]),
+    reads: 3,
+  })
+})
+
+test('acknowledging a done thread clears its badge immediately and other reads leave the list alone', async () => {
+  const result = await Effect.gen(function* () {
+    const workspace = yield* fixture()
+
+    workspace.save('Done')
+
+    const pull = yield* Stream.toPull(workspace.watch)
+
+    yield* pull
+
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    workspace.changes.publish(anotherThread, 'Read')
+
+    yield* TestClock.adjust('1 millis')
+
+    workspace.save('Idle')
+
+    workspace.changes.publish(thread.id, 'Read')
+
+    yield* TestClock.adjust('1 millis')
+
+    const cleared = next.pollUnsafe()
+
+    workspace.changes.publish(thread.id, 'Read')
+
+    yield* TestClock.adjust('250 millis')
+
+    return { cleared, reads: workspace.reads() }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    cleared: Exit.succeed([{ threads: [thread], preview: false }]),
+    reads: 2,
+  })
+})
+
 test('replays the current list to a new subscriber without another read', async () => {
   const result = await Effect.gen(function* () {
     const workspace = yield* fixture()

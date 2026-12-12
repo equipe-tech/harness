@@ -60,6 +60,7 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0056](adr/0056-resume-the-coordinator-on-worker-questions.md) | A worker question resumes the coordinator without waiting for other workers | Accepted |
 | [0057](adr/0057-recover-from-committed-response-decisions.md) | Live runs and recovery use the same committed response decision | Accepted |
 | [0058](adr/0058-bind-deletion-to-reviewed-work.md) | Deletion confirms a specific revision of the thread histories and worktree | Accepted |
+| [0059](adr/0059-send-read-status-separately-from-thread-detail.md) | A read status change can reach the browser without resending the timeline | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018.
 
@@ -130,13 +131,17 @@ The server orders the stream. Each execution reports its committed events and te
 
 ### A browser run
 
-1. The browser uploads each image through `UploadAttachment` as soon as the user adds it with the + button, a paste, or a drop over the chat area. It sends input for a saved thread after every upload finishes. Input needs text or at least one image. The browser sends the exact text it holds. A retry reuses the input ID of the last send only when the text, attachment IDs, and mentions are the same.
-2. The server rejects an unknown thread or returns a saved receipt before it takes the shared thread lock. It then loads the thread's saved settings.
-3. The server acknowledges the request after the loop commits input to SQLite. Repeating the same input ID, text, attachment IDs, and mentions returns the same receipt.
-4. The server owns the run independently of the HTTP request and of WebSocket subscriptions. Closing or reloading the page, or exiting the CLI, does not stop or restart it.
-5. Stop names the open run that the browser shows. The server cancels that run only if it is still open, so a delayed Stop never ends a later run.
-6. The server cancels its own run or a run held after a provider failure through the owning loop. Without an owner, the server takes the thread lock and records the cancellation from saved history, without a provider or the working directory. A client receives `Busy` while another execution owns the thread.
-7. After a run stops, an empty draft shows Continue in place of Send. Continue sends a continuation, an input with `continuation: true` and no content. The loop accepts it into the open run or starts a new run, the model receives a run note instead of a user message, and the timeline shows the run continued. See [ADR-0052](adr/0052-continue-a-stopped-run-with-an-input-without-content.md).
+The browser uploads each image through `UploadAttachment` as soon as the user adds it with the + button, a paste, or a drop over the chat area. It sends input for a saved thread after every upload finishes. Input needs text or at least one image. The browser sends the exact text it holds. A retry reuses the input ID of the last send only when the text, attachment IDs, and mentions are the same.
+
+Before starting an attempt, the server checks the thread and looks for a saved receipt. The [thread store](../../packages/agent-loop/src/thread-store.ts) uses a partial SQLite index on `InputQueued` and `QuestionAnswered` to find the first matching event for that thread and input ID. If the history ends with `ToolCallFinished` immediately after a saved answer, the server may still need to resume the run.
+
+For queued input the lookup also checks acceptance or withdrawal. An explicit retry after interruption between queueing and acceptance can resume an eligible coordinator input under the thread lock without appending it again. A retry cannot revive withdrawn or cancelled work or deliver input directly to a worker.
+
+The server acknowledges input after the loop commits it to SQLite. Retrying an accepted input unchanged returns its receipt even while another run owns the thread. Reusing the ID for different input fails. The server owns the run independently of the HTTP request and WebSocket subscriptions. Closing or reloading the page, or exiting the CLI, does not stop or restart it.
+
+Stop names the open run that the browser shows. The server cancels that run only if it is still open, so a delayed Stop never ends a later run. The server cancels its own run or a run held after a provider failure through the owning loop. Without an owner, the server takes the thread lock and records the cancellation from saved history, without a provider or the working directory. A client receives `Busy` while another execution owns the thread.
+
+After a run stops, an empty draft shows Continue in place of Send. Continue sends a continuation, an input with `continuation: true` and no content. The loop accepts it into the open run or starts a new run, the model receives a run note instead of a user message, and the timeline shows the run continued. See [ADR-0052](adr/0052-continue-a-stopped-run-with-an-input-without-content.md).
 
 The server keeps one `FileMutationLocks` and one `CommandSessions` for all runs. A command session started in one run stays available to the next run in the same thread until the server exits.
 
@@ -147,8 +152,6 @@ If a provider failure leaves a run open, the server keeps its runtime, cells, an
 One projection supplies thread status to the sidebar and thread detail. A pending question takes precedence over a live run owner. An open run with no live owner is failed, even if the process exited without recording a pause. A run with a pending worker call shows as running unless it has paused or is waiting for the user. A failed end stays failed until the loop accepts later input. A successful run end above the catalog's read sequence is done. Queued input and cancellation do not count as a successful end.
 
 The server publishes live execution with a separate SQLite activity file for the thread. The server can retain the run lock after failure without publishing activity. A status reader never attempts to acquire the run lock. The browser acknowledges the sequence of the selected thread through `MarkThreadRead`. The CLI acknowledges the run end or cancellation that it prints, also through `MarkThreadRead`. See [ADR-0025](adr/0025-project-thread-status-from-history-and-ownership.md).
-
-Retrying a saved input ID returns its receipt even while another run owns the thread. Reusing a saved input ID with different text fails.
 
 If the server exits, a later explicit run can recover the thread. No background recovery starts when a browser watches a thread. [Delegation](#delegation) is the exception.
 
@@ -302,7 +305,7 @@ A thread that the CLI creates is a coordinator, like a thread from the browser.
 
 ## Rendering
 
-Same-origin HTTP carries workspace reads and commands through `WorkspaceRpc`. WebSocket carries `WatchWorkspace` for the sidebar and `WatchThread` for the selected thread through `WorkspaceLiveRpc`.
+Same-origin HTTP carries workspace reads and commands through `WorkspaceRpc`. WebSocket carries `WatchWorkspace` for the sidebar and `WatchThread` for live thread views through `WorkspaceLiveRpc`.
 The server projects the thread history into a timeline of messages, work blocks, and run stops. A work block groups the reasoning, tool calls, retries, and compactions between two messages, and stays open while its run can still add steps.
 Each message carries the time that the server recorded it. The browser shows the time of the first message above the timeline.
 The browser renders assistant text, including streamed text, as Markdown through `effect/ui/html` `MarkdownParser.parseMarkdownLenient` and `Markdown.viewBlocks`. Raw HTML, islands, and other unsupported syntax stay as text. Links open in a new tab, and images render as links because the server policy loads no remote image.
@@ -326,6 +329,11 @@ Clone from GitHub lists the repositories of the Connections login with `gh api` 
 The timeline links URLs in user messages and GitHub references such as `#125`, `owner/repo#120`, a commit SHA, or `@login` in both roles, outside code. A web link shows a local globe icon, and a GitHub link shows the GitHub mark. A reference without an owner resolves against the `origin` remote that `GetThreadGitHubRemote` reads from the thread working directory. Hovering a link to a pull request, issue, or commit opens a card that `GetGitHubPreview` fills through `gh api`, with the state, author, time, and the title or the linked comment. See [ADR-0054](adr/0054-preview-github-links-through-the-gh-cli.md).
 The `projects` table stores an optional project name, and the workspace list, New chat, and Settings show it instead of the folder name. The sidebar project menu renames a project inline or opens its Settings page, which lists every project from `ListProjects`. `RemoveProject` hides a project and its threads until `AddProject` adds the same folder again or one of its threads receives input, and it refuses a project with an open run. The sidebar thread menu copies the path and branch from `GetThreadLocation`, renames, pins, marks unread, opens the folder on the server machine, archives, and deletes a coordinator. Pinned threads lead their project. `MarkThreadUnread` resets the read sequence to zero. See [ADR-0047](adr/0047-name-and-remove-projects-and-organize-threads.md).
 New project streams `CreateProject` on the live socket. The server refuses a destination whose real path is inside `~/.harness`, creates the folder with `git init`, creates the GitHub repository with `gh repo create` when the person asks for one, and adds the project. A GitHub refusal keeps the folder and lets the person add it without GitHub. See [ADR-0046](adr/0046-create-projects-with-an-optional-github-repository.md).
+
+The separate preview mode is read-only and never opens the local database. Its transcript cases are recorded thread events that pass through the same timeline projection.
+
+The frontend uses a thin browser entry, Effect UI queries, and feature-owned views. This organization takes inspiration from [Maple's local UI](https://github.com/MapleTechLabs/maple/tree/f0419351f83faebc7e6a49fe46455cd1e578a7cf/apps/local-ui). No Maple source code is used.
+
 An added folder becomes a project in the thread database. A thread can use the current checkout, switch an idle clean checkout to another branch, or reuse a previous worktree. The server reserves the physical Git root for a switch. It refuses the switch when a thread is starting in the tree or when a saved open run uses it, including through a symlink or a subdirectory. Each command reserves its resolved working directory from launch to process exit, even when its thread belongs to another project. Neither a run nor a command can start in a checkout during a switch. Creation holds shared access from placement through the first submission. The reservation covers Harness operations in one server, not external Git commands.
 The server keeps naming settings in `workspace_settings`, keyed by project path. Defaults are automatic titles on and no model override. The server ignores the legacy `branchNaming` field and omits it on the next write. `UpdateProjectNamingSetting` accepts one field and value for a listed project. The server merges the edit with the stored settings in one transaction and returns the result. Editing titles cannot restore a naming model removed in another tab. The legacy full-record `SetProjectNamingSettings` rejects live writes with `InvalidSettings`; older tabs must reload to edit. `GetProjectNamingSettings` reads the current settings. Preview reads return the defaults and writes fail with `ReadOnly`. The New chat branch chooser keeps its search separate from the checkout choice. Only picking an exact name adds `name` to a `NewWorktree` request; choosing automatic naming omits it.
 Both suggestions use the project’s optional `namingModel`. A missing or null value inherits the conversation model. Settings lists non-retired models from the new chat catalog. For the same provider, a branch suggestion keeps the requested account selection and a title suggestion requires the account bound to the conversation request. A model from another provider uses a connected account of that provider. If the configured model or account is unavailable, naming skips the suggestion rather than sending the text to another model.
@@ -335,35 +343,35 @@ A manual worktree branch name is exact: the server neither prefixes it nor adds 
 A newly allocated branch and checkout belong to the placement until the catalog owns the path. The server creates the branch only if absent and marks its reflog and the temporary Git worktree lock with the same allocation ID. Placement finishes or unwinds inside the checkout lock, including on fiber interruption. It checks path reservations before cleanup, unlocks its own checkout, and never force-removes it. A changed checkout, ignored or untracked files, or uncertain ownership prevent removal. Ref cleanup requires the original reflog entry and tip, no checkout on the branch, and another ref containing the commit; Git compares the expected tip when deleting. Reused checkouts never enter this cleanup. A process crash can leave an allocation for manual inspection.
 For an automatic branch the server records the coordinator, project, path, branch name, initial commit and allocation token in `automatic_branches` in the thread creation transaction. The prompt tells the coordinator to reuse the checkout and refine the branch name in place before committing. Names chosen by the user and existing checkouts do not establish ownership.
 
-The separate preview mode is read-only and never opens the local database. Its transcript cases are recorded thread events that pass through the same timeline projection.
-
-The frontend uses a thin browser entry, Effect UI queries, and feature-owned views. This organization takes inspiration from [Maple's local UI](https://github.com/MapleTechLabs/maple/tree/f0419351f83faebc7e6a49fe46455cd1e578a7cf/apps/local-ui). No Maple source code is used.
-
 ### Workspace streaming
 
 `WatchWorkspace` sends the current, server-ordered thread list when a browser subscribes, including after a reconnect. Each new snapshot replaces the list. The selected thread's live detail still supplies its status in the sidebar.
 
-One workspace watcher per server shares reads across subscribers and stops when the last subscriber leaves. It keeps only the latest pending snapshot for a slow subscriber. Thread creation and durable hints from any thread wake the watcher. Text hints do not. A five-second tick catches changes without a hint. The watcher spaces reads by at least 250 milliseconds, coalesces wakes in one slot, and sends a snapshot only when the list changes. Preview sends its list once.
+One workspace watcher shares reads across subscribers and stops when the last leaves. It sends only changed snapshots and keeps only the latest for a slow subscriber. Preview sends its list once.
+
+The [shared wake mechanism](../../apps/server/src/thread-changes.ts) coalesces hints by kind. Workspace and thread watchers normally space background reads at least 250 milliseconds apart. Interactive commands such as submission, cancellation, thread rename and archive interrupt that wait. `AddProject`, `RenameProject` and `RemoveProject` wake the workspace watcher directly. A read acknowledgment wakes it only for a `Done` row or while the snapshot is unknown. Text and branch hints stay local to the thread. A five-second tick catches workspace changes without hints.
 
 ### Thread streaming
 
-`WatchThread` starts each subscription with a `Detail` frame, including after a reconnect. The detail includes any assistant text that has streamed but is not yet in the thread history. The HTTP `GetThread` response omits uncommitted text.
+`WatchThread` starts each subscription with a `Detail` frame, including after a reconnect. It replaces the browser's thread view and includes assistant text not yet in history. The HTTP `GetThread` response omits uncommitted text. The server sets the optional `inputId` on accepted user messages and question answers.
+
+The [thread watcher](../../apps/server/src/thread-watch.ts) checks the revision on durable and interactive wakes and every two seconds. It reads a fresh detail when the revision changes beyond the read sequence or the observed event sequence is ahead. A successful background branch rename forces a detail even at the same revision because the checkout can change without a thread event.
+
+A read acknowledgment interrupts pacing for a `Done` thread. If only the read sequence changes, the server can update `Done` or `Idle` without rereading history. The browser opts into `Metadata` frames with `x-harness-thread-metadata: 1` and applies only a matching thread ID, sequence and status transition. Other subscribers get a full detail for that transition. See [ADR-0059](adr/0059-send-read-status-separately-from-thread-detail.md).
 
 The browser shares a live query per thread. It keeps the previous coordinator for 15 seconds and prepares at most one more coordinator for up to 15 seconds. After 120 milliseconds of mouse hover it prepares the pointed row, or the archive successor for the current row. Opening its options or starting `/archive` also prepares the successor. Only the visible conversation marks messages read. Preview and worker queries do not participate. A cold load shows the selected title immediately and the loading placeholder after 150 milliseconds.
 
-Each workspace snapshot keeps unchanged summary objects by thread ID. Each detail keeps equal timeline entries at the same position. Effect UI reuses unchanged rows and turn previews when a draft or streaming text changes. The server still owns the complete projection.
+The [browser client](../../apps/web/src/workspace/services/WorkspaceClient.ts) reuses equal summaries by thread ID and equal timeline entries by position. When every entry matches, it keeps the timeline array too. Draft, status and streamed text changes can reuse the same rows and turn previews.
 
 The server keeps the uncommitted text of a response as one draft per provider item index. Codex reports the output index and Claude reports the content block index with text deltas and closed items. The index is optional. Text without an index shares one draft. The run observer reports each closed text item before the item commits.
 
 A committed text item with an index removes the whole draft with the same index, even when a later item closes first. A commit without an index trims its text from the front of the shared draft. If only the commit or only the draft has an index, the commit removes a draft only when its text identifies exactly one draft. The server ignores empty deltas and keeps at most 32 drafts per response.
 
-The watcher sends the drafts in order of their first delta. A `Streaming` frame starts at the first UTF-16 offset that changed. A follower that joins during a response receives the uncommitted text only when one draft is open, so the CLI never prints interleaved text twice.
-
-Observed appends, ownership changes, and thread commands wake the thread's watchers. A durable wake checks the revision. It reads the detail if the revision changed or the observed event sequence is ahead of the last detail. A two-second tick catches changes without a hint, such as a quota expiry. One wake slot per watcher coalesces hints instead of queuing events.
+The watcher sends drafts in order of their first delta. A text-only wake needs no SQLite read while the detail is current. The watcher spaces `Streaming` frames at least 50 milliseconds apart. Each replaces the uncommitted suffix at a UTF-16 offset without splitting a surrogate pair. A CLI follower joining during a response receives uncommitted text only when one draft is open, so it never prints interleaved text twice.
 
 The watcher retains only the saved events it may need to reconcile uncommitted text. If the provider sends text before the observer sees an event, the watcher uses the first saved event for that response as the start of reconciliation. If there is no such event, it retains none. If the observer outpaces three detail reads, the watcher sends the third saved detail without uncommitted text and tries again on the next wake.
 
-A text wake updates the uncommitted text without another SQLite read when the saved detail is current. The server sends a `Streaming` frame with a UTF-16 offset and replacement text. The browser replaces the detail or applies the text to its last assistant row. It never projects events. See [ADR-0032](adr/0032-push-thread-views-and-uncommitted-text.md).
+The browser never projects events. See [ADR-0032](adr/0032-push-thread-views-and-uncommitted-text.md).
 
 ## Workspace
 

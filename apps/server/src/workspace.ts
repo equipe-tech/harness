@@ -78,6 +78,7 @@ export type ThreadRevision = typeof SavedRevision.Type & {
 type ThreadRead = {
   readonly detail: ThreadDetail
   readonly events: ReadonlyArray<ThreadEvent>
+  readonly live: ThreadRevision['live']
 }
 
 type WorkspaceSnapshots<R = never> = {
@@ -300,7 +301,7 @@ const makeReader = Effect.fnUntraced(function* (
     const status = projectThreadStatus(history, readSequence, liveBefore)
 
     if (status.runId === undefined || status.status === 'Waiting') {
-      return status
+      return { status, live: liveBefore }
     }
 
     const liveAfter = yield* isLive(id)
@@ -308,7 +309,10 @@ const makeReader = Effect.fnUntraced(function* (
     const live =
       liveBefore || liveAfter || (liveBefore === false && liveAfter === false ? false : null)
 
-    return live === liveBefore ? status : projectThreadStatus(history, readSequence, live)
+    return {
+      status: live === liveBefore ? status : projectThreadStatus(history, readSequence, live),
+      live,
+    }
   })
 
   const summarize = (row: typeof ActivityRow.Type) =>
@@ -323,7 +327,7 @@ const makeReader = Effect.fnUntraced(function* (
       const liveBefore = yield* isLive(row.id)
       const current = yield* findActivity(row.id)
       const latest = (yield* decodeLifecycle(current.lifecycle)).map(toEvent)
-      const status = yield* statusOf(current, latest, liveBefore)
+      const { status } = yield* statusOf(current, latest, liveBefore)
 
       return toSummary(sources, current, status)
     }).pipe(
@@ -361,7 +365,7 @@ const makeReader = Effect.fnUntraced(function* (
 
         const last = history.at(-1)
         const sequence = last?.sequence ?? 0
-        const status = yield* statusOf(row, history, liveBefore)
+        const { status, live } = yield* statusOf(row, history, liveBefore)
         const { branch } = yield* readCheckout(row.cwd)
 
         const quota = yield* quotaFor(modelProvider(sources, row.model), id, row.account)
@@ -385,7 +389,7 @@ const makeReader = Effect.fnUntraced(function* (
           ...metersFor(context, quota),
         }
 
-        return { detail: branch === null ? detail : { ...detail, branch }, events: history }
+        return { detail: branch === null ? detail : { ...detail, branch }, events: history, live }
       }),
     revision: (id) =>
       revision(id).pipe(

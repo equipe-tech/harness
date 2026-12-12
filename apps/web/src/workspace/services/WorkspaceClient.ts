@@ -5,6 +5,7 @@ import type { CreateProject, ProjectCreation } from '@harness/contracts/project-
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
 import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
 import {
+  threadMetadataHeader,
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
@@ -13,7 +14,7 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Equal, Layer, Redacted, Schedule, Stream } from 'effect'
-import type { Headers } from 'effect/http'
+import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 const protocol = (url: string) =>
@@ -83,6 +84,16 @@ export const applyThreadFrame = (thread: ThreadDetail | undefined, frame: Thread
 
   if (thread === undefined) {
     return
+  }
+
+  if (frame._tag === 'Metadata') {
+    const previous = frame.status === 'Done' ? 'Idle' : 'Done'
+
+    return thread.id === frame.id &&
+      thread.sequence === frame.sequence &&
+      thread.status === previous
+      ? { ...thread, status: frame.status }
+      : thread
   }
 
   const { streaming = '', ...detail } = thread
@@ -193,10 +204,15 @@ export const workspaceWatches = (
     ),
     Layer.succeed(ThreadWatch, (id) =>
       watch((client, headers) =>
-        client.WatchThread({ id }, { headers }).pipe(
-          Stream.scan((): ThreadDetail | undefined => undefined, applyThreadFrame),
-          Stream.filter((thread) => thread !== undefined),
-        ),
+        client
+          .WatchThread(
+            { id },
+            { headers: Headers.set(Headers.fromInput(headers), threadMetadataHeader, '1') },
+          )
+          .pipe(
+            Stream.scan((): ThreadDetail | undefined => undefined, applyThreadFrame),
+            Stream.filter((thread) => thread !== undefined),
+          ),
       ),
     ),
   )

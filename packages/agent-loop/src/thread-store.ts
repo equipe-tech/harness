@@ -1,5 +1,5 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { historyWriteSpan } from '@harness/contracts/server-trace'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
@@ -50,6 +50,11 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.account') = 'text' AND json_extract(payload, '$.account') <> '' END
 `
 
+const receiptEvent = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+    IN ('InputQueued', 'QuestionAnswered') END
+`
+
 const workerProgress = (sql: SqlClient.SqlClient) => sql`
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
     IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished', 'QuestionAsked',
@@ -64,6 +69,7 @@ const taskIndexes = [workerProgressIndex, ...priorTaskIndexes]
 
 const storeIndexes = [
   'thread_events_account_binding',
+  'thread_events_input_receipt',
   workerProgressIndex,
   'thread_events_lifecycle',
 ]
@@ -145,9 +151,9 @@ export const readTaskProgress = (filename: string, threads: ReadonlyArray<Thread
         `,
       )
 
-const sqliteStore = (filename: string) =>
+const eventDatabase = (filename: string) =>
   Layer.effect(
-    ThreadStore,
+    SqlClient.SqlClient,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
 
@@ -184,6 +190,12 @@ const sqliteStore = (filename: string) =>
             `
 
             yield* sql`
+              CREATE INDEX IF NOT EXISTS thread_events_input_receipt
+              ON thread_events (thread_id, json_extract(payload, '$.inputId'), sequence)
+              WHERE ${receiptEvent(sql)}
+            `
+
+            yield* sql`
               CREATE INDEX IF NOT EXISTS thread_events_lifecycle
               ON thread_events (thread_id, sequence) WHERE ${lifecycleEvent(sql)}
             `
@@ -197,6 +209,61 @@ const sqliteStore = (filename: string) =>
           }),
         )
       }
+
+      return sql
+    }),
+  ).pipe(Layer.provide(threadDatabaseWriter(filename)))
+
+const toEvent = ({ sequence, payload, recordedAt }: typeof EventRow.Type): ThreadEvent => ({
+  ...payload,
+  sequence,
+  recordedAt,
+})
+
+export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inputId: InputId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+
+    const select = SqlSchema.findAll({
+      Request: Schema.fromJsonString(InputId),
+      Result: EventRow,
+      execute: (key) => sql`
+        WITH receipt AS (
+          SELECT sequence, json_extract(payload, '$._tag') AS tag
+          FROM thread_events INDEXED BY thread_events_input_receipt
+          WHERE thread_id = ${threadId} AND ${receiptEvent(sql)}
+            AND json_extract(payload, '$.inputId') = json_extract(${key}, '$')
+          ORDER BY sequence LIMIT 1
+        )
+        SELECT sequence, payload, recorded_at AS recordedAt FROM thread_events
+        WHERE thread_id = ${threadId} AND sequence IN (
+          SELECT sequence FROM receipt
+          UNION ALL
+          SELECT sequence + 1 FROM receipt WHERE tag = 'QuestionAnswered'
+            AND sequence + 1 = (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${threadId})
+          UNION ALL
+          SELECT (
+            SELECT sequence FROM thread_events
+            WHERE thread_id = ${threadId} AND sequence > receipt.sequence
+              AND json_extract(payload, '$._tag') IN ('InputAccepted', 'InputWithdrawn')
+              AND json_extract(payload, '$.inputId') = json_extract(${key}, '$')
+            ORDER BY sequence LIMIT 1
+          ) FROM receipt WHERE tag = 'InputQueued'
+        ) ORDER BY sequence
+      `,
+    })
+
+    return (yield* select(inputId)).map(toEvent)
+  }).pipe(
+    Effect.provide(eventDatabase(filename)),
+    Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
+  )
+
+const sqliteStore = (filename: string) =>
+  Layer.effect(
+    ThreadStore,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
 
       const insert = SqlSchema.findOne({
         Request: Schema.Struct({
@@ -245,19 +312,13 @@ const sqliteStore = (filename: string) =>
           ),
         read: (threadId) =>
           select(threadId).pipe(
-            Effect.map((rows) =>
-              rows.map(({ sequence, payload, recordedAt }) => ({
-                ...payload,
-                sequence,
-                recordedAt,
-              })),
-            ),
+            Effect.map((rows) => rows.map(toEvent)),
             Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
           ),
       })
     }),
   ).pipe(
-    Layer.provide(threadDatabaseWriter(filename)),
+    Layer.provide(eventDatabase(filename)),
     Layer.catch((error) =>
       Layer.effect(
         ThreadStore,

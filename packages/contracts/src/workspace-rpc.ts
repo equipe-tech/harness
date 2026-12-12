@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
-import { Checkout, ProjectCheckout } from './checkout.ts'
+import { ProjectCheckout } from './checkout.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
 import { CloneProgress, CloneRepository, GitHubRepositoryList } from './github-repositories.ts'
@@ -44,7 +44,7 @@ import {
   ThreadEvent,
   ThreadSequence,
 } from './thread-event.ts'
-import { inputContent, SubmitThreadInput } from './thread-input.ts'
+import { CreateThread, SubmitThreadInput } from './thread-input.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
@@ -138,6 +138,7 @@ const TimelineEntry = Schema.TaggedUnion({
   Message: {
     sequence: ThreadSequence,
     role: Schema.Literals(['User', 'Assistant']),
+    inputId: Schema.optionalKey(InputId),
     text: Schema.String,
     final: Schema.optionalKey(Schema.Literal(true)),
     runUsage: Schema.optionalKey(RunUsage),
@@ -147,6 +148,7 @@ const TimelineEntry = Schema.TaggedUnion({
   },
   Answer: {
     sequence: ThreadSequence,
+    inputId: Schema.optionalKey(InputId),
     questions: Schema.Array(Schema.String),
     reply: Schema.Union([QuestionReply, Schema.TaggedStruct('Text', { text: Schema.String })]),
   },
@@ -195,8 +197,11 @@ export const ThreadDetail = Schema.Struct({
 
 export type ThreadDetail = typeof ThreadDetail.Type
 
+export const threadMetadataHeader = 'x-harness-thread-metadata'
+
 export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
+  Metadata: { id: ThreadId, sequence: ThreadSequence, status: Schema.Literals(['Done', 'Idle']) },
   Streaming: { from: Schema.Natural, text: Schema.String },
 })
 
@@ -213,7 +218,12 @@ export { WorkspaceError } from './workspace-error.ts'
 
 export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 
-export { hasInputContent, SubmitThreadInput, threadInputLength } from './thread-input.ts'
+export {
+  CreateThread,
+  hasInputContent,
+  SubmitThreadInput,
+  threadInputLength,
+} from './thread-input.ts'
 
 export { ThreadLocation, threadTitleLimit } from './thread-organization.ts'
 
@@ -241,21 +251,6 @@ export const NewChat = Schema.Struct({
 })
 
 export type NewChat = typeof NewChat.Type
-
-export const CreateThread = Schema.Struct({
-  inputId: SubmitThreadInput.fields.inputId,
-  text: SubmitThreadInput.fields.text,
-  attachmentIds: SubmitThreadInput.fields.attachmentIds,
-  mentions: SubmitThreadInput.fields.mentions,
-  project: Schema.NonEmptyString,
-  checkout: Checkout,
-  model: Schema.NonEmptyString,
-  thinking: Schema.NonEmptyString,
-  speed: Schema.NonEmptyString,
-  account: Schema.optionalKey(Schema.NonEmptyString),
-}).check(inputContent)
-
-export type CreateThread = typeof CreateThread.Type
 
 export { Checkout, ProjectCheckout } from './checkout.ts'
 

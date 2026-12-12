@@ -189,6 +189,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
 
           pushMessage(event, {
             role: 'User',
+            inputId: event.inputId,
             text,
             ...(attachments.length > 0 && { attachments }),
             ...(mentions.length > 0 && { mentions }),
@@ -293,6 +294,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
           {
             _tag: 'Answer',
             sequence: event.sequence,
+            inputId: event.inputId,
             questions: asked.get(callKey(event)) ?? [],
             reply: event.reply ?? { _tag: 'Text', text: event.text },
           },

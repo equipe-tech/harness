@@ -2,8 +2,8 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
-import { submittedInput } from '@harness/agent-loop/thread-projections'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
+import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { sameMentions } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
@@ -42,6 +42,12 @@ export const reject = (attempt: Attempt, error: WorkspaceError) =>
   attempt._tag === 'Input'
     ? Deferred.fail(attempt.accepted, error)
     : Deferred.fail(attempt.started, error)
+
+export const confirmInput = (attempt: Attempt | undefined, inputId: InputId) => {
+  if (attempt?._tag === 'Input' && attempt.request.inputId === inputId) {
+    Deferred.doneUnsafe(attempt.accepted, Effect.succeed(inputId))
+  }
+}
 
 export const rejection = (cause: Cause.Cause<unknown>) => {
   const error = cause.reasons.find((reason) => reason._tag === 'Fail')?.error
@@ -131,16 +137,39 @@ export const savedEvents = (database: string, id: ThreadId) =>
     Effect.provide(ThreadStore.sqlite(database)),
   )
 
+type Receipt = {
+  readonly inputId: InputId
+  readonly resume: 'Queued' | 'Answer' | undefined
+}
+
+export const needsAttempt = (saved: Receipt, thread: SavedThread, current: Attempt | undefined) =>
+  saved.resume === 'Queued'
+    ? thread.coordinator === null
+    : saved.resume === 'Answer' && current === undefined
+
+const receiptResume = (
+  prior: NonNullable<ReturnType<typeof submittedInput>>,
+  last: ThreadEvent | undefined,
+): Receipt['resume'] => {
+  if (prior._tag === 'InputQueued') {
+    return last?._tag === 'InputAccepted' ? undefined : 'Queued'
+  }
+
+  return last?._tag === 'ToolCallFinished' && last.sequence === prior.sequence + 1
+    ? 'Answer'
+    : undefined
+}
+
 export const savedReceipt = (database: string, request: SubmitThreadInput) =>
   Effect.gen(function* () {
-    const events = yield* savedEvents(database, request.id).pipe(
+    const events = yield* readInputReceiptEvents(database, request.id, request.inputId).pipe(
       Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
     )
 
     const prior = submittedInput(events, request.inputId)
 
     if (prior === undefined) {
-      return Option.none<{ readonly inputId: InputId; readonly resumesAnswer: boolean }>()
+      return Option.none<Receipt>()
     }
 
     const submission: Submission = {
@@ -151,31 +180,40 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
       continuation: request.continuation,
     }
 
-    if (!matchInput(prior, submission)) {
+    const last = events.at(-1)
+
+    if (
+      !matchInput(prior, submission) ||
+      (prior._tag === 'InputQueued' && last?._tag === 'InputWithdrawn')
+    ) {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 
-    const last = events.at(-1)
-
-    const resumesAnswer =
-      prior._tag === 'QuestionAnswered' &&
-      last?._tag === 'ToolCallFinished' &&
-      last.sequence === prior.sequence + 1
-
-    return Option.some({ inputId: prior.inputId, resumesAnswer })
+    return Option.some<Receipt>({ inputId: prior.inputId, resume: receiptResume(prior, last) })
   })
 
-export const acceptedInput = (database: string, request: SubmitThreadInput) =>
-  storedThread(database, request.id).pipe(
-    Effect.flatMap((found) =>
-      Option.isSome(found) && found.value.coordinator !== null
-        ? Effect.fail(new WorkspaceError({ reason: 'WorkerThread' }))
-        : savedReceipt(database, request),
-    ),
-    Effect.map(
-      Option.flatMap((saved) => (saved.resumesAnswer ? Option.none() : Option.some(saved.inputId))),
-    ),
-  )
+export const acceptedInput = (
+  database: string,
+  request: SubmitThreadInput,
+  resumeQueued: Effect.Effect<InputId, WorkspaceError>,
+) =>
+  Effect.gen(function* () {
+    const found = yield* storedThread(database, request.id)
+
+    if (Option.isSome(found) && found.value.coordinator !== null) {
+      return yield* new WorkspaceError({ reason: 'WorkerThread' })
+    }
+
+    const saved = yield* savedReceipt(database, request)
+
+    if (Option.isNone(saved) || saved.value.resume === 'Answer') {
+      return Option.none<InputId>()
+    }
+
+    return saved.value.resume === 'Queued'
+      ? yield* Effect.asSome(resumeQueued)
+      : Option.some(saved.value.inputId)
+  })
 
 const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
 
@@ -219,6 +257,28 @@ const submitInput = (
     }),
   )
 
+const resumeQueuedInput = Effect.fnUntraced(function* (
+  database: string,
+  loop: AgentLoop['Service'],
+  { request, accepted }: Extract<Attempt, { readonly _tag: 'Input' }>,
+) {
+  const events = yield* savedEvents(database, request.id)
+
+  if (cancelledAfter(events, request.inputId)) {
+    return yield* new WorkspaceError({ reason: 'InvalidInput' })
+  }
+
+  if (!pendingInput(events).some(({ inputId }) => inputId === request.inputId)) {
+    return yield* new WorkspaceError({ reason: 'InvalidAccount' })
+  }
+
+  yield* loop.run(request.id)
+
+  if (!Deferred.isDoneUnsafe(accepted)) {
+    return yield* new WorkspaceError({ reason: 'Busy' })
+  }
+})
+
 export const runAttempt =
   (database: string, fs: FileSystem.FileSystem, home: string) =>
   (current: Attempt, thread: SavedThread) =>
@@ -242,9 +302,13 @@ export const runAttempt =
       const prior = yield* savedReceipt(database, request)
 
       if (Option.isSome(prior)) {
+        if (prior.value.resume === 'Queued' && thread.coordinator === null) {
+          return yield* resumeQueuedInput(database, loop, current)
+        }
+
         yield* Deferred.succeed(accepted, prior.value.inputId)
 
-        if (prior.value.resumesAnswer) {
+        if (prior.value.resume === 'Answer') {
           yield* loop.run(request.id)
         }
 

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
 import { Effect, Exit, FileSystem, Layer, Option, Redacted, Scope, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
@@ -250,6 +250,7 @@ test('reads saved thread history without pending input or tool outputs', async (
       _tag: 'Message',
       sequence: 2,
       role: 'User',
+      inputId: InputId.make('first'),
       text: 'Review the dossier\nKeep the saved progress.',
       sentAt: null,
     },

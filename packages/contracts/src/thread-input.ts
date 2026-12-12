@@ -1,5 +1,6 @@
 import { Schema } from 'effect'
 
+import { Checkout } from './checkout.ts'
 import { InputId, ThreadId, ToolCallId } from './ids.ts'
 import { attachmentCountLimit, AttachmentId } from './input-attachment.ts'
 import { SubmittedMention } from './mention.ts'
@@ -12,7 +13,7 @@ export const hasInputContent = (text: string, attachmentCount: number) =>
 
 const missingContent = { path: ['text'], issue: 'Provide text or at least one attachment.' }
 
-export const inputContent = Schema.makeFilter(
+const inputContent = Schema.makeFilter(
   ({
     text,
     attachmentIds,
@@ -60,3 +61,18 @@ export const SubmitThreadInput = Schema.Struct({
 }).check(continuationContent)
 
 export type SubmitThreadInput = typeof SubmitThreadInput.Type
+
+export const CreateThread = Schema.Struct({
+  inputId: SubmitThreadInput.fields.inputId,
+  text: SubmitThreadInput.fields.text,
+  attachmentIds: SubmitThreadInput.fields.attachmentIds,
+  mentions: SubmitThreadInput.fields.mentions,
+  project: Schema.NonEmptyString,
+  checkout: Checkout,
+  model: Schema.NonEmptyString,
+  thinking: Schema.NonEmptyString,
+  speed: Schema.NonEmptyString,
+  account: Schema.optionalKey(Schema.NonEmptyString),
+}).check(inputContent)
+
+export type CreateThread = typeof CreateThread.Type

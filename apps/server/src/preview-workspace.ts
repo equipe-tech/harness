@@ -211,7 +211,7 @@ const readThread = (id: ThreadId) => {
   const summary = threads.find((entry) => entry.id === id)
 
   return summary
-    ? Effect.succeed({ detail: detail(summary), events: [] })
+    ? Effect.succeed({ detail: detail(summary), events: [], live: false })
     : Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
 }
 

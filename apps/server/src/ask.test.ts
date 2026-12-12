@@ -236,6 +236,7 @@ test('keeps a skipped question in its place in the timeline answer', () => {
   expect(projectWork(history).timeline.at(-1)).toEqual({
     _tag: 'Answer',
     sequence: history.length,
+    inputId: answerId,
     questions: ['Which color?', 'Which sizes?', 'What should it be called?'],
     reply,
   })
@@ -402,7 +403,14 @@ test('shows the question and the typed answer of the user in the timeline', () =
   }))
 
   expect(projectWork(history).timeline).toEqual([
-    { _tag: 'Message', sequence: 2, role: 'User', text: 'Ask me for a color.', sentAt: 200 },
+    {
+      _tag: 'Message',
+      sequence: 2,
+      role: 'User',
+      inputId: promptId,
+      text: 'Ask me for a color.',
+      sentAt: 200,
+    },
     {
       _tag: 'Work',
       sequence: 4,
@@ -425,6 +433,7 @@ test('shows the question and the typed answer of the user in the timeline', () =
     {
       _tag: 'Answer',
       sequence: 7,
+      inputId: answerId,
       questions: ['Which color?'],
       reply: { _tag: 'Text', text: 'green' },
     },

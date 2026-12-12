@@ -148,7 +148,14 @@ test('shows a pending task as a started delegate call with its task text', () =>
   }))
 
   expect(projectWork(history).timeline).toEqual([
-    { _tag: 'Message', sequence: 2, role: 'User', text: 'Read the docs.', sentAt: 200 },
+    {
+      _tag: 'Message',
+      sequence: 2,
+      role: 'User',
+      inputId: InputId.make('measure'),
+      text: 'Read the docs.',
+      sentAt: 200,
+    },
     {
       _tag: 'Work',
       sequence: 5,

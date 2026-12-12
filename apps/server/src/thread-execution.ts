@@ -41,8 +41,10 @@ import {
   acceptedInput,
   cancelledBy,
   clientInputRejection,
+  confirmInput,
   isAnswered,
   joinAttempt,
+  needsAttempt,
   reject,
   rejection,
   runAttempt,
@@ -146,6 +148,10 @@ export const threadExecutionLayer = <E>(
         }
 
         outputs.observe(output)
+
+        if (output._tag === 'EventAppended' && output.event._tag === 'InputAccepted') {
+          confirmInput(attempts.get(output.threadId), output.event.inputId)
+        }
 
         if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {
           tasks.taskFinished(output.threadId, output.event.runId)
@@ -340,7 +346,9 @@ export const threadExecutionLayer = <E>(
       ) =>
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
-            if (Option.isNone(yield* storedThread(database, request.id))) {
+            const thread = yield* storedThread(database, request.id)
+
+            if (Option.isNone(thread)) {
               return yield* new WorkspaceError({ reason: 'NotFound' })
             }
 
@@ -348,7 +356,7 @@ export const threadExecutionLayer = <E>(
 
             const current = attempts.get(request.id)
 
-            if (Option.isSome(saved) && (!saved.value.resumesAnswer || current)) {
+            if (Option.isSome(saved) && !needsAttempt(saved.value, thread.value, current)) {
               return saved.value.inputId
             }
 
@@ -356,11 +364,11 @@ export const threadExecutionLayer = <E>(
               return yield* restore(joinAttempt(current, request))
             }
 
-            const accepted = yield* Deferred.make<InputId, WorkspaceError>()
+            const accepted = Deferred.makeUnsafe<InputId, WorkspaceError>()
 
             yield* schedule({ _tag: 'Input', request, account, mentions, accepted })
 
-            return Option.isSome(saved)
+            return Option.isSome(saved) && saved.value.resume === 'Answer'
               ? saved.value.inputId
               : yield* restore(Deferred.await(accepted))
           }),
@@ -431,7 +439,7 @@ export const threadExecutionLayer = <E>(
         changes,
         tail: outputs.tail,
         submit: submitFromClient,
-        acceptedInput: (request) => acceptedInput(database, request),
+        acceptedInput: (request) => acceptedInput(database, request, submitFromClient(request)),
         cancel: tasks.cancel,
         cancelInput: tasks.cancelInput,
         follow,

@@ -3,11 +3,15 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, FileSystem, Option } from 'effect'
 
+import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { setup } from './attachments.fixture.ts'
+import { run } from './scenario.test-utils.ts'
 import { joinAttempt, savedReceipt } from './thread-attempt.ts'
 
 test('joins an attempt in flight only when the ordered mentions also match', async () => {
@@ -103,6 +107,125 @@ test('returns the saved receipt of an identical continuation retry', async () =>
     }
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
 
-  expect(result.retried).toEqual(Option.some({ inputId, resumesAnswer: false }))
+  expect(result.retried).toEqual(Option.some({ inputId, resume: 'Queued' }))
   expect(result.changed.reason).toBe('InvalidInput')
+})
+
+const queued = {
+  _tag: 'InputQueued',
+  inputId: InputId.make('lost-receipt'),
+  text: 'Resume the review.',
+  delivery: 'Interrupt',
+  attachments: [],
+  mentions: [],
+} as const
+
+const retry = (id: ThreadId) => ({ id, inputId: queued.inputId, text: queued.text })
+
+test('concurrent retries recover one queued input and echo it before the provider finishes', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const requests: Array<string> = []
+
+      const { id, store, rpc } = yield* setup(({ threadId }) => {
+        requests.push(threadId)
+
+        return hold(entered)
+      })
+
+      yield* store.append(id, queued)
+
+      const changed = yield* Effect.flip(rpc.SubmitThreadInput({ ...retry(id), text: 'Changed' }))
+      const send = rpc.SubmitThreadInput(retry(id))
+      const receipts = yield* Effect.all([send, send], { concurrency: 'unbounded' })
+      const detail = yield* rpc.GetThread({ id })
+      const history = yield* store.read(id)
+
+      expect(detail.timeline).toMatchObject([
+        { _tag: 'Message', role: 'User', inputId: 'lost-receipt', text: 'Resume the review.' },
+      ])
+
+      yield* Deferred.await(entered)
+
+      return { changed, receipts, history, requests }
+    }),
+  )
+
+  expect(result.changed.reason).toBe('InvalidInput')
+  expect(result.receipts).toEqual([InputId.make('lost-receipt'), InputId.make('lost-receipt')])
+  expect(result.history.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'InputAccepted'])
+  expect(result.requests).toHaveLength(1)
+})
+
+test('a queued retry reports a blocked recovery without authorizing another account or reopening an archive', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { database, id, other, store, rpc, threads } = yield* setup()
+      const runId = RunId.make('stopped')
+
+      yield* store.append(id, queued)
+
+      const send = rpc.SubmitThreadInput(retry(id))
+      const busy = yield* withThreadLock(database, id, Effect.flip(send))
+
+      yield* threads.archives.archive(id, 100)
+
+      const archived = yield* Effect.flip(send)
+
+      yield* store.appendBatch(other, [
+        queued,
+        { _tag: 'ProviderAccountChanged', runId },
+        { _tag: 'RunEnded', runId },
+      ])
+
+      const account = yield* Effect.flip(rpc.SubmitThreadInput(retry(other)))
+
+      return { busy, archived, account, history: yield* store.read(other) }
+    }),
+  )
+
+  expect(result.busy.reason).toBe('Busy')
+  expect(result.archived.reason).toBe('Archived')
+  expect(result.account.reason).toBe('InvalidAccount')
+
+  expect(result.history.map(({ _tag }) => _tag)).toEqual([
+    'InputQueued',
+    'ProviderAccountChanged',
+    'RunEnded',
+  ])
+})
+
+test('a retry cannot start withdrawn or cancelled work or deliver directly to a worker', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { id, other, store, rpc, threads } = yield* setup()
+      const worker = ThreadId.make('worker')
+
+      yield* threads.prepareWorker(worker, id)
+
+      yield* store.append(worker, queued)
+
+      yield* store.appendBatch(id, [queued, { _tag: 'InputWithdrawn', inputId: queued.inputId }])
+
+      yield* store.appendBatch(other, [
+        queued,
+        { _tag: 'RunCancelled', runId: RunId.make('cancelled') },
+      ])
+
+      const reject = (thread: ThreadId) => Effect.flip(rpc.SubmitThreadInput(retry(thread)))
+
+      return {
+        worker: yield* reject(worker),
+        withdrawn: yield* reject(id),
+        cancelled: yield* reject(other),
+        events: yield* store.read(other),
+      }
+    }),
+  )
+
+  expect(result.worker.reason).toBe('WorkerThread')
+  expect(result.withdrawn.reason).toBe('InvalidInput')
+  expect(result.cancelled.reason).toBe('InvalidInput')
+  expect(result.events.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'RunCancelled'])
 })

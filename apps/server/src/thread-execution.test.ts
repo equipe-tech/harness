@@ -7,7 +7,11 @@ import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
+import {
+  threadMetadataHeader,
+  WorkspaceRpc,
+  workspaceRpcPath,
+} from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -317,9 +321,23 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     yield* Deferred.await(watchingRead)
 
-    yield* rpc.MarkThreadRead({ id, sequence: saved.sequence })
+    const metadata = yield* Effect.gen(function* () {
+      const headers = { authorization, [threadMetadataHeader]: '1' }
 
-    yield* rpc.MarkThreadRead({ id, sequence: saved.sequence - 1 })
+      const pull = yield* Stream.toPull(
+        workspaceStream(url, (client) => client.WatchThread({ id }, { headers })),
+      )
+
+      const [initial] = yield* pull
+
+      yield* rpc.MarkThreadRead({ id, sequence: saved.sequence })
+
+      yield* rpc.MarkThreadRead({ id, sequence: saved.sequence - 1 })
+
+      const [update] = yield* pull
+
+      return { initial: initial._tag, update }
+    }).pipe(Effect.scoped)
 
     const read = Option.getOrThrow(yield* Fiber.join(readObserver))
 
@@ -443,6 +461,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       unauthorized,
       restored,
       saved,
+      metadata,
       read,
       readSummary,
       receipts,
@@ -844,6 +863,18 @@ test('marks the observed sequence read in the list and live detail despite a sta
   expect(observed.read.status).toBe('Idle')
   expect(observed.readSummary?.status).toBe('Idle')
   expect(observed.read.sequence).toBe(observed.saved.sequence)
+})
+
+test('a watch opting into metadata receives only the status change after its initial detail', () => {
+  expect(observed.metadata).toEqual({
+    initial: 'Detail',
+    update: {
+      _tag: 'Metadata',
+      id: observed.saved.id,
+      sequence: observed.saved.sequence,
+      status: 'Idle',
+    },
+  })
 })
 
 test('keeps a command session open for the next browser run in the same thread', () => {

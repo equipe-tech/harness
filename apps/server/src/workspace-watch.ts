@@ -1,3 +1,4 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import type { Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Equal, Stream } from 'effect'
 
@@ -9,33 +10,39 @@ export const makeWorkspaceWatch = (
   reader: Pick<WorkspaceReader['Service'], 'readWorkspace'>,
   changes: ThreadChanges,
 ) =>
-  watchChanges(changes.subscribeWorkspace(), '5 seconds', (take, clock) => {
-    const reads = pace(clock, 250_000_000n)
+  Stream.suspend(() => {
     let sent: Workspace | undefined
 
-    return Effect.gen(function* (): Effect.fn.Return<Workspace | undefined, WorkspaceError> {
-      if (sent?.preview) {
-        return yield* Effect.never
-      }
+    const unread = (id: ThreadId) =>
+      sent === undefined || sent.threads.some((row) => row.id === id && row.status === 'Done')
 
-      if (sent !== undefined) {
-        yield* reads.wait
+    return watchChanges(changes.subscribeWorkspace(unread), '5 seconds', (inbox, clock) => {
+      const reads = pace(clock, 250_000_000n)
 
-        const pending = yield* take
+      const take = inbox.takeAfter((pending) =>
+        pending.has('Interactive') || pending.has('Read') ? 0n : reads.remaining(),
+      )
 
-        if (!pending.has('Durable')) {
-          return
+      return Effect.gen(function* (): Effect.fn.Return<Workspace | undefined, WorkspaceError> {
+        if (sent?.preview) {
+          return yield* Effect.never
         }
-      }
 
-      reads.mark()
+        if (sent !== undefined) {
+          yield* take
+        }
 
-      const workspace = yield* reader.readWorkspace()
+        const previous = sent
 
-      if (!Equal.equals(sent, workspace)) {
-        sent = workspace
+        sent = undefined
 
-        return workspace
-      }
+        reads.mark()
+
+        sent = yield* reader.readWorkspace()
+
+        if (!Equal.equals(previous, sent)) {
+          return sent
+        }
+      })
     })
   }).pipe(Stream.share({ capacity: 1, strategy: 'sliding', replay: 1 }))
