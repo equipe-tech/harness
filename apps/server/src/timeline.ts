@@ -281,20 +281,17 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
         tool.finishedAt = event.recordedAt
       },
       CommandSessionOpened: () => {},
-      CommandSessionClosed: ({ sequence, recordedAt, background }) => {
+      CommandSessionClosed: ({ sequence, background }) => {
         if (background && background.completion !== 'silent') {
           const { name, status, exitCode } = background
 
-          pushEntry(
-            {
-              _tag: 'BackgroundFinished',
-              sequence,
-              name,
-              status,
-              ...(exitCode !== undefined && { exitCode }),
-            },
-            recordedAt,
-          )
+          entries.push({
+            _tag: 'BackgroundFinished',
+            sequence,
+            name,
+            status,
+            ...(exitCode !== undefined && { exitCode }),
+          })
         }
       },
       QuestionAsked: (event) => {

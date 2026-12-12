@@ -414,6 +414,65 @@ test('keeps the work block open while its run can still add steps', () => {
   })
 })
 
+test('keeps work open across a background completion until the user answers', () => {
+  const toolCallId = ToolCallId.make('ask-rounding')
+
+  const questions = [
+    { question: 'Where should I round?', field: 'ShortText', options: [] },
+  ] as const
+
+  const waiting: ReadonlyArray<ThreadEventData> = [
+    ...input,
+    call(toolCallId, 'ask', { questions }),
+    started(toolCallId),
+    responseEnd(responseId),
+    { _tag: 'QuestionAsked', runId, toolCallId, questions },
+    {
+      _tag: 'CommandSessionClosed',
+      runId,
+      sessionId: 1,
+      reason: 'Exited',
+      background: {
+        name: 'Tests',
+        completion: 'notify',
+        status: 'completed',
+        finishedAt: 650,
+        exitCode: 0,
+      },
+    },
+  ]
+
+  expect(projectWork(history(waiting)).timeline.slice(1)).toMatchObject([
+    {
+      _tag: 'Work',
+      open: true,
+      startedAt: 200,
+      finishedAt: null,
+      steps: [{ kind: 'Question', status: 'Waiting' }],
+    },
+    { _tag: 'BackgroundFinished', sequence: 7, name: 'Tests', status: 'completed', exitCode: 0 },
+  ])
+
+  const answered = history([
+    ...waiting,
+    {
+      _tag: 'QuestionAnswered',
+      runId,
+      toolCallId,
+      inputId: InputId.make('rounding-answer'),
+      text: 'The total.',
+    },
+    finished(toolCallId, completed),
+  ])
+
+  expect(projectWork(answered).timeline[1]).toMatchObject({
+    _tag: 'Work',
+    open: false,
+    startedAt: 200,
+    finishedAt: 800,
+  })
+})
+
 test('closes the work block and records the reason when the run pauses', () => {
   const timeline = projectWork(
     history([
