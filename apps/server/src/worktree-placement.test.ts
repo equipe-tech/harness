@@ -177,6 +177,22 @@ test('submits the first input once before naming and refines only the branch aft
   )
 })
 
+test('fits the numeric suffix before checking long suggestion collisions', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, path, finish } = yield* pendingSuggestion
+
+      yield* git(project, ['branch', 'fix/123456789012345678901234567890123-ab'])
+
+      yield* git(project, ['branch', 'fix/123456789012345678901234567890123-2'])
+
+      yield* finish('fix/123456789012345678901234567890123-ab')
+
+      expect((yield* readCheckout(path)).branch).toBe('fix/123456789012345678901234567890123-3')
+    }),
+  )
+})
+
 test('does not replace a coordinator rename with a late suggestion', async () => {
   await run(
     Effect.gen(function* () {
