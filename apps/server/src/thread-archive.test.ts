@@ -6,7 +6,7 @@ import { InputId, ThreadId as ThreadIds } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, FileSystem, Layer, Option, Stream } from 'effect'
+import { Context, Deferred, Effect, FileSystem, Layer, Option, Redacted, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import {
@@ -26,6 +26,7 @@ import { savedEvents } from './thread-attempt.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -447,6 +448,46 @@ const settled = (url: URL, id: ThreadId) =>
     Stream.filter(({ status }) => status === 'Done'),
     Stream.runHead,
   )
+
+test('orders archive and Undo receipts against the live workspace even when both finish before watching', async () => {
+  const result = await Effect.runPromise(
+    servedScenario(({ rpc, url, project }) =>
+      Effect.gen(function* () {
+        const id = yield* rpc.CreateThread({
+          inputId: InputId.make('archive-receipt'),
+          text: 'Archive later',
+          project,
+          checkout: { _tag: 'Current' },
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        })
+
+        yield* settled(url, id)
+
+        const archived = yield* rpc.ArchiveThread({ id, withRevision: true })
+        const undone = yield* rpc.UnarchiveThread({ id, withRevision: true })
+
+        const snapshot = yield* workspaceStream(url, (live) =>
+          live.WatchWorkspace(undefined, {
+            headers: { authorization: `Bearer ${Redacted.value(access)}` },
+          }),
+        ).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
+
+        return {
+          archived: 'revision' in archived ? archived.revision : 0,
+          undone: undone ?? 0,
+          snapshot,
+        }
+      }),
+    ),
+  )
+
+  expect(result.archived).toBeGreaterThan(0)
+  expect(result.undone).toBeGreaterThan(result.archived)
+  expect(result.snapshot.archiveRevision).toBe(result.undone)
+  expect(result.snapshot.threads.map(({ archivedAt }) => archivedAt)).toEqual([undefined])
+})
 
 test('a reply over SubmitThreadInput reopens an archived thread, and a retry of saved input does not', async () => {
   const observed = await Effect.runPromise(

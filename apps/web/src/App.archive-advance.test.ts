@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
@@ -398,7 +397,7 @@ test('keeps the open thread when a sidebar row archives another one and undoes i
     .subscription('reflected-archives', AppMessage.ReflectedArchives())
     .expect(row(second))
     .toExist()
-    .resolve(UnarchiveThread, Component.noop)
+    .resolve(UnarchiveThread, undefined)
     .expect(row(second))
     .toExist()
     .loaded('workspace', { threads: [third, first, second], preview: false })
@@ -444,6 +443,28 @@ test('respects a live unarchive after the archive appeared but before its reply'
     .toBeAbsent()
 })
 
+test('keeps Undo visible through a delayed archive snapshot until its own revision arrives', () => {
+  scene(threadDetail(first))
+    .expectMount(blankEditor)
+    .loaded('workspace', { threads: [first, second], preview: false, archiveRevision: 7 })
+    .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
+    .resolve(ArchiveThread, { revision: 8, worktree: removed })
+    .click(undo)
+    .resolve(UnarchiveThread, 9)
+    .loaded('workspace', { threads: [first, archived(second)], preview: false, archiveRevision: 8 })
+    .expect(row(second))
+    .toExist()
+    .loaded('workspace', { threads: [first, second], preview: false, archiveRevision: 9 })
+    .subscription('reflected-archives', AppMessage.ReflectedArchives())
+    .loaded('workspace', {
+      threads: [first, archived(second)],
+      preview: false,
+      archiveRevision: 10,
+    })
+    .expect(row(second))
+    .toBeAbsent()
+})
+
 test('keeps a confirmed archive hidden when Undo fails before the workspace catches up', () => {
   scene(threadDetail(first))
     .expectMount(blankEditor)
@@ -466,7 +487,7 @@ test('restores the last successful Undo if a repeat archive fails against a stal
     .loaded('workspace', { threads: [first, archived(second), third], preview: false })
     .resolve(ArchiveThread, removed)
     .click(undo)
-    .resolve(UnarchiveThread, Component.noop)
+    .resolve(UnarchiveThread, undefined)
     .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
     .fail(ArchiveThread, refused)
     .expect(row(second))

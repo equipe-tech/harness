@@ -64,21 +64,32 @@ export const watchChanges = <A, E, R>(
     }),
   )
 
-export const makeThreadChanges = () => {
+export const makeThreadChanges = (initialArchiveRevision = 0) => {
   const watchers = new Map<ThreadId, Set<Inbox>>()
   const workspaceWatchers = new Set<Inbox>()
+  let archiveRevision = initialArchiveRevision
 
-  return {
-    publish: (id: ThreadId, change: Change) => {
-      for (const inbox of watchers.get(id) ?? []) {
+  const publish = (id: ThreadId, change: Change) => {
+    for (const inbox of watchers.get(id) ?? []) {
+      inbox.wake(change)
+    }
+
+    if (change === 'Durable') {
+      for (const inbox of workspaceWatchers) {
         inbox.wake(change)
       }
+    }
+  }
 
-      if (change === 'Durable') {
-        for (const inbox of workspaceWatchers) {
-          inbox.wake(change)
-        }
-      }
+  return {
+    publish,
+    archiveRevision: () => archiveRevision,
+    publishArchive: (id: ThreadId) => {
+      archiveRevision++
+
+      publish(id, 'Durable')
+
+      return archiveRevision
     },
     publishWorkspace: () => {
       for (const inbox of workspaceWatchers) {

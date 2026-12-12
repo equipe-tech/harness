@@ -105,6 +105,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ArchivedThread: {
     id: ThreadId,
     worktree: WorktreeOutcome,
+    revision: Schema.NullOr(Schema.Natural),
     sequence: Schema.Natural,
     advance: Schema.NullOr(
       Schema.Struct({
@@ -115,7 +116,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     ),
   },
   RequestedUnarchive: { id: ThreadId },
-  UnarchivedThread: { id: ThreadId },
+  UnarchivedThread: { id: ThreadId, revision: Schema.NullOr(Schema.Natural) },
   FailedArchiveChange: { id: ThreadId, reason: WorkspaceError.fields.reason },
   ReflectedArchives: {},
   RequestedArchiveUndo: {},

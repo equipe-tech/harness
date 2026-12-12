@@ -191,8 +191,13 @@ export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) =>
       }).run(
         ArchiveThread.make({ id }).pipe(
           Command.match({
-            onSuccess: (worktree) =>
-              AppMessage.ArchivedThread({ id, worktree, sequence, advance: advance ?? null }),
+            onSuccess: (result) =>
+              AppMessage.ArchivedThread({
+                id,
+                sequence,
+                advance: advance ?? null,
+                ...('revision' in result ? result : { worktree: result, revision: null }),
+              }),
             onFailure: ({ reason }) => AppMessage.FailedArchiveChange({ id, reason }),
           }),
         ),

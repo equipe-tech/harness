@@ -3,7 +3,6 @@ import { test } from 'bun:test'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
@@ -101,13 +100,13 @@ test('offers the same archive action in both menus while the watches catch up to
     .toExist()
     .expect(archiveRow)
     .toBeAbsent()
-    .resolve(UnarchiveThread, Component.noop)
+    .resolve(UnarchiveThread, 11)
     .expect(archiveRow)
     .toExist()
     .childEmit(Menu, 'thread-options', openOptions)
     .expect(archiveOption)
     .toExist()
-    .loaded('workspace', { threads: [summary, restored], preview: false })
+    .loaded('workspace', { threads: [summary, restored], preview: false, archiveRevision: 11 })
     .subscription('reflected-archives', AppMessage.ReflectedArchives())
     .expect(archiveOption)
     .toExist()
