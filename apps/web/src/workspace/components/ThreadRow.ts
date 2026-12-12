@@ -11,11 +11,13 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 import type { InlineRename } from '../inline-rename.ts'
 import { threadActionFailureText } from '../thread-organization.ts'
 import type { ThreadAction, ThreadActionFailure, ThreadMenu } from '../thread-organization.ts'
-import { activityAge, isArchived } from '../thread-summary.ts'
+import { activityAge, archiveState, isArchived } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
+import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
 
 export type ThreadRowState = {
+  readonly archives: Readonly<Record<string, ArchiveChange>>
   readonly sidebarNow: number | null
   readonly selected: ThreadId | null
   readonly threadMenu: ThreadMenu | null
@@ -45,14 +47,11 @@ const avatar = <M>(h: Html.H<M>, thread: ThreadSummary) =>
     .attr('aria-hidden', 'true')
     .children(thread.projectName.slice(0, 1).toUpperCase())
 
-const openRun = (thread: ThreadSummary) =>
-  thread.status === 'Running' || thread.status === 'Waiting'
-
 const archiveButton = <M>(h: Html.H<M>, thread: ThreadSummary, actions: ThreadRowActions<M>) => {
   const archived = isArchived(thread)
   const change = archived ? actions.unarchivedThread : actions.archivedThread
 
-  if (change === false || (!archived && openRun(thread))) {
+  if (change === false) {
     return null
   }
 
@@ -72,15 +71,16 @@ const rowActions = <M>(
   thread: ThreadSummary,
   menu: ThreadMenu | null,
   actions: ThreadRowActions<M>,
+  archiveDisabled: boolean,
 ) => {
-  const archive = archiveButton(h, thread, actions)
+  const archive = archiveDisabled ? null : archiveButton(h, thread, actions)
   const changedMenu = actions.changedThreadMenu
 
   const options =
     changedMenu !== false &&
     threadRowMenu(
       h,
-      { thread, menu, openRun: openRun(thread) },
+      { thread, menu, archiveDisabled },
       {
         changedOpen: (open) => changedMenu(thread.id, open),
         picked: (action) => actions.pickedThreadAction(thread.id, action),
@@ -138,6 +138,7 @@ const listedRow = <M>(
   age: string | null,
   menu: ThreadMenu | null,
   failure: ThreadActionFailure | null,
+  archiveDisabled: boolean,
 ) => {
   const time = age !== null && h.span.class('row-age').children(age)
 
@@ -167,7 +168,7 @@ const listedRow = <M>(
             ? [thread.status === 'Idle' ? time : threadStatus(h, thread.status)]
             : [time, avatar(h, thread)]),
         ),
-      rowActions(h, thread, menu, actions),
+      rowActions(h, thread, menu, actions, archiveDisabled),
       actionFailure(h, failure),
     )
 }
@@ -190,4 +191,5 @@ export const threadRow = <M>(
         tree && thread.status !== 'Idle' ? null : rowAge(thread, state.sidebarNow),
         state.threadMenu?.id === thread.id ? state.threadMenu : null,
         state.threadActionFailure?.id === thread.id ? state.threadActionFailure : null,
+        archiveState(thread, state.archives[thread.id]).archiveDisabled,
       )

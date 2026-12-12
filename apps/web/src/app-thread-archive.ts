@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import { listedThread } from './app-queries.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -16,11 +17,6 @@ import {
 } from './workspace/components/ThreadArchive.ts'
 import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { isArchived } from './workspace/thread-summary.ts'
-
-const listedThread = (workspace: WorkspaceResult, id: string) =>
-  AsyncResult.isSuccess(workspace)
-    ? workspace.value.threads.find((thread) => thread.id === id)
-    : undefined
 
 const pendingTarget = (workspace: WorkspaceResult, id: string, target: ArchiveChange['target']) => {
   if (target === null || !AsyncResult.isSuccess(workspace)) {

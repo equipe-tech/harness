@@ -4,12 +4,13 @@ import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Subscription } from 'effect/ui'
 
-import { shownThread } from './app-queries.ts'
+import { listedThread, shownThread } from './app-queries.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { archiveAdvance } from './app-thread-navigation.ts'
 import { GetThread } from './queries/GetThread.ts'
+import { isArchived } from './workspace/thread-summary.ts'
 
 const keepThread = (id: ThreadId) =>
   Subscription.make('recent-thread', id, () =>
@@ -54,7 +55,9 @@ const intendedThread = (model: AppModel, queries: Queries, initial: ThreadId | n
     return model.hoveredThread
   }
 
-  return thread.value.archivedAt === undefined && thread.value.runId === undefined
+  const summary = listedThread(queries.workspace, thread.value.id) ?? thread.value
+
+  return !isArchived(summary, model.archives[summary.id]) && thread.value.runId === undefined
     ? (archiveAdvance(queries, model, initial, thread.value.id)?.next ?? null)
     : null
 }

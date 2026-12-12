@@ -3,6 +3,7 @@ import { test } from 'bun:test'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
@@ -87,6 +88,31 @@ test('lists an archived thread only in the Archived view and keeps its composer 
     .toExist()
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'unarchive' }))
     .expectExact(UnarchiveThread)
+})
+
+test('offers the same archive action in both menus while the watches catch up to unarchive', () => {
+  const restored = { ...summary, id: archivedId, title: archivedSummary.title }
+  const archiveRow = HtmlLocator.role('button', { name: 'Archive Old release notes' })
+
+  scene(archivedId)
+    .childEmit(Menu, 'thread-options', openOptions)
+    .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'unarchive' }))
+    .expect(sidebarRow(restored.title))
+    .toExist()
+    .expect(archiveRow)
+    .toBeAbsent()
+    .resolve(UnarchiveThread, Component.noop)
+    .expect(archiveRow)
+    .toExist()
+    .childEmit(Menu, 'thread-options', openOptions)
+    .expect(archiveOption)
+    .toExist()
+    .loaded('workspace', { threads: [summary, restored], preview: false })
+    .subscription('reflected-archives', AppMessage.ReflectedArchives())
+    .expect(archiveOption)
+    .toExist()
+    .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
+    .expectExact(ArchiveThread, RememberThread.make({ id }))
 })
 
 test('archives the selected thread from Thread options and opens New chat in its project', () => {

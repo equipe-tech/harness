@@ -5,7 +5,7 @@ import { Command } from 'effect/ui'
 import { threadCommandContext, threadCommands } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
-import { selectedId, shownThread } from './app-queries.ts'
+import { listedThread, selectedId, shownThread } from './app-queries.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import { archiveAdvance, archiveRecovery, pickedThread } from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
@@ -238,7 +238,11 @@ export const ranCommand = AppDef.update('RanCommand', ($, { id, name }) => {
 
   const message =
     AsyncResult.isSuccess(thread) && thread.value.id === id && !draft.sending
-      ? commandMessage(threadCommands, threadCommandContext(thread.value, $.model), name)
+      ? commandMessage(
+          threadCommands,
+          threadCommandContext(thread.value, $.model, listedThread($.queries.workspace, id)),
+          name,
+        )
       : undefined
 
   const kept = trigger._tag === 'Open' ? withoutTriggerText(draft.message, trigger) : undefined
