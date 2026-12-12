@@ -15,6 +15,8 @@ test('sends only the title toggle and restores the switch after a failed save', 
   HtmlScene.start(ProjectNamingSectionNoDeps, { project, live: true })
     .keepPending('choices')
     .loaded('naming', { automaticTitles: true, namingModel: 'saved' })
+    .expect(model)
+    .toBeDisabled(false)
     .click(titles)
     .expectExact(
       issued(
