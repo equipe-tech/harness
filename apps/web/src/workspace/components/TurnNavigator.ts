@@ -1,10 +1,12 @@
-import { Effect, Queue, Schema, Stream } from 'effect'
+import { Effect, Function, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { releaseFollow } from '../timeline-follow.ts'
+import { timelineGlide } from '../timeline-glide.ts'
 import { isNearTimelineEnd } from '../timeline-scroll.ts'
-import { jumpBehavior, turnScrollTarget } from './Conversation.ts'
+import { turnScrollTarget } from './Conversation.ts'
+import { HistoryWindow, renderedTurnsEvent, revealTurnEvent } from './HistoryWindow.ts'
 
 const Jump = Schema.Struct({ turn: Schema.Number, count: Schema.Number })
 
@@ -30,37 +32,78 @@ const TurnNavigatorMessage = UiSchema.TaggedEnum({
 
 const readingLine = 1 / 3
 
-const jumpToTurn = (timeline: HTMLElement, turn: number) => {
-  const top = turnScrollTarget(timeline, turn)
+const turnIndices = Function.memoize(
+  (turns: typeof TurnNavigatorProps.Type.turns) =>
+    new Map(turns.map(({ sequence }, index) => [sequence, index])),
+)
 
-  if (top === undefined) {
-    return
+const trackTurnJumps = (timeline: HTMLElement, signal: AbortSignal) => {
+  const glide = timelineGlide(timeline, signal)
+  let waiting: number | undefined
+
+  const start = () => {
+    if (waiting === undefined) {
+      return
+    }
+
+    const top = turnScrollTarget(timeline, waiting)
+
+    if (top === undefined) {
+      return
+    }
+
+    const { scrollHeight, clientHeight } = timeline
+
+    if (!isNearTimelineEnd({ scrollHeight, clientHeight, scrollTop: top })) {
+      releaseFollow(timeline)
+    }
+
+    const turn = waiting
+
+    const behavior = glide.start(top, () => {
+      const measured = turnScrollTarget(timeline, turn)
+
+      if (measured !== undefined) {
+        timeline.scrollTo({ top: measured, behavior: 'instant' })
+      }
+    })
+
+    waiting = undefined
+
+    timeline.scrollTo({ top, behavior })
   }
 
-  const { scrollHeight, clientHeight } = timeline
+  timeline.addEventListener(renderedTurnsEvent, start, { signal })
 
-  if (!isNearTimelineEnd({ scrollHeight, clientHeight, scrollTop: top })) {
-    releaseFollow(timeline)
+  return (turn: number) => {
+    glide.cancel()
+
+    waiting = turn
+
+    timeline.dispatchEvent(new CustomEvent(revealTurnEvent, { detail: turn }))
+
+    start()
   }
-
-  timeline.scrollTo({ top, behavior: jumpBehavior() })
 }
 
 const activeTurn = (timeline: HTMLElement) => {
   const line = timeline.getBoundingClientRect().top + timeline.clientHeight * readingLine
-  const turns = [...timeline.querySelectorAll<HTMLElement>('[data-turn]')]
+  const turns = [...timeline.querySelectorAll<HTMLElement>('[data-turn], [data-continued]')]
   const turn = turns.findLast((node) => node.getBoundingClientRect().top <= line) ?? turns[0]
 
-  return turn === undefined ? undefined : Number(turn.dataset['turn'])
+  return turn === undefined ? undefined : Number(turn.dataset['turn'] ?? turn.dataset['continued'])
 }
+
+const railTimeline = (rail: HTMLElement) =>
+  rail.closest?.('.turn-navigator')?.parentElement?.querySelector<HTMLElement>(':scope > .timeline')
 
 export const TrackTurns = Mount.makeStream(
   'TrackTurns',
   { args: { turns: Schema.Number, jump: Schema.NullOr(Jump) } },
-  (rail: HTMLElement, _initial, changes) =>
+  (rail: HTMLElement, initial, changes) =>
     Stream.callback<number>((queue) =>
       Effect.gen(function* () {
-        const timeline = rail.parentElement?.querySelector<HTMLElement>(':scope > .timeline')
+        const timeline = railTimeline(rail)
 
         if (timeline === null || timeline === undefined) {
           return
@@ -75,8 +118,11 @@ export const TrackTurns = Mount.makeStream(
         }
 
         const listening = new AbortController()
+        const jumpToTurn = trackTurnJumps(timeline, listening.signal)
 
         timeline.addEventListener('scroll', report, { passive: true, signal: listening.signal })
+
+        timeline.addEventListener(renderedTurnsEvent, report, { signal: listening.signal })
 
         const content = timeline.querySelector(':scope > .timeline-content')
         const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(report)
@@ -93,14 +139,14 @@ export const TrackTurns = Mount.makeStream(
           }),
         )
 
-        let jumped = 0
+        let jumped = initial.jump?.count ?? 0
 
         yield* Stream.runForEach(changes, ({ jump }) =>
           Effect.sync(() => {
             if (jump !== null && jump.count !== jumped) {
               jumped = jump.count
 
-              jumpToTurn(timeline, jump.turn)
+              jumpToTurn(jump.turn)
             }
 
             report()
@@ -129,36 +175,48 @@ export const TurnNavigator = Html.component({
     const { turns } = h.props
     const active = model.active ?? turns.at(-1)?.sequence
 
-    return h.nav
-      .class('turn-navigator')
-      .attr('aria-label', 'Turns')
-      .onMount(
-        TrackTurns({ turns: turns.length, jump: model.jump }).pipe(
-          Mount.map((turn) => TurnNavigatorMessage.ReachedTurn({ turn })),
-        ),
-      )
-      .children(
-        turns.map(({ sequence, prompt, reply }) =>
-          h.button
-            .key(String(sequence))
-            .class('turn-dash')
-            .attrs({
-              type: 'button',
-              'aria-label': prompt,
-              'aria-current': sequence === active ? 'true' : undefined,
-            })
-            .on('click', TurnNavigatorMessage.ClickedTurn({ turn: sequence }))
+    const nav = h.nav.class('turn-navigator').attr('aria-label', 'Turns')
+
+    const track = TrackTurns({ turns: turns.length, jump: model.jump }).pipe(
+      Mount.map((turn) => TurnNavigatorMessage.ReachedTurn({ turn })),
+    )
+
+    const dash = ({ sequence, prompt, reply }: (typeof turns)[number]) =>
+      h.button
+        .key(String(sequence))
+        .class('turn-dash')
+        .attrs({
+          type: 'button',
+          'aria-label': prompt,
+          'aria-current': sequence === active ? 'true' : undefined,
+        })
+        .on('click', TurnNavigatorMessage.ClickedTurn({ turn: sequence }))
+        .children(
+          h.span.class('turn-mark'),
+          h.span
+            .class('turn-preview')
+            .attr('aria-hidden', 'true')
             .children(
-              h.span.class('turn-mark'),
-              h.span
-                .class('turn-preview')
-                .attr('aria-hidden', 'true')
-                .children(
-                  h.span.class('turn-prompt').children(prompt),
-                  reply !== null && h.span.class('turn-reply').children(reply),
-                ),
+              h.span.class('turn-prompt').children(prompt),
+              reply !== null && h.span.class('turn-reply').children(reply),
             ),
+        )
+
+    if (turns.length <= 180) {
+      return nav.onMount(track).children(turns.map(dash))
+    }
+
+    return HistoryWindow(h, {
+      props: { kind: 'Rail', count: turns.length, active: turnIndices(turns).get(active ?? -1) },
+      view: ({ list, indices }) =>
+        list(nav).children(
+          h.span.attr('hidden', '').onMount(track),
+          indices.map((index) => {
+            const turn = turns[index]
+
+            return turn !== undefined && dash(turn)
+          }),
         ),
-      )
+    })
   },
 })

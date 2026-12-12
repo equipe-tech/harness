@@ -13,9 +13,9 @@ import { sourceButtons, sourcesMenu } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
 import type { InlineRename } from '../inline-rename.ts'
 import { projectGroups, searchMatches, sidebarLists, statusGroups } from '../sidebar-order.ts'
+import { sidebarList } from './SidebarList.ts'
 import { archiveNotice } from './ThreadArchive.ts'
 import type { ArchiveChange, ArchiveNotice } from './ThreadArchive.ts'
-import { threadRow } from './ThreadRow.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
 
 export const SidebarView = Schema.Literals(['Threads', 'Activity', 'Archived'])
@@ -126,38 +126,34 @@ const projects = <M>(
       )
   }
 
-  return h.div.class('projects').children(
-    groups.map(({ project, threads, collapsed }) => {
-      const first = threads[0]
+  return sidebarList(
+    h,
+    {
+      kind: 'projects',
+      groups: groups.map(({ project, threads, collapsed }) => {
+        const name = threads[0]?.projectName ?? project
 
-      if (!first) {
-        return null
-      }
-
-      return h.section
-        .key(project)
-        .class('project')
-        .children(
-          projectHeading(
-            h,
-            {
-              project,
-              name: first.projectName,
-              collapsed,
-              count: threads.length,
-              menuOpen: state.projectOptions === project,
-              rename: state.projectRename?.target === project ? state.projectRename : null,
-            },
-            projectHeadingActions(actions, project, first.projectName),
-          ),
-          !collapsed &&
-            h.ul(
-              threads.map((thread, index) =>
-                threadRow(h, thread, state, actions, true, index + 1, threads.length),
-              ),
+        return {
+          key: project,
+          threads: collapsed ? [] : threads,
+          heading: () =>
+            projectHeading(
+              h,
+              {
+                project,
+                name,
+                collapsed,
+                count: threads.length,
+                menuOpen: state.projectOptions === project,
+                rename: state.projectRename?.target === project ? state.projectRename : null,
+              },
+              projectHeadingActions(actions, project, name),
             ),
-        )
-    }),
+        }
+      }),
+    },
+    state,
+    actions,
   )
 }
 
@@ -167,28 +163,25 @@ const activity = <M>(
   state: SidebarState,
   actions: Actions<M>,
 ) => {
-  return h.div.class('activity').children(
-    statusGroups(workspace.threads).map(({ status: key, threads }) => {
-      const label = threadStatusLabel[key]
-
-      return h.section
-        .key(key)
-        .class('activity-group')
-        .children(
+  return sidebarList(
+    h,
+    {
+      kind: 'activity',
+      groups: statusGroups(workspace.threads).map(({ status, threads }) => ({
+        key: status,
+        threads,
+        heading: () =>
           h.h2
             .class('activity-heading')
             .children(
-              threadStatus(h, key),
-              h.span(label),
+              threadStatus(h, status),
+              h.span(threadStatusLabel[status]),
               h.span.class('sidebar-count').children(String(threads.length)),
             ),
-          h.ul(
-            threads.map((thread, index) =>
-              threadRow(h, thread, state, actions, false, index + 1, threads.length),
-            ),
-          ),
-        )
-    }),
+      })),
+    },
+    state,
+    actions,
   )
 }
 
@@ -202,11 +195,7 @@ const archivedList = <M>(
     .class('activity')
     .children(
       threads.length > 0
-        ? h.ul(
-            threads.map((thread, index) =>
-              threadRow(h, thread, state, actions, false, index + 1, threads.length),
-            ),
-          )
+        ? sidebarList(h, { kind: 'flat', threads }, state, actions)
         : h.p.class('search-empty').children('No archived threads.'),
     )
 
@@ -239,11 +228,7 @@ const search = <M>(
       .value(value)
       .on('input', ({ value: searchText }) => actions.changedSearch(searchText)),
     threads.length > 0
-      ? h.ul(
-          threads.map((thread, index) =>
-            threadRow(h, thread, state, actions, false, index + 1, threads.length),
-          ),
-        )
+      ? sidebarList(h, { kind: 'flat', threads }, state, actions)
       : h.p.class('search-empty').children('No matching threads.'),
   )
 }

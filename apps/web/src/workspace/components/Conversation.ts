@@ -9,6 +9,8 @@ import type { Html } from 'effect/ui/html'
 import { icon, providerIcon } from '#components/Icon'
 
 import type { WorkDisplay } from '../../settings/preferences.ts'
+import { conversationPages, visibleStep } from '../conversation-pages.ts'
+import type { ConversationEntry } from '../conversation-pages.ts'
 import { fileName } from '../file-mentions.ts'
 import { isGitHubUrl } from '../github-links.ts'
 import type { messageLinkParts } from '../message-links.ts'
@@ -16,14 +18,15 @@ import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
-import { isMessage, latestTurn, turnsOf } from '../turns.ts'
+import { latestTurn } from '../turns.ts'
 import { userMessageParts } from '../user-message-parts.ts'
 import { pendingBubble } from '../workspace-notice.ts'
-import { zenTailNotice, zenTranscript, zenWorkNotices } from '../zen-timeline.ts'
+import { zenTailNotice } from '../zen-timeline.ts'
 import { answerCard } from './AnswerCard.ts'
 import { CopyButton } from './CopyButton.ts'
 import { externalLink } from './ExternalLink.ts'
 import { GitHubLink } from './GitHubLink.ts'
+import { HistoryWindow } from './HistoryWindow.ts'
 import { mentionChip } from './MentionChip.ts'
 import type { mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
@@ -80,9 +83,6 @@ const scrollToTurn = (timeline: HTMLElement, sequence: number, behavior: ScrollB
   return true
 }
 
-export const jumpBehavior = (): ScrollBehavior =>
-  matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
-
 export const FollowLatestTurn = Mount.make(
   'FollowLatestTurn',
   { args: { turn: Schema.Natural } },
@@ -102,20 +102,15 @@ type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
 type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
-const answeredInPlace = (step: Work['steps'][number]) =>
-  step._tag === 'Tool' &&
-  step.kind === 'Question' &&
-  (step.status === 'Waiting' || step.status === 'Completed')
-
 const workView = <M>(
   h: Html.H<M>,
   work: Work,
   thread: ThreadId,
   worker: boolean,
   active: boolean,
-  display: Exclude<WorkDisplay, 'Zen'>,
+  display: WorkDisplay,
 ) => {
-  const steps = worker ? work.steps : work.steps.filter((step) => !answeredInPlace(step))
+  const steps = worker ? work.steps : work.steps.filter(visibleStep)
 
   return WorkBlock(h, {
     key: `work-${thread}-${work.sequence}`,
@@ -239,24 +234,21 @@ const entryView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
   workers: Workers,
-  entry: TimelineEntry,
+  entry: ConversationEntry,
   display: WorkDisplay,
 ) => {
   switch (entry._tag) {
+    case 'ZenNotice':
+      return h.p.key(`step-notice-${entry.sequence}`).class('workspace-notice').children(entry.text)
     case 'Work':
-      return display === 'Zen'
-        ? zenWorkNotices(entry.steps, thread).map(({ sequence, text }) =>
-            h.p.key(`step-notice-${sequence}`).class('workspace-notice').children(text),
-          )
-        : entry.steps.some((step) => thread.coordinator !== undefined || !answeredInPlace(step)) &&
-            h.lazy(
-              workView<M>,
-              entry,
-              thread.id,
-              thread.coordinator !== undefined,
-              isActive(thread),
-              display,
-            )
+      return h.lazy(
+        workView<M>,
+        entry,
+        thread.id,
+        thread.coordinator !== undefined,
+        isActive(thread),
+        display,
+      )
     case 'Answer':
       return answerCard(h, entry, thread.coordinator !== undefined)
     case 'AttachmentsWithheld':
@@ -290,7 +282,7 @@ const entriesView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
   workers: Workers,
-  entries: ReadonlyArray<TimelineEntry>,
+  entries: ReadonlyArray<ConversationEntry>,
   first: Message | undefined,
   display: WorkDisplay,
 ) =>
@@ -298,7 +290,7 @@ const entriesView = <M>(
     const row = entryView(h, thread, workers, entry, display)
 
     if (entry === first && first.sentAt !== null) {
-      return [startTime(h, first.sentAt), row].flat()
+      return [startTime(h, first.sentAt), row]
     }
 
     return row
@@ -323,10 +315,56 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
     },
   })
 
-type Pending = { readonly text: string }
+const emptyThread = ({ timeline, streaming, status }: ThreadDetail) =>
+  timeline.length === 0 && !streaming && status !== 'Running'
 
-const emptyThread = ({ timeline, streaming, status }: ThreadDetail, pending: Pending | undefined) =>
-  pending === undefined && timeline.length === 0 && !streaming && status !== 'Running'
+type Pages = ReturnType<typeof conversationPages>
+
+const pageList = <M>(
+  h: Html.H<M>,
+  thread: ThreadDetail,
+  workers: Workers,
+  display: WorkDisplay,
+  { items, keys, candidates }: Pages['history'],
+  first: Message | undefined,
+  kind: 'History' | 'Latest',
+) => {
+  const pageView = ({ key, turn, continued, rows }: Pages['history']['items'][number]) =>
+    h.div
+      .key(`page-${key}`)
+      .class('turn')
+      .attrs({
+        'data-turn': turn === undefined || continued ? undefined : String(turn),
+        'data-continued': turn !== undefined && continued ? String(turn) : undefined,
+      })
+      .children(entriesView(h, thread, workers, rows, first, display))
+
+  if (items.length <= 16) {
+    return items.map(pageView)
+  }
+
+  return HistoryWindow(h, {
+    key: `${kind}-${thread.id}`,
+    props: { kind, count: items.length, keys, candidates },
+    view: ({ list, indices }) =>
+      list(h.div.class('turn').attrs({ role: 'list', 'data-history-window': kind })).children(
+        indices.map((index) => {
+          const page = items[index]
+
+          return (
+            page !== undefined &&
+            pageView(page).attrs({
+              role: 'listitem',
+              'aria-posinset': String(index + 1),
+              'aria-setsize': String(items.length),
+            })
+          )
+        }),
+      ),
+  })
+}
+
+type Pending = { readonly text: string }
 
 const contentView = <M>(
   h: Html.H<M>,
@@ -336,12 +374,10 @@ const contentView = <M>(
   pending: Pending | undefined,
 ) => {
   const content = h.div.class('timeline-content')
-  const timeline = display === 'Zen' ? zenTranscript(thread.timeline) : thread.timeline
-  const first = timeline.find(isMessage)
-  const { lead, turns } = turnsOf(timeline)
+  const { first, history, latest, sequence } = conversationPages(thread, display)
   const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
 
-  if (notice === undefined && emptyThread(thread, pending)) {
+  if (pending === undefined && notice === undefined && emptyThread(thread)) {
     return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))
   }
 
@@ -353,21 +389,14 @@ const contentView = <M>(
   ].flat()
 
   return content.children(
-    lead.length > 0 &&
-      h.div
-        .key('lead')
-        .class('turn')
-        .children(entriesView(h, thread, workers, lead, first, display)),
-    ...turns.map((turn, index) => {
-      const latest = index === turns.length - 1
-
-      return h.div
-        .key(`turn-${turn[0]?.sequence}`)
-        .class(latest ? 'turn turn-latest' : 'turn')
-        .attr('data-turn', String(turn[0]?.sequence))
-        .children(entriesView(h, thread, workers, turn, first, display), latest && tail)
-    }),
-    turns.length === 0 && tail,
+    pageList(h, thread, workers, display, history, first, 'History'),
+    sequence === undefined
+      ? tail
+      : h.div
+          .key(`turn-${sequence}`)
+          .class('turn turn-latest')
+          .attr('data-turn', String(sequence))
+          .children(pageList(h, thread, workers, display, latest, first, 'Latest'), tail),
   )
 }
 

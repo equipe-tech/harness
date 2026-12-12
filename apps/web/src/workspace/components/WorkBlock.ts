@@ -1,7 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { WorkStep } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect, Function, Schema } from 'effect'
 import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -10,8 +10,10 @@ import type { IconName } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { WorkDisplay } from '../../settings/preferences.ts'
+import { standaloneTool } from '../conversation-pages.ts'
 import { FollowWorkSteps } from '../work-step-scroll.ts'
 import { retryText, toolLabel, workDuration, workTitle } from '../work-summary.ts'
+import { HistoryWindow } from './HistoryWindow.ts'
 import { Thought } from './Thought.ts'
 import { WorkRangeControl } from './WorkRangeControl.ts'
 
@@ -138,6 +140,10 @@ const WorkBlockProps = Schema.Struct({
 
 type H = Html.H<typeof WorkBlockMessage.Type>
 
+const thoughtIndices = Function.memoize((steps: ReadonlyArray<WorkStep>) =>
+  steps.flatMap((step, index) => (step._tag === 'Thought' ? [index] : [])),
+)
+
 const stepsView = (h: H, props: typeof WorkBlockProps.Type, full: boolean) => {
   const { work, active } = props
   const steps = full ? work.steps : work.steps.slice(-recentStepCount)
@@ -151,9 +157,27 @@ const stepsView = (h: H, props: typeof WorkBlockProps.Type, full: boolean) => {
       start: String(work.steps.length - steps.length + 1),
       tabindex: full ? '0' : undefined,
     })
-    .children(steps.map((step) => stepRow(h, step, props)))
 
-  return full && active && work.open ? list.onMount(FollowWorkSteps()) : list
+  if (!full) {
+    return list.children(steps.map((step) => stepRow(h, step, props)))
+  }
+
+  const rows = active && work.open ? list.onMount(FollowWorkSteps()) : list
+
+  return HistoryWindow(h, {
+    key: 'full-steps',
+    props: { kind: 'Steps', count: steps.length, candidates: thoughtIndices(steps) },
+    view: ({ list: windowed, indices }) =>
+      windowed(h.div).children(
+        rows.children(
+          indices.map((index) => {
+            const step = steps[index]
+
+            return step !== undefined && stepRow(h, step, props)
+          }),
+        ),
+      ),
+  })
 }
 
 const rangeButton = (h: H, full: boolean, count: number) =>
@@ -239,9 +263,9 @@ export const WorkBlock = Html.component({
   },
   view: (h, { override }) => {
     const { work, active, display } = h.props
-    const only = !work.open && work.steps.length === 1 ? work.steps[0] : undefined
+    const only = standaloneTool(work)
 
-    if (only?._tag === 'Tool' && only.status === 'Completed') {
+    if (only !== undefined) {
       return h.div
         .class('work')
         .attr('tabindex', '-1')

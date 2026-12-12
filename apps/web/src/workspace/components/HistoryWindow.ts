@@ -1,0 +1,423 @@
+import { Effect, Queue, Schema, Stream } from 'effect'
+import { Mount, UiSchema, Virtualizer } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+
+import { isAtTimelineEnd } from '../timeline-scroll.ts'
+import { canFoldThought } from './Thought.ts'
+
+const Indices = Schema.Array(Schema.Natural)
+
+const HistoryWindowProps = Schema.Struct({
+  kind: Schema.Literals(['History', 'Latest', 'Steps', 'Rail']),
+  count: Schema.Natural,
+  keys: Schema.optionalKey(Schema.Array(Schema.String)),
+  candidates: Schema.optionalKey(Indices),
+  active: Schema.optional(Schema.Natural),
+})
+
+type Props = typeof HistoryWindowProps.Type
+
+const HistoryWindowMessage = UiSchema.TaggedEnum({
+  ChangedWindow: { indices: Indices },
+})
+
+const estimate = { History: 200, Latest: 200, Steps: 28, Rail: 4 }
+const overscan = 4
+
+const layout = ({ count, keys, kind }: Props): Virtualizer.Props => ({
+  itemSize: estimate[kind],
+  sizes: Array.from({ length: count }, () => estimate[kind]),
+  overscan: kind === 'Rail' ? 12 : overscan,
+  count,
+  keys,
+})
+
+const withEdges = (indices: ReadonlyArray<number>, { count, active }: Props) =>
+  [...new Set([0, active ?? 0, ...indices.filter((index) => index < count), count - 1])].sort(
+    (a, b) => a - b,
+  )
+
+const initialWindow = ({ count, kind, candidates = [] }: Props) => {
+  const size = Math.min(count, kind === 'Rail' ? 96 : 12)
+  const start = kind === 'History' ? count - size : 0
+
+  return [
+    ...Array.from({ length: size }, (_, i) => start + i),
+    ...candidates.slice(0, overscan),
+    ...candidates.slice(-overscan),
+  ]
+}
+
+export const revealTurnEvent = 'harness:reveal-turn'
+export const renderedTurnsEvent = 'harness:rendered-turns'
+
+const rowsOf = (list: HTMLElement, indices: ReadonlyArray<number>) =>
+  [...list.querySelectorAll<HTMLElement>(':scope > :not([hidden])')].flatMap((node, slot) => {
+    const index = indices[slot]
+
+    return index === undefined ? [] : [{ node, index }]
+  })
+
+type Row = ReturnType<typeof rowsOf>[number]
+
+const hasControl = (node: HTMLElement) => {
+  const thought = node.querySelector<HTMLElement>(':scope > .thought-text')
+
+  return thought === null
+    ? node.querySelector('button:enabled, a[href], [tabindex="0"]') !== null
+    : canFoldThought(thought)
+}
+
+const tabOrder = () => {
+  const skipped = new Set<number>()
+  let width = 0
+  let order: Props['candidates']
+
+  const neighbors = (stops: ReadonlyArray<number>, from: number, direction: number) => {
+    const indices: Array<number> = []
+
+    for (let i = from; i >= 0 && i < stops.length && indices.length < overscan; i += direction) {
+      const index = stops[i]
+
+      if (index !== undefined && !skipped.has(index)) {
+        indices.push(index)
+      }
+    }
+
+    return indices
+  }
+
+  return (rows: ReadonlyArray<Row>, candidates: Props['candidates'], model: Virtualizer.Model) => {
+    if (candidates === undefined || candidates.length === 0) {
+      return []
+    }
+
+    if (order !== candidates || width !== model.width) {
+      skipped.clear()
+
+      order = candidates
+
+      width = model.width
+    }
+
+    const retained: Array<number> = []
+
+    for (const { node, index } of rows) {
+      if (
+        node.querySelector(
+          '.work-summary[aria-expanded="true"], .thought-fold[aria-expanded="true"]',
+        )
+      ) {
+        retained.push(index)
+      }
+
+      if (hasControl(node)) {
+        skipped.delete(index)
+      } else {
+        skipped.add(index)
+      }
+    }
+
+    const at = model.focused === null ? -1 : candidates.indexOf(model.focused.index)
+
+    if (at !== -1) {
+      retained.push(...neighbors(candidates, at - 1, -1), ...neighbors(candidates, at + 1, 1))
+    }
+
+    retained.push(
+      ...neighbors(candidates, 0, 1),
+      ...neighbors(candidates, candidates.length - 1, -1),
+    )
+
+    return retained
+  }
+}
+
+const measure = (rows: ReadonlyArray<Row>, props: Virtualizer.Props) =>
+  rows.map(({ node, index }) => {
+    const { top, height } = node.getBoundingClientRect()
+
+    return { index, key: Virtualizer.keyOf(props, index), top, size: height, left: 0 }
+  })
+
+const spaceRows = (rows: ReadonlyArray<Row>, plan: Virtualizer.Plan) => {
+  let next = 0
+
+  for (const { node, index } of rows) {
+    const omitted = index > next ? plan.offsetOf(index) - plan.offsetOf(next) : 0
+
+    node.style.marginBlockStart = omitted > 0 ? `${omitted}px` : ''
+
+    next = index + 1
+  }
+}
+
+const anchorAt = (rows: ReadonlyArray<Row>, viewport: HTMLElement) => {
+  const line = viewport.getBoundingClientRect().top
+  const row = rows.find(({ node }) => node.getBoundingClientRect().bottom > line) ?? rows.at(-1)
+
+  if (row === undefined || row.node.getBoundingClientRect().top > line + viewport.clientHeight) {
+    return undefined
+  }
+
+  const { node } = row
+
+  return { node, top: node.getBoundingClientRect().top, scroll: viewport.scrollTop }
+}
+
+const restoreAnchor = (anchor: ReturnType<typeof anchorAt>, viewport: HTMLElement) => {
+  if (anchor?.node.isConnected) {
+    const delta = anchor.node.getBoundingClientRect().top - anchor.top
+
+    if (Math.abs(delta) >= 1 && Math.abs(viewport.scrollTop - anchor.scroll) < 1) {
+      viewport.scrollTop += delta
+    }
+  }
+}
+
+const TrackHistory = Mount.makeStream(
+  'TrackHistory',
+  { args: { ...HistoryWindowProps.fields, indices: Indices }, beforeCommit: true },
+  (container: HTMLElement, initial, changes) =>
+    Stream.callback<ReadonlyArray<number>>((queue) =>
+      Effect.gen(function* () {
+        if (!('closest' in container)) {
+          return
+        }
+
+        const { kind } = initial
+        const list = kind === 'Steps' ? container.querySelector('ol') : container
+
+        if (list === null) {
+          return
+        }
+
+        list.style.overflowAnchor = 'none'
+
+        const external = kind === 'History' || kind === 'Latest'
+        const viewport = external ? list.closest<HTMLElement>('.timeline') : list
+
+        if (viewport === null) {
+          return
+        }
+
+        let props = layout(initial)
+        let model = Virtualizer.init(props)
+        let plan = Virtualizer.plan(model, props)
+        let rows: ReadonlyArray<Row> = []
+        let current = initial
+        let anchor: ReturnType<typeof anchorAt>
+        let pinned: number | undefined
+        const retain = tabOrder()
+
+        const update = (message: Virtualizer.Message) => {
+          model = Virtualizer.update(model, props, message).model
+
+          plan = Virtualizer.plan(model, props)
+        }
+
+        const render = () => {
+          const retained = retain(rows, current.candidates, model)
+
+          const indices = withEdges([...plan.items, ...retained, pinned ?? 0], current)
+
+          if (
+            indices.length === current.indices.length &&
+            indices.every((i, n) => i === current.indices[n])
+          ) {
+            return
+          }
+
+          anchor = anchorAt(rows, viewport)
+
+          Queue.offerUnsafe(queue, indices)
+        }
+
+        const refreshWindow = (committed: boolean) => {
+          const start = external
+            ? viewport.getBoundingClientRect().top - list.getBoundingClientRect().top
+            : viewport.scrollTop
+
+          const height = viewport.clientHeight
+
+          if (height === 0) {
+            return
+          }
+
+          if (
+            height === model.height &&
+            Virtualizer.within(plan.first, start) &&
+            Virtualizer.within(plan.last, start + height - 1)
+          ) {
+            if (committed && model.focused !== null) {
+              render()
+            }
+
+            return
+          }
+
+          update(
+            Virtualizer.Message.MovedViewport({
+              start,
+              height,
+              anchor: null,
+              atStart: start <= 0,
+              atEnd: isAtTimelineEnd(viewport),
+              overflowing: viewport.scrollHeight > height,
+              length: viewport.scrollHeight,
+              scrolled: null,
+            }),
+          )
+
+          render()
+        }
+
+        const measured = (committed: boolean) => {
+          if (list.clientWidth === 0) {
+            return
+          }
+
+          update(
+            Virtualizer.Message.MeasuredItems({
+              epoch: plan.epoch,
+              width: list.clientWidth,
+              items: measure(rows, props),
+            }),
+          )
+
+          spaceRows(rows, plan)
+
+          if (committed) {
+            restoreAnchor(anchor, viewport)
+
+            anchor = undefined
+          }
+
+          refreshWindow(committed)
+        }
+
+        const focused = () => {
+          const row = rows.find(({ node }) => node.contains(list.ownerDocument.activeElement))
+
+          if (signal.aborted || model.focused?.index === row?.index) {
+            return
+          }
+
+          update(
+            row === undefined
+              ? Virtualizer.Message.BlurredItems()
+              : Virtualizer.Message.FocusedItem({
+                  index: row.index,
+                  key: Virtualizer.keyOf(props, row.index),
+                }),
+          )
+
+          render()
+        }
+
+        const reveal = (event: Event) => {
+          const index = 'detail' in event ? current.keys?.indexOf(String(event.detail)) : undefined
+
+          if (index === undefined || index < 0) {
+            return
+          }
+
+          pinned = index
+
+          render()
+        }
+
+        const controller = new AbortController()
+        const { signal } = controller
+
+        const resizes =
+          typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measured(false))
+
+        viewport.addEventListener('scroll', () => refreshWindow(false), { passive: true, signal })
+
+        list.addEventListener('focusin', focused, { signal })
+
+        list.addEventListener('focusout', () => queueMicrotask(focused), { signal })
+
+        if (kind === 'History') {
+          viewport.addEventListener(revealTurnEvent, reveal, { signal })
+        }
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            controller.abort()
+
+            resizes?.disconnect()
+          }),
+        )
+
+        yield* Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            if (args.count !== current.count || args.keys !== current.keys) {
+              props = layout(args)
+
+              plan = Virtualizer.plan(model, props)
+            }
+
+            current = args
+
+            rows = rowsOf(list, args.indices)
+
+            spaceRows(rows, plan)
+
+            resizes?.disconnect()
+
+            resizes?.observe(viewport)
+
+            for (const { node, index } of rows) {
+              resizes?.observe(node)
+
+              if (kind === 'Steps') {
+                node.setAttribute('aria-posinset', String(index + 1))
+
+                node.setAttribute('aria-setsize', String(args.count))
+              }
+            }
+
+            measured(true)
+
+            if (kind === 'History') {
+              viewport.dispatchEvent(new Event(renderedTurnsEvent))
+            }
+          }),
+        ).pipe(Effect.forkScoped({ startImmediately: true }))
+      }),
+    ),
+)
+
+export const HistoryWindow = Html.component({
+  name: 'HistoryWindow',
+  props: HistoryWindowProps,
+  model: Schema.Struct({ indices: Indices }),
+  message: HistoryWindowMessage,
+}).make({
+  init: ($) => ({ indices: initialWindow($.props) }),
+  update: {
+    ChangedWindow: ($, { indices }) => $.evolve({ indices }),
+  },
+  parts: (p, model) => {
+    const small = p.props.kind === 'Steps' && p.props.count <= 48
+
+    const indices = small
+      ? Array.from({ length: p.props.count }, (_, index) => index)
+      : withEdges(model.indices, p.props)
+
+    return {
+      indices,
+      list: p.part(['div', 'nav'], (element) =>
+        small
+          ? element
+          : element.onMount(
+              TrackHistory({ ...p.props, indices }).pipe(
+                Mount.map((visible) => HistoryWindowMessage.ChangedWindow({ indices: visible })),
+              ),
+            ),
+      ),
+    }
+  },
+})
