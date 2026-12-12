@@ -120,6 +120,59 @@ test('refreshes a list when a durable hint arrives during its first read', async
   })
 })
 
+test('keeps a read acknowledgment while a refresh has captured Done but still shows Running', async () => {
+  const result = await Effect.gen(function* () {
+    const changes = makeThreadChanges()
+    const captured = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    let status: ThreadSummary['status'] = 'Running'
+
+    const readWorkspace = () =>
+      Effect.gen(function* () {
+        const snapshot = { threads: [{ ...thread, status }], preview: false }
+
+        if (status === 'Done') {
+          yield* Deferred.succeed(captured, undefined)
+
+          yield* Deferred.await(release)
+        }
+
+        return snapshot
+      })
+
+    const watch = yield* makeWorkspaceWatch({ readWorkspace }, changes)
+    const pull = yield* Stream.toPull(watch)
+
+    yield* pull
+
+    status = 'Done'
+
+    const refresh = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    changes.publish(thread.id, 'Interactive')
+
+    yield* Deferred.await(captured)
+
+    status = 'Idle'
+
+    changes.publish(thread.id, 'Read')
+
+    yield* Deferred.succeed(release, undefined)
+
+    const done = yield* Fiber.join(refresh)
+    const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+    yield* TestClock.adjust('1 millis')
+
+    return { done, cleared: next.pollUnsafe() }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    done: [{ threads: [{ ...thread, status: 'Done' }], preview: false }],
+    cleared: Exit.succeed([{ threads: [thread], preview: false }]),
+  })
+})
+
 test('checks at the five-second tick without sending an unchanged list', async () => {
   const result = await Effect.gen(function* () {
     const workspace = yield* fixture()
