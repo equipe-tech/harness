@@ -1,18 +1,7 @@
-import { Effect, Schema } from 'effect'
-import { Component, Mount } from 'effect/ui'
+import { Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 
-const ReturnRangeFocus = Mount.make('ReturnRangeFocus', {}, (range: HTMLButtonElement) =>
-  Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      if (range.ownerDocument.activeElement === range) {
-        range.closest('.work')?.querySelector<HTMLButtonElement>('.work-summary')?.focus({
-          preventScroll: true,
-        })
-      }
-    }),
-  ).pipe(Effect.as(Component.noop)),
-)
+import { ReturnFocus } from '#components/ReturnFocus'
 
 export const WorkRangeControl = Html.component({
   name: 'WorkRangeControl',
@@ -26,7 +15,7 @@ export const WorkRangeControl = Html.component({
       button
         .class('work-range')
         .attrs({ type: 'button', 'aria-controls': steps, 'aria-expanded': `${full}` })
-        .onMount(ReturnRangeFocus()),
+        .onMount(ReturnFocus({ container: '.work', target: '.work-summary' })),
     ),
   }),
 })

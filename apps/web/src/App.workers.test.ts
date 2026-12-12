@@ -5,6 +5,8 @@ import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { ReturnFocus } from '#components/ReturnFocus'
+
 import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
@@ -83,6 +85,7 @@ const openWorker = (title: string) =>
     .click(badge)
     .click(HtmlLocator.role('button', { name: title }))
     .expectMount(PanelWidth({ width: 420 }))
+    .mounted(ReturnFocus)
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '420')
 
@@ -203,6 +206,7 @@ test('ignores Escape while the maximized workers panel covers the running coordi
     .click(badge)
     .click(HtmlLocator.role('button', { name: 'Audit src/api' }))
     .expectMount(PanelWidth({ width: 420 }))
+    .mounted(ReturnFocus)
     .loaded('worker', detail(running))
     .mounted(HtmlLocator.role('region', { name: 'Worker conversation' }), FollowLatestTurn)
     .click(maximize)
@@ -231,7 +235,38 @@ test('lists every worker in delegation order on the Overview tab', () => {
   ])
 })
 
-test('resizes the workers panel with the arrow keys', () => {
+test('closes only the worker tab and lets the user reopen it from Overview', () => {
+  const worker = HtmlLocator.role('button', { name: 'Audit src/api' })
+  const tab = Locator.inside(HtmlLocator.role('navigation', { name: 'Worker views' }), worker)
+  const overview = HtmlLocator.role('region', { name: 'All workers' })
+  const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
+
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .click(maximize)
+    .click(HtmlLocator.role('button', { name: 'Close worker tab' }))
+    .expect(tab)
+    .toBeAbsent()
+    .expect(maximize)
+    .toHaveAttribute('aria-pressed', 'true')
+    .click(Locator.inside(overview, worker))
+    .expect(tab)
+    .toHaveAttribute('aria-pressed', 'true')
+})
+
+test('keeps the active workers tray open when closing an inactive worker tab', () => {
+  openWorker('Audit src/api')
+    .keepPending('worker')
+    .click(HtmlLocator.role('button', { name: 'Overview' }))
+    .click(badge)
+    .click(HtmlLocator.role('button', { name: 'Close worker tab' }))
+    .expect(HtmlLocator.role('group', { name: 'Active workers' }))
+    .toExist()
+    .expect(HtmlLocator.role('button', { name: 'Close worker tab' }))
+    .toBeAbsent()
+})
+
+test('keeps the keyboard-resized panel width when closing the worker tab', () => {
   openWorker('Audit src/api')
     .keepPending('worker')
     .keydown(separator, 'ArrowLeft')
@@ -240,6 +275,11 @@ test('resizes the workers panel with the arrow keys', () => {
     .toHaveAttribute('aria-valuenow', '452')
     .expectMount(PanelWidth({ width: 452 }))
     .keydown(separator, 'ArrowRight')
+    .expect(separator)
+    .toHaveAttribute('aria-valuenow', '436')
+    .click(HtmlLocator.role('button', { name: 'Close worker tab' }))
+    .expect(HtmlLocator.role('region', { name: 'All workers' }))
+    .toExist()
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '436')
 })

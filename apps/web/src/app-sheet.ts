@@ -55,6 +55,7 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   toggledTray: AppMessage.ToggledWorkerTray(),
   openedWorker: (id) => AppMessage.OpenedWorker({ id }),
   openedOverview: AppMessage.OpenedWorkerOverview(),
+  closedTab: AppMessage.ClosedWorkerTab(),
   closedPanel: AppMessage.ClosedWorkerPanel(),
   toggledMaximized: AppMessage.ToggledWorkerPanelSize(),
   startedResize: (x, pointer) => AppMessage.StartedPanelResize({ x, pointer }),

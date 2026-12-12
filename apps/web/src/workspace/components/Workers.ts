@@ -7,6 +7,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { resizer } from '#components/Resizer'
 import type { ResizerActions } from '#components/Resizer'
+import { ReturnFocus } from '#components/ReturnFocus'
 import { styleLength } from '#components/StyleLength'
 import { threadStatus } from '#components/ThreadStatus'
 
@@ -26,6 +27,7 @@ export type WorkerActions<M> = {
   readonly toggledTray: M
   readonly openedWorker: (id: ThreadId) => M
   readonly openedOverview: M
+  readonly closedTab: M
   readonly closedPanel: M
   readonly toggledMaximized: M
   readonly startedResize: (x: number, pointer: number) => M
@@ -199,7 +201,7 @@ const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerAction
 
 const tab = <M>(h: Html.H<M>, pressed: boolean, open: M) =>
   h.button
-    .class('worker-tab')
+    .class('worker-tab-select')
     .attrs({ type: 'button', 'aria-pressed': `${pressed}` })
     .on('click', open)
 
@@ -260,14 +262,35 @@ export const workerPanel = <M>(h: Html.H<M>, view: PanelView, actions: WorkerAct
               .class('worker-tab-list')
               .attr('aria-label', 'Worker views')
               .children(
-                tab(h, shown === undefined, actions.openedOverview).children('Overview'),
+                h.div.class('worker-tab').children(
+                  tab(h, shown === undefined, actions.openedOverview)
+                    .attr('data-worker-overview', '')
+                    .children('Overview'),
+                ),
                 worker &&
-                  tab(h, shown !== undefined, actions.openedWorker(worker.id))
-                    .attr('title', worker.title)
-                    .children(
-                      threadStatus(h, worker.status),
-                      h.span.class('truncate').children(worker.title),
-                    ),
+                  h.div.class('worker-tab').children(
+                    tab(h, shown !== undefined, actions.openedWorker(worker.id))
+                      .attr('title', worker.title)
+                      .children(
+                        threadStatus(h, worker.status),
+                        h.span.class('truncate').children(worker.title),
+                      ),
+                    h.button
+                      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+                      .attrs({
+                        type: 'button',
+                        'aria-label': 'Close worker tab',
+                        title: 'Close worker tab',
+                      })
+                      .onMount(
+                        ReturnFocus({
+                          container: '.worker-tab-list',
+                          target: '[data-worker-overview]',
+                        }),
+                      )
+                      .on('click', actions.closedTab)
+                      .children(icon(h, 'close')),
+                  ),
               ),
             h.div.class('worker-actions').children(
               h.button
