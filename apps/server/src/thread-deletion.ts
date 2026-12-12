@@ -1,9 +1,11 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDeletion as ThreadDeletionImpact } from '@harness/contracts/workspace-rpc'
+import {
+  ThreadDeletion as ThreadDeletionImpact,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer } from 'effect'
+import { Context, Effect, FileSystem, Layer, Schema } from 'effect'
 
 import { TraceRetention } from './server-trace.ts'
 import { coordinatorThread, lockedCatalogWrite } from './thread-archive.ts'
@@ -27,14 +29,7 @@ export class ThreadDeletion extends Context.Service<
   })
 }
 
-const worktreeScope = (worktree: ThreadDeletionImpact['worktree']) =>
-  worktree === null
-    ? null
-    : `${worktree.state} ${[...worktree.losses].sort().join(',')} ${worktree.path}`
-
-const sameDeletion = (current: ThreadDeletionImpact, confirmed: ThreadDeletionImpact) =>
-  current.workers === confirmed.workers &&
-  worktreeScope(current.worktree) === worktreeScope(confirmed.worktree)
+const sameDeletion = Schema.toEquivalence(ThreadDeletionImpact)
 
 const keptOutcome = (worktree: ThreadDeletionImpact['worktree']): WorktreeOutcome =>
   worktree === null || worktree.state === 'Removable'
@@ -58,34 +53,40 @@ export const threadDeletionLayer = (database: string) =>
         Effect.gen(function* () {
           const thread = yield* coordinator(id)
 
-          const members = yield* catalog.deletions
-            .withWorkers(id)
-            .pipe(Effect.mapError(unavailable))
+          const members = yield* catalog.deletions.snapshot(id).pipe(Effect.mapError(unavailable))
+
+          const { worktree, pending } = yield* worktrees.planDiscard(
+            thread,
+            members.map((member) => member.id),
+          )
+
+          const revision = new Bun.CryptoHasher('sha256')
+            .update(JSON.stringify([id, members, pending]))
+            .digest('hex')
 
           const impact: ThreadDeletionImpact = {
+            revision,
             workers: Math.max(0, members.length - 1),
-            worktree: yield* worktrees.deletionImpact(thread, members),
+            worktree,
           }
 
-          return { thread, impact }
+          return { members, impact, pending }
         })
 
       const impact = (id: ThreadId) => impactOf(id).pipe(Effect.map(({ impact }) => impact))
 
       const remove = (id: ThreadId, confirmed: ThreadDeletionImpact) =>
         Effect.gen(function* () {
-          const { thread, impact } = yield* impactOf(id)
+          const { members, impact, pending } = yield* impactOf(id)
 
           if (!sameDeletion(impact, confirmed)) {
             return yield* new WorkspaceError({ reason: 'DeletionChanged' })
           }
 
-          const pending = worktrees.pendingDiscard(thread, impact.worktree)
-
           const removed = yield* lockedCatalogWrite(
             database,
             id,
-            catalog.deletions.remove(id, pending),
+            catalog.deletions.remove(id, members, pending),
           ).pipe(
             Effect.provideService(FileSystem.FileSystem, fs),
             Effect.provideService(ThreadCatalog, catalog),

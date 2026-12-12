@@ -455,7 +455,8 @@ test('deletes a coordinator with its workers and their events only when no worke
 
     yield* store.appendBatch(worker, acceptedInput(InputId.make('task'), workerRun))
 
-    const refused = yield* catalog.deletions.remove(coordinator, null).pipe(Effect.flip)
+    const before = yield* catalog.deletions.snapshot(coordinator)
+    const refused = yield* catalog.deletions.remove(coordinator, before, null).pipe(Effect.flip)
 
     const kept = {
       rows: [yield* catalog.find(coordinator), yield* catalog.find(worker)].map(Option.isSome),
@@ -464,18 +465,21 @@ test('deletes a coordinator with its workers and their events only when no worke
 
     yield* store.appendBatch(worker, [{ _tag: 'RunEnded', runId: workerRun }])
 
-    const removed = yield* catalog.deletions.remove(coordinator, null)
+    const stale = yield* catalog.deletions.remove(coordinator, before, null).pipe(Effect.flip)
+    const current = yield* catalog.deletions.snapshot(coordinator)
+    const removed = yield* catalog.deletions.remove(coordinator, current, null)
 
     const erased = {
       rows: [yield* catalog.find(coordinator), yield* catalog.find(worker)].map(Option.isSome),
       events: [(yield* store.read(coordinator)).length, (yield* store.read(worker)).length],
     }
 
-    return { refused, kept, removed, erased }
+    return { refused, kept, stale, removed, erased }
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
 
   expect(result.refused).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
   expect(result.kept).toEqual({ rows: [true, true], events: [3, 2] })
+  expect(result.stale).toMatchObject({ _tag: 'ThreadDeletionChanged' })
   expect(result.removed).toHaveLength(2)
   expect(result.removed).toContain(ThreadId.make('worker'))
   expect(result.erased).toEqual({ rows: [false, false], events: [0, 0] })

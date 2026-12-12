@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-07
 
-**Status:** Accepted. [ADR-0055](0055-manage-automatic-worktree-branches.md) amends the branch retention and restoration rules.
+**Status:** Accepted. [ADR-0055](0055-manage-automatic-worktree-branches.md) amends the branch retention and restoration rules. [ADR-0058](0058-bind-deletion-to-reviewed-work.md) protects nested users and worktrees that Git cannot fully inspect.
 
 ## Context
 

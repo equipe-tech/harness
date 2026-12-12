@@ -831,8 +831,14 @@ test('resumes an escalated worker question on user input without waiting for a b
   )
 })
 
-test('parks after a text response instead of closing a still running sibling or repeatedly waking', async () => {
-  const provider = scriptedProvider([delegatePair, askFolder, answer('I need to check.')])
+test('parks after a text response and resumes the same run only when the sibling replies', async () => {
+  const provider = scriptedProvider([
+    delegatePair,
+    askFolder,
+    answer('I need to check.'),
+    answer('Nine tests.'),
+    stop,
+  ])
 
   await withDelegation(
     provider,
@@ -847,10 +853,37 @@ test('parks after a text response instead of closing a still running sibling or 
       yield* loop.run(thread)
 
       const parked = yield* store.read(thread)
+      const pending = projectPendingCalls(parked)
 
       expect(provider.requests).toHaveLength(3)
-      expect(projectPendingCalls(parked)).toMatchObject([{ toolCallId: 'task-tests' }])
-      expect(parked.at(-1)).toMatchObject({ _tag: 'ResponseEnded' })
+      expect(pending).toMatchObject([{ toolCallId: 'task-tests' }])
+      expect(parked.at(-1)).toMatchObject({ _tag: 'ResponseEnded', decision: 'End' })
+
+      const sibling = delegated(pending)
+
+      yield* loop.submit(sibling.worker, sibling.task, 'Interrupt', taskInputId(sibling.toolCallId))
+
+      yield* loop.run(sibling.worker)
+
+      yield* loop.run(thread)
+
+      const resumed = provider.requestAt(4)
+
+      expect(resumed.runId).toBe(provider.requestAt(0).runId)
+
+      expect(resumed.messages).toContainEqual({
+        _tag: 'ToolResult',
+        toolCallId: ToolCallId.make('task-tests'),
+        outcome: {
+          _tag: 'Completed',
+          content: `Worker ${sibling.worker} finished:\n\nNine tests.`,
+        },
+      })
+
+      expect((yield* store.read(thread)).at(-1)).toMatchObject({
+        _tag: 'RunEnded',
+        runId: resumed.runId,
+      })
     }),
   )
 })

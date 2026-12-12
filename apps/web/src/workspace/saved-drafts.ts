@@ -1,5 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { mentionsFit } from '@harness/contracts/mention'
+import { ThreadSequence } from '@harness/contracts/thread-event'
 import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Clock, Effect, Option, Order, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
@@ -24,19 +25,17 @@ const SavedMessage = Schema.Struct({
 
 type SavedMessage = typeof SavedMessage.Type
 
-export const SavedDraft = Schema.Struct({
-  thread: ThreadId,
+const draftFields = {
   message: SavedMessage,
   submitted: Schema.optionalKey(SubmitThreadInput),
-})
+  stopSequence: Schema.optionalKey(ThreadSequence),
+}
 
-type SavedDraft = typeof SavedDraft.Type
+export const SavedDraft = Schema.Struct({ thread: ThreadId, ...draftFields })
 
-const StoredDraft = Schema.Struct({
-  message: SavedMessage,
-  submitted: Schema.optionalKey(SubmitThreadInput),
-  savedAt: Schema.Int,
-})
+export type SavedDraft = typeof SavedDraft.Type
+
+const StoredDraft = Schema.Struct({ ...draftFields, savedAt: Schema.Int })
 
 const savedDraftPrefix = 'harness/drafts/'
 
@@ -64,7 +63,22 @@ export const savedMessage = (message: MessageDraft): SavedMessage => {
 
 export const sameSavedDraft = Schema.toEquivalence(SavedDraft)
 
-const isBlank = ({ text }: SavedMessage) => text.trim() === ''
+export const savedDraft = (
+  thread: ThreadId,
+  { message, submission, sending }: ThreadDraft,
+): SavedDraft => {
+  const draft = { thread, message: savedMessage(message) }
+
+  if (submission === null || (!sending && message.text.trim() === '')) {
+    return draft
+  }
+
+  return {
+    ...draft,
+    submitted: submission.input,
+    ...(submission.stopSequence !== null && { stopSequence: submission.stopSequence }),
+  }
+}
 
 const storedDrafts = (store: KeyValueStore.KeyValueStore) =>
   KeyValueStore.toSchemaStore(KeyValueStore.prefix(store, savedDraftPrefix), StoredDraft)
@@ -92,43 +106,41 @@ export const loadSavedDrafts = Effect.gen(function* () {
     Effect.ignore(drafts.remove(thread)),
   )
 
-  return kept.map(({ thread, message, submitted }): SavedDraft => ({
-    thread,
-    message,
-    ...(submitted !== undefined && { submitted }),
-  }))
+  return kept.map(({ savedAt: _savedAt, ...draft }): SavedDraft => draft)
 })
 
 export const restoredDrafts = (
   drafts: ReadonlyArray<SavedDraft>,
 ): Readonly<Record<string, ThreadDraft>> =>
   Object.fromEntries(
-    drafts.map(({ thread, message, submitted }) => [
+    drafts.map(({ thread, message, submitted, stopSequence }) => [
       thread,
-      { ...blankDraft, message, submitted: submitted ?? null },
+      {
+        ...blankDraft,
+        message,
+        submission:
+          submitted === undefined ? null : { input: submitted, stopSequence: stopSequence ?? null },
+      },
     ]),
   )
 
 export class SaveDraft extends Command.Service<SaveDraft>()('workspace/SaveDraft', {
   args: SavedDraft.fields,
+  error: Schema.Literal('Unsaved'),
   mode: 'queue',
+  group: ['thread'],
 }) {
   static readonly layer = this.toLayer(
     Effect.map(KeyValueStore.KeyValueStore, (store) => {
       const drafts = storedDrafts(store)
 
-      return ({ thread, message, submitted }) =>
-        Effect.ignore(
-          isBlank(message)
-            ? drafts.remove(thread)
-            : Effect.flatMap(Clock.currentTimeMillis, (savedAt) =>
-                drafts.set(thread, {
-                  message,
-                  ...(submitted !== undefined && { submitted }),
-                  savedAt,
-                }),
-              ),
-        )
+      return ({ thread, ...draft }) =>
+        (draft.message.text.trim() === '' && draft.submitted === undefined
+          ? drafts.remove(thread)
+          : Effect.flatMap(Clock.currentTimeMillis, (savedAt) =>
+              drafts.set(thread, { ...draft, savedAt }),
+            )
+        ).pipe(Effect.mapError(() => 'Unsaved' as const))
     }),
   )
 }

@@ -1,6 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
+import type { ResponseDecision, ThreadEventData } from '@harness/contracts/thread-event'
 import { Clock, Deferred, Duration, Effect, Fiber, Option, PubSub, Result, Stream } from 'effect'
 import type { Scope, TxReentrantLock } from 'effect'
 
@@ -66,14 +66,23 @@ const unsettledWait = {
   WorkerMessaged: 'The response did not finish sending the message.',
 } as const
 
-const responseEndEvent = (request: ModelRequest, { usage, timing }: ResponseEnded) =>
+const responseDecision = (toolsRan: boolean, end?: ResponseEnded): ResponseDecision => {
+  if (toolsRan || end?.unfinished) {
+    return 'Continue'
+  }
+
+  return end?.stopReason === 'Length' ? 'OutputLimitReached' : 'End'
+}
+
+const responseEndEvent = (request: ModelRequest, end: ResponseEnded, toolsRan: boolean) =>
   ({
     _tag: 'ResponseEnded',
     runId: request.runId,
     responseId: request.responseId,
+    decision: responseDecision(toolsRan, end),
     model: request.model,
-    usage,
-    ...(timing && { timing }),
+    usage: end.usage,
+    ...(end.timing && { timing: end.timing }),
     promptCharacters: promptCharacters(request),
   }) satisfies ThreadEventData
 
@@ -83,7 +92,7 @@ export const responseFailure = ({
   interrupted,
 }: {
   readonly response: Result.Result<void, ProviderError | ThreadStoreError>
-  readonly ended: Option.Option<ResponseEnded>
+  readonly ended: Option.Option<ReturnType<typeof responseEndEvent>>
   readonly interrupted: boolean
 }) => {
   if (Result.isFailure(response)) {
@@ -179,10 +188,10 @@ export const makeResponseRunner = (
       Effect.gen(function* () {
         const tools: Array<ToolFiber> = []
         const { request, stop, startAt, pendingWorkers } = phase
-        let ended = Option.none<ResponseEnded>()
+        let ended = Option.none<ReturnType<typeof responseEndEvent>>()
         const waits: Array<RunWait> = []
         let account = Option.getOrUndefined(request.account)
-        let staged = false
+        let toolsRan = false
         let produced = false
 
         const refuse = (toolCallId: ToolCallId, message: string) =>
@@ -208,8 +217,6 @@ export const makeResponseRunner = (
         const question = ({ toolCallId, arguments: args }: StagedCall) => {
           const decoded = decodeAsk(args)
 
-          staged = true
-
           if (Result.isFailure(decoded)) {
             return refuse(toolCallId, decoded.failure)
           }
@@ -234,8 +241,6 @@ export const makeResponseRunner = (
         const task = ({ toolCallId, arguments: args }: StagedCall) =>
           Effect.gen(function* () {
             const decoded = decodeTask(args)
-
-            staged = true
 
             if (Result.isFailure(decoded)) {
               return yield* refuse(toolCallId, decoded.failure)
@@ -279,8 +284,6 @@ export const makeResponseRunner = (
         const message = ({ toolCallId, arguments: args }: StagedCall) =>
           Effect.gen(function* () {
             const decoded = decodeWorkerMessage(args)
-
-            staged = true
 
             if (Option.isNone(decoded)) {
               return yield* refuse(
@@ -366,18 +369,20 @@ export const makeResponseRunner = (
                   message,
                 })
 
-                if (Option.isSome(tool)) {
-                  tools.push(tool.value)
-                }
+                toolsRan ||= event.item._tag === 'ToolCall'
+
+                tools.push(...Option.toArray(tool))
 
                 return true
               }
               case 'ResponseEnded': {
+                const end = responseEndEvent(request, event, toolsRan)
+
                 if (waits.length === 0) {
-                  yield* store.append(request.threadId, responseEndEvent(request, event))
+                  yield* store.append(request.threadId, end)
                 }
 
-                ended = Option.some(event)
+                ended = Option.some(end)
 
                 return false
               }
@@ -409,8 +414,9 @@ export const makeResponseRunner = (
         return {
           response,
           ended,
+          decision: Option.isSome(ended) ? ended.value.decision : responseDecision(toolsRan),
           produced,
-          toolsRan: staged || tools.length > 0,
+          toolsRan,
           interrupted,
           waits: waits.map((wait): RunWait =>
             wait._tag !== 'QuestionAsked' && account !== undefined ? { ...wait, account } : wait,
@@ -423,13 +429,12 @@ export const makeResponseRunner = (
 
   const waitingForSiblings = (
     { pendingWorkers, stop }: Streaming,
-    { toolsRan, ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
+    { ended, response }: Effect.Success<ReturnType<typeof streamResponse>>,
   ) =>
     pendingWorkers.size > 0 &&
-    !toolsRan &&
     !Deferred.isDoneUnsafe(stop) &&
     Result.isSuccess(response) &&
-    Option.exists(ended, (event) => !event.unfinished)
+    Option.exists(ended, (event) => event.decision !== 'Continue')
 
   const settleWaits = Effect.fnUntraced(function* (
     phase: Streaming,
@@ -437,7 +442,7 @@ export const makeResponseRunner = (
     closeCells: Effect.Effect<void>,
   ) {
     const { request, stop } = phase
-    const { waits, ended, response } = settled
+    const { waits, ended: end, response } = settled
 
     if (waitingForSiblings(phase, settled)) {
       yield* releaseSession(request)
@@ -451,7 +456,6 @@ export const makeResponseRunner = (
       return false
     }
 
-    const end = Option.map(ended, (event) => responseEndEvent(request, event))
     const stopped = Deferred.isDoneUnsafe(stop)
     let failure: ProviderError | undefined
 

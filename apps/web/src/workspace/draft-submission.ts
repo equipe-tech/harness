@@ -1,11 +1,13 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import type { SubmitThreadInput, ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { attachmentIds, hasSendableContent } from './attachment-draft.ts'
 import { submittedMentions } from './image-chips.ts'
+import { inputRetry } from './input-retry.ts'
 import { runContinuation } from './run-continuation.ts'
-import { draftBlocked, retriedThreadInput } from './thread-draft.ts'
-import type { ThreadDraft } from './thread-draft.ts'
+import { draftBlocked } from './thread-draft.ts'
+import type { DraftSubmission, ThreadDraft } from './thread-draft.ts'
 
 type Request = {
   readonly id: ThreadId
@@ -32,30 +34,25 @@ const messageInput = (draft: ThreadDraft, { id, inputId }: Request): SubmitThrea
   }
 }
 
+const retriedThreadInput = inputRetry(SubmitThreadInput)
+
 export const draftSubmission = (
   draft: ThreadDraft,
   request: Request,
-): { readonly input: SubmitThreadInput; readonly continuedStop: number | null } | undefined => {
+): DraftSubmission | undefined => {
   const continuation = draftContinuation(draft, request)
 
-  if (continuation !== undefined) {
-    return continuation.blocked
-      ? undefined
-      : {
-          input: retriedThreadInput(draft.submitted, {
-            id: request.id,
-            inputId: request.inputId,
-            text: '',
-            continuation: true,
-          }),
-          continuedStop: continuation.stop,
-        }
+  if (continuation?.blocked ?? draftBlocked(draft, request.busy)) {
+    return undefined
   }
 
-  return draftBlocked(draft, request.busy)
-    ? undefined
-    : {
-        input: retriedThreadInput(draft.submitted, messageInput(draft, request)),
-        continuedStop: null,
-      }
+  const stopSequence = continuation?.stop ?? null
+  const previous = draft.submission?.stopSequence === stopSequence ? draft.submission.input : null
+
+  const input: SubmitThreadInput =
+    continuation === undefined
+      ? messageInput(draft, request)
+      : { id: request.id, inputId: request.inputId, text: '', continuation: true }
+
+  return { input: retriedThreadInput(previous, input), stopSequence }
 }

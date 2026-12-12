@@ -65,7 +65,7 @@ const closed = MenuEvents.RequestedClose({ reason: 'escape-key' })
 const picked = (value: string) => MenuEvents.Picked({ value })
 
 test('deletes the thread of the sidebar row and keeps the open conversation', () => {
-  const impact = { workers: 0, worktree: null }
+  const impact = { revision: 'other-revision', workers: 0, worktree: null }
   const dialog = HtmlLocator.role('alertdialog', { name: 'Delete this thread?' })
 
   scene()

@@ -2,22 +2,21 @@ import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { AttachmentId } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
-import type { Delivery, ThreadEvent } from '@harness/contracts/thread-event'
+import type { Delivery, ResponseDecision, ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Option, PubSub, RcMap, Stream } from 'effect'
 
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeTools, modelToolDefinitions, parkingToolNames } from './code-mode-tools.ts'
 import { instructionLoader } from './directory-instructions.ts'
-import type { ProviderError } from './model-provider.ts'
-import { ModelProvider, ModelSettings } from './model-provider.ts'
+import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
 import { firstRequest, recoverResponse } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
 import { retriesAfter } from './response-retry.ts'
 import { makeAccountChoice } from './run-account.ts'
 import { claimInput, recordRunCancellation, recoverRun, withdrawInput } from './run-cancellation.ts'
-import { recordedRunFailure, recordOpenRunPause } from './run-failure.ts'
+import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
 import { makeModelRequest } from './run-request.ts'
 import { makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming, TextDelta } from './run-response.ts'
@@ -37,7 +36,7 @@ import {
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput } from './thread-input.ts'
 import type { InputRejection, QuestionAnswerInput } from './thread-input.ts'
-import { activeRun, nextStep, pendingInput, restartedCells } from './thread-projections.ts'
+import { activeRun, pendingInput, replayDecision, restartedCells } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
 import { projectPendingCalls, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -136,19 +135,14 @@ export class AgentLoop extends Context.Service<
       const runThread = (threadId: ThreadId, control: ThreadControl) => {
         const { gate } = control
         const done = Deferred.makeUnsafe<void>()
+        let deferredOutputLimit: ProviderError | undefined
 
         const withReplies = (history: ReadonlyArray<ThreadEvent>) =>
           collectWorkerReplies(store, threadId, history, output.project)
 
         const failRun = (run: Run, error: ProviderError) =>
           Effect.gen(function* () {
-            if (error.reason === 'AccountChanged') {
-              yield* store.append(threadId, { _tag: 'ProviderAccountChanged', runId: run.id })
-            }
-
-            if (error.reason === 'BillingRestricted' || error.reason === 'AccountChanged') {
-              yield* recordRunEnd(store, threadId, run.id, recordedRunFailure(error))
-
+            if (yield* endOnFailure(store, threadId, run.id, error)) {
               control.phase = { _tag: 'Ended', run }
             } else if (yield* cells.hasRun({ threadId, runId: run.id })) {
               pausedRuns.set(threadId, run)
@@ -161,15 +155,10 @@ export class AgentLoop extends Context.Service<
           run: Run,
           history: ReadonlyArray<ThreadEvent>,
           input: ReadonlyArray<PendingInput>,
-          {
-            overflow,
-            compactedForOverflow,
-            withheldForRejection,
-            retries,
-            startAt,
-          }: RequestStart = firstRequest,
+          requestStart: RequestStart = firstRequest,
         ) =>
           Effect.gen(function* () {
+            const { overflow, ...attempt } = requestStart
             const stop = Deferred.makeUnsafe<void>()
             const owner = { threadId, runId: run.id }
 
@@ -198,10 +187,7 @@ export class AgentLoop extends Context.Service<
                 projectPendingCalls(history, run.id).map(({ worker }) => worker),
               ),
               stop,
-              compactedForOverflow,
-              withheldForRejection,
-              retries,
-              startAt,
+              ...attempt,
               executeCall: makeToolPipeline(store, modelTools, directories),
             }
 
@@ -210,42 +196,82 @@ export class AgentLoop extends Context.Service<
             return phase
           })
 
+        const startRun = Effect.fnUntraced(function* (history: ReadonlyArray<ThreadEvent>) {
+          const pending = pendingInput(history)
+          const [first] = pending
+
+          if (!first) {
+            return idle
+          }
+
+          const input = pending.filter((entry) => entry.delivery === 'Interrupt' || entry === first)
+          const run = yield* makeRun(RunId.make(crypto.randomUUID()), [], done)
+
+          return yield* openResponse(run, history, input)
+        })
+
+        const proceed = Effect.fnUntraced(function* (
+          run: Run,
+          history: ReadonlyArray<ThreadEvent>,
+          decision: ResponseDecision,
+          retries: number,
+        ) {
+          const pending = pendingInput(history)
+          const interrupts = pending.filter(({ delivery }) => delivery === 'Interrupt')
+
+          if (interrupts.length > 0 || decision === 'Continue') {
+            return yield* openResponse(run, history, interrupts, { ...firstRequest, retries })
+          }
+
+          const failure =
+            decision === 'OutputLimitReached'
+              ? {
+                  reason: decision,
+                  message: 'The answer is incomplete because the model reached its output limit.',
+                }
+              : undefined
+
+          yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
+
+          yield* recordRunEnd(store, threadId, run.id, failure)
+
+          control.phase = idle
+
+          if (failure) {
+            deferredOutputLimit = new ProviderError(failure)
+          }
+
+          if (pending.length > 0) {
+            return yield* startRun(yield* store.read(threadId))
+          }
+
+          return deferredOutputLimit ? yield* deferredOutputLimit : idle
+        })
+
         const start = gate.withPermit(
           Effect.uninterruptible(
             Effect.gen(function* () {
               const events = yield* store.read(threadId)
-              const id = activeRun(events)
+              const { runId, failure } = projectThreadRun(events)
               const paused = pausedRuns.get(threadId)
-              const resumed = paused?.id === Option.getOrUndefined(id) ? paused : undefined
+              const resumed = paused?.id === runId ? paused : undefined
               const recovered = resumed ? [] : yield* recover(threadId, events)
 
-              const settled = [...events, ...recovered]
+              const history = yield* withReplies([...events, ...recovered])
 
-              const history = yield* withReplies(settled)
-              const pending = pendingInput(history)
-              const [first] = pending
+              if (runId === undefined) {
+                return yield* startRun(history)
+              }
 
-              if (
-                projectPendingQuestion(history) ||
-                (taskContinuation(history) === 'Waiting' && !projectThreadRun(settled).failure) ||
-                (Option.isNone(id) && first === undefined)
-              ) {
+              const tasks = taskContinuation(history)
+
+              if (projectPendingQuestion(history, runId) || (tasks === 'Waiting' && !failure)) {
                 return idle
               }
 
-              const run = resumed
-                ? { ...resumed, done }
-                : yield* makeRun(
-                    Option.getOrElse(id, () => RunId.make(crypto.randomUUID())),
-                    history,
-                    done,
-                  )
-
-              const input = pending.filter(
-                (entry) => entry.delivery === 'Interrupt' || (Option.isNone(id) && entry === first),
-              )
-
-              const phase = yield* openResponse(run, history, input)
+              const run = resumed ? { ...resumed, done } : yield* makeRun(runId, history, done)
+              const decision = tasks === 'Idle' ? replayDecision(history, runId) : 'Continue'
+              const phase = yield* proceed(run, history, decision, 0)
 
               pausedRuns.delete(threadId)
 
@@ -264,7 +290,7 @@ export class AgentLoop extends Context.Service<
             Effect.uninterruptible(
               Effect.gen(function* () {
                 const { run } = phase
-                const { ended, produced, toolsRan } = settled
+                const { ended, produced, decision } = settled
                 const failure = responseFailure(settled)
 
                 if (failure?._tag === 'ThreadStoreError') {
@@ -298,32 +324,7 @@ export class AgentLoop extends Context.Service<
                 const saved = yield* store.read(threadId)
                 const history = phase.pendingWorkers.size > 0 ? yield* withReplies(saved) : saved
 
-                const step = nextStep({
-                  toolsRan,
-                  unfinished: Option.exists(ended, (end) => end.unfinished),
-                  pending: pendingInput(history),
-                })
-
-                if (step._tag === 'Continue') {
-                  return yield* openResponse(run, history, step.input, {
-                    ...firstRequest,
-                    retries: retriesAfter(ended, phase.retries),
-                  })
-                }
-
-                yield* cells.closeRun({ threadId, runId: run.id }, 'RunEnded')
-
-                yield* recordRunEnd(store, threadId, run.id)
-
-                control.phase = idle
-
-                if (step._tag === 'FollowUp') {
-                  const nextRun = yield* makeRun(RunId.make(crypto.randomUUID()), [], done)
-
-                  return yield* openResponse(nextRun, yield* store.read(threadId), [step.input])
-                }
-
-                return idle
+                return yield* proceed(run, history, decision, retriesAfter(ended, phase.retries))
               }),
             ),
           )

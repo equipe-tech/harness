@@ -135,6 +135,8 @@ export const threadCreationLayer = <E>(
           const { branch } = yield* readCheckout(project)
 
           if (branch !== choice.branch) {
+            yield* execution.checkout.reserveSwitch(project, catalog)
+
             const clean = yield* cleanCheckout(project).pipe(
               Effect.mapError(rejected('Unavailable')),
             )
@@ -144,6 +146,7 @@ export const threadCreationLayer = <E>(
             }
 
             yield* switchBranch(project, choice.branch).pipe(
+              Effect.uninterruptible,
               Effect.mapError(rejected('Unavailable')),
             )
           }
@@ -253,10 +256,12 @@ export const threadCreationLayer = <E>(
                 ),
               )
 
-            return { id, mentions }
+            return { id, mentions, cwd }
           })
 
-          return yield* reclaim.exclusive(Effect.scoped(placed))
+          return yield* reclaim.exclusive(
+            Effect.scoped(placed).pipe(Effect.tap(({ cwd }) => execution.checkout.use(cwd))),
+          )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
       const create = (request: CreateThread) =>
@@ -303,7 +308,7 @@ export const threadCreationLayer = <E>(
           yield* execution.submit(input, mentions)
 
           return id
-        })
+        }).pipe(Effect.scoped)
 
       return ThreadCreation.of({ create })
     }),

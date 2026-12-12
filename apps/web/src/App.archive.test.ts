@@ -136,23 +136,34 @@ const openDeletion = () =>
 
 test('warns about every loss, asks again when the impact changes, and leaves the thread on success', () => {
   const both = {
+    revision: 'first-revision',
     workers: 2,
     worktree: {
       path: worktreePath,
       state: 'Removable' as const,
       losses: ['UncommittedChanges' as const, 'UnreachableCommits' as const],
+      changes: { paths: ['src/editor.ts', 'notes.txt'], remaining: 0 },
     },
   }
 
   const dirty = {
     ...both,
-    worktree: { ...both.worktree, losses: ['UncommittedChanges' as const] },
+    revision: 'updated-revision',
+    worktree: {
+      ...both.worktree,
+      losses: ['UncommittedChanges' as const],
+      changes: { paths: ['draft.patch'], remaining: 0 },
+    },
   }
 
   openDeletion()
     .expect(confirmDelete)
     .toBeDisabled(true)
     .resolve(GetThreadDeletion, both)
+    .expect(Locator.inside(deletionDialog, Locator.text('src/editor.ts')))
+    .toExist()
+    .expect(Locator.text('Ignored files in this worktree are also deleted.'))
+    .toExist()
     .expect(Locator.text("Its messages, runs, and 2 workers go with it. This can't be undone."))
     .toExist()
     .expect(
@@ -170,6 +181,10 @@ test('warns about every loss, asks again when the impact changes, and leaves the
     .expect(confirmDelete)
     .toBeDisabled(true)
     .resolve(GetThreadDeletion, dirty)
+    .expect(Locator.inside(deletionDialog, Locator.text('src/editor.ts')))
+    .toBeAbsent()
+    .expect(Locator.inside(deletionDialog, Locator.text('draft.patch')))
+    .toExist()
     .expect(
       Locator.text(
         'Harness removes the worktree with its uncommitted changes and keeps its branch.',
@@ -190,6 +205,7 @@ test('warns about every loss, asks again when the impact changes, and leaves the
 
 test('tells the user when deletion keeps a worktree that the dialog said it would remove', () => {
   const clean = {
+    revision: 'clean-revision',
     workers: 0,
     worktree: { path: worktreePath, state: 'Removable' as const, losses: [] },
   }
@@ -198,6 +214,10 @@ test('tells the user when deletion keeps a worktree that the dialog said it woul
 
   openDeletion()
     .resolve(GetThreadDeletion, clean)
+    .expect(
+      Locator.text('Harness removes the worktree and may remove its unused automatic branch.'),
+    )
+    .toExist()
     .click(confirmDelete)
     .expectExact(issued(DeleteThread.make({ id, confirmed: clean })))
     .resolve(DeleteThread, { _tag: 'Kept', path: worktreePath, reason: 'Shared' })

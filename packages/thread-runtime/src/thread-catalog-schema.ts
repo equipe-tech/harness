@@ -14,6 +14,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
       WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at')) = 8
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings')) = 5
+        AND EXISTS (SELECT 1 FROM pragma_table_info('discarded_worktrees') WHERE name = 'revision')
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
         AND (SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('name', 'removed_at')) = 2
     `.pipe(Effect.map((rows) => rows.length > 0))

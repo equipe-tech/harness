@@ -54,7 +54,7 @@ export const git = (cwd: string, args: ReadonlyArray<string>, input?: string) =>
   }).pipe(
     Effect.flatMap(({ code, stdout, stderr }) =>
       code === 0
-        ? Effect.succeed(stdout.trimEnd())
+        ? Effect.succeed(stdout.endsWith('\n') ? stdout.slice(0, -1) : stdout)
         : Effect.fail(new GitFailure({ args, output: stderr.trim() })),
     ),
   )
@@ -157,15 +157,17 @@ export type WorktreeInspection =
       readonly _tag: 'Inspected'
       readonly branch: string | null
       readonly head: string
+      readonly status: string
+      readonly index: string
       readonly losses: ReadonlyArray<WorktreeLoss>
     }
   | { readonly _tag: 'Unavailable' }
 
 const linkedWorktrees = (project: string) =>
-  git(project, ['worktree', 'list', '--porcelain']).pipe(
+  git(project, ['worktree', 'list', '--porcelain', '-z']).pipe(
     Effect.map((output) =>
       output
-        .split('\n')
+        .split('\0')
         .flatMap((line) => (line.startsWith('worktree ') ? [line.slice('worktree '.length)] : []))
         .slice(1),
     ),
@@ -201,7 +203,23 @@ export const inspectWorktree = (project: string, path: string) =>
       return { _tag: 'Unavailable' } as const
     }
 
-    const status = yield* git(path, ['status', '--porcelain', '--untracked-files=all'])
+    const entries = yield* git(path, ['ls-files', '--stage', '-v', '-z'])
+
+    if (entries.includes('�') || /(?:^|\0)(?:[a-zS] |. 160000 )/u.test(entries)) {
+      return { _tag: 'Unavailable' } as const
+    }
+
+    const index = new Bun.CryptoHasher('sha256').update(entries).digest('hex')
+
+    const status = yield* git(path, [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--no-renames',
+      '--untracked-files=all',
+      '--ignore-submodules=none',
+    ])
+
     const branch = yield* currentBranch(path)
     const head = yield* git(path, ['rev-parse', '--verify', 'HEAD'])
     const lost = branch === null && (yield* unreachable(project, head))
@@ -211,7 +229,7 @@ export const inspectWorktree = (project: string, path: string) =>
       ...(lost ? ['UnreachableCommits' as const] : []),
     ]
 
-    return { _tag: 'Inspected', branch, head, losses } as const
+    return { _tag: 'Inspected', branch, head, index, status, losses } as const
   }).pipe(Effect.orElseSucceed((): WorktreeInspection => ({ _tag: 'Unavailable' })))
 
 export const removeWorktree = (project: string, path: string, force: boolean) =>

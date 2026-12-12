@@ -142,41 +142,30 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       return Effect.fail(error)
     })
 
-  const launchFor = (directory: string | undefined, bound = Option.none<string>()) => ({
-    bound,
-    directory,
-    launchCommand:
-      directory === undefined
-        ? command
-        : { ...command, env: { ...command.env, CLAUDE_CONFIG_DIR: directory } },
-  })
+  const launchFor = (directory: string | undefined) =>
+    directory === undefined
+      ? command
+      : { ...command, env: { ...command.env, CLAUDE_CONFIG_DIR: directory } }
 
-  const accountLaunch = (request: ModelRequest) =>
-    Option.match(request.account, {
-      onNone: () =>
-        readAccount(spawner, command, undefined).pipe(
-          Effect.map((found) =>
-            launchFor(
-              undefined,
-              Option.map(found, ({ id }) => id),
-            ),
-          ),
-        ),
-      onSome: (id) =>
-        accounts
-          .find(id)
-          .pipe(
-            Effect.flatMap((account) =>
-              account
-                ? Effect.succeed(launchFor(account.directory))
-                : Effect.fail(accountChanged()),
-            ),
-          ),
-    })
+  const resolveAccount = Effect.fnUntraced(function* (requested: ModelRequest['account']) {
+    if (Option.isNone(requested)) {
+      return yield* readAccount(spawner, command, undefined)
+    }
+
+    const account = yield* accounts.find(requested.value)
+
+    if (account === undefined) {
+      return yield* accountChanged()
+    }
+
+    return Option.some(account)
+  })
 
   const serve = Effect.fnUntraced(function* (request: ModelRequest) {
     const { threadId } = request
-    const { bound, directory, launchCommand } = yield* accountLaunch(request)
+    const resolved = yield* resolveAccount(request.account)
+    const account = Option.getOrUndefined(resolved)
+    const launchCommand = launchFor(account?.directory)
 
     yield* acquire(threadId)
 
@@ -206,7 +195,7 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
     const checkRunBilling = checkBilling(threadId)
 
     const installed = yield* version
-    const signature = launchSignature(request, command.cwd, directory)
+    const signature = launchSignature(request, command.cwd, account)
 
     const state: ClaudeSession =
       parked && (yield* parked.process.isRunning) ? parked.state : { _tag: 'Retired' }
@@ -330,24 +319,22 @@ const makeProvider = Effect.fnUntraced(function* (options: ClaudeOptions) {
       hasRequestImages(request.messages),
     )
 
-    const scoped = (account: string) =>
-      Stream.map(episode, (event) =>
-        event._tag === 'QuotaObserved'
-          ? { ...event, observation: { ...event.observation, account } }
-          : event,
-      )
+    return Option.match(resolved, {
+      onNone: () => episode,
+      onSome: ({ id }) => {
+        const scoped = Stream.map(episode, (event) =>
+          event._tag === 'QuotaObserved'
+            ? { ...event, observation: { ...event.observation, account: id } }
+            : event,
+        )
 
-    return Option.match(request.account, {
-      onSome: scoped,
-      onNone: () =>
-        Option.match(bound, {
-          onNone: () => episode,
-          onSome: (account) =>
-            Stream.concat(
-              Stream.succeed<ProviderEvent>({ _tag: 'AccountBound', account }),
-              scoped(account),
-            ),
-        }),
+        return Option.isSome(request.account)
+          ? scoped
+          : Stream.concat(
+              Stream.succeed<ProviderEvent>({ _tag: 'AccountBound', account: id }),
+              scoped,
+            )
+      },
     })
   })
 

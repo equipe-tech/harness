@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 import type { Steps } from 'effect/ui/testing'
@@ -15,6 +16,7 @@ import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
+import { SaveDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('thread-drawer')
 const runId = RunId.make('run-drawer')
@@ -126,6 +128,7 @@ test('filters the rows, shows one line when nothing matches, and sends that text
     .expect(Locator.text('No matching command or skill'))
     .toExist()
     .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: 'Then /depl' })
@@ -265,6 +268,7 @@ test('searches the files of the thread on @, holds Enter while searching, and se
     .expect(HtmlLocator.role('listbox', { name: 'Files' }))
     .toBeAbsent()
     .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
 
   expect(filesArgs(view)).toBeUndefined()
@@ -466,6 +470,7 @@ test('lists only the workers of the thread under Agents, moves from Files into A
       }),
     )
     .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({
@@ -653,6 +658,7 @@ test('picks a skill by click and shows a sent skill mention as a chip with its n
       }),
     )
     .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
 
   expect(sent.pending.at(-1)?.command.args).toMatchObject({

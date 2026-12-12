@@ -25,7 +25,9 @@ export class ThreadArchive extends Context.Service<
 
 const failure = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
 
-type CatalogWriteError = { readonly _tag: 'ThreadCatalogError' | 'ThreadSettingsOpenRun' }
+type CatalogWriteError = {
+  readonly _tag: 'ThreadCatalogError' | 'ThreadSettingsOpenRun' | 'ThreadDeletionChanged'
+}
 
 export const lockedCatalogWrite = <A>(
   database: string,
@@ -42,6 +44,7 @@ export const lockedCatalogWrite = <A>(
           : Effect.fail(unavailable()),
       ),
       Effect.catchTags({
+        ThreadDeletionChanged: () => Effect.fail(failure('DeletionChanged')()),
         ThreadSettingsOpenRun: () => Effect.fail(failure('OpenRun')()),
         ThreadCatalogError: () => Effect.fail(unavailable()),
       }),

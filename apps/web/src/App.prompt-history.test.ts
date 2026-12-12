@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
@@ -71,6 +72,7 @@ test('recalls a sent command as text without opening its drawer, and resends it 
     .expect(HtmlLocator.role('listbox'))
     .toBeAbsent()
     .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
     .expectExact(SendThreadInput)
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({ id, text: '/new' })

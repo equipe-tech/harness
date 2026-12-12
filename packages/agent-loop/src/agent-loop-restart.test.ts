@@ -312,6 +312,69 @@ test('delivers input queued before restart exactly once', async () => {
   ])
 })
 
+test.each([
+  { reason: 'Stop', boundary: { _tag: 'RunEnded' }, outcome: { _tag: 'Success' } },
+  {
+    reason: 'Length',
+    boundary: { _tag: 'RunEnded', failure: { reason: 'OutputLimitReached' } },
+    outcome: { _tag: 'Failure', failure: { reason: 'OutputLimitReached' } },
+  },
+] as const)(
+  'recovers a committed $reason response without another model request',
+  async ({ reason, boundary, outcome }) => {
+    const before = scriptedProvider([
+      () => Stream.make(assistantText('saved'), responseEnded(reason)),
+    ])
+
+    const after = scriptedProvider([stop])
+
+    const { events, result } = await withDatabase(function* (database) {
+      yield* loopScenario(
+        before.layer,
+        [],
+        Effect.gen(function* () {
+          const loop = yield* AgentLoop
+
+          yield* loop.submit(thread, 'answer', 'Interrupt')
+
+          yield* Effect.result(loop.run(thread))
+        }),
+        database,
+      )
+
+      using sqlite = new Database(database)
+
+      sqlite.run(`
+        DELETE FROM thread_events WHERE sequence > (
+          SELECT MAX(sequence) FROM thread_events WHERE json_extract(payload, '$._tag') = 'ResponseEnded'
+        )
+      `)
+
+      return yield* loopScenario(
+        after.layer,
+        [],
+        Effect.gen(function* () {
+          const loop = yield* AgentLoop
+          const store = yield* ThreadStore
+
+          const result = yield* Effect.result(loop.run(thread))
+
+          return { result, events: yield* store.read(thread) }
+        }),
+        database,
+      )
+    })
+
+    expect(after.requests).toHaveLength(0)
+    expect(result).toMatchObject(outcome)
+
+    expect(events.slice(-2)).toMatchObject([
+      { _tag: 'ResponseEnded', responseId: before.requestAt(0).responseId },
+      { ...boundary, runId: before.requestAt(0).runId },
+    ])
+  },
+)
+
 test('keeps queued follow-up input out of a resumed run', async () => {
   const observed = await withDatabase(function* (database) {
     const before = scriptedProvider([
@@ -380,7 +443,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
 
   expect(events.filter((event) => event._tag !== 'InputQueued')).toMatchObject([
     { _tag: 'InputAccepted', inputId: queued.initial, runId: initialRun },
-    { _tag: 'ResponseEnded', runId: initialRun },
+    { _tag: 'ResponseEnded', runId: initialRun, decision: 'Continue' },
     { _tag: 'RunPaused', runId: initialRun, reason: 'ProviderUnavailable' },
     { _tag: 'InputAccepted', inputId: queued.interrupt, runId: initialRun },
     { _tag: 'ResponseEnded', runId: initialRun },
@@ -681,6 +744,13 @@ test('resumes a run saved with direct tool calls through code mode only', async 
             outcome: { _tag: 'Completed', content: 'saved result' },
           },
           call('queued'),
+          {
+            _tag: 'ResponseEnded',
+            ...legacy,
+            model: 'stub',
+            usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+            promptCharacters: 10,
+          },
         ].map((event) => Schema.decodeUnknownSync(ThreadEventData)(event)),
       ),
     ).pipe(Effect.provide(ThreadStore.sqlite(database)))

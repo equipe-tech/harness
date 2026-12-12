@@ -9,6 +9,8 @@ import { hasInputContent, WorkspaceError } from '@harness/contracts/workspace-rp
 import { Array, Equivalence, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
+import type { ThreadDraft } from './thread-draft.ts'
+
 type Reason = WorkspaceError['reason']
 
 export const ImageKey = Schema.NonEmptyString.pipe(Schema.brand('ImageKey'))
@@ -58,12 +60,7 @@ const uploadFailureCopy = (reason: Reason) =>
 export const uploadFailureText = (reasons: ReadonlyArray<Reason>) =>
   reasons.length === 0 ? undefined : Array.dedupe(reasons.map(uploadFailureCopy)).join(' ')
 
-type AttachmentDraft = {
-  readonly images: ReadonlyArray<DraftImage>
-  readonly uploadErrors: ReadonlyArray<Reason>
-  readonly sending: boolean
-  readonly error: Reason | null
-}
+type AttachmentDraft = Pick<ThreadDraft, 'images' | 'uploadErrors' | 'sending' | 'error'>
 
 export const isUploading = (draft: Pick<AttachmentDraft, 'images'>) =>
   draft.images.some(DraftImage.is('Uploading'))

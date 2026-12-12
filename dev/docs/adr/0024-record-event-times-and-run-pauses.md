@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-05
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0057](0057-recover-from-committed-response-decisions.md) adds a failed run end for output limits.
 
 **Issue:** [#61](https://github.com/equipe-tech/harness/issues/61)
 

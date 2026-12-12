@@ -1,13 +1,15 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
+import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
+import { accountKey } from './claude-accounts.ts'
 import {
   assistant,
   definition,
@@ -106,6 +108,63 @@ const signatureChange = (patch: Partial<ModelRequest>) =>
       return yield* readEvents(next(first, 'turn 1', patch))
     }).pipe(Effect.provide(stubLayer())),
   )
+
+const readTurn = (input: ModelRequest) =>
+  Effect.map(readEvents(input), (events) => {
+    const closed = events.find((event) => event._tag === 'ItemClosed')
+
+    if (closed?.item._tag !== 'AssistantText') {
+      throw new Error('Expected the Claude fixture to report its turn.')
+    }
+
+    return closed.item.text
+  })
+
+const accountSwitch = () =>
+  withStubLog((log) => {
+    const directory = dirname(log)
+
+    const signIn = (email: string) =>
+      Effect.promise(() => Bun.write(join(directory, 'stub-email'), email))
+
+    const first = 'first@example.com'
+    const second = 'second@example.com'
+
+    return Effect.gen(function* () {
+      yield* signIn(first)
+
+      const initial = at('account')
+      const original = yield* readTurn(initial)
+
+      yield* signIn(second)
+
+      const changed = next(initial, original)
+      const switchedDefault = yield* readTurn(changed)
+
+      const bound = next(changed, switchedDefault, {
+        account: Option.some(accountKey(second, 'stub-org')),
+      })
+
+      const reused = yield* readTurn(bound)
+
+      yield* signIn(first)
+
+      const switchedExplicit = yield* readTurn(
+        next(bound, reused, { account: Option.some(accountKey(first, 'stub-org')) }),
+      )
+
+      return { original, switchedDefault, reused, switchedExplicit }
+    }).pipe(
+      Effect.provide(
+        stubLayer({
+          accountsDirectory: join(directory, 'accounts'),
+          env: { CLAUDE_CONFIG_DIR: directory, STUB_LOG: log },
+        }),
+      ),
+      Effect.timeout('30 seconds'),
+      Effect.runPromise,
+    )
+  })
 
 const interruptedProcess = () => {
   const { launchAt, run } = observeChildren()
@@ -271,6 +330,19 @@ describe('launch settings', () => {
   test('starts a new process when tool definitions change', () => {
     expect(hasText(responses[2] ?? [], 'turn 1')).toBe(true)
   })
+})
+
+test('reuses the same Claude account but replaces the process when the sign-in changes in place', async () => {
+  const { output, log } = await accountSwitch()
+
+  expect(output).toEqual({
+    original: 'turn 1',
+    switchedDefault: 'turn 1',
+    reused: 'turn 2',
+    switchedExplicit: 'turn 1',
+  })
+
+  expect(log.match(/"launch":/g)).toHaveLength(3)
 })
 
 describe('active process', () => {

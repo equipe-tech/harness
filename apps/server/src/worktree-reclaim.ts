@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDeletion, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
@@ -12,8 +12,10 @@ import {
   releaseAutomaticBranch,
   reopenWorktree,
 } from './automatic-branch.ts'
+import { within } from './checkout-access.ts'
 import { inspectWorktree, isLinkedWorktree, removeWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
+import { worktreeSnapshot } from './worktree-snapshot.ts'
 
 export const worktreeRoot = (project: string) =>
   join(homedir(), '.harness', 'worktrees', basename(project) || 'project')
@@ -24,6 +26,11 @@ class WorktreeRestoreError extends Data.TaggedError('WorktreeRestoreError')<{
 }> {}
 
 type ThreadCheckout = { readonly project: string | null; readonly cwd: string }
+
+type DiscardPlan = {
+  readonly worktree: ThreadDeletion['worktree']
+  readonly pending: PendingDiscard | null
+}
 
 export class WorktreeReclaim extends Context.Service<
   WorktreeReclaim,
@@ -37,14 +44,10 @@ export class WorktreeReclaim extends Context.Service<
       activate: Effect.Effect<void, E>,
     ) => Effect.Effect<void, WorktreeRestoreError | E>
     readonly reclaimIdle: Effect.Effect<void>
-    readonly deletionImpact: (
+    readonly planDiscard: (
       thread: ThreadCheckout,
       deleted: ReadonlyArray<ThreadId>,
-    ) => Effect.Effect<ThreadDeletion['worktree']>
-    readonly pendingDiscard: (
-      thread: ThreadCheckout,
-      impact: ThreadDeletion['worktree'],
-    ) => PendingDiscard | null
+    ) => Effect.Effect<DiscardPlan>
     readonly discard: (pending: PendingDiscard) => Effect.Effect<WorktreeOutcome>
   }
 >()('@harness/server/WorktreeReclaim') {}
@@ -52,28 +55,12 @@ export class WorktreeReclaim extends Context.Service<
 const kept = (path: string, reason: Extract<WorktreeOutcome, { _tag: 'Kept' }>['reason']) =>
   ({ _tag: 'Kept', path, reason }) as const
 
-const within = (root: string, path: string) => {
-  const offset = relative(root, path)
-
-  return offset !== '' && !offset.startsWith('..') && !isAbsolute(offset)
-}
-
 const managedProject = (
   worktrees: (project: string) => string,
   { project, cwd }: ThreadCheckout,
 ) => (project !== null && cwd !== project && within(worktrees(project), cwd) ? project : null)
 
 const unavailableInspection: WorktreeInspection = { _tag: 'Unavailable' }
-
-const pendingDiscardOf =
-  (worktrees: (project: string) => string) =>
-  (thread: ThreadCheckout, impact: ThreadDeletion['worktree']): PendingDiscard | null => {
-    const project = managedProject(worktrees, thread)
-
-    return project !== null && (impact === null || impact.state === 'Removable')
-      ? { path: thread.cwd, project, losses: impact?.losses ?? [] }
-      : null
-  }
 
 export const worktreeReclaimLayer = (worktrees: (project: string) => string = worktreeRoot) =>
   Layer.effect(
@@ -104,8 +91,8 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
         )
 
       const reserved = (path: string) =>
-        Effect.all([archives.reclaimed(path), deletions.otherUsers(path, [])]).pipe(
-          Effect.map(([reclaimed, used]) => Option.isSome(reclaimed) || used),
+        Effect.all([archives.reclaimed(path), archives.worktreeUsers(path, path)]).pipe(
+          Effect.map(([reclaimed, users]) => Option.isSome(reclaimed) || users.length > 0),
           Effect.orElseSucceed(() => true),
         )
 
@@ -128,11 +115,16 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
             return { _tag: 'Removed', path } as const
           }
 
-          if (!(yield* archives.worktreeIdle(path))) {
+          const { real, inspection } = yield* inspect(project, path)
+          const users = yield* archives.worktreeUsers(path, real)
+
+          if (
+            users.some(
+              (user) => user.archivedAt === null || user.cwd !== path || user.project !== project,
+            )
+          ) {
             return kept(path, 'Shared')
           }
-
-          const { real, inspection } = yield* inspect(project, path)
 
           if (inspection._tag === 'Unavailable') {
             return kept(path, 'Unavailable')
@@ -210,51 +202,89 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
         ).pipe(exclusive)
       }
 
-      const deletionImpact = (thread: ThreadCheckout, deleted: ReadonlyArray<ThreadId>) => {
-        const project = managedProject(worktrees, thread)
-        const path = thread.cwd
-
-        if (project === null) {
-          return Effect.succeed(null)
-        }
-
-        return Effect.gen(function* () {
-          if (!(yield* fs.exists(path))) {
-            return null
-          }
-
-          if (yield* deletions.otherUsers(path, deleted)) {
-            return { path, state: 'Shared', losses: [] } as const
-          }
-
-          const { inspection } = yield* inspect(project, path)
-
-          return inspection._tag === 'Unavailable'
-            ? ({ path, state: 'Unavailable', losses: [] } as const)
-            : ({ path, state: 'Removable', losses: inspection.losses } as const)
-        }).pipe(Effect.orElseSucceed(() => ({ path, state: 'Unavailable', losses: [] }) as const))
-      }
-
-      const discard = ({ path, project, losses }: PendingDiscard) =>
+      const inspectDiscard = (project: string, path: string, deleted: ReadonlyArray<ThreadId>) =>
         Effect.gen(function* () {
-          if (yield* deletions.otherUsers(path, [])) {
-            return kept(path, 'Shared')
+          const { real, inspection } = yield* inspect(project, path)
+          const users = yield* archives.worktreeUsers(path, real)
+
+          if (users.some(({ id }) => !deleted.includes(id))) {
+            return { state: 'Shared' } as const
           }
 
           if (!(yield* fs.exists(path))) {
-            return { _tag: 'None' } as const
+            return { state: 'Missing' } as const
           }
-
-          const { real, inspection } = yield* inspect(project, path)
 
           if (inspection._tag === 'Unavailable') {
+            return { state: 'Unavailable' } as const
+          }
+
+          const snapshot = yield* worktreeSnapshot(fs, project, real, inspection)
+
+          return { state: 'Removable', real, inspection, ...snapshot } as const
+        }).pipe(Effect.orElseSucceed(() => ({ state: 'Unavailable' }) as const))
+
+      const planDiscard = (
+        thread: ThreadCheckout,
+        deleted: ReadonlyArray<ThreadId>,
+      ): Effect.Effect<DiscardPlan> =>
+        Effect.gen(function* () {
+          const project = managedProject(worktrees, thread)
+          const path = thread.cwd
+
+          if (project === null) {
+            return { worktree: null, pending: null }
+          }
+
+          const result = yield* inspectDiscard(project, path, deleted)
+
+          if (result.state === 'Missing') {
+            return { worktree: null, pending: { path, project, losses: [], revision: null } }
+          }
+
+          if (result.state !== 'Removable') {
+            return { worktree: { path, state: result.state, losses: [] }, pending: null }
+          }
+
+          const {
+            state,
+            inspection: { losses },
+            revision,
+            changes,
+          } = result
+
+          return {
+            worktree: {
+              path,
+              state,
+              losses,
+              ...(Option.isSome(changes) && { changes: changes.value }),
+            },
+            pending: { path, project, losses, revision },
+          }
+        })
+
+      const discard = ({ path, project, losses, revision }: PendingDiscard) =>
+        Effect.gen(function* () {
+          if (managedProject(worktrees, { project, cwd: path }) === null) {
             return kept(path, 'Unavailable')
           }
 
+          const result = yield* inspectDiscard(project, path, [])
+
+          if (result.state === 'Missing') {
+            return { _tag: 'None' } as const
+          }
+
+          if (result.state !== 'Removable') {
+            return kept(path, result.state)
+          }
+
+          const { inspection, real } = result
           const unconfirmed = inspection.losses.find((loss) => !losses.includes(loss))
 
-          if (unconfirmed !== undefined) {
-            return kept(path, unconfirmed)
+          if (unconfirmed !== undefined || revision !== result.revision) {
+            return kept(path, unconfirmed ?? inspection.losses[0] ?? 'Unavailable')
           }
 
           return yield* removeWorktree(
@@ -302,8 +332,7 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
         reclaim,
         restore,
         reclaimIdle,
-        deletionImpact,
-        pendingDiscard: pendingDiscardOf(worktrees),
+        planDiscard,
         discard,
       })
     }),
