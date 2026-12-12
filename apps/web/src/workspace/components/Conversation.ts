@@ -32,7 +32,7 @@ import type { mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
 import { usageSummary } from './UsageMeter.ts'
-import { WorkBlock } from './WorkBlock.ts'
+import { WorkBlock, WorkViews } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
 const AcknowledgeThreadRead = Mount.make(
@@ -418,8 +418,12 @@ export const conversation = <M>(
     .attr('tabindex', '0')
     .onMount(FollowLatestTurn({ turn: latestTurn(thread.timeline) }))
     .children(
-      markRead && thread.sequence > 0
-        ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
-        : content,
+      WorkViews(h, {
+        key: thread.id,
+        view: () =>
+          markRead && thread.sequence > 0
+            ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
+            : content,
+      }),
     )
 }

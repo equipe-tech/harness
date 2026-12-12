@@ -126,6 +126,27 @@ const recentStepCount = 6
 
 const BlockView = WorkDisplay.pick(['Summary', 'Recent', 'Full'])
 
+const ViewChoice = Schema.Struct({ display: WorkDisplay, view: BlockView })
+const Choices = Schema.Record(Schema.String, ViewChoice)
+
+const WorkViewsMessage = UiSchema.TaggedEnum({
+  ChoseBlockView: { sequence: Schema.Natural, choice: ViewChoice },
+})
+
+export const WorkViews = Html.component({
+  name: 'WorkViews',
+  model: Schema.Struct({ choices: Choices }),
+  message: WorkViewsMessage,
+  shares: { schema: Choices, value: ({ model }) => model.choices, receives: ['ChoseBlockView'] },
+}).make({
+  init: () => ({ choices: {} }),
+  update: {
+    ChoseBlockView: ($, { sequence, choice }) =>
+      $.evolve({ choices: (choices) => ({ ...choices, [sequence]: choice }) }),
+  },
+  parts: () => ({}),
+})
+
 const WorkBlockMessage = UiSchema.TaggedEnum({
   ChoseView: { view: BlockView },
 })
@@ -253,15 +274,25 @@ export const WorkBlock = Html.component({
   name: 'WorkBlock',
   props: WorkBlockProps,
   model: Schema.Struct({
-    override: Schema.NullOr(Schema.Struct({ display: WorkDisplay, view: BlockView })),
+    override: Schema.NullOr(ViewChoice),
   }),
   message: WorkBlockMessage,
+  reads: { choices: { owner: WorkViews, optional: true } },
 }).make({
   init: () => ({ override: null }),
   update: {
-    ChoseView: ($, { view }) => $.evolve({ override: { display: $.props.display, view } }),
+    ChoseView: ($, { view }) => {
+      const choice = { display: $.props.display, view }
+
+      return $.reads.choices === undefined
+        ? $.evolve({ override: choice })
+        : $.send(
+            WorkViews,
+            WorkViewsMessage.ChoseBlockView({ sequence: $.props.work.sequence, choice }),
+          )
+    },
   },
-  view: (h, { override }) => {
+  view: (h, model) => {
     const { work, active, display } = h.props
     const only = standaloneTool(work)
 
@@ -278,6 +309,7 @@ export const WorkBlock = Html.component({
     }
 
     const live = work.open && active
+    const override = h.reads.choices?.[work.sequence] ?? model.override
     const view = blockView(live, display, override?.display === display ? override.view : undefined)
 
     return workPanel(h, h.props, live, view)

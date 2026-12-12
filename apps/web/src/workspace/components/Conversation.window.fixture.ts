@@ -60,6 +60,7 @@ const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => (
 }))
 
 const fixtureProps = Schema.Struct({
+  completed: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
   tall: Schema.Boolean,
@@ -77,7 +78,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   projectName: 'Workspace',
   title: 'Conversation',
   provider: 'Codex',
-  status: 'Running',
+  status: props.completed ? 'Done' : 'Running',
   lastActivityAt: null,
   sequence: 601 + count,
   runStartedAt: null,
@@ -92,7 +93,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
       sequence: 602,
       startedAt: null,
       finishedAt: null,
-      open: true,
+      open: !props.completed,
       steps: Array.from({ length: count }, (_, index) =>
         props.thoughts && index % 10 === 0
           ? thoughtStep(index)
@@ -105,13 +106,25 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
 const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
-  model: Schema.Struct({ count: Schema.Natural }),
-  message: Schema.Literal('Appended'),
+  model: Schema.Struct({ count: Schema.Natural, prompted: Schema.Boolean }),
+  message: Schema.Literals(['Appended', 'Prompted']),
 }).make({
-  init: () => ({ count: 150 }),
-  update: ($) => $.evolve({ count: (count) => count + 1 }),
-  view: (h, { count }) => {
-    const thread = detail(count, h.props)
+  init: () => ({ count: 150, prompted: false }),
+  update: ($, message) =>
+    message === 'Prompted'
+      ? $.evolve({ prompted: true })
+      : $.evolve({ count: (count) => count + 1 }),
+  view: (h, { count, prompted }) => {
+    const previous = detail(count, h.props)
+    const sequence = previous.sequence + 1
+
+    const thread: ThreadDetail = prompted
+      ? {
+          ...previous,
+          sequence,
+          timeline: [...previous.timeline, { ...task, sequence, text: 'Next task' }],
+        }
+      : previous
 
     if (h.props.worker) {
       const worker: ThreadDetail = {
@@ -128,6 +141,7 @@ const Fixture = Html.component({
 
     return h.main.class('sheet').children(
       h.button.id('append').on('click', 'Appended').children('Append'),
+      h.props.completed && h.button.id('prompt').on('click', 'Prompted').children('Prompt'),
       conversation(h, thread, false, [], 'Full'),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
       h.div.class('composer-area').children(
@@ -143,6 +157,7 @@ Effect.gen(function* () {
   yield* BrowserHost.mountEffect(
     Fixture,
     {
+      completed: document.body.hasAttribute('data-completed'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),
       tall: document.body.hasAttribute('data-tall'),

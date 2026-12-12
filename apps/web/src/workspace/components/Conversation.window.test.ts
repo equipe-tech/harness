@@ -105,6 +105,30 @@ test('tabs in both directions through sparse thought controls without mounting e
   expect(await page.evaluate('list.childElementCount')).toBeLessThan(50)
 })
 
+test('keeps an explicit work expansion when a new prompt moves the block into history', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>New prompt</title><body data-completed>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate('document.querySelector(".turn-latest .work-summary").click()')
+
+  expect(await waitFor(page, 'document.querySelector(".turn-latest .work-steps-full")')).toBe(true)
+
+  await page.evaluate('document.querySelector("#prompt").click()')
+
+  const block = 'document.querySelector(\'[data-history-window] [data-turn="601"] .work-summary\')'
+
+  expect(await waitFor(page, block)).toBe(true)
+
+  expect(await page.evaluate(`${block}.ariaExpanded`)).toBe('true')
+
+  await page.evaluate(`${block}.click()`)
+
+  expect(await waitFor(page, `${block}.ariaExpanded === "false"`)).toBe(true)
+})
+
 test('keeps an expanded historical work block open when scrolled away and back without focus', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
 
