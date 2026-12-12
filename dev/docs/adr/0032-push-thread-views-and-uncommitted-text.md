@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-06
 
-**Status:** Accepted
+**Status:** Accepted. The read status and wake rules are superseded by [ADR-0059](0059-send-read-status-separately-from-thread-detail.md).
 
 ## Context
 

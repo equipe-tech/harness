@@ -3,11 +3,11 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { ThreadStore } from './thread-store.ts'
+import { readInputReceiptEvents, ThreadStore } from './thread-store.ts'
 
 const id = ThreadId.make('old-thread')
 
@@ -111,6 +111,117 @@ test('four concurrent processes open an old thread and read an unknown event tim
   expect(result.opened).toEqual(
     Array.from({ length: 4 }, () => ({ code: 0, out: '[{"recordedAt":null}]\n' })),
   )
+})
+
+test('looks up an accepted input on first opening a database without the receipt index', async () => {
+  const events = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-old-receipts-' })
+    const filename = join(directory, 'threads.sqlite')
+    using db = new Database(filename)
+
+    db.run(`CREATE TABLE thread_events (
+      thread_id TEXT NOT NULL,
+      sequence INTEGER NOT NULL CHECK (sequence > 0),
+      payload TEXT NOT NULL,
+      recorded_at INTEGER,
+      PRIMARY KEY (thread_id, sequence)
+    ) WITHOUT ROWID`)
+
+    db.run(`CREATE INDEX thread_events_account_binding ON thread_events (thread_id, sequence)
+      WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ProviderAccountBound'
+        AND json_type(payload, '$.account') = 'text' AND json_extract(payload, '$.account') <> '' END`)
+
+    db.run(`CREATE INDEX thread_events_worker_progress ON thread_events (thread_id, sequence)
+      WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+        IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished', 'QuestionAsked',
+          'RunEnded', 'RunCancelled', 'RunPaused') END`)
+
+    db.run(`CREATE INDEX thread_events_lifecycle ON thread_events (thread_id, sequence)
+      WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+        IN ('InputAccepted', 'QuestionAsked', 'QuestionAnswered', 'TaskDelegated', 'WorkerMessaged',
+          'TaskAsked', 'TaskFinished', 'RunPaused', 'RunCancelled', 'RunEnded') ELSE 1 END`)
+
+    db.run(
+      `INSERT INTO thread_events VALUES
+      (?, 1, '{"_tag":"InputQueued","inputId":"saved","text":"Review","delivery":"Interrupt"}', 100),
+      (?, 2, '{"_tag":"InputAccepted","inputId":"saved","runId":"original"}', 101)`,
+      [id, id],
+    )
+
+    return yield* readInputReceiptEvents(filename, id, InputId.make('saved'))
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(events).toMatchObject([
+    { _tag: 'InputQueued', inputId: 'saved', sequence: 1, text: 'Review', recordedAt: 100 },
+    { _tag: 'InputAccepted', inputId: 'saved', sequence: 2, runId: 'original', recordedAt: 101 },
+  ])
+})
+
+test('isolates each input receipt and includes an answer result only while it ends the thread', async () => {
+  const receipts = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-receipts-' })
+    const filename = join(directory, 'threads.sqlite')
+    const worker = ThreadId.make('worker')
+    const inputId = InputId.make('shared')
+    const runId = RunId.make('run')
+    const toolCallId = ToolCallId.make('question')
+
+    const read = (thread: ThreadId) =>
+      readInputReceiptEvents(filename, thread, inputId).pipe(
+        Effect.map((events) => events.map(({ sequence, _tag }) => [sequence, _tag])),
+      )
+
+    return yield* ThreadStore.use((store) =>
+      Effect.gen(function* () {
+        yield* store.appendBatch(id, [
+          {
+            _tag: 'InputQueued',
+            inputId,
+            text: 'Start',
+            delivery: 'Interrupt',
+            attachments: [],
+            mentions: [],
+          },
+          { _tag: 'InputWithdrawn', inputId: InputId.make('unrelated') },
+          { _tag: 'InputAccepted', inputId, runId },
+        ])
+
+        const missing = yield* readInputReceiptEvents(filename, id, InputId.make('other'))
+
+        yield* store.appendBatch(worker, [
+          { _tag: 'InputAccepted', inputId: InputId.make('task'), runId },
+          { _tag: 'QuestionAnswered', inputId, runId, toolCallId, text: 'Yes' },
+          {
+            _tag: 'ToolCallFinished',
+            runId,
+            toolCallId,
+            outcome: { _tag: 'Completed', content: 'Yes' },
+          },
+        ])
+
+        const waiting = yield* read(worker)
+
+        yield* store.append(worker, { _tag: 'RunEnded', runId })
+
+        return { missing, waiting, finished: yield* read(worker), original: yield* read(id) }
+      }),
+    ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(receipts).toEqual({
+    missing: [],
+    waiting: [
+      [2, 'QuestionAnswered'],
+      [3, 'ToolCallFinished'],
+    ],
+    finished: [[2, 'QuestionAnswered']],
+    original: [
+      [1, 'InputQueued'],
+      [3, 'InputAccepted'],
+    ],
+  })
 })
 
 test('reads an up-to-date thread while another connection holds the write lock', async () => {

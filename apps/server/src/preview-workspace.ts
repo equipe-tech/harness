@@ -145,6 +145,8 @@ const previewQuota = {
   observedAt: 1_892_851_200_000,
 }
 
+const dossierBranch = 'fix/dossier-progress'
+
 const detail = (summary: ThreadSummary): ThreadDetail => {
   const threadDetail: ThreadDetail = {
     ...summary,
@@ -196,7 +198,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
         ...projectWorkers(dossierEvents),
         sequence: dossierEvents.length,
         runStartedAt: previewTime - 2 * 60 * 1000,
-        branch: 'fix/dossier-progress',
+        branch: dossierBranch,
         draft: 'Also cover the case where the draft is newer than the saved progress',
         meters: {
           context: 38,
@@ -211,7 +213,7 @@ const readThread = (id: ThreadId) => {
   const summary = threads.find((entry) => entry.id === id)
 
   return summary
-    ? Effect.succeed({ detail: detail(summary), events: [] })
+    ? Effect.succeed({ detail: detail(summary), events: [], live: false })
     : Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
 }
 
@@ -220,10 +222,11 @@ const previewEvents = (id: ThreadId) =>
 
 export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   GetQuotas: () => Effect.succeed({ Codex: previewQuota }),
-  revision: () =>
+  revision: (id) =>
     Effect.succeed({
       sequence: 0,
       readSequence: 0,
+      branch: id === dossier.id ? dossierBranch : null,
       model: null,
       thinking: null,
       speed: null,

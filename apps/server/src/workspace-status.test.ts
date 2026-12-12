@@ -6,8 +6,11 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { threadRunIsLive, trackThreadRun } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
+import { makeThreadChanges } from './thread-changes.ts'
+import { watchThread } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const id = ThreadId.make('resumed')
@@ -114,6 +117,96 @@ test.each(['list', 'detail'] as const)(
     expect(thread).toMatchObject({ id, status: 'Running', lastActivityAt: 100, runStartedAt: 100 })
   },
 )
+
+test('a read acknowledgment sends a new detail when the checkout changed without a thread hint', async () => {
+  const frames = await Effect.runPromise(
+    withHistory((db, filename) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const cwd = join(filename, '..', 'checkout')
+        const head = join(cwd, '.git', 'HEAD')
+
+        yield* fs.makeDirectory(join(cwd, '.git'), { recursive: true })
+
+        yield* fs.writeFileString(head, 'ref: refs/heads/main\n')
+
+        addThread(db, id, [started, ended])
+
+        db.exec('ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0')
+
+        db.run('UPDATE threads SET cwd = ? WHERE id = ?', [cwd, id])
+
+        const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+        const source = { changes: makeThreadChanges(), tail: () => undefined }
+        const pull = yield* Stream.toPull(watchThread(reader, source, id))
+        const first = yield* pull
+
+        yield* fs.writeFileString(head, 'ref: refs/heads/review\n')
+
+        db.run('UPDATE threads SET read_sequence = 2 WHERE id = ?', [id])
+
+        source.changes.publish(id, 'Read')
+
+        return [...first, ...(yield* pull)]
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+  )
+
+  expect(frames).toMatchObject([
+    { _tag: 'Detail', thread: { status: 'Done', branch: 'main', sequence: 2 } },
+    { _tag: 'Detail', thread: { status: 'Idle', branch: 'review', sequence: 2 } },
+  ])
+})
+
+test('a read acknowledgment cannot keep a paused run running after its transient owner exits', async () => {
+  const frames = await Effect.runPromise(
+    withHistory((db, filename) =>
+      Effect.gen(function* () {
+        const paused = JSON.stringify({
+          _tag: 'RunPaused',
+          runId: 'run',
+          reason: 'InvalidRequest',
+          message: 'Paused.',
+        })
+
+        addThread(db, id, [started, paused])
+
+        db.exec('ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0')
+
+        const activity = [false, false, true]
+        const probe = () => Effect.sync(() => activity.shift() ?? false)
+
+        const reader = yield* WorkspaceReader.pipe(
+          Effect.provide(localWorkspace(filename, undefined, undefined, probe)),
+        )
+
+        const source = { changes: makeThreadChanges(), tail: () => undefined }
+        const pull = yield* Stream.toPull(watchThread(reader, source, id))
+        const first = yield* pull
+
+        db.run('UPDATE threads SET read_sequence = 2 WHERE id = ?', [id])
+
+        source.changes.publish(id, 'Read')
+
+        const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+        yield* TestClock.adjust('2 seconds')
+
+        const second = yield* TestClock.withLive(Fiber.join(next).pipe(Effect.timeout('2 seconds')))
+
+        return [...first, ...second]
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+  )
+
+  expect(frames).toMatchObject([
+    { _tag: 'Detail', thread: { status: 'Running', sequence: 2 } },
+    {
+      _tag: 'Detail',
+      thread: { status: 'Failed', sequence: 2, failure: { reason: 'InvalidRequest' } },
+    },
+  ])
+})
 
 test('reads the replacement run start from refreshed list history', async () => {
   const { threads } = await Effect.runPromise(

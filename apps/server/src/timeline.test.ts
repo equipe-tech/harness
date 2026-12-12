@@ -141,7 +141,14 @@ test('groups the reasoning and tool calls between two messages into one closed w
   ).timeline
 
   expect(timeline).toEqual([
-    { _tag: 'Message', sequence: 2, role: 'User', text: 'Fix the rounding.', sentAt: 200 },
+    {
+      _tag: 'Message',
+      sequence: 2,
+      role: 'User',
+      inputId: InputId.make('timeline-input'),
+      text: 'Fix the rounding.',
+      sentAt: 200,
+    },
     {
       _tag: 'Work',
       sequence: 3,

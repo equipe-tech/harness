@@ -1,6 +1,11 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceError, WorkspaceLiveRpc, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Option, Stream } from 'effect'
+import {
+  threadMetadataHeader,
+  WorkspaceError,
+  WorkspaceLiveRpc,
+  WorkspaceRpc,
+} from '@harness/contracts/workspace-rpc'
+import { Effect, Layer, Stream } from 'effect'
 
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -37,8 +42,8 @@ export const workspaceHandlers = (live: boolean) =>
         const previews = yield* GitHubPreviews
         const sources = yield* MentionSources
 
-        const changed = (id: ThreadId) =>
-          Effect.sync(() => execution.changes.publish(id, 'Durable'))
+        const changed = (id: ThreadId, change: 'Interactive' | 'Read' = 'Interactive') =>
+          Effect.sync(() => execution.changes.publish(id, change))
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
@@ -54,26 +59,28 @@ export const workspaceHandlers = (live: boolean) =>
         return {
           GetThread: reader.GetThread,
           MarkThreadRead: live
-            ? (request) => reader.MarkThreadRead(request).pipe(Effect.tap(changed(request.id)))
+            ? (request) =>
+                reader.MarkThreadRead(request).pipe(Effect.tap(changed(request.id, 'Read')))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           UpdateThreadSettings: (request) =>
             execution.updateSettings(request).pipe(Effect.tap(changed(request.id))),
           UploadAttachment: execution.uploadAttachment,
           GetThreadAttachment: reader.GetThreadAttachment,
           SubmitThreadInput: (request) =>
-            execution.acceptedInput(request).pipe(
-              Effect.flatMap(
-                Option.match({
-                  onSome: Effect.succeed,
-                  onNone: () =>
-                    archive.reopen(request.id).pipe(
-                      Effect.andThen(execution.submit(request)),
-                      Effect.tap(() => folders.restoreThreadProject(request.id)),
-                    ),
-                }),
-              ),
-              Effect.tap(changed(request.id)),
-            ),
+            Effect.gen(function* () {
+              const { inputId, started } = yield* execution.submitReply(
+                request,
+                archive.reopen(request.id),
+              )
+
+              if (started) {
+                yield* folders.restoreThreadProject(request.id)
+
+                yield* changed(request.id)
+              }
+
+              return inputId
+            }),
           CancelThreadRun: ({ id, runId }) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           CancelThreadInput: ({ id, inputId }) =>
@@ -172,7 +179,13 @@ export const workspaceHandlers = (live: boolean) =>
 
         return {
           WatchWorkspace: () => workspace,
-          WatchThread: ({ id }) => watchThread(reader, execution, id),
+          WatchThread: ({ id }, { headers }) =>
+            watchThread(
+              reader,
+              execution,
+              id,
+              headers[threadMetadataHeader] === '1' ? 'Metadata' : 'Detail',
+            ),
           FollowThread: execution.follow,
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,

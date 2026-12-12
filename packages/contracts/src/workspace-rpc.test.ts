@@ -2,7 +2,18 @@ import { expect, test } from 'bun:test'
 
 import { Schema } from 'effect'
 
-import { CreateThread, ModelChoice, SubmitThreadInput } from './workspace-rpc.ts'
+import { CreateThread, ModelChoice, SubmitThreadInput, ThreadFrame } from './workspace-rpc.ts'
+
+test('read metadata identifies a saved thread detail and cannot change the run state', () => {
+  const accepts = Schema.is(ThreadFrame)
+  const frame = { _tag: 'Metadata', id: 'thread', sequence: 3, status: 'Idle' }
+
+  expect(accepts(frame)).toBe(true)
+  expect(accepts({ ...frame, status: 'Done' })).toBe(true)
+  expect(accepts({ ...frame, status: 'Running' })).toBe(false)
+  expect(accepts({ ...frame, sequence: 0 })).toBe(false)
+  expect(accepts({ ...frame, id: '' })).toBe(false)
+})
 
 test('reads a model choice from a server that sends no context window', () => {
   const choice = {

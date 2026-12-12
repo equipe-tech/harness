@@ -71,6 +71,7 @@ const SavedRevision = Schema.Struct({
 })
 
 export type ThreadRevision = typeof SavedRevision.Type & {
+  readonly branch: string | null
   readonly live: boolean | null
   readonly quota: Quota | undefined
 }
@@ -78,6 +79,7 @@ export type ThreadRevision = typeof SavedRevision.Type & {
 type ThreadRead = {
   readonly detail: ThreadDetail
   readonly events: ReadonlyArray<ThreadEvent>
+  readonly live: ThreadRevision['live']
 }
 
 type WorkspaceSnapshots<R = never> = {
@@ -110,6 +112,7 @@ const notFound = () => new WorkspaceError({ reason: 'NotFound' })
 const emptyRevision: ThreadRevision = {
   sequence: 0,
   readSequence: 0,
+  branch: null,
   model: null,
   thinking: null,
   speed: null,
@@ -271,9 +274,9 @@ const makeReader = Effect.fnUntraced(function* (
 
   const revision = SqlSchema.findOneOption({
     Request: ThreadId,
-    Result: SavedRevision,
+    Result: Schema.Struct({ ...SavedRevision.fields, cwd: ThreadRow.fields.cwd }),
     execute: (id) =>
-      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking,
+      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.cwd, t.model, t.thinking,
         t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
         ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
         ${projectName} AS projectName
@@ -300,7 +303,7 @@ const makeReader = Effect.fnUntraced(function* (
     const status = projectThreadStatus(history, readSequence, liveBefore)
 
     if (status.runId === undefined || status.status === 'Waiting') {
-      return status
+      return { status, live: liveBefore }
     }
 
     const liveAfter = yield* isLive(id)
@@ -308,7 +311,10 @@ const makeReader = Effect.fnUntraced(function* (
     const live =
       liveBefore || liveAfter || (liveBefore === false && liveAfter === false ? false : null)
 
-    return live === liveBefore ? status : projectThreadStatus(history, readSequence, live)
+    return {
+      status: live === liveBefore ? status : projectThreadStatus(history, readSequence, live),
+      live,
+    }
   })
 
   const summarize = (row: typeof ActivityRow.Type) =>
@@ -323,7 +329,7 @@ const makeReader = Effect.fnUntraced(function* (
       const liveBefore = yield* isLive(row.id)
       const current = yield* findActivity(row.id)
       const latest = (yield* decodeLifecycle(current.lifecycle)).map(toEvent)
-      const status = yield* statusOf(current, latest, liveBefore)
+      const { status } = yield* statusOf(current, latest, liveBefore)
 
       return toSummary(sources, current, status)
     }).pipe(
@@ -361,7 +367,7 @@ const makeReader = Effect.fnUntraced(function* (
 
         const last = history.at(-1)
         const sequence = last?.sequence ?? 0
-        const status = yield* statusOf(row, history, liveBefore)
+        const { status, live } = yield* statusOf(row, history, liveBefore)
         const { branch } = yield* readCheckout(row.cwd)
 
         const quota = yield* quotaFor(modelProvider(sources, row.model), id, row.account)
@@ -385,16 +391,17 @@ const makeReader = Effect.fnUntraced(function* (
           ...metersFor(context, quota),
         }
 
-        return { detail: branch === null ? detail : { ...detail, branch }, events: history }
+        return { detail: branch === null ? detail : { ...detail, branch }, events: history, live }
       }),
     revision: (id) =>
       revision(id).pipe(
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.succeed(emptyRevision),
-            onSome: (saved) =>
+            onSome: ({ cwd, ...saved }) =>
               Effect.all({
                 live: isLive(id),
+                branch: Effect.map(readCheckout(cwd), ({ branch }) => branch),
                 quota: saved.model
                   ? quotaFor(modelProvider(sources, saved.model), id, saved.account)
                   : Effect.succeed(undefined),

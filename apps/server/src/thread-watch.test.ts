@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 
+import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -52,6 +53,8 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
   const changes = makeThreadChanges()
   const outputs = makeThreadOutputs()
   const events: Array<ThreadEvent> = []
+  let branch: string | undefined
+  let readSequence = 0
   let revisionReads = 0
   let detailReads = 0
 
@@ -64,17 +67,17 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
       projectName: 'work',
       title: 'Thread',
       provider: 'Codex',
-      status: 'Running',
+      ...projectThreadStatus(events, readSequence, true),
       lastActivityAt: null,
       timeline: projectWork(events).timeline,
       model: 'fixture',
       thinking: 'low',
       speed: 'standard',
+      ...(branch && { branch }),
       sequence: events.at(-1)?.sequence ?? 0,
-      runStartedAt: null,
     }
 
-    return { detail, events: [...events] }
+    return { detail, events: [...events], live: true }
   }).pipe(Effect.tap(afterRead))
 
   const reader = {
@@ -85,7 +88,8 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
 
         return {
           sequence: events.at(-1)?.sequence ?? 0,
-          readSequence: 0,
+          readSequence,
+          branch: null,
           model: 'fixture',
           thinking: 'low',
           speed: 'standard',
@@ -105,6 +109,17 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
     counts: () => [revisionReads, detailReads] as const,
     save: (event: ThreadEvent) => events.push(event),
     durable: () => changes.publish(id, 'Durable'),
+    interactive: () => changes.publish(id, 'Interactive'),
+    renameBranch: (name: string) => {
+      branch = name
+
+      changes.publish(id, 'Branch')
+    },
+    markRead: (sequence: number) => {
+      readSequence = sequence
+
+      changes.publish(id, sequence === 0 ? 'Interactive' : 'Read')
+    },
     observe: (event: ThreadEvent) => {
       outputs.observe({ _tag: 'EventAppended', threadId: id, event })
 
@@ -127,6 +142,243 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
       outputs.observe({ _tag: 'TextClosed', threadId: id, runId, responseId, itemIndex }),
   }
 }
+
+const record = Effect.fnUntraced(function* (thread: ReturnType<typeof fixture>) {
+  const frames: Array<ThreadFrame> = []
+
+  yield* thread.watch.pipe(
+    Stream.runForEach((frame) => Effect.sync(() => frames.push(frame))),
+    Effect.forkChild({ startImmediately: true }),
+  )
+
+  return frames
+})
+
+test('acknowledging a running detail neither delays the next delta nor repeats history on the tick', async () => {
+  const result = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('Hi 🪴')
+
+    const frames = yield* record(thread)
+
+    thread.markRead(1)
+
+    yield* TestClock.adjust('1 millis')
+
+    thread.delta('!')
+
+    yield* TestClock.adjust('1 millis')
+
+    const delta = frames[1]
+
+    yield* TestClock.adjust('2 seconds')
+
+    return { delta, later: frames.slice(2), reads: thread.counts() }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    delta: { _tag: 'Streaming', from: 5, text: '!' },
+    later: [],
+    reads: [2, 1],
+  })
+})
+
+test('crossing the successful run end updates only metadata without rereading history', async () => {
+  const result = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.save({ _tag: 'RunEnded', runId, sequence: 2, recordedAt: null })
+
+    thread.save({
+      _tag: 'InputQueued',
+      inputId: InputId.make('later'),
+      text: 'Later',
+      delivery: 'Interrupt',
+      attachments: [],
+      mentions: [],
+      sequence: 3,
+      recordedAt: null,
+    })
+
+    const sent = yield* record(thread)
+
+    thread.markRead(1)
+
+    yield* TestClock.adjust('1 millis')
+
+    thread.markRead(2)
+
+    yield* TestClock.adjust('1 millis')
+
+    thread.markRead(0)
+
+    yield* TestClock.adjust('1 millis')
+
+    const immediate = sent.slice(1)
+
+    yield* TestClock.adjust('2 seconds')
+
+    return { immediate, later: sent.slice(3), details: thread.counts()[1] }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toEqual({
+    immediate: [
+      { _tag: 'Metadata', id, sequence: 3, status: 'Idle' },
+      { _tag: 'Metadata', id, sequence: 3, status: 'Done' },
+    ],
+    later: [],
+    details: 1,
+  })
+})
+
+test('a read acknowledgment cannot hide a new run saved before its observer wake', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.save({ _tag: 'RunEnded', runId, sequence: 2, recordedAt: null })
+
+    const sent = yield* record(thread)
+
+    thread.save({ ...accepted, runId: RunId.make('new-run'), sequence: 3 })
+
+    thread.markRead(2)
+
+    yield* TestClock.adjust('1 millis')
+
+    return sent
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toMatchObject([
+    { _tag: 'Detail', thread: { status: 'Done', sequence: 2 } },
+    { _tag: 'Detail', thread: { status: 'Running', sequence: 3, runId: 'new-run' } },
+  ])
+})
+
+test('a branch hint refreshes the checkout at the same revision and keeps the draft', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.delta('Draft')
+
+    const sent = yield* record(thread)
+
+    thread.renameBranch('fix/login')
+
+    yield* TestClock.adjust('250 millis')
+
+    thread.delta(' update')
+
+    yield* TestClock.adjust('1 millis')
+
+    return sent.slice(1)
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toMatchObject([
+    { _tag: 'Detail', thread: { branch: 'fix/login', sequence: 1, streaming: 'Draft' } },
+    { _tag: 'Streaming', from: 5, text: ' update' },
+  ])
+})
+
+test('a command interrupts a paced durable wake and reconciles the latest draft before delivery', async () => {
+  const result = await Effect.gen(function* () {
+    const thread = fixture()
+    const frames = yield* record(thread)
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    yield* TestClock.adjust('1 millis')
+
+    const before = frames.slice(1)
+
+    thread.delta('Hello world')
+
+    thread.save(completed)
+
+    thread.interactive()
+
+    yield* TestClock.adjust('1 millis')
+
+    const immediate = frames.slice(1)
+
+    thread.observe(completed)
+
+    thread.save({ _tag: 'RunEnded', runId, sequence: 3, recordedAt: null })
+
+    thread.durable()
+
+    yield* TestClock.adjust('248 millis')
+
+    const paced = frames.slice(2)
+
+    yield* TestClock.adjust('2 millis')
+
+    return { before, immediate, paced, next: frames.slice(2) }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toMatchObject({
+    before: [],
+    immediate: [{ _tag: 'Detail', thread: { sequence: 2, streaming: 'world' } }],
+    paced: [],
+    next: [{ _tag: 'Detail', thread: { sequence: 3, status: 'Done' } }],
+  })
+})
+
+test('cancellation overtakes a paced draft without letting the old text reappear', async () => {
+  const result = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    const frames = yield* record(thread)
+
+    thread.delta('First')
+
+    yield* TestClock.adjust('1 millis')
+
+    thread.delta(' second')
+
+    yield* TestClock.adjust('1 millis')
+
+    const cancelled: ThreadEvent = { _tag: 'RunCancelled', runId, sequence: 2, recordedAt: null }
+
+    thread.save(cancelled)
+
+    thread.observe(cancelled)
+
+    thread.interactive()
+
+    yield* TestClock.adjust('1 millis')
+
+    const immediate = frames[2]
+
+    yield* TestClock.adjust('250 millis')
+
+    return { first: frames[1], immediate, later: frames.slice(3) }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toMatchObject({
+    first: { _tag: 'Streaming', from: 0, text: 'First' },
+    immediate: { _tag: 'Detail', thread: { sequence: 2, status: 'Idle' } },
+    later: [],
+  })
+
+  expect(result.immediate).not.toHaveProperty('thread.streaming')
+})
 
 test('does not repeat a message saved before the observer sees the commit', async () => {
   const frames = await Effect.gen(function* () {

@@ -1,27 +1,61 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Clock, Duration, Effect, Queue, Stream } from 'effect'
+import { Clock, Duration, Effect, Latch, Stream } from 'effect'
 import type { Scope } from 'effect'
 
-type Change = 'Durable' | 'Text'
+type Change = 'Durable' | 'Text' | 'Read' | 'Interactive' | 'Branch'
 
-const makeInbox = Effect.map(Queue.sliding<void>(1), (queue) => {
-  const pending = new Set<Change>()
+export type PendingChanges = ReadonlySet<Change>
+
+type Delay = (pending: PendingChanges) => bigint
+
+const makeInbox = Effect.map(Latch.make(), (signal) => {
+  let pending = new Set<Change>()
+
+  const wait = (delay: Delay) =>
+    Effect.gen(function* () {
+      while (true) {
+        const remaining = delay(pending)
+
+        if (remaining <= 0n) {
+          return
+        }
+
+        signal.closeUnsafe()
+
+        yield* signal.await.pipe(Effect.timeoutOption(Duration.nanos(remaining)))
+      }
+    })
+
+  const takeAfter = (delay: Delay) =>
+    Effect.gen(function* () {
+      if (pending.size === 0) {
+        yield* signal.await
+      }
+
+      yield* wait(delay)
+
+      const changes = pending
+
+      pending = new Set()
+
+      signal.closeUnsafe()
+
+      return changes
+    })
 
   return {
     wake: (change: Change) => {
+      if (pending.has(change)) {
+        return
+      }
+
       pending.add(change)
 
-      Queue.offerUnsafe(queue, undefined)
+      signal.openUnsafe()
     },
-    take: Queue.take(queue).pipe(
-      Effect.map(() => {
-        const changes = new Set(pending)
-
-        pending.clear()
-
-        return changes
-      }),
-    ),
+    wait,
+    takeAfter,
+    take: takeAfter(() => 0n),
   }
 })
 
@@ -31,11 +65,7 @@ export const pace = (clock: Clock.Clock, interval: bigint) => {
   let due = 0n
 
   return {
-    wait: Effect.suspend(() => {
-      const remaining = due - clock.monotonicTimeNanosUnsafe()
-
-      return remaining > 0n ? Effect.sleep(Duration.nanos(remaining)) : Effect.void
-    }),
+    remaining: () => due - clock.monotonicTimeNanosUnsafe(),
     mark: () => {
       due = clock.monotonicTimeNanosUnsafe() + interval
     },
@@ -45,7 +75,7 @@ export const pace = (clock: Clock.Clock, interval: bigint) => {
 export const watchChanges = <A, E, R>(
   subscription: Effect.Effect<Inbox, never, Scope.Scope>,
   tick: Duration.Input,
-  makeStep: (take: Inbox['take'], clock: Clock.Clock) => Effect.Effect<A | undefined, E, R>,
+  makeStep: (inbox: Inbox, clock: Clock.Clock) => Effect.Effect<A | undefined, E, R>,
 ): Stream.Stream<A, E, R> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -58,7 +88,7 @@ export const watchChanges = <A, E, R>(
         Effect.forkScoped({ startImmediately: true }),
       )
 
-      return Stream.fromEffectRepeat(makeStep(inbox.take, clock)).pipe(
+      return Stream.fromEffectRepeat(makeStep(inbox, clock)).pipe(
         Stream.filter((value) => value !== undefined),
       )
     }),
@@ -66,7 +96,7 @@ export const watchChanges = <A, E, R>(
 
 export const makeThreadChanges = (initialArchiveRevision = 0) => {
   const watchers = new Map<ThreadId, Set<Inbox>>()
-  const workspaceWatchers = new Set<Inbox>()
+  const workspaceWatchers = new Map<Inbox, (id: ThreadId) => boolean>()
   let archiveRevision = initialArchiveRevision
 
   const publish = (id: ThreadId, change: Change) => {
@@ -74,9 +104,11 @@ export const makeThreadChanges = (initialArchiveRevision = 0) => {
       inbox.wake(change)
     }
 
-    if (change === 'Durable') {
-      for (const inbox of workspaceWatchers) {
-        inbox.wake(change)
+    if (change !== 'Text' && change !== 'Branch') {
+      for (const [inbox, unread] of workspaceWatchers) {
+        if (change !== 'Read' || unread(id)) {
+          inbox.wake(change)
+        }
       }
     }
   }
@@ -87,18 +119,18 @@ export const makeThreadChanges = (initialArchiveRevision = 0) => {
     publishArchive: (id: ThreadId) => {
       archiveRevision++
 
-      publish(id, 'Durable')
+      publish(id, 'Interactive')
 
       return archiveRevision
     },
     publishWorkspace: () => {
-      for (const inbox of workspaceWatchers) {
-        inbox.wake('Durable')
+      for (const inbox of workspaceWatchers.keys()) {
+        inbox.wake('Interactive')
       }
     },
-    subscribeWorkspace: () =>
+    subscribeWorkspace: (unread: (id: ThreadId) => boolean) =>
       Effect.acquireRelease(
-        Effect.tap(makeInbox, (inbox) => Effect.sync(() => workspaceWatchers.add(inbox))),
+        Effect.tap(makeInbox, (inbox) => Effect.sync(() => workspaceWatchers.set(inbox, unread))),
         (inbox) => Effect.sync(() => workspaceWatchers.delete(inbox)),
       ),
     subscribe: (id: ThreadId) =>
