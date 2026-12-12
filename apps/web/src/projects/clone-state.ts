@@ -27,6 +27,7 @@ export const CloneMessage = UiSchema.TaggedEnum({
   MovedSelection: { step: Schema.Int },
   EditedPath: { path: Schema.String },
   RequestedClone: { key: Schema.optionalKey(Schema.String) },
+  RequestedTargetCheck: {},
   RetriedClone: {},
   Progressed: { event: CloneProgress },
   FailedClone: { reason: Reason },

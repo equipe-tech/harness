@@ -45,7 +45,7 @@ export const dialog = (
   clone: (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>,
   inspected: Array<string> = [],
   listed: Effect.Effect<ReadonlyArray<GitHubRepository>> = Effect.succeed(repositories),
-  exists: (path: string) => boolean = (path) => path.endsWith('/taken'),
+  exists: (path: string) => boolean | Effect.Effect<boolean> = (path) => path.endsWith('/taken'),
   login: () => string = () => 'ana',
 ) =>
   CloneRepositoryDialogNoDeps.pipe(
@@ -66,9 +66,11 @@ export const dialog = (
           Effect.succeed(({ path }) => {
             inspected.push(path)
 
-            return path.endsWith('/pending')
-              ? Effect.never
-              : Effect.succeed({ shown: path, exists: exists(path) })
+            const result = path.endsWith('/pending') ? Effect.never : exists(path)
+
+            return Effect.isEffect(result)
+              ? Effect.map(result, (taken) => ({ shown: path, exists: taken }))
+              : Effect.succeed({ shown: path, exists: result })
           }),
         ),
         ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),

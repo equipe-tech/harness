@@ -272,6 +272,16 @@ const primaryAction = (
   )
 }
 
+const recheckFolder = (h: H, queries: CloneQueries) => {
+  const target = cloneTarget(queries)
+
+  return (
+    !target.waiting &&
+    (AsyncResult.isFailure(target) || (AsyncResult.isSuccess(target) && target.value.exists)) &&
+    dialogButton(h, 'secondary', 'Recheck folder', CloneMessage.RequestedTargetCheck())
+  )
+}
+
 const jobDialog = (h: H, model: CloneModel, queries: CloneQueries, host: string) => {
   const job = model.job
 
@@ -293,6 +303,7 @@ const jobDialog = (h: H, model: CloneModel, queries: CloneQueries, host: string)
       ? [dialogButton(h, 'ghost', 'Cancel clone', CloneMessage.CancelledClone())]
       : [
           dialogButton(h, 'ghost', 'Back', CloneMessage.ReturnedToList()),
+          recheckFolder(h, queries),
           dialogButton(
             h,
             'primary',

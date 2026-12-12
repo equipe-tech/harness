@@ -307,8 +307,9 @@ test('retries a free destination only after the original GitHub login returns', 
   ])
 })
 
-test('blocks a retry when the failed clone left a folder behind', async () => {
+test('blocks a retry until a fresh inspection confirms the leftover folder is gone', async () => {
   const started: Array<string> = []
+  let occupied: boolean | Effect.Effect<boolean> = false
 
   await run(
     Effect.gen(function* () {
@@ -317,11 +318,13 @@ test('blocks a retry when the failed clone left a folder behind', async () => {
           ({ path }) => {
             started.push(path)
 
+            occupied = true
+
             return Stream.make({ _tag: 'Failed', message: 'Stopped', left: true })
           },
           [],
           Effect.succeed(repositories),
-          (path) => started.includes(path),
+          () => occupied,
         ),
         {},
       )
@@ -333,10 +336,26 @@ test('blocks a retry when the failed clone left a folder behind', async () => {
       play.root.send({ _tag: 'RetriedClone' })
 
       yield* play.expect(HtmlLocator.role('alert')).toHaveCount(1)
+
+      const inspection = yield* Deferred.make<boolean>()
+
+      occupied = Deferred.await(inspection)
+
+      yield* play.click(button('Recheck folder'))
+
+      yield* play.expect(button('Try again')).toBeDisabled()
+
+      play.root.send({ _tag: 'RetriedClone' })
+
+      expect(started).toEqual(['~/Workspaces/ledger'])
+
+      yield* Deferred.succeed(inspection, false)
+
+      yield* play.click(button('Try again'))
     }),
   )
 
-  expect(started).toEqual(['~/Workspaces/ledger'])
+  expect(started).toEqual(['~/Workspaces/ledger', '~/Workspaces/ledger'])
 })
 
 test('shows clone progress and stops the clone stream when the clone is cancelled', async () => {

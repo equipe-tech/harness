@@ -189,6 +189,8 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
             failure: null,
           }).run(startClone(job))
     },
+    RequestedTargetCheck: ($) =>
+      $.model.stage === 'Cloning' ? $.model : $.evolve({ attempt: $.model.attempt + 1 }),
     RetriedClone: ($) => {
       const job = retryJob($.model, $.queries)
 
