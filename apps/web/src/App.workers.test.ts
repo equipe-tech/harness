@@ -262,7 +262,7 @@ test('keeps the active workers tray open when closing an inactive worker tab', (
     .toBeAbsent()
 })
 
-test('resizes the workers panel with the arrow keys', () => {
+test('keeps the keyboard-resized panel width when closing the worker tab', () => {
   openWorker('Audit src/api')
     .keepPending('worker')
     .keydown(separator, 'ArrowLeft')
@@ -271,6 +271,11 @@ test('resizes the workers panel with the arrow keys', () => {
     .toHaveAttribute('aria-valuenow', '452')
     .expectMount(PanelWidth({ width: 452 }))
     .keydown(separator, 'ArrowRight')
+    .expect(separator)
+    .toHaveAttribute('aria-valuenow', '436')
+    .click(HtmlLocator.role('button', { name: 'Close worker tab' }))
+    .expect(HtmlLocator.role('region', { name: 'All workers' }))
+    .toExist()
     .expect(separator)
     .toHaveAttribute('aria-valuenow', '436')
 })
