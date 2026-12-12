@@ -300,6 +300,7 @@ export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
 type Controls<M> = {
   readonly message: MessageDraft
   readonly blocked: boolean
+  readonly retry: M | undefined
   readonly continuation: { readonly blocked: boolean } | undefined
   readonly sending: boolean
   readonly running: boolean
@@ -327,6 +328,16 @@ export const modelEditable = (thread: ThreadDetail) =>
 const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
   if (controls.running) {
     return [stopButton(h, { stopping: controls.stopping, primary: true, stop: controls.stop })]
+  }
+
+  if (controls.retry !== undefined) {
+    return [
+      h.button
+        .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+        .attr('type', 'button')
+        .on('click', controls.retry)
+        .children('Retry pending message'),
+    ]
   }
 
   if (

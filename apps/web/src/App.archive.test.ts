@@ -1,6 +1,6 @@
 import { test } from 'bun:test'
 
-import { RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
@@ -8,13 +8,13 @@ import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { issued, threadDetail } from './app-scene.test-utils.ts'
-import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { NewChat, NewChatEvents } from './workspace/components/NewChat.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
@@ -350,7 +350,14 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .expect(heading('Fix the composer'))
     .toExist()
     .click(HtmlLocator.role('button', { name: 'New chat' }))
-    .childEmit(NewChat, 'new-chat-0', NewChatEvents.Created({ id: fresh.id }))
+    .childEmit(
+      NewChat,
+      'new-chat-0',
+      NewChatEvents.Created({
+        id: fresh.id,
+        pending: { inputId: InputId.make('first'), text: 'Start the release' },
+      }),
+    )
     .expectExact(RememberThread)
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(fresh))

@@ -91,7 +91,7 @@ test('moves an open command trigger after the chip of a failed upload', () => {
     mentions: [{ start: 0, end: 9, target: ChipTarget.Image(chart) }],
   })
 
-  const open = Trigger.Open({ character: '/', start: 10, query: 'mo', active: 0 })
+  const open = Trigger.Open({ character: '/', start: 10, query: 'mo', active: null })
 
   const failed = withChipsOfImages(
     failedImage({ ...draft, trigger: open }, chart.key, 'Unavailable'),

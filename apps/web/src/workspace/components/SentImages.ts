@@ -161,6 +161,7 @@ export const SentImageMentionNoDeps = Html.component({
   queries: {
     image: {
       query: GetThreadAttachment,
+      dropPrevious: true,
       args: ({ props }) => ({ id: props.thread, attachmentId: props.attachmentId }),
     },
   },

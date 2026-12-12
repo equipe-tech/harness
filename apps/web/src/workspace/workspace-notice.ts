@@ -6,6 +6,26 @@ import type { Html } from 'effect/ui/html'
 
 type Result = AsyncResult.AsyncResult<unknown, WorkspaceError>
 
+export const pendingBubble = <M>(h: Html.H<M>, text: string) =>
+  h.p
+    .key('pending')
+    .class('message message-pending')
+    .attrs({ role: 'status', 'aria-label': 'Pending user message' })
+    .children(text)
+
+export const startingConversation = <M>(h: Html.H<M>, text: string, status: string) =>
+  h.section
+    .class('timeline')
+    .attrs({ 'aria-label': 'Conversation timeline', tabindex: '0' })
+    .children(
+      h.div
+        .class('timeline-content')
+        .children(
+          pendingBubble(h, text),
+          h.p.class('workspace-notice').attr('role', 'status').children(status),
+        ),
+    )
+
 const threadFailure = (thread: Result) => {
   const reason = Option.getOrUndefined(AsyncResult.error(thread))?.reason
 
@@ -39,10 +59,15 @@ export const workspaceNotice = <M>(
   workspace: Result,
   thread: Result,
   id: ThreadId | null,
+  pending?: string,
 ) => {
   const text = notice(workspace, thread, id)
 
   if (text === undefined) {
+    if (pending !== undefined) {
+      return startingConversation(h, pending, 'Opening conversation…')
+    }
+
     return h.div
       .class('timeline-loading')
       .attrs({ role: 'status', 'aria-label': 'Loading thread' })

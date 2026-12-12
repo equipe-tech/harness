@@ -1,19 +1,19 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { issued, threadScene } from './app-scene.test-utils.ts'
-import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -178,7 +178,14 @@ test('opens an unlisted created thread again from Forward', () => {
   const created = ThreadId.make('thread-created')
   const story = listedStory(first.id)
 
-  story.send(AppMessage.CreatedThread({ id: created })).keepPending('thread')
+  story
+    .send(
+      AppMessage.CreatedThread({
+        id: created,
+        pending: { inputId: InputId.make('first'), text: 'Hello' },
+      }),
+    )
+    .keepPending('thread')
 
   story.resolve(RememberThread, undefined)
 

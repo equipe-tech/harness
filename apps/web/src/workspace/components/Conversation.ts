@@ -18,6 +18,7 @@ import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.t
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { isMessage, latestTurn, turnsOf } from '../turns.ts'
 import { userMessageParts } from '../user-message-parts.ts'
+import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice, zenTranscript, zenWorkNotices } from '../zen-timeline.ts'
 import { answerCard } from './AnswerCard.ts'
 import { CopyButton } from './CopyButton.ts'
@@ -322,14 +323,17 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
     },
   })
 
-const emptyThread = ({ timeline, streaming, status }: ThreadDetail) =>
-  timeline.length === 0 && !streaming && status !== 'Running'
+type Pending = { readonly text: string }
+
+const emptyThread = ({ timeline, streaming, status }: ThreadDetail, pending: Pending | undefined) =>
+  pending === undefined && timeline.length === 0 && !streaming && status !== 'Running'
 
 const contentView = <M>(
   h: Html.H<M>,
   thread: ThreadDetail,
   workers: Workers,
   display: WorkDisplay,
+  pending: Pending | undefined,
 ) => {
   const content = h.div.class('timeline-content')
   const timeline = display === 'Zen' ? zenTranscript(thread.timeline) : thread.timeline
@@ -337,14 +341,16 @@ const contentView = <M>(
   const { lead, turns } = turnsOf(timeline)
   const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
 
-  if (notice === undefined && emptyThread(thread)) {
+  if (notice === undefined && emptyThread(thread, pending)) {
     return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))
   }
 
-  const tail =
+  const tail = [
     display === 'Zen'
       ? notice !== undefined && h.p.key('run-notice').class('workspace-notice').children(notice)
-      : [streamingView(h, thread), workingView(h, thread)]
+      : [streamingView(h, thread), workingView(h, thread)],
+    pending !== undefined && pendingBubble(h, pending.text),
+  ].flat()
 
   return content.children(
     lead.length > 0 &&
@@ -372,13 +378,15 @@ export const conversation = <M>(
   workers: Workers,
   workDisplay: WorkDisplay,
   label = 'Conversation timeline',
+  pending?: Pending,
 ) => {
-  const content = contentView(h, thread, workers, workDisplay)
+  const content = contentView(h, thread, workers, workDisplay, pending)
 
   return h.section
     .key(thread.id)
     .class('timeline')
     .attr('aria-label', label)
+    .attr('tabindex', '0')
     .onMount(FollowLatestTurn({ turn: latestTurn(thread.timeline) }))
     .children(
       markRead && thread.sequence > 0

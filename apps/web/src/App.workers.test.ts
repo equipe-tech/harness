@@ -7,13 +7,13 @@ import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
 
-import { InsetTimeline } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 

@@ -32,13 +32,14 @@ import {
   startedProjectRename,
   submittedProjectName,
 } from './app-projects.ts'
-import { deletionThread, selectedId } from './app-queries.ts'
+import { deletionThread, selectedId, titledWorkspace } from './app-queries.ts'
 import { savedDraftUpdates } from './app-saved-drafts.ts'
 import { alertCommands, openedSettings, savedPreferences, settingsLayer } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
 import { threadArchiveUpdates } from './app-thread-archive.ts'
+import { threadChangeUpdates } from './app-thread-changes.ts'
 import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
@@ -76,6 +77,7 @@ import {
   startedRailResize,
   toggledRail,
 } from './workspace/sidebar-rail.ts'
+import { deletingThread, startedThreadChange } from './workspace/thread-changes.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { ownsDrag } from './workspace/width-drag.ts'
@@ -114,13 +116,16 @@ export const AppNoDeps = AppDef.make({
     OpenedProjectSettings: openedProjectSettings,
     PickedSettingsProject: ($, { project }) => $.evolve({ settingsProject: project }),
     ...threadOrganizationUpdates,
-    CreatedThread: ($, { id }) =>
+    ...threadChangeUpdates,
+    CreatedThread: ($, { id, pending }) =>
       $.evolve({
         ...navigated,
         selected: id,
         created: id,
         composing: false,
         workerPanel: closedPanel,
+        drafts: (drafts) =>
+          updateDraft(drafts, id, (draft) => ({ ...draft, awaitingEcho: pending })),
       }).run(RememberThread.make({ id }).pipe(Command.asNoop)),
     ListedCreatedThread: ($, { id }) =>
       $.evolve({ created: (created) => (created === id ? null : created) }),
@@ -191,7 +196,7 @@ export const AppNoDeps = AppDef.make({
     ...threadArchiveUpdates,
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
     RequestedDelete: ($, { id }) =>
-      $.model.deletion !== null
+      $.model.deletion !== null || deletingThread($.model.threadChanges, id)
         ? $.evolve({ threadOptions: false, threadMenu: null })
         : $.evolve({ threadOptions: false, threadMenu: null, deletion: openedDeletion(id) }).run(
             GetThreadDeletion.make({ id }).pipe(
@@ -208,13 +213,16 @@ export const AppNoDeps = AppDef.make({
     ConfirmedDelete: ($) => {
       const prompt = $.model.deletion
 
-      if (prompt === null || prompt.impact === null || prompt.sending) {
+      if (prompt === null || prompt.impact === null || prompt.sending || prompt.kept !== null) {
         return $.model
       }
 
       const { id } = prompt
 
-      return $.evolve({ deletion: { ...prompt, sending: true, error: null } }).run(
+      return $.evolve({
+        ...startedThreadChange($.model, id, { _tag: 'Delete' }),
+        deletion: { ...prompt, sending: true, error: null },
+      }).run(
         DeleteThread.make({ id, confirmed: prompt.impact }).pipe(
           Command.match({
             onSuccess: (worktree) => AppMessage.DeletedThread({ id, worktree }),
@@ -224,16 +232,27 @@ export const AppNoDeps = AppDef.make({
       )
     },
     FailedDelete: ($, { id, reason }) => {
+      const prompt = $.model.deletion
+
+      if (prompt?.id !== id) {
+        return $.model
+      }
+
+      const changed = reason === 'DeletionChanged'
+
       const failed = $.evolve({
-        deletion: (prompt) =>
-          prompt?.id === id ? { ...prompt, sending: false, error: reason } : prompt,
+        threadChanges: (changes) =>
+          changes.filter((change) => change.id !== id || change.edit._tag !== 'Delete'),
+        deletion: {
+          ...prompt,
+          sending: false,
+          error: reason,
+          impact: changed ? null : prompt.impact,
+        },
       })
 
-      return reason === 'DeletionChanged' && $.model.deletion?.id === id
-        ? $.evolve({
-            deletion: (prompt) =>
-              prompt && { ...prompt, sending: false, error: reason, impact: null },
-          }).run(
+      return changed
+        ? failed.run(
             GetThreadDeletion.make({ id }).pipe(
               Command.match({
                 onSuccess: (impact) => AppMessage.LoadedDeletion({ id, impact }),
@@ -302,6 +321,7 @@ export const AppNoDeps = AppDef.make({
   view: (h, model) => {
     const { workspace, thread } = h.queries
     const state = { ...model, selected: selectedId(workspace, model, h.props.selected) ?? null }
+    const titled = titledWorkspace(workspace, state)
     const dock = workerDock(h, workspace, thread, h.queries.worker, state)
     const maximized = dock !== undefined && model.workerPanel.maximized
 
@@ -315,12 +335,12 @@ export const AppNoDeps = AppDef.make({
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
         content(
           h,
-          { workspace, thread, files: h.queries.files, skills: h.queries.skills },
+          { workspace: titled, thread, files: h.queries.files, skills: h.queries.skills },
           state,
           maximized,
         ),
         dock,
-        deletionDialog(h, model.deletion, deletionThread(workspace, model.deletion), {
+        deletionDialog(h, model.deletion, deletionThread(titled, model.deletion), {
           closed: AppMessage.ClosedDeletion(),
           confirmed: AppMessage.ConfirmedDelete(),
         }),

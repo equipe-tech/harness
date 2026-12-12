@@ -1,0 +1,168 @@
+import { ThreadId } from '@harness/contracts/ids'
+import { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { Workspace } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
+
+const ThreadEdit = Schema.TaggedUnion({
+  Pin: {},
+  Unpin: { previous: Schema.NullOr(Schema.Natural) },
+  MarkUnread: { activity: ThreadSummary.fields.lastActivityAt },
+  Rename: { previous: Schema.String, title: Schema.NonEmptyString },
+  Delete: {},
+})
+
+export const ThreadChange = Schema.Struct({
+  id: ThreadId,
+  sequence: Schema.Natural,
+  edit: ThreadEdit,
+  sending: Schema.Boolean,
+  overlay: Schema.Boolean,
+})
+
+export type ThreadChange = typeof ThreadChange.Type
+
+type Changes = ReadonlyArray<ThreadChange>
+
+export const startedThreadChange = (
+  state: { readonly threadChanges: Changes; readonly threadChangeSequence: number },
+  id: ThreadId,
+  edit: ThreadChange['edit'],
+) => {
+  const sequence = state.threadChangeSequence + 1
+
+  return {
+    threadChangeSequence: sequence,
+    threadChanges: [...state.threadChanges, { id, sequence, edit, sending: true, overlay: true }],
+  }
+}
+
+const field = ({ edit }: ThreadChange) => (edit._tag === 'Unpin' ? 'Pin' : edit._tag)
+
+export const sameThreadField = (left: ThreadChange, right: ThreadChange) =>
+  left.id === right.id && field(left) === field(right)
+
+export const withoutThreadChange = (changes: Changes, removed: ThreadChange): Changes => {
+  const remaining = changes.filter((change) => change !== removed)
+  const { edit } = removed
+
+  if (edit._tag !== 'Rename') {
+    return remaining
+  }
+
+  const next = remaining.find(
+    (change) => change.sequence > removed.sequence && sameThreadField(removed, change),
+  )
+
+  return remaining.map((change) =>
+    change === next && change.edit._tag === 'Rename'
+      ? { ...change, edit: { ...change.edit, previous: edit.previous } }
+      : change,
+  )
+}
+
+const outstanding = (row: ThreadSummary, edit: ThreadChange['edit']) => {
+  switch (edit._tag) {
+    case 'Pin':
+      return row.pinnedAt === undefined
+    case 'Unpin':
+      return (
+        row.pinnedAt !== undefined && (edit.previous === null || row.pinnedAt === edit.previous)
+      )
+    case 'MarkUnread':
+      return (
+        row.status === 'Idle' &&
+        row.lastActivityAt === edit.activity &&
+        row.archivedAt === undefined
+      )
+    case 'Rename':
+      return row.title !== edit.title
+    case 'Delete':
+      return true
+  }
+}
+
+export const pendingThreadChanges = (changes: Changes, workspace: Workspace): Changes => {
+  const pending: Array<ThreadChange> = []
+
+  for (const change of changes) {
+    const row = workspace.threads.find((thread) => thread.id === change.id)
+
+    if (
+      change.overlay &&
+      row &&
+      (outstanding(row, change.edit) || pending.some((prior) => sameThreadField(prior, change)))
+    ) {
+      pending.push(change)
+    }
+  }
+
+  return pending
+}
+
+export const deletedThreadChanges = (changes: Changes, id: ThreadId): Changes =>
+  changes.flatMap((change) => {
+    if (change.id !== id) {
+      return [change]
+    }
+
+    return change.edit._tag === 'Delete' ? [{ ...change, sending: false }] : []
+  })
+
+export const deletingThread = (changes: Changes, id: ThreadId | null) =>
+  changes.some((change) => change.id === id && change.edit._tag === 'Delete')
+
+export const openedThreadChanges = (changes: Changes, id: ThreadId | null) =>
+  changes.filter((change) => change.id !== id || change.edit._tag !== 'MarkUnread')
+
+const changedRow = (
+  row: ThreadSummary,
+  { edit, sequence }: ThreadChange,
+  latestPin: number,
+): ThreadSummary => {
+  switch (edit._tag) {
+    case 'Pin':
+      return { ...row, pinnedAt: latestPin + sequence }
+    case 'Unpin': {
+      const { pinnedAt: _, ...unpinned } = row
+
+      return unpinned
+    }
+    case 'MarkUnread':
+      return { ...row, status: 'Done' }
+    case 'Rename':
+      return { ...row, title: edit.title }
+    case 'Delete':
+      return row
+  }
+}
+
+export const changedWorkspace = (workspace: Workspace, changes: Changes): Workspace => {
+  if (changes.length === 0) {
+    return workspace
+  }
+
+  const pending = pendingThreadChanges(changes, workspace)
+
+  if (pending.length === 0) {
+    return workspace
+  }
+
+  const latestPin = pending.some(({ edit }) => edit._tag === 'Pin')
+    ? workspace.threads.reduce((latest, row) => Math.max(latest, row.pinnedAt ?? 0), 0)
+    : 0
+
+  const byThread = Map.groupBy(pending, (change) => change.id)
+  const threads: Array<ThreadSummary> = []
+
+  for (const row of workspace.threads) {
+    const edits = byThread.get(row.id)
+
+    if (edits === undefined) {
+      threads.push(row)
+    } else if (!deletingThread(edits, row.id)) {
+      threads.push(edits.reduce((thread, edit) => changedRow(thread, edit, latestPin), row))
+    }
+  }
+
+  return { ...workspace, threads }
+}

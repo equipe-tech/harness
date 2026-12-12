@@ -3,18 +3,27 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { issued } from './app-scene.test-utils.ts'
-import { InsetTimeline } from './app-sheet.ts'
+import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
-import { CopyText, GetThreadLocation, RevealThreadFolder } from './workspace/thread-organization.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
+import {
+  CopyText,
+  GetThreadLocation,
+  MarkThreadUnread,
+  PinThread,
+  RevealThreadFolder,
+} from './workspace/thread-organization.ts'
 import { pinnedFirst } from './workspace/thread-summary.ts'
 
 const blankEditor = ChipEditor({
@@ -63,9 +72,103 @@ const menu = `thread-menu-${other.id}`
 const opened = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
 const closed = MenuEvents.RequestedClose({ reason: 'escape-key' })
 const picked = (value: string) => MenuEvents.Picked({ value })
+const otherRow = HtmlLocator.role('button', { name: other.title })
+const confirmed = HtmlLocator.role('button', { name: 'Delete thread' })
+const impact = { revision: 'other-revision', workers: 0, worktree: null }
+
+test('puts a pending pin first for both the list and the keyboard, then restores order on failure', () => {
+  scene()
+    .childEmit(Menu, menu, picked('Pin'))
+    .expectExact(issued(PinThread.make({ id: other.id, pinned: true })))
+    .expect(Locator.inside(Locator.attr('aria-posinset', '1'), otherRow))
+    .toExist()
+    .keepPending(PinThread)
+    .fireDocument('keydown', { key: 'ArrowUp', alt: true })
+    .expectExact(PinThread, RememberThread.make({ id: other.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', { ...detail, ...other })
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expectMount(blankEditor)
+    .fail(PinThread, new WorkspaceError({ reason: 'Unavailable' }))
+    .expect(Locator.inside(Locator.attr('aria-posinset', '2'), otherRow))
+    .toExist()
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Could not pin the thread.')
+    .fireDocument('keydown', { key: 'ArrowUp', alt: true })
+    .expectExact(RememberThread.make({ id: active.id }))
+})
+
+test('shows unread through stale snapshots and drops the override after a reflected update', () => {
+  scene()
+    .childEmit(Menu, menu, picked('MarkUnread'))
+    .expect(otherRow)
+    .toHaveAttribute('data-status', 'Done')
+    .keepPending(MarkThreadUnread)
+    .loaded('workspace', { threads: [{ ...active, title: 'Other edit' }, other], preview: false })
+    .expect(otherRow)
+    .toHaveAttribute('data-status', 'Done')
+    .resolve(MarkThreadUnread, Component.noop)
+    .loaded('workspace', { threads: [active, other], preview: false })
+    .expect(otherRow)
+    .toHaveAttribute('data-status', 'Done')
+    .loaded('workspace', { threads: [active, { ...other, status: 'Done' }], preview: false })
+    .subscription('reflected-thread-change-1', AppMessage.ReflectedThreadChange({ sequence: 1 }))
+    .loaded('workspace', { threads: [active, other], preview: false })
+    .expect(otherRow)
+    .toHaveAttribute('data-status', 'Idle')
+})
+
+test('drops an unread mark on reopen even if its command succeeds later', () => {
+  scene()
+    .childEmit(Menu, menu, picked('MarkUnread'))
+    .keepPending(MarkThreadUnread)
+    .click(otherRow)
+    .resolve(RememberThread, undefined)
+    .loaded('thread', { ...detail, ...other })
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expectMount(blankEditor)
+    .resolve(MarkThreadUnread, Component.noop)
+    .expect(otherRow)
+    .toHaveAttribute('data-status', 'Idle')
+})
+
+test('marks the open row unread over an idle detail without covering a subsequent run', () => {
+  const row = HtmlLocator.role('button', { name: active.title })
+
+  scene()
+    .childEmit(Menu, `thread-menu-${active.id}`, picked('MarkUnread'))
+    .expect(row)
+    .toHaveAttribute('data-status', 'Done')
+    .keepPending(MarkThreadUnread)
+    .loaded('thread', { ...detail, status: 'Running' })
+    .expect(row)
+    .toHaveAttribute('data-status', 'Running')
+    .resolve(MarkThreadUnread, Component.noop)
+    .loaded('thread', detail)
+    .expect(row)
+    .toHaveAttribute('data-status', 'Idle')
+})
+
+test('restores the row for another review when the confirmed deletion impact changes', () => {
+  scene()
+    .childEmit(Menu, menu, picked('Delete'))
+    .resolve(GetThreadDeletion, impact)
+    .expect(otherRow)
+    .toExist()
+    .click(confirmed)
+    .expect(otherRow)
+    .toBeAbsent()
+    .fail(DeleteThread, new WorkspaceError({ reason: 'DeletionChanged' }))
+    .expect(otherRow)
+    .toExist()
+    .expect(confirmed)
+    .toBeDisabled(true)
+    .expectExact(issued(GetThreadDeletion.make({ id: other.id })))
+})
 
 test('deletes the thread of the sidebar row and keeps the open conversation', () => {
-  const impact = { revision: 'other-revision', workers: 0, worktree: null }
   const dialog = HtmlLocator.role('alertdialog', { name: 'Delete this thread?' })
 
   scene()
@@ -74,9 +177,15 @@ test('deletes the thread of the sidebar row and keeps the open conversation', ()
     .childEmit(Menu, menu, picked('Delete'))
     .expectExact(issued(GetThreadDeletion.make({ id: other.id })))
     .resolve(GetThreadDeletion, impact)
-    .click(Locator.inside(dialog, HtmlLocator.role('button', { name: 'Delete thread' })))
+    .click(Locator.inside(dialog, confirmed))
     .expectExact(issued(DeleteThread.make({ id: other.id, confirmed: impact })))
+    .expect(otherRow)
+    .toBeAbsent()
     .resolve(DeleteThread, { _tag: 'None' })
+    .loaded('workspace', { threads: [active, other], preview: false })
+    .expect(otherRow)
+    .toBeAbsent()
+    .fireDocument('keydown', { key: 'ArrowDown', alt: true })
     .expect(HtmlLocator.role('heading', { name: 'Fix the composer' }))
     .toExist()
 })

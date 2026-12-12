@@ -10,7 +10,7 @@ export class ListSkills extends Query.Service<ListSkills>()('workspace/ListSkill
   success: Schema.Array(SkillSummary),
   error: WorkspaceError,
   staleTime: '10 seconds',
-  idleTimeToLive: 'Infinity',
+  idleTimeToLive: '1 minute',
   refetchInterval: '10 seconds',
 }) {
   static readonly layer = this.toLayer(

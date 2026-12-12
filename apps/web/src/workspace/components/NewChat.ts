@@ -4,7 +4,7 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema } from 'effect'
+import { Effect, Equal, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -59,6 +59,7 @@ import {
   checkoutPick,
   chosenProject,
   closedMenu,
+  currentCheckout,
   failureCopy,
   modelSettings,
   newChatCommands,
@@ -71,6 +72,8 @@ import {
 } from '../new-chat-state.ts'
 import { ProjectsTag } from '../projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { PendingMessage, submittedMessage } from '../thread-draft.ts'
+import { startingConversation } from '../workspace-notice.ts'
 import { chipEditor } from './ChipEditor.ts'
 import {
   composerFrame,
@@ -82,10 +85,12 @@ import {
   UploadImage,
 } from './Composer.ts'
 import type { ImageControls } from './Composer.ts'
-import { fieldDrawer } from './ComposerDrawer.ts'
+import { fieldDrawer, hasDrawerChoice } from './ComposerDrawer.ts'
 import { usageMeter } from './UsageMeter.ts'
 
-export const NewChatEvents = UiSchema.TaggedEnum({ Created: { id: ThreadId } })
+export const NewChatEvents = UiSchema.TaggedEnum({
+  Created: { id: ThreadId, pending: PendingMessage },
+})
 
 export class CreateThread extends Command.Service<CreateThread>()('workspace/CreateThread', {
   args: CreateThreadRequest.fields,
@@ -116,10 +121,15 @@ const NewChatDef = Html.component({
   queries: newChatQueries,
 })
 
-const shownProject = ($: Parameters<typeof pickedMention>[0]) =>
+type Update = Parameters<typeof submittedDraft>[0]
+
+const shownProject = ($: Update) =>
   AsyncResult.isSuccess($.queries.newChat)
     ? chosenProject($.queries.newChat.value, $.model, $.props.project)
     : $.model.project
+
+const availableFolders = (folders: Update['queries']['folders']) =>
+  AsyncResult.isSuccess(folders) && !folders.waiting ? folders.value : []
 
 const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
   if (value === 'add') {
@@ -128,13 +138,13 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
 
   if (value?.startsWith('folder:')) {
     const path = value.slice('folder:'.length)
-    const folders = $.queries.folders
+    const folder = availableFolders($.queries.folders).find((entry) => entry.path === path)
 
-    const folder = AsyncResult.isSuccess(folders)
-      ? folders.value.find((entry) => entry.path === path)
-      : undefined
+    if (!folder) {
+      return $.model
+    }
 
-    if (folder?.added) {
+    if (folder.added) {
       return $.evolve({
         ...closedMenu,
         ...projectPick($.model, shownProject($), path, $.props.project),
@@ -173,10 +183,7 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const project = chosenProject(data.value, $.model, $.props.project)
 
-  const checkout = requestedCheckout(
-    AsyncResult.isSuccess(loaded) ? loaded.value : undefined,
-    $.model,
-  )
+  const checkout = requestedCheckout(currentCheckout(loaded, project), $.model)
 
   if (project === undefined || checkout === undefined) {
     return $.model
@@ -218,9 +225,16 @@ const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { menu }) =
   $.evolve({ open: menu, search: '' }),
 )
 
-const ranCommand = NewChatDef.update('RanCommand', ($, { name }) => {
+const currentDrawer = ($: Update) =>
+  newChatDrawer($.model, $.queries.files, $.queries.skills, $.props.skillsInSlashMenu)
+
+const ranCommand = NewChatDef.update('RanCommand', ($, choice) => {
+  if (!hasDrawerChoice(currentDrawer($), choice)) {
+    return $.model
+  }
+
   const { trigger } = $.model
-  const message = commandMessage(newChatCommands, $.model, name)
+  const message = commandMessage(newChatCommands, $.model, choice.name)
   const kept = trigger._tag === 'Open' ? withoutTriggerText($.model.message, trigger) : undefined
 
   return kept === undefined || message === undefined
@@ -231,10 +245,11 @@ const ranCommand = NewChatDef.update('RanCommand', ($, { name }) => {
       )
 })
 
-const pickedMention = NewChatDef.update('PickedMention', ($, { label, target }) => {
+const pickedMention = NewChatDef.update('PickedMention', ($, choice) => {
   const { trigger } = $.model
+  const { label, target } = choice
 
-  return trigger._tag !== 'Open' || $.model.sending
+  return trigger._tag !== 'Open' || !hasDrawerChoice(currentDrawer($), choice)
     ? $.model
     : $.evolve({
         message: withTriggerChip($.model.message, trigger, { label, target }),
@@ -265,7 +280,7 @@ const composerNotice = (model: NewChatModel) =>
 
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
-  const loaded = AsyncResult.isSuccess(h.queries.checkout) ? h.queries.checkout.value : undefined
+  const loaded = currentCheckout(h.queries.checkout, project)
   const checkout = checkoutChoice(loaded, model)
   const ready = project !== undefined && checkout !== undefined
   const chosen = newChatModel(data, model)
@@ -316,13 +331,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
         ]),
       ],
       context: [
-        projectMenu(
-          h,
-          data,
-          model,
-          project,
-          AsyncResult.isSuccess(h.queries.folders) ? h.queries.folders.value : [],
-        ),
+        projectMenu(h, data, model, project, availableFolders(h.queries.folders)),
         loaded && loaded.branches.length > 0 && branchMenu(h, loaded, model),
         machineMenu(h, data, model),
         sendButton(h, {
@@ -368,9 +377,15 @@ export const NewChatNoDeps = NewChatDef.make({
     },
     MovedCaret: ($, { caret }) =>
       $.evolve({ trigger: nextTrigger($.model.trigger, $.model.message, caret) }),
-    HighlightedDrawerRow: ($, { row }) =>
-      $.evolve({ trigger: highlightedRow($.model.trigger, row) }),
-    ClosedDrawer: ($) => $.evolve({ trigger: dismissedTrigger($.model.trigger) }),
+    HighlightedDrawerRow: ($, { row, trigger }) =>
+      Equal.equals($.model.trigger, trigger) &&
+      currentDrawer($)?.rows.some(({ key }) => key === row)
+        ? $.evolve({ trigger: highlightedRow(trigger, row) })
+        : $.model,
+    ClosedDrawer: ($, { trigger }) =>
+      Equal.equals($.model.trigger, trigger)
+        ? $.evolve({ trigger: dismissedTrigger(trigger) })
+        : $.model,
     RanCommand: ranCommand,
     PickedMention: pickedMention,
     AddedImages: ($, { images }) => {
@@ -395,7 +410,12 @@ export const NewChatNoDeps = NewChatDef.make({
             submitted: null,
             sending: false,
             ...emptyAttachments,
-          }).emit(NewChatEvents.Created({ id }))
+          }).emit(
+            NewChatEvents.Created({
+              id,
+              pending: submittedMessage($.model.submitted, $.model.images),
+            }),
+          )
         : $.model,
     FailedCreate: ($, { inputId, reason }) =>
       $.model.submitted?.inputId === inputId
@@ -424,6 +444,13 @@ export const NewChatNoDeps = NewChatDef.make({
       $.model.sending ? $.model : $.evolve({ settings, error: null }),
   },
   view: (h, model) => {
+    if (model.sending && model.submitted) {
+      const { text } = submittedMessage(model.submitted, model.images)
+      const creating = model.submitted.checkout._tag === 'NewWorktree'
+
+      return startingConversation(h, text, creating ? 'Preparing worktree…' : 'Starting chat…')
+    }
+
     const { newChat } = h.queries
 
     if (!AsyncResult.isSuccess(newChat)) {

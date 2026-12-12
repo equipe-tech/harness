@@ -13,7 +13,7 @@ export class GetThreadAttachment extends Query.Service<GetThreadAttachment>()(
     success: Schema.instanceOf(Blob),
     error: WorkspaceError,
     staleTime: 'Infinity',
-    idleTimeToLive: 'Infinity',
+    idleTimeToLive: '30 seconds',
   },
 ) {
   static readonly layer = this.toLayer(

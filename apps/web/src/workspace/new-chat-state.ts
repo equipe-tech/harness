@@ -46,10 +46,14 @@ export const isWorktreeName = Schema.is(WorktreeName)
 export const NewChatMessage = UiSchema.TaggedEnum({
   EditedDraft: { message: MessageDraft, caret: Caret },
   MovedCaret: { caret: Caret },
-  HighlightedDrawerRow: { row: Schema.Int },
-  ClosedDrawer: {},
-  RanCommand: { name: CommandName },
-  PickedMention: { label: Schema.NonEmptyString, target: ChipTarget },
+  HighlightedDrawerRow: { row: Schema.NullOr(Schema.String), trigger: Trigger.cases.Open },
+  ClosedDrawer: { trigger: Trigger.cases.Open },
+  RanCommand: { name: CommandName, clicked: Schema.optionalKey(Schema.Literal(true)) },
+  PickedMention: {
+    label: Schema.NonEmptyString,
+    target: ChipTarget,
+    clicked: Schema.optionalKey(Schema.Literal(true)),
+  },
   AddedImages: { images: PickedImages },
   UploadedImage: { key: ImageKey, attachment: InputAttachment },
   FailedImage: { key: ImageKey, reason: Reason },
@@ -182,15 +186,20 @@ type NewChatLoaded = {
   readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
 }
 
+export const currentCheckout = (
+  checkout: NewChatLoaded['checkout'],
+  project: string | undefined,
+) =>
+  AsyncResult.isSuccess(checkout) && !checkout.waiting && checkout.value.project === project
+    ? checkout.value
+    : undefined
+
 const newChatScope = (model: NewChatModel, loaded: NewChatLoaded, initial: string | null) => {
   const project = AsyncResult.isSuccess(loaded.newChat)
     ? chosenProject(loaded.newChat.value, model, initial)
     : undefined
 
-  const checkout = checkoutChoice(
-    AsyncResult.isSuccess(loaded.checkout) ? loaded.checkout.value : undefined,
-    model,
-  )
+  const checkout = checkoutChoice(currentCheckout(loaded.checkout, project), model)
 
   return project === undefined || checkout === undefined
     ? undefined
@@ -359,8 +368,9 @@ export const newChatDrawer = (
         fileDrawer(query, files, (path) => NewChatMessage.PickedMention(fileChip(path))),
       $: (query) => skillDrawer(skills, query, NewChatMessage.PickedMention),
     },
-    {
-      highlighted: (row) => NewChatMessage.HighlightedDrawerRow({ row }),
-      closed: NewChatMessage.ClosedDrawer(),
-    },
+    (trigger) => ({
+      clicked: (choice) => ({ ...choice, clicked: true }),
+      highlighted: (row) => NewChatMessage.HighlightedDrawerRow({ row, trigger }),
+      closed: NewChatMessage.ClosedDrawer({ trigger }),
+    }),
   )

@@ -24,10 +24,10 @@ const workerRows = <M>(
   picked: (chip: ChipLabel<ChipTarget>) => M,
 ) =>
   workers.flatMap((worker) =>
-    worker.title.toLowerCase().includes(query.toLowerCase())
+    worker.title.toLowerCase().includes(query)
       ? [
           {
-            key: worker.id,
+            key: `worker:${worker.id}`,
             icon: { provider: worker.provider },
             label: worker.title,
             description: `Worker of this thread, ${workerStatus(worker)}`,
@@ -45,12 +45,20 @@ export const mentionDrawer = <M>(
 ): DrawerContent<M> => {
   const content = fileDrawer(query, files, (path) => picked(fileChip(path)))
 
-  if (workers.length === 0 || content.searching === true) {
+  if (workers.length === 0) {
     return content
   }
 
+  const showStatus =
+    content.searching === true || AsyncResult.isFailure(files) || content.groups.length === 0
+
   return {
-    groups: [...content.groups, { label: 'Agents', rows: workerRows(workers, query, picked) }],
-    empty: AsyncResult.isFailure(files) ? content.empty : 'No matching file or agent',
+    groups: [
+      ...content.groups,
+      { label: 'Agents', rows: workerRows(workers, query.toLowerCase(), picked) },
+    ],
+    empty: showStatus ? content.empty : 'No matching file or agent',
+    ...(showStatus && { status: content.empty }),
+    ...(content.searching && { searching: true }),
   }
 }

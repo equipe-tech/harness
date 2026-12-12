@@ -1,6 +1,8 @@
+import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
 import {
@@ -12,21 +14,44 @@ import {
 import { closedTrigger, Trigger } from './composer-trigger.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
 import { PromptRecall } from './prompt-history.ts'
+import { isUserMessage } from './turns.ts'
+
+export const PendingMessage = Schema.Struct({ inputId: InputId, text: Schema.String })
+
+export const submittedMessage = (
+  { inputId, text }: typeof PendingMessage.Type,
+  images: ThreadDraft['images'],
+) => ({
+  inputId,
+  text: text.trim() === '' ? images.map(({ file }) => file.name).join(', ') : text,
+})
 
 const DraftSubmission = Schema.Struct({
   input: SubmitThreadInput,
   stopSequence: Schema.NullOr(ThreadSequence),
+  restored: Schema.optionalKey(Schema.Literal(true)),
 })
 
 export type DraftSubmission = typeof DraftSubmission.Type
 
 export const DraftFailure = Schema.Union([WorkspaceError.fields.reason, Schema.Literal('Unsaved')])
 
+const AwaitingEcho = Schema.Struct({
+  ...PendingMessage.fields,
+  retry: Schema.optionalKey(
+    Schema.Struct({
+      input: SubmitThreadInput,
+      status: Schema.Literals(['Waiting', 'Ready', 'Retrying']),
+    }),
+  ),
+})
+
 export const ThreadDraft = Schema.Struct({
   message: MessageDraft,
   trigger: Trigger,
   recall: Schema.NullOr(PromptRecall),
   submission: Schema.NullOr(DraftSubmission),
+  awaitingEcho: Schema.NullOr(AwaitingEcho),
   sending: Schema.Boolean,
   ...attachmentDraftFields,
   error: Schema.NullOr(DraftFailure),
@@ -40,6 +65,7 @@ export const blankDraft: ThreadDraft = {
   trigger: closedTrigger,
   recall: null,
   submission: null,
+  awaitingEcho: null,
   sending: false,
   error: null,
   continuedStop: null,
@@ -51,6 +77,56 @@ export const updateDraft = (
   id: ThreadId,
   edit: (draft: ThreadDraft) => ThreadDraft,
 ) => ({ ...drafts, [id]: edit(drafts[id] ?? blankDraft) })
+
+export const echoedInput = (thread: ThreadDetail, draft: ThreadDraft) => {
+  const input = draft.submission?.input
+
+  const inputId =
+    draft.awaitingEcho?.inputId ??
+    (input?.id === thread.id && !input.continuation ? input.inputId : undefined)
+
+  return inputId !== undefined &&
+    thread.timeline.some(
+      (entry) => (isUserMessage(entry) || entry._tag === 'Answer') && entry.inputId === inputId,
+    )
+    ? inputId
+    : undefined
+}
+
+const sendingMessage = ({ sending, submission, images }: ThreadDraft) => {
+  if (!sending || submission === null || submission.input.continuation) {
+    return undefined
+  }
+
+  return submittedMessage(submission.input, images)
+}
+
+export const pendingMessage = (draft: ThreadDraft, thread: ThreadDetail | undefined) => {
+  const pending = draft.awaitingEcho ?? sendingMessage(draft)
+
+  return pending && thread && echoedInput(thread, draft) !== undefined ? undefined : pending
+}
+
+export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, saving: boolean) => {
+  const retry = draft.awaitingEcho?.retry
+
+  return retry?.status === 'Ready' &&
+    retry.input.id === thread.id &&
+    thread.status !== 'Running' &&
+    thread.coordinator === undefined &&
+    !saving &&
+    echoedInput(thread, draft) === undefined
+    ? retry.input
+    : undefined
+}
+
+export const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>
+  thread.imageInput === true &&
+  thread.coordinator === undefined &&
+  thread.status !== 'Waiting' &&
+  thread.status !== 'Running' &&
+  !draft.sending &&
+  !saving
 
 export const draftBlocked = (draft: ThreadDraft, busy: boolean) =>
   busy ||

@@ -78,7 +78,7 @@ export const navigation = (
     AsyncResult.isSuccess(workspace) &&
     sidebar(
       h,
-      liveSidebar(workspace.value, thread, state.selected),
+      liveSidebar(workspace.value, thread, state.selected, state.threadChanges),
       {
         ...state,
         ...(isComposing(workspace, state.composing, state.selected) && { selected: null }),

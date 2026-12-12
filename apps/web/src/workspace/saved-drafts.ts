@@ -28,6 +28,8 @@ type SavedMessage = typeof SavedMessage.Type
 const draftFields = {
   message: SavedMessage,
   submitted: Schema.optionalKey(SubmitThreadInput),
+  queued: Schema.optionalKey(Schema.Literal(true)),
+  imageNames: Schema.optionalKey(Schema.String),
   stopSequence: Schema.optionalKey(ThreadSequence),
 }
 
@@ -65,9 +67,20 @@ export const sameSavedDraft = Schema.toEquivalence(SavedDraft)
 
 export const savedDraft = (
   thread: ThreadId,
-  { message, submission, sending }: ThreadDraft,
+  { message, submission, sending, awaitingEcho }: ThreadDraft,
 ): SavedDraft => {
   const draft = { thread, message: savedMessage(message) }
+
+  if (awaitingEcho?.retry) {
+    const submitted = awaitingEcho.retry.input
+
+    return {
+      ...draft,
+      submitted,
+      queued: true,
+      ...(submitted.text.trim() === '' && { imageNames: awaitingEcho.text }),
+    }
+  }
 
   if (submission === null || (!sending && message.text.trim() === '')) {
     return draft
@@ -109,20 +122,41 @@ export const loadSavedDrafts = Effect.gen(function* () {
   return kept.map(({ savedAt: _savedAt, ...draft }): SavedDraft => draft)
 })
 
+const restoredDraft = ({
+  thread,
+  message,
+  submitted,
+  stopSequence,
+  queued,
+  imageNames,
+}: SavedDraft): ThreadDraft => {
+  const draft = { ...blankDraft, message }
+
+  if (submitted?.id !== thread) {
+    return draft
+  }
+
+  if (queued && !submitted.continuation) {
+    return {
+      ...draft,
+      awaitingEcho: {
+        inputId: submitted.inputId,
+        text: imageNames ?? submitted.text,
+        retry: { input: submitted, status: 'Ready' },
+      },
+    }
+  }
+
+  return {
+    ...draft,
+    submission: { input: submitted, stopSequence: stopSequence ?? null, restored: true },
+  }
+}
+
 export const restoredDrafts = (
   drafts: ReadonlyArray<SavedDraft>,
 ): Readonly<Record<string, ThreadDraft>> =>
-  Object.fromEntries(
-    drafts.map(({ thread, message, submitted, stopSequence }) => [
-      thread,
-      {
-        ...blankDraft,
-        message,
-        submission:
-          submitted === undefined ? null : { input: submitted, stopSequence: stopSequence ?? null },
-      },
-    ]),
-  )
+  Object.fromEntries(drafts.map((draft) => [draft.thread, restoredDraft(draft)]))
 
 export class SaveDraft extends Command.Service<SaveDraft>()('workspace/SaveDraft', {
   args: SavedDraft.fields,
