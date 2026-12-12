@@ -378,7 +378,8 @@ export const NewChatNoDeps = NewChatDef.make({
     MovedCaret: ($, { caret }) =>
       $.evolve({ trigger: nextTrigger($.model.trigger, $.model.message, caret) }),
     HighlightedDrawerRow: ($, { row, trigger }) =>
-      Equal.equals($.model.trigger, trigger) && currentDrawer($)?.rows.at(row)
+      Equal.equals($.model.trigger, trigger) &&
+      currentDrawer($)?.rows.some(({ key }) => key === row)
         ? $.evolve({ trigger: highlightedRow(trigger, row) })
         : $.model,
     ClosedDrawer: ($, { trigger }) =>

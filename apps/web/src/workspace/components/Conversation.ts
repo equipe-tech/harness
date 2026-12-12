@@ -17,6 +17,7 @@ import type { messageLinkParts } from '../message-links.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { cancelTimelineGlide } from '../timeline-glide.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { latestTurn } from '../turns.ts'
 import { userMessageParts } from '../user-message-parts.ts'
@@ -32,7 +33,7 @@ import type { mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
 import { usageSummary } from './UsageMeter.ts'
-import { WorkBlock } from './WorkBlock.ts'
+import { WorkBlock, WorkViews } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
 const AcknowledgeThreadRead = Mount.make(
@@ -89,6 +90,8 @@ export const FollowLatestTurn = Mount.make(
   (timeline: HTMLElement, _initial, changes) =>
     Stream.runForEach(changes, ({ turn }) =>
       Effect.sync(() => {
+        cancelTimelineGlide(timeline)
+
         if (!scrollToTurn(timeline, turn, 'instant')) {
           timeline.scrollTop = timeline.scrollHeight
         }
@@ -418,8 +421,12 @@ export const conversation = <M>(
     .attr('tabindex', '0')
     .onMount(FollowLatestTurn({ turn: latestTurn(thread.timeline) }))
     .children(
-      markRead && thread.sequence > 0
-        ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
-        : content,
+      WorkViews(h, {
+        key: thread.id,
+        view: () =>
+          markRead && thread.sequence > 0
+            ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
+            : content,
+      }),
     )
 }

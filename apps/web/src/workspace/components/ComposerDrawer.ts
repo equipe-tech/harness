@@ -51,12 +51,13 @@ type DrawerTable<M> = Readonly<Record<TriggerCharacter, (query: string) => Drawe
 
 type DrawerMessages<M> = {
   readonly clicked: (choice: M) => M
-  readonly highlighted: (row: number) => M
+  readonly highlighted: (row: string | null) => M
   readonly closed: M
 }
 
 export type Drawer<M> = DrawerContent<M> &
-  DrawerMessages<M> & {
+  Omit<DrawerMessages<M>, 'highlighted'> & {
+    readonly highlighted: (index: number) => M
     readonly rows: ReadonlyArray<DrawerRow<M>>
     readonly active: number
     readonly character: TriggerCharacter
@@ -83,18 +84,17 @@ export const openDrawer = <M>(
   const messages = actions(trigger)
   const content = table[character](query)
   const rows = content.groups.flatMap((group) => group.rows)
-  const index = active < 0 ? rows.length + active : active
-  const filesPending = character === '@' && content.searching === true
 
   return {
     ...content,
     character,
     rows,
-    active: Math.max(0, Math.min(index, rows.length - 1)),
+    active: Math.max(
+      0,
+      rows.findIndex(({ key }) => key === active),
+    ),
     ...messages,
-    highlighted: filesPending
-      ? (row) => messages.highlighted(row - rows.length)
-      : messages.highlighted,
+    highlighted: (index) => messages.highlighted(rows[index]?.key ?? null),
   }
 }
 

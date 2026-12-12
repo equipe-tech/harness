@@ -18,7 +18,7 @@ const plain = (text: string): ChipText<string> => ({ text, mentions: [] })
 
 const at = (offset: number) => ({ start: offset, end: offset })
 
-const open = (start: number, query: string, active = 0) =>
+const open = (start: number, query: string, active: string | null = null) =>
   Trigger.Open({ character: '/', start, query, active })
 
 describe('foundTrigger', () => {
@@ -124,10 +124,10 @@ describe('foundTrigger', () => {
 
 describe('nextTrigger', () => {
   test('keeps the active row while the query stays and starts at the first row when it changes', () => {
-    const moved = nextTrigger(open(0, 'st', 1), plain('/st'), at(3))
-    const typed = nextTrigger(open(0, 'st', 1), plain('/sto'), at(4))
+    const moved = nextTrigger(open(0, 'st', 'stop'), plain('/st'), at(3))
+    const typed = nextTrigger(open(0, 'st', 'stop'), plain('/sto'), at(4))
 
-    expect([moved, typed]).toEqual([open(0, 'st', 1), open(0, 'sto', 0)])
+    expect([moved, typed]).toEqual([open(0, 'st', 'stop'), open(0, 'sto', null)])
   })
 
   test('closes when the caret leaves the trigger', () => {
@@ -143,8 +143,8 @@ describe('nextTrigger', () => {
   })
 
   test('moves the active row only of an open trigger', () => {
-    expect([highlightedRow(open(0, ''), 2), highlightedRow(closedTrigger, 2)]).toEqual([
-      open(0, '', 2),
+    expect([highlightedRow(open(0, ''), 'new'), highlightedRow(closedTrigger, 'new')]).toEqual([
+      open(0, '', 'new'),
       closedTrigger,
     ])
   })
@@ -164,7 +164,7 @@ test('removes the typed trigger and moves the chips after it', () => {
 
 test('replaces the typed trigger with a chip and one separating space', () => {
   const chip = { label: '@src/quote.ts', target: 'q' }
-  const found = Trigger.Open({ character: '@', start: 5, query: 'quo', active: 0 })
+  const found = Trigger.Open({ character: '@', start: 5, query: 'quo', active: null })
 
   expect([
     withTriggerChip(plain('Read @quo'), found, chip),
@@ -182,7 +182,7 @@ test('keeps the typed query when the chip does not fit the message limit', () =>
     character: '@',
     start: threadInputLength - 4,
     query: 'quo',
-    active: 0,
+    active: null,
   })
 
   expect(withTriggerChip(full, found, { label: '@src/quote.ts', target: 'q' })).toEqual(full)

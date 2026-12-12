@@ -60,7 +60,7 @@ test('shows one line while a search runs, when nothing matches, and when the sea
 
 const typed = (query: string) =>
   fileQuery({
-    trigger: Trigger.Open({ character: '@', start: 0, query, active: 0 }),
+    trigger: Trigger.Open({ character: '@', start: 0, query, active: null }),
     sending: false,
   })
 

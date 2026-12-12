@@ -30,6 +30,7 @@ export const GitHubRepositoryList = Schema.Struct({
 export type GitHubRepositoryList = typeof GitHubRepositoryList.Type
 
 export const CloneRepository = Schema.Struct({
+  login: Schema.NonEmptyString,
   owner: GitHubSegment,
   name: GitHubSegment,
   path: FolderPath,

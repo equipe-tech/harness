@@ -15,16 +15,18 @@ import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
-import { ThreadHistory, threadEntry, threadOfUrl } from './workspace/thread-history.ts'
+import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
 
-const rememberThread = RememberThread.toLayer(({ id, replace }) =>
+const rememberThread = RememberThread.toLayer((request) =>
   Effect.sync(() => {
-    const entry = threadEntry(location.href, id)
+    const { replace, push } = threadHistoryChange(location.href, request)
 
-    if (entry !== null && replace === true) {
-      history.replaceState(null, '', entry)
-    } else if (entry !== null) {
-      history.pushState(null, '', entry)
+    if (replace !== null) {
+      history.replaceState(null, '', replace)
+    }
+
+    if (push !== null) {
+      history.pushState(null, '', push)
     }
   }),
 )

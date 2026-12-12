@@ -94,23 +94,34 @@ export const watchChanges = <A, E, R>(
     }),
   )
 
-export const makeThreadChanges = () => {
+export const makeThreadChanges = (initialArchiveRevision = 0) => {
   const watchers = new Map<ThreadId, Set<Inbox>>()
   const workspaceWatchers = new Map<Inbox, (id: ThreadId) => boolean>()
+  let archiveRevision = initialArchiveRevision
 
-  return {
-    publish: (id: ThreadId, change: Change) => {
-      for (const inbox of watchers.get(id) ?? []) {
-        inbox.wake(change)
-      }
+  const publish = (id: ThreadId, change: Change) => {
+    for (const inbox of watchers.get(id) ?? []) {
+      inbox.wake(change)
+    }
 
-      if (change !== 'Text' && change !== 'Branch') {
-        for (const [inbox, unread] of workspaceWatchers) {
-          if (change !== 'Read' || unread(id)) {
-            inbox.wake(change)
-          }
+    if (change !== 'Text' && change !== 'Branch') {
+      for (const [inbox, unread] of workspaceWatchers) {
+        if (change !== 'Read' || unread(id)) {
+          inbox.wake(change)
         }
       }
+    }
+  }
+
+  return {
+    publish,
+    archiveRevision: () => archiveRevision,
+    publishArchive: (id: ThreadId) => {
+      archiveRevision++
+
+      publish(id, 'Interactive')
+
+      return archiveRevision
     },
     publishWorkspace: () => {
       for (const inbox of workspaceWatchers.keys()) {

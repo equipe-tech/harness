@@ -158,6 +158,74 @@ test('concurrent retries recover one queued input and echo it before the provide
   expect(result.requests).toHaveLength(1)
 })
 
+test.each([
+  { kind: 'queued input', thread: 'id' },
+  { kind: 'answer', thread: 'waiting' },
+] as const)(
+  'submitting the $kind wakes the workspace but replaying its receipt does not',
+  async ({ thread }) => {
+    const result = await run(
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>()
+        const fixture = yield* setup(() => hold(entered))
+        const { id, store, rpc, changes } = fixture
+
+        yield* store.append(id, queued)
+
+        const inbox = yield* changes.subscribeWorkspace(() => true)
+        const send = rpc.SubmitThreadInput(retry(fixture[thread]))
+
+        yield* send
+
+        yield* Deferred.await(entered)
+
+        const submitted = yield* inbox.take
+
+        yield* send
+
+        changes.publish(fixture[thread], 'Durable')
+
+        return { submitted, replayed: yield* inbox.take }
+      }),
+    )
+
+    expect(result.submitted.has('Interactive')).toBe(true)
+    expect(result.replayed).toEqual(new Set(['Durable']))
+  },
+)
+
+test('only a recovered queued input restores a removed project, not a receipt replay', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { id, other, waiting, waitingRun, directory, rpc, store } = yield* setup()
+      const runId = RunId.make('completed')
+
+      yield* rpc.CancelThreadRun({ id: waiting, runId: waitingRun })
+
+      yield* store.appendBatch(other, [
+        queued,
+        { _tag: 'InputAccepted', inputId: queued.inputId, runId },
+        { _tag: 'RunEnded', runId },
+      ])
+
+      yield* store.append(id, queued)
+
+      yield* rpc.RemoveProject({ path: directory })
+
+      yield* rpc.SubmitThreadInput(retry(other))
+
+      const hidden = yield* rpc.ListProjects()
+
+      yield* rpc.SubmitThreadInput(retry(id))
+
+      return { hidden, directory, restored: yield* rpc.ListProjects() }
+    }),
+  )
+
+  expect(result.hidden).toEqual([])
+  expect(result.restored.map(({ path }) => path)).toEqual([result.directory])
+})
+
 test('a queued retry reports a blocked recovery without authorizing another account or reopening an archive', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -196,6 +264,53 @@ test('a queued retry reports a blocked recovery without authorizing another acco
   ])
 })
 
+test('a queued retry stays busy and unaccepted while a question awaits an answer', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { waiting, store, rpc } = yield* setup()
+
+      yield* store.append(waiting, queued)
+
+      const error = yield* Effect.flip(rpc.SubmitThreadInput(retry(waiting)))
+
+      return { error, history: yield* store.read(waiting) }
+    }),
+  )
+
+  expect(result.error.reason).toBe('Busy')
+  expect(result.history.map(({ _tag }) => _tag)).toEqual(['QuestionAsked', 'InputQueued'])
+})
+
+test('a queued follow-up survives cancellation of the older run that never accepted it', async () => {
+  const history = await run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const { id, store, rpc } = yield* setup(() => hold(entered))
+      const runId = RunId.make('older')
+      const inputId = InputId.make('original')
+
+      yield* store.appendBatch(id, [
+        { ...queued, inputId, text: 'Start the review.' },
+        { _tag: 'InputAccepted', inputId, runId },
+        { ...queued, delivery: 'FollowUp' },
+      ])
+
+      yield* rpc.CancelThreadRun({ id, runId })
+
+      yield* rpc.SubmitThreadInput(retry(id))
+
+      yield* Deferred.await(entered)
+
+      return yield* store.read(id)
+    }),
+  )
+
+  expect(history.slice(3)).toMatchObject([
+    { _tag: 'RunCancelled', runId: 'older' },
+    { _tag: 'InputAccepted', inputId: 'lost-receipt' },
+  ])
+})
+
 test('a retry cannot start withdrawn or cancelled work or deliver directly to a worker', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -208,17 +323,16 @@ test('a retry cannot start withdrawn or cancelled work or deliver directly to a 
 
       yield* store.appendBatch(id, [queued, { _tag: 'InputWithdrawn', inputId: queued.inputId }])
 
-      yield* store.appendBatch(other, [
-        queued,
-        { _tag: 'RunCancelled', runId: RunId.make('cancelled') },
-      ])
+      yield* store.append(other, queued)
+
+      yield* rpc.CancelThreadInput({ id: other, inputId: queued.inputId })
 
       const reject = (thread: ThreadId) => Effect.flip(rpc.SubmitThreadInput(retry(thread)))
 
       return {
         worker: yield* reject(worker),
         withdrawn: yield* reject(id),
-        cancelled: yield* reject(other),
+        cancelled: yield* rpc.SubmitThreadInput(retry(other)),
         events: yield* store.read(other),
       }
     }),
@@ -226,6 +340,11 @@ test('a retry cannot start withdrawn or cancelled work or deliver directly to a 
 
   expect(result.worker.reason).toBe('WorkerThread')
   expect(result.withdrawn.reason).toBe('InvalidInput')
-  expect(result.cancelled.reason).toBe('InvalidInput')
-  expect(result.events.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'RunCancelled'])
+  expect(result.cancelled).toBe(InputId.make('lost-receipt'))
+
+  expect(result.events.map(({ _tag }) => _tag)).toEqual([
+    'InputQueued',
+    'InputAccepted',
+    'RunCancelled',
+  ])
 })

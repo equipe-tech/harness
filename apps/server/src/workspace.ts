@@ -71,6 +71,7 @@ const SavedRevision = Schema.Struct({
 })
 
 export type ThreadRevision = typeof SavedRevision.Type & {
+  readonly branch: string | null
   readonly live: boolean | null
   readonly quota: Quota | undefined
 }
@@ -111,6 +112,7 @@ const notFound = () => new WorkspaceError({ reason: 'NotFound' })
 const emptyRevision: ThreadRevision = {
   sequence: 0,
   readSequence: 0,
+  branch: null,
   model: null,
   thinking: null,
   speed: null,
@@ -272,9 +274,9 @@ const makeReader = Effect.fnUntraced(function* (
 
   const revision = SqlSchema.findOneOption({
     Request: ThreadId,
-    Result: SavedRevision,
+    Result: Schema.Struct({ ...SavedRevision.fields, cwd: ThreadRow.fields.cwd }),
     execute: (id) =>
-      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.model, t.thinking,
+      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.cwd, t.model, t.thinking,
         t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
         ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
         ${projectName} AS projectName
@@ -396,9 +398,10 @@ const makeReader = Effect.fnUntraced(function* (
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.succeed(emptyRevision),
-            onSome: (saved) =>
+            onSome: ({ cwd, ...saved }) =>
               Effect.all({
                 live: isLive(id),
+                branch: Effect.map(readCheckout(cwd), ({ branch }) => branch),
                 quota: saved.model
                   ? quotaFor(modelProvider(sources, saved.model), id, saved.account)
                   : Effect.succeed(undefined),

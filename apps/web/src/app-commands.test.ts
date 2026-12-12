@@ -32,7 +32,7 @@ const nothing = { files: AsyncResult.initial(), workers: [], skills: AsyncResult
 
 const typed = (query: string) => ({
   ...blankDraft,
-  trigger: Trigger.Open({ character: '/', start: 0, query, active: 0 }),
+  trigger: Trigger.Open({ character: '/', start: 0, query, active: null }),
 })
 
 const shown = (

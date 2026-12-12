@@ -50,12 +50,12 @@ const activeLogin = (login: string) => (current: GitHubStatus) =>
 export const listForGitHubLogin =
   <A>(
     status: Effect.Effect<GitHubStatus, WorkspaceError>,
-    list: Effect.Effect<A, WorkspaceError>,
+    list: (login?: string) => Effect.Effect<A, WorkspaceError>,
   ) =>
   (request: { readonly login: string } | undefined) =>
     request === undefined
-      ? list
-      : list.pipe(
+      ? list()
+      : list(request.login).pipe(
           Effect.tap(() =>
             status.pipe(
               Effect.filterOrFail(
