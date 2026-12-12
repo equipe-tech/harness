@@ -12,6 +12,7 @@ const HistoryWindowProps = Schema.Struct({
   count: Schema.Natural,
   keys: Schema.optionalKey(Schema.Array(Schema.String)),
   candidates: Schema.optionalKey(Indices),
+  firstStep: Schema.optionalKey(Schema.Natural),
   active: Schema.optional(Schema.Natural),
 })
 
@@ -70,8 +71,23 @@ const hasControl = (node: HTMLElement) => {
 
 const tabOrder = () => {
   const skipped = new Set<number>()
+  const offscreenStops = new Set<number>()
   let width = 0
   let order: Props['candidates']
+
+  const inspect = ({ node, index }: Row, plan: Virtualizer.Plan) => {
+    if (!hasControl(node)) {
+      skipped.add(index)
+
+      return
+    }
+
+    skipped.delete(index)
+
+    if (!plan.items.includes(index)) {
+      offscreenStops.add(index)
+    }
+  }
 
   const neighbors = (stops: ReadonlyArray<number>, from: number, direction: number) => {
     const indices: Array<number> = []
@@ -81,14 +97,23 @@ const tabOrder = () => {
 
       if (index !== undefined && !skipped.has(index)) {
         indices.push(index)
+
+        if (offscreenStops.has(index)) {
+          break
+        }
       }
     }
 
     return indices
   }
 
-  return (rows: ReadonlyArray<Row>, candidates: Props['candidates'], model: Virtualizer.Model) => {
-    if (candidates === undefined || candidates.length === 0) {
+  return (
+    rows: ReadonlyArray<Row>,
+    candidates: Props['candidates'],
+    model: Virtualizer.Model,
+    plan: Virtualizer.Plan,
+  ) => {
+    if (!candidates?.length) {
       return []
     }
 
@@ -102,20 +127,18 @@ const tabOrder = () => {
 
     const retained: Array<number> = []
 
-    for (const { node, index } of rows) {
+    offscreenStops.clear()
+
+    for (const row of rows) {
       if (
-        node.querySelector(
+        row.node.querySelector(
           '.work-summary[aria-expanded="true"], .thought-fold[aria-expanded="true"]',
         )
       ) {
-        retained.push(index)
+        retained.push(row.index)
       }
 
-      if (hasControl(node)) {
-        skipped.delete(index)
-      } else {
-        skipped.add(index)
-      }
+      inspect(row, plan)
     }
 
     const at = model.focused === null ? -1 : candidates.indexOf(model.focused.index)
@@ -162,12 +185,13 @@ const anchorAt = (rows: ReadonlyArray<Row>, viewport: HTMLElement) => {
 
   const { node } = row
 
-  return { node, top: node.getBoundingClientRect().top, scroll: viewport.scrollTop }
+  return { node, top: node.getBoundingClientRect().top - line, scroll: viewport.scrollTop }
 }
 
 const restoreAnchor = (anchor: ReturnType<typeof anchorAt>, viewport: HTMLElement) => {
   if (anchor?.node.isConnected) {
-    const delta = anchor.node.getBoundingClientRect().top - anchor.top
+    const delta =
+      anchor.node.getBoundingClientRect().top - viewport.getBoundingClientRect().top - anchor.top
 
     if (Math.abs(delta) >= 1 && Math.abs(viewport.scrollTop - anchor.scroll) < 1) {
       viewport.scrollTop += delta
@@ -192,14 +216,16 @@ const TrackHistory = Mount.makeStream(
           return
         }
 
-        list.style.overflowAnchor = 'none'
-
         const external = kind === 'History' || kind === 'Latest'
         const viewport = external ? list.closest<HTMLElement>('.timeline') : list
 
         if (viewport === null) {
           return
         }
+
+        const overflowAnchor = list.style.overflowAnchor
+
+        list.style.overflowAnchor = 'none'
 
         let props = layout(initial)
         let model = Virtualizer.init(props)
@@ -217,7 +243,7 @@ const TrackHistory = Mount.makeStream(
         }
 
         const render = () => {
-          const retained = retain(rows, current.candidates, model)
+          const retained = retain(rows, current.candidates, model, plan)
 
           const indices = withEdges([...plan.items, ...retained, pinned ?? 0], current)
 
@@ -228,12 +254,12 @@ const TrackHistory = Mount.makeStream(
             return
           }
 
-          anchor = anchorAt(rows, viewport)
-
           Queue.offerUnsafe(queue, indices)
         }
 
         const refreshWindow = (committed: boolean) => {
+          anchor = anchorAt(rows, viewport)
+
           const start = external
             ? viewport.getBoundingClientRect().top - list.getBoundingClientRect().top
             : viewport.scrollTop
@@ -249,7 +275,7 @@ const TrackHistory = Mount.makeStream(
             Virtualizer.within(plan.first, start) &&
             Virtualizer.within(plan.last, start + height - 1)
           ) {
-            if (committed && model.focused !== null) {
+            if (committed && current.candidates?.length) {
               render()
             }
 
@@ -287,11 +313,7 @@ const TrackHistory = Mount.makeStream(
 
           spaceRows(rows, plan)
 
-          if (committed) {
-            restoreAnchor(anchor, viewport)
-
-            anchor = undefined
-          }
+          restoreAnchor(anchor, viewport)
 
           refreshWindow(committed)
         }
@@ -312,7 +334,9 @@ const TrackHistory = Mount.makeStream(
                 }),
           )
 
-          render()
+          if (model.height > 0) {
+            render()
+          }
         }
 
         const reveal = (event: Event) => {
@@ -348,6 +372,18 @@ const TrackHistory = Mount.makeStream(
             controller.abort()
 
             resizes?.disconnect()
+
+            list.style.overflowAnchor = overflowAnchor
+
+            for (const { node } of rows) {
+              node.style.marginBlockStart = ''
+
+              if (kind === 'Steps') {
+                node.removeAttribute('aria-posinset')
+
+                node.removeAttribute('aria-setsize')
+              }
+            }
           }),
         )
 
@@ -362,6 +398,10 @@ const TrackHistory = Mount.makeStream(
             current = args
 
             rows = rowsOf(list, args.indices)
+
+            if (model.height === 0) {
+              focused()
+            }
 
             spaceRows(rows, plan)
 
@@ -390,6 +430,12 @@ const TrackHistory = Mount.makeStream(
     ),
 )
 
+const RememberSteps = Mount.makeStream(
+  'RememberSteps',
+  { args: { indices: Indices }, beforeCommit: true },
+  (_node, _initial, changes) => Stream.map(changes, ({ indices }) => indices),
+)
+
 export const HistoryWindow = Html.component({
   name: 'HistoryWindow',
   props: HistoryWindowProps,
@@ -401,23 +447,29 @@ export const HistoryWindow = Html.component({
     ChangedWindow: ($, { indices }) => $.evolve({ indices }),
   },
   parts: (p, model) => {
-    const small = p.props.kind === 'Steps' && p.props.count <= 48
+    const first = p.props.firstStep ?? 0
+    const length = p.props.count - first
+    const small = p.props.kind === 'Steps' && length <= 48
 
     const indices = small
-      ? Array.from({ length: p.props.count }, (_, index) => index)
+      ? Array.from({ length }, (_, index) => first + index)
       : withEdges(model.indices, p.props)
 
     return {
       indices,
-      list: p.part(['div', 'nav'], (element) =>
-        small
-          ? element
-          : element.onMount(
-              TrackHistory({ ...p.props, indices }).pipe(
-                Mount.map((visible) => HistoryWindowMessage.ChangedWindow({ indices: visible })),
-              ),
-            ),
-      ),
+      list: p.part(['div', 'nav'], (element) => {
+        if (small && !p.props.candidates?.length) {
+          return element
+        }
+
+        const track = small ? RememberSteps({ indices }) : TrackHistory({ ...p.props, indices })
+
+        return element.onMount(
+          track.pipe(
+            Mount.map((visible) => HistoryWindowMessage.ChangedWindow({ indices: visible })),
+          ),
+        )
+      }),
     }
   },
 })

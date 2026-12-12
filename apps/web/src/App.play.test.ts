@@ -4,13 +4,14 @@ import type { InputId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type {
+  ArchiveResult,
   CreateThread,
   SubmitThreadInput,
   ThreadDetail,
   Workspace,
   WorktreeOutcome,
 } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
@@ -20,18 +21,11 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { App } from './App.ts'
 import { loadPreferences } from './settings/preferences.ts'
-import { workspaceHttp } from './workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadSavedDrafts } from './workspace/saved-drafts.ts'
-import {
-  AccountSignInStream,
-  CloneRepositoryStream,
-  CreateProjectStream,
-  GitHubSignInStream,
-  ThreadWatch,
-  WorkspaceWatch,
-} from './workspace/services/WorkspaceClient.ts'
+import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('mounted-thread')
 const answer = 'The work is complete.'
@@ -56,6 +50,8 @@ const workspaceRequests = RpcGroup.make(
     (rpc) =>
       rpc._tag === 'GetThread' ||
       rpc._tag === 'MarkThreadRead' ||
+      rpc._tag === 'PinThread' ||
+      rpc._tag === 'GetThreadLocation' ||
       rpc._tag === 'GetNewChat' ||
       rpc._tag === 'GetProjectCheckout' ||
       rpc._tag === 'SubmitThreadInput' ||
@@ -84,11 +80,14 @@ const app = (
     store = KeyValueStore.layerMemory,
   }: {
     readonly preview?: boolean
-    readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
-    readonly watchThread?: ThreadWatch['Service']
+    readonly workspace?: Stream.Stream<Workspace>
+    readonly watchThread?: (id: ThreadId) => Stream.Stream<ThreadDetail>
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
-    readonly archive?: () => Effect.Effect<WorktreeOutcome, WorkspaceError>
+    readonly archive?: (request: {
+      readonly id: ThreadId
+      readonly withRevision?: boolean
+    }) => Effect.Effect<typeof ArchiveResult.Type, WorkspaceError>
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
@@ -97,6 +96,8 @@ const app = (
       workspaceRequests.toLayer({
         GetThread: () => Effect.succeed(snapshot),
         MarkThreadRead: markRead,
+        PinThread: () => Effect.void,
+        GetThreadLocation: unavailable,
         GetNewChat: () =>
           Effect.succeed({
             ...settings,
@@ -128,12 +129,10 @@ const app = (
     Component.provide(
       Layer.mergeAll(
         client,
-        Layer.succeed(ThreadWatch, watchThread),
-        Layer.succeed(WorkspaceWatch, workspace),
-        Layer.succeed(AccountSignInStream, () => Stream.never),
-        Layer.succeed(GitHubSignInStream, Stream.never),
-        Layer.succeed(CloneRepositoryStream, () => Stream.never),
-        Layer.succeed(CreateProjectStream, () => Stream.never),
+        workspaceWatches(workspaceProtocol(workspace, watchThread), {
+          token: () => undefined,
+          lock: () => undefined,
+        }),
         RememberThread.toLayer(() => Effect.void),
         store,
       ),
@@ -166,6 +165,139 @@ test('shows saved work while acknowledging it is still pending', async () => {
     expect(yield* Deferred.await(received)).toEqual({ id, sequence: 12 })
 
     yield* Deferred.succeed(release, undefined)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
+
+const sidebarButton = (title: string) =>
+  Locator.inside(sidebar, HtmlLocator.role('button', { name: title }))
+
+test('releases confirmed and superseded archive overlays from the live list', async () => {
+  const confirmed = { ...snapshot, id: ThreadId.make('confirmed'), title: 'Confirmed' }
+  const skipped = { ...snapshot, id: ThreadId.make('skipped'), title: 'Skipped' }
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<Workspace>()
+
+    yield* Queue.offer(frames, {
+      threads: [snapshot, confirmed, skipped],
+      preview: false,
+      archiveRevision: 7,
+    })
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: Stream.fromQueue(frames),
+        archive: ({ id: target, withRevision }) =>
+          Effect.succeed(
+            withRevision
+              ? { revision: target === confirmed.id ? 8 : 9, worktree: { _tag: 'None' } }
+              : { _tag: 'None' },
+          ),
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(sidebarButton('Archive Confirmed'))
+
+    yield* play.expect(sidebarButton('Undo')).toHaveCount(1)
+
+    yield* play.expect(sidebarButton(confirmed.title)).toHaveCount(0)
+
+    yield* Queue.offer(frames, {
+      threads: [
+        { ...snapshot, title: 'After confirmation' },
+        { ...confirmed, archivedAt: 100 },
+        skipped,
+      ],
+      preview: false,
+      archiveRevision: 8,
+    })
+
+    yield* play.expect(sidebarButton('After confirmation')).toHaveCount(1)
+
+    yield* Queue.offer(frames, {
+      threads: [snapshot, confirmed, skipped],
+      preview: false,
+      archiveRevision: 8,
+    })
+
+    yield* play.expect(sidebarButton(confirmed.title)).toHaveCount(1)
+
+    yield* play.expect(sidebarButton('Undo')).toHaveCount(0)
+
+    yield* play.click(sidebarButton('Archive Skipped'))
+
+    yield* play.expect(sidebarButton('Undo')).toHaveCount(1)
+
+    yield* play.expect(sidebarButton(skipped.title)).toHaveCount(0)
+
+    yield* Queue.offer(frames, {
+      threads: [snapshot, confirmed, { ...skipped, status: 'Running' }],
+      preview: false,
+      archiveRevision: 10,
+    })
+
+    yield* play.expect(sidebarButton(skipped.title)).toHaveCount(1)
+
+    yield* play.expect(sidebarButton('Undo')).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+const hoverRow = (name: string) =>
+  Locator.make(name, (root) =>
+    Locator.tag('li')
+      .all(root)
+      .filter((row) => HtmlLocator.role('button', { name }).all(row).length > 0),
+  )
+
+test('skips a passing hover and releases the next speculative watch while still hovered', async () => {
+  const skipped = { ...snapshot, id: ThreadId.make('passing'), title: 'Passing' }
+  const held = { ...snapshot, id: ThreadId.make('held'), title: 'Held' }
+
+  await Effect.gen(function* () {
+    const watches: Array<ThreadId> = []
+    const released = yield* Deferred.make<void>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [snapshot, skipped, held], preview: false }),
+        watchThread: (thread) =>
+          Stream.suspend(() => {
+            watches.push(thread)
+
+            return thread === held.id
+              ? liveValue(held).pipe(Stream.ensuring(Deferred.succeed(released, undefined)))
+              : liveValue(thread === id ? snapshot : skipped)
+          }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.fire(hoverRow(skipped.title), 'pointerenter', { pointerType: 'mouse' })
+
+    yield* TestClock.adjust('80 millis')
+
+    yield* play.fire(hoverRow(skipped.title), 'pointerleave', { pointerType: 'mouse' })
+
+    yield* play.fire(hoverRow(held.title), 'pointerenter', { pointerType: 'mouse' })
+
+    yield* TestClock.adjust('80 millis')
+
+    expect(watches).toEqual([id])
+
+    yield* TestClock.adjust('1 second')
+
+    expect(watches).toEqual([id, held.id])
+    expect(yield* Deferred.isDone(released)).toBe(false)
+
+    yield* TestClock.adjust('15 seconds')
+
+    expect(yield* Deferred.isDone(released)).toBe(true)
+    expect(watches).toEqual([id, held.id])
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
@@ -207,13 +339,7 @@ test('opens the prepared successor before archive completes without reading it a
 
     yield* play.expect(transcript).toHaveText(answer)
 
-    const selectedRow = Locator.make('current thread row', (root) =>
-      Locator.tag('li')
-        .all(root)
-        .filter((row) => Locator.attr('aria-current', 'true').all(row).length > 0),
-    )
-
-    yield* play.fire(selectedRow, 'pointerenter', { pointerType: 'mouse' })
+    yield* play.fire(hoverRow(snapshot.title), 'pointerenter', { pointerType: 'mouse' })
 
     yield* TestClock.adjust('1 second')
 
@@ -231,7 +357,15 @@ test('opens the prepared successor before archive completes without reading it a
 
     yield* Deferred.succeed(result, { _tag: 'None' })
 
-    yield* TestClock.adjust('20 seconds')
+    yield* TestClock.adjust('10 seconds')
+
+    yield* play.click(sidebarButton(other.title))
+
+    yield* TestClock.adjust('1 second')
+
+    expect(yield* Deferred.isDone(released)).toBe(false)
+
+    yield* TestClock.adjust('5 seconds')
 
     yield* play.expect(transcript).toHaveText('Ready.')
 
@@ -419,6 +553,40 @@ test('ends the retry wait on the working line when the retry time passes', async
 
     yield* play.expect(activity).toHaveText('Thinking')
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('expires an acknowledged pin after five seconds without a workspace update', async () => {
+  const other = { ...snapshot, id: ThreadId.make('pin-target'), title: 'Pin target' }
+  const target = HtmlLocator.role('button', { name: other.title })
+  const position = (index: string) => Locator.inside(Locator.attr('aria-posinset', index), target)
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: liveValue({ threads: [snapshot, other], preview: false }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(position('2')).toExist()
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Pin target options' }))
+
+    yield* play.click(HtmlLocator.role('menuitem', { name: 'Pin to top' }))
+
+    yield* TestClock.adjust('4999 millis')
+
+    yield* play.expect(position('1')).toExist()
+
+    yield* TestClock.adjust('1 millis')
+
+    yield* play.expect(position('2')).toExist()
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 })
 
 test('opens the created thread before its pushed sidebar row arrives', async () => {
@@ -615,6 +783,71 @@ test('warns in Settings when the browser cannot store a changed preference', asy
 const edited = (text: string) =>
   ({ _tag: 'Edited', message: { text, mentions: [] }, caret: null }) as const
 
+const withEcho = (input: SubmitThreadInput): ThreadDetail => ({
+  ...snapshot,
+  sequence: 13,
+  timeline: [
+    ...snapshot.timeline,
+    {
+      _tag: 'Message',
+      role: 'User',
+      sequence: 13,
+      sentAt: null,
+      text: input.text,
+      inputId: input.inputId,
+    },
+  ],
+})
+
+test('a live message clears a failed send from storage without another HTTP request', async () => {
+  await Effect.gen(function* () {
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
+    const received = yield* Deferred.make<SubmitThreadInput>()
+    const echo = yield* Deferred.make<ThreadDetail>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store,
+        submit: (input) => Deferred.succeed(received, input).pipe(Effect.andThen(unavailable)),
+        watchThread: () =>
+          Stream.make(snapshot).pipe(
+            Stream.concat(Stream.fromEffect(Deferred.await(echo))),
+            Stream.concat(Stream.never),
+          ),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.mounted(ChipEditor, edited('Check the invoice'))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
+
+    yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+    const input = yield* Deferred.await(received)
+
+    expect((yield* loadSavedDrafts)[0]?.submitted?.inputId).toBe(input.inputId)
+
+    yield* Deferred.succeed(echo, withEcho(input))
+
+    yield* play.expect(transcript).toHaveText(answer + 'Check the invoice')
+
+    yield* play.expect(HtmlLocator.role('alert')).toBeAbsent()
+
+    expect(yield* loadSavedDrafts).toEqual([])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('reuses the submitted input after reloading before the reply or the next draft save', async () => {
   const send = HtmlLocator.role('button', { name: 'Send message' })
   const text = 'Check the tests'
@@ -647,11 +880,17 @@ test('reuses the submitted input after reloading before the reply or the next dr
 
     const initialDrafts = yield* loadSavedDrafts
     const retry = yield* Deferred.make<SubmitThreadInput>()
+    const echo = yield* Deferred.make<ThreadDetail>()
 
     const reloaded = yield* HtmlPlay.make(
       app(() => Effect.void, {
         store,
         submit: (input) => Deferred.succeed(retry, input).pipe(Effect.as(input.inputId)),
+        watchThread: () =>
+          Stream.make(snapshot).pipe(
+            Stream.concat(Stream.fromEffect(Deferred.await(echo))),
+            Stream.concat(Stream.never),
+          ),
       }),
       { selected: id, initialDrafts },
     )
@@ -662,7 +901,106 @@ test('reuses the submitted input after reloading before the reply or the next dr
 
     expect(yield* Deferred.await(retry)).toEqual({ id, inputId: first.inputId, text })
 
+    expect((yield* loadSavedDrafts)[0]?.submitted).toEqual(first)
+
+    yield* Deferred.succeed(echo, withEcho(first))
+
+    yield* reloaded.expect(transcript).toHaveText(answer + text)
+
     expect(yield* loadSavedDrafts).toEqual([])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('retries the queued request after reload without overwriting the next draft', async () => {
+  const retry = HtmlLocator.role('button', { name: 'Retry pending message' })
+  const pending = HtmlLocator.role('status', { name: 'Pending user message' })
+  const next = { text: 'Next question', mentions: [] }
+
+  await Effect.gen(function* () {
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore)
+    const sent = yield* Deferred.make<SubmitThreadInput>()
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(
+          app(() => Effect.void, {
+            store,
+            submit: (input) => Deferred.succeed(sent, input).pipe(Effect.as(input.inputId)),
+          }),
+          { selected: id },
+        )
+
+        yield* play.expect(transcript).toHaveText(answer)
+
+        yield* play.mounted(ChipEditor, edited('First question'))
+
+        yield* play.click(HtmlLocator.role('button', { name: 'Send message' }))
+
+        yield* play.expect(pending).toHaveText('First question')
+
+        yield* play.expect(retry).toBeAbsent()
+
+        yield* play.mounted(ChipEditor, edited(next.text))
+
+        yield* TestClock.adjust('5 seconds')
+
+        yield* play.expect(retry).toExist()
+      }),
+    )
+
+    const original = yield* Deferred.await(sent)
+
+    const initialDrafts = yield* loadSavedDrafts
+
+    expect(initialDrafts).toEqual([
+      { thread: id, message: next, submitted: original, queued: true },
+    ])
+
+    const retried = yield* Deferred.make<SubmitThreadInput>()
+    const echo = yield* Deferred.make<ThreadDetail>()
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store,
+        submit: (input) => Deferred.succeed(retried, input).pipe(Effect.as(input.inputId)),
+        watchThread: () =>
+          Stream.make(snapshot).pipe(
+            Stream.concat(Stream.fromEffect(Deferred.await(echo))),
+            Stream.concat(Stream.never),
+          ),
+      }),
+      { selected: id, initialDrafts },
+    )
+
+    yield* play.expect(pending).toHaveText('First question')
+
+    yield* play.click(retry)
+
+    expect(yield* Deferred.await(retried)).toEqual({
+      id,
+      inputId: original.inputId,
+      text: 'First question',
+    })
+
+    yield* play.expect(pending).toHaveText('First question')
+
+    yield* Deferred.succeed(echo, withEcho(original))
+
+    yield* play.expect(pending).toBeAbsent()
+
+    yield* play.expectMount(
+      ChipEditor({ value: next, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
+
+    expect(yield* loadSavedDrafts).toEqual([{ thread: id, message: next }])
   }).pipe(
     Effect.scoped,
     Effect.provide([
@@ -752,7 +1090,6 @@ test('saves the latest draft half a second after the first unsaved edit', async 
 
 const workerId = ThreadId.make('mounted-worker')
 const workerNote = 'Reading src/api.'
-const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
 const maximize = HtmlLocator.role('button', { name: 'Maximize the workers panel' })
 
 const worker: ThreadDetail = {
@@ -956,6 +1293,10 @@ test('stops watching an open worker when a new thread takes over the default sel
     yield* openWorker(play)
 
     yield* Deferred.succeed(pushed, { threads: [newer, coordinator, worker], preview: false })
+
+    yield* play
+      .expect(HtmlLocator.role('button', { name: newer.title }))
+      .toHaveAttribute('aria-current', 'true')
 
     yield* Deferred.await(closed)
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)

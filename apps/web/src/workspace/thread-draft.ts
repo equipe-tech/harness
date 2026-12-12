@@ -29,18 +29,29 @@ export const submittedMessage = (
 const DraftSubmission = Schema.Struct({
   input: SubmitThreadInput,
   stopSequence: Schema.NullOr(ThreadSequence),
+  restored: Schema.optionalKey(Schema.Literal(true)),
 })
 
 export type DraftSubmission = typeof DraftSubmission.Type
 
 export const DraftFailure = Schema.Union([WorkspaceError.fields.reason, Schema.Literal('Unsaved')])
 
+const AwaitingEcho = Schema.Struct({
+  ...PendingMessage.fields,
+  retry: Schema.optionalKey(
+    Schema.Struct({
+      input: SubmitThreadInput,
+      status: Schema.Literals(['Waiting', 'Ready', 'Retrying']),
+    }),
+  ),
+})
+
 export const ThreadDraft = Schema.Struct({
   message: MessageDraft,
   trigger: Trigger,
   recall: Schema.NullOr(PromptRecall),
   submission: Schema.NullOr(DraftSubmission),
-  awaitingEcho: Schema.NullOr(PendingMessage),
+  awaitingEcho: Schema.NullOr(AwaitingEcho),
   sending: Schema.Boolean,
   ...attachmentDraftFields,
   error: Schema.NullOr(DraftFailure),
@@ -94,6 +105,19 @@ export const pendingMessage = (draft: ThreadDraft, thread: ThreadDetail | undefi
   const pending = draft.awaitingEcho ?? sendingMessage(draft)
 
   return pending && thread && echoedInput(thread, draft) !== undefined ? undefined : pending
+}
+
+export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, saving: boolean) => {
+  const retry = draft.awaitingEcho?.retry
+
+  return retry?.status === 'Ready' &&
+    retry.input.id === thread.id &&
+    thread.status !== 'Running' &&
+    thread.coordinator === undefined &&
+    !saving &&
+    echoedInput(thread, draft) === undefined
+    ? retry.input
+    : undefined
 }
 
 export const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>

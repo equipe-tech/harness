@@ -221,7 +221,13 @@ export class CommandSessions extends Context.Service<
 
         const withIdleCheckout = <A, E>(path: string, work: Effect.Effect<A, E>) =>
           Effect.gen(function* () {
-            const checkout = resolve(path)
+            const resolved = yield* fs.realPath(path).pipe(Effect.option)
+
+            if (Option.isNone(resolved)) {
+              return Option.none<A>()
+            }
+
+            const checkout = resolved.value
             const gate = yield* RcMap.get(launches, checkout)
             const idle = Effect.sync(() => !running.values().some((cwd) => cwd === checkout))
 
@@ -285,8 +291,14 @@ export class CommandSessions extends Context.Service<
           context: ToolContext,
           stop?: ToolStop,
         ) {
-          const checkout = resolve(context.workingDirectory)
-          const cwd = yield* workingDirectory(resolve(checkout, args.workdir ?? '.'))
+          const root = resolve(context.workingDirectory)
+          const directory = resolve(root, args.workdir ?? '.')
+          const cwd = yield* workingDirectory(directory)
+
+          const checkout =
+            directory === root
+              ? cwd
+              : yield* fs.realPath(root).pipe(Effect.catch((error) => cannotStart(error.message)))
 
           const launch = (record: RecordLaunch, release: (() => void) | undefined) => {
             const output = new CommandOutput()

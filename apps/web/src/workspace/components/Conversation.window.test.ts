@@ -1,44 +1,12 @@
 import { beforeAll, expect, test } from 'bun:test'
 
+import { conversationFixture, waitFor } from './Conversation.window.test-utils.ts'
+
 let fixture: string
 
 beforeAll(async () => {
-  const build = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(import.meta.resolve('./Conversation.window.fixture.ts'))],
-    target: 'browser',
-    format: 'iife',
-  })
-
-  const [bundle] = build.outputs
-
-  if (!bundle) {
-    throw new Error('Missing conversation fixture bundle')
-  }
-
-  const css = await Promise.all(
-    ['tokens', 'styles'].map((name) =>
-      Bun.file(new URL(`../../${name}.css`, import.meta.url)).text(),
-    ),
-  )
-
-  fixture = `(() => {
-    const style = document.createElement('style')
-    style.textContent = ${JSON.stringify(css.join('\n'))} + 'main.sheet { height: 100dvh; }'
-    document.head.append(style);
-    ${await bundle.text()}
-  })()`
+  fixture = await conversationFixture()
 })
-
-const waitFor = (page: Bun.WebView, condition: string) =>
-  page.evaluate(`new Promise((resolve) => {
-    const deadline = performance.now() + 3000
-    const check = () => {
-      if (${condition}) resolve(true)
-      else if (performance.now() >= deadline) resolve(false)
-      else requestAnimationFrame(check)
-    }
-    check()
-  })`)
 
 test('aligns the chosen turn after tall preceding replies are measured with reduced motion', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
@@ -67,6 +35,167 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
   await page.click('[aria-label="Task 21"]')
 
   expect(await waitFor(page, 'previous() && aligned() && dash.ariaCurrent === "true"')).toBe(true)
+})
+
+test('keeps the reading position when a mounted reply above it wraps onto more lines', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await page.navigate('data:text/html,<title>Reflow</title>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.timeline = document.querySelector('.timeline')
+    window.turns = () => [...timeline.querySelectorAll('[data-history-window] [data-turn]')]
+    window.line = timeline.getBoundingClientRect().top
+    timeline.scrollTop = timeline.scrollHeight / 2
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      'turns().some(row => row.getBoundingClientRect().top <= line && row.getBoundingClientRect().bottom > line)',
+    ),
+  ).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.reading = turns().find(row => row.getBoundingClientRect().bottom > line)
+    window.offset = reading.getBoundingClientRect().top
+    window.above = reading.previousElementSibling.querySelector('.message-assistant')
+    window.heightBefore = above.offsetHeight
+    above.style.width = '48px'
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      'above.offsetHeight > heightBefore && Math.abs(reading.getBoundingClientRect().top - offset) < 1',
+    ),
+  ).toBe(true)
+})
+
+test('keeps an expanded recent thought through both work range changes', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>Range</title><body data-count="54" data-thoughts>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.rangeButton = document.querySelector('.work-range')
+    rangeButton.click()
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      'rangeButton.ariaExpanded === "false" && document.querySelector(".thought-fold")',
+    ),
+  ).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.fold = document.querySelector('.thought-fold')
+    fold.click()
+  })()`)
+
+  expect(await waitFor(page, 'fold.ariaExpanded === "true"')).toBe(true)
+
+  await page.evaluate('rangeButton.click()')
+
+  expect(
+    await waitFor(
+      page,
+      'rangeButton.ariaExpanded === "true" && document.querySelector(".work-steps-full [aria-setsize]")',
+    ),
+  ).toBe(true)
+
+  expect(await page.evaluate('fold.isConnected && fold.ariaExpanded')).toBe('true')
+
+  await page.evaluate('rangeButton.click()')
+
+  expect(await waitFor(page, 'rangeButton.ariaExpanded === "false"')).toBe(true)
+
+  expect(await page.evaluate('fold.isConnected && fold.ariaExpanded')).toBe('true')
+})
+
+test('keeps the focused thought when an append starts windowing the 49th step', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>Append</title><body data-count="48" data-middle>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate('window.list = document.querySelector(".work-steps-full")')
+
+  expect(
+    await waitFor(page, 'list.childElementCount === 48 && list.querySelector(".thought-fold")'),
+  ).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.fold = list.querySelector('.thought-fold')
+    fold.focus({ preventScroll: true })
+    document.querySelector('#append').click()
+  })()`)
+
+  expect(
+    await waitFor(page, 'list.textContent.includes("Step 49") && list.childElementCount < 49'),
+  ).toBe(true)
+
+  expect(await page.evaluate('document.activeElement === fold')).toBe(true)
+})
+
+test('removes virtual gaps and set positions when the full list shrinks to 48 steps', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>Shrink</title><body data-count="49">')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.list = document.querySelector('.work-steps-full')
+    list.scrollTop = list.scrollHeight / 2
+  })()`)
+
+  expect(
+    await waitFor(page, 'list.textContent.includes("file-26.ts") && list.childElementCount < 49'),
+  ).toBe(true)
+
+  await page.evaluate('document.querySelector("#remove").click()')
+
+  expect(await waitFor(page, 'list.childElementCount === 48')).toBe(true)
+
+  expect(
+    await page.evaluate(`[...list.children].every((row, index) =>
+    index === 0 || row.offsetTop === list.children[index - 1].offsetTop + list.children[index - 1].offsetHeight
+  )`),
+  ).toBe(true)
+
+  expect(await page.evaluate('list.querySelector("[aria-posinset], [aria-setsize]")')).toBeNull()
+})
+
+test('finds the first Tab stop past batches of short thoughts without scrolling', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>First thought</title><body data-middle>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.list = document.querySelector('.work-steps-full')
+    list.focus()
+  })()`)
+
+  expect(await waitFor(page, 'list.querySelector(".thought-fold")')).toBe(true)
+
+  expect(await page.evaluate('list.scrollTop')).toBe(0)
+
+  await page.press('Tab')
+
+  expect(
+    await page.evaluate('document.activeElement === list.querySelector(".thought-fold")'),
+  ).toBe(true)
+
+  expect(await page.evaluate('list.childElementCount')).toBeLessThan(50)
 })
 
 test('tabs in both directions through sparse thought controls without mounting every work step', async () => {
@@ -103,6 +232,30 @@ test('tabs in both directions through sparse thought controls without mounting e
   expect(await waitFor(page, 'focused(51) && thought(51).ariaExpanded === "true"')).toBe(true)
 
   expect(await page.evaluate('list.childElementCount')).toBeLessThan(50)
+})
+
+test('keeps an explicit work expansion when a new prompt moves the block into history', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>New prompt</title><body data-completed>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate('document.querySelector(".turn-latest .work-summary").click()')
+
+  expect(await waitFor(page, 'document.querySelector(".turn-latest .work-steps-full")')).toBe(true)
+
+  await page.evaluate('document.querySelector("#prompt").click()')
+
+  const block = 'document.querySelector(\'[data-history-window] [data-turn="601"] .work-summary\')'
+
+  expect(await waitFor(page, block)).toBe(true)
+
+  expect(await page.evaluate(`${block}.ariaExpanded`)).toBe('true')
+
+  await page.evaluate(`${block}.click()`)
+
+  expect(await waitFor(page, `${block}.ariaExpanded === "false"`)).toBe(true)
 })
 
 test('keeps an expanded historical work block open when scrolled away and back without focus', async () => {

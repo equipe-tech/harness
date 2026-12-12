@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option, Queue } from 'effect'
+import { Context, Deferred, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import { CommandSessions } from './command-sessions.ts'
 
@@ -11,18 +11,28 @@ test('holds launches until checkout work finishes and never starts an interrupte
   await Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      const checkout = yield* fs.makeTempDirectoryScoped()
-      const subdirectory = join(checkout, 'src')
-      const checked = yield* Queue.unbounded<void>()
+      const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+      const checkout = join(directory, 'checkout')
+      const alias = join(directory, 'alias')
+      const subdirectory = join(alias, 'src')
+
+      yield* fs.makeDirectory(checkout)
+
+      yield* fs.symlink(checkout, alias)
 
       yield* fs.makeDirectory(subdirectory)
 
+      const info = yield* fs.stat(subdirectory)
+      const paths = new Map<string, Effect.Effect<string>>()
+
+      for (const path of [checkout, alias, subdirectory]) {
+        paths.set(path, Effect.succeed(yield* fs.realPath(path)))
+      }
+
       const files = Layer.succeed(FileSystem.FileSystem, {
         ...fs,
-        stat: (path) =>
-          path === subdirectory
-            ? fs.stat(path).pipe(Effect.tap(() => Queue.offer(checked, undefined)))
-            : fs.stat(path),
+        stat: (path) => (path === subdirectory ? Effect.succeed(info) : fs.stat(path)),
+        realPath: (path) => paths.get(path) ?? fs.realPath(path),
       })
 
       const services = yield* Layer.build(CommandSessions.layer.pipe(Layer.provide(files)))
@@ -30,7 +40,7 @@ test('holds launches until checkout work finishes and never starts an interrupte
       const released = yield* Deferred.make<void>()
 
       const worker = {
-        workingDirectory: checkout,
+        workingDirectory: alias,
         threadId: ThreadId.make('worker'),
         runId: RunId.make('run'),
         toolCallId: ToolCallId.make('launch'),
@@ -54,15 +64,15 @@ test('holds launches until checkout work finishes and never starts an interrupte
       const held = yield* sessions.withIdleCheckout(
         checkout,
         Effect.gen(function* () {
-          const cancelled = yield* Effect.forkChild(launch)
-
-          yield* Queue.take(checked)
+          const cancelled = yield* Effect.forkChild(launch, { startImmediately: true })
 
           yield* Fiber.interrupt(cancelled)
 
-          const next = yield* Effect.forkChild(launch)
+          expect(Exit.hasInterrupts(yield* Fiber.await(cancelled))).toBe(true)
 
-          yield* Queue.take(checked)
+          expect((yield* sessions.sessionIds(worker.threadId)).size).toBe(0)
+
+          const next = yield* Effect.forkChild(launch, { startImmediately: true })
 
           expect(yield* sessions.withIdleCheckout(subdirectory, Effect.succeed('free'))).toEqual(
             Option.some('free'),
@@ -82,6 +92,8 @@ test('holds launches until checkout work finishes and never starts an interrupte
       expect(yield* sessions.withIdleCheckout(checkout, Effect.succeed('busy'))).toEqual(
         Option.none(),
       )
+
+      expect(yield* sessions.withIdleCheckout(alias, Effect.succeed('busy'))).toEqual(Option.none())
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds')),
   )
 })

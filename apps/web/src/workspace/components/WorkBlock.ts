@@ -126,6 +126,27 @@ const recentStepCount = 6
 
 const BlockView = WorkDisplay.pick(['Summary', 'Recent', 'Full'])
 
+const ViewChoice = Schema.Struct({ display: WorkDisplay, view: BlockView })
+const Choices = Schema.Record(Schema.String, ViewChoice)
+
+const WorkViewsMessage = UiSchema.TaggedEnum({
+  ChoseBlockView: { sequence: Schema.Natural, choice: ViewChoice },
+})
+
+export const WorkViews = Html.component({
+  name: 'WorkViews',
+  model: Schema.Struct({ choices: Choices }),
+  message: WorkViewsMessage,
+  shares: { schema: Choices, value: ({ model }) => model.choices, receives: ['ChoseBlockView'] },
+}).make({
+  init: () => ({ choices: {} }),
+  update: {
+    ChoseBlockView: ($, { sequence, choice }) =>
+      $.evolve({ choices: (choices) => ({ ...choices, [sequence]: choice }) }),
+  },
+  parts: () => ({}),
+})
+
 const WorkBlockMessage = UiSchema.TaggedEnum({
   ChoseView: { view: BlockView },
 })
@@ -146,7 +167,8 @@ const thoughtIndices = Function.memoize((steps: ReadonlyArray<WorkStep>) =>
 
 const stepsView = (h: H, props: typeof WorkBlockProps.Type, full: boolean) => {
   const { work, active } = props
-  const steps = full ? work.steps : work.steps.slice(-recentStepCount)
+  const { steps } = work
+  const firstStep = full ? 0 : Math.max(0, steps.length - recentStepCount)
 
   const list = h.ol
     .key('steps')
@@ -154,19 +176,15 @@ const stepsView = (h: H, props: typeof WorkBlockProps.Type, full: boolean) => {
     .class('work-steps', full && 'work-steps-full')
     .attrs({
       'aria-label': 'Steps',
-      start: String(work.steps.length - steps.length + 1),
+      start: String(firstStep + 1),
       tabindex: full ? '0' : undefined,
     })
 
-  if (!full) {
-    return list.children(steps.map((step) => stepRow(h, step, props)))
-  }
-
-  const rows = active && work.open ? list.onMount(FollowWorkSteps()) : list
+  const rows = full && active && work.open ? list.onMount(FollowWorkSteps()) : list
 
   return HistoryWindow(h, {
-    key: 'full-steps',
-    props: { kind: 'Steps', count: steps.length, candidates: thoughtIndices(steps) },
+    key: 'steps',
+    props: { kind: 'Steps', count: steps.length, firstStep, candidates: thoughtIndices(steps) },
     view: ({ list: windowed, indices }) =>
       windowed(h.div).children(
         rows.children(
@@ -253,15 +271,25 @@ export const WorkBlock = Html.component({
   name: 'WorkBlock',
   props: WorkBlockProps,
   model: Schema.Struct({
-    override: Schema.NullOr(Schema.Struct({ display: WorkDisplay, view: BlockView })),
+    override: Schema.NullOr(ViewChoice),
   }),
   message: WorkBlockMessage,
+  reads: { choices: { owner: WorkViews, optional: true } },
 }).make({
   init: () => ({ override: null }),
   update: {
-    ChoseView: ($, { view }) => $.evolve({ override: { display: $.props.display, view } }),
+    ChoseView: ($, { view }) => {
+      const choice = { display: $.props.display, view }
+
+      return $.reads.choices === undefined
+        ? $.evolve({ override: choice })
+        : $.send(
+            WorkViews,
+            WorkViewsMessage.ChoseBlockView({ sequence: $.props.work.sequence, choice }),
+          )
+    },
   },
-  view: (h, { override }) => {
+  view: (h, model) => {
     const { work, active, display } = h.props
     const only = standaloneTool(work)
 
@@ -278,6 +306,7 @@ export const WorkBlock = Html.component({
     }
 
     const live = work.open && active
+    const override = h.reads.choices?.[work.sequence] ?? model.override
     const view = blockView(live, display, override?.display === display ? override.view : undefined)
 
     return workPanel(h, h.props, live, view)

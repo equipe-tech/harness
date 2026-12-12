@@ -46,7 +46,7 @@ export const isWorktreeName = Schema.is(WorktreeName)
 export const NewChatMessage = UiSchema.TaggedEnum({
   EditedDraft: { message: MessageDraft, caret: Caret },
   MovedCaret: { caret: Caret },
-  HighlightedDrawerRow: { row: Schema.Int, trigger: Trigger.cases.Open },
+  HighlightedDrawerRow: { row: Schema.NullOr(Schema.String), trigger: Trigger.cases.Open },
   ClosedDrawer: { trigger: Trigger.cases.Open },
   RanCommand: { name: CommandName, clicked: Schema.optionalKey(Schema.Literal(true)) },
   PickedMention: {

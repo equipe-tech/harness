@@ -230,6 +230,58 @@ const stopped = threadDetail({
   lastActivityAt: null,
 })
 
+test('a matching echo clears only the restored form of a message sent with images', () => {
+  const inputId = InputId.make('with-image')
+
+  const submitted = {
+    id,
+    inputId,
+    text: 'Open calibration.png@src/app.ts',
+    attachmentIds: [imageAttachment.id],
+    mentions: [
+      { start: 5, end: 20, target: { _tag: 'Image' as const, attachmentId: imageAttachment.id } },
+      { start: 20, end: 31, target: file },
+    ],
+  }
+
+  const reloaded = () =>
+    Story.start(AppNoDeps, {
+      selected: id,
+      initialDrafts: [{ thread: id, message: restored, submitted }],
+    })
+      .loaded('workspace', { preview: false, threads: [stopped] })
+      .loaded('thread', stopped)
+
+  const settle = (story: ReturnType<typeof reloaded>) =>
+    story
+      .loaded('thread', {
+        ...stopped,
+        timeline: [
+          {
+            _tag: 'Message',
+            role: 'User',
+            sequence: 1,
+            sentAt: null,
+            inputId,
+            text: submitted.text,
+            attachments: [imageAttachment],
+          },
+        ],
+      })
+      .subscription(`echo-${id}-${inputId}`, AppMessage.EchoedDraft({ id, inputId }))
+
+  const original = settle(reloaded())
+  const edited = { text: restored.text, mentions: [] }
+
+  const changed = settle(
+    reloaded().send(AppMessage.EditedDraft({ id, message: edited, caret: null })),
+  )
+
+  expect(savedArgs(original)).toEqual([{ thread: id, message: emptyMessage }])
+  expect(original.model.drafts[id]?.message).toEqual(emptyMessage)
+  expect(savedArgs(changed)).toEqual([{ thread: id, message: edited }])
+})
+
 test('does not autosave blank text over a continuation when its submission save fails', () => {
   const story = Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', { preview: false, threads: [stopped] })
@@ -301,7 +353,7 @@ test('restores a blank continuation only for its original stop after reload', as
   ])
 })
 
-test('restores a saved draft and clears its stored entry once the input is accepted', () => {
+test('keeps the exact submitted mentions after a receipt clears the editor', () => {
   const story = Story.start(AppNoDeps, {
     selected: id,
     initialDrafts: [{ thread: id, message: restored }],
@@ -320,6 +372,8 @@ test('restores a saved draft and clears its stored entry once the input is accep
 
   story.resolve(SaveDraft, Component.noop).resolve(SendThreadInput, InputId.make('sent'))
 
+  expect(story.model.drafts[id]?.message).toEqual(emptyMessage)
+
   expect([shown, saved, savedArgs(story), story.model.unsavedDrafts]).toEqual([
     restored,
     [
@@ -329,7 +383,14 @@ test('restores a saved draft and clears its stored entry once the input is accep
         submitted: { id, inputId: 'sent', text: edited.text, mentions: edited.mentions },
       },
     ],
-    [{ thread: id, message: emptyMessage }],
+    [
+      {
+        thread: id,
+        message: emptyMessage,
+        submitted: { id, inputId: 'sent', text: edited.text, mentions: edited.mentions },
+        queued: true,
+      },
+    ],
     [],
   ])
 })
