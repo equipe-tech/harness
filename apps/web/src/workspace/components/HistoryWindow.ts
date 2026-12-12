@@ -12,6 +12,7 @@ const HistoryWindowProps = Schema.Struct({
   count: Schema.Natural,
   keys: Schema.optionalKey(Schema.Array(Schema.String)),
   candidates: Schema.optionalKey(Indices),
+  firstStep: Schema.optionalKey(Schema.Natural),
   active: Schema.optional(Schema.Natural),
 })
 
@@ -427,10 +428,12 @@ export const HistoryWindow = Html.component({
     ChangedWindow: ($, { indices }) => $.evolve({ indices }),
   },
   parts: (p, model) => {
-    const small = p.props.kind === 'Steps' && p.props.count <= 48
+    const first = p.props.firstStep ?? 0
+    const length = p.props.count - first
+    const small = p.props.kind === 'Steps' && length <= 48
 
     const indices = small
-      ? Array.from({ length: p.props.count }, (_, index) => index)
+      ? Array.from({ length }, (_, index) => first + index)
       : withEdges(model.indices, p.props)
 
     return {

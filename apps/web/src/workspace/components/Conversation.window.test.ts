@@ -69,6 +69,50 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
   expect(await waitFor(page, 'previous() && aligned() && dash.ariaCurrent === "true"')).toBe(true)
 })
 
+test('keeps an expanded recent thought through both work range changes', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>Range</title><body data-count="54" data-thoughts>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.rangeButton = document.querySelector('.work-range')
+    rangeButton.click()
+  })()`)
+
+  expect(
+    await waitFor(
+      page,
+      'rangeButton.ariaExpanded === "false" && document.querySelector(".thought-fold")',
+    ),
+  ).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.fold = document.querySelector('.thought-fold')
+    fold.click()
+  })()`)
+
+  expect(await waitFor(page, 'fold.ariaExpanded === "true"')).toBe(true)
+
+  await page.evaluate('rangeButton.click()')
+
+  expect(
+    await waitFor(
+      page,
+      'rangeButton.ariaExpanded === "true" && document.querySelector(".work-steps-full [aria-setsize]")',
+    ),
+  ).toBe(true)
+
+  expect(await page.evaluate('fold.isConnected && fold.ariaExpanded')).toBe('true')
+
+  await page.evaluate('rangeButton.click()')
+
+  expect(await waitFor(page, 'rangeButton.ariaExpanded === "false"')).toBe(true)
+
+  expect(await page.evaluate('fold.isConnected && fold.ariaExpanded')).toBe('true')
+})
+
 test('keeps the focused thought when an append starts windowing the 49th step', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
 

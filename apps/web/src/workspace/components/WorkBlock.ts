@@ -167,7 +167,8 @@ const thoughtIndices = Function.memoize((steps: ReadonlyArray<WorkStep>) =>
 
 const stepsView = (h: H, props: typeof WorkBlockProps.Type, full: boolean) => {
   const { work, active } = props
-  const steps = full ? work.steps : work.steps.slice(-recentStepCount)
+  const { steps } = work
+  const firstStep = full ? 0 : Math.max(0, steps.length - recentStepCount)
 
   const list = h.ol
     .key('steps')
@@ -175,19 +176,15 @@ const stepsView = (h: H, props: typeof WorkBlockProps.Type, full: boolean) => {
     .class('work-steps', full && 'work-steps-full')
     .attrs({
       'aria-label': 'Steps',
-      start: String(work.steps.length - steps.length + 1),
+      start: String(firstStep + 1),
       tabindex: full ? '0' : undefined,
     })
 
-  if (!full) {
-    return list.children(steps.map((step) => stepRow(h, step, props)))
-  }
-
-  const rows = active && work.open ? list.onMount(FollowWorkSteps()) : list
+  const rows = full && active && work.open ? list.onMount(FollowWorkSteps()) : list
 
   return HistoryWindow(h, {
-    key: 'full-steps',
-    props: { kind: 'Steps', count: steps.length, candidates: thoughtIndices(steps) },
+    key: 'steps',
+    props: { kind: 'Steps', count: steps.length, firstStep, candidates: thoughtIndices(steps) },
     view: ({ list: windowed, indices }) =>
       windowed(h.div).children(
         rows.children(
