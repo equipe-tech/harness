@@ -73,6 +73,13 @@ export const backgroundClosure = (
   }
 }
 
+const successfulRuns = (events: ReadonlyArray<ThreadEvent>) =>
+  new Set(
+    events.flatMap((event) =>
+      event._tag === 'RunEnded' && event.failure === undefined ? [event.runId] : [],
+    ),
+  )
+
 const completionBatch = (
   commands: Commands,
   id: ThreadId,
@@ -81,7 +88,11 @@ const completionBatch = (
   coordinator: boolean,
 ) => {
   const run = projectThreadRun(events)
-  const shouldResume = (key: number) => coordinator && commands.pending(id, key)
+  const completed = successfulRuns(events)
+
+  const canContinue = (origin: RunId | undefined) =>
+    origin !== undefined && completed.has(origin) && run.completedSequence !== undefined
+
   const waiting = run.runId !== undefined || pendingInput(events).length > 0
   const open = openCommandSessions(events)
   const batch: Array<ThreadEventData> = []
@@ -90,7 +101,8 @@ const completionBatch = (
 
   for (const command of commands.list(id).filter((entry) => ids.has(entry.id))) {
     const key = command.id
-    const resume = shouldResume(key)
+    const origin = open.get(key)
+    const resume = coordinator && commands.pending(id, key)
 
     if (resume && waiting) {
       continue
@@ -98,7 +110,7 @@ const completionBatch = (
 
     done.push(key)
 
-    const closed = backgroundClosure(command, open.get(key))
+    const closed = backgroundClosure(command, origin)
 
     if (!closed) {
       continue
@@ -106,7 +118,7 @@ const completionBatch = (
 
     batch.push(closed)
 
-    if (resume && run.completedSequence !== undefined) {
+    if (resume && canContinue(origin)) {
       reports.push(...report(command))
     }
   }

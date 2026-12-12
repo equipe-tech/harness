@@ -1,0 +1,97 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { RunId, ToolCallId } from '@harness/contracts/ids'
+import { CommandSessions } from '@harness/tools/command-sessions'
+import { Context, Effect, Layer, Queue } from 'effect'
+
+import { makeBackgroundCompletions } from './background-completions.ts'
+import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { makeThreadChanges } from './thread-changes.ts'
+
+const heldThread = Effect.gen(function* () {
+  const { database, cwd, id } = yield* threadProject
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+  const sessions = yield* CommandSessions
+  const exits = yield* Queue.unbounded<number>()
+  const resumed = yield* Queue.unbounded<string>()
+  let owned = true
+
+  const delivery = yield* makeBackgroundCompletions(database, sessions.background, {
+    owned: () => owned,
+    resume: (thread) => Queue.offer(resumed, thread).pipe(Effect.asVoid),
+    changes: makeThreadChanges(),
+  })
+
+  const detach = sessions.background.subscribe((_, key, command) => {
+    if (command?.finishedAt !== undefined) {
+      Queue.offerUnsafe(exits, key)
+    }
+  })
+
+  yield* Effect.addFinalizer(() => Effect.sync(detach))
+
+  const start = (runId: RunId, completion: 'resume' | 'notify') =>
+    sessions
+      .startBackground(
+        { command: 'true', completion },
+        { threadId: id, runId, toolCallId: ToolCallId.make('start'), workingDirectory: cwd },
+        (background) =>
+          store
+            .append(id, {
+              _tag: 'CommandSessionOpened',
+              sessionId: background.id,
+              runId,
+              background,
+            })
+            .pipe(Effect.orDie, Effect.asVoid),
+      )
+      .pipe(Effect.andThen(Queue.take(exits)))
+
+  const release = () => {
+    owned = false
+
+    delivery.wake(id)
+  }
+
+  return { id, start, store, sessions, resumed, release }
+})
+
+const layer = CommandSessions.layerWithEnvironment({ SHELL: '/unsupported' })
+
+test('a later successful run cannot authorize a cancelled or failed run’s continuation', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, start, store, release } = yield* heldThread
+      const cancelled = RunId.make('cancelled')
+      const failed = RunId.make('failed')
+      const first = yield* start(cancelled, 'resume')
+
+      yield* store.append(id, { _tag: 'RunCancelled', runId: cancelled })
+
+      const second = yield* start(failed, 'resume')
+
+      yield* store.appendBatch(id, [
+        {
+          _tag: 'RunEnded',
+          runId: failed,
+          failure: { reason: 'ThreadStoreFailed', message: 'failed' },
+        },
+        { _tag: 'RunEnded', runId: RunId.make('later') },
+      ])
+
+      release()
+
+      const history = yield* pollUntil(
+        store.read(id),
+        (events) => events.filter((event) => event._tag === 'CommandSessionClosed').length === 2,
+      )
+
+      expect(history.slice(-2)).toMatchObject([
+        { _tag: 'CommandSessionClosed', runId: cancelled, sessionId: first },
+        { _tag: 'CommandSessionClosed', runId: failed, sessionId: second },
+      ])
+
+      expect(history.filter((event) => event._tag === 'InputQueued')).toEqual([])
+    }).pipe(Effect.provide(layer)),
+  ))

@@ -171,7 +171,7 @@ The badge, tray and panel share one `WatchBackgroundCommands` stream for the sel
 
 [Completion delivery](../../apps/server/src/background-completions.ts) waits for the thread owner to release the lock. It records the exit under that lock. The server keeps logs in memory, separate from the saved outcome. A silent command updates the dock only. The default, notify, also adds a timeline notice. Resume marks a command as awaited without keeping a run open. After a successful coordinator run the server commits the exits and one follow-up input together, then wakes the agent. The run note lists only command IDs, terminal status and exit codes. The agent fetches names and output through the tool. Neither the note nor its compacted excerpt copies command text, diagnostics or output.
 
-A pending question or worker call defers the follow-up. Reading a finished result through the tool acknowledges it, but viewing it in the browser does not. A stopped command, worker thread, cancelled run or failed end cannot trigger a new run. Archive, deletion and server shutdown release commands and logs. Restart reconciliation closes lost sessions without replaying their commands.
+A pending question or worker call defers the follow-up. Reading a finished result through the tool acknowledges it, but viewing it in the browser does not. The originating run and the latest run must both have ended successfully. A stopped command, worker thread, cancelled run or failed end cannot trigger a new run. Archive, deletion and server shutdown release commands and logs. Restart reconciliation closes lost sessions without replaying their commands.
 
 ### A thread settings change
 
