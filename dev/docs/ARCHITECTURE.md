@@ -135,7 +135,7 @@ The browser uploads each image through `UploadAttachment` as soon as the user ad
 
 Before starting an attempt, the server checks the thread and looks for a saved receipt. The [thread store](../../packages/agent-loop/src/thread-store.ts) uses a partial SQLite index on `InputQueued` and `QuestionAnswered` to find the first matching event for that thread and input ID. If the history ends with `ToolCallFinished` immediately after a saved answer, the server may still need to resume the run.
 
-For queued input the lookup also checks acceptance or withdrawal. An explicit retry after interruption between queueing and acceptance can resume an eligible coordinator input under the thread lock without appending it again. A retry cannot revive withdrawn or cancelled work or deliver input directly to a worker.
+For queued input the lookup also checks acceptance or withdrawal. An explicit retry after interruption between queueing and acceptance can resume an eligible coordinator input under the thread lock without appending it again. Retry and delivery use the same pending inputs. Cancelling an older run leaves input it never accepted pending. A retry cannot revive withdrawn or cancelled work or deliver input directly to a worker.
 
 The server acknowledges input after the loop commits it to SQLite. Retrying an accepted input unchanged returns its receipt even while another run owns the thread. Reusing the ID for different input fails. The server owns the run independently of the HTTP request and WebSocket subscriptions. Closing or reloading the page, or exiting the CLI, does not stop or restart it.
 

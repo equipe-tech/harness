@@ -1,5 +1,6 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { inputRun } from '@harness/agent-loop/run-cancellation'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
 import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
@@ -67,15 +68,6 @@ export const rejection = (cause: Cause.Cause<unknown>) => {
   return new WorkspaceError({ reason: busy ? 'Busy' : 'Unavailable' })
 }
 
-const cancelledAfter = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
-  const receipt = submittedInput(events, inputId)
-
-  return (
-    receipt !== undefined &&
-    events.some((event) => event._tag === 'RunCancelled' && event.sequence > receipt.sequence)
-  )
-}
-
 export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
   if (current._tag !== 'Input' || current.request.inputId !== request.inputId) {
     return Effect.fail(new WorkspaceError({ reason: 'Busy' }))
@@ -91,7 +83,10 @@ export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
 }
 
 export const cancelledBy = (attempt: Attempt, events: ReadonlyArray<ThreadEvent>) =>
-  attempt._tag === 'Input' && cancelledAfter(events, attempt.request.inputId)
+  attempt._tag === 'Input' &&
+  Option.exists(inputRun(events, attempt.request.inputId), (runId) =>
+    events.some((event) => event._tag === 'RunCancelled' && event.runId === runId),
+  )
 
 export const storedThread = (database: string, id: ThreadId) =>
   readStoredThread(database, id).pipe(
@@ -263,10 +258,6 @@ const resumeQueuedInput = Effect.fnUntraced(function* (
   { request, accepted }: Extract<Attempt, { readonly _tag: 'Input' }>,
 ) {
   const events = yield* savedEvents(database, request.id)
-
-  if (cancelledAfter(events, request.inputId)) {
-    return yield* new WorkspaceError({ reason: 'InvalidInput' })
-  }
 
   if (!pendingInput(events).some(({ inputId }) => inputId === request.inputId)) {
     return yield* new WorkspaceError({ reason: 'InvalidAccount' })

@@ -196,6 +196,36 @@ test('a queued retry reports a blocked recovery without authorizing another acco
   ])
 })
 
+test('a queued follow-up survives cancellation of the older run that never accepted it', async () => {
+  const history = await run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const { id, store, rpc } = yield* setup(() => hold(entered))
+      const runId = RunId.make('older')
+      const inputId = InputId.make('original')
+
+      yield* store.appendBatch(id, [
+        { ...queued, inputId, text: 'Start the review.' },
+        { _tag: 'InputAccepted', inputId, runId },
+        { ...queued, delivery: 'FollowUp' },
+      ])
+
+      yield* rpc.CancelThreadRun({ id, runId })
+
+      yield* rpc.SubmitThreadInput(retry(id))
+
+      yield* Deferred.await(entered)
+
+      return yield* store.read(id)
+    }),
+  )
+
+  expect(history.slice(3)).toMatchObject([
+    { _tag: 'RunCancelled', runId: 'older' },
+    { _tag: 'InputAccepted', inputId: 'lost-receipt' },
+  ])
+})
+
 test('a retry cannot start withdrawn or cancelled work or deliver directly to a worker', async () => {
   const result = await run(
     Effect.gen(function* () {
@@ -208,17 +238,16 @@ test('a retry cannot start withdrawn or cancelled work or deliver directly to a 
 
       yield* store.appendBatch(id, [queued, { _tag: 'InputWithdrawn', inputId: queued.inputId }])
 
-      yield* store.appendBatch(other, [
-        queued,
-        { _tag: 'RunCancelled', runId: RunId.make('cancelled') },
-      ])
+      yield* store.append(other, queued)
+
+      yield* rpc.CancelThreadInput({ id: other, inputId: queued.inputId })
 
       const reject = (thread: ThreadId) => Effect.flip(rpc.SubmitThreadInput(retry(thread)))
 
       return {
         worker: yield* reject(worker),
         withdrawn: yield* reject(id),
-        cancelled: yield* reject(other),
+        cancelled: yield* rpc.SubmitThreadInput(retry(other)),
         events: yield* store.read(other),
       }
     }),
@@ -226,6 +255,11 @@ test('a retry cannot start withdrawn or cancelled work or deliver directly to a 
 
   expect(result.worker.reason).toBe('WorkerThread')
   expect(result.withdrawn.reason).toBe('InvalidInput')
-  expect(result.cancelled.reason).toBe('InvalidInput')
-  expect(result.events.map(({ _tag }) => _tag)).toEqual(['InputQueued', 'RunCancelled'])
+  expect(result.cancelled).toBe('lost-receipt')
+
+  expect(result.events.map(({ _tag }) => _tag)).toEqual([
+    'InputQueued',
+    'InputAccepted',
+    'RunCancelled',
+  ])
 })
