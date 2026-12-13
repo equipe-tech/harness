@@ -20,6 +20,12 @@ export type BackgroundStart = {
 
 type Listener = (threadId: ThreadId, id: number, command: BackgroundCommand | undefined) => void
 
+type WebTarget = { readonly threadId: ThreadId; readonly commandId: number | undefined }
+
+type Change = 'Summary' | 'Output'
+
+type Changed = (command: BackgroundCommand, change: Change) => void
+
 type View = 'Session' | 'Web'
 
 type ExitRecord = Omit<BackgroundCommand, 'command' | 'lastLine'>
@@ -36,7 +42,7 @@ export type BackgroundCommands = {
   readonly dismiss: (threadId: ThreadId, id: number, startedAt: number) => boolean
   readonly pending: (threadId: ThreadId, id: number) => boolean
   readonly acknowledge: (threadId: ThreadId, id: number) => void
-  readonly subscribe: (listener: Listener, view?: View) => () => void
+  readonly subscribe: (listener: Listener, target?: WebTarget) => () => void
 }
 
 const outcome = (
@@ -63,15 +69,10 @@ export class BackgroundSession {
   published = false
   acknowledged = false
   dismissOnExit = false
-  private readonly changed: (command: BackgroundCommand) => void
+  private readonly changed: Changed
   private readonly clock: Clock.Clock
 
-  constructor(
-    id: number,
-    args: BackgroundStart,
-    clock: Clock.Clock,
-    changed: (command: BackgroundCommand) => void,
-  ) {
+  constructor(id: number, args: BackgroundStart, clock: Clock.Clock, changed: Changed) {
     this.clock = clock
     this.changed = changed
 
@@ -100,7 +101,7 @@ export class BackgroundSession {
     this.command = { ...this.command, lastLine }
 
     if (this.published) {
-      this.changed(this.command)
+      this.changed(this.command, 'Output')
     }
   }
 
@@ -118,7 +119,7 @@ export class BackgroundSession {
     process.kill()
 
     if (this.published) {
-      this.changed(this.command)
+      this.changed(this.command, 'Summary')
     }
   }
 
@@ -130,14 +131,14 @@ export class BackgroundSession {
     }
 
     if (this.published) {
-      this.changed(this.command)
+      this.changed(this.command, 'Summary')
     }
   }
 
   publish(): BackgroundCommand {
     this.published = true
 
-    this.changed(this.command)
+    this.changed(this.command, 'Summary')
 
     return this.command
   }
@@ -171,11 +172,25 @@ export const makeBackgroundCommands = (
   byThread: ReadonlyMap<ThreadId, ThreadSessions>,
   clock: Clock.Clock,
 ) => {
-  const listeners = new Map<Listener, View>()
+  const listeners = new Map<Listener, WebTarget | undefined>()
   const exits = new Map<ThreadId, Map<number, PendingExit>>()
 
-  const notify: Listener = (threadId, id, command) => {
-    for (const listener of listeners.keys()) {
+  const notify = (
+    threadId: ThreadId,
+    id: number,
+    command: BackgroundCommand | undefined,
+    change: Change = 'Summary',
+  ) => {
+    for (const [listener, target] of listeners) {
+      if (target) {
+        const matches =
+          target.commandId === undefined ? change === 'Summary' : target.commandId === id
+
+        if (target.threadId !== threadId || !matches) {
+          continue
+        }
+      }
+
       listener(threadId, id, command)
     }
   }
@@ -198,7 +213,7 @@ export const makeBackgroundCommands = (
     }
 
     return Result.succeed(
-      new BackgroundSession(id, args, clock, (command) => {
+      new BackgroundSession(id, args, clock, (command, change) => {
         if (byThread.get(threadId) !== sessions || !sessions.has(id)) {
           return
         }
@@ -211,7 +226,7 @@ export const makeBackgroundCommands = (
           }
         }
 
-        notify(threadId, id, command)
+        notify(threadId, id, command, change)
       }),
     )
   }
@@ -296,8 +311,8 @@ export const makeBackgroundCommands = (
       if (job.command.finishedAt === undefined) {
         background.stop(threadId, id)
       } else {
-        for (const [listener, view] of listeners) {
-          if (view === 'Web') {
+        for (const [listener, target] of listeners) {
+          if (target?.threadId === threadId && target.commandId === undefined) {
             listener(threadId, id, undefined)
           }
         }
@@ -330,8 +345,8 @@ export const makeBackgroundCommands = (
         record.acknowledged = true
       }
     },
-    subscribe: (listener, view = 'Session') => {
-      listeners.set(listener, view)
+    subscribe: (listener, target) => {
+      listeners.set(listener, target)
 
       return () => listeners.delete(listener)
     },

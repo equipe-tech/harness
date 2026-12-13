@@ -34,11 +34,10 @@ const watch = <A>(
         pending.has('Interactive') ? 0n : budget.remaining(),
       )
 
-      const unsubscribe = commands.subscribe((thread, key, command) => {
-        if (thread === id && (target === undefined || key === target)) {
-          inbox.wake(command?.status === 'running' ? 'Text' : 'Interactive')
-        }
-      }, 'Web')
+      const unsubscribe = commands.subscribe(
+        (_, __, command) => inbox.wake(command?.status === 'running' ? 'Text' : 'Interactive'),
+        { threadId: id, commandId: target },
+      )
 
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
 
