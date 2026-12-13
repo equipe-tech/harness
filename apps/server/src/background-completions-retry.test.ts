@@ -6,7 +6,7 @@ import { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Array as Arr, Context, Effect, Layer, Queue } from 'effect'
+import { Array as Arr, Context, Deferred, Effect, Layer, Queue } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeBackgroundCompletions } from './background-completions.ts'
@@ -46,18 +46,29 @@ test('delivers an exit and follow-up once after four failed writes without delay
 
       const sessions = yield* CommandSessions
       const resumed = yield* Queue.unbounded<ThreadId>()
+      const release = yield* Deferred.make<void>()
+      const secondExit = yield* Deferred.make<number>()
+
+      sessions.background.subscribe((thread, key, command) => {
+        if (thread === id && command?.completion === 'notify' && command.finishedAt !== undefined) {
+          Deferred.doneUnsafe(secondExit, Effect.succeed(key))
+        }
+      })
 
       yield* makeBackgroundCompletions(database, sessions.background, {
         owned: () => false,
-        resume: (thread) => Queue.offer(resumed, thread).pipe(Effect.asVoid),
+        resume: (thread) =>
+          Queue.offer(resumed, thread).pipe(
+            Effect.andThen(thread === id ? Deferred.await(release) : Effect.void),
+          ),
         changes: makeThreadChanges(),
       })
 
-      const start = (threadId: ThreadId) => {
+      const start = (threadId: ThreadId, completion: 'notify' | 'resume' = 'resume') => {
         const runId = RunId.make(threadId)
 
         return sessions.startBackground(
-          { command: 'true', completion: 'resume' },
+          { command: 'true', completion },
           { threadId, runId, toolCallId: ToolCallId.make('start'), workingDirectory: cwd },
           (background) =>
             store
@@ -104,6 +115,20 @@ test('delivers an exit and follow-up once after four failed writes without delay
       expect(yield* Queue.take(resumed)).toBe(id)
       expect(sessions.background.pending(id, command.id)).toBe(false)
 
+      const second = yield* start(id, 'notify')
+
+      expect(yield* Deferred.await(secondExit)).toBe(second.id)
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* TestClock.withLive(
+        pollUntil(store.read(id), (events) =>
+          events.some(
+            (event) => event._tag === 'CommandSessionClosed' && event.sessionId === second.id,
+          ),
+        ),
+      )
+
       yield* TestClock.adjust('1 minute')
 
       expect(yield* Queue.clear(resumed)).toEqual([])
@@ -116,6 +141,9 @@ test('delivers an exit and follow-up once after four failed writes without delay
           continuation: true,
           background: [{ id: command.id, status: 'completed', exitCode: 0 }],
         },
+        { _tag: 'CommandSessionOpened', sessionId: second.id },
+        { _tag: 'RunEnded' },
+        { _tag: 'CommandSessionClosed', sessionId: second.id, reason: 'Exited' },
       ])
     }).pipe(
       Effect.provide(CommandSessions.layerWithEnvironment({ SHELL: '/unsupported' })),
