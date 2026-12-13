@@ -279,6 +279,10 @@ export const runAttempt =
     Effect.gen(function* () {
       const loop = yield* AgentLoop
 
+      if (thread.archivedAt !== null) {
+        return yield* new WorkspaceError({ reason: 'Archived' })
+      }
+
       if (current._tag === 'Continuation') {
         yield* Deferred.succeed(current.started, undefined)
 
@@ -288,10 +292,6 @@ export const runAttempt =
       }
 
       const { request, accepted, account } = current
-
-      if (thread.archivedAt !== null) {
-        return yield* new WorkspaceError({ reason: 'Archived' })
-      }
 
       const prior = yield* savedReceipt(database, request)
 

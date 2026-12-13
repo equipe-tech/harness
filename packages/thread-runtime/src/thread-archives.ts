@@ -1,5 +1,6 @@
 import { sep } from 'node:path'
 
+import { withdrawBackgroundInputs } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
@@ -56,6 +57,7 @@ export const migrateThreadArchives = (sql: SqlClient.SqlClient, archivedColumn: 
 
 export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
   const { ensureEditable } = storedThreadSettings(sql)
+  const withdraw = withdrawBackgroundInputs(sql)
 
   const members = (id: ThreadId) =>
     sql<{ readonly id: ThreadId }>`
@@ -103,10 +105,13 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
           Effect.gen(function* () {
             yield* Effect.forEach(yield* members(id), ensureEditable, { discard: true })
 
-            yield* sql`
+            const archived = yield* sql<{ readonly id: ThreadId }>`
               UPDATE threads SET archived_at = ${at}
               WHERE (id = ${id} OR coordinator = ${id}) AND archived_at IS NULL
+              RETURNING id
             `
+
+            yield* withdraw(archived.map((member) => member.id))
           }),
         )
         .pipe(

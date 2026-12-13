@@ -259,26 +259,74 @@ export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inp
     Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
   )
 
+const eventWriter = (sql: SqlClient.SqlClient) => {
+  const insert = SqlSchema.findOne({
+    Request: Schema.Struct({
+      threadId: ThreadId,
+      payload: EventPayload,
+      recordedAt: Schema.Natural,
+    }),
+    Result: Schema.Struct({ sequence: ThreadSequence }),
+    execute: ({ threadId, payload, recordedAt }) => sql`
+      INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
+      SELECT ${threadId}, COALESCE(MAX(sequence), 0) + 1, ${payload}, ${recordedAt}
+      FROM thread_events WHERE thread_id = ${threadId}
+      RETURNING sequence
+    `,
+  })
+
+  return Effect.fnUntraced(function* (threadId: ThreadId, event: ThreadEventData) {
+    const recordedAt = yield* Clock.currentTimeMillis
+    const { sequence } = yield* insert({ threadId, payload: event, recordedAt })
+
+    return { ...event, sequence, recordedAt }
+  })
+}
+
+export const withdrawBackgroundInputs = (sql: SqlClient.SqlClient) => {
+  const write = eventWriter(sql)
+
+  const pending = SqlSchema.findAll({
+    Request: Schema.Array(ThreadId),
+    Result: Schema.Struct({ threadId: ThreadId, inputId: InputId }),
+    execute: (ids) => sql`
+      SELECT thread_id AS threadId, json_extract(payload, '$.inputId') AS inputId
+      FROM thread_events queued INDEXED BY thread_events_input_receipt
+      WHERE thread_id IN ${sql.in(ids)} AND ${receiptEvent(sql)}
+        AND json_extract(payload, '$._tag') = 'InputQueued'
+        AND json_extract(payload, '$.delivery') = 'FollowUp'
+        AND json_type(payload, '$.background') IN ('true', 'array')
+        AND NOT EXISTS (
+          SELECT 1 FROM thread_events settled
+          WHERE settled.thread_id = queued.thread_id AND settled.sequence > queued.sequence
+            AND json_extract(settled.payload, '$._tag') IN ('InputAccepted', 'InputWithdrawn')
+            AND json_extract(settled.payload, '$.inputId') = json_extract(queued.payload, '$.inputId')
+        )
+      ORDER BY sequence
+    `,
+  })
+
+  return Effect.fnUntraced(function* (ids: ReadonlyArray<ThreadId>) {
+    const receipts = yield* sql`
+      SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_input_receipt'
+    `
+
+    if (receipts.length === 0 || ids.length === 0) {
+      return
+    }
+
+    for (const { threadId, inputId } of yield* pending(ids)) {
+      yield* write(threadId, { _tag: 'InputWithdrawn', inputId })
+    }
+  })
+}
+
 const sqliteStore = (filename: string) =>
   Layer.effect(
     ThreadStore,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-
-      const insert = SqlSchema.findOne({
-        Request: Schema.Struct({
-          threadId: ThreadId,
-          payload: EventPayload,
-          recordedAt: Schema.Natural,
-        }),
-        Result: Schema.Struct({ sequence: ThreadSequence }),
-        execute: ({ threadId, payload, recordedAt }) => sql`
-          INSERT INTO thread_events (thread_id, sequence, payload, recorded_at)
-          SELECT ${threadId}, COALESCE(MAX(sequence), 0) + 1, ${payload}, ${recordedAt}
-          FROM thread_events WHERE thread_id = ${threadId}
-          RETURNING sequence
-        `,
-      })
+      const write = eventWriter(sql)
 
       const select = SqlSchema.findAll({
         Request: ThreadId,
@@ -287,13 +335,6 @@ const sqliteStore = (filename: string) =>
           SELECT sequence, payload, recorded_at AS recordedAt
           FROM thread_events WHERE thread_id = ${threadId} ORDER BY sequence
         `,
-      })
-
-      const write = Effect.fnUntraced(function* (threadId: ThreadId, event: ThreadEventData) {
-        const recordedAt = yield* Clock.currentTimeMillis
-        const { sequence } = yield* insert({ threadId, payload: event, recordedAt })
-
-        return { ...event, sequence, recordedAt }
       })
 
       const commit = <A, E>(threadId: ThreadId, eventCount: number, effect: Effect.Effect<A, E>) =>
