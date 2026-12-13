@@ -412,7 +412,7 @@ export const threadExecutionLayer = <E>(
 
       const completions = yield* makeBackgroundCompletions(database, environment.background, {
         owned: (id) => attempts.has(id) || owners.has(id),
-        resume,
+        submit,
         changes,
       })
 

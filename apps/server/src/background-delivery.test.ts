@@ -19,7 +19,7 @@ const heldThread = Effect.gen(function* () {
 
   const delivery = yield* makeBackgroundCompletions(database, sessions.background, {
     owned: () => owned,
-    resume: (thread) => Queue.offer(resumed, thread).pipe(Effect.asVoid),
+    submit: ({ id: thread }) => Queue.offer(resumed, thread).pipe(Effect.asVoid),
     changes: makeThreadChanges(),
   })
 

@@ -3,14 +3,23 @@ import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  withThreadLock,
+} from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Array as Arr, Context, Deferred, Effect, Layer, Queue } from 'effect'
+import { Array as Arr, Context, Deferred, Effect, FileSystem, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import {
+  assistantText,
+  responseEnded,
+  scriptedProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
-import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 
 const nextRetry = TestClock.testClockWith((clock) =>
@@ -51,7 +60,7 @@ test('delivers an exit and follow-up once after four failed writes without delay
 
       yield* makeBackgroundCompletions(database, sessions.background, {
         owned: () => false,
-        resume: (thread) =>
+        submit: ({ id: thread }) =>
           Queue.offer(resumed, thread).pipe(
             Effect.andThen(thread === id ? Deferred.await(release) : Effect.void),
           ),
@@ -147,6 +156,106 @@ test('delivers an exit and follow-up once after four failed writes without delay
         { _tag: 'RunEnded' },
         { _tag: 'CommandSessionClosed', sessionId: second.id, reason: 'Exited' },
       ])
+    }).pipe(
+      Effect.provide(CommandSessions.layerWithEnvironment({ SHELL: '/unsupported' })),
+      Effect.provide(TestClock.layer()),
+    ),
+  ))
+
+test('retries a busy start with the saved input until the loop accepts it exactly once', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, id, fs } = yield* threadProject
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+      const sessions = yield* CommandSessions
+
+      const provider = scriptedProvider([
+        () => Stream.make(assistantText('Done.'), responseEnded()),
+      ])
+
+      const execution = yield* TestClock.withLive(serve(database, provider))
+      const runId = RunId.make('origin')
+      const tries: Array<InputId> = []
+      const accepted = yield* Deferred.make<InputId>()
+      const blocked = yield* Deferred.make<string>()
+
+      yield* makeBackgroundCompletions(database, sessions.background, {
+        owned: () => false,
+        changes: makeThreadChanges(),
+        submit: (request) =>
+          Effect.gen(function* () {
+            tries.push(request.inputId)
+
+            const send = execution.submit(request)
+
+            if (tries.length === 1) {
+              const result = yield* withThreadLock(database, id, Effect.result(send)).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+                Effect.orDie,
+              )
+
+              if (result._tag === 'Failure') {
+                yield* Deferred.succeed(blocked, result.failure.reason)
+              }
+
+              return yield* Effect.fromResult(result)
+            }
+
+            const receipt = yield* send
+
+            yield* Deferred.succeed(accepted, receipt)
+
+            return receipt
+          }),
+      })
+
+      const command = yield* sessions.startBackground(
+        { command: 'true', completion: 'resume' },
+        { threadId: id, runId, toolCallId: ToolCallId.make('start'), workingDirectory: cwd },
+        (background) =>
+          store
+            .appendBatch(id, [
+              { _tag: 'CommandSessionOpened', sessionId: background.id, runId, background },
+              { _tag: 'RunEnded', runId },
+            ])
+            .pipe(Effect.orDie, Effect.asVoid),
+      )
+
+      const retry = yield* nextRetry
+      const queued = (yield* store.read(id)).find((event) => event._tag === 'InputQueued')
+
+      if (!queued) {
+        throw new Error('Missing committed follow-up')
+      }
+
+      expect(yield* Deferred.await(blocked)).toBe('Busy')
+
+      expect(tries).toEqual([queued.inputId])
+
+      yield* TestClock.setTime(retry)
+
+      expect(yield* Deferred.await(accepted)).toBe(queued.inputId)
+
+      const saved = yield* TestClock.withLive(
+        pollUntil(
+          store.read(id),
+          (events) => events.filter((event) => event._tag === 'RunEnded').length === 2,
+        ),
+      )
+
+      expect(tries).toEqual([queued.inputId, queued.inputId])
+
+      expect(saved.filter((event) => event._tag === 'CommandSessionClosed')).toMatchObject([
+        { sessionId: command.id, reason: 'Exited' },
+      ])
+
+      expect(saved.filter((event) => event._tag === 'InputQueued')).toHaveLength(1)
+
+      expect(saved.filter((event) => event._tag === 'InputAccepted')).toMatchObject([
+        { inputId: queued.inputId },
+      ])
+
+      expect(provider.requests).toHaveLength(1)
     }).pipe(
       Effect.provide(CommandSessions.layerWithEnvironment({ SHELL: '/unsupported' })),
       Effect.provide(TestClock.layer()),

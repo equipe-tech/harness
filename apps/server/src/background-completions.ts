@@ -5,6 +5,7 @@ import type { BackgroundCommand } from '@harness/contracts/background-command'
 import { InputId } from '@harness/contracts/ids'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { openCommandSessions } from '@harness/tools/command-session-closure'
 import type { CommandSessions } from '@harness/tools/command-sessions'
@@ -19,7 +20,7 @@ type ExitRecord = Omit<BackgroundCommand, 'command' | 'lastLine'>
 
 type Delivery = {
   readonly owned: (id: ThreadId) => boolean
-  readonly resume: (id: ThreadId) => Effect.Effect<void>
+  readonly submit: (request: SubmitThreadInput) => Effect.Effect<unknown, WorkspaceError>
   readonly changes: ThreadChanges
 }
 
@@ -33,7 +34,7 @@ const report = ({ id, status, exitCode }: ExitRecord): Reports =>
     ? [{ id, status, ...(exitCode !== undefined && { exitCode }) }]
     : []
 
-const continuation = (reports: Reports): ThreadEventData => ({
+const continuation = (reports: Reports): Extract<ThreadEventData, { _tag: 'InputQueued' }> => ({
   _tag: 'InputQueued',
   inputId: InputId.make(crypto.randomUUID()),
   text: '',
@@ -136,11 +137,15 @@ const completionBatch = (
     }
   }
 
-  if (reports.length > 0) {
-    batch.push(continuation(reports))
+  if (reports.length === 0) {
+    return { batch, done, inputId: undefined }
   }
 
-  return { batch, done, resumes: reports.length > 0 }
+  const followUp = continuation(reports)
+
+  batch.push(followUp)
+
+  return { batch, done, inputId: followUp.inputId }
 }
 
 export const makeBackgroundCompletions = (
@@ -175,7 +180,7 @@ export const makeBackgroundCompletions = (
         if (Option.isNone(thread) || thread.value.archivedAt !== null) {
           commands.delivered(id, Array.from(pending.get(id)?.keys() ?? []))
 
-          return false
+          return undefined
         }
 
         const store = yield* ThreadStore
@@ -183,10 +188,10 @@ export const makeBackgroundCompletions = (
         const exits = pending.get(id)
 
         if (!exits || delivery.owned(id)) {
-          return false
+          return undefined
         }
 
-        const { batch, done, resumes } = completionBatch(
+        const { batch, done, inputId } = completionBatch(
           commands,
           id,
           exits,
@@ -202,8 +207,13 @@ export const makeBackgroundCompletions = (
 
         commands.delivered(id, done)
 
-        return resumes
+        return inputId
       }).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+    const backoff = Schedule.min([
+      Schedule.exponential('100 millis'),
+      Schedule.spaced('30 seconds'),
+    ])
 
     const deliver = Effect.fnUntraced(function* (id: ThreadId) {
       queued.delete(id)
@@ -212,15 +222,20 @@ export const makeBackgroundCompletions = (
         return
       }
 
-      if (yield* withThreadLock(database, id, commit(id))) {
-        yield* delivery.resume(id)
+      const inputId = yield* withThreadLock(database, id, commit(id))
+
+      if (inputId !== undefined) {
+        yield* delivery.submit({ id, inputId, text: '', continuation: true }).pipe(
+          Effect.retry({
+            while: ({ reason }) => reason === 'Busy' || reason === 'Unavailable',
+            schedule: backoff,
+          }),
+          Effect.catch(({ reason }) =>
+            Effect.logWarning('Background follow-up was not accepted.', { id, reason }),
+          ),
+        )
       }
     })
-
-    const backoff = Schedule.min([
-      Schedule.exponential('100 millis'),
-      Schedule.spaced('30 seconds'),
-    ])
 
     yield* Effect.gen(function* () {
       const id = yield* Queue.take(queue)
