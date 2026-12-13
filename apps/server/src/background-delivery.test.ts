@@ -137,3 +137,31 @@ test('delivers an awaited exit even after twenty newer results evict its log', (
       expect((yield* sessions.sessionIds(id)).has(first)).toBe(false)
     }).pipe(Effect.provide(layer)),
   ))
+
+test('a failed latest run blocks a successful origin from resuming', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, start, store, release } = yield* heldThread
+      const runId = RunId.make('success')
+      const key = yield* start(runId, 'resume')
+
+      yield* store.appendBatch(id, [
+        { _tag: 'RunEnded', runId },
+        {
+          _tag: 'RunEnded',
+          runId: RunId.make('later'),
+          failure: { reason: 'ThreadStoreFailed', message: 'failed' },
+        },
+      ])
+
+      release()
+
+      const history = yield* pollUntil(store.read(id), (events) =>
+        events.some((event) => event._tag === 'CommandSessionClosed'),
+      )
+
+      expect(history.slice(3)).toMatchObject([
+        { _tag: 'CommandSessionClosed', sessionId: key, runId, reason: 'Exited' },
+      ])
+    }).pipe(Effect.provide(layer)),
+  ))
