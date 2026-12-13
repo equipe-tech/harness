@@ -268,6 +268,53 @@ test('opens commands from Overview in a closable tab without enabling deletion i
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('stays in Overview after the open command disappears and returns', async () => {
+  const tests = { ...build, id: 42, name: 'Tests' }
+  const openBuild = commandButton('View log for Build (#17)')
+  const output = HtmlLocator.role('region', { name: 'Command output' })
+  const overview = HtmlLocator.role('button', { name: 'Overview' })
+
+  await Effect.gen(function* () {
+    const commands = yield* Queue.unbounded<ReadonlyArray<BackgroundCommand>>()
+
+    yield* Queue.offer(commands, [build, tests])
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        background: {
+          commands: () => Stream.fromQueue(commands),
+          log: () => liveValue({ output: 'Bundling', truncated: false }),
+        },
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Open the workers panel' }))
+
+    yield* play.click(openBuild)
+
+    yield* play.expect(output).toHaveText('Bundling')
+
+    yield* Queue.offer(commands, [tests])
+
+    yield* play.expect(overview).toHaveAttribute('aria-pressed', 'true')
+
+    yield* play.expect(HtmlLocator.role('button', { name: 'Close the workers panel' })).toExist()
+
+    yield* play.expect(commandButton('View log for Tests (#42)')).toExist()
+
+    yield* play.expect(output).toBeAbsent()
+
+    yield* play.expect(openBuild).toBeAbsent()
+
+    yield* Queue.offer(commands, [build, tests])
+
+    yield* play.expect(openBuild).toExist()
+
+    yield* play.expect(HtmlLocator.role('button', { name: 'Close command tab' })).toBeAbsent()
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('deletes only the selected command, retaining pending state until live removal', async () => {
   const waiting: BackgroundCommand = { ...build, id: 32, name: 'Tests', completion: 'resume' }
   const stopping: BackgroundCommand = { ...build, id: 33, status: 'stopping' }
