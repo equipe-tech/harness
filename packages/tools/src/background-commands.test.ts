@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolFailure } from '@harness/agent-loop/tool-registry'
+import { ToolFailure, ToolRegistry } from '@harness/agent-loop/tool-registry'
 import { BackgroundCommand } from '@harness/contracts/background-command'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Clock, Deferred, Effect, Fiber, FileSystem, Layer, Option, Result, Schema } from 'effect'
@@ -454,13 +454,23 @@ test('a fractional timeout releases the checkout on exit and retains a resumable
   expect(releases).toBe(1)
 })
 
-test('keeps twenty finished snapshots without evicting an active command', () =>
+test('keeps twenty finished snapshots and identifies expired logs only in their own thread', () =>
   run(
     Effect.gen(function* () {
       const sessions = yield* CommandSessions
       const { background } = sessions
+      const store = yield* ThreadStore
+      const tools = ToolRegistry.make(yield* makeCommandTools)
+      const tool = Option.getOrThrow(tools.get('background_command'))
+      const detach = background.trackExits(() => undefined)
       const live = yield* sessions.startBackground(blocked, context, record)
-      const start = sessions.startBackground({ command: 'printf ok' }, context, record)
+
+      const start = sessions.startBackground(
+        { command: 'printf ok', completion: 'resume' },
+        context,
+        record,
+      )
+
       const first = yield* start
 
       yield* finished(sessions, first.id)
@@ -471,12 +481,48 @@ test('keeps twenty finished snapshots without evicting an active command', () =>
 
       expect(background.log(threadId, first.id)).toBeUndefined()
 
+      const output = yield* tool.prepare({ action: 'output', id: first.id })
+      const expired = `The log for background command ID ${first.id} has expired.`
+
+      expect((yield* Effect.flip(output.run(context))).message).toBe(expired)
+      expect(background.pending(threadId, first.id)).toBe(true)
+
+      const exit = {
+        _tag: 'CommandSessionClosed',
+        sessionId: first.id,
+        runId: context.runId,
+        reason: 'Exited',
+      } as const
+
+      yield* store.append(threadId, {
+        ...exit,
+        background: {
+          name: first.name,
+          completion: 'resume',
+          status: 'completed',
+          finishedAt: 1,
+          exitCode: 0,
+        },
+      })
+
+      background.delivered(threadId, [first.id])
+
+      detach()
+
+      expect((yield* Effect.flip(output.run(context))).message).toBe(expired)
+
+      yield* store.append(other, exit)
+
+      expect((yield* Effect.flip(output.run({ ...context, threadId: other }))).message).toBe(
+        `Unknown background command ID ${first.id}.`,
+      )
+
       expect(yield* sessions.sessionIds(threadId)).toEqual(
         new Set([live.id, ...retained.map(({ id }) => id)]),
       )
 
       expect(background.list(threadId)).toContainEqual(live)
-    }),
+    }).pipe(Effect.provide(ThreadStore.sqlite(':memory:'))),
   ))
 
 test('does not expose shell text in generated names or split Unicode in live line previews', () =>

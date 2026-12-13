@@ -30,7 +30,7 @@ const cancellationNote = (sessions: ReadonlyArray<number>) =>
 export const continuationNote = (input: Extract<ThreadEvent, { _tag: 'InputQueued' }>) =>
   input.background
     ? [
-        'Background work finished. Use background_command with action "output" and the command ID to inspect results.',
+        'Background work finished. Outcomes are saved, but logs can expire. To read a retained log, use background_command with action "output" and the command ID.',
         ...(input.background === true
           ? []
           : input.background.map(

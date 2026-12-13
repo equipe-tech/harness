@@ -229,7 +229,7 @@ test('delivers a background exit once after the browser reads and dismisses the 
 
       expect(provider.requestAt(2).messages.at(-1)).toMatchObject({
         _tag: 'RunNote',
-        text: `Background work finished. Use background_command with action "output" and the command ID to inspect results.\n#${command.id}: error (exit 7)`,
+        text: `Background work finished. Outcomes are saved, but logs can expire. To read a retained log, use background_command with action "output" and the command ID.\n#${command.id}: error (exit 7)`,
       })
 
       expect(events.filter((event) => event._tag === 'CommandSessionClosed')).toHaveLength(1)

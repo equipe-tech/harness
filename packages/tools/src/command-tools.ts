@@ -6,6 +6,7 @@ import {
   BackgroundCompletion,
   BackgroundLog,
 } from '@harness/contracts/background-command'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Schema } from 'effect'
 
@@ -207,6 +208,30 @@ export const makeCommandTools = Effect.gen(function* () {
 
   const background = sessions.background
 
+  const hasBackgroundExit = Effect.fnUntraced(function* (threadId: ThreadId, id: number) {
+    if (background.exits.get(threadId)?.has(id)) {
+      return true
+    }
+
+    const events = yield* store
+      .read(threadId)
+      .pipe(
+        Effect.mapError(() => new ToolFailure({ message: 'Could not read the thread events.' })),
+      )
+
+    const session = events.findLast(
+      (event) =>
+        (event._tag === 'CommandSessionOpened' || event._tag === 'CommandSessionClosed') &&
+        event.sessionId === id,
+    )
+
+    return (
+      session?._tag === 'CommandSessionClosed' &&
+      session.reason === 'Exited' &&
+      session.background !== undefined
+    )
+  })
+
   const backgroundCommand = defineTool({
     name: 'background_command',
     description:
@@ -250,6 +275,12 @@ export const makeCommandTools = Effect.gen(function* () {
           const log = background.log(threadId, id)
 
           if (!command || !log) {
+            if (yield* hasBackgroundExit(threadId, id)) {
+              return yield* new ToolFailure({
+                message: `The log for background command ID ${id} has expired.`,
+              })
+            }
+
             return yield* unknown
           }
 
