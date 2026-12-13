@@ -5,10 +5,12 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { BackgroundCommand } from '@harness/contracts/background-command'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, FileSystem, Layer, Option, Schema } from 'effect'
+import { Clock, Deferred, Effect, Fiber, FileSystem, Layer, Option, Result, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { makeBackgroundCommands } from './background-commands.ts'
 import { appendBackgroundLog } from './command-output.ts'
+import type { ThreadSessions } from './command-session.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
 
@@ -373,25 +375,84 @@ test('dismissal stops only the matching command and hides it from the web only a
     }),
   ))
 
-test('a fractional timeout reports the process exit as an error rather than a user stop', () =>
-  run(
+test.each([
+  { reason: 'user stop', timeout: undefined, status: 'stopped', pending: false },
+  { reason: 'timeout', timeout: 0.5, status: 'error', pending: true },
+])(
+  'keeps a $reason classified as $status when output collection fails',
+  ({ timeout, status, pending }) => {
+    const id = 1
+    const sessions: ThreadSessions = new Map()
+    const clock = Effect.runSync(Clock.Clock)
+    const { background, create } = makeBackgroundCommands(new Map([[threadId, sessions]]), clock)
+    const output = Result.getOrThrow(create(threadId, id, blocked, sessions))
+    const result = Result.fail(new ToolFailure({ message: 'read failure' }))
+
+    output.stop(
+      {
+        pid: 1,
+        hasExited: () => false,
+        kill: () => undefined,
+        exited: Promise.resolve({ _tag: 'Signal', signal: 9 }),
+        resourceUsage: () => undefined,
+        write: () => undefined,
+      },
+      timeout,
+    )
+
+    sessions.set(id, {
+      id,
+      output,
+      ended: Deferred.makeUnsafe(),
+      state: { _tag: 'Exited', result },
+    })
+
+    output.finish(result)
+
+    output.publish()
+
+    expect(background.list(threadId)).toMatchObject([{ status, diagnostic: 'read failure' }])
+    expect(background.pending(threadId, id)).toBe(pending)
+  },
+)
+
+test('a fractional timeout releases the checkout on exit and retains a resumable error', async () => {
+  let releases = 0
+
+  await run(
     Effect.gen(function* () {
       const sessions = yield* CommandSessions
       const { id } = yield* sessions.startBackground({ ...blocked, timeout: 0.5 }, context, record)
+      const checkout = sessions.withIdleCheckout(context.workingDirectory, Effect.succeed('idle'))
 
       yield* TestClock.adjust(499)
 
       expect(sessions.background.list(threadId)).toMatchObject([{ status: 'running' }])
+      expect(yield* checkout).toEqual(Option.none())
+      expect(releases).toBe(0)
 
       yield* TestClock.adjust(1)
 
-      expect(yield* finished(sessions, id)).toMatchObject({
+      const result = yield* finished(sessions, id)
+
+      expect(result).toMatchObject({
         status: 'error',
         diagnostic: expect.stringContaining('0.5'),
         exitCode: 137,
       })
+
+      expect(yield* checkout).toEqual(Option.some('idle'))
+      expect(releases).toBe(1)
+      expect(sessions.background.list(threadId)).toEqual([result])
+      expect(sessions.background.pending(threadId, id)).toBe(true)
     }).pipe(Effect.provide(TestClock.layer())),
-  ))
+    () => {
+      releases += 1
+    },
+  )
+
+  expect(releases).toBe(1)
+})
 
 test('keeps twenty finished snapshots without evicting an active command', () =>
   run(

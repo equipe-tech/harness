@@ -49,14 +49,16 @@ const outcome = (
   result: Result.Result<CommandExit, ToolFailure>,
   command: BackgroundCommand,
 ): Pick<BackgroundCommand, 'status' | 'exitCode' | 'diagnostic'> => {
+  const failureStatus = command.status === 'stopping' && !command.diagnostic ? 'stopped' : 'error'
+
   if (Result.isFailure(result)) {
-    return { status: 'error', diagnostic: result.failure.message }
+    return { status: failureStatus, diagnostic: result.failure.message }
   }
 
   const code = exitCode(result.success)
 
   if (command.status === 'stopping') {
-    return { status: command.diagnostic ? 'error' : 'stopped', exitCode: code }
+    return { status: failureStatus, exitCode: code }
   }
 
   return { status: code === 0 ? 'completed' : 'error', exitCode: code }
