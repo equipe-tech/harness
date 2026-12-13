@@ -36,6 +36,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 
+import { makeBackgroundCompletions } from './background-completions.ts'
 import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { threadAttachments } from './thread-attachments.ts'
@@ -72,6 +73,7 @@ export class ThreadExecution extends Context.Service<
   ThreadExecution,
   ReturnType<typeof threadAttachments> & {
     readonly changes: ThreadChanges
+    readonly background?: CommandSessions['Service']['background']
     readonly checkout: CheckoutAccess
     readonly tail: (id: ThreadId) => ThreadTail | undefined
     readonly submit: (
@@ -173,6 +175,8 @@ export const threadExecutionLayer = <E>(
         outputs.ownershipChanged(id, attempts.has(id))
 
         changes.publish(id, 'Durable')
+
+        completions.wake(id)
       }
 
       const environment = yield* makeThreadEnvironment(database, providers, observe, renameBranch)
@@ -406,6 +410,12 @@ export const threadExecutionLayer = <E>(
         ownershipChanged,
       })
 
+      const completions = yield* makeBackgroundCompletions(database, environment.background, {
+        owned: (id) => attempts.has(id) || owners.has(id),
+        submit,
+        changes,
+      })
+
       const tasks = yield* makeDelegatedTasks(database, catalogLayer, {
         submit: (request, account) =>
           Effect.map(submit(request, account), ({ inputId }) => inputId),
@@ -449,6 +459,7 @@ export const threadExecutionLayer = <E>(
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
         checkout: environment.checkout,
+        background: environment.background,
         changes,
         tail: outputs.tail,
         submit: (request, mentions) =>

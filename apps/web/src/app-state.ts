@@ -15,6 +15,8 @@ import { Preferences } from './settings/preferences.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
 import { ImageKey, PickedImages } from './workspace/attachment-draft.ts'
+import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
+import type { CommandList } from './workspace/background-commands.ts'
 import { SidebarView } from './workspace/components/Sidebar.ts'
 import {
   ArchiveChange,
@@ -150,6 +152,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   FailedDelete: { id: ThreadId, reason: WorkspaceError.fields.reason },
   ClosedDeletion: {},
   ToggledWorkerTray: {},
+  ToggledCommandTray: {},
+  ReceivedCommands: CommandSnapshot.fields,
+  RetriedCommands: {},
+  RequestedCommandDeletion: { id: ThreadId, target: CommandTarget },
+  FailedCommandDeletion: { id: ThreadId, target: CommandTarget, request: Schema.Natural },
+  OpenedCommand: { target: CommandTarget },
+  ClosedCommandTab: {},
   OpenedWorker: { id: ThreadId },
   OpenedWorkerOverview: {},
   ClosedWorkerTab: {},
@@ -226,6 +235,10 @@ export const AppModel = Schema.Struct({
   archiveNotice: Schema.NullOr(ArchiveNotice),
   threadOptions: Schema.Boolean,
   deletion: Schema.NullOr(DeletionPrompt),
+  commandList: Schema.NullOr(CommandSnapshot),
+  commandRemovals: Schema.Array(CommandRemoval),
+  commandAttempt: Schema.Natural,
+  commandRequest: Schema.Natural,
   workerPanel: WorkerPanel,
   overlaidPanel: Schema.Boolean,
   overlaidSidebar: Schema.Boolean,
@@ -239,6 +252,14 @@ export const AppModel = Schema.Struct({
 })
 
 export type AppModel = typeof AppModel.Type
+
+export const commandListFor = (
+  { commandList, commandRemovals }: AppModel,
+  id: ThreadId,
+): CommandList | null =>
+  commandList?.id === id
+    ? { ...commandList, removals: commandRemovals.filter((item) => item.threadId === id) }
+    : null
 
 export const initialModel = (
   preferences: Preferences,
@@ -281,6 +302,10 @@ export const initialModel = (
   archiveNotice: null,
   threadOptions: false,
   deletion: null,
+  commandList: null,
+  commandRemovals: [],
+  commandAttempt: 0,
+  commandRequest: 0,
   workerPanel: closedWorkerPanel,
   overlaidPanel: false,
   overlaidSidebar: false,

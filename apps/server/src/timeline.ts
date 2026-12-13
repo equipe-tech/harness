@@ -181,7 +181,14 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
         const input = queued.get(event.inputId)
 
         if (input?.continuation) {
-          pushEntry({ _tag: 'RunContinued', sequence: event.sequence }, event.recordedAt)
+          pushEntry(
+            {
+              _tag: 'RunContinued',
+              sequence: event.sequence,
+              ...(input.background && { background: true }),
+            },
+            event.recordedAt,
+          )
 
           queued.delete(event.inputId)
         } else if (input) {
@@ -274,7 +281,19 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>) => {
         tool.finishedAt = event.recordedAt
       },
       CommandSessionOpened: () => {},
-      CommandSessionClosed: () => {},
+      CommandSessionClosed: ({ sequence, background }) => {
+        if (background && background.completion !== 'silent') {
+          const { name, status, exitCode } = background
+
+          entries.push({
+            _tag: 'BackgroundFinished',
+            sequence,
+            name,
+            status,
+            ...(exitCode !== undefined && { exitCode }),
+          })
+        }
+      },
       QuestionAsked: (event) => {
         const tool = toolOf(event, event.recordedAt)
 

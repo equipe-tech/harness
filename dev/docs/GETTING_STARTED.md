@@ -68,6 +68,8 @@ Press Ctrl-C once to cancel the run. Press Ctrl-C again to exit without waiting 
 
 Run `bun run preview` to open the design preview with sample threads. Open `http://127.0.0.1:9411/` in a browser.
 
+Choose **All command states** under **background-commands** or open `http://127.0.0.1:9411/?thread=background-commands`. Click the command count beside the worker badge to open the composer tray. Open the right panel to see all commands under **Overview**, including finished ones. Select a command to open its log in a tab. The preview simulates log updates without starting processes. Delete buttons are disabled.
+
 Run `bun run dev` or `harness server` instead to open your local threads. Both start the same server, which bundles the web app on the first request. Open the pairing link that the server prints within five minutes. The link signs in one browser for 30 days, including across server restarts on the same port. To sign in again or in another browser, run `harness open` while the server runs. To sign out every browser, delete the `.session-key` file next to the database, `~/.harness/threads.sqlite.session-key` by default, and restart the server.
 
 Set `HARNESS_PORT` to change the listening port, or to `0` to let the system choose one. Set `HARNESS_DATABASE` to use a different SQLite file. By default, the server uses `~/.harness/threads.sqlite`. Set the same `HARNESS_DATABASE` for the CLI so that it finds that server.

@@ -4,7 +4,7 @@ import { resizer } from '#components/Resizer'
 
 import { openThread, workerActions } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
-import { AppMessage } from './app-state.ts'
+import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { workerPanel } from './workspace/components/Workers.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
@@ -66,6 +66,8 @@ export const workerDock = (
   return workerPanel(
     h,
     {
+      id: coordinator.id,
+      list: commandListFor(state, coordinator.id),
       workers: workersOf(workspace.value, coordinator),
       panel: state.workerPanel,
       now: state.sidebarNow,

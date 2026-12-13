@@ -65,6 +65,35 @@ test('bounds worker notices inside a single long Zen turn and includes both ends
   expect(zen.all(Locator.tag('p')).length).toBeLessThan(64)
 })
 
+test('retains saved command outcomes in Zen and distinguishes automatic resumes from user input', () => {
+  HtmlScene.start(Timeline, {
+    thread: {
+      ...worker,
+      timeline: [
+        {
+          _tag: 'BackgroundFinished',
+          sequence: 1,
+          name: 'Build',
+          status: 'completed',
+          exitCode: 0,
+        },
+        { _tag: 'BackgroundFinished', sequence: 2, name: 'Lint', status: 'error', exitCode: 2 },
+        { _tag: 'RunContinued', sequence: 3, background: true },
+      ],
+    },
+    display: 'Summary',
+  })
+    .expect(Locator.text('Build · Completed · exit 0'))
+    .toExist()
+    .props((props) => ({ ...props, display: 'Zen' }))
+    .expect(Locator.text('Lint · Error · exit 2'))
+    .toExist()
+    .expect(Locator.text('Run resumed automatically after a background command finished.'))
+    .toExist()
+    .expect(Locator.className('message-user'))
+    .toBeAbsent()
+})
+
 test('exposes pending input without presenting it as a committed user message', () => {
   const view = HtmlScene.start(Timeline, {
     thread: {

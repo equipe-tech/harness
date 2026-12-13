@@ -9,7 +9,7 @@ type Retry = Extract<WorkStep, { _tag: 'Retry' }>
 
 type NonTool = Exclude<WorkStep['_tag'], 'Tool'>
 
-const elapsedText = (milliseconds: number) => {
+export const elapsedText = (milliseconds: number) => {
   const total = Math.max(0, Math.floor(milliseconds / 1000))
   const seconds = total % 60
   const minutes = Math.floor(total / 60) % 60

@@ -8,7 +8,7 @@ export type PendingChanges = ReadonlySet<Change>
 
 type Delay = (pending: PendingChanges) => bigint
 
-const makeInbox = Effect.map(Latch.make(), (signal) => {
+export const makeInbox = Effect.map(Latch.make(), (signal) => {
   let pending = new Set<Change>()
 
   const wait = (delay: Delay) =>

@@ -7,6 +7,11 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
 
+import {
+  backgroundWatch,
+  deleteBackgroundCommand,
+  stopBackgroundCommands,
+} from './background-watch.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
@@ -58,6 +63,10 @@ export const workspaceHandlers = (live: boolean) =>
 
         return {
           GetThread: reader.GetThread,
+          DeleteBackgroundCommand: (request) =>
+            deleteBackgroundCommand(live ? execution.background : undefined, request),
+          StopBackgroundCommands: ({ id, commandIds }) =>
+            stopBackgroundCommands(live ? execution.background : undefined, id, commandIds),
           MarkThreadRead: live
             ? (request) =>
                 reader.MarkThreadRead(request).pipe(Effect.tap(changed(request.id, 'Read')))
@@ -179,6 +188,7 @@ export const workspaceHandlers = (live: boolean) =>
 
         return {
           WatchWorkspace: () => workspace,
+          ...(reader.background ?? backgroundWatch(execution.background)),
           WatchThread: ({ id }, { headers }) =>
             watchThread(
               reader,

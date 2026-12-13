@@ -2,8 +2,10 @@ import { dirname, resolve } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolContext, ToolStop, ToolStopped } from '@harness/agent-loop/tool-registry'
+import type { BackgroundCommand } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
 import {
+  Clock,
   Context,
   Deferred,
   Effect,
@@ -12,23 +14,26 @@ import {
   Option,
   RcMap,
   Result,
+  Scope,
   Semaphore,
 } from 'effect'
 
+import { makeBackgroundCommands } from './background-commands.ts'
+import type { BackgroundCommands, BackgroundStart } from './background-commands.ts'
 import { CommandOutput } from './command-output.ts'
 import { traceCommandProcess } from './command-process-span.ts'
 import type { RecordLaunch } from './command-process-span.ts'
-import { exitCode, launchCommand } from './command-process.ts'
+import { launchCommand } from './command-process.ts'
 import type { CommandExit, CommandProcess } from './command-process.ts'
 import { sessionToPrune } from './command-session-order.ts'
+import { read, terminate, unknownSession, wait, writeInput } from './command-session.ts'
+import type {
+  CommandResult,
+  CommandYieldOptions,
+  Session,
+  ThreadSessions,
+} from './command-session.ts'
 import { readVerifiedRipgrepPath } from './ripgrep-binary.ts'
-
-const defaultOutputTokens = 10_000
-
-type CommandYieldOptions = {
-  readonly yield_time_ms?: number
-  readonly max_output_tokens?: number
-}
 
 type ExecCommand = CommandYieldOptions & {
   readonly cmd: string
@@ -44,113 +49,7 @@ type WriteStdin = CommandYieldOptions & {
   readonly chars?: string
 }
 
-type CommandResult = {
-  readonly output: string
-  readonly originalTokenCount: number
-  readonly truncatedTokens: number
-  readonly wallTimeSeconds: number
-} & (
-  | { readonly _tag: 'Running'; readonly sessionId: number }
-  | { readonly _tag: 'Exited'; readonly exitCode: number }
-)
-
-type SessionState =
-  | { readonly _tag: 'Running'; readonly process: CommandProcess }
-  | { readonly _tag: 'Exited'; readonly result: Result.Result<CommandExit, ToolFailure> }
-  | { readonly _tag: 'Collected' }
-
-type Session = {
-  readonly id: number
-  readonly output: CommandOutput
-  readonly ended: Deferred.Deferred<void>
-  state: SessionState
-}
-
-type ThreadSessions = Map<number, Session>
-
-const unknownSession = (id: number) => new ToolFailure({ message: `Unknown session ID ${id}.` })
-
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
-
-const collect = (sessions: ThreadSessions, session: Session) => {
-  const previous = session.state
-
-  session.state = { _tag: 'Collected' }
-
-  sessions.delete(session.id)
-
-  Deferred.doneUnsafe(session.ended, Effect.void)
-
-  return previous
-}
-
-const terminate = (sessions: ThreadSessions, session: Session) => {
-  const previous = session.state._tag === 'Collected' ? session.state : collect(sessions, session)
-
-  if (previous._tag === 'Running') {
-    previous.process.kill()
-
-    return previous.process.exited.then(
-      () => undefined,
-      () => undefined,
-    )
-  }
-
-  return Promise.resolve()
-}
-
-const read = (
-  sessions: ThreadSessions,
-  session: Session,
-  started: number,
-  options: CommandYieldOptions,
-): Effect.Effect<CommandResult, ToolFailure> =>
-  Effect.suspend<CommandResult, ToolFailure, never>(() => {
-    const state = session.state
-
-    if (state._tag === 'Collected') {
-      return Effect.fail(unknownSession(session.id))
-    }
-
-    const output = session.output.read(options.max_output_tokens ?? defaultOutputTokens)
-    const result = { ...output, wallTimeSeconds: (performance.now() - started) / 1000 }
-
-    if (state._tag === 'Running') {
-      return Effect.succeed({ ...result, _tag: 'Running', sessionId: session.id })
-    }
-
-    collect(sessions, session)
-
-    return Result.isFailure(state.result)
-      ? Effect.fail(state.result.failure)
-      : Effect.succeed({ ...result, _tag: 'Exited', exitCode: exitCode(state.result.success) })
-  })
-
-const writeInput = (session: Session, chars: string) => {
-  if (chars === '' || session.state._tag !== 'Running') {
-    return Effect.void
-  }
-
-  const process = session.state.process
-
-  const pending = (async () => process.write(chars))().then(
-    (failure) => (failure ? Result.fail(failure) : Result.succeed(undefined)),
-    () => Result.fail(new ToolFailure({ message: `Cannot write to session ${session.id}.` })),
-  )
-
-  return Effect.promise(() => pending).pipe(Effect.flatMap(Effect.fromResult))
-}
-
-const wait = (
-  session: Session,
-  milliseconds: number,
-  stop?: ToolStop,
-  input: Effect.Effect<void, ToolFailure> = Effect.void,
-) =>
-  Effect.raceFirst(
-    input.pipe(Effect.andThen(Deferred.await(session.ended))),
-    Effect.raceFirst(Effect.sleep(milliseconds), stop?.requested ?? Effect.never),
-  )
 
 const randomSessionIdCandidate = () => {
   const bytes = new DataView(crypto.getRandomValues(new Uint8Array(6)).buffer)
@@ -161,9 +60,37 @@ const randomSessionIdCandidate = () => {
 const cannotStart = (reason: string) =>
   Effect.fail(new ToolFailure({ message: `Cannot start command: ${reason}` }))
 
+type RecordBackground = (command: BackgroundCommand) => Effect.Effect<void, ToolFailure>
+
+const discardLaunch = (sessions: ThreadSessions, session: Session) =>
+  Effect.suspend(() =>
+    session.output._tag === 'Background' && session.output.published
+      ? Effect.void
+      : Effect.promise(() => terminate(sessions, session)),
+  )
+
+const enforceTimeout = (session: Session, timeout: number) =>
+  Effect.raceFirst(
+    Deferred.await(session.ended),
+    Effect.gen(function* () {
+      yield* Effect.sleep(timeout * 1000)
+
+      if (session.output._tag === 'Background' && session.state._tag === 'Running') {
+        session.output.stop(session.state.process, timeout)
+      }
+    }),
+  )
+
 export class CommandSessions extends Context.Service<
   CommandSessions,
   {
+    readonly background: BackgroundCommands
+    readonly startBackground: (
+      args: BackgroundStart,
+      context: ToolContext,
+      record: RecordBackground,
+      stop?: ToolStop,
+    ) => Effect.Effect<BackgroundCommand, ToolFailure | ToolStopped>
     readonly exec: (
       args: ExecCommand,
       context: ToolContext,
@@ -192,6 +119,7 @@ export class CommandSessions extends Context.Service<
       Effect.gen(function* () {
         const env = { ...environment }
         const fs = yield* FileSystem.FileSystem
+        const scope = yield* Effect.scope
 
         const workingDirectory = (cwd: string) =>
           fs.stat(cwd).pipe(
@@ -216,6 +144,12 @@ export class CommandSessions extends Context.Service<
         )
 
         const byThread = new Map<ThreadId, ThreadSessions>()
+
+        const { background, create, notify, exits } = makeBackgroundCommands(
+          byThread,
+          yield* Clock.Clock,
+        )
+
         const running = new Map<CommandProcess, string>()
         const launches = yield* RcMap.make({ lookup: (_path: string) => Semaphore.make(1) })
 
@@ -240,27 +174,49 @@ export class CommandSessions extends Context.Service<
 
         const killAll = () => {
           for (const sessions of byThread.values()) {
-            for (const { state } of sessions.values()) {
+            for (const { state, output } of sessions.values()) {
               if (state._tag === 'Running') {
-                state.process.kill()
+                if (output._tag === 'Background') {
+                  output.stop(state.process)
+                } else {
+                  state.process.kill()
+                }
               }
             }
           }
         }
 
         const sessionIds = (thread: ThreadId) =>
-          Effect.sync(() => new Set(byThread.get(thread)?.keys()))
+          Effect.sync(() => {
+            const held = new Set(exits.get(thread)?.keys())
+
+            for (const { id, output } of byThread.get(thread)?.values() ?? []) {
+              if (output._tag === 'Regular' || output.published) {
+                held.add(id)
+              }
+            }
+
+            return held
+          })
 
         const closeThread = (thread: ThreadId) =>
           Effect.promise(async () => {
             const sessions = byThread.get(thread)
 
+            exits.delete(thread)
+
             if (sessions) {
+              const published = background.list(thread)
+
               byThread.delete(thread)
 
               await Promise.all(
                 Array.from(sessions.values(), (session) => terminate(sessions, session)),
               )
+
+              for (const { id } of published) {
+                notify(thread, id, undefined)
+              }
             }
           })
 
@@ -286,11 +242,13 @@ export class CommandSessions extends Context.Service<
             Effect.ensuring(forgetEmpty(context.threadId, sessions)),
           )
 
-        const exec = Effect.fnUntraced(function* (
+        const launchSession = Effect.fnUntraced(function* (
           args: ExecCommand,
           context: ToolContext,
           stop?: ToolStop,
+          job?: BackgroundStart,
         ) {
+          const callScope = yield* Effect.scope
           const root = resolve(context.workingDirectory)
           const directory = resolve(root, args.workdir ?? '.')
           const cwd = yield* workingDirectory(directory)
@@ -301,14 +259,25 @@ export class CommandSessions extends Context.Service<
               : yield* fs.realPath(root).pipe(Effect.catch((error) => cannotStart(error.message)))
 
           const launch = (record: RecordLaunch, release: (() => void) | undefined) => {
-            const output = new CommandOutput()
             const started = performance.now()
             const sessions = byThread.get(context.threadId) ?? new Map<number, Session>()
             let id: number
 
             do {
               id = randomSessionIdCandidate()
-            } while (id < 100_000 || sessions.has(id))
+            } while (id < 100_000 || sessions.has(id) || exits.get(context.threadId)?.has(id))
+
+            const prepared: Result.Result<Session['output'], ToolFailure> = job
+              ? create(context.threadId, id, job, sessions)
+              : Result.succeed(new CommandOutput())
+
+            if (Result.isFailure(prepared)) {
+              record(Result.fail(prepared.failure))
+
+              return Effect.fail(prepared.failure)
+            }
+
+            const output = prepared.success
 
             const launched = launchCommand({ ...args, cwd, ripgrepDirectory, env }, (text) =>
               output.append(text),
@@ -338,10 +307,16 @@ export class CommandSessions extends Context.Service<
             const finish = (result: Result.Result<CommandExit, ToolFailure>) => {
               running.delete(process)
 
-              release?.()
+              try {
+                if (session.state._tag === 'Running') {
+                  session.state = { _tag: 'Exited', result }
 
-              if (session.state._tag === 'Running') {
-                session.state = { _tag: 'Exited', result }
+                  if (output._tag === 'Background') {
+                    output.finish(result)
+                  }
+                }
+              } finally {
+                release?.()
 
                 Deferred.doneUnsafe(session.ended, Effect.void)
               }
@@ -355,7 +330,7 @@ export class CommandSessions extends Context.Service<
                 ),
             )
 
-            const evicted = sessionToPrune(sessions)
+            const evicted = sessionToPrune(sessions, (entry) => entry.output._tag === 'Regular')
 
             if (evicted) {
               void terminate(sessions, evicted)
@@ -364,27 +339,69 @@ export class CommandSessions extends Context.Service<
             return Effect.succeed({ sessions, session, started })
           }
 
+          const discard = ({ sessions, session }: { sessions: ThreadSessions; session: Session }) =>
+            discardLaunch(sessions, session).pipe(
+              Effect.ensuring(forgetEmpty(context.threadId, sessions)),
+            )
+
           const start = () =>
             Effect.gen(function* () {
               const release = reserveDirectory && (yield* reserveDirectory(cwd))
 
-              return yield* traceCommandProcess({ ...args, cwd }, context).pipe(
+              const launched = yield* traceCommandProcess({ ...args, cwd }, context).pipe(
                 Effect.flatMap((record) => launch(record, release)),
                 Effect.onError(() => Effect.sync(() => release?.())),
               )
+
+              if (job) {
+                yield* Scope.addFinalizer(callScope, discard(launched))
+
+                if (job.timeout !== undefined) {
+                  yield* Effect.forkIn(enforceTimeout(launched.session, job.timeout), scope, {
+                    startImmediately: true,
+                  })
+                }
+              }
+
+              return launched
             })
 
-          const commit = stop
-            ? stop.commit(start, ({ sessions, session }) =>
-                Effect.promise(() => terminate(sessions, session)).pipe(
-                  Effect.ensuring(forgetEmpty(context.threadId, sessions)),
-                ),
-              )
-            : Effect.uninterruptible(start())
+          const commit = stop ? stop.commit(start, discard) : Effect.uninterruptible(start())
 
-          const { sessions, session, started } = yield* RcMap.get(launches, checkout).pipe(
+          return yield* RcMap.get(launches, checkout).pipe(
             Effect.flatMap((gate) => gate.withPermit(commit)),
-            Effect.scoped,
+          )
+        })
+
+        const startBackground = Effect.fnUntraced(function* (
+          args: BackgroundStart,
+          context: ToolContext,
+          record: RecordBackground,
+          stop?: ToolStop,
+        ) {
+          const { session } = yield* launchSession({ cmd: args.command }, context, stop, args)
+          const output = session.output
+
+          if (output._tag !== 'Background') {
+            return yield* unknownSession(session.id)
+          }
+
+          yield* record(output.command)
+
+          if (session.state._tag === 'Collected') {
+            return yield* unknownSession(session.id)
+          }
+
+          return output.publish()
+        }, Effect.scoped)
+
+        const exec = Effect.fnUntraced(function* (
+          args: ExecCommand,
+          context: ToolContext,
+          stop?: ToolStop,
+        ) {
+          const { sessions, session, started } = yield* Effect.scoped(
+            launchSession(args, context, stop),
           )
 
           yield* wait(session, clamp(args.yield_time_ms ?? 10_000, 250, 30_000), stop)
@@ -400,7 +417,7 @@ export class CommandSessions extends Context.Service<
           const sessions = byThread.get(context.threadId)
           const session = sessions?.get(args.session_id)
 
-          if (!sessions || !session) {
+          if (!sessions || !session || session.output._tag === 'Background') {
             return yield* unknownSession(args.session_id)
           }
 
@@ -427,6 +444,8 @@ export class CommandSessions extends Context.Service<
         })
 
         return CommandSessions.of({
+          background,
+          startBackground,
           exec,
           write,
           sessionIds,

@@ -5,6 +5,7 @@ import { Command, Component } from 'effect/ui'
 import { styleLength } from '#components/StyleLength'
 
 import { appHead, changedAttention } from './app-attention.ts'
+import { commandUpdates, DeleteBackgroundCommand } from './app-background.ts'
 import {
   changedModelMenu,
   closedDrawer,
@@ -87,6 +88,7 @@ import {
   endedResize,
   movedResize,
   nudgedWidth,
+  closedCommandTab,
   openedOverview,
   openedWorker,
   startedResize,
@@ -265,11 +267,30 @@ export const AppNoDeps = AppDef.make({
     ClosedDeletion: ($) =>
       $.model.deletion?.sending === true ? $.model : $.evolve({ deletion: null }),
     ToggledWorkerTray: ($) =>
-      $.evolve({ workerPanel: (panel) => ({ ...panel, tray: !panel.tray }) }),
+      $.evolve({
+        workerPanel: (panel) => ({ ...panel, tray: panel.tray === 'Workers' ? null : 'Workers' }),
+      }),
+    ToggledCommandTray: ($) =>
+      $.evolve({
+        workerPanel: (panel) => ({ ...panel, tray: panel.tray === 'Commands' ? null : 'Commands' }),
+      }),
+    ...commandUpdates,
+    RetriedCommands: ($) => $.evolve({ commandAttempt: (attempt) => attempt + 1 }),
+    OpenedCommand: ($, { target }) =>
+      $.evolve({
+        workerPanel: (panel) => ({ ...panel, view: 'Command', open: true, command: target }),
+      }),
+    ClosedCommandTab: ($) => $.evolve({ workerPanel: closedCommandTab }),
     OpenedWorker: ($, { id }) => $.evolve({ workerPanel: (panel) => openedWorker(panel, id) }),
     OpenedWorkerOverview: ($) => $.evolve({ workerPanel: openedOverview }),
     ClosedWorkerTab: ($) =>
-      $.evolve({ workerPanel: (panel) => ({ ...panel, worker: null, overview: true }) }),
+      $.evolve({
+        workerPanel: (panel) => ({
+          ...panel,
+          worker: null,
+          view: panel.view === 'Worker' ? 'Overview' : panel.view,
+        }),
+      }),
     ToggledWorkerPanelSize: ($) =>
       $.evolve({
         workerPanel: (panel) => ({ ...panel, resize: null, maximized: !panel.maximized }),
@@ -355,6 +376,7 @@ export const App = AppNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       WatchWorkspace.layer,
+      DeleteBackgroundCommand.layer,
       GetNewChat.layer,
       GetThread.layer,
       SearchFiles.layer,

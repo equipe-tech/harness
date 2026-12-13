@@ -76,6 +76,7 @@ export const makeThreadEnvironment = <E>(
 
     return {
       checkout,
+      background: sessions.background,
       workingDirectory,
       runtime,
       withIdleCheckout: sessions.withIdleCheckout,

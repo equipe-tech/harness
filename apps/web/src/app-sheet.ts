@@ -12,6 +12,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
+import { activitySlots } from './app-activity.ts'
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
@@ -34,7 +35,7 @@ import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { threadOptions } from './workspace/components/ThreadOptions.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
-import { workerBadge, workersOpener, workerTray } from './workspace/components/Workers.ts'
+import { workersOpener } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
@@ -52,7 +53,7 @@ import {
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { archiveState } from './workspace/thread-summary.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
-import { coversCoordinator, isActiveWorker, workersOf } from './workspace/worker-panel.ts'
+import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
 import { zenProgress, zenTranscript } from './workspace/zen-timeline.ts'
 
@@ -60,6 +61,11 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   toggledTray: AppMessage.ToggledWorkerTray(),
   openedWorker: (id) => AppMessage.OpenedWorker({ id }),
   openedOverview: AppMessage.OpenedWorkerOverview(),
+  openedCommand: (target) => AppMessage.OpenedCommand({ target }),
+  closedCommand: AppMessage.ClosedCommandTab(),
+  deletedCommand: (id, target) => AppMessage.RequestedCommandDeletion({ id, target }),
+  retriedCommands: AppMessage.RetriedCommands(),
+  toggledCommands: AppMessage.ToggledCommandTray(),
   closedTab: AppMessage.ClosedWorkerTab(),
   closedPanel: AppMessage.ClosedWorkerPanel(),
   toggledMaximized: AppMessage.ToggledWorkerPanelSize(),
@@ -153,21 +159,6 @@ const newChat = (
 export const openThread = (thread: ThreadResult, selected: ThreadId | null) =>
   AsyncResult.isSuccess(thread) && thread.value.id === selected ? thread.value : undefined
 
-const noWorkerSlots = { badge: undefined, tray: undefined }
-
-const workerSlots = (h: H, workers: ReadonlyArray<ThreadSummary>, state: AppModel) => {
-  if (!workers.some(isActiveWorker)) {
-    return noWorkerSlots
-  }
-
-  return state.workerPanel.tray
-    ? {
-        badge: undefined,
-        tray: workerTray(h, workers, state.workerPanel, state.sidebarNow, workerActions),
-      }
-    : { badge: workerBadge(h, workers, workerActions), tray: undefined }
-}
-
 const visibleProgress = (thread: ThreadDetail, display: Preferences['workDisplay']) =>
   display === 'Zen'
     ? zenProgress(thread)
@@ -178,16 +169,16 @@ const composerSlots = (
   thread: ThreadDetail,
   state: AppModel,
   workers: ReadonlyArray<ThreadSummary>,
+  live: boolean,
 ) => {
-  const { badge, tray } =
-    thread.archivedAt === undefined ? workerSlots(h, workers, state) : noWorkerSlots
+  const { badge, commands, tray } = activitySlots(h, thread, workers, state, live, workerActions)
 
   const jump = JumpToLatest(h, {
     key: `latest-${thread.id}`,
     props: { progress: visibleProgress(thread, state.preferences.workDisplay) },
   })
 
-  return { above: h.div.class('composer-pills').children(jump, badge), tray }
+  return { above: h.div.class('composer-pills').children(jump, badge, commands), tray }
 }
 
 const questionArea = (
@@ -300,7 +291,7 @@ const threadArea = (
   const live = isLive(workspace)
   const archive = state.archives[data.id] ?? idleArchiveChange
 
-  const slots = composerSlots(h, data, state, mentions.workers)
+  const slots = composerSlots(h, data, state, mentions.workers, live)
 
   const question = pendingQuestion(data)
   const stop = state.stops[data.id] ?? idleStop

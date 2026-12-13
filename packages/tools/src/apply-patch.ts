@@ -11,26 +11,22 @@ import { commitPatch } from './patch-files/patch-commit.ts'
 import { maxPatchFileBytes } from './patch-files/patch-entry.ts'
 import { patchLockKeys, planPatch } from './patch-files/patch-plan.ts'
 
-const description = `Send one raw Codex patch for text files, without fences or commentary. Use absolute or working-directory-relative paths. Read files first, stay in scope and preserve unrelated changes.
+const description = `Send one raw text patch without fences or commentary. Use absolute or relative paths. Read first and preserve unrelated changes.
 
 *** Begin Patch
-*** Add File: src/new.txt
-+new file contents
-*** Update File: src/current.txt
-*** Move to: src/renamed.txt
+*** Add File: new.txt
++contents
+*** Update File: old.txt
+*** Move to: renamed.txt
 @@
- existing context
--old contents
-+new contents
+ context
+-old
++new
 *** End of File
-*** Delete File: src/obsolete.txt
+*** Delete File: obsolete.txt
 *** End Patch
 
-- Add File: prefix every content line with +, including empty lines. Use Update File to edit an existing file.
-- Delete File: provide only the header and exact path, with no body.
-- Update File: use @@ or @@ <locator> to start each chunk. Prefix context with a space, deletions with -, and insertions with +. Supply enough context to locate the change uniquely. An optional *** Move to: <path> follows the update header and still requires a chunk. Use *** End of File when the chunk must match the end of the file.
-
-Harness validates the entire patch before changing files. If it fails, read the error and check the affected files before retrying. After success, inspect the changes and run the relevant checks.`
+Add: prefix all lines with +, even blanks. Delete: path only. Update: optional Move to, then chunks starting @@ or @@ <locator>. Prefix unique context with space, deletions with -, insertions with +. End of File anchors a chunk at EOF. Check files before retrying errors and verify changes.`
 
 const patchFailure = (error: unknown) => new ToolFailure({ message: fileErrorMessage(error) })
 

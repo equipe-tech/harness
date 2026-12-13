@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./background-command": "./src/background-command.ts",
     "./github-connection": "./src/github-connection.ts",
     "./github-links": "./src/github-links.ts",
     "./github-repositories": "./src/github-repositories.ts",

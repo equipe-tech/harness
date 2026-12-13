@@ -1,3 +1,4 @@
+import type { BackgroundCommand } from '@harness/contracts/background-command'
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
@@ -8,6 +9,8 @@ import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contract
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { PendingQuestion, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Schema } from 'effect'
+
+import { backgroundClosure } from './background-completions.ts'
 
 const completed: ToolOutcome = { _tag: 'Completed', content: '' }
 
@@ -102,6 +105,35 @@ export const record = (name: string, startedAt: number) => {
       }
 
       add({ _tag: 'InputQueued', inputId, text, delivery: 'Interrupt', attachments, mentions })
+
+      add({ _tag: 'InputAccepted', inputId, runId })
+
+      return recorder
+    },
+    backgroundExit: (command: BackgroundCommand) => {
+      const closed = backgroundClosure(command, runId)
+
+      if (closed) {
+        add(closed)
+      }
+
+      return recorder
+    },
+    backgroundResume: () => {
+      const inputId = InputId.make(`${name}-input-${events.length}`)
+
+      runId = RunId.make(`${name}-run-${events.length}`)
+
+      add({
+        _tag: 'InputQueued',
+        inputId,
+        text: '',
+        delivery: 'FollowUp',
+        attachments: [],
+        mentions: [],
+        continuation: true,
+        background: true,
+      })
 
       add({ _tag: 'InputAccepted', inputId, runId })
 

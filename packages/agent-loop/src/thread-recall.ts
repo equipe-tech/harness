@@ -129,7 +129,7 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): ReadonlyArray<Re
       }
 
       return event.continuation
-        ? [{ sequence, label: 'run note', text: continuationNote }]
+        ? [{ sequence, label: 'run note', text: continuationNote(event) }]
         : [{ sequence, label: 'user input', text: inputText(event) }]
     case 'ItemCompleted':
       return itemEvent(event)

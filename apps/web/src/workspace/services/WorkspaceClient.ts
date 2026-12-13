@@ -1,3 +1,4 @@
+import type { BackgroundLog, CommandSummary } from '@harness/contracts/background-command'
 import type { GitHubSignIn } from '@harness/contracts/github-connection'
 import type { CloneProgress, CloneRepository } from '@harness/contracts/github-repositories'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -115,6 +116,16 @@ export class WorkspaceWatch extends Context.Service<
   Stream.Stream<Workspace, WorkspaceError>
 >()('web/WorkspaceWatch') {}
 
+export class BackgroundWatch extends Context.Service<
+  BackgroundWatch,
+  {
+    readonly commands: (
+      id: ThreadId,
+    ) => Stream.Stream<ReadonlyArray<CommandSummary>, WorkspaceError>
+    readonly log: (id: ThreadId, commandId: number) => Stream.Stream<BackgroundLog, WorkspaceError>
+  }
+>()('web/BackgroundWatch') {}
+
 export class AccountSignInStream extends Context.Service<
   AccountSignInStream,
   (provider: ProviderName) => Stream.Stream<AccountSignIn, WorkspaceError>
@@ -182,6 +193,12 @@ export const workspaceWatches = (
     )
 
   return Layer.mergeAll(
+    Layer.succeed(BackgroundWatch, {
+      commands: (id) =>
+        watch((client, headers) => client.WatchBackgroundCommands({ id }, { headers })),
+      log: (id, commandId) =>
+        open((client, headers) => client.WatchBackgroundLog({ id, commandId }, { headers })),
+    }),
     Layer.succeed(
       WorkspaceWatch,
       watch((client, headers) => client.WatchWorkspace(undefined, { headers })).pipe(

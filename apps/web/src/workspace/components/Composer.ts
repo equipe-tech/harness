@@ -261,7 +261,7 @@ const continueButton = <M>(h: Html.H<M>, send: Send) =>
     .disabled(send.disabled)
     .children(icon(h, 'play'))
 
-type Frame<M, R = never> = {
+type Frame<M, R, S> = {
   readonly label: string
   readonly drawer: Drawer<M> | undefined
   readonly live: boolean
@@ -269,14 +269,14 @@ type Frame<M, R = never> = {
   readonly submit: (() => M) | undefined
   readonly raised: View.Children<M, R>
   readonly context: View.Children<M, R> | undefined
-} & ComposerSlots<M, R>
+} & ComposerSlots<M, S>
 
 type ComposerSlots<M, R = never> = {
   readonly above?: View.Content<M, R> | undefined
   readonly tray?: View.Content<M, R> | undefined
 }
 
-export const composerFrame = <M, R = never>(h: Html.H<M>, frame: Frame<M, R>) =>
+export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Frame<M, R, S>) =>
   h.section
     .class('composer-area')
     .attr('aria-label', frame.label)
@@ -361,7 +361,7 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
   return [stop ?? sendButton(h, { sending: controls.sending, disabled: controls.blocked })]
 }
 
-const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlots<M>) =>
+const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlots<M, R>) =>
   composerFrame(h, {
     ...slots,
     label: 'Reply',
@@ -387,11 +387,11 @@ const savedComposer = <M>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlo
     context: undefined,
   })
 
-const liveComposer = <M>(
+const liveComposer = <M, R>(
   h: Html.H<M>,
   thread: ThreadDetail,
   controls: Controls<M>,
-  slots: ComposerSlots<M>,
+  slots: ComposerSlots<M, R>,
 ) =>
   composerFrame(h, {
     ...slots,
@@ -441,11 +441,11 @@ const liveComposer = <M>(
     context: undefined,
   })
 
-export const composer = <M>(
+export const composer = <M, R = never>(
   h: Html.H<M>,
   thread: ThreadDetail,
   controls: Controls<M> | undefined,
-  slots: ComposerSlots<M> = {},
+  slots: ComposerSlots<M, R> = {},
 ) =>
   controls === undefined
     ? savedComposer(h, thread, slots)

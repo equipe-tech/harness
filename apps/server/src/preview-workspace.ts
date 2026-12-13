@@ -9,6 +9,7 @@ import { Effect, Layer } from 'effect'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
+import { previewBackground } from './preview-background.ts'
 import { previewCases } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
 import { previewDossier, previewDossierWorker } from './preview-dossier.ts'
@@ -46,7 +47,10 @@ const dossier = thread(
   'Running',
 )
 
+const commands = previewBackground(previewTime)
+
 const cases = [
+  ...commands.cases,
   ...previewCases(previewTime),
   ...previewDelegation(previewTime),
   previewDossierWorker(previewTime),
@@ -221,6 +225,7 @@ const previewEvents = (id: ThreadId) =>
   id === dossier.id ? dossierEvents : (cases.find((entry) => entry.id === id)?.events ?? [])
 
 export const previewWorkspace = Layer.succeed(WorkspaceReader, {
+  background: commands.background,
   GetQuotas: () => Effect.succeed({ Codex: previewQuota }),
   revision: (id) =>
     Effect.succeed({

@@ -1,10 +1,37 @@
+import { toolOutputLimit } from '@harness/agent-loop/tool-output'
+import type { BackgroundLog } from '@harness/contracts/background-command'
+
 const capacity = 1024 * 1024
 const half = capacity / 2
 const bytesPerToken = 4
 
-const isContinuation = (byte: number | undefined) => byte !== undefined && (byte & 0xc0) === 0x80
+const utf8Tail = (bytes: Buffer, start: number) => {
+  while (((bytes[start] ?? 0) & 0xc0) === 0x80) {
+    start++
+  }
+
+  return bytes.toString('utf8', start)
+}
+
+export const appendBackgroundLog = (log: BackgroundLog, text: string): BackgroundLog => {
+  const bytes = Buffer.from(log.output + text)
+  const start = Math.max(0, bytes.length - toolOutputLimit)
+  const tail = utf8Tail(bytes, start)
+  let end = tail.endsWith('\n') ? tail.length - 1 : tail.length
+
+  for (let lines = 0; lines < 2000; lines++) {
+    if (end <= 0) {
+      return { output: tail, truncated: log.truncated || start > 0 }
+    }
+
+    end = tail.lastIndexOf('\n', end - 1)
+  }
+
+  return { output: tail.slice(end + 1), truncated: log.truncated || start > 0 || end >= 0 }
+}
 
 export class CommandOutput {
+  readonly _tag = 'Regular'
   private head = Buffer.alloc(0)
   private tail = Buffer.alloc(0)
   private unread = 0
@@ -75,13 +102,7 @@ export class CommandOutput {
       const tail = this.slice(this.unread - limit / 2, this.unread)
       const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
       const prefix = decoder.decode(head, { stream: true })
-      let start = 0
-
-      while (isContinuation(tail[start])) {
-        start++
-      }
-
-      const suffix = tail.toString('utf8', start)
+      const suffix = utf8Tail(tail, 0)
 
       output = `${prefix}…${truncatedTokens} tokens truncated…${suffix}`
     }
