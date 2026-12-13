@@ -49,12 +49,6 @@ test('delivers an exit and follow-up once after four failed writes without delay
       const release = yield* Deferred.make<void>()
       const secondExit = yield* Deferred.make<number>()
 
-      sessions.background.subscribe((thread, key, command) => {
-        if (thread === id && command?.completion === 'notify' && command.finishedAt !== undefined) {
-          Deferred.doneUnsafe(secondExit, Effect.succeed(key))
-        }
-      })
-
       yield* makeBackgroundCompletions(database, sessions.background, {
         owned: () => false,
         resume: (thread) =>
@@ -62,6 +56,12 @@ test('delivers an exit and follow-up once after four failed writes without delay
             Effect.andThen(thread === id ? Deferred.await(release) : Effect.void),
           ),
         changes: makeThreadChanges(),
+      })
+
+      sessions.background.subscribe((thread, key, command) => {
+        if (thread === id && command?.completion === 'notify' && command.finishedAt !== undefined) {
+          Deferred.doneUnsafe(secondExit, Effect.succeed(key))
+        }
       })
 
       const start = (threadId: ThreadId, completion: 'notify' | 'resume' = 'resume') => {
@@ -118,6 +118,8 @@ test('delivers an exit and follow-up once after four failed writes without delay
       const second = yield* start(id, 'notify')
 
       expect(yield* Deferred.await(secondExit)).toBe(second.id)
+
+      expect(sessions.background.exits.get(id)?.has(second.id)).toBe(true)
 
       yield* Deferred.succeed(release, undefined)
 
