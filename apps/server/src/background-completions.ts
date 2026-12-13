@@ -75,12 +75,22 @@ export const backgroundClosure = (
   }
 }
 
-const successfulRuns = (events: ReadonlyArray<ThreadEvent>) =>
-  new Set(
-    events.flatMap((event) =>
-      event._tag === 'RunEnded' && event.failure === undefined ? [event.runId] : [],
-    ),
-  )
+const completionHistory = (events: ReadonlyArray<ThreadEvent>) => {
+  const completed = new Set<RunId>()
+  const saved = new Map<number, RunId>()
+
+  for (const event of events) {
+    if (event._tag === 'RunEnded' && event.failure === undefined) {
+      completed.add(event.runId)
+    } else if (event._tag === 'CommandSessionClosed' && event.background) {
+      saved.set(event.sessionId, event.runId)
+    } else if (event._tag === 'CommandSessionOpened') {
+      saved.delete(event.sessionId)
+    }
+  }
+
+  return { completed, saved }
+}
 
 const completionBatch = (
   commands: Commands,
@@ -90,20 +100,29 @@ const completionBatch = (
   coordinator: boolean,
 ) => {
   const run = projectThreadRun(events)
-  const completed = successfulRuns(events)
+  const { completed, saved } = completionHistory(events)
 
-  const canContinue = (origin: RunId | undefined) =>
-    origin !== undefined && completed.has(origin) && run.completedSequence !== undefined
-
-  const waiting = run.runId !== undefined || pendingInput(events).length > 0
   const open = openCommandSessions(events)
+  const waiting = run.runId !== undefined || pendingInput(events).length > 0
+
+  const canContinue = (key: number) => {
+    const origin = open.get(key) ?? saved.get(key)
+
+    return origin !== undefined && completed.has(origin) && run.completedSequence !== undefined
+  }
+
   const batch: Array<ThreadEventData> = []
   const reports: Array<Reports[number]> = []
   const done: Array<number> = []
 
   for (const command of exits.values()) {
     const key = command.id
-    const origin = open.get(key)
+    const closed = backgroundClosure(command, open.get(key))
+
+    if (closed) {
+      batch.push(closed)
+    }
+
     const resume = coordinator && commands.pending(id, key)
 
     if (resume && waiting) {
@@ -112,15 +131,7 @@ const completionBatch = (
 
     done.push(key)
 
-    const closed = backgroundClosure(command, origin)
-
-    if (!closed) {
-      continue
-    }
-
-    batch.push(closed)
-
-    if (resume && canContinue(origin)) {
+    if (resume && canContinue(key)) {
       reports.push(...report(command))
     }
   }

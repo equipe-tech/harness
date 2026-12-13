@@ -128,12 +128,27 @@ test('never answers a pending question or wakes the agent again after it collect
       expect(waiting.filter((event) => event._tag === 'InputQueued')).toHaveLength(1)
       expect(waiting.filter((event) => event._tag === 'QuestionAsked')).toHaveLength(1)
 
+      expect(waiting.filter((event) => event._tag === 'CommandSessionClosed')).toContainEqual(
+        expect.objectContaining({
+          reason: 'Exited',
+          background: expect.objectContaining({
+            completion: 'resume',
+            status: 'completed',
+            exitCode: 0,
+          }),
+        }),
+      )
+
       yield* execution.submit({ id, inputId: InputId.make('answer'), text: 'Blue' })
 
       const saved = yield* pollUntil(
         events,
-        (history) => history.filter((event) => event._tag === 'CommandSessionClosed').length === 2,
+        (history) =>
+          history.some((event) => event._tag === 'RunEnded') &&
+          !execution.background?.exits.has(id),
       )
+
+      expect(saved.filter((event) => event._tag === 'CommandSessionClosed')).toHaveLength(2)
 
       expect(saved.filter((event) => event._tag === 'InputQueued')).toHaveLength(1)
 

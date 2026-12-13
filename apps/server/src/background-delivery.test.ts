@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { RunId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Effect, Layer, Queue } from 'effect'
 
@@ -162,6 +162,38 @@ test('a failed latest run blocks a successful origin from resuming', () =>
 
       expect(history.slice(3)).toMatchObject([
         { _tag: 'CommandSessionClosed', sessionId: key, runId, reason: 'Exited' },
+      ])
+    }).pipe(Effect.provide(layer)),
+  ))
+
+test('saves a waiting exit once and queues only its follow-up when the run succeeds', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, start, store, resumed, release } = yield* heldThread
+      const runId = RunId.make('waiting')
+      const key = yield* start(runId, 'resume')
+
+      yield* store.append(id, { _tag: 'InputAccepted', inputId: InputId.make('request'), runId })
+
+      release()
+
+      const waiting = yield* pollUntil(store.read(id), (events) =>
+        events.some((event) => event._tag === 'CommandSessionClosed'),
+      )
+
+      expect(waiting.slice(2)).toMatchObject([
+        { _tag: 'CommandSessionClosed', sessionId: key, reason: 'Exited' },
+      ])
+
+      yield* store.append(id, { _tag: 'RunEnded', runId })
+
+      release()
+
+      expect(yield* Queue.take(resumed)).toBe(id)
+
+      expect((yield* store.read(id)).slice(3)).toMatchObject([
+        { _tag: 'RunEnded' },
+        { _tag: 'InputQueued', background: [{ id: key, status: 'completed', exitCode: 0 }] },
       ])
     }).pipe(Effect.provide(layer)),
   ))
