@@ -7,6 +7,11 @@ on:
   push:
     branches: [next]
   workflow_dispatch:
+    inputs:
+      smoke_recipient:
+        description: Base64 PEM public certificate for an encrypted macOS ARM64 smoke diagnostic
+        type: string
+        required: false
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -29,3 +34,48 @@ jobs:
         run: bun run verify
       - name: Test
         run: bun run test
+
+  desktop-diagnostic:
+    if: github.event_name == 'workflow_dispatch' && inputs.smoke_recipient != ''
+    name: Diagnose packaged macOS ARM64
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: ./.github/actions/setup
+      - name: Check the workspace against the runner's SQLite
+        run: |
+          bun -e 'import { Database } from "bun:sqlite"; console.log(new Database().query("SELECT sqlite_version() AS sqlite").get())'
+          bun test ./apps/server/src/workspace-status.test.ts
+      - name: Build a disposable macOS package
+        run: |
+          bun run --cwd apps/desktop bundle
+          umask 077
+          bun run --cwd apps/desktop package 0.1.0 arm64 unsigned
+      - name: Check the packaged workspace
+        env:
+          RECIPIENT: ${{ inputs.smoke_recipient }}
+          HARNESS_SMOKE_DIAGNOSTICS: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          printf '%s' "$RECIPIENT" | base64 -D > recipient.crt
+          openssl x509 -in recipient.crt -noout
+          if ! bun "$GITHUB_WORKSPACE/apps/desktop/scripts/smoke-package.ts" 0.1.0 > workspace.png 2> smoke.log; then
+            tar -czf - smoke.log workspace.png | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out desktop-smoke.cms recipient.crt
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: desktop-smoke
+          path: ${{ runner.temp }}/desktop-smoke.cms
+          retention-days: 1
+          if-no-files-found: warn

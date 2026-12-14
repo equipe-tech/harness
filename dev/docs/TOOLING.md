@@ -97,3 +97,23 @@ bun apps/desktop/scripts/smoke-package.ts 0.1.0
 ```
 
 The package script recreates `apps/desktop/dist/out`. The smoke check uses a disposable home, validates the update provider, runtime and search binary, and opens the packaged workspace without contacting the update service. Use `xvfb-run -a` for a headless Linux runner. The [release runbook](runbooks/publish-desktop.md) covers signed builds and distribution.
+
+### Diagnose a macOS startup failure
+
+Dispatch CI with a temporary public certificate to test the workspace reader against the macOS runner's SQLite and open one unsigned ARM64 package. This job needs no signing secrets and publishes no release. Keep the private key outside the checkout.
+
+```bash
+diagnostic=$(mktemp -d)
+openssl req -x509 -newkey rsa:3072 -nodes -days 3 -subj /CN=DesktopSmoke \
+  -keyout "$diagnostic/private.pem" -out "$diagnostic/recipient.crt"
+gh workflow run ci.yml --ref "$(git branch --show-current)" \
+  -f smoke_recipient="$(openssl base64 -A -in "$diagnostic/recipient.crt")"
+```
+
+If the smoke check fails, the runner encrypts the log and an app-window screenshot taken after 15 seconds, if available. The artifact expires after one day. Download it from the run you dispatched. Open the decrypted files locally and never paste raw output in a public issue.
+
+```bash
+gh run download RUN_ID -n desktop-smoke -D "$diagnostic"
+openssl cms -decrypt -binary -inform DER -in "$diagnostic/desktop-smoke.cms" \
+  -inkey "$diagnostic/private.pem" | tar -xz -C "$diagnostic" smoke.log workspace.png
+```

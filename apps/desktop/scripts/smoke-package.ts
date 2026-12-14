@@ -36,9 +36,9 @@ if (!(await Bun.file(join(resources, 'server/server.js')).text()).includes(check
   throw new Error('Packaged search executable does not match the server checksum.')
 }
 
-await $`${search} --version`
+await $`${search} --version`.quiet()
 
-await $`${join(runtime, 'bun')} --revision`
+await $`${join(runtime, 'bun')} --revision`.quiet()
 
 const home = join(homedir(), `.harness-smoke-${crypto.randomUUID()}`)
 const database = join(home, 'threads.sqlite')
