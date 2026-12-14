@@ -1152,7 +1152,7 @@ test('distinguishes pinned accounts and windows without revealing account labels
       .expect(
         sidebarButton(/^Usage: Codex #1 .*37% used, Codex #2 .*26% used, Codex #2 .*14% used$/u),
       )
-      .toHaveText(/^#1 5h37%#2 5h26%#2 7d14%/u)
+      .toHaveText(/^#137% 5h#226% 5h14% wk/u)
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),

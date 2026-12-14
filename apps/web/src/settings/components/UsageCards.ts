@@ -16,6 +16,10 @@ type Reading = Card['windows'][number]
 const paceHint = ({ pace }: Reading) =>
   pace && `${pace.status}. The line marks even usage (${pace.target}% of the bar).`
 
+const paceSummary = ({ pace }: Pick<Reading, 'pace'>) =>
+  pace &&
+  (pace.status === 'Limit reached' ? pace.status : `${pace.status} · ${pace.target}% target`)
+
 const usageTrack = <M>(h: Html.H<M>, reading: Reading, label: string) => {
   const { percent, pace } = reading
   const hint = paceHint(reading)
@@ -34,21 +38,20 @@ const usageTrack = <M>(h: Html.H<M>, reading: Reading, label: string) => {
 }
 
 const timing = <M>(h: Html.H<M>, { quota, pace }: Reading, now: number | null) =>
-  h.div.class('usage-timing settings-row-detail').children(
-    h.span
-      .attr('title', quotaResetTitle(quota.resetsAt))
-      .children(quotaResetDetail(quota.resetsAt, now)),
-    pace &&
+  h.div
+    .class('usage-timing settings-row-detail')
+    .children(
       h.span
-        .class('usage-pace')
-        .attr('data-pace', pace.status)
-        .children(pace.status, pace.status !== 'Limit reached' && ` · ${pace.target}% target`),
-    pace &&
-      pace.limitAt !== null &&
-      h.span
-        .class('usage-forecast')
-        .children(`Estimated limit: ${quotaTime(pace.limitAt)} at this pace`),
-  )
+        .attr('title', quotaResetTitle(quota.resetsAt))
+        .children(quotaResetDetail(quota.resetsAt, now)),
+      pace &&
+        h.span.class('usage-pace').attr('data-pace', pace.status).children(paceSummary({ pace })),
+      pace &&
+        pace.limitAt !== null &&
+        h.span
+          .class('usage-forecast')
+          .children(`Estimated limit: ${quotaTime(pace.limitAt)} at this pace`),
+    )
 
 type CardActions<M> = {
   readonly toggled: (id: string) => M
@@ -155,14 +158,15 @@ export const usageList = <M>(
   })
 }
 
+const compactOverflow = (index: number) => (index >= 2 ? '' : undefined)
+
 export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) => {
   const pins = cards.flatMap((card) =>
     card.windows
       .filter(({ id }) => selected.includes(id))
       .map((window) => ({
         ...window,
-        provider: card.provider,
-        period: card.number ? `${card.number} ${window.short}` : window.short,
+        card,
         description: `${card.heading} · ${window.name} · ${window.value}`,
       })),
   )
@@ -176,26 +180,43 @@ export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) =
 
   const shown = pins.length > 4 ? pins.slice(0, 3) : pins
 
+  const accounts = Map.groupBy(
+    shown.map((pin, index) => ({ ...pin, index })),
+    ({ card }) => card,
+  )
+
   return {
     label: `Usage: ${pins.map(({ description }) => description).join(', ')}`,
     content: h.span.class('usage-summary').children(
-      shown.map((pin) =>
+      [...accounts].map(([card, readings]) =>
         h.span
-          .key(pin.id)
-          .class('usage-slot')
-          .attr('title', [pin.description, paceHint(pin)].filter(Boolean).join(' · '))
+          .key(card.id)
+          .class('usage-account')
+          .attr('data-overflow', compactOverflow(readings[0]?.index ?? 0))
           .children(
             h.span
-              .class('usage-reading')
-              .children(
-                h.span.class('usage-period').children(providerIcon(h, pin.provider), pin.period),
-                h.span
-                  .class('usage-value')
-                  .children(
-                    usageTrack(h, pin, pin.description),
-                    h.span.children(`${pin.percent}%`),
-                  ),
-              ),
+              .class('usage-source')
+              .children(providerIcon(h, card.provider), card.number ?? false),
+            readings.map((pin) =>
+              h.span
+                .key(pin.id)
+                .class('usage-slot')
+                .attr('data-overflow', compactOverflow(pin.index))
+                .attr('title', [pin.description, paceSummary(pin)].filter(Boolean).join(' · '))
+                .children(
+                  h.span
+                    .class('usage-reading')
+                    .children(
+                      quotaBar(h, pin.percent, pin.description),
+                      h.span
+                        .class('usage-value')
+                        .children(
+                          `${pin.percent}%`,
+                          h.span.class('usage-period').children(` ${pin.short}`),
+                        ),
+                    ),
+                ),
+            ),
           ),
       ),
       pins.length > 2 &&
