@@ -49,12 +49,28 @@ const opener = (path: string, kind: 'Folder' | 'File') => {
   }
 }
 
-const reveal = (path: string, kind: 'Folder' | 'File') =>
-  Effect.tryPromise({
-    try: () =>
-      Bun.spawn(opener(path, kind), { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).exited,
-    catch: unavailable,
-  }).pipe(Effect.flatMap((code) => (code === 0 ? Effect.void : Effect.fail(unavailable()))))
+const startReveal = (path: string, kind: 'Folder' | 'File') =>
+  Effect.acquireRelease(
+    Effect.try({
+      try: () =>
+        Bun.spawn(opener(path, kind), { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }),
+      catch: unavailable,
+    }),
+    (child) =>
+      Effect.sync(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL')
+        }
+      }),
+  ).pipe(
+    Effect.map((child) =>
+      Effect.tryPromise(() => child.exited).pipe(
+        Effect.timeout('5 seconds'),
+        Effect.mapError(unavailable),
+        Effect.flatMap((code) => (code === 0 ? Effect.void : Effect.fail(unavailable()))),
+      ),
+    ),
+  )
 
 const found = (updated: boolean) =>
   updated ? Effect.void : Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
@@ -63,7 +79,7 @@ const makeThreadOrganization = (database: string) =>
   Effect.gen(function* () {
     const catalog = yield* ThreadCatalog
     const fs = yield* FileSystem.FileSystem
-    const files = yield* makeMessageFiles(database, (path) => reveal(path, 'File'))
+    const files = yield* makeMessageFiles(database, (path) => startReveal(path, 'File'))
     const { organization } = catalog
 
     const folder = (id: ThreadId) =>
@@ -109,7 +125,9 @@ const makeThreadOrganization = (database: string) =>
               ),
             ),
           ),
-          Effect.flatMap((path) => reveal(path, 'Folder')),
+          Effect.flatMap((path) => startReveal(path, 'Folder')),
+          Effect.flatten,
+          Effect.scoped,
         ),
     })
   })

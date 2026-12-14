@@ -3,11 +3,16 @@ import { platform } from 'node:os'
 import { join } from 'node:path'
 
 import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { Effect, Exit, Fiber } from 'effect'
 
 import { selection, setup } from './attachments.fixture.ts'
+import { git } from './git-checkout.ts'
+import { makeMessageFiles } from './message-file.ts'
 import { run } from './scenario.test-utils.ts'
 import { ThreadOrganization } from './thread-organization.ts'
+import { commit } from './worktree-placement.fixture.ts'
+import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const scenario = Effect.gen(function* () {
   const { fs, directory, id, other, rpc, store, threads, worktrees } = yield* setup()
@@ -218,4 +223,59 @@ test('preview refuses both message file operations', async () => {
   ).pipe(Effect.provide(ThreadOrganization.readOnly), Effect.runPromise)
 
   expect(errors.map(({ reason }) => reason)).toEqual(['ReadOnly', 'ReadOnly'])
+})
+
+test('protects reveal handoff but releases the checkout before waiting for the opener', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, directory, database, threads, worktrees } = yield* setup()
+      const cwd = join(worktrees(directory), 'branch')
+
+      yield* git(directory, ['init', '--quiet', '--initial-branch=main'])
+
+      yield* git(directory, [...commit, '--allow-empty', '-m', 'Seed'])
+
+      yield* git(directory, ['worktree', 'add', '--quiet', '-b', 'branch', cwd, 'main'])
+
+      yield* fs.writeFileString(join(cwd, 'file.txt'), 'hello')
+
+      const owner = yield* threads.create({
+        ...selection,
+        project: directory,
+        cwd,
+        systemPrompt: '',
+      })
+
+      yield* Effect.gen(function* () {
+        const reclaim = yield* WorktreeReclaim
+
+        const available = Effect.gen(function* () {
+          const probe = yield* Effect.forkChild(reclaim.exclusive(Effect.void), {
+            startImmediately: true,
+          })
+
+          const result = probe.pollUnsafe()
+
+          yield* Fiber.interrupt(probe)
+
+          return result
+        })
+
+        const files = yield* makeMessageFiles(database, () =>
+          Effect.gen(function* () {
+            expect(yield* available).toBeUndefined()
+
+            return Effect.gen(function* () {
+              expect(yield* available).toEqual(Exit.void)
+            })
+          }),
+        )
+
+        yield* files.revealMessageFile(owner, 'file.txt')
+      }).pipe(
+        Effect.provide(worktreeReclaimLayer(worktrees)),
+        Effect.provideService(ThreadCatalog, threads),
+      )
+    }),
+  )
 })

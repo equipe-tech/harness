@@ -8,6 +8,7 @@ import type { MessageFile } from '@harness/contracts/message-file'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Option } from 'effect'
+import type { Scope } from 'effect'
 import { Mime } from 'effect/http'
 
 import { within } from './checkout-access.ts'
@@ -199,7 +200,9 @@ const readContent = Effect.fnUntraced(function* ({
 
 export const makeMessageFiles = (
   database: string,
-  reveal: (path: string) => Effect.Effect<void, WorkspaceError>,
+  startReveal: (
+    path: string,
+  ) => Effect.Effect<Effect.Effect<void, WorkspaceError>, WorkspaceError, Scope.Scope>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -213,7 +216,7 @@ export const makeMessageFiles = (
     const withFile = <A>(
       id: ThreadId,
       path: string,
-      use: (file: OpenFile) => Effect.Effect<A, WorkspaceError>,
+      use: (file: OpenFile) => Effect.Effect<A, WorkspaceError, Scope.Scope>,
     ) =>
       Effect.gen(function* () {
         const thread = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
@@ -224,7 +227,7 @@ export const makeMessageFiles = (
 
         const { cwd, project } = thread.value
         const target = yield* allowedPath(database, roots, id, cwd, path)
-        const file = openMessageFile(fs, target).pipe(Effect.flatMap(use), Effect.scoped)
+        const file = openMessageFile(fs, target).pipe(Effect.flatMap(use))
 
         return target.temporary || project === null || project === cwd
           ? yield* file
@@ -234,8 +237,9 @@ export const makeMessageFiles = (
       })
 
     return {
-      getMessageFile: (id: ThreadId, path: string) => withFile(id, path, readContent),
+      getMessageFile: (id: ThreadId, path: string) =>
+        Effect.scoped(withFile(id, path, readContent)),
       revealMessageFile: (id: ThreadId, path: string) =>
-        withFile(id, path, (file) => reveal(file.path)),
+        withFile(id, path, (file) => startReveal(file.path)).pipe(Effect.flatten, Effect.scoped),
     }
   })
