@@ -75,6 +75,8 @@ export const workspaceHandlers = (live: boolean) =>
             execution.updateSettings(request).pipe(Effect.tap(changed(request.id))),
           UploadAttachment: execution.uploadAttachment,
           GetThreadAttachment: reader.GetThreadAttachment,
+          GetMessageFile: ({ id, path }) => organization.getMessageFile(id, path),
+          RevealMessageFile: ({ id, path }) => organization.revealMessageFile(id, path),
           SubmitThreadInput: (request) =>
             Effect.gen(function* () {
               const { inputId, started } = yield* execution.submitReply(

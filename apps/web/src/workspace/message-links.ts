@@ -3,6 +3,7 @@ import type { Markdown } from 'effect/ui/html'
 
 import { referenceParts } from './github-links.ts'
 import type { GitHubReference } from './github-links.ts'
+import { messageFileTarget, proseFilePattern } from './message-file-target.ts'
 
 type MessageLinkPart =
   | string
@@ -74,16 +75,36 @@ const references = new WeakMap<Markdown.Link, GitHubReference>()
 
 export const linkReference = (link: Markdown.Link) => references.get(link)
 
-const textInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> => {
-  const parts = referenceParts(node.value)
+const fileLink = (content: Markdown.Text | Markdown.InlineCode): Markdown.Inline =>
+  messageFileTarget(content.value, true)
+    ? { _tag: 'Link', url: content.value, title: Option.none(), content: [content] }
+    : content
 
-  if (parts.length === 1 && typeof parts[0] === 'string') {
-    return [node]
+const fileInlines = (text: string): ReadonlyArray<Markdown.Inline> => {
+  const parts: Array<Markdown.Inline> = []
+  let offset = 0
+
+  for (const match of text.matchAll(proseFilePattern)) {
+    if (match.index > offset) {
+      parts.push({ _tag: 'Text', value: text.slice(offset, match.index) })
+    }
+
+    parts.push(fileLink({ _tag: 'Text', value: match[0] }))
+
+    offset = match.index + match[0].length
   }
 
-  return parts.map((part) => {
+  if (offset < text.length) {
+    parts.push({ _tag: 'Text', value: text.slice(offset) })
+  }
+
+  return parts
+}
+
+const textInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> =>
+  referenceParts(node.value).flatMap((part): ReadonlyArray<Markdown.Inline> => {
     if (typeof part === 'string') {
-      return { _tag: 'Text', value: part }
+      return fileInlines(part)
     }
 
     const link: Markdown.Link = {
@@ -95,15 +116,16 @@ const textInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> => {
 
     references.set(link, part.reference)
 
-    return link
+    return [link]
   })
-}
 
 const inlines = (nodes: ReadonlyArray<Markdown.Inline>): ReadonlyArray<Markdown.Inline> =>
   nodes.flatMap((node) => {
     switch (node._tag) {
       case 'Text':
         return textInlines(node)
+      case 'InlineCode':
+        return [fileLink(node)]
       case 'Emphasis':
       case 'Strong':
       case 'Strikethrough':

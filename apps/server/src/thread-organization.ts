@@ -1,12 +1,15 @@
 import { platform } from 'node:os'
+import { dirname } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
+import type { MessageFile } from '@harness/contracts/message-file'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadLocation } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { readCheckout } from './git-checkout.ts'
+import { makeMessageFiles } from './message-file.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export class ThreadOrganization extends Context.Service<
@@ -17,6 +20,11 @@ export class ThreadOrganization extends Context.Service<
     readonly markUnread: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
     readonly location: (id: ThreadId) => Effect.Effect<ThreadLocation, WorkspaceError>
     readonly reveal: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
+    readonly getMessageFile: (
+      id: ThreadId,
+      path: string,
+    ) => Effect.Effect<MessageFile, WorkspaceError>
+    readonly revealMessageFile: (id: ThreadId, path: string) => Effect.Effect<void, WorkspaceError>
   }
 >()('@harness/server/ThreadOrganization') {
   static readonly readOnly = Layer.succeed(ThreadOrganization, {
@@ -25,35 +33,53 @@ export class ThreadOrganization extends Context.Service<
     markUnread: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     location: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     reveal: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    getMessageFile: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    revealMessageFile: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 }
 
-const opener = (path: string) => {
+const opener = (path: string, kind: 'Folder' | 'File') => {
   switch (platform()) {
     case 'darwin':
-      return ['open', path]
+      return kind === 'File' ? ['/usr/bin/open', '-R', path] : ['/usr/bin/open', path]
     case 'win32':
-      return ['explorer', path]
+      return kind === 'File' ? ['explorer', '/select,', path] : ['explorer', path]
     default:
-      return ['xdg-open', path]
+      return ['xdg-open', kind === 'File' ? dirname(path) : path]
   }
 }
 
-const openFolder = (path: string) =>
-  Effect.tryPromise({
-    try: () =>
-      Bun.spawn(opener(path), { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).exited,
-    catch: unavailable,
-  }).pipe(Effect.flatMap((code) => (code === 0 ? Effect.void : Effect.fail(unavailable()))))
+const startReveal = (path: string, kind: 'Folder' | 'File') =>
+  Effect.acquireRelease(
+    Effect.try({
+      try: () =>
+        Bun.spawn(opener(path, kind), { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }),
+      catch: unavailable,
+    }),
+    (child) =>
+      Effect.sync(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL')
+        }
+      }),
+  ).pipe(
+    Effect.map((child) =>
+      Effect.tryPromise(() => child.exited).pipe(
+        Effect.timeout('5 seconds'),
+        Effect.mapError(unavailable),
+        Effect.flatMap((code) => (code === 0 ? Effect.void : Effect.fail(unavailable()))),
+      ),
+    ),
+  )
 
 const found = (updated: boolean) =>
   updated ? Effect.void : Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
 
-export const threadOrganizationLayer = Layer.effect(
-  ThreadOrganization,
+const makeThreadOrganization = (database: string) =>
   Effect.gen(function* () {
     const catalog = yield* ThreadCatalog
     const fs = yield* FileSystem.FileSystem
+    const files = yield* makeMessageFiles(database, (path) => startReveal(path, 'File'))
     const { organization } = catalog
 
     const folder = (id: ThreadId) =>
@@ -68,6 +94,7 @@ export const threadOrganizationLayer = Layer.effect(
       )
 
     return ThreadOrganization.of({
+      ...files,
       rename: (id, title) =>
         organization.rename(id, title).pipe(Effect.mapError(unavailable), Effect.flatMap(found)),
       pin: (id, pinned) =>
@@ -98,8 +125,12 @@ export const threadOrganizationLayer = Layer.effect(
               ),
             ),
           ),
-          Effect.flatMap(openFolder),
+          Effect.flatMap((path) => startReveal(path, 'Folder')),
+          Effect.flatten,
+          Effect.scoped,
         ),
     })
-  }),
-)
+  })
+
+export const threadOrganizationLayer = (database: string) =>
+  Layer.effect(ThreadOrganization, makeThreadOrganization(database))

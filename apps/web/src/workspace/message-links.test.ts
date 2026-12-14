@@ -153,3 +153,17 @@ test('links references in markdown text but not in code or link labels', () => {
     ['Text', '.'],
   ])
 })
+
+test('keeps qualified GitHub references intact beside file paths in assistant prose', () => {
+  const text = 'acme/site.js#42 acme/site.js@a1b2c3d src/site.js#L42'
+  const { document } = MarkdownParser.parseMarkdownLenient(text, { islands: {} })
+  const [paragraph] = withReferenceLinks(document).blocks
+
+  expect(paragraph?._tag === 'Paragraph' && paragraph.content.map(inlineShape)).toEqual([
+    ['Item', 'acme/site.js#42'],
+    ['Text', ' '],
+    ['Commit', 'acme/site.js@a1b2c3d'],
+    ['Text', ' '],
+    ['Url', 'src/site.js#L42'],
+  ])
+})

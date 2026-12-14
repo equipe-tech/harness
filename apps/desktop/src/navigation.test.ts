@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { destination, pairingUrl } from './navigation.ts'
+import { destination, pairingUrl, previewFrame } from './navigation.ts'
 
 test('starts only from a loopback pairing link with the code in the fragment', () => {
   const link = pairingUrl('http://127.0.0.1:43521/pair#token=once')
@@ -22,4 +22,14 @@ test('keeps only the paired origin in the window and never hands non-web links t
   expect(destination(origin, 'blob:http://127.0.0.1:9411/id')).toBe('Blocked')
   expect(destination(origin, 'file:///tmp/example')).toBe('Blocked')
   expect(destination(origin, 'vscode://file/tmp/example')).toBe('Blocked')
+})
+
+test('limits preview frames to inline documents and blobs of the paired workspace', () => {
+  const origin = 'http://127.0.0.1:9411'
+
+  expect(previewFrame(origin, 'about:srcdoc')).toBe(true)
+  expect(previewFrame(origin, 'blob:http://127.0.0.1:9411/id')).toBe(true)
+  expect(previewFrame(origin, 'blob:http://127.0.0.1:9412/id')).toBe(false)
+  expect(previewFrame(origin, 'http://127.0.0.1:9411/')).toBe(false)
+  expect(previewFrame(origin, 'file:///tmp/example')).toBe(false)
 })

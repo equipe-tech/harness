@@ -30,3 +30,9 @@ export const destination = (origin: string, text: string) => {
 
   return url.origin === origin ? 'Workspace' : 'Browser'
 }
+
+export const previewFrame = (origin: string, text: string) => {
+  const url = URL.parse(text)
+
+  return text === 'about:srcdoc' || (url?.protocol === 'blob:' && url.origin === origin)
+}

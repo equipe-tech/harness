@@ -1,0 +1,118 @@
+import { test } from 'bun:test'
+
+import { ThreadId } from '@harness/contracts/ids'
+import { Effect, Layer, Schema } from 'effect'
+import { FetchHttpClient } from 'effect/http'
+import { Html } from 'effect/ui/html'
+import { HtmlPlay } from 'effect/ui/html/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
+
+import { messageMarkdown } from './MessageMarkdown.ts'
+
+const thread = ThreadId.make('chart')
+
+const Reply = Html.component({
+  name: 'Reply',
+  props: Schema.Struct({ text: Schema.String, scope: Schema.String }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: {},
+  view: (h) => messageMarkdown(h, thread, h.props.scope, h.props.text, 0),
+})
+
+const platform = Layer.merge(TestHost.layer(), FetchHttpClient.layer)
+
+test('keeps file labels and source positions without navigating the app or rewriting web links', async () => {
+  const text = [
+    '[Release report](file:///private/tmp/release.AB/report%20one.html)',
+    'See src/app.ts:12:4-15. Also [the docs](./README.md#L24-L32).',
+    'Use `notes.txt` but not `console.log`.',
+    '[`same.ts`](https://example.org/same.ts) [blocked](javascript:alert(1))',
+  ].join('\n\n')
+
+  const files = Locator.className('message-file-link')
+  const target = (path: string) => Locator.and(files, Locator.attr('title', path))
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Reply, { text, scope: '2' })
+
+    yield* play.expect(files).toHaveCount(4)
+
+    yield* play
+      .expect(target('/private/tmp/release.AB/report one.html'))
+      .toHaveText('Release report')
+
+    yield* play.expect(target('src/app.ts:12:4')).toHaveText('src/app.ts:12:4-15')
+
+    yield* play.expect(target('./README.md:24')).toHaveText('the docs')
+
+    yield* play.expect(Locator.tag('a')).toHaveCount(1)
+
+    yield* play.expect(Locator.tag('a')).toHaveAttribute('href', 'https://example.org/same.ts')
+  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+})
+
+test('renders one display formula with its original indentation beside indented code', async () => {
+  const formula = '$$\n    x^2 + y^2\n$$'
+  const text = formula + '\n\n    $code$'
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Reply, { text, scope: '2' })
+    const display = Locator.className('math-display')
+
+    yield* play.expect(display).toHaveCount(1)
+
+    yield* play.expect(Locator.inside(display, Locator.text(formula, { exact: true }))).toExist()
+
+    yield* play.expect(Locator.tag('pre')).toHaveText('$code$')
+  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+})
+
+test('keeps link syntax inside a formula and dollars inside a real link destination', async () => {
+  const text = '$x[y](z)$ [docs](https://example.org/$path$)'
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Reply, { text, scope: '2' })
+
+    yield* play.expect(Locator.className('math-source')).toHaveText('$x[y](z)$')
+
+    yield* play.expect(Locator.tag('a')).toHaveAttribute('href', 'https://example.org/$path$')
+  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+})
+
+test('preserves literal examples and switches only a saved Mermaid fence to a diagram', async () => {
+  const sample = '[report](file:///tmp/sample.html) $x$'
+  const chart = 'xychart-beta\n  bar [2, 4]'
+
+  const text = [
+    'The formula is $x_i + x_j$.',
+    '```md',
+    sample,
+    '```',
+    '```mermaid',
+    chart,
+    '```',
+  ].join('\n')
+
+  const diagram = Locator.className('mermaid-block')
+
+  await Effect.gen(function* () {
+    const draft = yield* HtmlPlay.make(Reply, { text, scope: 'streaming' })
+
+    yield* draft.expect(Locator.tag('pre')).toHaveCount(2)
+
+    yield* draft.expect(diagram).toBeAbsent()
+
+    const saved = yield* HtmlPlay.make(Reply, { text, scope: '2' })
+
+    yield* saved.expect(diagram).toHaveCount(1)
+
+    yield* saved.expect(Locator.tag('pre')).toHaveText(sample)
+
+    yield* saved.expect(Locator.className('math-source')).toHaveText('$x_i + x_j$')
+
+    yield* saved.expect(Locator.className('message-file-link')).toBeAbsent()
+  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+})

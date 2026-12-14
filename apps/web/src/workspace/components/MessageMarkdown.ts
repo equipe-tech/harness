@@ -1,22 +1,22 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { Option } from 'effect'
 import type { HttpClient } from 'effect/http'
-import { Markdown, MarkdownParser } from 'effect/ui/html'
+import { Markdown } from 'effect/ui/html'
 import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
-import { boundedMemo } from '../bounded-memo.ts'
+import { assistantMarkdown } from '../assistant-markdown.ts'
 import { isGitHubUrl } from '../github-links.ts'
-import { linkReference, withReferenceLinks } from '../message-links.ts'
+import { messageFileTarget } from '../message-file-target.ts'
+import { linkReference } from '../message-links.ts'
 import { CodeBlock } from './CodeBlock.ts'
 import { externalLink, outbound } from './ExternalLink.ts'
 import { GitHubLink } from './GitHubLink.ts'
 import { MarkdownTable } from './MarkdownTable.ts'
-
-const parsedMessage = boundedMemo(400_000, (text) =>
-  withReferenceLinks(MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document),
-)
+import { MathFormula } from './MathFormula.ts'
+import { MermaidBlock } from './MermaidBlock.ts'
+import { MessageFileLink } from './MessageFileLink.ts'
 
 const alignments: Record<Markdown.Alignment, string | undefined> = {
   None: undefined,
@@ -51,7 +51,61 @@ const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
       })
     }
 
-    return externalLink(h, link.url, content, title)
+    const target = messageFileTarget(link.url)
+
+    return target
+      ? MessageFileLink(h, { key, props: { thread, ...target, title }, slots: { label: content } })
+      : externalLink(h, link.url, content, title)
+  }
+}
+
+type Parsed = ReturnType<typeof assistantMarkdown>
+
+const imageView = <M>(
+  thread: ThreadId,
+  scope: string,
+  streaming: boolean,
+  parsed: Parsed,
+): Views<M>['Image'] => {
+  let occurrence = 0
+
+  return (h, { url, alt, title }) => {
+    const target = messageFileTarget(url)
+    const label = parsed.restore(alt || url)
+
+    return target
+      ? MessageFileLink(h, {
+          key: `${scope}-image-${occurrence++}`,
+          props: {
+            thread,
+            ...target,
+            image: !streaming && /\.(?:a?png|jpe?g|gif|webp|avif|bmp|ico)$/iu.test(target.path),
+            alt: label,
+            title: Option.getOrUndefined(title),
+          },
+          slots: { label },
+        })
+      : h.a.attrs({ ...outbound, href: url }).children(label)
+  }
+}
+
+const formulaView = <M>(scope: string, parsed: Parsed): Views<M>['Text'] => {
+  let occurrence = 0
+
+  return (h, { value }) => {
+    if (!value.includes('\uE000')) {
+      return value
+    }
+
+    return h.span.children(
+      parsed
+        .parts(value)
+        .map((part) =>
+          typeof part === 'string'
+            ? part
+            : MathFormula(h, { key: `${scope}-formula-${occurrence++}`, props: part }),
+        ),
+    )
   }
 }
 
@@ -66,14 +120,26 @@ const tableView = <M>(scope: string): Views<M>['Table'] => {
     })
 }
 
-const views = <M>(thread: ThreadId, scope: string, slot: number): Partial<Views<M>> => ({
+const views = <M>(
+  thread: ThreadId,
+  scope: string,
+  slot: number,
+  streaming: boolean,
+  parsed: Parsed,
+): Partial<Views<M>> => ({
   Link: linkView<M>(thread, scope),
-  Image: (h, { url, alt }) => h.a.attrs({ ...outbound, href: url }).children(alt || url),
-  CodeBlock: (h, { language, value }, occurrence) =>
-    CodeBlock(h, {
-      key: `code-${scope}-${occurrence}`,
-      props: { language: Option.getOrNull(language), code: value, block: `${slot}:${occurrence}` },
-    }),
+  Image: imageView<M>(thread, scope, streaming, parsed),
+  Text: formulaView<M>(scope, parsed),
+  CodeBlock: (h, { language, value }, occurrence) => {
+    const block = `${slot}:${occurrence}`
+    const key = `code-${scope}-${occurrence}`
+    const name = Option.getOrNull(language)
+    const code = parsed.restore(value)
+
+    return !streaming && name?.toLowerCase() === 'mermaid'
+      ? MermaidBlock(h, { key, props: { code, block } })
+      : CodeBlock(h, { key, props: { language: name, code, block } })
+  },
   ListItem: (h, { checked }, blocks) =>
     Option.match(checked, {
       onNone: () => h.li.children(blocks),
@@ -101,9 +167,12 @@ export const messageMarkdown = <M>(
   scope: string,
   text: string,
   slot: number,
-) =>
-  h.div.class('markdown').children(
-    Markdown.viewBlocks(h, parsedMessage(text), {
-      views: views(thread, `${thread}-${scope}`, slot),
+) => {
+  const parsed = assistantMarkdown(text)
+
+  return h.div.class('markdown').children(
+    Markdown.viewBlocks(h, parsed.document, {
+      views: views(thread, `${thread}-${scope}`, slot, scope === 'streaming', parsed),
     }),
   )
+}

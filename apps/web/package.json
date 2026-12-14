@@ -6,11 +6,14 @@
     "#components/*": "./src/components/*.ts"
   },
   "scripts": {
-    "build": "bun build src/main.ts src/dither-worker.ts --target browser --outdir dist --minify"
+    "build": "bun build src/main.ts src/dither-worker.ts --target browser --outdir dist --minify --splitting --chunk-naming 'chunks/[hash].[ext]'"
   },
   "dependencies": {
     "@harness/contracts": "workspace:*",
+    "dompurify": "3.5.1",
     "effect": "catalog:",
+    "katex": "0.16.47",
+    "pele": "1.13.0",
     "shiki": "4.6.0"
   }
 }

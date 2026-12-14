@@ -44,7 +44,7 @@ import type { WorkspaceReader } from './workspace.ts'
 const headers = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: https://avatars.githubusercontent.com; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: https://avatars.githubusercontent.com; frame-src blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 }
@@ -93,15 +93,20 @@ type BrowserSessions = Effect.Success<ReturnType<typeof browserSessions>>
 
 type Authorize = (authorization: string | undefined) => Effect.Effect<boolean>
 
-const scriptRoute = (client: typeof browserClient, name: `/${string}.js`) =>
+const scriptRoute = (
+  client: typeof browserClient,
+  name: '/main.js' | '/dither-worker.js' | '/chunks/:name',
+) =>
   HttpRouter.add(
     'GET',
     name,
-    Effect.map(client, (bundle) => {
-      const script = bundle(name)
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const bundle = yield* client
+      const script = bundle.get(`.${request.url.split('?')[0]}`)
 
       return script === undefined
-        ? HttpServerResponse.empty({ status: 500 })
+        ? HttpServerResponse.empty({ status: 404 })
         : HttpServerResponse.fromWeb(new Response(script))
     }),
   )
@@ -119,8 +124,12 @@ const pages = (sessions: BrowserSessions | undefined, client: typeof browserClie
         ),
     scriptRoute(client, '/main.js'),
     scriptRoute(client, '/dither-worker.js'),
+    scriptRoute(client, '/chunks/:name'),
     HttpRouter.add('GET', '/tokens.css', fileResponse('src/tokens.css')),
     HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),
+    HttpRouter.add('GET', '/mermaid.css', fileResponse('src/mermaid.css')),
+    HttpRouter.add('GET', '/math.css', fileResponse('src/math.css')),
+    HttpRouter.add('GET', '/message-file.css', fileResponse('src/message-file.css')),
     HttpRouter.add('GET', '/geist.woff2', fileResponse('assets/geist.woff2')),
     HttpRouter.add('GET', '/geist-mono.woff2', fileResponse('assets/geist-mono.woff2')),
     HttpRouter.add('GET', '/grain.svg', fileResponse('assets/grain.svg')),
