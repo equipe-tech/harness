@@ -1,0 +1,122 @@
+.message-file-link {
+  max-width: 100%;
+  color: var(--ink-text);
+  text-decoration: underline var(--control-link-underline);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  transition: text-decoration-color 150ms var(--ease-out);
+}
+.message-file-link:hover {
+  text-decoration-color: currentcolor;
+}
+.message-file-thumbnail {
+  display: block;
+  max-width: min(100%, 420px);
+  max-height: min(40dvh, 280px);
+  margin-block: var(--space-1);
+  border-radius: var(--rounded-md);
+  object-fit: contain;
+}
+.message-file-inline-status {
+  display: block;
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+}
+.message-file-viewport {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.dialog.message-file-dialog {
+  width: min(100%, 960px);
+  height: min(100%, 84dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink-text);
+  font: var(--type-regular-size) / var(--type-regular-leading) var(--type-sans);
+  white-space: normal;
+}
+.message-file-header,
+.message-file-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+.message-file-header .message-file-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-weight-medium) var(--type-small-size) / var(--type-small-leading)
+    var(--type-mono);
+}
+.message-file-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.message-file-preview,
+.message-file-missing-line {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface-sheet);
+}
+.message-file-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: auto;
+  padding: var(--space-4);
+  color: var(--ink-text-muted);
+}
+.message-file-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.message-file-image {
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.message-file-text {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: var(--space-4);
+  font: var(--type-small-size) / var(--type-regular-leading) var(--type-mono);
+  white-space: pre;
+  tab-size: 4;
+}
+.message-file-text mark {
+  background: var(--state-press);
+  color: inherit;
+  outline: var(--edge-hairline-width) solid var(--control-outline);
+}
+.message-file-text mark:empty::before {
+  content: ' ';
+}
+.message-file-text [data-column] {
+  background: var(--ink-primary);
+  color: var(--ink-on-primary);
+}
+@media (max-width: 640px) {
+  .message-file-dialog .button {
+    height: 44px;
+    padding-inline: var(--space-2);
+    font-size: var(--type-small-size);
+  }
+  .message-file-actions .button {
+    flex: 1;
+  }
+  .message-file-actions .icon {
+    display: none;
+  }
+}

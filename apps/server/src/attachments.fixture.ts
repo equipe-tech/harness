@@ -31,6 +31,7 @@ import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { threadOrganizationLayer } from './thread-organization.ts'
 import { localWorkspace } from './workspace.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -190,6 +191,9 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
       Layer.provide([catalog, reclaim, BunServices.layer]),
     ),
     sources: mentionSourcesLayer(home).pipe(Layer.provide([catalog, reclaim, BunServices.layer])),
+    organization: threadOrganizationLayer(database).pipe(
+      Layer.provide([catalog, reclaim, BunServices.layer]),
+    ),
   })
 
   const rpc = yield* workspaceClient(url)

@@ -1,0 +1,196 @@
+import { beforeAll, expect, test } from 'bun:test'
+import { platform } from 'node:os'
+import { join } from 'node:path'
+
+import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import { Effect } from 'effect'
+
+import { selection, setup } from './attachments.fixture.ts'
+import { run } from './scenario.test-utils.ts'
+import { ThreadOrganization } from './thread-organization.ts'
+
+const scenario = Effect.gen(function* () {
+  const { fs, directory, id, other, rpc, store, threads, worktrees } = yield* setup()
+
+  const reports = yield* fs.makeTempDirectoryScoped({
+    directory: platform() === 'win32' ? undefined : '/tmp',
+    prefix: 'harness-reports-',
+  })
+
+  const canonical = yield* fs.realPath(reports)
+  const pdf = join(canonical, 'final report.pdf')
+  const encoded = join(canonical, 'final%20report.pdf')
+  const html = join(reports, 'relatório.html')
+  const reportUrl = `file://${join(reports, 'relat%C3%B3rio.html')}`
+  const prefix = join(reports, 'short.pdf')
+  const script = join(reports, 'script.sh')
+  const alias = join(reports, 'alias.txt')
+  const text = join(directory, 'source.ts')
+  const large = join(directory, 'large.txt')
+  const stray = join(worktrees(directory), 'foreign')
+
+  yield* fs.makeDirectory(stray, { recursive: true })
+
+  const foreign = yield* threads.create({
+    ...selection,
+    project: directory,
+    cwd: stray,
+    systemPrompt: '',
+  })
+
+  yield* Effect.all([
+    fs.writeFileString(join(stray, 'source.ts'), 'foreign'),
+    fs.writeFileString(text, 'ok'),
+    fs.writeFileString(large, ''),
+    fs.writeFileString(pdf, '%PDF'),
+    fs.writeFileString(encoded, 'not the linked report'),
+    fs.writeFileString(html, '<p>'),
+    fs.writeFileString(prefix, 'unmentioned'),
+    fs.writeFileString(script, 'exit'),
+    fs.writeFileString(join(directory, '.env.local'), 'private'),
+    fs.writeFileString(join(directory, 'credentials.json'), '{}'),
+    fs.writeFileString(join(directory, 'original.txt'), 'private'),
+    fs.writeFile(join(directory, 'photo.png'), new Uint8Array([137, 80, 78, 71])),
+    fs.writeFile(join(directory, 'data.bin'), new Uint8Array([255, 0])),
+    fs.makeDirectory(join(directory, 'folder.txt')),
+  ])
+
+  yield* fs.truncate(large, 11 * 1024 * 1024)
+
+  yield* fs.symlink(reports, join(directory, 'outside'))
+
+  yield* fs.symlink(text, alias)
+
+  yield* fs.link(join(directory, 'original.txt'), join(directory, 'innocent.txt'))
+
+  const item = {
+    _tag: 'ItemCompleted',
+    runId: RunId.make('run'),
+    responseId: ResponseId.make('reply'),
+  } as const
+
+  yield* store.append(id, {
+    ...item,
+    item: {
+      _tag: 'AssistantText',
+      text: `[PDF](${encoded}) [HTML](${reportUrl} "Report") ${prefix}.bak \`${prefix} extra.pdf\` ${script} ${alias}`,
+    },
+  })
+
+  yield* store.appendBatch(other, [
+    {
+      _tag: 'InputQueued',
+      inputId: InputId.make('user'),
+      text: pdf,
+      delivery: 'Interrupt',
+      attachments: [],
+      mentions: [],
+    },
+    { ...item, item: { _tag: 'Reasoning', text: pdf } },
+  ])
+
+  const read = (path: string, thread = id) => rpc.GetMessageFile({ id: thread, path })
+
+  const rejection = (path: string, thread = id) =>
+    read(path, thread).pipe(
+      Effect.flip,
+      Effect.map((error) => error.reason),
+    )
+
+  return {
+    source: yield* read('./source.ts'),
+    image: yield* read(join(directory, 'photo.png')),
+    binary: yield* read('data.bin'),
+    pdf: yield* read(pdf),
+    html: yield* read(html),
+    outside: yield* Effect.all({
+      otherThread: rejection(pdf, other),
+      ambiguous: rejection(encoded),
+      longerName: rejection(prefix),
+      script: rejection(script),
+      symlink: rejection(alias),
+      reveal: rpc.RevealMessageFile({ id: other, path: pdf }).pipe(
+        Effect.flip,
+        Effect.map((error) => error.reason),
+      ),
+    }),
+    denied: yield* Effect.all({
+      missing: rejection(text, ThreadId.make('unknown')),
+      worktree: rejection('source.ts', foreign),
+      escape: rejection('outside/relatório.html'),
+      traversal: rejection('child/../source.ts'),
+      invalid: rejection('source.ts\0'),
+      directory: rejection('folder.txt'),
+      large: rejection(large),
+      environment: rejection('.env.local'),
+      hardlink: rejection('innocent.txt'),
+      credentials: rejection('credentials.json'),
+      database: rejection('threads.sqlite'),
+    }),
+  }
+})
+
+let observed: Effect.Success<typeof scenario>
+
+beforeAll(async () => {
+  observed = await run(scenario)
+})
+
+test('returns bounded file bytes, basenames and preview types for relative and absolute paths', () => {
+  expect(observed.source).toEqual({ name: 'source.ts', mediaType: 'text/plain', base64: 'b2s=' })
+  expect(observed.image).toEqual({ name: 'photo.png', mediaType: 'image/png', base64: 'iVBORw==' })
+
+  expect(observed.binary).toEqual({
+    name: 'data.bin',
+    mediaType: 'application/octet-stream',
+    base64: '/wA=',
+  })
+})
+
+test('allows only exact safe temporary reports in saved assistant text from the requesting thread', () => {
+  expect(observed.pdf).toEqual({
+    name: 'final report.pdf',
+    mediaType: 'application/pdf',
+    base64: 'JVBERg==',
+  })
+
+  expect(observed.html).toEqual({ name: 'relatório.html', mediaType: 'text/html', base64: 'PHA+' })
+
+  expect(observed.outside).toEqual({
+    otherThread: 'NotFound',
+    ambiguous: 'NotFound',
+    longerName: 'NotFound',
+    script: 'NotFound',
+    symlink: 'NotFound',
+    reveal: 'NotFound',
+  })
+})
+
+test('denies unknown threads, foreign worktrees, unsafe paths, oversized files and private data', () => {
+  expect(observed.denied).toEqual({
+    missing: 'NotFound',
+    worktree: 'NotFound',
+    escape: 'NotFound',
+    traversal: 'NotFound',
+    invalid: 'NotFound',
+    directory: 'NotFound',
+    large: 'AttachmentTooLarge',
+    environment: 'NotFound',
+    hardlink: 'NotFound',
+    credentials: 'NotFound',
+    database: 'NotFound',
+  })
+})
+
+test('preview refuses both message file operations', async () => {
+  const id = ThreadId.make('preview')
+
+  const errors = await ThreadOrganization.use((service) =>
+    Effect.all([
+      service.getMessageFile(id, 'report.pdf').pipe(Effect.flip),
+      service.revealMessageFile(id, 'report.pdf').pipe(Effect.flip),
+    ]),
+  ).pipe(Effect.provide(ThreadOrganization.readOnly), Effect.runPromise)
+
+  expect(errors.map(({ reason }) => reason)).toEqual(['ReadOnly', 'ReadOnly'])
+})

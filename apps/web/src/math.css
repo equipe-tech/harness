@@ -1,0 +1,36 @@
+.math-formula {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+}
+
+.math-display {
+  display: block;
+  margin-block: var(--space-3);
+  padding-block: var(--space-1);
+}
+
+.math-typeset {
+  user-select: none;
+}
+
+.math-display .math-typeset {
+  display: block;
+  width: max-content;
+  margin-inline: auto;
+}
+
+.math-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.math-source[aria-hidden='true'] {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: transparent;
+  user-select: all;
+}

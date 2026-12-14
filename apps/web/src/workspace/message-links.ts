@@ -3,6 +3,7 @@ import type { Markdown } from 'effect/ui/html'
 
 import { referenceParts } from './github-links.ts'
 import type { GitHubReference } from './github-links.ts'
+import { messageFileTarget, proseFilePattern } from './message-file-target.ts'
 
 type MessageLinkPart =
   | string
@@ -74,7 +75,7 @@ const references = new WeakMap<Markdown.Link, GitHubReference>()
 
 export const linkReference = (link: Markdown.Link) => references.get(link)
 
-const textInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> => {
+const githubInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> => {
   const parts = referenceParts(node.value)
 
   if (parts.length === 1 && typeof parts[0] === 'string') {
@@ -99,11 +100,43 @@ const textInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> => {
   })
 }
 
+const fileLink = (content: Markdown.Text | Markdown.InlineCode): Markdown.Inline =>
+  messageFileTarget(content.value, true)
+    ? { _tag: 'Link', url: content.value, title: Option.none(), content: [content] }
+    : content
+
+const textInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> => {
+  const parts: Array<Markdown.Inline> = []
+  let offset = 0
+
+  for (const match of node.value.matchAll(proseFilePattern)) {
+    if (match.index > offset) {
+      parts.push(...githubInlines({ _tag: 'Text', value: node.value.slice(offset, match.index) }))
+    }
+
+    parts.push(fileLink({ _tag: 'Text', value: match[0] }))
+
+    offset = match.index + match[0].length
+  }
+
+  if (offset === 0) {
+    return githubInlines(node)
+  }
+
+  if (offset < node.value.length) {
+    parts.push(...githubInlines({ _tag: 'Text', value: node.value.slice(offset) }))
+  }
+
+  return parts
+}
+
 const inlines = (nodes: ReadonlyArray<Markdown.Inline>): ReadonlyArray<Markdown.Inline> =>
   nodes.flatMap((node) => {
     switch (node._tag) {
       case 'Text':
         return textInlines(node)
+      case 'InlineCode':
+        return [fileLink(node)]
       case 'Emphasis':
       case 'Strong':
       case 'Strikethrough':

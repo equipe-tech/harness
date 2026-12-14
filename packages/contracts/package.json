@@ -11,6 +11,7 @@
     "./input-attachment": "./src/input-attachment.ts",
     "./mention": "./src/mention.ts",
     "./mention-sources": "./src/mention-sources.ts",
+    "./message-file": "./src/message-file.ts",
     "./project-creation": "./src/project-creation.ts",
     "./project-folders": "./src/project-folders.ts",
     "./provider-account": "./src/provider-account.ts",

@@ -13,6 +13,7 @@ import { localProjectFolders, ProjectFolders } from './project-folders.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const finishedRun = Schema.decodeUnknownSync(Schema.Array(ThreadEventData))([
   { _tag: 'InputQueued', inputId: 'input', text: 'Fix the sidebar', delivery: 'Interrupt' },
@@ -113,7 +114,12 @@ test('renames, pins, and marks a read thread unread in the workspace list', asyn
           return { location: yield* service.location(id), missing: missing.reason }
         }),
       ).pipe(
-        Effect.provide(threadOrganizationLayer.pipe(Layer.provide([catalog, BunServices.layer]))),
+        Effect.provide(
+          threadOrganizationLayer(filename).pipe(
+            Layer.provide(worktreeReclaimLayer()),
+            Layer.provide([catalog, BunServices.layer]),
+          ),
+        ),
       )
 
       return { before, after: yield* summary(), ...organized }

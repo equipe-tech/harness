@@ -229,7 +229,9 @@ const serve = Effect.fnUntraced(function* (
     ),
     archive,
     deletion,
-    organization: threadOrganizationLayer.pipe(Layer.provide([catalog, BunServices.layer])),
+    organization: threadOrganizationLayer(database).pipe(
+      Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
+    ),
     accounts: ProviderAccounts.fromControls(provider.accountControls ?? []),
     github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),
     repositories: GitHubRepositories.layer.pipe(

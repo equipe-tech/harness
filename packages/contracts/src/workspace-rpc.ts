@@ -19,6 +19,7 @@ import {
   InputAttachment,
 } from './input-attachment.ts'
 import { ListSkills, SearchFiles, SkillSummary } from './mention-sources.ts'
+import { MessageFile } from './message-file.ts'
 import { CreateProject, GitHubOrganizations, ProjectCreation } from './project-creation.ts'
 import {
   FolderPath,
@@ -237,6 +238,15 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetThreadAttachment', {
     payload: { id: ThreadId, attachmentId: AttachmentId },
     success: AttachmentContent,
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetMessageFile', {
+    payload: { id: ThreadId, path: Schema.String },
+    success: MessageFile,
+    error: WorkspaceError,
+  }),
+  Rpc.make('RevealMessageFile', {
+    payload: { id: ThreadId, path: Schema.String },
     error: WorkspaceError,
   }),
   Rpc.make('SubmitThreadInput', {

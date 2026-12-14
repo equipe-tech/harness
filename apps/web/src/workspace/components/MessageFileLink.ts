@@ -1,0 +1,221 @@
+import { ThreadId } from '@harness/contracts/ids'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Layer, Option, Schema } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Component, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { Dialog } from 'effect/ui/kit'
+
+import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
+
+import { GetMessageFile } from '../../queries/GetMessageFile.ts'
+import type { MessageFilePreview } from '../message-file-preview.ts'
+import { WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { CopyText } from '../thread-organization.ts'
+import { MessageFileActions, RevealMessageFile } from './MessageFileActions.ts'
+import { MessageFileContent } from './MessageFileContent.ts'
+
+const MessageFileLinkProps = Schema.Struct({
+  thread: ThreadId,
+  path: Schema.String,
+  line: Schema.optional(Schema.Number),
+  column: Schema.optional(Schema.Number),
+  image: Schema.optional(Schema.Boolean),
+  alt: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+})
+
+type Props = typeof MessageFileLinkProps.Type
+
+const MessageFileDialogMessage = UiSchema.TaggedEnum({
+  RequestedOpen: {},
+  RequestedClose: {},
+  ClickedRetry: {},
+})
+
+type H = Html.H<typeof MessageFileDialogMessage.Type>
+
+type FileResult = AsyncResult.AsyncResult<MessageFilePreview, WorkspaceError>
+
+const fileLocation = ({ path, line, column }: Props) =>
+  line === undefined ? path : `${path}:${line}${column === undefined ? '' : `:${column}`}`
+
+const failureText = (result: FileResult) => {
+  switch (Option.getOrUndefined(AsyncResult.error(result))?.reason) {
+    case 'NotFound':
+      return 'File not found or unavailable to this thread.'
+    case 'ReadOnly':
+      return 'File previews are unavailable in the read-only workspace.'
+    case 'Unauthorized':
+      return 'You do not have permission to read this file.'
+    case 'AttachmentTooLarge':
+      return 'This file is too large to preview or download.'
+    case 'InvalidInput':
+      return 'This file cannot be opened.'
+    default:
+      return 'Could not load this file.'
+  }
+}
+
+const loaded = (result: FileResult) =>
+  AsyncResult.isSuccess(result) && !result.waiting ? result.value : undefined
+
+const inlineImage = (h: H, props: Props, result: FileResult, attempt: number) => {
+  const preview = loaded(result)
+
+  if (preview?._tag === 'Image') {
+    return MessageFileContent(h, {
+      key: `inline-${attempt}`,
+      props: { preview, inline: true, alt: props.alt },
+    })
+  }
+
+  return h.span
+    .class('message-file-inline-status')
+    .attr('role', 'status')
+    .children(
+      result.waiting || AsyncResult.isInitial(result) ? 'Loading image…' : 'Image unavailable',
+    )
+}
+
+const dialogContent = (h: H, props: Props, result: FileResult, attempt: number) => {
+  const preview = loaded(result)
+
+  if (preview !== undefined) {
+    return MessageFileContent(h, {
+      key: `preview-${attempt}`,
+      props: { preview, line: props.line, column: props.column, alt: props.alt },
+    })
+  }
+
+  const status = h.span.class('message-file-status')
+
+  return AsyncResult.isFailure(result) && !result.waiting
+    ? status.attr('role', 'alert').children(
+        failureText(result),
+        h.button
+          .class(buttonClass({ variant: 'secondary' }))
+          .attr('type', 'button')
+          .on('click', MessageFileDialogMessage.ClickedRetry())
+          .children('Try again'),
+      )
+    : status.attr('role', 'status').children('Loading file…')
+}
+
+const closeButton = buttonClass({ variant: 'ghost', iconOnly: true })
+
+const MessageFileDialog = Html.component({
+  name: 'MessageFileDialog',
+  props: MessageFileLinkProps,
+  slots: ['label'],
+  model: Schema.Struct({ open: Schema.Boolean, attempt: Schema.Natural }),
+  message: MessageFileDialogMessage,
+  restore: false,
+  queries: {
+    file: {
+      query: GetMessageFile,
+      restore: false,
+      dropPrevious: true,
+      args: ({ props, model }) =>
+        model.open || props.image
+          ? { id: props.thread, path: props.path, attempt: model.attempt }
+          : undefined,
+    },
+  },
+}).make({
+  init: () => ({ open: false, attempt: 0 }),
+  update: {
+    RequestedOpen: ($) => $.evolve({ open: true, attempt: $.model.attempt + 1 }),
+    RequestedClose: ($) => $.evolve({ open: false }),
+    ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1 }),
+  },
+  view: (h, { open, attempt }) => {
+    const {
+      props,
+      queries: { file },
+    } = h
+
+    const location = fileLocation(props)
+    const title = props.title ? `${props.title}\n${location}` : location
+
+    return Dialog(h, {
+      key: 'dialog',
+      props: { open },
+      onEmit: {
+        RequestedOpen: () => MessageFileDialogMessage.RequestedOpen(),
+        RequestedClose: () => MessageFileDialogMessage.RequestedClose(),
+        Settled: () => undefined,
+      },
+      view: (dialog) =>
+        h.span.class('dialog-host').children(
+          dialog
+            .trigger(h.button.class('message-link message-file-link').attr('title', title))
+            .children(
+              props.image && inlineImage(h, props, file, attempt),
+              icon(h, 'file'),
+              h.slots.label,
+            ),
+          dialog.portal(h.div)?.children(
+            dialog.backdrop(h.div.class('dialog-backdrop')),
+            dialog.viewport(h.div.class('dialog-viewport message-file-viewport')).children(
+              dialog.popup(h.div.class('dialog message-file-dialog')).children(
+                h.div.class('message-file-header').children(
+                  icon(h, 'file'),
+                  dialog
+                    .title(h.h2.class('message-file-title'))
+                    .attr('title', location)
+                    .children(location),
+                  dialog
+                    .initialFocus(dialog.close(h.button.class(closeButton)))
+                    .attr('aria-label', 'Close preview')
+                    .children(icon(h, 'close')),
+                ),
+                open &&
+                  h.div
+                    .class('message-file-preview')
+                    .children(dialogContent(h, props, file, attempt)),
+                open &&
+                  MessageFileActions(h, {
+                    key: 'actions',
+                    props: {
+                      thread: props.thread,
+                      path: props.path,
+                      file: loaded(file)?.file ?? null,
+                    },
+                  }),
+              ),
+            ),
+          ),
+        ),
+    })
+  },
+})
+
+export const MessageFileLinkNoDeps = Html.component({
+  name: 'MessageFileLink',
+  props: MessageFileLinkProps,
+  slots: ['label'],
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: {},
+  view: (h) => {
+    const { thread, path, line, column, image } = h.props
+
+    return MessageFileDialog(h, {
+      key: JSON.stringify([thread, path, line, column, image]),
+      props: h.props,
+      slots: { label: h.slots.label },
+    })
+  },
+})
+
+export const MessageFileLink = MessageFileLinkNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(GetMessageFile.layer, RevealMessageFile.layer, CopyText.layer).pipe(
+      Layer.provide(WorkspaceClient.layer),
+    ),
+  ),
+)

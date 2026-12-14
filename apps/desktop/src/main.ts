@@ -1,7 +1,7 @@
 import { Schema, Stream } from 'effect'
 import { app, BrowserWindow, dialog, shell } from 'electron'
 
-import { destination, pairingUrl } from './navigation.ts'
+import { destination, pairingUrl, previewFrame } from './navigation.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
 
 const readConnection = Schema.decodeUnknownSync(
@@ -50,7 +50,14 @@ const openWindow = () => {
   )
 
   contents.on('will-frame-navigate', (event) => {
-    if (!event.isMainFrame || !trusted(event.url)) {
+    const allowed = event.isMainFrame
+      ? trusted(event.url)
+      : active !== undefined &&
+        event.frame?.parent === contents.mainFrame &&
+        event.initiator === contents.mainFrame &&
+        previewFrame(active.origin, event.url)
+
+    if (!allowed) {
       event.preventDefault()
     }
   })
