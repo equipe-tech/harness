@@ -3,7 +3,7 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from '
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
-import { messageFilePosition } from '@harness/contracts/message-file'
+import { messageFilePath, messageFilePosition } from '@harness/contracts/message-file'
 import type { MessageFile } from '@harness/contracts/message-file'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
@@ -59,14 +59,20 @@ const privateSegment = (segment: string) =>
   /^auth\.json$/iu.test(segment) ||
   /\.(?:env|pem|key|pfx|p12|jks|kdbx|sqlite3?|db|session-key)(?:[.-]|$)/iu.test(segment)
 
-const reportReference = (path: string, encoded: string) => {
-  const literal = RegExp.escape(path)
+const position = new RegExp(`${messageFilePosition.source}$`, 'u')
 
-  const destination = encoded === path ? literal : `(?:${literal}|${RegExp.escape(encoded)})`
+const reportDestinations = [
+  /<(?<url>(?:file:\/\/(?:localhost)?)?\/[^<>\n]+)>/giu,
+  /(?<quote>["'`])(?<url>(?:file:\/\/(?:localhost)?)?\/[^\n]*?)\k<quote>/giu,
+  /\(\s*(?<link>(?:file:\/\/(?:localhost)?)?\/(?:[^()\n]|\([^()\n]*\))+)\)/giu,
+  /\[(?<url>(?:file:\/\/(?:localhost)?)?\/[^\]\n]+)\]/giu,
+  /(?:^|\s)(?<url>(?:file:\/\/(?:localhost)?)?\/\S+?)(?=[.,;!]?(?:\s|$))/giu,
+]
 
-  const target = `(?:file://(?:localhost)?)?${destination}(?:${messageFilePosition.source})?`
+const reportReference = (path: string) => {
+  const target = `(?:file://(?:localhost)?)?${RegExp.escape(path)}(?:${messageFilePosition.source})?`
 
-  return new RegExp(
+  const literal = new RegExp(
     [
       `(?:^|\\s)${target}(?=[.,;!]?(?:\\s|$))`,
       `(?<quote>["'\`])${target}\\k<quote>`,
@@ -76,6 +82,23 @@ const reportReference = (path: string, encoded: string) => {
     ].join('|'),
     'u',
   )
+
+  return (text: string) => {
+    if (!path.includes('%') && literal.test(text)) {
+      return true
+    }
+
+    return (
+      text.includes('%') &&
+      reportDestinations.some((pattern) =>
+        text.matchAll(pattern).some(({ groups }) => {
+          const url = groups?.['url'] ?? groups?.['link']?.trimEnd().replace(/\s+"[^"\n]*"$/u, '')
+
+          return url !== undefined && messageFilePath(url.replace(position, '')) === path
+        }),
+      )
+    )
+  }
 }
 
 const referencedReport = (database: string, id: ThreadId, path: string, desktop: boolean) =>
@@ -88,14 +111,11 @@ const referencedReport = (database: string, id: ThreadId, path: string, desktop:
       return yield* denied()
     }
 
-    const encoded = path.split('/').map(encodeURIComponent).join('/')
-    const link = reportReference(path, encoded)
-
     const reference = yield* ThreadStore.savedAssistantReference(
       database,
       id,
-      [path, encoded],
-      (text) => link.test(text),
+      [path, '%'],
+      reportReference(path),
     ).pipe(Effect.mapError(unavailable))
 
     const { startedAt, recordedAt } = yield* Effect.fromOption(reference).pipe(

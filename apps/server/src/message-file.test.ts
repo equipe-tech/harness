@@ -222,7 +222,7 @@ test('opens Desktop exports only for a saved reply that covers their creation an
 
       const home = join(worktrees(directory), '.home')
       const folder = join(home, 'Desktop', 'Project')
-      const archive = join(folder, 'all.zip')
+      const archive = join(folder, 'Q1+Q2 report.zip')
       const image = join(folder, 'print.png')
       const unlisted = join(folder, 'private.pdf')
       const outside = join(home, 'other.pdf')
@@ -249,7 +249,7 @@ test('opens Desktop exports only for a saved reply that covers their creation an
         responseId: ResponseId.make('reply'),
         item: {
           _tag: 'AssistantText',
-          text: `[All](<${archive}>) ![Print](${image}) [Other](${outside})`,
+          text: `[All](<${folder}/Q1+Q2%20report.zip>) ![Print](${image}) [Other](${outside}) [Partial](${folder}/priv%61te.pdf.bak) [Invalid](${folder}%2fprivate.pdf)`,
         },
       } as const
 
@@ -305,8 +305,8 @@ test('opens Desktop exports only for a saved reply that covers their creation an
 
   expect(result).toEqual({
     preview: { name: 'print.png', mediaType: 'image/png', base64: 'cG5n' },
-    download: { name: 'all.zip', mediaType: 'application/zip', base64: 'UEs=' },
-    homeDownload: { name: 'all.zip', mediaType: 'application/zip', base64: 'UEs=' },
+    download: { name: 'Q1+Q2 report.zip', mediaType: 'application/zip', base64: 'UEs=' },
+    homeDownload: { name: 'Q1+Q2 report.zip', mediaType: 'application/zip', base64: 'UEs=' },
     homePrivate: 'NotFound',
     homeUnlisted: 'NotFound',
     preexisting: 'NotFound',
