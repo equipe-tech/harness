@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { BunRuntime, BunServices } from '@effect/platform-bun'
 import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
-import { Console, Effect, Redacted, Schema, Stream } from 'effect'
+import type { Cause } from 'effect'
+import { Console, Effect, Queue, Redacted, Schema, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import electron from 'electron'
 
@@ -26,33 +27,46 @@ const launch = Effect.gen(function* () {
   const profile = new Bun.CryptoHasher('sha256').update(database).digest('hex')
   const directory = join(homedir(), '.harness', 'desktop', profile)
 
-  const open = (link: Redacted.Redacted<string>) =>
-    spawner
-      .exitCode(
-        ChildProcess.make(executable, [desktop, `--user-data-dir=${directory}`], {
-          stdin: Stream.make(Redacted.value(link)).pipe(Stream.encodeText),
-          stdout: 'inherit',
-          stderr: 'inherit',
-          detached: false,
-        }),
-      )
-      .pipe(
-        Effect.flatMap((code) =>
-          code === 0 ? Effect.void : fail(`Electron exited with code ${code}.`),
-        ),
-        Effect.catch(() => fail('Could not start Electron. Run bun run desktop again.')),
-      )
+  const input = yield* Queue.unbounded<string, Cause.Done>()
 
-  yield* withLocalServer((url, link) =>
-    Effect.andThen(
-      Console.log(`Harness: ${url} (stops when you quit the desktop app)`),
-      open(link),
-    ),
+  const child = yield* spawner.spawn(
+    ChildProcess.make(executable, [desktop, `--user-data-dir=${directory}`], {
+      stdin: Stream.fromQueue(input).pipe(Stream.encodeText),
+      stdout: 'pipe',
+      stderr: 'inherit',
+      detached: false,
+    }),
+  )
+
+  const send = (link: Redacted.Redacted<string>) =>
+    Queue.offer(input, Redacted.value(link)).pipe(Effect.andThen(Queue.end(input)), Effect.asVoid)
+
+  const connect = withLocalServer((url, link) =>
+    Effect.gen(function* () {
+      yield* Console.log(`Harness: ${url} (stops when you quit the desktop app)`)
+
+      yield* send(link)
+
+      return yield* Effect.never
+    }),
   ).pipe(
-    Effect.catchTag('ServerOwnershipError', (error) =>
-      error.reason === 'Owned'
-        ? Effect.flatMap(attach, ({ link }) => open(link))
-        : fail(error.message),
+    Effect.catchIf(
+      (error) => error._tag === 'ServerOwnershipError' && error.reason === 'Owned',
+      () => Effect.flatMap(attach, ({ link }) => send(link)),
+    ),
+  )
+
+  const requests = child.stdout.pipe(
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.filter((line) => line === 'connect'),
+    Stream.runForEach(() => connect),
+    Effect.andThen(Effect.never),
+  )
+
+  yield* Effect.raceFirst(child.exitCode, requests).pipe(
+    Effect.flatMap((code) =>
+      code === 0 ? Effect.void : fail(`Electron exited with code ${code}.`),
     ),
     Effect.catchTags({
       UntrustedServerFile: (error) => fail(error.message),
@@ -67,4 +81,12 @@ const launch = Effect.gen(function* () {
   )
 })
 
-BunRuntime.runMain(launch.pipe(Effect.provide(BunServices.layer)))
+BunRuntime.runMain(
+  launch.pipe(
+    Effect.scoped,
+    Effect.catchTag('PlatformError', () =>
+      fail('Could not start Electron. Run bun run desktop again.'),
+    ),
+    Effect.provide(BunServices.layer),
+  ),
+)

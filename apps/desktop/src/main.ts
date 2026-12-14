@@ -75,16 +75,18 @@ const openWindow = async (link: URL) => {
 app.on('window-all-closed', () => app.quit())
 
 const start = async () => {
-  const link = await readLink()
-
-  if (link === undefined) {
-    app.exit(1)
+  if (!app.requestSingleInstanceLock()) {
+    app.quit()
 
     return
   }
 
-  if (!app.requestSingleInstanceLock()) {
-    app.quit()
+  process.stdout.write('connect\n')
+
+  const link = await readLink()
+
+  if (link === undefined) {
+    app.exit(1)
 
     return
   }

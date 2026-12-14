@@ -134,7 +134,7 @@ The server orders the stream. Each execution reports its committed events and te
 
 ### Desktop startup
 
-The [Bun launcher](../../apps/desktop/src/launch.ts) uses the same ownership lock as `harness server`. If it acquires the lock, it starts the server and keeps its scope open until Electron exits. If the database already has an owner, the launcher requests a pairing link over the [private socket](../../apps/server/src/local-connection.ts), just like `harness open`. It never stops another process's server.
+Electron first claims the profile for the canonical database path. Only the primary instance asks its [Bun launcher](../../apps/desktop/src/launch.ts) to connect. The launcher uses the same ownership lock as `harness server`. If it acquires the lock, it starts the server and keeps its scope open until Electron exits. If the database already has an owner, the launcher waits for publication and requests a pairing link over the [private socket](../../apps/server/src/local-connection.ts), just like `harness open`. It never stops another process's server.
 
 The [Electron main process](../../apps/desktop/src/main.ts) reads the link from standard input and opens the pairing page. The sandboxed window follows the browser flow below, including the same HTTP and WebSocket authentication. See [ADR-0061](adr/0061-open-the-web-app-in-electron.md).
 
