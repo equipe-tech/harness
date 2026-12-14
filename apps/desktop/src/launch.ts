@@ -1,14 +1,11 @@
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { BunRuntime, BunServices } from '@effect/platform-bun'
-import { localDatabase } from '@harness/server/local-connection'
-import { withLocalServer } from '@harness/server/local-server'
-import { Console, Effect, Queue, Redacted, Schema, Stream } from 'effect'
+import { Console, Effect, Queue, Schema, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import electron from 'electron'
 
-import { attach } from './attach.ts'
+import { connectDesktop, desktopProfile } from './desktop-server.ts'
 
 const executable = Schema.decodeUnknownSync(Schema.NonEmptyString)(electron)
 const desktop = join(import.meta.dir, '..')
@@ -22,10 +19,7 @@ const fail = (message: string) =>
 
 const launch = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const database = yield* localDatabase
-  const profile = new Bun.CryptoHasher('sha256').update(database).digest('hex')
-  const directory = join(homedir(), '.harness', 'desktop', profile)
-
+  const directory = yield* desktopProfile
   const input = yield* Queue.unbounded<string>()
 
   const child = yield* spawner.spawn(
@@ -37,24 +31,14 @@ const launch = Effect.gen(function* () {
     }),
   )
 
-  const send = (link: Redacted.Redacted<string>, socket: string, owned: boolean) =>
-    Queue.offer(input, `${JSON.stringify({ link: Redacted.value(link), socket, owned })}\n`).pipe(
-      Effect.asVoid,
-    )
-
-  const connect = withLocalServer((url, link, socket) =>
+  const connect = connectDesktop((line, owner) =>
     Effect.gen(function* () {
-      yield* Console.log(`Harness: ${url} (stops when you quit the desktop app)`)
+      if (owner) {
+        yield* Console.log(`Harness: ${owner} (stops when you quit the desktop app)`)
+      }
 
-      yield* send(link, socket, true)
-
-      return yield* Effect.never
+      yield* Queue.offer(input, `${line}\n`)
     }),
-  ).pipe(
-    Effect.catchIf(
-      (error) => error._tag === 'ServerOwnershipError' && error.reason === 'Owned',
-      () => Effect.flatMap(attach, ({ link, socket }) => send(link, socket, false)),
-    ),
   )
 
   const requests = child.stdout.pipe(

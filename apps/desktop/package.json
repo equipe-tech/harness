@@ -4,7 +4,10 @@
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
-    "build": "install-electron && bun build src/main.ts --target node --external electron --outdir dist",
+    "build": "install-electron && bun run build:main",
+    "build:main": "bun build src/main.ts --target node --external electron --outdir dist",
+    "bundle": "bun run build:main && bun scripts/bundle-server.ts",
+    "package": "bun scripts/package-desktop.ts",
     "smoke": "bun run build && bun scripts/smoke.ts"
   },
   "dependencies": {
@@ -13,7 +16,9 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "electron": "45.6.1"
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "electron-updater": "6.8.11"
   },
   "productName": "Harness"
 }

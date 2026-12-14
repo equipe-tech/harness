@@ -1,6 +1,8 @@
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect, FileSystem } from 'effect'
 
+declare const HARNESS_BUNDLED: boolean
+
 const checksums = new Map(
   Object.entries({
     'darwin-arm64': '6ef40346bf31fcce79d9614c7745c198542925a0c7d4911e1ffe794c53392ac1',
@@ -46,6 +48,13 @@ export const readVerifiedRipgrepPath = Effect.gen(function* () {
 
   if (checksum === undefined) {
     return yield* new ToolFailure({ message: `Bundled ripgrep does not support ${platform}.` })
+  }
+
+  if (typeof HARNESS_BUNDLED === 'boolean' && HARNESS_BUNDLED) {
+    return yield* verifyRipgrepBinary(
+      Bun.fileURLToPath(new URL('../runtime/rg', import.meta.url)),
+      checksum,
+    )
   }
 
   const { rgPath } = yield* Effect.tryPromise({

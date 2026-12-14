@@ -12,10 +12,9 @@ Record execution scope, timing, evidence, and results in the approved issue or p
 
 ## Index
 
-The harness has no live system yet. Add each runbook to this table.
-
 | Area | Runbook | Task |
 | --- | --- | --- |
+| Desktop | [Publish a stable desktop release](publish-desktop.md) | Rehearse, sign, verify and distribute the desktop app |
 | Thread catalog | [Downgrade below code mode only](downgrade-before-code-mode-only.md) | Restore `tool_mode` so that an older build can open the thread database |
 | Local server | [Read the server trace](read-the-server-trace.md) | Find which thread, tool call, model response, or command process used time, CPU, memory, or disk |
 
