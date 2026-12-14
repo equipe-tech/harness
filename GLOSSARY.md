@@ -142,7 +142,7 @@ _Avoid_: Favorite, starred thread
 A Harness process currently executing a run. A process that retains a paused run is not a live run owner.
 
 **Server**:
-The one Harness process per database that owns every run. The browser and the CLI are its clients.
+The one Harness process per database that owns every run. The browser, desktop app, and CLI are its clients.
 _Avoid_: Daemon, backend, host
 
 **Server trace**:
@@ -150,7 +150,7 @@ The file of spans and vitals samples that the server appends next to its databas
 _Avoid_: Log, telemetry, metrics
 
 **Pairing link**:
-A short-lived link that signs one browser in to the server. It works once.
+A short-lived link that signs one browser or desktop window in to the server. It works once.
 _Avoid_: Access token, unlock link, login link
 
 **Thread output**:

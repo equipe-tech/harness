@@ -5,6 +5,7 @@
 [package.json](../../package.json) declares Bun, the workspace catalog, and everyday commands.
 Bun installs, runs scripts, formats, lints, type checks, and tests. The repository uses no npm, pnpm, Yarn, Prettier, ESLint, Vitest, or Jest.
 `bun.lock` records dependency resolution. The catalog holds every version that several manifests share.
+The root override keeps Electron and Bun on one set of `@types/node` declarations. Loading both sets in the server project hides Bun's stream methods, including `ReadableStream.text()`.
 
 [`bunfig.toml`](../../bunfig.toml) configures the isolated linker and a seven-day minimum registry release age.
 The isolated linker resolves only declared dependencies, so an undeclared import fails to install or type check.

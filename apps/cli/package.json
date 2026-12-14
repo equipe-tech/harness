@@ -10,7 +10,9 @@
     "@harness/agent-loop": "workspace:*",
     "@harness/contracts": "workspace:*",
     "@harness/server": "workspace:*",
-    "@harness/thread-runtime": "workspace:*",
     "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@harness/thread-runtime": "workspace:*"
   }
 }

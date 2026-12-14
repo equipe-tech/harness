@@ -1,8 +1,9 @@
-import { Console, Effect } from 'effect'
+import { requestPairingLink } from '@harness/server/local-connection'
+import { Console, Effect, Redacted } from 'effect'
 import { Command } from 'effect/cli'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
-import { requestPairingLink, serverFileErrors } from './server-client.ts'
+import { serverFileErrors } from './server-client.ts'
 
 const browserOpener = process.platform === 'darwin' ? 'open' : 'xdg-open'
 
@@ -23,7 +24,7 @@ const openInBrowser = (link: string) =>
 
 export const openCommand = Command.make('open', {}, () =>
   Effect.gen(function* () {
-    const link = yield* requestPairingLink
+    const link = Redacted.value(yield* requestPairingLink)
 
     if (!(yield* openInBrowser(link))) {
       yield* Console.log(link)

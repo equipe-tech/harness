@@ -1,8 +1,9 @@
+import { readServerState } from '@harness/server/local-connection'
 import { runLocalServer } from '@harness/server/local-server'
 import { Effect, Option } from 'effect'
 import { Command } from 'effect/cli'
 
-import { readServerState, serverFileErrors } from './server-client.ts'
+import { serverFileErrors } from './server-client.ts'
 import { reportError } from './terminal-output.ts'
 
 const terminated = Effect.callback<void>((resume) => {

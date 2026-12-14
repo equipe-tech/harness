@@ -5,7 +5,6 @@ import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import {
   accessTokenFile,
-  harnessDatabase,
   ServerState,
   serverOwnerFile,
   serverStateFile,
@@ -15,7 +14,6 @@ import { serverTraceFile } from '@harness/contracts/server-trace'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { liveProviders } from '@harness/thread-runtime/provider-runtime'
 import {
-  canonicalDatabase,
   runtimeToolDefinitions,
   ThreadCatalog,
   threadCatalogLayer,
@@ -38,6 +36,7 @@ import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { keepAwake } from './keep-awake.ts'
+import { localDatabase } from './local-connection.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { ProjectCreation } from './project-creation.ts'
@@ -243,18 +242,14 @@ const serve = Effect.fnUntraced(function* (
 
   yield* publish(database, { url: server.url, socket }, token)
 
-  yield* Console.log(`Harness: ${server.url}`)
-
-  if (server.pairingLink !== undefined) {
-    yield* Console.log(`Pairing link: ${yield* server.pairingLink}`)
-  }
-
-  return yield* Effect.never
+  return server
 })
 
-export const runLocalServer = Effect.gen(function* () {
+export const withLocalServer = Effect.fnUntraced(function* (
+  use: (url: URL, link: Redacted.Redacted<string>) => Effect.Effect<void>,
+) {
   const fs = yield* FileSystem.FileSystem
-  const database = yield* canonicalDatabase(yield* harnessDatabase)
+  const database = yield* localDatabase
 
   yield* fs.makeDirectory(dirname(database), { recursive: true, mode: 0o700 })
 
@@ -266,7 +261,13 @@ export const runLocalServer = Effect.gen(function* () {
 
           yield* Effect.forkScoped(watchServerVitals(trace, dirname(database)))
 
-          return yield* Effect.withTracer(serve(database, trace), trace.tracer)
+          const server = yield* Effect.withTracer(serve(database, trace), trace.tracer)
+
+          if (server.pairingLink === undefined) {
+            return yield* Effect.die('Local server started without browser authentication')
+          }
+
+          return yield* use(server.url, Redacted.make(yield* server.pairingLink))
         }),
       ),
     ),
@@ -282,3 +283,13 @@ export const runLocalServer = Effect.gen(function* () {
     ),
   )
 })
+
+export const runLocalServer = withLocalServer((url, link) =>
+  Effect.gen(function* () {
+    yield* Console.log(`Harness: ${url}`)
+
+    yield* Console.log(`Pairing link: ${Redacted.value(link)}`)
+
+    return yield* Effect.never
+  }),
+)
