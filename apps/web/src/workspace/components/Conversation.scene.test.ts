@@ -111,6 +111,26 @@ test('exposes pending input without presenting it as a committed user message', 
     .toHaveCount(1)
 })
 
+test('shows a known send time on a later prompt and omits missing times', () => {
+  const prompt = { _tag: 'Message', role: 'User' } as const
+  const time = Locator.tag('time')
+
+  HtmlScene.start(Timeline, {
+    thread: {
+      ...worker,
+      timeline: [
+        { ...prompt, sequence: 1, text: 'Inspect.', sentAt: null },
+        { ...prompt, sequence: 2, text: 'Repair.', sentAt: 0 },
+      ],
+    },
+    display: 'Summary',
+  })
+    .expect(time)
+    .toHaveCount(1)
+    .expect(Locator.inside(Locator.className('turn-latest'), time))
+    .toHaveAttribute('datetime', '1970-01-01T00:00:00.000Z')
+})
+
 test('shows the same usage on the working line and once below a multipart final answer', () => {
   const runUsage = {
     inputTokens: 84_200,
@@ -223,4 +243,27 @@ test('switching to Zen removes streaming text and shows only server-marked answe
     .toExist()
     .expect(Locator.text('Calculating.'))
     .toBeAbsent()
+})
+
+test('counts Unicode separators and treats CRLF as one break in a prompt preview', () => {
+  const prompt = { _tag: 'Message', role: 'User', sentAt: null } as const
+  const text = 'one\r\ntwo\u2028three\u2029four\nfive\rsix\u2028seven\u2029eight'
+
+  const scene = HtmlScene.start(Timeline, {
+    display: 'Summary',
+    thread: {
+      ...worker,
+      timeline: [
+        { ...prompt, sequence: 1, text: 'a\r\nb\r\nc\r\nd\r\ne\r\nf' },
+        { ...prompt, sequence: 2, text },
+      ],
+    },
+  })
+
+  scene.expect(HtmlLocator.role('button', { name: 'Show more' })).toHaveCount(1)
+
+  expect(scene.all(Locator.className('message-user')).map((node) => Locator.textOf(node))).toEqual([
+    'a\r\nb\r\nc\r\nd\r\ne\r\nf',
+    'one\r\ntwo\u2028three\u2029four\nfive\rsix…',
+  ])
 })

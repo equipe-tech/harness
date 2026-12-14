@@ -124,7 +124,9 @@ export const FollowTimeline = Mount.makeStream(
 
             jumped = jump
 
-            follow.jumped(glide.start(timeline.scrollHeight, follow.resized))
+            const behavior = glide.start(timeline.scrollHeight, () => follow.jumped('instant'))
+
+            follow.jumped(behavior)
           }),
         ).pipe(Effect.forkScoped)
       }),

@@ -49,3 +49,27 @@ test('follows the sheet timeline from inside the composer and resumes after a ju
 
   expect(await settled(page, `${timeline}.scrollTop === 1800`)).toBe(true)
 })
+
+test('reaches the remeasured bottom at the first scrollend of a virtualized jump', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
+
+  await page.navigate('data:text/html,<title>Virtualized jump</title><body data-windowed>')
+
+  await page.cdp('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  })
+
+  await page.evaluate(`(() => { ${fixture} })()`)
+
+  expect(await settled(page, "!document.querySelector('.jump-latest').inert")).toBe(true)
+
+  const firstEnd = await page.evaluate(`new Promise(resolve => {
+    const timeline = document.querySelector('.timeline')
+    timeline.addEventListener('scrollend', () => {
+      resolve({ top: timeline.scrollTop, bottom: timeline.scrollHeight - timeline.clientHeight })
+    }, { once: true })
+    document.querySelector('.jump-latest-button').click()
+  })`)
+
+  expect(firstEnd).toEqual({ top: 2200, bottom: 2200 })
+})

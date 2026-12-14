@@ -10,8 +10,19 @@ import { conversation } from './Conversation.ts'
 import { JumpToLatest } from './JumpToLatest.ts'
 import { TurnNavigator } from './TurnNavigator.ts'
 
+const promptText = (title: string) =>
+  document.body.hasAttribute('data-long-prompts')
+    ? `${title.padEnd(299, '.')} https://example.org/details${' Check these values.'.repeat(10)}`
+    : title
+
 const transcript = Array.from({ length: 300 }, (_, index): ReadonlyArray<TimelineEntry> => [
-  { _tag: 'Message', sequence: 2 * index + 1, role: 'User', text: `Task ${index}`, sentAt: null },
+  {
+    _tag: 'Message',
+    sequence: 2 * index + 1,
+    role: 'User',
+    text: promptText(`Task ${index}`),
+    sentAt: null,
+  },
   {
     _tag: 'Message',
     sequence: 2 * index + 2,
@@ -33,7 +44,7 @@ const task: TimelineEntry = {
   role: 'User',
   sentAt: null,
   sequence: 601,
-  text: 'Latest task',
+  text: promptText('Latest task'),
 }
 
 const readStep = (sequence: number, target: string): WorkStep => ({
@@ -62,6 +73,8 @@ const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => (
 const fixtureProps = Schema.Struct({
   count: Schema.Natural,
   completed: Schema.Boolean,
+  narrated: Schema.Boolean,
+  code: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
   middle: Schema.Boolean,
@@ -110,7 +123,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   provider: 'Codex',
   status: props.completed ? 'Done' : 'Running',
   lastActivityAt: null,
-  sequence: 601 + count,
+  sequence: 601 + count + (props.narrated ? 2 : 0),
   runStartedAt: null,
   model: 'codex',
   thinking: 'medium',
@@ -126,8 +139,43 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
       open: !props.completed,
       steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
     },
+    ...(props.narrated
+      ? Array.from({ length: 2 }, (_, index): TimelineEntry => ({
+          _tag: 'Message',
+          role: 'Assistant',
+          text: index === 1 ? 'All done.' : 'Checking files.',
+          sequence: 602 + count + index,
+          sentAt: null,
+          ...(index === 1 && { final: true }),
+        }))
+      : []),
   ],
 })
+
+const snippet = '~~~js\nconst total = 42\n~~~'
+const draft = [snippet, snippet, snippet].join('\n\n')
+
+const codeReply = (thread: ThreadDetail, saved: boolean): ThreadDetail => {
+  if (!saved) {
+    return { ...thread, streaming: draft }
+  }
+
+  return {
+    ...thread,
+    sequence: thread.sequence + 1,
+    timeline: [
+      ...thread.timeline,
+      {
+        _tag: 'Message',
+        role: 'Assistant',
+        text: draft.replace('42', '99'),
+        sequence: thread.sequence + 1,
+        sentAt: null,
+      },
+    ],
+    streaming: draft,
+  }
+}
 
 const Fixture = Html.component({
   name: 'ConversationFixture',
@@ -142,6 +190,16 @@ const Fixture = Html.component({
       : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) }),
   view: (h, { count, prompted }) => {
     const previous = detail(count, h.props)
+
+    if (h.props.code) {
+      return h.main
+        .class('sheet')
+        .children(
+          h.button.id('save').on('click', 'Prompted').children('Save reply'),
+          conversation(h, codeReply(previous, prompted), false, [], 'Full'),
+        )
+    }
+
     const sequence = previous.sequence + 1
 
     const thread: ThreadDetail = prompted
@@ -186,6 +244,8 @@ Effect.gen(function* () {
     {
       count: Number(document.body.dataset['count'] ?? 150),
       completed: document.body.hasAttribute('data-completed'),
+      narrated: document.body.hasAttribute('data-narrated'),
+      code: document.body.hasAttribute('data-code'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),
       middle: document.body.hasAttribute('data-middle'),

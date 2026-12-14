@@ -6,6 +6,7 @@ import { JumpToLatest } from './JumpToLatest.ts'
 const sheet = document.createElement('main')
 const timeline = document.createElement('div')
 const content = document.createElement('div')
+const history = document.createElement('div')
 const area = document.createElement('section')
 const pills = document.createElement('div')
 
@@ -17,11 +18,25 @@ timeline.style.cssText = 'height: 200px; overflow-y: auto'
 
 content.className = 'timeline-content'
 
-content.style.height = '2000px'
+history.style.height = '2000px'
+
+if (document.body.hasAttribute('data-windowed')) {
+  history.dataset['historyWindow'] = ''
+
+  timeline.addEventListener(
+    'scroll',
+    () => {
+      history.style.height = '2400px'
+    },
+    { once: true },
+  )
+}
 
 area.className = 'composer-area'
 
 pills.className = 'composer-pills'
+
+content.append(history)
 
 timeline.append(content)
 
