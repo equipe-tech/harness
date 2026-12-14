@@ -33,8 +33,18 @@ if [ "$1" = auth ] && [ "$2" = token ]; then
   echo fixture-ana
   exit 0
 fi
+if [ "$1" = auth ] && [ "$2" = status ]; then
+  login=ana
+  if [ -f "$dir/switched" ]; then login=ben; fi
+  printf '{"hosts":{"github.com":[{"active":true,"state":"success","login":"%s"}]}}' "$login"
+  exit 0
+fi
 [ "$GH_TOKEN" = fixture-ana ] || exit 1
-if [ "$1" = api ] && [ "$4" = user ]; then printf '{"login":"ana"}'; exit 0; fi
+if [ "$1" = api ] && [ "$4" = user ]; then
+  if [ -f "$dir/switch" ]; then touch "$dir/switched"; fi
+  printf '{"login":"ana"}'
+  exit 0
+fi
 printf '%s\\n' "$@" > "$dir/arguments"
 if [ -f "$dir/refuse" ]; then
   printf 'GraphQL: ana does not have the correct permissions to execute \`CreateRepository\` (createRepository)\\n' >&2
@@ -155,6 +165,20 @@ test('rejects a different GitHub account before creating the folder', async () =
   ])
 })
 
+test('rejects an account switch during verification before creating the folder', async () => {
+  const observed = await create(
+    { files: { switch: '' } },
+    { name: 'ledger', location: '', github: { login: 'ana', owner: 'ana', visibility: 'Private' } },
+  )
+
+  expect([observed.failure, observed.entries, observed.events, observed.arguments]).toEqual([
+    'InvalidAccount',
+    [],
+    [],
+    '',
+  ])
+})
+
 test('keeps the initialized folder for a legacy request without a GitHub credential', async () => {
   const observed = await create(
     { files: { 'missing-token': '' } },
@@ -175,7 +199,11 @@ test('keeps the initialized folder for a legacy request without a GitHub credent
 test('creates a Git folder, its GitHub repository, and the project', async () => {
   const observed = await create(
     {},
-    { name: 'ledger', location: '', github: { owner: 'equipe-tech', visibility: 'Private' } },
+    {
+      name: 'ledger',
+      location: '',
+      github: { login: 'ana', owner: 'equipe-tech', visibility: 'Private' },
+    },
   )
 
   expect(observed.failure).toBeNull()

@@ -11,6 +11,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
 import { gh, gitHubSession } from './github-cli.ts'
+import { GitHubConnection, requireGitHubLogin } from './github-connection.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -56,6 +57,7 @@ export class ProjectCreation extends Context.Service<
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
         const fs = yield* FileSystem.FileSystem
         const folders = yield* ProjectFolders
+        const connection = yield* GitHubConnection
 
         const credential = (login?: string) =>
           gitHubSession(command, login).pipe(
@@ -146,7 +148,11 @@ export class ProjectCreation extends Context.Service<
               const { github } = request
 
               const verified =
-                github?.login === undefined ? undefined : yield* credential(github.login)
+                github?.login === undefined
+                  ? undefined
+                  : yield* credential(github.login).pipe(
+                      Effect.tap(requireGitHubLogin(connection.status, github.login)),
+                    )
 
               yield* createFolder(target)
 
@@ -180,7 +186,7 @@ export class ProjectCreation extends Context.Service<
 
         return { create }
       }),
-    )
+    ).pipe(Layer.provide(GitHubConnection.make(command)))
 
   static readonly layer = ProjectCreation.make('gh')
 }
