@@ -159,10 +159,11 @@ export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) =
   const pins = cards.flatMap((card) =>
     card.windows
       .filter(({ id }) => selected.includes(id))
-      .map((window) => ({
+      .map((window, index) => ({
         ...window,
         provider: card.provider,
-        period: card.number ? `${card.number} ${window.short}` : window.short,
+        number: card.number,
+        lead: index === 0,
         description: `${card.heading} · ${window.name} · ${window.value}`,
       })),
   )
@@ -188,12 +189,16 @@ export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) =
             h.span
               .class('usage-reading')
               .children(
-                h.span.class('usage-period').children(providerIcon(h, pin.provider), pin.period),
+                pin.lead &&
+                  h.span
+                    .class('usage-source')
+                    .children(providerIcon(h, pin.provider), pin.number ?? false),
+                quotaBar(h, pin.percent, pin.description),
                 h.span
                   .class('usage-value')
                   .children(
-                    usageTrack(h, pin, pin.description),
-                    h.span.children(`${pin.percent}%`),
+                    `${pin.percent}%`,
+                    h.span.class('usage-period').children(` ${pin.short}`),
                   ),
               ),
           ),

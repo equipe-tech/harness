@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import {
   quotaPace,
+  quotaPeriodLabel,
   quotaResetLabel,
   quotaResetTitle,
   quotaWindowLabel,
@@ -21,6 +22,14 @@ test('names Codex windows by their minutes and Claude windows by their keys', ()
   expect(
     ['five_hour', 'seven_day', 'seven_day_opus', 'monthly_extra'].map(quotaWindowLabel),
   ).toEqual(['5h', '7d', '7d Opus', 'monthly extra'])
+
+  expect([300, 10_080, 1440, 'seven_day', 'seven_day_opus'].map(quotaPeriodLabel)).toEqual([
+    '5h',
+    'wk',
+    '1d',
+    'wk',
+    'wk Opus',
+  ])
 })
 
 test('shows the clock time of a reset within a day and the weekday from a day on', () => {

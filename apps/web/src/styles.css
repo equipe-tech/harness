@@ -1678,7 +1678,6 @@ textarea:focus-visible {
   height: var(--space-1);
   appearance: none;
 }
-.usage-reading meter::-webkit-meter-bar,
 .metric meter::-webkit-meter-bar,
 .quota meter::-webkit-meter-bar {
   height: var(--space-1);
@@ -1686,13 +1685,11 @@ textarea:focus-visible {
   border-radius: var(--rounded-full);
   background: var(--surface-raised);
 }
-.usage-reading meter::-webkit-meter-optimum-value,
 .metric meter::-webkit-meter-optimum-value,
 .quota meter::-webkit-meter-optimum-value {
   border-radius: var(--rounded-full);
   background: var(--ink-text-muted);
 }
-.usage-reading meter::-moz-meter-bar,
 .metric meter::-moz-meter-bar,
 .quota meter::-moz-meter-bar {
   border-radius: var(--rounded-full);
@@ -4611,63 +4608,71 @@ textarea:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   width: 100%;
-  gap: var(--space-1) var(--space-2);
+  gap: var(--space-1) var(--space-3);
   padding-block: var(--space-1);
-  font-size: var(--type-mini-size);
+  font-size: var(--type-small-size);
   line-height: var(--type-mini-leading);
   font-variant-numeric: tabular-nums;
 }
 .usage-slot {
   flex: 1 1 60px;
+  min-width: 0;
   container: usage-slot / inline-size;
 }
 .usage-reading,
-.usage-period,
-.usage-value {
+.usage-source {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
 }
-.usage-reading .icon {
-  width: var(--space-4);
-  height: var(--space-4);
+.usage-reading {
+  gap: var(--space-1-5);
+}
+.usage-source {
+  flex: none;
+  gap: var(--space-1);
+  color: var(--ink-text-muted);
+}
+.usage-source .icon {
+  width: 14px;
+  height: 14px;
+  color: inherit;
 }
 .usage-period,
 .usage-overflow {
   color: var(--ink-text-muted);
 }
-.usage-period {
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.usage-period .icon {
-  flex: none;
-}
 .usage-value {
-  flex: 1;
+  flex: none;
+  color: var(--ink-text);
+  white-space: nowrap;
 }
 .usage-compact-count {
   display: none;
 }
 .usage-reading meter {
   display: block;
-  width: 100%;
-  height: var(--space-1);
+  flex: 1 1 0;
+  min-width: var(--space-4);
+  height: var(--space-1-5);
   appearance: none;
 }
-.usage-reading .usage-marker {
-  height: var(--space-2);
-  stroke: var(--surface-frame);
-  stroke-width: 2px;
+.usage-reading meter::-webkit-meter-bar {
+  height: var(--space-1-5);
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: var(--state-selected);
 }
-@container usage-slot (max-width: 128px) {
-  .usage-reading {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-0-5);
-  }
-  .usage-period {
-    justify-content: center;
+.usage-reading meter::-webkit-meter-optimum-value {
+  border-radius: var(--rounded-full);
+  background: color-mix(in oklab, var(--ink-text-faint) 55%, transparent);
+}
+.usage-reading meter::-moz-meter-bar {
+  border-radius: var(--rounded-full);
+  background: color-mix(in oklab, var(--ink-text-faint) 55%, transparent);
+}
+@container usage-slot (max-width: 88px) {
+  .usage-reading meter {
+    display: none;
   }
 }
 @container usage-summary (min-width: 224px) and (max-width: 263px) {

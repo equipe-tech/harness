@@ -2,7 +2,7 @@ import type { AccountUsage } from '@harness/contracts/provider-account'
 import type { Quota } from '@harness/contracts/provider-quota'
 import { Schema } from 'effect'
 
-import { currentWindows, quotaPace, quotaWindowLabel, quotaWindowName } from './quota-window.ts'
+import { currentWindows, quotaPace, quotaPeriodLabel, quotaWindowName } from './quota-window.ts'
 
 export const Percentages = Schema.Literals(['Used', 'Remaining'])
 
@@ -41,7 +41,7 @@ const usageWindow = (
   return {
     id: JSON.stringify([account.provider, account.id, quota.window]),
     name: quotaWindowName(quota.window),
-    short: quotaWindowLabel(quota.window),
+    short: quotaPeriodLabel(quota.window),
     percent,
     pace: pace && {
       status: pace.status,
