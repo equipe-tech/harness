@@ -25,10 +25,11 @@ const MermaidBlockModel = Schema.Struct({
   expanded: Schema.Boolean,
   fullscreen: Schema.Boolean,
   zoom: Schema.Number,
+  exportRequest: Schema.Number,
   download: Schema.Literals(['Idle', 'SVG', 'PNG', 'Failed']),
 })
 
-const MermaidBlockMessage = UiSchema.TaggedEnum({
+export const MermaidBlockMessage = UiSchema.TaggedEnum({
   RenderedDiagram: Drawing.fields,
   FailedImage: { revision: Schema.Number },
   ToggledSource: {},
@@ -37,7 +38,7 @@ const MermaidBlockMessage = UiSchema.TaggedEnum({
   ChangedZoom: { zoom: Schema.Number },
   ToggledFullscreen: {},
   ClickedExport: { format: MermaidFormat },
-  SettledExport: { revision: Schema.Number, ok: Schema.Boolean },
+  SettledExport: { request: Schema.Number, ok: Schema.Boolean },
 })
 
 type H = Html.H<typeof MermaidBlockMessage.Type>
@@ -57,13 +58,10 @@ const RenderDiagram = Mount.makeStream(
     ),
 )
 
-const ExportDiagram = Command.make(
+export const ExportDiagram = Command.make(
   'workspace/ExportDiagram',
-  { args: { file: Schema.instanceOf(Blob), format: MermaidFormat, revision: Schema.Number } },
-  ({ file, format, revision }) =>
-    exportMermaid(file, format).pipe(
-      Effect.map((ok) => MermaidBlockMessage.SettledExport({ revision, ok })),
-    ),
+  { args: { file: Schema.instanceOf(Blob), format: MermaidFormat } },
+  ({ file, format }) => exportMermaid(file, format),
 )
 
 const ZoomDiagram = Mount.make(
@@ -211,21 +209,28 @@ export const MermaidBlock = Html.component({
   model: MermaidBlockModel,
   message: MermaidBlockMessage,
 }).make({
-  init: () => ({ ...resetViewer, drawing: null, revision: 0, source: false, download: 'Idle' }),
+  init: () => ({
+    ...resetViewer,
+    drawing: null,
+    revision: 0,
+    source: false,
+    exportRequest: 0,
+    download: 'Idle',
+  }),
   update: {
     RenderedDiagram: ($, { block, code, image }) => {
       if (block !== $.props.block || code !== $.props.code) {
         return $.model
       }
 
-      const viewer =
-        currentImage($.model, $.props) && image ? $.model : { ...resetViewer, source: false }
+      const previous = currentImage($.model, $.props)
+      const viewer = previous && image ? $.model : { ...resetViewer, source: false }
 
       return $.evolve({
         ...viewer,
         drawing: { block, code, image },
         revision: $.model.revision + 1,
-        download: 'Idle',
+        download: previous !== undefined && exporting($.model.download) ? $.model.download : 'Idle',
       })
     },
     FailedImage: ($, { revision }) =>
@@ -244,12 +249,18 @@ export const MermaidBlock = Html.component({
         return $.model
       }
 
-      return $.evolve({ download: format }).run(
-        ExportDiagram.make({ file: image.file, format, revision: $.model.revision }),
+      const request = $.model.exportRequest + 1
+
+      return $.evolve({ download: format, exportRequest: request }).run(
+        ExportDiagram.make({ file: image.file, format }).pipe(
+          Command.map((ok) => MermaidBlockMessage.SettledExport({ request, ok })),
+        ),
       )
     },
-    SettledExport: ($, { revision, ok }) =>
-      revision === $.model.revision ? $.evolve({ download: ok ? 'Idle' : 'Failed' }) : $.model,
+    SettledExport: ($, { request, ok }) =>
+      request === $.model.exportRequest && exporting($.model.download)
+        ? $.evolve({ download: ok ? 'Idle' : 'Failed' })
+        : $.model,
   },
   view: (h, model) => {
     const image = currentImage(model, h.props)
