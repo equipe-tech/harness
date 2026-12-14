@@ -12,7 +12,7 @@
     "@harness/contracts": "workspace:*",
     "dompurify": "3.5.1",
     "effect": "catalog:",
-    "katex": "0.16.47",
+    "katex": "0.18.2",
     "pele": "1.13.0",
     "shiki": "4.6.0"
   }
