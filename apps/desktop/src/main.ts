@@ -50,10 +50,12 @@ const openWindow = async (link: URL) => {
   })
 
   contents.setWindowOpenHandler(({ url }) => {
-    if (destination(link.origin, url) === 'Browser') {
-      void shell
-        .openExternal(url)
-        .catch(() => dialog.showErrorBox('Harness', 'Could not open the link in your browser.'))
+    const target = destination(link.origin, url)
+
+    if (target !== 'Blocked') {
+      const opening = target === 'Workspace' ? window.loadURL(url) : shell.openExternal(url)
+
+      void opening.catch(() => dialog.showErrorBox('Harness', 'Could not open the link.'))
     }
 
     return { action: 'deny' }
