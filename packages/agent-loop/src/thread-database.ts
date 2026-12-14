@@ -9,13 +9,14 @@ export const canonicalDatabase = (
 ): Effect.Effect<string, never, FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
+    const parent = dirname(filename)
 
     return yield* fs.realPath(filename).pipe(
       Effect.catchIf(
-        (error) => error.reason._tag === 'NotFound',
+        (error) => error.reason._tag === 'NotFound' && parent !== filename,
         () =>
           Effect.gen(function* () {
-            const directory = yield* fs.realPath(dirname(filename))
+            const directory = yield* canonicalDatabase(parent)
 
             return yield* fs.readLink(filename).pipe(
               Effect.flatMap((target) =>
