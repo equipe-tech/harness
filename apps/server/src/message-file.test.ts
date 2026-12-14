@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Exit, Fiber } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { selection, setup } from './attachments.fixture.ts'
 import { git } from './git-checkout.ts'
@@ -209,6 +210,85 @@ test('denies unknown threads, foreign worktrees, unsafe paths, oversized files a
     hardlink: 'NotFound',
     credentials: 'NotFound',
     database: 'NotFound',
+  })
+})
+
+test('opens Desktop exports only for a saved reply that covers their creation and last edit', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { fs, directory, database, id, other, store, threads, worktrees } = yield* setup()
+      const home = join(worktrees(directory), '.home')
+      const folder = join(home, 'Desktop', 'Project')
+      const archive = join(folder, 'all.zip')
+      const image = join(folder, 'print.png')
+      const unlisted = join(folder, 'private.pdf')
+      const outside = join(home, 'other.pdf')
+
+      yield* fs.makeDirectory(folder, { recursive: true })
+
+      yield* Effect.all([
+        fs.writeFileString(archive, 'PK'),
+        fs.writeFileString(image, 'png'),
+        fs.writeFileString(unlisted, 'private'),
+        fs.writeFileString(outside, 'outside'),
+      ])
+
+      const files = yield* makeMessageFiles(database, () => Effect.succeed(Effect.void), home).pipe(
+        Effect.provide(worktreeReclaimLayer(worktrees)),
+        Effect.provideService(ThreadCatalog, threads),
+      )
+
+      const reply = {
+        _tag: 'ItemCompleted',
+        runId: RunId.make('run'),
+        responseId: ResponseId.make('reply'),
+        item: {
+          _tag: 'AssistantText',
+          text: `[All](<${archive}>) ![Print](${image}) [Other](${outside})`,
+        },
+      } as const
+
+      yield* Effect.gen(function* () {
+        yield* TestClock.setTime(1)
+
+        yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make('first') })
+
+        yield* TestClock.setTime(4_000_000_000_000)
+
+        yield* store.append(id, reply)
+
+        yield* store.append(other, reply)
+      }).pipe(Effect.provide(TestClock.layer()))
+
+      const denied = (path: string, thread = id) =>
+        files.getMessageFile(thread, path).pipe(
+          Effect.flip,
+          Effect.map((error) => error.reason),
+        )
+
+      const preview = yield* files.getMessageFile(id, image)
+      const later = new Date(4_100_000_000_000)
+
+      yield* fs.utimes(image, later, later)
+
+      return {
+        preview,
+        download: yield* files.getMessageFile(id, archive),
+        preexisting: yield* denied(archive, other),
+        edited: yield* denied(image),
+        unlisted: yield* denied(unlisted),
+        outside: yield* denied(outside),
+      }
+    }),
+  )
+
+  expect(result).toEqual({
+    preview: { name: 'print.png', mediaType: 'image/png', base64: 'cG5n' },
+    download: { name: 'all.zip', mediaType: 'application/zip', base64: 'UEs=' },
+    preexisting: 'NotFound',
+    edited: 'NotFound',
+    unlisted: 'NotFound',
+    outside: 'NotFound',
   })
 })
 

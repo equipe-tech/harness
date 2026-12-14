@@ -21,7 +21,7 @@ const maximumBytes = 10 * 1024 * 1024
 
 const denied = () => new WorkspaceError({ reason: 'NotFound' })
 
-const reportExtension = /^\.(?:pdf|html?|txt|md|csv|tsv|png|apng|jpe?g|gif|webp|avif|bmp|ico)$/u
+const reportExtension = /^\.(?:pdf|zip|html?|txt|md|csv|tsv|png|apng|jpe?g|gif|webp|avif|bmp|ico)$/u
 
 const sourceExtension =
   /^\.(?:[cm]?tsx?|jsx?|py|rs|go|java|rb|sh|zsh|bash|toml|sql|vue|svelte|c|cpp|h|hpp)$/u
@@ -78,22 +78,39 @@ const reportReference = (path: string, encoded: string) => {
   )
 }
 
-const referencedReport = (database: string, id: ThreadId, path: string) =>
+const referencedReport = (database: string, id: ThreadId, path: string, desktop: boolean) =>
   Effect.gen(function* () {
     if (
       !isAbsolute(path) ||
       /%[\da-f]{2}/iu.test(path) ||
       !reportExtension.test(extname(path).toLowerCase())
     ) {
-      return false
+      return yield* denied()
     }
 
     const encoded = path.split('/').map(encodeURIComponent).join('/')
     const link = reportReference(path, encoded)
 
-    return yield* ThreadStore.hasSavedAssistantReference(database, id, [path, encoded], (text) =>
-      link.test(text),
+    const reference = yield* ThreadStore.savedAssistantReference(
+      database,
+      id,
+      [path, encoded],
+      (text) => link.test(text),
     ).pipe(Effect.mapError(unavailable))
+
+    const { startedAt, recordedAt } = yield* Effect.fromOption(reference).pipe(
+      Effect.mapError(denied),
+    )
+
+    if (!desktop) {
+      return { scope: 'Temporary' } as const
+    }
+
+    if (startedAt === null || recordedAt === null) {
+      return yield* denied()
+    }
+
+    return { scope: 'Desktop', startedAt, recordedAt } as const
   })
 
 const publicFile = (database: string, root: string, target: string) =>
@@ -103,9 +120,11 @@ const publicFile = (database: string, root: string, target: string) =>
   !target.startsWith(physicalPath(database)) &&
   !relative(root, target).split(sep).some(privateSegment)
 
+type ReportRoots = { readonly desktop: string; readonly temporary: ReadonlyArray<string> }
+
 const allowedPath = (
   database: string,
-  roots: ReadonlyArray<string>,
+  roots: ReportRoots,
   id: ThreadId,
   cwd: string,
   path: string,
@@ -117,37 +136,50 @@ const allowedPath = (
 
     const directory = physicalPath(resolve(cwd))
     const target = physicalPath(resolve(cwd, path))
-    const local = within(directory, target) && !roots.includes(directory)
-    const root = local ? directory : roots.find((candidate) => within(candidate, target))
+    const local = within(directory, target) && !roots.temporary.includes(directory)
+
+    const root = local
+      ? directory
+      : [roots.desktop, ...roots.temporary].find((candidate) => within(candidate, target))
 
     if (root === undefined || !publicFile(database, root, target)) {
       return yield* denied()
     }
 
-    if (!local && !(yield* referencedReport(database, id, path))) {
-      return yield* denied()
+    if (local) {
+      return { path: target, scope: 'Local' } as const
     }
 
-    return { path: target, temporary: !local }
+    const report = yield* referencedReport(database, id, path, root === roots.desktop)
+
+    return { path: target, ...report }
   })
 
-const regular = (info: FileSystem.File.Info) =>
-  info.type === 'File' && Option.contains(info.nlink, 1n)
+type FileTarget = Effect.Success<ReturnType<typeof allowedPath>>
 
-const ownedReport = (entry: FileSystem.File.Info) => {
+const allowedEntry = (target: FileTarget, entry: FileSystem.File.Info) => {
   const user = process.getuid?.()
 
-  return user === undefined || Option.contains(entry.uid, user)
+  return (
+    entry.type === 'File' &&
+    Option.contains(entry.nlink, 1n) &&
+    (target.scope === 'Local' || user === undefined || Option.contains(entry.uid, user))
+  )
 }
 
-const openMessageFile = (
-  fs: FileSystem.FileSystem,
-  { path, temporary }: { readonly path: string; readonly temporary: boolean },
-) =>
+const withinReportWindow = (target: FileTarget, birth: bigint, modified: bigint) =>
+  target.scope !== 'Desktop' ||
+  (birth > 0n &&
+    birth >= target.startedAt &&
+    birth <= target.recordedAt &&
+    modified <= target.recordedAt)
+
+const openMessageFile = (fs: FileSystem.FileSystem, target: FileTarget) =>
   Effect.gen(function* () {
+    const { path } = target
     const entry = yield* fs.lstat(path)
 
-    if (!regular(entry) || (temporary && !ownedReport(entry))) {
+    if (!allowedEntry(target, entry)) {
       return yield* denied()
     }
 
@@ -157,6 +189,10 @@ const openMessageFile = (
     const sameFile = entry.dev === info.dev && Option.contains(entry.ino, info.ino)
 
     if (!info.isFile() || info.nlink !== 1n || !sameFile || (yield* fs.realPath(path)) !== path) {
+      return yield* denied()
+    }
+
+    if (!withinReportWindow(target, info.birthtimeMs, info.mtimeMs)) {
       return yield* denied()
     }
 
@@ -200,15 +236,19 @@ export const makeMessageFiles = (
   startReveal: (
     path: string,
   ) => Effect.Effect<Effect.Effect<void, WorkspaceError>, WorkspaceError, Scope.Scope>,
+  home = homedir(),
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const catalog = yield* ThreadCatalog
     const reclaim = yield* WorktreeReclaim
 
-    const roots = (platform() === 'win32' ? [tmpdir()] : [tmpdir(), '/tmp']).map((root) =>
-      physicalPath(resolve(root)),
-    )
+    const roots = {
+      desktop: physicalPath(resolve(home, 'Desktop')),
+      temporary: (platform() === 'win32' ? [tmpdir()] : [tmpdir(), '/tmp']).map((root) =>
+        physicalPath(resolve(root)),
+      ),
+    }
 
     const withFile = <A>(
       id: ThreadId,
@@ -226,7 +266,7 @@ export const makeMessageFiles = (
         const target = yield* allowedPath(database, roots, id, cwd, path)
         const file = openMessageFile(fs, target).pipe(Effect.flatMap(use))
 
-        return target.temporary || project === null || project === cwd
+        return target.scope !== 'Local' || project === null || project === cwd
           ? yield* file
           : yield* reclaim.exclusive(
               existingWorktree(catalog, reclaim, project, cwd).pipe(Effect.andThen(file)),

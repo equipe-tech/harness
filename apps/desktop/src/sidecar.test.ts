@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import { Schema } from 'effect'
 
-import { desktopMessages } from './packaged-runtime.ts'
+import { desktopMessages, desktopPath } from './packaged-runtime.ts'
 
 const readOwnership = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ owned: Schema.Boolean })),
@@ -112,4 +112,14 @@ test('closing the desktop pipe releases only the server that it started', () => 
     stopped: 0,
     published: false,
   })
+})
+
+test('a GUI launch finds user and Homebrew CLIs after inherited commands, never in the checkout', () => {
+  expect(desktopPath('/custom/bin::.:/usr/bin:/bin', '/Users/dev', 'darwin')).toBe(
+    '/custom/bin:/usr/bin:/bin:/Users/dev/.local/bin:/opt/homebrew/bin:/usr/local/bin',
+  )
+
+  expect(desktopPath(undefined, '/home/dev', 'linux')).toBe(
+    '/usr/bin:/bin:/home/dev/.local/bin:/usr/local/bin',
+  )
 })
