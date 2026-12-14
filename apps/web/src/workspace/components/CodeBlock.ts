@@ -1,5 +1,6 @@
 import { Record, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
+import type { Component } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Toggle } from 'effect/ui/kit'
 
@@ -33,60 +34,90 @@ export const CodeWraps = Html.component({
   parts: () => ({}),
 })
 
+const CodeBlockProps = Schema.Struct({
+  ...WrappedCode.fields,
+  block: Schema.optionalKey(Schema.String),
+})
+
+export const wrapReads = { wrapped: { owner: CodeWraps, optional: true } } as const
+
+export const changedWrap = (
+  block: string,
+  { language, code }: typeof WrappedCode.Type,
+  pressed: boolean,
+) =>
+  CodeWrapsMessage.ChangedWrap({
+    block,
+    choice: pressed ? { language, code: code.replace(/\n$/u, '') } : null,
+  })
+
+const wrapLanguage = (language: string | null) =>
+  language?.toLowerCase() === 'mermaid' ? 'mermaid' : language
+
+export const codeWrap = <M>(
+  h: Html.H<M> & { readonly reads: Component.SharedValues<typeof wrapReads> },
+  { language, code, block }: typeof CodeBlockProps.Type,
+  local: boolean,
+  onToggle: (event: { readonly pressed: boolean }) => M,
+) => {
+  const choice = block === undefined ? undefined : h.reads.wrapped?.[block]
+
+  const pressed =
+    choice === undefined
+      ? local
+      : wrapLanguage(choice.language) === wrapLanguage(language) && code.startsWith(choice.code)
+
+  return {
+    toggle: Toggle(h, { props: { pressed }, onToggle })
+      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+      .attrs({ 'aria-label': 'Wrap lines', title: 'Wrap lines' })
+      .children(icon(h, 'wrapLines')),
+    pre: h.pre
+      .class('code-block-code')
+      .attrs({ tabindex: '0', 'data-wrap': pressed ? '' : undefined }),
+  }
+}
+
 const CodeBlockMessage = UiSchema.TaggedEnum({
   ToggledLineWrap: { pressed: Schema.Boolean },
 })
 
 export const CodeBlock = Html.component({
   name: 'CodeBlock',
-  props: Schema.Struct({ ...WrappedCode.fields, block: Schema.optionalKey(Schema.String) }),
-  reads: { wrapped: { owner: CodeWraps, optional: true } },
+  props: CodeBlockProps,
+  reads: wrapReads,
   model: Schema.Struct({ wrapLines: Schema.Boolean }),
   message: CodeBlockMessage,
 }).make({
   init: () => ({ wrapLines: false }),
   update: {
     ToggledLineWrap: ($, { pressed }) => {
-      const { block, language, code } = $.props
+      const { block } = $.props
 
       if (block === undefined || $.reads.wrapped === undefined) {
         return $.evolve({ wrapLines: pressed })
       }
 
-      const choice = pressed ? { language, code: code.replace(/\n$/u, '') } : null
-
-      return $.send(CodeWraps, CodeWrapsMessage.ChangedWrap({ block, choice }))
+      return $.send(CodeWraps, changedWrap(block, $.props, pressed))
     },
   },
   view: (h, model) => {
-    const { language, code, block } = h.props
-    const choice = block === undefined ? undefined : h.reads.wrapped?.[block]
-
-    const wrapLines =
-      choice === undefined
-        ? model.wrapLines
-        : choice.language === language && code.startsWith(choice.code)
-
+    const { language, code } = h.props
+    const wrap = codeWrap(h, h.props, model.wrapLines, CodeBlockMessage.ToggledLineWrap)
     const lines = highlightCode(language ?? undefined, code.replace(/\n$/u, ''))
 
-    return h.div.class('code-block').children(
-      h.div.class('code-block-header').children(
-        h.span.class('code-block-language truncate').children(language ?? ''),
-        h.div.class('code-block-actions').children(
-          Toggle(h, {
-            props: { pressed: wrapLines },
-            onToggle: CodeBlockMessage.ToggledLineWrap,
-          })
-            .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-            .attrs({ 'aria-label': 'Wrap lines', title: 'Wrap lines' })
-            .children(icon(h, 'wrapLines')),
-          CopyButton(h, { key: 'copy', props: { text: code } }),
-        ),
-      ),
-      h.pre
-        .class('code-block-code')
-        .attrs({ tabindex: '0', 'data-wrap': wrapLines ? '' : undefined })
-        .children(
+    return h.div
+      .class('code-block')
+      .children(
+        h.div
+          .class('code-block-header')
+          .children(
+            h.span.class('code-block-language truncate').children(language ?? ''),
+            h.div
+              .class('code-block-actions')
+              .children(wrap.toggle, CopyButton(h, { key: 'copy', props: { text: code } })),
+          ),
+        wrap.pre.children(
           h.code.children(
             lines.flatMap((line, index) => [
               index > 0 && '\n',
@@ -96,6 +127,6 @@ export const CodeBlock = Html.component({
             ]),
           ),
         ),
-    )
+      )
   },
 })

@@ -8,6 +8,7 @@ import { icon } from '#components/Icon'
 
 import { exportMermaid, MermaidFormat } from '../mermaid-export.ts'
 import { MermaidImage, renderMermaid } from '../mermaid-renderer.ts'
+import { changedWrap, codeWrap, CodeWraps, wrapReads } from './CodeBlock.ts'
 import { CopyButton } from './CopyButton.ts'
 import { PreviewImage } from './PreviewImage.ts'
 
@@ -22,6 +23,7 @@ const MermaidBlockModel = Schema.Struct({
   drawing: Schema.NullOr(Drawing),
   revision: Schema.Number,
   source: Schema.Boolean,
+  wrapLines: Schema.Boolean,
   expanded: Schema.Boolean,
   fullscreen: Schema.Boolean,
   zoom: Schema.Number,
@@ -33,6 +35,7 @@ export const MermaidBlockMessage = UiSchema.TaggedEnum({
   RenderedDiagram: Drawing.fields,
   FailedImage: { revision: Schema.Number },
   ToggledSource: {},
+  ToggledLineWrap: { pressed: Schema.Boolean },
   OpenedDiagram: {},
   ClosedDiagram: {},
   ChangedZoom: { zoom: Schema.Number },
@@ -94,6 +97,13 @@ const sourceToggle = (h: H, source: boolean) =>
     .attrs({ type: 'button', 'aria-label': source ? 'Show diagram' : 'Show source' })
     .on('click', MermaidBlockMessage.ToggledSource())
     .children(source ? 'Diagram' : 'Source')
+
+const diagramNotice = (h: H, image: Diagram | null | undefined) =>
+  !image &&
+  h.div
+    .class('mermaid-notice')
+    .attr('role', 'status')
+    .children(image === null ? 'Could not render diagram' : 'Rendering diagram…')
 
 const zoomControls = (h: H, zoom: number) => {
   const step = zoomSteps.indexOf(zoom)
@@ -206,6 +216,7 @@ const resetViewer = { expanded: false, fullscreen: false, zoom: 100 }
 export const MermaidBlock = Html.component({
   name: 'MermaidBlock',
   props: MermaidBlockProps,
+  reads: wrapReads,
   model: MermaidBlockModel,
   message: MermaidBlockMessage,
 }).make({
@@ -214,6 +225,7 @@ export const MermaidBlock = Html.component({
     drawing: null,
     revision: 0,
     source: false,
+    wrapLines: false,
     exportRequest: 0,
     download: 'Idle',
   }),
@@ -238,6 +250,13 @@ export const MermaidBlock = Html.component({
         ? $.evolve({ ...resetViewer, drawing: { ...$.props, image: null } })
         : $.model,
     ToggledSource: ($) => $.evolve({ source: !$.model.source }),
+    ToggledLineWrap: ($, { pressed }) =>
+      $.reads.wrapped === undefined
+        ? $.evolve({ wrapLines: pressed })
+        : $.send(
+            CodeWraps,
+            changedWrap($.props.block, { language: 'mermaid', code: $.props.code }, pressed),
+          ),
     OpenedDiagram: ($) => $.evolve({ expanded: true }),
     ClosedDiagram: ($) => $.evolve(resetViewer),
     ChangedZoom: ($, { zoom }) => $.evolve({ zoom }),
@@ -265,6 +284,16 @@ export const MermaidBlock = Html.component({
   view: (h, model) => {
     const image = currentImage(model, h.props)
 
+    const wrap =
+      image === null || (image && model.source)
+        ? codeWrap(
+            h,
+            { ...h.props, language: 'mermaid' },
+            model.wrapLines,
+            MermaidBlockMessage.ToggledLineWrap,
+          )
+        : undefined
+
     return h.div
       .class('code-block mermaid-block')
       .onMount(RenderDiagram(h.props).pipe(Mount.map(MermaidBlockMessage.RenderedDiagram)))
@@ -277,19 +306,14 @@ export const MermaidBlock = Html.component({
               .class('code-block-actions')
               .children(
                 image && sourceToggle(h, model.source),
+                wrap?.toggle,
                 CopyButton(h, { key: 'copy', props: { text: h.props.code, label: 'Copy code' } }),
                 image && diagramDialog(h, model, image),
               ),
           ),
-        image === undefined &&
-          h.div.class('mermaid-notice').attr('role', 'status').children('Rendering diagram…'),
-        image === null &&
-          h.div.class('mermaid-notice').attr('role', 'status').children('Could not render diagram'),
-        image === null || (image && model.source)
-          ? h.pre
-              .class('code-block-code')
-              .attrs({ tabindex: '0' })
-              .children(h.code.children(h.props.code))
+        diagramNotice(h, image),
+        wrap
+          ? wrap.pre.children(h.code.children(h.props.code))
           : image &&
               h.div.class('mermaid-preview').children(diagramImage(h, image, model.revision)),
       )

@@ -32,7 +32,7 @@ beforeAll(async () => {
   fixture = await bundle.text()
 })
 
-const mount = async (page: Bun.WebView, code: string) => {
+const mount = async (page: Bun.WebView, code: string, draft?: string) => {
   await page.navigate(`data:text/html,${html}`)
 
   await page.cdp('Emulation.setDeviceMetricsOverride', {
@@ -41,6 +41,10 @@ const mount = async (page: Bun.WebView, code: string) => {
     deviceScaleFactor: 1,
     mobile: false,
   })
+
+  if (draft !== undefined) {
+    await page.evaluate(`document.body.dataset.draft = ${JSON.stringify(draft)}`)
+  }
 
   await page.evaluate(
     `(() => { document.body.textContent = ${JSON.stringify(code)}; ${fixture} })()`,
@@ -103,6 +107,28 @@ test('renders a chart as a themed blob and keeps its exact source available', as
   expect(await waitFor(page, "document.querySelector('img')?.naturalWidth")).toBe(true)
 })
 
+const wrap = '[aria-label="Wrap lines"]'
+
+test('carries a streamed wrap choice into saved Mermaid source and lets the user reverse it', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome' })
+
+  await mount(page, 'flowchart LR\n A --> B', 'flowchart LR\n A\n')
+
+  await page.click(wrap)
+
+  await page.click('#save')
+
+  expect(await waitFor(page, "document.querySelector('img')?.naturalWidth")).toBe(true)
+
+  await page.click('[aria-label="Show source"]')
+
+  expect(await page.evaluate("document.querySelector('pre').hasAttribute('data-wrap')")).toBe(true)
+
+  await page.click(wrap)
+
+  expect(await page.evaluate("document.querySelector('pre').hasAttribute('data-wrap')")).toBe(false)
+})
+
 test('keeps the original code instead of a broken image on invalid syntax', async () => {
   await using page = new Bun.WebView({ backend: 'chrome' })
 
@@ -113,6 +139,10 @@ test('keeps the original code instead of a broken image on invalid syntax', asyn
   )
 
   expect(await page.evaluate("document.querySelector('img')")).toBeNull()
+
+  await page.click(wrap)
+
+  expect(await page.evaluate("document.querySelector('pre').hasAttribute('data-wrap')")).toBe(true)
 })
 
 test('expands an inert flowchart, fits it after zoom and returns focus on Escape', async () => {
