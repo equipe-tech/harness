@@ -61,12 +61,12 @@ const failureText = (result: FileResult) => {
 const loaded = (result: FileResult) =>
   AsyncResult.isSuccess(result) && !result.waiting ? result.value : undefined
 
-const inlineImage = (h: H, props: Props, result: FileResult, attempt: number) => {
+const inlineImage = (h: H, props: Props, result: FileResult) => {
   const preview = loaded(result)
 
   if (preview?._tag === 'Image') {
     return MessageFileContent(h, {
-      key: `inline-${attempt}`,
+      key: 'inline',
       props: { preview, inline: true, alt: props.alt },
     })
   }
@@ -113,14 +113,19 @@ const MessageFileDialog = Html.component({
   message: MessageFileDialogMessage,
   restore: false,
   queries: {
+    thumbnail: {
+      query: GetMessageFile,
+      restore: false,
+      dropPrevious: true,
+      args: ({ props }) =>
+        props.image ? { id: props.thread, path: props.path, attempt: 0 } : undefined,
+    },
     file: {
       query: GetMessageFile,
       restore: false,
       dropPrevious: true,
       args: ({ props, model }) =>
-        model.open || props.image
-          ? { id: props.thread, path: props.path, attempt: model.attempt }
-          : undefined,
+        model.open ? { id: props.thread, path: props.path, attempt: model.attempt } : undefined,
     },
   },
 }).make({
@@ -133,7 +138,7 @@ const MessageFileDialog = Html.component({
   view: (h, { open, attempt }) => {
     const {
       props,
-      queries: { file },
+      queries: { thumbnail, file },
     } = h
 
     const location = fileLocation(props)
@@ -152,7 +157,7 @@ const MessageFileDialog = Html.component({
           dialog
             .trigger(h.button.class('message-link message-file-link').attr('title', title))
             .children(
-              props.image && inlineImage(h, props, file, attempt),
+              props.image && inlineImage(h, props, thumbnail),
               icon(h, 'file'),
               h.slots.label,
             ),

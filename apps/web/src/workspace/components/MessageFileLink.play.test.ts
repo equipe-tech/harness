@@ -14,13 +14,14 @@ import { decodeMessageFile } from '../message-file-preview.ts'
 import { CopyText } from '../thread-organization.ts'
 import { RevealMessageFile } from './MessageFileActions.ts'
 import { MessageFileLinkNoDeps } from './MessageFileLink.ts'
+import { PreviewImage } from './PreviewImage.ts'
 
 const thread = ThreadId.make('files')
 const path = 'work/notes.md'
 
 const Link = Html.component({
   name: 'FileMessage',
-  props: Schema.Struct({ thread: ThreadId }),
+  props: Schema.Struct({ thread: ThreadId, imagePath: Schema.optionalKey(Schema.String) }),
   model: Schema.Struct({}),
   message: Schema.Never,
 }).make({
@@ -29,8 +30,10 @@ const Link = Html.component({
   view: (h) =>
     MessageFileLinkNoDeps(h, {
       key: 'file',
-      props: { thread: h.props.thread, path, line: 2, column: 3 },
-      slots: { label: h.strong.children('Meeting notes') },
+      props: h.props.imagePath
+        ? { thread: h.props.thread, path: h.props.imagePath, image: true }
+        : { thread: h.props.thread, path, line: 2, column: 3 },
+      slots: { label: h.strong.children(h.props.imagePath ?? 'Meeting notes') },
     }),
 })
 
@@ -40,6 +43,160 @@ const close = button('Close preview')
 
 const notes = (text: string) =>
   decodeMessageFile({ name: 'notes.md', mediaType: 'text/markdown', base64: btoa(text) })
+
+const chart = { thread, imagePath: 'chart.png' }
+const openChart = Locator.and(Locator.tag('button'), Locator.attr('title', chart.imagePath))
+const thumbnail = Locator.inside(openChart, Locator.tag('img'))
+const enlarged = Locator.inside(HtmlLocator.role('dialog'), Locator.tag('img'))
+
+const imageRead = (base64: string) =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>()
+    const ready = yield* Deferred.make<void>()
+
+    const preview = yield* decodeMessageFile({
+      name: chart.imagePath,
+      mediaType: 'image/png',
+      base64,
+    })
+
+    return {
+      read: Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(ready)),
+        Effect.as(preview),
+      ),
+      started: Deferred.isDone(started),
+      release: Deferred.succeed(ready, undefined),
+      mount: PreviewImage({ file: preview.file }),
+    }
+  })
+
+const mountChart = Effect.gen(function* () {
+  const inline = yield* imageRead('AQI=')
+  const dialog = yield* imageRead('AP+A')
+
+  const link = Link.pipe(
+    Component.provide(
+      Layer.mergeAll(
+        CopyText.layer,
+        RevealMessageFile.toLayer(() => Effect.void),
+        GetMessageFile.toLayer(
+          Effect.succeed(({ id, path: requested, attempt }) => {
+            if (id !== thread || requested !== chart.imagePath) {
+              return Effect.never
+            }
+
+            return attempt === 0 ? inline.read : dialog.read
+          }),
+        ),
+      ),
+    ),
+  )
+
+  const play = yield* HtmlPlay.make(link, chart)
+
+  expect(yield* inline.started).toBe(true)
+
+  return { play, inline, dialog }
+})
+
+const expectChartDownload = Effect.gen(function* () {
+  const files = yield* TestFiles.downloads
+  const bytes = yield* Effect.forEach(files, (file) => Effect.promise(() => file.bytes()))
+
+  expect(bytes).toEqual([new Uint8Array([0, 255, 128])])
+})
+
+test('keeps the loaded thumbnail during refresh but downloads only the fresh dialog image', async () => {
+  await Effect.gen(function* () {
+    const { play, inline, dialog } = yield* mountChart
+
+    yield* inline.release
+
+    yield* play.expectMount(thumbnail, inline.mount)
+
+    yield* play.click(openChart)
+
+    expect(yield* dialog.started).toBe(true)
+
+    yield* play.expectMount(thumbnail, inline.mount)
+
+    yield* play.expect(enlarged).toBeAbsent()
+
+    yield* play.expect(download).toBeDisabled()
+
+    yield* dialog.release
+
+    yield* play.expectMount(enlarged, dialog.mount)
+
+    yield* play.click(download)
+
+    yield* expectChartDownload
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(TestFiles.layer, TestHost.layer())),
+    Effect.runPromise,
+  )
+})
+
+test('downloads the dialog bytes after a pending thumbnail finishes late', async () => {
+  await Effect.gen(function* () {
+    const { play, inline, dialog } = yield* mountChart
+
+    yield* play.click(openChart)
+
+    expect(yield* dialog.started).toBe(true)
+
+    yield* play.expect(download).toBeDisabled()
+
+    yield* dialog.release
+
+    yield* play.expectMount(enlarged, dialog.mount)
+
+    yield* play.expect(download).toBeDisabled(false)
+
+    yield* play.expect(thumbnail).toBeAbsent()
+
+    yield* inline.release
+
+    yield* play.expectMount(thumbnail, inline.mount)
+
+    yield* play.expectMount(enlarged, dialog.mount)
+
+    yield* play.click(download)
+
+    yield* expectChartDownload
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(TestFiles.layer, TestHost.layer())),
+    Effect.runPromise,
+  )
+})
+
+test.each([
+  { owner: 'thread', next: { ...chart, thread: ThreadId.make('different') } },
+  { owner: 'path', next: { ...chart, imagePath: 'other.png' } },
+])('drops the loaded image when the $owner changes during refresh', async ({ next }) => {
+  await Effect.gen(function* () {
+    const { play, inline, dialog } = yield* mountChart
+
+    yield* inline.release
+
+    yield* play.expectMount(thumbnail, inline.mount)
+
+    yield* play.click(openChart)
+
+    yield* play.expectMount(thumbnail, inline.mount)
+
+    play.root.setProps(next)
+
+    yield* dialog.release
+
+    yield* play.expect(HtmlLocator.role('dialog')).toBeAbsent()
+
+    yield* play.expect(Locator.tag('img')).toBeAbsent()
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+})
 
 test('drops the previous download on reopen and saves the newly displayed bytes', async () => {
   const requests: Array<unknown> = []
