@@ -81,6 +81,15 @@ const scenario = Effect.gen(function* () {
     },
   })
 
+  const reclaimed = yield* threads.create({
+    ...selection,
+    project: directory,
+    cwd: join(worktrees(directory), 'removed'),
+    systemPrompt: '',
+  })
+
+  yield* store.append(reclaimed, { ...item, item: { _tag: 'AssistantText', text: pdf } })
+
   yield* store.appendBatch(other, [
     {
       _tag: 'InputQueued',
@@ -106,6 +115,7 @@ const scenario = Effect.gen(function* () {
     image: yield* read(join(directory, 'photo.png')),
     binary: yield* read('data.bin'),
     pdf: yield* read(pdf),
+    afterReclaim: yield* read(pdf, reclaimed),
     html: yield* read(html),
     lines: yield* read(range),
     outside: yield* Effect.all({
@@ -155,6 +165,12 @@ test('returns bounded file bytes, basenames and preview types for relative and a
 
 test('allows only exact safe temporary reports in saved assistant text from the requesting thread', () => {
   expect(observed.pdf).toEqual({
+    name: 'final report.pdf',
+    mediaType: 'application/pdf',
+    base64: 'JVBERg==',
+  })
+
+  expect(observed.afterReclaim).toEqual({
     name: 'final report.pdf',
     mediaType: 'application/pdf',
     base64: 'JVBERg==',

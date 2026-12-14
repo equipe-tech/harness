@@ -226,7 +226,7 @@ export const makeMessageFiles = (
         const target = yield* allowedPath(database, roots, id, cwd, path)
         const file = openMessageFile(fs, target).pipe(Effect.flatMap(use), Effect.scoped)
 
-        return project === null || project === cwd
+        return target.temporary || project === null || project === cwd
           ? yield* file
           : yield* reclaim.exclusive(
               existingWorktree(catalog, reclaim, project, cwd).pipe(Effect.andThen(file)),
