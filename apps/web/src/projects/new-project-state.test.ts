@@ -44,14 +44,18 @@ test('never creates a personal repository with an unverified account', () => {
   const model = { ...initialNewProject, name: 'ledger' }
   const loaded = queries([])
   const failed = listed(AsyncResult.fail(new WorkspaceError({ reason: 'InvalidAccount' })))
-  const checking = listed(AsyncResult.success(['private-team'], { waiting: true }))
+
+  const checking = AsyncResult.success(
+    GitHubStatus.cases.SignedIn.make({ login: 'ana', ready: true }),
+    { waiting: true },
+  )
 
   const switched = AsyncResult.success(
     GitHubStatus.cases.SignedIn.make({ login: 'ben', ready: true }),
   )
 
   expect(creationJob(model, { ...loaded, github: switched })).toBeUndefined()
-  expect(creationJob(model, { ...loaded, organizations: checking })).toBeUndefined()
+  expect(creationJob(model, { ...loaded, github: checking })).toBeUndefined()
   expect(creationJob(model, { ...loaded, organizations: failed })).toBeUndefined()
 
   expect(
@@ -64,7 +68,9 @@ test('keeps a verified personal target when organizations are not requested or u
   const loaded = queries([])
   const failed = listed(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })))
 
-  for (const organizations of [[], listed(AsyncResult.initial(true)), failed]) {
+  const refreshing = listed(AsyncResult.success(['private-team'], { waiting: true }))
+
+  for (const organizations of [[], listed(AsyncResult.initial(true)), refreshing, failed]) {
     expect(creationJob(model, { ...loaded, organizations })?.github).toEqual({
       login: 'ana',
       owner: 'ana',

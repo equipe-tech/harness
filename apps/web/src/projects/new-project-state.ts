@@ -140,10 +140,7 @@ export const targetTooLong = (
 const unverifiedOwnerList = (
   { args, result }: NewProjectQueries['organizations'][number],
   login: string,
-) =>
-  args.login !== login ||
-  invalidAccount(result) ||
-  (AsyncResult.isSuccess(result) && result.waiting)
+) => args.login !== login || invalidAccount(result)
 
 export const ownerOf = (
   model: Pick<NewProjectModel, 'owner'>,
@@ -160,7 +157,7 @@ export const ownerOf = (
     return login
   }
 
-  if (account === undefined || !AsyncResult.isSuccess(account.result)) {
+  if (account === undefined || account.result.waiting || !AsyncResult.isSuccess(account.result)) {
     return undefined
   }
 
