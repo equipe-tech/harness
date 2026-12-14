@@ -47,8 +47,8 @@ case "$1" in
     done
     if [ "$4" = search/repositories ]; then
       case "$*" in
-        *"q=atlas in:name user:team is:private fork:true"*) cat "$dir/private.json" ;;
-        *"q=atlas in:name user:team is:public fork:true"*) cat "$dir/public.json" ;;
+        *"q=atlas in:name user:team is:private fork:true"*) cat "$dir/private-$page.json" ;;
+        *"q=atlas in:name user:team is:public fork:true"*) cat "$dir/public-$page.json" ;;
         *) exit 1 ;;
       esac
       exit 0
@@ -225,11 +225,11 @@ test('reads just the requested recent page and indicates when scrolling can cont
 test('restricts remote search to the owner and includes private matches before public matches', async () => {
   const result = await withRepositories(
     {
-      'private.json': JSON.stringify({
+      'private-1.json': JSON.stringify({
         total_count: 1,
         items: [row('team', 'atlas-private', null)],
       }),
-      'public.json': JSON.stringify({ total_count: 25, items: [row('team', 'atlas', null)] }),
+      'public-1.json': JSON.stringify({ total_count: 25, items: [row('team', 'atlas', null)] }),
     },
     () =>
       Effect.flatMap(GitHubRepositories, (service) =>
@@ -239,6 +239,39 @@ test('restricts remote search to the owner and includes private matches before p
 
   expect(result.repositories.map(({ name }) => name)).toEqual(['atlas-private', 'atlas'])
   expect(result.hasMore).toBe(true)
+})
+
+test('returns the final public page after private search is exhausted', async () => {
+  const items = Array.from({ length: 10 }, (_, i) => ({
+    ...row('team', `atlas-${i + 16}`, null),
+    private: false,
+  }))
+
+  const result = await withRepositories(
+    {
+      'private-2.json': JSON.stringify({ total_count: 1, items: [] }),
+      'public-2.json': JSON.stringify({ total_count: 25, items }),
+    },
+    () =>
+      Effect.flatMap(GitHubRepositories, (service) =>
+        service.list({ login: 'ana', page: 2, search: 'atlas', owner: 'team' }),
+      ),
+  )
+
+  expect(result.repositories.map(({ name }) => name)).toEqual([
+    'atlas-16',
+    'atlas-17',
+    'atlas-18',
+    'atlas-19',
+    'atlas-20',
+    'atlas-21',
+    'atlas-22',
+    'atlas-23',
+    'atlas-24',
+    'atlas-25',
+  ])
+
+  expect(result.hasMore).toBe(false)
 })
 
 test('looks up a pasted repository outside the recent pages directly', async () => {
