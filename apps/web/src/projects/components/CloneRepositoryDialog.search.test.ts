@@ -224,3 +224,50 @@ test('retries only the failed page without losing earlier rows or the edited des
 
   expect(pages).toEqual([1, 2, 2])
 })
+
+test('keeps the second search page and selected destination on an equivalent edit', async () => {
+  const clones: Array<CloneRepository> = []
+
+  await run(
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(
+        dialog(
+          (request) => {
+            clones.push(request)
+
+            return Stream.never
+          },
+          [],
+          ({ search, page }) =>
+            Effect.succeed({
+              listedAt: 123,
+              repositories:
+                search === '' ? [ledger] : [page === 1 ? repository('ana', 'atlas-docs') : atlas],
+              hasMore: page === 1,
+            }),
+        ),
+        {},
+      )
+
+      yield* play.type(search, 'atlas')
+
+      yield* TestClock.adjust('300 millis')
+
+      yield* play.click(button('Load more'))
+
+      yield* TestClock.adjust('300 millis')
+
+      yield* play.keydown(search, 'ArrowDown')
+
+      yield* play.type(HtmlLocator.role('textbox', { name: 'Clone to' }), '/work/custom')
+
+      yield* TestClock.adjust('100 millis')
+
+      yield* play.type(search, 'ATLAS ')
+
+      yield* play.keydown(search, 'Enter')
+    }),
+  )
+
+  expect(clones).toEqual([{ login: 'ana', owner: 'team', name: 'atlas', path: '/work/custom' }])
+})

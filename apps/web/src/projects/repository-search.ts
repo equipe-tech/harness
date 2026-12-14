@@ -14,7 +14,7 @@ export type RepositoryQueries = Pick<
   'github' | 'repositories' | 'matches' | 'organizations'
 >
 
-const searchText = (search: string) => {
+export const searchText = (search: string) => {
   const input = search.trim().toLowerCase()
 
   const path = input

@@ -30,7 +30,7 @@ import { allOwners } from '../clone-views.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
 import { accountArgs } from '../project-github.ts'
 import { repositoryKey } from '../repository-list.ts'
-import { matchArgs, recentArgs, repositoryResults } from '../repository-search.ts'
+import { matchArgs, recentArgs, repositoryResults, searchText } from '../repository-search.ts'
 import type { RepositoryQueries } from '../repository-search.ts'
 import { cloneDialog } from './clone-dialog-view.ts'
 
@@ -131,6 +131,10 @@ const filteredSelection = (
   queries: RepositoryQueries,
   change: Pick<CloneModel, 'search' | 'owner'>,
 ) => {
+  if (model.owner === change.owner && searchText(model.search) === searchText(change.search)) {
+    return change
+  }
+
   const keep =
     model.selected !== null &&
     repositoryResults(change, queries).shown.some(

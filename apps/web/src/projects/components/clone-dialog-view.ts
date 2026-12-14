@@ -29,6 +29,7 @@ import {
 } from '../clone-views.ts'
 import { dialogButton, projectDialog } from '../project-dialog.ts'
 import { signedInLogin } from '../project-github.ts'
+import { searchText } from '../repository-search.ts'
 
 type H = Html.H<CloneMessage>
 
@@ -96,7 +97,7 @@ const repositoryList = (
     active,
     listedAt,
     rowEvents,
-    `${model.owner ?? ''}/${model.search}`,
+    `${model.owner ?? ''}/${searchText(model.search)}`,
   )
 }
 
