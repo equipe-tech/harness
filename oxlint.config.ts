@@ -131,8 +131,14 @@ export default {
       },
     },
     {
+      files: ['apps/desktop/src/packaged-runtime.ts'],
+      rules: { 'no-restricted-imports': runtimeImports('!node:child_process') },
+    },
+    {
       files: ['apps/desktop/src/workspace-proxy.ts'],
-      rules: { 'no-restricted-imports': runtimeImports('!node:net', '!node:fs/promises') },
+      rules: {
+        'no-restricted-imports': runtimeImports('!node:net', '!node:fs/promises'),
+      },
     },
     {
       files: ['apps/server/src/git-checkout.ts', 'packages/tools/src/command-sessions.ts'],

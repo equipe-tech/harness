@@ -4,6 +4,17 @@ Harness is an orchestration tool for coding agents. It runs its own agent loop o
 It builds on [Effect](https://effect.website) v4 and Effect UI, with Bun as the runtime and toolchain.
 The [architecture](dev/docs/ARCHITECTURE.md) describes the target design, and the [glossary](GLOSSARY.md) defines its terms.
 
+## Desktop
+
+Download the [latest stable release](https://github.com/equipe-tech/harness/releases/latest) for your processor:
+
+| Platform | ARM64 | x64 |
+| --- | --- | --- |
+| macOS | [Apple silicon (.dmg)](https://github.com/equipe-tech/harness/releases/latest/download/Harness-macos-arm64.dmg) | [Intel (.dmg)](https://github.com/equipe-tech/harness/releases/latest/download/Harness-macos-x64.dmg) |
+| Linux | [AppImage](https://github.com/equipe-tech/harness/releases/latest/download/Harness-linux-arm64.AppImage) · [Debian (.deb)](https://github.com/equipe-tech/harness/releases/latest/download/Harness-linux-arm64.deb) | [AppImage](https://github.com/equipe-tech/harness/releases/latest/download/Harness-linux-x64.AppImage) · [Debian (.deb)](https://github.com/equipe-tech/harness/releases/latest/download/Harness-linux-x64.deb) |
+
+Check the installer against [SHA256SUMS](https://github.com/equipe-tech/harness/releases/latest/download/SHA256SUMS) before opening it. The installed app downloads stable updates in the background. Choose **Restart and Update** when you are ready to stop any runs hosted by the window.
+
 ## Run locally
 
 Use the Bun version in [package.json](package.json), Node from [.node-version](.node-version), and [hk](https://hk.jdx.dev).

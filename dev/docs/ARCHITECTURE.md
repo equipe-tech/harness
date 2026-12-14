@@ -135,11 +135,23 @@ The server orders the stream. Each execution reports its committed events and te
 
 ### Desktop startup
 
-Electron first claims the profile for the canonical database path. Only the primary instance asks its [Bun launcher](../../apps/desktop/src/launch.ts) to connect. The launcher uses the same ownership lock as `harness server`. If it acquires the lock, it starts the server and keeps its scope open until Electron exits. If the database already has an owner, the launcher waits for publication and requests a pairing link over the [private socket](../../apps/server/src/local-connection.ts), just like `harness open`. It never stops another process's server.
+In development the [Bun launcher](../../apps/desktop/src/launch.ts) starts Electron. In a packaged app Electron starts the [sidecar](../../apps/desktop/src/sidecar.ts) with the bundled Bun executable. Bun derives the Chromium profile from the canonical database path before Electron elects the primary instance. Only that instance requests a connection.
 
-The [Electron main process](../../apps/desktop/src/main.ts) reads the link and private socket path from standard input. Before opening the pairing page it binds Chromium to a [single-destination proxy](../../apps/desktop/src/workspace-proxy.ts). The renderer sees the same loopback origin and uses the same HTTP and WebSocket authentication as the browser, but each connection goes to the verified Unix socket, never the server's TCP port. Reusing that port after shutdown does not receive desktop traffic. See [ADR-0061](adr/0061-open-the-web-app-in-electron.md).
+Both paths use the [same ownership logic](../../apps/desktop/src/desktop-server.ts) as `harness server`. If Bun acquires the lock, it starts the server and keeps its scope open for the lifetime of the window. If the database already has an owner, Bun waits for publication and requests a pairing link over the [private socket](../../apps/server/src/local-connection.ts), just like `harness open`. It never stops another process's server.
+
+The [Electron main process](../../apps/desktop/src/main.ts) receives the link and private socket path through a pipe. Before opening the pairing page it binds Chromium to a [single-destination proxy](../../apps/desktop/src/workspace-proxy.ts). The renderer sees the same loopback origin and uses the same HTTP and WebSocket authentication as the browser, but each connection goes to the verified Unix socket, never the server's TCP port. Reusing that port after shutdown does not receive desktop traffic. See [ADR-0061](adr/0061-open-the-web-app-in-electron.md).
 
 On a later launch the secondary Electron process exits without touching server ownership. The primary window comes forward. If it uses a separately started server, its original launcher checks ownership and pairing again. The window keeps its current page when the socket and origin are unchanged. A replacement server gets a new socket binding and the same window loads its one-time pairing link.
+
+On quit or update restart, Electron closes the sidecar's input and waits for it to exit. The sidecar reads requests independently of the server scope, so a broken pipe also releases an owned server if Electron crashes.
+
+### Desktop distribution
+
+[Publish Release](../../.github/workflows/release.yml) is manual. Only a dispatch on `next` in the canonical repository can publish. The workflow resolves a stable semantic version from the Git tags, runs verification and tests in parallel with the [shared bundle](../../apps/desktop/scripts/bundle-server.ts), and sends the same Electron main process, Bun server, QuickJS worker, WebAssembly and browser assets to [four native builds](../../.github/workflows/release-desktop.yml) for macOS and Linux on ARM64 and x64. The [packager](../../apps/desktop/scripts/package-desktop.ts) adds the matching Bun executable and verified ripgrep. On macOS it pins the newly signed ripgrep digest in the staged server. A packaged workspace must open and close on every target.
+
+The [assembler](../../dev/scripts/desktop-release.ts) requires every installer and update payload and writes per-platform SHA-512 manifests plus SHA256SUMS. The publisher compares draft asset digests before publication. GitHub Releases hosts both installers and updates. The [README](../../README.md#desktop) links directly to the latest installers and checksums through `releases/latest/download` using filenames that stay the same across versions.
+
+The [desktop updater](../../apps/desktop/src/update.ts) uses electron-updater's separate network session and the GitHub provider. It accepts only newer stable versions. The stable channel uses `latest-mac.yml` for both macOS architectures, `latest-linux.yml` for Linux x64 and `latest-linux-arm64.yml` for Linux ARM64. The main process downloads in the background and requires an explicit restart. No renderer IPC or update token is involved. See the [release runbook](runbooks/publish-desktop.md).
 
 ### A browser run
 
@@ -516,6 +528,7 @@ The [Effect UI practices](best_practices/effect-ui.md#project-structure) define 
 ## Reference implementations
 
 - [Paseo at `f1c12f8`](https://github.com/getpaseo/paseo/tree/f1c12f8a06689f24b969577cd76eff7172e85a4f/packages/app/src/usage) (Apache-2.0): the Usage cards, pin selection, percentage modes, rate projection and adaptive sidebar summary.
+- [T3 Code at `ab5e6c9`](https://github.com/pingdotgg/t3code/blob/ab5e6c942e8f3a0bba0220b52e31b7480b93c76c/.github/workflows/release.yml) (MIT): parallel validation, one shared bundle, reusable native packaging and a final release gate. No workflow code was copied.
 - [T3 Code at `d1b8acd`](https://github.com/pingdotgg/t3code/blob/d1b8acdbb9ffbff3244d73954d66de9ad4a9c948/apps/web/src/components/chat/MessagesTimeline.logic.ts#L1380-L1548) (MIT): the prompt preview, Markdown hierarchy and per-block line wrapping as design references. No source code was copied.
 - [T3 Code at `7b41f7c`](https://github.com/pingdotgg/t3code/blob/7b41f7c3451589d0c903abeccc5f3aa51958c2cf/packages/shared/src/usageLimits.ts) (MIT): even spending markers and the five-point pace tolerance.
 - [T3 Code at `0353e27`](https://github.com/pingdotgg/t3code/tree/0353e276be35d8ab1a84d0d009db8c5bb7388cdd): the run timeline, the transactional outbox that ADR-0031 rejects, the pairing link of ADR-0042, the [appearance editor](https://github.com/pingdotgg/t3code/blob/0353e276be35d8ab1a84d0d009db8c5bb7388cdd/apps/web/src/components/settings/ThemeEditorPanel.tsx), theme file format, and [palette design](https://github.com/pingdotgg/t3code/blob/0353e276be35d8ab1a84d0d009db8c5bb7388cdd/packages/shared/src/themePalettes.ts) (MIT).

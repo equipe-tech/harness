@@ -1,7 +1,10 @@
-import { Schema, Stream } from 'effect'
+import { Config, Effect, Schema } from 'effect'
 import { app, BrowserWindow, dialog, shell } from 'electron'
 
 import { destination, pairingUrl } from './navigation.ts'
+import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
+import { watchWorkspace } from './smoke.ts'
+import { startUpdates } from './update.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
 
 const readConnection = Schema.decodeUnknownSync(
@@ -20,6 +23,60 @@ type Workspace = {
 const permitted = (permission: string) =>
   permission === 'notifications' || permission === 'clipboard-sanitized-write'
 
+const smoke =
+  app.isPackaged &&
+  Effect.runSync(Config.String('HARNESS_DESKTOP_SMOKE').pipe(Config.withDefault('0'))) === '1'
+
+let runtime: ReturnType<typeof launchRuntime> | undefined
+let closing = false
+let smokePassed = false
+let startup: ReturnType<typeof setTimeout> | undefined
+
+const shutdown = async (failure: boolean) => {
+  if (closing) {
+    return
+  }
+
+  closing = true
+
+  clearTimeout(startup)
+
+  const clean = await runtime?.stop()
+
+  if (failure || clean === false || (smoke && !smokePassed)) {
+    if (!smoke) {
+      dialog.showErrorBox(
+        'Harness',
+        'Could not open the local workspace. Check the server and restart Harness.',
+      )
+    }
+
+    app.exit(1)
+
+    return
+  }
+
+  app.off('will-quit', waitForServer)
+
+  app.quit()
+}
+
+function waitForServer(event: Electron.Event) {
+  event.preventDefault()
+
+  void shutdown(false)
+}
+
+const fail = () => void shutdown(true)
+
+const request = () => {
+  if (runtime) {
+    runtime.request()
+  } else {
+    process.stdout.write('connect\n')
+  }
+}
+
 const openWindow = () => {
   const window = new BrowserWindow({
     title: 'Harness',
@@ -33,6 +90,32 @@ const openWindow = () => {
 
   const contents = window.webContents
   let active: Workspace | undefined
+
+  const navigated = () => {
+    if (smoke || closing || window.isDestroyed()) {
+      return
+    }
+
+    clearTimeout(startup)
+  }
+
+  if (app.isPackaged) {
+    startUpdates(window, smoke)
+  }
+
+  contents.once('render-process-gone', fail)
+
+  if (smoke) {
+    watchWorkspace(
+      window,
+      () => {
+        smokePassed = true
+
+        window.close()
+      },
+      fail,
+    )
+  }
 
   const targetOf = (url: string) =>
     active === undefined ? 'Blocked' : destination(active.origin, url)
@@ -74,6 +157,10 @@ const openWindow = () => {
   })
 
   app.on('second-instance', () => {
+    if (closing || window.isDestroyed()) {
+      return
+    }
+
     if (window.isMinimized()) {
       window.restore()
     }
@@ -81,7 +168,7 @@ const openWindow = () => {
     window.show()
 
     if (active && !active.owned) {
-      process.stdout.write('connect\n')
+      request()
     }
   })
 
@@ -108,11 +195,19 @@ const openWindow = () => {
 
     const close = await bindWorkspace(contents.session, link, socket)
 
+    if (closing || window.isDestroyed()) {
+      close()
+
+      return
+    }
+
     active?.close()
 
     active = { origin, socket, owned, close }
 
     await window.loadURL(link.href)
+
+    navigated()
   }
 }
 
@@ -127,27 +222,57 @@ const start = async () => {
 
   const connect = openWindow()
 
-  const input = Stream.fromAsyncIterable(
-    process.stdin,
-    () => new Error('Desktop pipe closed'),
-  ).pipe(Stream.decodeText(), Stream.splitLines, Stream.toAsyncIterable)
+  const input = runtime?.messages ?? desktopMessages(process.stdin)
 
-  process.stdout.write('connect\n')
+  request()
 
   for await (const line of input) {
+    if (closing) {
+      return
+    }
+
     await connect(line)
   }
 
-  app.quit()
+  if (runtime) {
+    fail()
+  } else {
+    app.quit()
+  }
+}
+
+if (app.isPackaged) {
+  try {
+    if (smoke) {
+      Effect.runSync(Config.schema(Schema.NonEmptyString, 'HARNESS_DATABASE'))
+
+      if (Effect.runSync(Config.String('HARNESS_SMOKE_VERSION')) !== app.getVersion()) {
+        throw new Error('Packaged desktop version mismatch')
+      }
+    }
+
+    startup = setTimeout(fail, 45_000)
+
+    runtime = launchRuntime(fail)
+
+    app.on('will-quit', waitForServer)
+
+    process.once('SIGINT', () => app.quit())
+
+    process.once('SIGTERM', () => app.quit())
+
+    const directory = await runtime.profile()
+
+    app.setPath('userData', directory)
+
+    app.setPath('sessionData', directory)
+  } catch {
+    fail()
+  }
 }
 
 app.once('ready', () => {
-  void start().catch(() => {
-    dialog.showErrorBox(
-      'Harness',
-      'Could not open the local workspace. Check the server and restart Harness.',
-    )
-
-    app.exit(1)
-  })
+  if (!closing) {
+    void start().catch(fail)
+  }
 })

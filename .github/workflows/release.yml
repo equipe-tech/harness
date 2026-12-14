@@ -1,0 +1,161 @@
+name: Publish Release
+run-name: Desktop ${{ inputs.kind }} from ${{ github.ref_name }}${{ inputs.dry_run && ' (dry run)' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Stable version increment
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+        required: true
+      dry_run:
+        description: Build and verify without signing, tagging or publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    name: Resolve stable version and build JavaScript
+    if: inputs.dry_run || (github.repository == 'equipe-tech/harness' && github.ref == 'refs/heads/next')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tags: ${{ steps.version.outputs.tags }}
+      revision: ${{ steps.version.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Compute next version from stable tags
+        id: version
+        env:
+          KIND: ${{ inputs.kind }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/next ]]; then
+            test "$(git rev-parse origin/next)" = "$GITHUB_SHA"
+          fi
+          git tag --list 'v*' | LC_ALL=C sort > "$RUNNER_TEMP/tags"
+          version=$(bun dev/scripts/desktop-version.ts "$KIND" < "$RUNNER_TEMP/tags")
+          {
+            echo "version=$version"
+            echo "revision=$(bun --revision)"
+            echo "tags=$(sha256sum < "$RUNNER_TEMP/tags" | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building v$version from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - run: bun run --cwd apps/desktop bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-bundle
+          path: apps/desktop/dist
+          if-no-files-found: error
+          retention-days: 2
+
+  validate:
+    name: ${{ matrix.command }}
+    if: inputs.dry_run || (github.repository == 'equipe-tech/harness' && github.ref == 'refs/heads/next')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        command: [verify, test]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bun run ${{ matrix.command }}
+
+  desktop:
+    needs: bundle
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos, arch: arm64, runner: macos-15 }
+          - { platform: macos, arch: x64, runner: macos-15-intel }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { platform: linux, arch: x64, runner: ubuntu-24.04 }
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      platform: ${{ matrix.platform }}
+      arch: ${{ matrix.arch }}
+      runner: ${{ matrix.runner }}
+      version: ${{ needs.bundle.outputs.version }}
+      revision: ${{ needs.bundle.outputs.revision }}
+      dry_run: ${{ inputs.dry_run }}
+
+  assemble:
+    name: Verify installers and write stable manifests
+    needs: [bundle, validate, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: installers
+      - run: bun dev/scripts/desktop-release.ts "${{ needs.bundle.outputs.version }}" installers release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stable-${{ needs.bundle.outputs.version }}
+          path: release
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    name: Publish GitHub Release
+    if: "!inputs.dry_run && github.ref == 'refs/heads/next' && github.repository == 'equipe-tech/harness'"
+    needs: [bundle, assemble]
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: stable-${{ needs.bundle.outputs.version }}
+          path: release
+      - name: Publish only a complete draft for this commit
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.bundle.outputs.version }}
+          TAGS: ${{ needs.bundle.outputs.tags }}
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS
+          current_tags() {
+            git ls-remote --refs --tags "https://github.com/$GH_REPO.git" 'refs/tags/v*' |
+              cut -f2 | cut -c11- | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+          }
+          test "$(current_tags)" = "$TAGS"
+          gh release create "$TAG" --target "$GITHUB_SHA" --draft --title "Harness $TAG" --generate-notes ./*
+          gh release view "$TAG" --json isDraft,targetCommitish,assets > "$RUNNER_TEMP/draft.json"
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and all(.assets[]; .state == "uploaded")' "$RUNNER_TEMP/draft.json"
+          jq -r '.assets[] | "\(.digest | sub("^sha256:"; ""))  \(.name)"' "$RUNNER_TEMP/draft.json" | LC_ALL=C sort > "$RUNNER_TEMP/remote"
+          sha256sum -- * | LC_ALL=C sort | diff -u "$RUNNER_TEMP/remote" -
+          test "$(current_tags)" = "$TAGS"
+          gh release edit "$TAG" --draft=false --latest --target "$GITHUB_SHA"

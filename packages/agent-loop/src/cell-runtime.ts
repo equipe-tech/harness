@@ -5,8 +5,15 @@ import { Context, Deferred, Effect, Option, Queue, Schema } from 'effect'
 import { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { ToolFailure } from './tool-registry.ts'
 
+declare const HARNESS_BUNDLED: boolean
+
+const runtime =
+  typeof HARNESS_BUNDLED === 'boolean' && HARNESS_BUNDLED
+    ? { worker: './cell-worker.js', wasm: './quickjs.wasm' }
+    : { worker: './cell-worker.ts', wasm: 'quickjs-wasi/quickjs.wasm' }
+
 const decodeWorker = Schema.decodeUnknownOption(WorkerMessage)
-const workerUrl = new URL('./cell-worker.ts', import.meta.url)
+const workerUrl = new URL(runtime.worker, import.meta.url)
 const interruptGrace = '250 millis'
 const closeGrace = '250 millis'
 
@@ -21,9 +28,7 @@ const workerError = (message: string): CellMessage => ({ _tag: 'Error', message 
 
 export const compileCellRuntime = Effect.tryPromise({
   try: async () =>
-    WebAssembly.compile(
-      await Bun.file(new URL(import.meta.resolve('quickjs-wasi/quickjs.wasm'))).arrayBuffer(),
-    ),
+    WebAssembly.compile(await Bun.file(new URL(import.meta.resolve(runtime.wasm))).arrayBuffer()),
   catch: () => new ToolFailure({ message: 'Could not load the JavaScript runtime.' }),
 })
 
