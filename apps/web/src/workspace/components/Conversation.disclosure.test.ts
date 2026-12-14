@@ -8,7 +8,7 @@ beforeAll(async () => {
   fixture = await conversationFixture()
 })
 
-test('keeps a keyboard-expanded prompt through scrolling and removes hidden links on collapse', async () => {
+test('keeps a cut URL inert until keyboard expansion and preserves the full link across scrolling', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
 
   await page.navigate('data:text/html,<title>Prompts</title><body data-long-prompts>')
@@ -36,10 +36,16 @@ test('keeps a keyboard-expanded prompt through scrolling and removes hidden link
     true,
   )
 
+  expect(await page.evaluate('bubble.textContent.endsWith("https://example.org/…")')).toBe(true)
+
   await page.press('Enter')
 
   expect(await waitFor(page, 'fold.ariaExpanded === "true" && bubble.querySelector("a")')).toBe(
     true,
+  )
+
+  expect(await page.evaluate('bubble.querySelector("a").getAttribute("href")')).toBe(
+    'https://example.org/details',
   )
 
   await page.evaluate('timeline.focus({ preventScroll: true })')

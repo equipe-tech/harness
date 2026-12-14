@@ -10,16 +10,17 @@ import { conversation } from './Conversation.ts'
 import { JumpToLatest } from './JumpToLatest.ts'
 import { TurnNavigator } from './TurnNavigator.ts'
 
-const promptDetails = document.body.hasAttribute('data-long-prompts')
-  ? '\nCheck these values.'.repeat(10) + '\nhttps://example.org/details'
-  : ''
+const promptText = (title: string) =>
+  document.body.hasAttribute('data-long-prompts')
+    ? `${title.padEnd(299, '.')} https://example.org/details${' Check these values.'.repeat(10)}`
+    : title
 
 const transcript = Array.from({ length: 300 }, (_, index): ReadonlyArray<TimelineEntry> => [
   {
     _tag: 'Message',
     sequence: 2 * index + 1,
     role: 'User',
-    text: `Task ${index}${promptDetails}`,
+    text: promptText(`Task ${index}`),
     sentAt: null,
   },
   {
@@ -43,7 +44,7 @@ const task: TimelineEntry = {
   role: 'User',
   sentAt: null,
   sequence: 601,
-  text: `Latest task${promptDetails}`,
+  text: promptText('Latest task'),
 }
 
 const readStep = (sequence: number, target: string): WorkStep => ({
