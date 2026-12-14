@@ -104,7 +104,7 @@ const openNotification = ({ id, status }: ThreadAlert) =>
   Effect.try(() =>
     typeof Notification === 'undefined' || Notification.permission !== 'granted' || pageInView()
       ? null
-      : new Notification('Harness', { body: threadStatusLabel[status], tag: id }),
+      : new Notification('Harness', { body: threadStatusLabel[status], tag: id, silent: true }),
   )
 
 const clickOf = (notification: Notification, id: ThreadId) =>
