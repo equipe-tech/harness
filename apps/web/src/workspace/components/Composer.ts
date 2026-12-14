@@ -235,7 +235,7 @@ type Stop<M> = {
   readonly stop: (() => M) | undefined
 }
 
-export const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
+const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
   h.button
     .class(
       buttonClass({ variant: stop.primary ? 'primary' : 'secondary', iconOnly: true }),

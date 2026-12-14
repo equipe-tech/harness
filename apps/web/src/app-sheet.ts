@@ -190,8 +190,6 @@ const questionArea = (
   slots: ReturnType<typeof composerSlots>,
   archive: ArchiveChange,
 ) => {
-  const { id, runId } = thread
-
   const notice =
     archive.error === null
       ? runNotice(thread, blankDraft, stop)
@@ -207,16 +205,10 @@ const questionArea = (
       QuestionCard(h, {
         key: `${thread.id}-${question.toolCallId}`,
         props: {
-          id,
+          id: thread.id,
           toolCallId: question.toolCallId,
           questions: question.questions,
           live,
-          stoppable: live && runId !== undefined,
-          stopping: stopBlocksRun(stop, runId),
-        },
-        onEmit: {
-          RequestedStop: () =>
-            runId === undefined ? undefined : AppMessage.RequestedStop({ id, runId }),
         },
       }),
     )
