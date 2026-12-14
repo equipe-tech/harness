@@ -43,6 +43,14 @@ export const GitHubRepositoryList = Schema.Struct({
 
 export type GitHubRepositoryList = typeof GitHubRepositoryList.Type
 
+export const GitHubProjectOrigin = Schema.Struct({
+  owner: GitHubSegment,
+  name: GitHubSegment,
+  path: ProjectChoice.fields.path,
+})
+
+export type GitHubProjectOrigin = typeof GitHubProjectOrigin.Type
+
 export const CloneRepository = Schema.Struct({
   login: Schema.NonEmptyString,
   owner: GitHubSegment,

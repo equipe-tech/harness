@@ -13,6 +13,7 @@ import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
 import {
   CloneProgress,
   CloneRepository,
+  GitHubProjectOrigin,
   GitHubRepositoryList,
   GitHubRepositoryQuery,
 } from './github-repositories.ts'
@@ -287,6 +288,11 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('ListGitHubRepositories', {
     payload: GitHubRepositoryRequest,
     success: GitHubRepositoryList,
+    error: WorkspaceError,
+  }),
+  Rpc.make('CheckGitHubProjectOrigin', {
+    payload: GitHubProjectOrigin,
+    success: Schema.Boolean,
     error: WorkspaceError,
   }),
   Rpc.make('ListGitHubOrganizations', {

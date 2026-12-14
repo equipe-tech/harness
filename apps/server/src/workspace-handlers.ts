@@ -109,6 +109,7 @@ export const workspaceHandlers = (live: boolean) =>
             listForGitHubLogin(github.status, (login) =>
               repositories.list(request?.page === undefined ? login : request),
             )(request),
+          CheckGitHubProjectOrigin: repositories.checkOrigin,
           ListGitHubOrganizations: listForGitHubLogin(github.status, repositories.organizations),
           GetThreadGitHubRemote: ({ id }) => previews.remote(id),
           GetGitHubPreview: previews.preview,

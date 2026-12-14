@@ -12,7 +12,7 @@ import { signInDialog } from '../../settings/components/SignInDialog.ts'
 import type { SignInPrompt } from '../../settings/components/SignInDialog.ts'
 import { ConnectGitHub } from '../../settings/github-connection.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { RefreshGitHub, StartClone } from '../clone-commands.ts'
+import { CheckProjectOrigin, RefreshGitHub, StartClone } from '../clone-commands.ts'
 import {
   CloneMessage,
   CloneModel,
@@ -119,6 +119,10 @@ const startClone = ({ login, owner, name, path }: CloneJob) =>
     }),
   )
 
+const RefreshPages = Command.make('projects/RefreshRepositoryPages', { args: {} }, () =>
+  ListGitHubRepositories.invalidate().pipe(Effect.as(Component.noop)),
+)
+
 const RetryPage = Command.make(
   'projects/RetryRepositoryPage',
   { args: GitHubRepositoryQuery.fields },
@@ -142,7 +146,7 @@ const filteredSelection = (
     return change
   }
 
-  const reset = { ...change, matchPages: 1, checkingSelection: false }
+  const reset = { ...change, matchPages: 1, checkingSelection: false, checkingOrigin: false }
   const key = model.selected
 
   if (
@@ -219,13 +223,13 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
         (repository) => repositoryKey(repository) === key,
       )
         ? $.model
-        : $.evolve({ selected: key, path: null, checkingSelection: false }),
+        : $.evolve({ selected: key, path: null, checkingSelection: false, checkingOrigin: false }),
     MovedSelection: ($, { step }) => {
       const selected = movedSelection($.model, $.queries, step)
 
       return selected === $.model.selected
         ? $.model
-        : $.evolve({ selected, path: null, checkingSelection: false })
+        : $.evolve({ selected, path: null, checkingSelection: false, checkingOrigin: false })
     },
     EditedPath: ($, { path }) => {
       const { selected } = repositorySelection($.model, $.queries)
@@ -246,9 +250,19 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
       }
 
       if (repository.project !== null) {
-        const { name, path: project } = repository.project
+        const { name, owner, project } = repository
+        const { path } = project
 
-        return $.emit(ProjectDialogEvents.Added({ project: { name, path: project } }))
+        const checked = (matches: boolean) =>
+          CloneMessage.CheckedOrigin({ key: repositoryKey(repository), path, matches })
+
+        return $.model.checkingOrigin
+          ? $.model
+          : $.evolve({ checkingOrigin: true, selected: repositoryKey(repository) }).run(
+              CheckProjectOrigin.make({ owner, name, path }).pipe(
+                Command.match({ onSuccess: checked, onFailure: () => checked(false) }),
+              ),
+            )
       }
 
       const job = cloneJob($.model, $.queries, repository)
@@ -262,6 +276,22 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
             step: null,
             failure: null,
           }).run(startClone(job))
+    },
+    CheckedOrigin: ($, { key, path, matches }) => {
+      if (!$.model.checkingOrigin || $.model.stage !== 'Choosing') {
+        return $.model
+      }
+
+      const { selected } = repositorySelection($.model, $.queries)
+      const done = $.evolve({ checkingOrigin: false })
+
+      if (selected?.project?.path !== path || repositoryKey(selected) !== key) {
+        return done
+      }
+
+      return matches
+        ? done.emit(ProjectDialogEvents.Added({ project: { name: selected.project.name, path } }))
+        : done.run(RefreshPages.make({}))
     },
     RequestedTargetCheck: ($) =>
       $.model.stage === 'Cloning' ? $.model : $.evolve({ attempt: $.model.attempt + 1 }),
@@ -315,7 +345,9 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
       $.evolve({ stage: 'Choosing', job: null, step: null }).run(Command.interrupt(StartClone)),
     ReturnedToList: ($) => $.evolve({ stage: 'Choosing', job: null, step: null, failure: null }),
     RequestedRefresh: ($) =>
-      $.evolve({ recentPages: 1, matchPages: 1 }).run(RefreshGitHub.make().pipe(Command.asNoop)),
+      $.evolve({ recentPages: 1, matchPages: 1, checkingOrigin: false }).run(
+        RefreshGitHub.make().pipe(Command.asNoop),
+      ),
     ClickedConnect: ($) => $.evolve({ signIn: opened }).run(startSignIn),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
@@ -352,6 +384,7 @@ export const CloneRepositoryDialog = CloneRepositoryDialogNoDeps.pipe(
       ListGitHubRepositories.layer,
       InspectProjectTarget.layer,
       ConnectGitHub.layer,
+      CheckProjectOrigin.layer,
       StartClone.layer,
       RefreshGitHub.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),

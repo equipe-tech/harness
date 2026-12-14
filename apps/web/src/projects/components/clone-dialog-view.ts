@@ -257,7 +257,13 @@ const primaryAction = (
   repository: GitHubRepository | undefined,
 ) => {
   if (repository?.project !== null && repository !== undefined) {
-    return dialogButton(h, 'primary', 'Open project', CloneMessage.RequestedClone({}))
+    return dialogButton(
+      h,
+      'primary',
+      model.checkingOrigin ? 'Checking project…' : 'Open project',
+      CloneMessage.RequestedClone({}),
+      model.checkingOrigin,
+    )
   }
 
   return dialogButton(

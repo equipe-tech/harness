@@ -7,7 +7,7 @@ import { TestClock } from 'effect/testing'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
-import { dialog, repository } from './CloneRepositoryDialog.test-utils.ts'
+import { dialog, repositories, repository } from './CloneRepositoryDialog.test-utils.ts'
 import { button, run } from './project-dialog-play.test-utils.ts'
 
 const search = HtmlLocator.role('textbox', { name: 'Search repositories' })
@@ -329,6 +329,45 @@ test('preserves a remote-only destination until the new lookup confirms or exclu
       yield* play.type(search, 'team/atlas')
 
       yield* play.expect(path).toHaveValue('~/Workspaces/atlas')
+    }),
+  )
+})
+
+test('does not open a cached project after the checkout changes its origin', async () => {
+  await run(
+    Effect.gen(function* () {
+      const checked = yield* Deferred.make<boolean>()
+      let changed = false
+
+      const play = yield* HtmlPlay.make(
+        dialog(
+          () => Stream.never,
+          [],
+          Effect.sync(() => (changed ? [repository('equipe-tech', 'atlas')] : repositories)),
+          () => false,
+          () => 'ana',
+          Deferred.await(checked),
+        ),
+        {},
+      )
+
+      yield* play.click(Locator.text('atlas'))
+
+      yield* play.click(button('Open project'))
+
+      expect(play.root.emitted).toEqual([])
+
+      changed = true
+
+      yield* Deferred.succeed(checked, false)
+
+      yield* play.expect(button('Open project')).toHaveCount(0)
+
+      yield* play
+        .expect(HtmlLocator.role('textbox', { name: 'Clone to' }))
+        .toHaveValue('~/Workspaces/atlas')
+
+      expect(play.root.emitted).toEqual([])
     }),
   )
 })

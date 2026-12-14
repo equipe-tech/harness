@@ -16,7 +16,7 @@ import { InspectProjectTarget } from '../../queries/InspectProjectTarget.ts'
 import { ListGitHubOrganizations } from '../../queries/ListGitHubOrganizations.ts'
 import { ListGitHubRepositories } from '../../queries/ListGitHubRepositories.ts'
 import { ConnectGitHub } from '../../settings/github-connection.ts'
-import { RefreshGitHub, StartClone } from '../clone-commands.ts'
+import { CheckProjectOrigin, RefreshGitHub, StartClone } from '../clone-commands.ts'
 import { CloneRepositoryDialogNoDeps } from './CloneRepositoryDialog.ts'
 
 const listedAt = Date.UTC(2026, 11, 9, 12)
@@ -62,6 +62,7 @@ export const dialog = (
       ) => Effect.Effect<GitHubRepositoryList, WorkspaceError>) = Effect.succeed(repositories),
   exists: (path: string) => boolean | Effect.Effect<boolean> = (path) => path.endsWith('/taken'),
   login: () => string = () => 'ana',
+  checkOrigin: Effect.Effect<boolean> = Effect.succeed(true),
 ) =>
   CloneRepositoryDialogNoDeps.pipe(
     Component.provide(
@@ -94,6 +95,7 @@ export const dialog = (
           }),
         ),
         ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),
+        CheckProjectOrigin.toLayer(Effect.succeed(() => checkOrigin)),
         StartClone.toLayer(Effect.succeed(clone)),
         RefreshGitHub.layer,
       ),

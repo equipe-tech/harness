@@ -4,6 +4,7 @@ import { basename } from 'node:path'
 import { CloneProgress, GitHubSegment } from '@harness/contracts/github-repositories'
 import type {
   CloneRepository,
+  GitHubProjectOrigin,
   GitHubRepository,
   GitHubRepositoryList,
   GitHubRepositoryQuery,
@@ -12,7 +13,6 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectChoice } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import {
-  Cache,
   Clock,
   Context,
   Effect,
@@ -59,6 +59,19 @@ type CloneOutcome =
 
 const repositoryKey = (owner: string, name: string) => `${owner}/${name}`.toLowerCase()
 
+const checkoutOrigin = (path: string) =>
+  Effect.gen(function* () {
+    const root = yield* git(path, ['rev-parse', '--show-toplevel'])
+
+    if (root !== path) {
+      return undefined
+    }
+
+    const remote = gitHubRemote(yield* git(path, ['remote', 'get-url', 'origin']))
+
+    return remote === undefined ? undefined : repositoryKey(remote.owner, remote.name)
+  }).pipe(Effect.orElseSucceed(() => undefined))
+
 const pushedAt = (row: RepositoryRow) => {
   const time = row.pushed_at === null ? Number.NaN : Date.parse(row.pushed_at)
 
@@ -91,6 +104,7 @@ export class GitHubRepositories extends Context.Service<
     readonly list: (
       request?: string | GitHubRepositoryQuery,
     ) => Effect.Effect<GitHubRepositoryList, WorkspaceError>
+    readonly checkOrigin: (request: GitHubProjectOrigin) => Effect.Effect<boolean, WorkspaceError>
     readonly organizations: (login?: string) => Effect.Effect<ReadonlyArray<string>, WorkspaceError>
     readonly clone: (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>
   }
@@ -101,6 +115,12 @@ export class GitHubRepositories extends Context.Service<
   ) =>
     Layer.succeed(GitHubRepositories, {
       list: () => Effect.succeed(list),
+      checkOrigin: ({ owner, name, path }) =>
+        Effect.succeed(
+          list.repositories.some(
+            (row) => row.owner === owner && row.name === name && row.project?.path === path,
+          ),
+        ),
       organizations: () => Effect.succeed(organizations),
       clone: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     })
@@ -132,33 +152,27 @@ export class GitHubRepositories extends Context.Service<
             return rows.map((row) => row.login).filter(isSegment)
           })
 
-        const origins = yield* Cache.make({
-          capacity: 512,
-          timeToLive: '30 seconds',
-          lookup: (path: string) =>
-            Effect.gen(function* () {
-              const root = yield* git(path, ['rev-parse', '--show-toplevel'])
+        const checkOrigin = ({ owner, name, path }: GitHubProjectOrigin) =>
+          Effect.gen(function* () {
+            const paths = yield* catalog.projects.pipe(Effect.mapError(unavailable))
 
-              if (root !== path) {
-                return []
-              }
-
-              const remote = gitHubRemote(yield* git(path, ['remote', 'get-url', 'origin']))
-
-              return remote === undefined
-                ? []
-                : [[repositoryKey(remote.owner, remote.name), path] as const]
-            }).pipe(Effect.orElseSucceed(() => [])),
-        })
+            return (
+              paths.includes(path) && (yield* checkoutOrigin(path)) === repositoryKey(owner, name)
+            )
+          })
 
         const addedRepositories = Effect.gen(function* () {
           const paths = yield* catalog.projects.pipe(Effect.mapError(unavailable))
 
-          const remotes = yield* Effect.forEach(paths, (path) => Cache.get(origins, path), {
-            concurrency: 8,
-          })
+          const remotes = yield* Effect.forEach(paths, checkoutOrigin, { concurrency: 8 })
 
-          return new Map(remotes.flat())
+          return new Map(
+            paths.flatMap((path, index) => {
+              const key = remotes[index]
+
+              return key === undefined ? [] : [[key, path] as const]
+            }),
+          )
         })
 
         const list = (request?: string | GitHubRepositoryQuery) =>
@@ -301,7 +315,7 @@ export class GitHubRepositories extends Context.Service<
             }).pipe(Effect.catch((error) => Queue.fail(queue, error))),
           )
 
-        return { list, organizations, clone }
+        return { list, checkOrigin, organizations, clone }
       }),
     )
 

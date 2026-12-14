@@ -40,7 +40,7 @@ case "$1" in
       exit 0
     fi
     [ "$login" = ana ] || exit 1
-    echo fixture-ben > "$dir/active"
+    if [ ! -f "$dir/stable" ]; then echo fixture-ben > "$dir/active"; fi
     page=1
     for argument in "$@"; do
       case "$argument" in page=*) page="\${argument#page=}" ;; esac
@@ -136,6 +136,7 @@ const row = (owner: string, name: string, pushed: string | null) => ({
 test('lists repositories and marks the one that an added project tracks', async () => {
   const repositories = await withRepositories(
     {
+      stable: '',
       'repos.json': JSON.stringify([
         row('equipe-tech', 'serra-corretora', '2026-12-01T10:00:00Z'),
         row('octocat', '.github', null),
@@ -174,7 +175,27 @@ test('lists repositories and marks the one that an added project tracks', async 
 
         const repositories = yield* GitHubRepositories
 
-        return (yield* repositories.list()).repositories
+        const first = yield* repositories.list()
+        const choice = { owner: 'equipe-tech', name: 'serra-corretora', path: project }
+
+        expect(yield* repositories.checkOrigin(choice)).toBe(true)
+
+        yield* Effect.promise(() =>
+          Bun.$`git remote set-url origin https://github.com/octocat/.github.git`
+            .cwd(project)
+            .quiet(),
+        )
+
+        expect(yield* repositories.checkOrigin(choice)).toBe(false)
+
+        const next = yield* repositories.list()
+
+        expect(next.repositories.map(({ project }) => project?.name ?? null)).toEqual([
+          null,
+          'serra',
+        ])
+
+        return first.repositories
       }),
   )
 
