@@ -244,3 +244,26 @@ test('switching to Zen removes streaming text and shows only server-marked answe
     .expect(Locator.text('Calculating.'))
     .toBeAbsent()
 })
+
+test('counts Unicode separators and treats CRLF as one break in a prompt preview', () => {
+  const prompt = { _tag: 'Message', role: 'User', sentAt: null } as const
+  const text = 'one\r\ntwo\u2028three\u2029four\nfive\rsix\u2028seven\u2029eight'
+
+  const scene = HtmlScene.start(Timeline, {
+    display: 'Summary',
+    thread: {
+      ...worker,
+      timeline: [
+        { ...prompt, sequence: 1, text: 'a\r\nb\r\nc\r\nd\r\ne\r\nf' },
+        { ...prompt, sequence: 2, text },
+      ],
+    },
+  })
+
+  scene.expect(HtmlLocator.role('button', { name: 'Show more' })).toHaveCount(1)
+
+  expect(scene.all(Locator.className('message-user')).map((node) => Locator.textOf(node))).toEqual([
+    'a\r\nb\r\nc\r\nd\r\ne\r\nf',
+    'one\r\ntwo\u2028three\u2029four\nfive\rsix…',
+  ])
+})

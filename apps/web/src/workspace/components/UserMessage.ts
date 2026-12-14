@@ -80,7 +80,7 @@ const previewLength = 320
 const previewLines = 6
 
 const previewEnd = (text: string) => {
-  const breaks = [...text.slice(0, fullPromptLength).matchAll(/\r\n?|\n/gu)]
+  const breaks = [...text.slice(0, fullPromptLength).matchAll(/\r\n?|[\n\u2028\u2029]/gu)]
 
   if (text.length <= fullPromptLength && breaks.length <= previewLines) {
     return undefined
