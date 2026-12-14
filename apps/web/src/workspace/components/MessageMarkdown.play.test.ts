@@ -27,7 +27,7 @@ const platform = Layer.merge(TestHost.layer(), FetchHttpClient.layer)
 test('keeps file labels and source positions without navigating the app or rewriting web links', async () => {
   const text = [
     '[Release report](file:///private/tmp/release.AB/report%20one.html)',
-    'See src/app.ts:12:4. Also [the docs](./README.md#L24).',
+    'See src/app.ts:12:4-15. Also [the docs](./README.md#L24-L32).',
     'Use `notes.txt` but not `console.log`.',
     '[`same.ts`](https://example.org/same.ts) [blocked](javascript:alert(1))',
   ].join('\n\n')
@@ -44,7 +44,7 @@ test('keeps file labels and source positions without navigating the app or rewri
       .expect(target('/private/tmp/release.AB/report one.html'))
       .toHaveText('Release report')
 
-    yield* play.expect(target('src/app.ts:12:4')).toHaveText('src/app.ts:12:4')
+    yield* play.expect(target('src/app.ts:12:4')).toHaveText('src/app.ts:12:4-15')
 
     yield* play.expect(target('./README.md:24')).toHaveText('the docs')
 

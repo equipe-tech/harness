@@ -3,6 +3,7 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from '
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
+import { messageFilePosition } from '@harness/contracts/message-file'
 import type { MessageFile } from '@harness/contracts/message-file'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
@@ -61,12 +62,12 @@ const reportReference = (path: string, encoded: string) => {
 
   const destination = encoded === path ? literal : `(?:${literal}|${RegExp.escape(encoded)})`
 
-  const target = `(?:file://(?:localhost)?)?${destination}(?:#L[0-9]+(?:C[0-9]+)?|:[0-9]+(?::[0-9]+)?)?`
+  const target = `(?:file://(?:localhost)?)?${destination}(?:${messageFilePosition.source})?`
 
   return new RegExp(
     [
       `(?:^|\\s)${target}(?=[.,;!]?(?:\\s|$))`,
-      `(["'\`])${target}\\1`,
+      `(?<quote>["'\`])${target}\\k<quote>`,
       `<${target}>`,
       `\\(\\s*${target}(?:\\s+"[^"\\n]*")?\\s*\\)`,
       `\\[${target}\\]`,

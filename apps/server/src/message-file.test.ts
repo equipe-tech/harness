@@ -22,6 +22,8 @@ const scenario = Effect.gen(function* () {
   const encoded = join(canonical, 'final%20report.pdf')
   const html = join(reports, 'relatório.html')
   const reportUrl = `file://${join(reports, 'relat%C3%B3rio.html')}`
+  const range = join(reports, 'sample.txt')
+  const invalidRange = join(reports, 'invalid.txt')
   const prefix = join(reports, 'short.pdf')
   const script = join(reports, 'script.sh')
   const alias = join(reports, 'alias.txt')
@@ -45,6 +47,8 @@ const scenario = Effect.gen(function* () {
     fs.writeFileString(pdf, '%PDF'),
     fs.writeFileString(encoded, 'not the linked report'),
     fs.writeFileString(html, '<p>'),
+    fs.writeFileString(range, 'one'),
+    fs.writeFileString(invalidRange, 'no'),
     fs.writeFileString(prefix, 'unmentioned'),
     fs.writeFileString(script, 'exit'),
     fs.writeFileString(join(directory, '.env.local'), 'private'),
@@ -73,7 +77,7 @@ const scenario = Effect.gen(function* () {
     ...item,
     item: {
       _tag: 'AssistantText',
-      text: `[PDF](${encoded}) [HTML](${reportUrl} "Report") ${prefix}.bak \`${prefix} extra.pdf\` ${script} ${alias}`,
+      text: `[PDF](${encoded}) [HTML](${reportUrl} "Report") ${prefix}.bak \`${prefix} extra.pdf\` ${script} ${alias} [lines](${range}#L2-L3) \`${invalidRange}#L2-L3.bak\``,
     },
   })
 
@@ -103,9 +107,11 @@ const scenario = Effect.gen(function* () {
     binary: yield* read('data.bin'),
     pdf: yield* read(pdf),
     html: yield* read(html),
+    lines: yield* read(range),
     outside: yield* Effect.all({
       otherThread: rejection(pdf, other),
       ambiguous: rejection(encoded),
+      invalidRange: rejection(invalidRange),
       longerName: rejection(prefix),
       script: rejection(script),
       symlink: rejection(alias),
@@ -156,9 +162,12 @@ test('allows only exact safe temporary reports in saved assistant text from the 
 
   expect(observed.html).toEqual({ name: 'relatório.html', mediaType: 'text/html', base64: 'PHA+' })
 
+  expect(observed.lines).toEqual({ name: 'sample.txt', mediaType: 'text/plain', base64: 'b25l' })
+
   expect(observed.outside).toEqual({
     otherThread: 'NotFound',
     ambiguous: 'NotFound',
+    invalidRange: 'NotFound',
     longerName: 'NotFound',
     script: 'NotFound',
     symlink: 'NotFound',

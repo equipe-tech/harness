@@ -1,8 +1,9 @@
+import { messageFilePosition } from '@harness/contracts/message-file'
 import { Option, Schema } from 'effect'
 
 const decode = Schema.decodeUnknownOption(Schema.StringFromUriComponent)
 
-const position = /(?:#L|:)([1-9]\d{0,8})(?:[C:]([1-9]\d{0,8}))?(?:-L?\d+(?:C\d+)?)?$/u
+const position = new RegExp(`${messageFilePosition.source}$`, 'u')
 
 const explicitPath = /^(?:\.{1,2}\/|\/(?!\/)|[a-z]:[\\/])/iu
 
@@ -56,5 +57,10 @@ export const messageFileTarget = (value: string, inline = false) => {
   }
 }
 
-export const proseFilePattern =
-  /(?<![\w.:/@-])(?:file:\/\/\/|[\w.-]*\/|(?=[\w.-]+\.[a-z0-9]+(?:#L|:)\d))[\w.%/@+-]+\.[a-z0-9]{1,12}(?:(?:#L|:)\d+(?:[C:]\d+)?)?(?![\w/:-]|\.\w)/giu
+const prosePath =
+  /(?<![\w.:/@-])(?:file:\/\/\/|[\w.-]*\/|(?=[\w.-]+\.[a-zA-Z0-9]+(?:#L|:)\d))[\w.%/@+-]+\.[a-zA-Z0-9]{1,12}/u
+
+export const proseFilePattern = new RegExp(
+  String.raw`${prosePath.source}(?:${messageFilePosition.source})?(?![\w/:-]|\.\w)`,
+  'gu',
+)
