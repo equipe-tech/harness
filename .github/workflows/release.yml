@@ -81,6 +81,7 @@ jobs:
       - run: bun run ${{ matrix.command }}
 
   desktop:
+    name: Build ${{ matrix.platform }} ${{ matrix.arch }}
     needs: bundle
     strategy:
       fail-fast: false
@@ -90,14 +91,112 @@ jobs:
           - { platform: macos, arch: x64, runner: macos-15-intel }
           - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
           - { platform: linux, arch: x64, runner: ubuntu-24.04 }
-    uses: ./.github/workflows/release-desktop.yml
-    with:
-      platform: ${{ matrix.platform }}
-      arch: ${{ matrix.arch }}
-      runner: ${{ matrix.runner }}
-      version: ${{ needs.bundle.outputs.version }}
-      revision: ${{ needs.bundle.outputs.revision }}
-      dry_run: ${{ inputs.dry_run }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    environment: ${{ !inputs.dry_run && matrix.platform == 'macos' && 'desktop-signing' || 'desktop-build' }}
+    env:
+      VERSION: ${{ needs.bundle.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: ./.github/actions/setup
+      - name: Check bundled runtime revision
+        shell: bash
+        env:
+          REVISION: ${{ needs.bundle.outputs.revision }}
+        run: test "$(bun --revision)" = "$REVISION"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .cache/electron
+            .cache/electron-builder
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json', 'bun.lock') }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-bundle
+          path: apps/desktop/dist
+      - name: Install Linux packaging and smoke dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick
+      - name: Check Apple signing credentials
+        if: runner.os == 'macOS' && !inputs.dry_run
+        env:
+          HAS_CERTIFICATE: ${{ secrets.CSC_LINK != '' }}
+          HAS_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD != '' }}
+          HAS_KEY: ${{ secrets.APPLE_API_KEY != '' }}
+          HAS_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          HAS_ISSUER: ${{ secrets.APPLE_API_ISSUER != '' }}
+        run: |
+          for input in HAS_CERTIFICATE HAS_PASSWORD HAS_KEY HAS_KEY_ID HAS_ISSUER; do
+            if [[ "${!input}" != true ]]; then
+              echo "::error::Missing desktop-signing credential ($input)"
+              exit 1
+            fi
+          done
+      - name: Import Developer ID Application certificate
+        if: runner.os == 'macOS' && !inputs.dry_run
+        uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c
+        id: certificate
+        with:
+          p12-file-base64: ${{ secrets.CSC_LINK }}
+          p12-password: ${{ secrets.CSC_KEY_PASSWORD }}
+      - name: Sign and notarize macOS
+        if: runner.os == 'macOS' && !inputs.dry_run
+        env:
+          SIGNING_IDENTITIES: ${{ steps.certificate.outputs.identities }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          MAC_SIGN_IDENTITY=$(jq -er '[.[] | select(.name | startswith("Developer ID Application:"))] | if length == 1 then .[0].hash else error("Expected one Developer ID Application identity") end' <<< "$SIGNING_IDENTITIES")
+          export MAC_SIGN_IDENTITY
+          umask 077
+          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
+          trap 'rm -f "$APPLE_API_KEY"' EXIT
+          printf '%s' "$APPLE_API_KEY_BASE64" | base64 -D > "$APPLE_API_KEY"
+          bun run --cwd apps/desktop package "$VERSION" "$ARCH" signed
+          app=(apps/desktop/dist/out/mac*/Harness.app)
+          codesign --verify --deep --strict "${app[0]}"
+          xcrun stapler validate "${app[0]}"
+      - name: Package Linux or rehearse without release credentials
+        if: runner.os == 'Linux' || inputs.dry_run
+        shell: bash
+        run: bun run --cwd apps/desktop package "$VERSION" "$ARCH" unsigned
+      - name: Open disposable packaged workspace
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sandbox=(apps/desktop/dist/out/linux*-unpacked/chrome-sandbox)
+            sudo chown root:root "${sandbox[0]}"
+            sudo chmod 4755 "${sandbox[0]}"
+            xvfb-run -a bun apps/desktop/scripts/smoke-package.ts "$VERSION"
+          else
+            bun apps/desktop/scripts/smoke-package.ts "$VERSION"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            apps/desktop/dist/out/Harness-*.dmg
+            apps/desktop/dist/out/Harness-*.zip
+            apps/desktop/dist/out/Harness-*.zip.blockmap
+            apps/desktop/dist/out/Harness-*.AppImage
+            apps/desktop/dist/out/Harness-*.deb
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
 
   assemble:
     name: Verify installers and write stable manifests
