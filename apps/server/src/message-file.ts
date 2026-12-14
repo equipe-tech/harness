@@ -12,7 +12,7 @@ import type { Scope } from 'effect'
 import { Mime } from 'effect/http'
 
 import { within } from './checkout-access.ts'
-import { checkDesktopReport } from './desktop-report.ts'
+import { checkDesktopReport, readDesktopReport } from './desktop-report.ts'
 import { messageFileHandle } from './message-file-handle.ts'
 import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -206,7 +206,8 @@ const openMessageFile = (fs: FileSystem.FileSystem, target: FileTarget) =>
     }
 
     const file = yield* messageFileHandle(path)
-    const info = yield* Effect.tryPromise(() => file.stat({ bigint: true }))
+    const stat = Effect.tryPromise({ try: () => file.stat({ bigint: true }), catch: denied })
+    const info = yield* stat
 
     const sameFile = entry.dev === info.dev && Option.contains(entry.ino, info.ino)
 
@@ -222,7 +223,7 @@ const openMessageFile = (fs: FileSystem.FileSystem, target: FileTarget) =>
       return yield* new WorkspaceError({ reason: 'AttachmentTooLarge' })
     }
 
-    return { path, file, size: Number(info.size) }
+    return { path, file, target, info, stat }
   }).pipe(Effect.mapError((error) => (error instanceof WorkspaceError ? error : denied())))
 
 type OpenFile = Effect.Success<ReturnType<typeof openMessageFile>>
@@ -230,8 +231,10 @@ type OpenFile = Effect.Success<ReturnType<typeof openMessageFile>>
 const readContent = Effect.fnUntraced(function* ({
   path,
   file,
-  size,
+  info,
+  target,
 }: OpenFile): Effect.fn.Return<MessageFile, WorkspaceError> {
+  const size = Number(info.size)
   const bytes = new Uint8Array(size)
   let offset = 0
 
@@ -242,7 +245,7 @@ const readContent = Effect.fnUntraced(function* ({
     })
 
     if (count === 0) {
-      return yield* unavailable()
+      return yield* target.scope === 'Desktop' ? denied() : unavailable()
     }
 
     offset += count
@@ -298,7 +301,13 @@ export const makeMessageFiles = (
 
     return {
       getMessageFile: (id: ThreadId, path: string) =>
-        Effect.scoped(withFile(id, path, readContent)),
+        Effect.scoped(
+          withFile(id, path, (opened) =>
+            opened.target.scope === 'Desktop'
+              ? readDesktopReport(opened.target, opened.info, readContent(opened), opened.stat)
+              : readContent(opened),
+          ),
+        ),
       revealMessageFile: (id: ThreadId, path: string) =>
         withFile(id, path, (file) => startReveal(file.path)).pipe(Effect.flatten, Effect.scoped),
     }
