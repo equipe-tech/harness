@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadLockError } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { ThreadExecution } from './thread-execution.ts'
@@ -29,11 +30,9 @@ type CatalogWriteError = {
   readonly _tag: 'ThreadCatalogError' | 'ThreadSettingsOpenRun' | 'ThreadDeletionChanged'
 }
 
-export const lockedCatalogWrite = <A>(
-  database: string,
-  id: ThreadId,
-  write: Effect.Effect<A, CatalogWriteError>,
-) =>
+type CatalogWrite<A> = Effect.Effect<A, CatalogWriteError | ThreadLockError, FileSystem.FileSystem>
+
+export const lockedCatalogWrite = <A>(database: string, id: ThreadId, write: CatalogWrite<A>) =>
   Effect.gen(function* () {
     const catalog = yield* ThreadCatalog
 
@@ -79,15 +78,22 @@ export const threadArchiveLayer = (database: string) =>
       const coordinator = (id: ThreadId) =>
         coordinatorThread(id).pipe(Effect.provideService(ThreadCatalog, catalog))
 
-      const commitArchive = (id: ThreadId) =>
+      const archiveWithWorkers = (id: ThreadId) =>
         Effect.gen(function* () {
+          const members = yield* catalog.archives.withWorkers(id)
           const at = yield* Clock.currentTimeMillis
 
-          yield* lockedCatalogWrite(database, id, catalog.archives.archive(id, at)).pipe(
-            Effect.provideService(FileSystem.FileSystem, fs),
-            Effect.provideService(ThreadCatalog, catalog),
+          yield* members.reduceRight<CatalogWrite<void>>(
+            (write, member) => (member === id ? write : withThreadLock(database, member, write)),
+            catalog.archives.archive(id, at),
           )
         })
+
+      const commitArchive = (id: ThreadId) =>
+        lockedCatalogWrite(database, id, archiveWithWorkers(id)).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(ThreadCatalog, catalog),
+        )
 
       const archive = (id: ThreadId) =>
         Effect.gen(function* () {

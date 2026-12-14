@@ -2,10 +2,15 @@ import { expect, test } from 'bun:test'
 import { basename, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { InputId, ThreadId as ThreadIds } from '@harness/contracts/ids'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, RunId, ThreadId as ThreadIds } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  withThreadLock,
+} from '@harness/thread-runtime/thread-runtime'
 import {
   Context,
   Deferred,
@@ -423,6 +428,46 @@ test('archiving keeps a worktree that another thread uses or that holds unsaved 
 
   expect(observed.unreachableKept).toBe(true)
   expect(observed.removed).toBe(true)
+})
+
+test('a busy worker lock prevents archive from settling a pause and reclaiming the worktree', async () => {
+  const result = await Effect.runPromise(
+    archiveScenario([answered], ({ create, database }) =>
+      Effect.gen(function* () {
+        const archive = yield* ThreadArchive
+        const catalog = yield* ThreadCatalog
+        const fs = yield* FileSystem.FileSystem
+        const id = yield* create('Delegate work', { _tag: 'NewWorktree', base: 'main' })
+        const cwd = yield* cwdOf(id)
+        const worker = ThreadIds.make('paused-worker')
+        const runId = RunId.make('paused-run')
+
+        yield* catalog.prepareWorker(worker, id)
+
+        yield* ThreadStore.use((store) =>
+          store.appendBatch(worker, [
+            { _tag: 'InputAccepted', inputId: InputId.make('task'), runId },
+            { _tag: 'RunPaused', runId, reason: 'StreamFailed', message: 'Lost.' },
+          ]),
+        ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+        const refused = yield* withThreadLock(database, worker, Effect.flip(archive.archive(id)))
+        const before = (yield* savedEvents(database, worker)).at(-1)
+        const kept = yield* fs.exists(cwd)
+        const removed = yield* archive.archive(id)
+
+        yield* archive.unarchive(id)
+
+        return { refused, before, kept, removed, restored: yield* fs.exists(cwd) }
+      }),
+    ),
+  )
+
+  expect(result.refused).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
+  expect(result.before).toMatchObject({ _tag: 'RunPaused' })
+  expect(result.kept).toBe(true)
+  expect(result.removed).toMatchObject({ _tag: 'Removed' })
+  expect(result.restored).toBe(true)
 })
 
 test('archiving refuses a thread whose failed run stays open', async () => {
