@@ -28,7 +28,11 @@ import { ProjectFolders, localProjectFolders } from './project-folders.ts'
 
 const stub = `#!/bin/sh
 dir="$(dirname "$0")"
-if [ "$1" = auth ] && [ "$2" = token ]; then echo fixture-ana; exit 0; fi
+if [ "$1" = auth ] && [ "$2" = token ]; then
+  [ ! -f "$dir/missing-token" ] || exit 1
+  echo fixture-ana
+  exit 0
+fi
 [ "$GH_TOKEN" = fixture-ana ] || exit 1
 if [ "$1" = api ] && [ "$4" = user ]; then printf '{"login":"ana"}'; exit 0; fi
 printf '%s\\n' "$@" > "$dir/arguments"
@@ -146,6 +150,23 @@ test('rejects a different GitHub account before creating the folder', async () =
   expect([observed.failure, observed.entries, observed.events, observed.arguments]).toEqual([
     'InvalidAccount',
     [],
+    [],
+    '',
+  ])
+})
+
+test('keeps the initialized folder for a legacy request without a GitHub credential', async () => {
+  const observed = await create(
+    { files: { 'missing-token': '' } },
+    { name: 'ledger', location: '', github: { owner: 'ana', visibility: 'Private' } },
+  )
+
+  expect(observed.events.map(({ _tag }) => _tag)).toEqual(['FolderCreated', 'GitHubFailed'])
+  expect(observed.events.at(-1)).toMatchObject({ reason: 'Failed' })
+
+  expect([observed.git, observed.failure, observed.projects, observed.arguments]).toEqual([
+    true,
+    null,
     [],
     '',
   ])

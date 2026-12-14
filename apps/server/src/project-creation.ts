@@ -57,13 +57,21 @@ export class ProjectCreation extends Context.Service<
         const fs = yield* FileSystem.FileSystem
         const folders = yield* ProjectFolders
 
+        const credential = (login?: string) =>
+          gitHubSession(command, login).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.map(({ token }) => token),
+          )
+
         const createRepository = (
           name: string,
           github: NonNullable<CreateProject['github']>,
-          token: Redacted.Redacted<string>,
+          verified: Redacted.Redacted<string> | undefined,
           target: string,
         ) =>
           Effect.gen(function* () {
+            const token = verified ?? (yield* credential())
+
             const child = yield* spawner.spawn(
               gh(
                 command,
@@ -137,13 +145,8 @@ export class ProjectCreation extends Context.Service<
 
               const { github } = request
 
-              const repository =
-                github === null
-                  ? null
-                  : yield* gitHubSession(command, github.login).pipe(
-                      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                      Effect.map(({ token }) => ({ github, token })),
-                    )
+              const verified =
+                github?.login === undefined ? undefined : yield* credential(github.login)
 
               yield* createFolder(target)
 
@@ -155,13 +158,8 @@ export class ProjectCreation extends Context.Service<
                 }),
               )
 
-              if (repository !== null) {
-                const refusal = yield* createRepository(
-                  request.name,
-                  repository.github,
-                  repository.token,
-                  target,
-                )
+              if (github !== null) {
+                const refusal = yield* createRepository(request.name, github, verified, target)
 
                 if (refusal !== undefined) {
                   yield* Queue.offer(queue, CreationEvent.cases.GitHubFailed.make(refusal))
