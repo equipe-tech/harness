@@ -43,7 +43,7 @@ const task: TimelineEntry = {
   role: 'User',
   sentAt: null,
   sequence: 601,
-  text: 'Latest task',
+  text: `Latest task${promptDetails}`,
 }
 
 const readStep = (sequence: number, target: string): WorkStep => ({

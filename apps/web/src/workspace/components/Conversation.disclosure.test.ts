@@ -59,10 +59,12 @@ test('keeps a keyboard-expanded prompt through scrolling and removes hidden link
   )
 })
 
-test('keeps the original work rows and their tool icons visible after the final answer', async () => {
+test('keeps completed work expanded while the reader opens and closes the long prompt', async () => {
   await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
 
-  await page.navigate('data:text/html,<body data-narrated data-completed data-count="2">')
+  await page.navigate(
+    'data:text/html,<body data-long-prompts data-narrated data-completed data-count="2">',
+  )
 
   await page.evaluate(fixture)
 
@@ -80,5 +82,17 @@ test('keeps the original work rows and their tool icons visible after the final 
 
   expect(await waitFor(page, `${turn}.querySelectorAll(".step-glyph svg").length === 2`)).toBe(true)
 
+  const fold = '.turn-latest .prompt-fold'
+
+  await page.click(fold)
+
+  expect(await waitFor(page, `${turn}.querySelector(".message-user a")`)).toBe(true)
+
   expect(await page.evaluate(`${turn}.innerText.includes("file-1.ts")`)).toBe(true)
+
+  await page.click(fold)
+
+  expect(await waitFor(page, `!${turn}.querySelector(".message-user a")`)).toBe(true)
+
+  expect(await page.evaluate(`${turn}.querySelectorAll(".step-glyph svg").length`)).toBe(2)
 })
