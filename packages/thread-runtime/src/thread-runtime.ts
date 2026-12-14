@@ -27,7 +27,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
 import { storedProjects } from './saved-projects.ts'
-import type { SavedProject } from './saved-projects.ts'
+import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
 import { storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
 import { storedThreadBranches } from './thread-branches.ts'
@@ -95,7 +95,7 @@ export class ThreadCatalog extends Context.Service<
     readonly removeProject: (
       path: string,
       at: number,
-    ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
+    ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun | ProjectHasFailedStart>
     readonly defaultFolder: Effect.Effect<Option.Option<string>, ThreadCatalogError>
     readonly saveDefaultFolder: (path: string) => Effect.Effect<void, ThreadCatalogError>
     readonly worktrees: (
