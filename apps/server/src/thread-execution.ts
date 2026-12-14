@@ -184,7 +184,7 @@ export const threadExecutionLayer = <E>(
       const settle = (
         current: Attempt,
         exit: Exit.Exit<unknown, unknown>,
-        inbox: Queue.Queue<Attempt, Cause.Done>,
+        inbox: Queue.Queue<Attempt, Cause.Done> | undefined,
         previouslyPaused: boolean,
       ) =>
         Effect.gen(function* () {
@@ -197,11 +197,12 @@ export const threadExecutionLayer = <E>(
           const rejected = !(yield* isAnswered(current))
 
           const saved =
-            !rejected || previouslyPaused
+            inbox !== undefined && (!rejected || previouslyPaused)
               ? yield* savedEvents(database, id).pipe(Effect.orElseSucceed(() => []))
               : []
 
-          const retain = !cancelledBy(current, saved) && Option.isSome(activeRun(saved))
+          const retain =
+            inbox !== undefined && !cancelledBy(current, saved) && Option.isSome(activeRun(saved))
 
           if (retain) {
             paused.set(id, inbox)
@@ -229,7 +230,12 @@ export const threadExecutionLayer = <E>(
 
           const context = yield* environment.runtime(found.value)
           const loop = Context.get(context, AgentLoop)
-          const inbox = yield* Queue.unbounded<Attempt, Cause.Done>()
+
+          const inbox =
+            found.value.coordinator === null
+              ? yield* Queue.unbounded<Attempt, Cause.Done>()
+              : undefined
+
           let current = first
 
           owners.set(id, {
@@ -266,7 +272,7 @@ export const threadExecutionLayer = <E>(
 
             yield* tasks.wake
 
-            if (!retain) {
+            if (!retain || inbox === undefined) {
               return current
             }
 

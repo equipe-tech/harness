@@ -120,19 +120,21 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
     return (yield* openDirectories()).map(({ cwd }) => cwd)
   })
 
-  const ensureEditable = Effect.fnUntraced(function* (id: ThreadId) {
-    if (!(yield* hasEvents)) {
-      return
+  const readRun = Effect.fnUntraced(function* (id: ThreadId) {
+    const last = (yield* hasEvents) ? yield* lastLifecycle(id) : Option.none()
+
+    if (Option.isNone(last)) {
+      return projectThreadRun([])
     }
 
-    const last = yield* lastLifecycle(id)
+    const { sequence, data } = last.value
 
-    if (Option.isSome(last)) {
-      const { sequence, data } = last.value
+    return projectThreadRun([{ ...data, sequence, recordedAt: null }])
+  })
 
-      if (projectThreadRun([{ ...data, sequence, recordedAt: null }]).runId !== undefined) {
-        return yield* new ThreadSettingsOpenRun()
-      }
+  const ensureEditable = Effect.fnUntraced(function* (id: ThreadId) {
+    if ((yield* readRun(id)).runId !== undefined) {
+      return yield* new ThreadSettingsOpenRun()
     }
   })
 
@@ -156,7 +158,7 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
       }),
     )
 
-  return { ensureEditable, openRunDirectories, update }
+  return { ensureEditable, openRunDirectories, readRun, update }
 }
 
 export const newThreadDefaults: Omit<typeof ModelSettings.Service, 'systemPrompt'> = {

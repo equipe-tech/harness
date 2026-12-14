@@ -502,6 +502,28 @@ test('closes the work block and records the reason when the run pauses', () => {
   ])
 })
 
+const stops = (...events: ReadonlyArray<ThreadEventData>) =>
+  projectWork(history(events)).timeline.filter((entry) => entry._tag === 'RunStopped')
+
+test('shows one failed stop for a settled pause but keeps failures separated by a resume', () => {
+  const failure = { reason: 'StreamFailed', message: 'Lost.' } as const
+  const pause = { _tag: 'RunPaused', runId, ...failure } as const
+  const end = { _tag: 'RunEnded', runId, failure } as const
+
+  expect(stops(pause, end)).toEqual([
+    { _tag: 'RunStopped', sequence: 2, cause: 'Failed', reason: 'StreamFailed' },
+  ])
+
+  expect(stops(pause, ...input, end)).toEqual([
+    { _tag: 'RunStopped', sequence: 1, cause: 'Paused', reason: 'StreamFailed' },
+    { _tag: 'RunStopped', sequence: 4, cause: 'Failed', reason: 'StreamFailed' },
+  ])
+
+  expect(
+    stops(pause, { _tag: 'CommandSessionClosed', runId, sessionId: 1, reason: 'Lost' }, end),
+  ).toEqual([{ _tag: 'RunStopped', sequence: 3, cause: 'Failed', reason: 'StreamFailed' }])
+})
+
 test('shows a continuation as a marker instead of an empty user message', () => {
   const continuation = InputId.make('timeline-continuation')
   const nextRun = RunId.make('timeline-next-run')

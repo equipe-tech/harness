@@ -1,13 +1,13 @@
 import { sep } from 'node:path'
 
-import { withdrawBackgroundInputs } from '@harness/agent-loop/thread-store'
+import { archiveHistory } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
-import { storedThreadSettings } from './thread-settings.ts'
+import { storedThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
 
 const ReclaimedWorktree = Schema.Struct({
   path: Schema.NonEmptyString,
@@ -56,8 +56,8 @@ export const migrateThreadArchives = (sql: SqlClient.SqlClient, archivedColumn: 
   })
 
 export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
-  const { ensureEditable } = storedThreadSettings(sql)
-  const withdraw = withdrawBackgroundInputs(sql)
+  const { ensureEditable, readRun } = storedThreadSettings(sql)
+  const history = archiveHistory(sql)
 
   const members = (id: ThreadId) =>
     sql<{ readonly id: ThreadId }>`
@@ -103,7 +103,25 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
       sql
         .withTransaction(
           Effect.gen(function* () {
-            yield* Effect.forEach(yield* members(id), ensureEditable, { discard: true })
+            yield* ensureEditable(id)
+
+            for (const worker of yield* members(id)) {
+              if (worker === id) {
+                continue
+              }
+
+              const { runId, failure } = yield* readRun(worker)
+
+              if (runId === undefined) {
+                continue
+              }
+
+              if (failure === undefined) {
+                return yield* new ThreadSettingsOpenRun()
+              }
+
+              yield* history.endPausedWorker(worker, runId, failure)
+            }
 
             const archived = yield* sql<{ readonly id: ThreadId }>`
               UPDATE threads SET archived_at = ${at}
@@ -111,7 +129,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
               RETURNING id
             `
 
-            yield* withdraw(archived.map((member) => member.id))
+            yield* history.withdrawBackgroundInputs(archived.map((member) => member.id))
           }),
         )
         .pipe(

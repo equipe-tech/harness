@@ -308,7 +308,7 @@ export const threadCatalogLayer = (filename: string) =>
     ),
   )
 
-class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
+export class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
   readonly threadId: ThreadId
   readonly reason: 'Busy' | 'Unavailable'
 }> {
