@@ -187,6 +187,7 @@ const MessageFileDialog = Html.component({
                       thread: props.thread,
                       path: props.path,
                       file: loaded(file)?.file ?? null,
+                      canReveal: loaded(file)?.canReveal !== false,
                     },
                   }),
               ),

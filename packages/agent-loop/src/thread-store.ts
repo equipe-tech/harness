@@ -42,12 +42,12 @@ export class ThreadStore extends Context.Service<
 >()('@harness/agent-loop/ThreadStore') {
   static readonly sqlite = (filename: string) => sqliteStore(filename)
 
-  static readonly hasSavedAssistantReference = (
+  static readonly savedAssistantReference = (
     filename: string,
     threadId: ThreadId,
     variants: Arr.NonEmptyReadonlyArray<string>,
     matches: (text: string) => boolean,
-  ): Effect.Effect<boolean, ThreadStoreError> =>
+  ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
 
@@ -57,15 +57,21 @@ export class ThreadStore extends Context.Service<
 
       const select = SqlSchema.findAll({
         Request: ThreadId,
-        Result: Schema.Struct({ text: Schema.String }),
+        Result: Schema.Struct({
+          text: Schema.String,
+          startedAt: RecordedAt,
+          recordedAt: RecordedAt,
+        }),
         execute: (id) => sql`
-          SELECT json_extract(payload, '$.item.text') AS text
+          SELECT json_extract(payload, '$.item.text') AS text, recorded_at AS recordedAt,
+            (SELECT recorded_at FROM thread_events WHERE thread_id = ${id} AND sequence = 1) AS startedAt
           FROM thread_events INDEXED BY thread_events_assistant_text
           WHERE thread_id = ${id} AND ${assistantText(sql)} AND ${sql.or(candidates)}
+          ORDER BY sequence DESC
         `,
       })
 
-      return (yield* select(threadId)).some(({ text }) => matches(text))
+      return Arr.findFirst(yield* select(threadId), ({ text }) => matches(text))
     }).pipe(
       Effect.provide(eventDatabase(filename)),
       Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
