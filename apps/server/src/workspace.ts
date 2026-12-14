@@ -246,9 +246,12 @@ const makeReader = Effect.fnUntraced(function* (
     ? sql`
     (SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
       THEN ${recordedAt} END FROM thread_events WHERE thread_id = t.id ORDER BY sequence DESC LIMIT 1) AS lastActivityAt,
-    (SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', ${recordedAt}, 'data', payload) ORDER BY sequence)
-      FROM ${lifecycleTable} WHERE thread_id = t.id AND sequence > COALESCE((${previousRunEnd}), 0)
-        AND ${lifecycle}) AS lifecycle
+    (SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', eventTime, 'data', payload))
+      FROM (
+        SELECT sequence, ${recordedAt} AS eventTime, payload FROM ${lifecycleTable}
+        WHERE thread_id = t.id AND sequence > COALESCE((${previousRunEnd}), 0) AND ${lifecycle}
+        ORDER BY sequence
+      )) AS lifecycle
   `
     : sql`NULL AS lastActivityAt, '[]' AS lifecycle`
 

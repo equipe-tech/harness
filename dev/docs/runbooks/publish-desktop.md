@@ -33,4 +33,5 @@ An installed client rejects downgrades. Publish a corrected higher patch from a 
 | --- | --- |
 | Bun revision mismatch | Start a fresh run so every runner uses the same Bun revision. |
 | Native smoke or signing failure | Inspect the failed job. Fix permissions, runner support, credentials or package contents. Do not bypass the check. |
+| macOS loads the workspace page but not the editor | [Diagnose startup](../TOOLING.md#diagnose-a-macos-startup-failure). A WebSocket that closes after its first reply can indicate a failed workspace read. Check the SQLite version used by Bun on that runner. |
 | Stale tags or incomplete draft | Inspect current tags and drafts. With authorization, discard only an unpublished failed draft for that exact commit. Start a fresh run. |

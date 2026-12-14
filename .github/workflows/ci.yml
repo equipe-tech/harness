@@ -49,6 +49,10 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - uses: ./.github/actions/setup
+      - name: Check the workspace against the runner's SQLite
+        run: |
+          bun -e 'import { Database } from "bun:sqlite"; console.log(new Database().query("SELECT sqlite_version() AS sqlite").get())'
+          bun test ./apps/server/src/workspace-status.test.ts
       - name: Build a disposable macOS package
         run: |
           bun run --cwd apps/desktop bundle
