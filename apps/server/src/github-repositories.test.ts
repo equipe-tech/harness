@@ -45,6 +45,18 @@ case "$1" in
     for argument in "$@"; do
       case "$argument" in page=*) page="\${argument#page=}" ;; esac
     done
+    if [ "$4" = search/repositories ]; then
+      case "$*" in
+        *"q=atlas in:name user:team is:private fork:true"*) cat "$dir/private.json" ;;
+        *"q=atlas in:name user:team is:public fork:true"*) cat "$dir/public.json" ;;
+        *) exit 1 ;;
+      esac
+      exit 0
+    fi
+    if [ "$4" = repos/team/atlas ]; then cat "$dir/exact.json"; exit 0; fi
+    if [ -f "$dir/browse" ]; then
+      case "$*" in *"per_page=30"*) ;; *) exit 1 ;; esac
+    fi
     resource=repos
     if [ "$4" = user/orgs ]; then resource=orgs; fi
     if [ -f "$dir/$resource-$page.json" ]; then cat "$dir/$resource-$page.json"; else cat "$dir/$resource.json"; fi
@@ -197,6 +209,52 @@ const page = (count: number, prefix: string) =>
   JSON.stringify(
     Array.from({ length: count }, (_, index) => row('octocat', `${prefix}-${index}`, null)),
   )
+
+test('reads just the requested recent page and indicates when scrolling can continue', async () => {
+  const result = await withRepositories({ browse: '', 'repos-2.json': page(30, 'second') }, () =>
+    Effect.flatMap(GitHubRepositories, (service) =>
+      service.list({ login: 'ana', page: 2, search: '' }),
+    ),
+  )
+
+  expect(result.repositories).toHaveLength(30)
+  expect(result.repositories[0]?.name).toBe('second-0')
+  expect(result.hasMore).toBe(true)
+})
+
+test('restricts remote search to the owner and includes private matches before public matches', async () => {
+  const result = await withRepositories(
+    {
+      'private.json': JSON.stringify({
+        total_count: 1,
+        items: [row('team', 'atlas-private', null)],
+      }),
+      'public.json': JSON.stringify({ total_count: 25, items: [row('team', 'atlas', null)] }),
+    },
+    () =>
+      Effect.flatMap(GitHubRepositories, (service) =>
+        service.list({ login: 'ana', page: 1, search: 'atlas', owner: 'team' }),
+      ),
+  )
+
+  expect(result.repositories.map(({ name }) => name)).toEqual(['atlas-private', 'atlas'])
+  expect(result.hasMore).toBe(true)
+})
+
+test('looks up a pasted repository outside the recent pages directly', async () => {
+  const result = await withRepositories(
+    {
+      'exact.json': JSON.stringify(row('team', 'atlas', null)),
+    },
+    () =>
+      Effect.flatMap(GitHubRepositories, (service) =>
+        service.list({ login: 'ana', page: 1, search: 'team/atlas' }),
+      ),
+  )
+
+  expect(result.repositories.map(({ name }) => name)).toEqual(['atlas'])
+  expect(result.hasMore).toBe(false)
+})
 
 test('reads repositories through the short page with the same verified credential across a switch', async () => {
   const names = await withRepositories(

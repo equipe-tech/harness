@@ -10,7 +10,12 @@ import {
 import { ProjectCheckout } from './checkout.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import { GitHubPreview, GitHubRemote, GitHubTarget } from './github-links.ts'
-import { CloneProgress, CloneRepository, GitHubRepositoryList } from './github-repositories.ts'
+import {
+  CloneProgress,
+  CloneRepository,
+  GitHubRepositoryList,
+  GitHubRepositoryQuery,
+} from './github-repositories.ts'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
   AttachmentContent,
@@ -216,7 +221,19 @@ const UploadAttachment = Rpc.make('UploadAttachment', {
 
 export const WorkspaceUploadRpc = RpcGroup.make(UploadAttachment).middleware(WorkspaceAccess)
 
-const GitHubListRequest = Schema.UndefinedOr(Schema.Struct({ login: Schema.NonEmptyString }))
+const GitHubLogin = Schema.Struct({ login: Schema.NonEmptyString })
+
+const GitHubRepositoryRequest = Schema.UndefinedOr(
+  Schema.Union([
+    GitHubRepositoryQuery,
+    Schema.Struct({
+      ...GitHubLogin.fields,
+      page: Schema.optionalKey(Schema.Never),
+      search: Schema.optionalKey(Schema.Never),
+      owner: Schema.optionalKey(Schema.Never),
+    }),
+  ]),
+)
 
 export const WorkspaceRpc = RpcGroup.make(
   DeleteBackgroundCommand,
@@ -268,12 +285,12 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('GetGitHubStatus', { success: GitHubStatus, error: WorkspaceError }),
   Rpc.make('ListGitHubRepositories', {
-    payload: GitHubListRequest,
+    payload: GitHubRepositoryRequest,
     success: GitHubRepositoryList,
     error: WorkspaceError,
   }),
   Rpc.make('ListGitHubOrganizations', {
-    payload: GitHubListRequest,
+    payload: Schema.UndefinedOr(GitHubLogin),
     success: GitHubOrganizations,
     error: WorkspaceError,
   }),

@@ -1,6 +1,6 @@
-import { GitHubRepositoryList } from '@harness/contracts/github-repositories'
+import { GitHubRepositoryList, GitHubRepositoryQuery } from '@harness/contracts/github-repositories'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect } from 'effect'
 import { Query } from 'effect/ui'
 
 import { ConnectionsTag } from '../settings/github-connection.ts'
@@ -10,11 +10,11 @@ import { WorkspaceClient, workspaceFailure } from '../workspace/services/Workspa
 export class ListGitHubRepositories extends Query.Service<ListGitHubRepositories>()(
   'projects/ListGitHubRepositories',
   {
-    args: { login: Schema.NonEmptyString },
+    args: GitHubRepositoryQuery.fields,
     success: GitHubRepositoryList,
     error: WorkspaceError,
-    staleTime: 0,
-    idleTimeToLive: 0,
+    staleTime: '30 seconds',
+    idleTimeToLive: '2 minutes',
     tags: [ConnectionsTag, ProjectsTag],
   },
 ) {

@@ -3,6 +3,8 @@ import type {
   CloneProgress,
   CloneRepository,
   GitHubRepository,
+  GitHubRepositoryQuery,
+  GitHubRepositoryList,
 } from '@harness/contracts/github-repositories'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
@@ -11,6 +13,7 @@ import { Component } from 'effect/ui'
 import { GetGitHubStatus } from '../../queries/GetGitHubStatus.ts'
 import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
 import { InspectProjectTarget } from '../../queries/InspectProjectTarget.ts'
+import { ListGitHubOrganizations } from '../../queries/ListGitHubOrganizations.ts'
 import { ListGitHubRepositories } from '../../queries/ListGitHubRepositories.ts'
 import { ConnectGitHub } from '../../settings/github-connection.ts'
 import { RefreshGitHub, StartClone } from '../clone-commands.ts'
@@ -52,7 +55,11 @@ export const repositories = [
 export const dialog = (
   clone: (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>,
   inspected: Array<string> = [],
-  listed: Effect.Effect<ReadonlyArray<GitHubRepository>> = Effect.succeed(repositories),
+  listed:
+    | Effect.Effect<ReadonlyArray<GitHubRepository>>
+    | ((
+        query: GitHubRepositoryQuery,
+      ) => Effect.Effect<GitHubRepositoryList, WorkspaceError>) = Effect.succeed(repositories),
   exists: (path: string) => boolean | Effect.Effect<boolean> = (path) => path.endsWith('/taken'),
   login: () => string = () => 'ana',
 ) =>
@@ -67,8 +74,13 @@ export const dialog = (
         GetProjectDefaults.toLayer(
           Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
         ),
+        ListGitHubOrganizations.toLayer(Effect.succeed(() => Effect.succeed(['beyond-page-one']))),
         ListGitHubRepositories.toLayer(
-          Effect.succeed(() => Effect.map(listed, (items) => ({ listedAt, repositories: items }))),
+          Effect.succeed((query) =>
+            typeof listed === 'function'
+              ? listed(query)
+              : Effect.map(listed, (items) => ({ listedAt, repositories: items })),
+          ),
         ),
         InspectProjectTarget.toLayer(
           Effect.succeed(({ path }) => {

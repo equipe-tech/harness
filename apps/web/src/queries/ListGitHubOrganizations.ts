@@ -12,8 +12,8 @@ export class ListGitHubOrganizations extends Query.Service<ListGitHubOrganizatio
     args: { login: Schema.NonEmptyString },
     success: GitHubOrganizations,
     error: WorkspaceError,
-    staleTime: 0,
-    idleTimeToLive: 0,
+    staleTime: '5 minutes',
+    idleTimeToLive: '15 minutes',
     tags: [ConnectionsTag],
   },
 ) {

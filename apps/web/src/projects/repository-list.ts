@@ -30,12 +30,19 @@ export const visibleRepositories = (
 export const repositoryOwners = (
   repositories: ReadonlyArray<GitHubRepository>,
   login: string | undefined,
+  organizations: ReadonlyArray<string> = [],
 ) => {
-  const owners = new Set(repositories.map(({ owner }) => owner))
+  const owners = new Set(login === undefined ? [] : [login])
 
-  return login !== undefined && owners.has(login)
-    ? [login, ...[...owners].filter((owner) => owner !== login)]
-    : [...owners]
+  for (const { owner } of repositories) {
+    owners.add(owner)
+  }
+
+  for (const organization of organizations) {
+    owners.add(organization)
+  }
+
+  return [...owners]
 }
 
 export const pushedLabel = (pushedAt: number | null, now: number) => {

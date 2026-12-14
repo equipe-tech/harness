@@ -38,6 +38,7 @@ const dialog = (
   add: Effect.Effect<typeof ledger> = Effect.succeed(ledger),
   inspected: Array<string> = [],
   exists: (path: string) => boolean = (path) => path.endsWith('/taken'),
+  organizations: Effect.Effect<ReadonlyArray<string>> = Effect.succeed(['equipe-tech']),
 ) =>
   NewProjectDialogNoDeps.pipe(
     Component.provide(
@@ -48,7 +49,7 @@ const dialog = (
         GetProjectDefaults.toLayer(
           Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
         ),
-        ListGitHubOrganizations.toLayer(Effect.succeed(() => Effect.succeed(['equipe-tech']))),
+        ListGitHubOrganizations.toLayer(Effect.succeed(() => organizations)),
         InspectProjectTarget.toLayer(
           Effect.succeed(({ path }) => {
             inspected.push(path)
@@ -78,13 +79,22 @@ test('does not turn a pending GitHub check into a local project on Enter', async
   await run(
     Effect.gen(function* () {
       const status = yield* Deferred.make<GitHubStatus>()
+      const organizations = yield* Deferred.make<ReadonlyArray<string>>()
 
       const play = yield* HtmlPlay.make(
-        dialog(Deferred.await(status), (request) => {
-          requests.push(request)
+        dialog(
+          Deferred.await(status),
+          (request) => {
+            requests.push(request)
 
-          return Stream.never
-        }),
+            return Stream.never
+          },
+          [],
+          Effect.succeed(ledger),
+          [],
+          () => false,
+          Deferred.await(organizations),
+        ),
         {},
       )
 
@@ -107,7 +117,11 @@ test('does not turn a pending GitHub check into a local project on Enter', async
   )
 
   expect(requests).toEqual([
-    { name: 'ledger', location: '~/Workspaces/', github: { owner: 'ana', visibility: 'Private' } },
+    {
+      name: 'ledger',
+      location: '~/Workspaces/',
+      github: { login: 'ana', owner: 'ana', visibility: 'Private' },
+    },
   ])
 })
 
@@ -202,7 +216,7 @@ test('creates the folder and a private repository for the chosen organization, t
     {
       name: 'ledger',
       location: '~/Workspaces/',
-      github: { owner: 'equipe-tech', visibility: 'Private' },
+      github: { login: 'ana', owner: 'equipe-tech', visibility: 'Private' },
     },
   ])
 
@@ -327,7 +341,11 @@ test('does not reuse a free destination after GitHub refuses the already created
   )
 
   expect(requests).toEqual([
-    { name: 'ledger', location: '~/Workspaces/', github: { owner: 'ana', visibility: 'Private' } },
+    {
+      name: 'ledger',
+      location: '~/Workspaces/',
+      github: { login: 'ana', owner: 'ana', visibility: 'Private' },
+    },
   ])
 })
 

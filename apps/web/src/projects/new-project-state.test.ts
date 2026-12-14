@@ -58,3 +58,17 @@ test('never creates a personal repository with an unverified account', () => {
     creationJob({ ...model, github: false }, { ...loaded, organizations: failed })?.github,
   ).toBeNull()
 })
+
+test('keeps a verified personal target when organizations are not requested or unavailable', () => {
+  const model = { ...initialNewProject, name: 'ledger' }
+  const loaded = queries([])
+  const failed = listed(AsyncResult.fail(new WorkspaceError({ reason: 'Unavailable' })))
+
+  for (const organizations of [[], listed(AsyncResult.initial(true)), failed]) {
+    expect(creationJob(model, { ...loaded, organizations })?.github).toEqual({
+      login: 'ana',
+      owner: 'ana',
+      visibility: 'Private',
+    })
+  }
+})

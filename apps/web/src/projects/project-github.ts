@@ -1,8 +1,12 @@
 import type { GitHubStatus } from '@harness/contracts/github-connection'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 type Status = AsyncResult.AsyncResult<GitHubStatus, WorkspaceError>
+
+export const invalidAccount = (result: AsyncResult.AsyncResult<unknown, WorkspaceError>) =>
+  Option.exists(AsyncResult.error(result), ({ reason }) => reason === 'InvalidAccount')
 
 export const signedInLogin = (github: Status) =>
   AsyncResult.isSuccess(github) &&

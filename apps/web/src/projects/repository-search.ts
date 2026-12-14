@@ -1,0 +1,160 @@
+import { isGitHubRepositoryPath } from '@harness/contracts/github-repositories'
+import type { GitHubRepository } from '@harness/contracts/github-repositories'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
+
+import type { CloneModel, CloneQueries } from './clone-state.ts'
+import { invalidAccount, signedInLogin } from './project-github.ts'
+import { repositoryKey, repositoryOwners, visibleRepositories } from './repository-list.ts'
+
+type Filters = Pick<CloneModel, 'owner' | 'search'>
+
+export type RepositoryQueries = Pick<
+  CloneQueries,
+  'github' | 'repositories' | 'matches' | 'organizations'
+>
+
+const searchText = (search: string) => {
+  const input = search.trim().toLowerCase()
+
+  const path = input
+    .replace(/^(?:(?:https?:\/\/|ssh:\/\/git@)?github\.com\/|git@github\.com:)/u, '')
+    .replace(/\/$/u, '')
+    .replace(/\.git$/u, '')
+
+  return isGitHubRepositoryPath(path) ? path : input
+}
+
+const searchFor = (text: string, owner: string | null) => {
+  if (isGitHubRepositoryPath(text)) {
+    return owner === null || text.startsWith(`${owner.toLowerCase()}/`) ? text : undefined
+  }
+
+  return (text !== '' || owner !== null) && /^[a-z0-9._-]{0,100}$/u.test(text) ? text : undefined
+}
+
+type Input = {
+  readonly model: CloneModel
+  readonly queries: Pick<CloneQueries, 'github'>
+}
+
+export const recentArgs = ({ model, queries }: Input) => {
+  const login = signedInLogin(queries.github)
+
+  return login === undefined || model.stage !== 'Choosing'
+    ? []
+    : Array.from({ length: model.recentPages }, (_, index) => ({
+        login,
+        page: index + 1,
+        search: '',
+      }))
+}
+
+export const matchArgs = ({ model, queries }: Input) => {
+  const login = signedInLogin(queries.github)
+  const search = searchFor(searchText(model.search), model.owner)
+
+  return login === undefined || model.stage !== 'Choosing' || search === undefined
+    ? []
+    : Array.from({ length: model.matchPages }, (_, index) => {
+        const request = { login, page: index + 1, search }
+
+        return model.owner === null ? request : { ...request, owner: model.owner }
+      })
+}
+
+type Entries = ReadonlyArray<CloneQueries['repositories'][number]>
+
+const changedLogin = (
+  entries: ReadonlyArray<{ readonly result: AsyncResult.AsyncResult<unknown, WorkspaceError> }>,
+) => entries.some(({ result }) => invalidAccount(result))
+
+const readPages = (entries: Entries) => {
+  const rows: Array<GitHubRepository> = []
+  let listedAt = 0
+  let hasMore = false
+
+  for (const { result } of entries) {
+    if (result.waiting || !AsyncResult.isSuccess(result)) {
+      const failure = !result.waiting && AsyncResult.isFailure(result)
+
+      return { rows, listedAt, hasMore: false, pending: !failure, failure }
+    }
+
+    rows.push(...result.value.repositories)
+
+    listedAt = Math.max(listedAt, result.value.listedAt)
+
+    hasMore = result.value.hasMore === true
+  }
+
+  return { rows, listedAt, hasMore, pending: entries.length === 0, failure: false }
+}
+
+const distinctRows = (rows: ReadonlyArray<GitHubRepository>, text: string) => {
+  const exact = isGitHubRepositoryPath(text)
+  const seen = new Set<string>()
+
+  return rows.filter((row) => {
+    const key = repositoryKey(row).toLowerCase()
+
+    if (seen.has(key) || (exact && key !== text)) {
+      return false
+    }
+
+    seen.add(key)
+
+    return true
+  })
+}
+
+const ownerMenu = (queries: RepositoryQueries, rows: ReadonlyArray<GitHubRepository>) => {
+  const login = signedInLogin(queries.github)
+  const account = queries.organizations[0]
+  const result = account?.args.login === login ? account?.result : undefined
+  const loaded = result !== undefined && AsyncResult.isSuccess(result) && !result.waiting
+
+  return {
+    owners: repositoryOwners(rows, login, loaded ? result.value : []),
+    loadingOwners: result !== undefined && (result.waiting || AsyncResult.isInitial(result)),
+  }
+}
+
+export const repositoryResults = (model: Filters, queries: RepositoryQueries) => {
+  const login = signedInLogin(queries.github)
+  const text = searchText(model.search)
+  const search = searchFor(text, model.owner)
+  const recent = queries.repositories.filter(({ args }) => args.login === login)
+
+  const matches = queries.matches.filter(
+    ({ args }) =>
+      args.login === login && args.search === search && args.owner === (model.owner ?? undefined),
+  )
+
+  if (changedLogin(recent) || changedLogin(matches) || changedLogin(queries.organizations)) {
+    return {
+      owners: [],
+      loadingOwners: false,
+      shown: [],
+      listedAt: 0,
+      hasMore: false,
+      pending: false,
+      failure: true,
+      searching: false,
+    }
+  }
+
+  const local = readPages(recent)
+  const page = search === undefined ? local : readPages(matches)
+  const rows = search === undefined ? local.rows : [...local.rows, ...page.rows]
+
+  return {
+    ...ownerMenu(queries, local.rows),
+    shown: distinctRows(visibleRepositories(rows, model.owner, text), text),
+    listedAt: Math.max(local.listedAt, page.listedAt),
+    hasMore: page.hasMore && (search !== undefined || text === ''),
+    pending: page.pending,
+    failure: page.failure,
+    searching: search !== undefined,
+  }
+}

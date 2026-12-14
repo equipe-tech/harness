@@ -16,7 +16,7 @@ import type { Component } from 'effect/ui'
 
 import type { ListGitHubOrganizations } from '../queries/ListGitHubOrganizations.ts'
 import { SignInPrompt } from '../settings/components/SignInDialog.ts'
-import { signedInLogin } from './project-github.ts'
+import { invalidAccount, signedInLogin } from './project-github.ts'
 import { availableTarget, folderOf } from './project-paths.ts'
 
 const Reason = WorkspaceError.fields.reason
@@ -49,7 +49,11 @@ export const NewProjectMessage = UiSchema.TaggedEnum({
 
 export type NewProjectMessage = typeof NewProjectMessage.Type
 
-const GitHubTarget = Schema.Struct({ owner: Schema.String, visibility: RepositoryVisibility })
+const GitHubTarget = Schema.Struct({
+  login: Schema.NonEmptyString,
+  owner: Schema.String,
+  visibility: RepositoryVisibility,
+})
 
 const NewProjectJob = Schema.Struct({
   name: Schema.String,
@@ -67,6 +71,7 @@ export const NewProjectModel = Schema.Struct({
   github: Schema.NullOr(Schema.Boolean),
   owner: Schema.NullOr(Schema.String),
   ownerMenu: Schema.Boolean,
+  requestedOwners: Schema.Boolean,
   visibility: RepositoryVisibility,
   stage: Schema.Literals(['Editing', 'Creating', 'Refused', 'Unadded']),
   attempt: Schema.Natural,
@@ -132,6 +137,14 @@ export const targetTooLong = (
   return target !== undefined && !isFolderPath(target)
 }
 
+const unverifiedOwnerList = (
+  { args, result }: NewProjectQueries['organizations'][number],
+  login: string,
+) =>
+  args.login !== login ||
+  invalidAccount(result) ||
+  (AsyncResult.isSuccess(result) && result.waiting)
+
 export const ownerOf = (
   model: Pick<NewProjectModel, 'owner'>,
   login: string,
@@ -139,16 +152,16 @@ export const ownerOf = (
 ) => {
   const account = accounts[0]
 
-  if (
-    account?.args.login !== login ||
-    !AsyncResult.isSuccess(account.result) ||
-    account.result.waiting
-  ) {
+  if (account !== undefined && unverifiedOwnerList(account, login)) {
     return undefined
   }
 
   if (model.owner === null || model.owner === login) {
     return login
+  }
+
+  if (account === undefined || !AsyncResult.isSuccess(account.result)) {
+    return undefined
   }
 
   return account.result.value.includes(model.owner) ? model.owner : undefined
@@ -171,7 +184,7 @@ const repositoryTarget = (model: NewProjectModel, queries: NewProjectQueries) =>
 
   const owner = ownerOf(model, login, queries.organizations)
 
-  return owner === undefined ? undefined : { owner, visibility: model.visibility }
+  return owner === undefined ? undefined : { login, owner, visibility: model.visibility }
 }
 
 export const creationJob = (
@@ -207,6 +220,8 @@ export const creationJob = (
 
 export const creationFailureText = (reason: WorkspaceError['reason']) => {
   switch (reason) {
+    case 'InvalidAccount':
+      return 'The GitHub account changed. Check the owner before creating the project.'
     case 'InvalidInput':
       return 'This folder already exists. Choose another name.'
     case 'ReadOnly':
@@ -224,6 +239,7 @@ export const initialNewProject: NewProjectModel = {
   github: null,
   owner: null,
   ownerMenu: false,
+  requestedOwners: false,
   visibility: 'Private',
   stage: 'Editing',
   attempt: 0,

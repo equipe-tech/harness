@@ -40,7 +40,15 @@ const queries = {
     }: {
       readonly model: NewProjectModel
       readonly queries: Pick<NewProjectQueries, 'github'>
-    }) => (model.github !== false && model.stage === 'Editing' ? accountArgs(loaded.github) : []),
+    }) => {
+      const needsOrganizations =
+        model.requestedOwners ||
+        (model.owner !== null && model.owner !== signedInLogin(loaded.github))
+
+      return model.github !== false && model.stage === 'Editing' && needsOrganizations
+        ? accountArgs(loaded.github)
+        : []
+    },
   },
   target: {
     ...targetInspection,
@@ -104,9 +112,10 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
         login === undefined ||
         ownerOf({ owner }, login, $.queries.organizations) === undefined
         ? $.model
-        : $.evolve({ github: true, owner, ownerMenu: false })
+        : $.evolve({ github: true, owner, ownerMenu: false, failure: null })
     },
-    ChangedOwnerMenu: ($, { open }) => $.evolve({ ownerMenu: open }),
+    ChangedOwnerMenu: ($, { open }) =>
+      $.evolve({ ownerMenu: open, requestedOwners: open || $.model.requestedOwners }),
     PickedVisibility: ($, { visibility }) =>
       $.model.github === false || signedInLogin($.queries.github) === undefined
         ? $.model
@@ -146,6 +155,16 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
     FailedCreate: ($, { reason }) => {
       if ($.model.stage !== 'Creating') {
         return $.model
+      }
+
+      if (reason === 'InvalidAccount' && $.model.job?.github) {
+        return $.evolve({
+          stage: 'Editing',
+          github: true,
+          owner: $.model.job.github.owner,
+          job: null,
+          failure: creationFailureText(reason),
+        }).run(RefreshGitHub.make().pipe(Command.asNoop))
       }
 
       return $.model.job?.path === null || $.model.job?.path === undefined

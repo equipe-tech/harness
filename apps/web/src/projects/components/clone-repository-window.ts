@@ -1,5 +1,5 @@
 import { Effect, Schema, Stream } from 'effect'
-import { Mount, Virtualizer } from 'effect/ui'
+import { Mount, UiSchema, Virtualizer } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 const layout = (count: number) => ({
@@ -50,14 +50,24 @@ const TrackRepositories = Mount.makeStream(
   },
 )
 
+const WindowEvents = UiSchema.TaggedEnum({ NearEnd: {} })
+
 export const CloneRepositoryWindow = Html.component({
   name: 'CloneRepositoryWindow',
   props: Schema.Struct({ count: Schema.Natural, active: Schema.Int }),
+  events: WindowEvents,
   model: Virtualizer.Model,
   message: Virtualizer.Message,
 }).make({
   init: ($) => Virtualizer.init(layout($.props.count)),
-  update: ($, message) => Virtualizer.update($.model, layout($.props.count), message).model,
+  update: ($, message) => {
+    const next = $.set(Virtualizer.update($.model, layout($.props.count), message).model)
+
+    return message._tag === 'MovedViewport' &&
+      message.start + message.height >= message.length - 120
+      ? next.emit(WindowEvents.NearEnd())
+      : next
+  },
   parts: (p, model) => {
     const { count, active } = p.props
     const focused = active < 0 ? null : { index: active, key: null }
