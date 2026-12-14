@@ -75,16 +75,36 @@ const references = new WeakMap<Markdown.Link, GitHubReference>()
 
 export const linkReference = (link: Markdown.Link) => references.get(link)
 
-const githubInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> => {
-  const parts = referenceParts(node.value)
+const fileLink = (content: Markdown.Text | Markdown.InlineCode): Markdown.Inline =>
+  messageFileTarget(content.value, true)
+    ? { _tag: 'Link', url: content.value, title: Option.none(), content: [content] }
+    : content
 
-  if (parts.length === 1 && typeof parts[0] === 'string') {
-    return [node]
+const fileInlines = (text: string): ReadonlyArray<Markdown.Inline> => {
+  const parts: Array<Markdown.Inline> = []
+  let offset = 0
+
+  for (const match of text.matchAll(proseFilePattern)) {
+    if (match.index > offset) {
+      parts.push({ _tag: 'Text', value: text.slice(offset, match.index) })
+    }
+
+    parts.push(fileLink({ _tag: 'Text', value: match[0] }))
+
+    offset = match.index + match[0].length
   }
 
-  return parts.map((part) => {
+  if (offset < text.length) {
+    parts.push({ _tag: 'Text', value: text.slice(offset) })
+  }
+
+  return parts
+}
+
+const textInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> =>
+  referenceParts(node.value).flatMap((part): ReadonlyArray<Markdown.Inline> => {
     if (typeof part === 'string') {
-      return { _tag: 'Text', value: part }
+      return fileInlines(part)
     }
 
     const link: Markdown.Link = {
@@ -96,39 +116,8 @@ const githubInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> => {
 
     references.set(link, part.reference)
 
-    return link
+    return [link]
   })
-}
-
-const fileLink = (content: Markdown.Text | Markdown.InlineCode): Markdown.Inline =>
-  messageFileTarget(content.value, true)
-    ? { _tag: 'Link', url: content.value, title: Option.none(), content: [content] }
-    : content
-
-const textInlines = (node: Markdown.Text): ReadonlyArray<Markdown.Inline> => {
-  const parts: Array<Markdown.Inline> = []
-  let offset = 0
-
-  for (const match of node.value.matchAll(proseFilePattern)) {
-    if (match.index > offset) {
-      parts.push(...githubInlines({ _tag: 'Text', value: node.value.slice(offset, match.index) }))
-    }
-
-    parts.push(fileLink({ _tag: 'Text', value: match[0] }))
-
-    offset = match.index + match[0].length
-  }
-
-  if (offset === 0) {
-    return githubInlines(node)
-  }
-
-  if (offset < node.value.length) {
-    parts.push(...githubInlines({ _tag: 'Text', value: node.value.slice(offset) }))
-  }
-
-  return parts
-}
 
 const inlines = (nodes: ReadonlyArray<Markdown.Inline>): ReadonlyArray<Markdown.Inline> =>
   nodes.flatMap((node) => {
