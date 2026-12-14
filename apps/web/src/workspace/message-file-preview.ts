@@ -3,14 +3,14 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Result, Schema } from 'effect'
 import { Base64 } from 'effect/encoding'
 
-const file = Schema.instanceOf(File)
+const fields = { file: Schema.instanceOf(File), canReveal: Schema.optionalKey(Schema.Boolean) }
 
 export const MessageFilePreview = Schema.TaggedUnion({
-  Image: { file },
-  Pdf: { file },
-  Html: { file, text: Schema.String },
-  Text: { file, text: Schema.String },
-  Unsupported: { file },
+  Image: fields,
+  Pdf: fields,
+  Html: { ...fields, text: Schema.String },
+  Text: { ...fields, text: Schema.String },
+  Unsupported: fields,
 })
 
 export type MessageFilePreview = typeof MessageFilePreview.Type
@@ -59,11 +59,12 @@ export const decodeMessageFile = ({
   name,
   mediaType,
   base64,
+  canReveal = true,
 }: MessageFile): Effect.Effect<MessageFilePreview, WorkspaceError> => {
   const bytes = Base64.decode(base64)
   const type = mediaType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
 
   return Result.isSuccess(bytes)
-    ? Effect.succeed(preview(name, type, new Uint8Array(bytes.success)))
+    ? Effect.succeed({ ...preview(name, type, new Uint8Array(bytes.success)), canReveal })
     : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
 }

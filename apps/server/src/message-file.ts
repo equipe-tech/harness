@@ -12,7 +12,7 @@ import type { Scope } from 'effect'
 import { Mime } from 'effect/http'
 
 import { within } from './checkout-access.ts'
-import { checkDesktopReport, readDesktopReport } from './desktop-report.ts'
+import { checkDesktopReport, desktopRevealPath, readDesktopReport } from './desktop-report.ts'
 import { messageFileHandle } from './message-file-handle.ts'
 import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -223,7 +223,10 @@ const openMessageFile = (fs: FileSystem.FileSystem, target: FileTarget) =>
       return yield* new WorkspaceError({ reason: 'AttachmentTooLarge' })
     }
 
-    return { path, file, target, info, stat }
+    const revealPath =
+      target.scope === 'Desktop' ? yield* desktopRevealPath(fs, info.dev, info.ino) : path
+
+    return { path, file, target, info, stat, revealPath }
   }).pipe(Effect.mapError((error) => (error instanceof WorkspaceError ? error : denied())))
 
 type OpenFile = Effect.Success<ReturnType<typeof openMessageFile>>
@@ -233,6 +236,7 @@ const readContent = Effect.fnUntraced(function* ({
   file,
   info,
   target,
+  revealPath,
 }: OpenFile): Effect.fn.Return<MessageFile, WorkspaceError> {
   const size = Number(info.size)
   const bytes = new Uint8Array(size)
@@ -253,7 +257,12 @@ const readContent = Effect.fnUntraced(function* ({
 
   const name = basename(path)
 
-  return { name, mediaType: mediaType(name), base64: bytes.toBase64() }
+  return {
+    name,
+    mediaType: mediaType(name),
+    base64: bytes.toBase64(),
+    ...(target.scope === 'Desktop' && { canReveal: revealPath !== undefined }),
+  }
 })
 
 export const makeMessageFiles = (
@@ -309,6 +318,8 @@ export const makeMessageFiles = (
           ),
         ),
       revealMessageFile: (id: ThreadId, path: string) =>
-        withFile(id, path, (file) => startReveal(file.path)).pipe(Effect.flatten, Effect.scoped),
+        withFile(id, path, ({ revealPath }) =>
+          revealPath === undefined ? Effect.fail(denied()) : startReveal(revealPath),
+        ).pipe(Effect.flatten, Effect.scoped),
     }
   })

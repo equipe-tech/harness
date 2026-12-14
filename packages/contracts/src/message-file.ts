@@ -4,6 +4,7 @@ export const MessageFile = Schema.Struct({
   name: Schema.String,
   mediaType: Schema.String,
   base64: Schema.String,
+  canReveal: Schema.optionalKey(Schema.Boolean),
 })
 
 export type MessageFile = typeof MessageFile.Type

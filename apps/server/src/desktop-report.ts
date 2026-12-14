@@ -1,5 +1,8 @@
+import { platform } from 'node:os'
+
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Effect, Option } from 'effect'
+import type { FileSystem } from 'effect'
 
 type ReportWindow = { readonly startedAt: number; readonly recordedAt: number }
 
@@ -10,6 +13,21 @@ type ReportStat = FileTimes & {
   readonly nlink: bigint
   readonly mtimeNs: bigint
   readonly ctimeNs: bigint
+}
+
+export const desktopRevealPath = (fs: FileSystem.FileSystem, dev: bigint, ino: bigint) => {
+  if (platform() !== 'darwin') {
+    return Effect.succeed(undefined)
+  }
+
+  const path = `/.vol/${dev}/${ino}`
+
+  return fs.lstat(path).pipe(
+    Effect.map((entry) =>
+      entry.dev === dev && Option.contains(entry.ino, ino) ? path : undefined,
+    ),
+    Effect.orElseSucceed(() => undefined),
+  )
 }
 
 export const checkDesktopReport = (

@@ -238,7 +238,23 @@ test('opens Desktop exports only for a saved reply that covers their creation an
         fs.writeFileString(outside, 'outside'),
       ])
 
-      const files = yield* makeMessageFiles(database, () => Effect.succeed(Effect.void), home).pipe(
+      const revealed: Array<string> = []
+      const moved = join(home, 'moved')
+
+      const reveal = (path: string) =>
+        Effect.gen(function* () {
+          yield* fs.rename(folder, moved)
+
+          yield* fs.writeFileString(join(home, 'Q1+Q2 report.zip'), 'replacement')
+
+          yield* fs.symlink(home, folder)
+
+          revealed.push(yield* fs.readFileString(path))
+
+          return Effect.void
+        }).pipe(Effect.orDie)
+
+      const files = yield* makeMessageFiles(database, reveal, home).pipe(
         Effect.provide(worktreeReclaimLayer(worktrees)),
         Effect.provideService(ThreadCatalog, threads),
       )
@@ -299,14 +315,25 @@ test('opens Desktop exports only for a saved reply that covers their creation an
         edited: yield* denied(image),
         unlisted: yield* denied(unlisted),
         outside: yield* denied(outside),
+        reveal: yield* files
+          .revealMessageFile(id, archive)
+          .pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: () => 'Revealed' })),
+        revealed,
       }
     }),
   )
 
+  const canReveal = platform() === 'darwin'
+
   expect(result).toEqual({
-    preview: { name: 'print.png', mediaType: 'image/png', base64: 'cG5n' },
-    download: { name: 'Q1+Q2 report.zip', mediaType: 'application/zip', base64: 'UEs=' },
-    homeDownload: { name: 'Q1+Q2 report.zip', mediaType: 'application/zip', base64: 'UEs=' },
+    preview: { name: 'print.png', mediaType: 'image/png', base64: 'cG5n', canReveal },
+    download: { name: 'Q1+Q2 report.zip', mediaType: 'application/zip', base64: 'UEs=', canReveal },
+    homeDownload: {
+      name: 'Q1+Q2 report.zip',
+      mediaType: 'application/zip',
+      base64: 'UEs=',
+      canReveal,
+    },
     homePrivate: 'NotFound',
     homeUnlisted: 'NotFound',
     preexisting: 'NotFound',
@@ -314,6 +341,8 @@ test('opens Desktop exports only for a saved reply that covers their creation an
     edited: 'NotFound',
     unlisted: 'NotFound',
     outside: 'NotFound',
+    reveal: canReveal ? 'Revealed' : 'NotFound',
+    revealed: canReveal ? ['PK'] : [],
   })
 })
 

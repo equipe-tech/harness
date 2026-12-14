@@ -57,6 +57,7 @@ const imageRead = (base64: string) =>
     const preview = yield* decodeMessageFile({
       name: chart.imagePath,
       mediaType: 'image/png',
+      canReveal: false,
       base64,
     })
 
@@ -128,6 +129,8 @@ test('keeps the loaded thumbnail during refresh but downloads only the fresh dia
     yield* dialog.release
 
     yield* play.expectMount(enlarged, dialog.mount)
+
+    yield* play.expect(button('Reveal')).toBeAbsent()
 
     yield* play.click(download)
 

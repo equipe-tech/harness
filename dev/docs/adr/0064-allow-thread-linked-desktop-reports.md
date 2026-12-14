@@ -25,6 +25,8 @@ Allow reports under the server user's `~/Desktop` as well as system temporary ro
 
 The time window limits which files a link can expose, but does not prove authorship. A file edited after the reply needs a new matching reply. These links still refer to live files, not archived copies.
 
+**2026-12-14:** The server compares descriptor change times across a read, not against the reply. Metadata updates alone can change that timestamp. An edit that preserves the modification time before the read may go undetected. Desktop reveal also requires a verified file ID path on macOS. Where unavailable, including Linux, the server rejects reveal and returns `canReveal: false` on reads.
+
 ## References
 
 - [Message file authorization](../../../apps/server/src/message-file.ts) and [tests](../../../apps/server/src/message-file.test.ts)
