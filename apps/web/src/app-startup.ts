@@ -7,6 +7,12 @@ import { failureCopy } from './workspace/new-chat-state.ts'
 import type { PendingMessage } from './workspace/thread-draft.ts'
 import { preparation, startingConversation } from './workspace/workspace-notice.ts'
 
+const startupFailureCopy = {
+  ...failureCopy,
+  BranchNameConflict:
+    'That name conflicts with an existing branch. Start a new chat with a different branch name, or resolve the conflict before retrying this chat.',
+}
+
 const promptText = (
   request: CreateThread | undefined,
   pending: typeof PendingMessage.Type | undefined,
@@ -37,7 +43,7 @@ export const threadStartup = (
   }
 
   return startingConversation(h, text, {
-    failure: failureCopy[retry ?? startup.failure],
+    failure: startupFailureCopy[retry ?? startup.failure],
     retry: live
       ? AppMessage.RetriedStartup({
           id,
