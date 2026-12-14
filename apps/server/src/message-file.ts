@@ -12,6 +12,7 @@ import type { Scope } from 'effect'
 import { Mime } from 'effect/http'
 
 import { within } from './checkout-access.ts'
+import { messageFileHandle } from './message-file-handle.ts'
 import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -133,11 +134,6 @@ const allowedPath = (
 const regular = (info: FileSystem.File.Info) =>
   info.type === 'File' && Option.contains(info.nlink, 1n)
 
-const sameFile = (entry: FileSystem.File.Info, opened: FileSystem.File.Info) =>
-  entry.dev === opened.dev &&
-  Option.isSome(entry.ino) &&
-  Option.contains(opened.ino, entry.ino.value)
-
 const ownedReport = (entry: FileSystem.File.Info) => {
   const user = process.getuid?.()
 
@@ -149,20 +145,18 @@ const openMessageFile = (
   { path, temporary }: { readonly path: string; readonly temporary: boolean },
 ) =>
   Effect.gen(function* () {
-    if ((yield* fs.realPath(path)) !== path) {
-      return yield* denied()
-    }
-
     const entry = yield* fs.lstat(path)
 
     if (!regular(entry) || (temporary && !ownedReport(entry))) {
       return yield* denied()
     }
 
-    const file = yield* fs.open(path, { flag: 'r', noFollow: platform() !== 'win32' })
-    const info = yield* file.stat
+    const file = yield* messageFileHandle(path)
+    const info = yield* Effect.tryPromise(() => file.stat({ bigint: true }))
 
-    if (!regular(info) || !sameFile(entry, info) || (yield* fs.realPath(path)) !== path) {
+    const sameFile = entry.dev === info.dev && Option.contains(entry.ino, info.ino)
+
+    if (!info.isFile() || info.nlink !== 1n || !sameFile || (yield* fs.realPath(path)) !== path) {
       return yield* denied()
     }
 
@@ -184,7 +178,10 @@ const readContent = Effect.fnUntraced(function* ({
   let offset = 0
 
   while (offset < size) {
-    const count = yield* file.read(bytes.subarray(offset)).pipe(Effect.mapError(unavailable))
+    const { bytesRead: count } = yield* Effect.tryPromise({
+      try: () => file.read(bytes.subarray(offset)),
+      catch: unavailable,
+    })
 
     if (count === 0) {
       return yield* unavailable()
