@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { pendingInput } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Layer, Option } from 'effect'
 
 import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
@@ -47,6 +47,64 @@ const background = {
   inputId: InputId.make('background'),
   background: [{ id: 1, status: 'completed', exitCode: 0 }],
 } as const
+
+test('archive closes a paused worker with its failure only after the coordinator ends', async () => {
+  const result = await Effect.gen(function* () {
+    const { catalog, store, id } = yield* fixture
+    const worker = ThreadId.make('worker')
+    const runId = RunId.make('worker-run')
+    const coordinatorRun = RunId.make('coordinator-run')
+    const failure = { reason: 'StreamFailed', message: 'Stream interrupted.' } as const
+
+    yield* catalog.prepareWorker(worker, id)
+
+    yield* store.appendBatch(worker, [
+      { _tag: 'InputAccepted', inputId: InputId.make('task'), runId },
+      { _tag: 'RunPaused', runId, ...failure },
+    ])
+
+    yield* store.appendBatch(id, [
+      { _tag: 'InputAccepted', inputId: InputId.make('request'), runId: coordinatorRun },
+      { _tag: 'RunPaused', runId: coordinatorRun, ...failure },
+    ])
+
+    const refused = yield* catalog.archives.archive(id, 1).pipe(Effect.flip)
+    const before = (yield* store.read(worker)).at(-1)
+
+    yield* store.append(id, { _tag: 'RunEnded', runId: coordinatorRun })
+
+    yield* catalog.archives.archive(id, 2)
+
+    const archived = [yield* catalog.find(id), yield* catalog.find(worker)]
+
+    yield* catalog.archives.unarchive(id)
+
+    return { refused, before, archived, events: yield* store.read(worker) }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(result.refused).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
+  expect(result.before).toMatchObject({ _tag: 'RunPaused' })
+
+  expect(result.archived).toMatchObject([
+    { _tag: 'Some', value: { archivedAt: 2 } },
+    { _tag: 'Some', value: { archivedAt: 2 } },
+  ])
+
+  expect(result.events).toMatchObject([
+    { _tag: 'InputAccepted' },
+    { _tag: 'RunPaused' },
+    {
+      _tag: 'RunEnded',
+      runId: 'worker-run',
+      failure: { reason: 'StreamFailed', message: 'Stream interrupted.' },
+    },
+  ])
+})
 
 test('archive withdraws only pending background follow-ups before immediate unarchive', async () => {
   const events = await Effect.gen(function* () {
