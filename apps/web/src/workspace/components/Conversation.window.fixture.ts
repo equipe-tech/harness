@@ -74,6 +74,7 @@ const fixtureProps = Schema.Struct({
   count: Schema.Natural,
   completed: Schema.Boolean,
   narrated: Schema.Boolean,
+  code: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
   middle: Schema.Boolean,
@@ -151,6 +152,31 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   ],
 })
 
+const snippet = '~~~js\nconst total = 42\n~~~'
+const draft = [snippet, snippet, snippet].join('\n\n')
+
+const codeReply = (thread: ThreadDetail, saved: boolean): ThreadDetail => {
+  if (!saved) {
+    return { ...thread, streaming: draft }
+  }
+
+  return {
+    ...thread,
+    sequence: thread.sequence + 1,
+    timeline: [
+      ...thread.timeline,
+      {
+        _tag: 'Message',
+        role: 'Assistant',
+        text: draft.replace('42', '99'),
+        sequence: thread.sequence + 1,
+        sentAt: null,
+      },
+    ],
+    streaming: draft,
+  }
+}
+
 const Fixture = Html.component({
   name: 'ConversationFixture',
   props: fixtureProps,
@@ -164,6 +190,16 @@ const Fixture = Html.component({
       : $.evolve({ count: (count) => count + (message === 'Appended' ? 1 : -1) }),
   view: (h, { count, prompted }) => {
     const previous = detail(count, h.props)
+
+    if (h.props.code) {
+      return h.main
+        .class('sheet')
+        .children(
+          h.button.id('save').on('click', 'Prompted').children('Save reply'),
+          conversation(h, codeReply(previous, prompted), false, [], 'Full'),
+        )
+    }
+
     const sequence = previous.sequence + 1
 
     const thread: ThreadDetail = prompted
@@ -209,6 +245,7 @@ Effect.gen(function* () {
       count: Number(document.body.dataset['count'] ?? 150),
       completed: document.body.hasAttribute('data-completed'),
       narrated: document.body.hasAttribute('data-narrated'),
+      code: document.body.hasAttribute('data-code'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),
       middle: document.body.hasAttribute('data-middle'),

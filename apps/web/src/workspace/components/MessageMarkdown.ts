@@ -66,13 +66,13 @@ const tableView = <M>(scope: string): Views<M>['Table'] => {
     })
 }
 
-const views = <M>(thread: ThreadId, scope: string): Partial<Views<M>> => ({
+const views = <M>(thread: ThreadId, scope: string, slot: number): Partial<Views<M>> => ({
   Link: linkView<M>(thread, scope),
   Image: (h, { url, alt }) => h.a.attrs({ ...outbound, href: url }).children(alt || url),
   CodeBlock: (h, { language, value }, occurrence) =>
     CodeBlock(h, {
       key: `code-${scope}-${occurrence}`,
-      props: { language: Option.getOrNull(language), code: value },
+      props: { language: Option.getOrNull(language), code: value, block: `${slot}:${occurrence}` },
     }),
   ListItem: (h, { checked }, blocks) =>
     Option.match(checked, {
@@ -95,9 +95,15 @@ const views = <M>(thread: ThreadId, scope: string): Partial<Views<M>> => ({
     (isHeader ? h.th : h.td).class(alignments[alignment]).children(content),
 })
 
-export const messageMarkdown = <M>(h: Html.H<M>, thread: ThreadId, scope: string, text: string) =>
-  h.div
-    .class('markdown')
-    .children(
-      Markdown.viewBlocks(h, parsedMessage(text), { views: views(thread, `${thread}-${scope}`) }),
-    )
+export const messageMarkdown = <M>(
+  h: Html.H<M>,
+  thread: ThreadId,
+  scope: string,
+  text: string,
+  slot: number,
+) =>
+  h.div.class('markdown').children(
+    Markdown.viewBlocks(h, parsedMessage(text), {
+      views: views(thread, `${thread}-${scope}`, slot),
+    }),
+  )

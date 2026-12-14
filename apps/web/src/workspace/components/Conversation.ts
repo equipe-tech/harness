@@ -1,7 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
-import { Effect, Schedule, Schema, Stream } from 'effect'
+import { Effect, Function, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -20,6 +20,7 @@ import { continuationText, latestTurn } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
 import { answerCard } from './AnswerCard.ts'
+import { CodeWraps } from './CodeBlock.ts'
 import { CopyButton } from './CopyButton.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
@@ -116,18 +117,38 @@ const workView = <M>(
 
 type Workers = ReadonlyArray<ThreadSummary>
 
+const replySlots = Function.memoize((timeline: ThreadDetail['timeline']) => {
+  const saved = new Map<number, number>()
+  let next = 0
+
+  for (const entry of timeline) {
+    if (entry._tag === 'Message' && entry.role === 'Assistant') {
+      saved.set(entry.sequence, next)
+    }
+
+    if (entry._tag === 'Work') {
+      next = entry.steps.findLast((step) => step._tag === 'Retry')?.sequence ?? next
+    } else if (entry._tag !== 'BackgroundFinished') {
+      next = entry.sequence
+    }
+  }
+
+  return { saved, next }
+})
+
 const assistantMessage = <M>(
   h: Html.H<M>,
   entry: Message,
   thread: ThreadId,
   sentAt: number | null,
+  slot: number,
 ) =>
   h.div
     .key(String(entry.sequence))
     .class('message message-assistant')
     .attrs({ 'aria-label': entry.role })
     .children(
-      messageMarkdown(h, thread, String(entry.sequence), entry.text),
+      messageMarkdown(h, thread, String(entry.sequence), entry.text, slot),
       h.div.class('message-actions').children(
         entry.runUsage && usageSummary(h, entry.runUsage),
         sentAt !== null && messageTime(h, sentAt),
@@ -143,19 +164,21 @@ const noWorkers: Workers = []
 const messageView = <M>(
   h: Html.H<M>,
   entry: Message,
-  thread: ThreadId,
+  thread: ThreadDetail,
   workers: Workers,
   first: Message | undefined,
 ) => {
   const sentAt = entry === first ? null : entry.sentAt
 
   if (entry.role === 'Assistant') {
-    return h.lazy(assistantMessage<M>, entry, thread, sentAt)
+    const slot = replySlots(thread.timeline).saved.get(entry.sequence) ?? entry.sequence
+
+    return h.lazy(assistantMessage<M>, entry, thread.id, sentAt, slot)
   }
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
 
-  return h.lazy(userMessage<M>, entry, thread, mentionsWorker ? workers : noWorkers, sentAt)
+  return h.lazy(userMessage<M>, entry, thread.id, mentionsWorker ? workers : noWorkers, sentAt)
 }
 
 const entryView = <M>(
@@ -204,7 +227,7 @@ const entryView = <M>(
     case 'RunContinued':
       return h.p.key(String(entry.sequence)).class('run-continue').children(continuationText(entry))
     case 'Message':
-      return messageView(h, entry, thread.id, workers, first)
+      return messageView(h, entry, thread, workers, first)
   }
 }
 
@@ -228,7 +251,7 @@ const entriesView = <M>(
 
 const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
   thread.streaming &&
-  messageMarkdown(h, thread.id, 'streaming', thread.streaming)
+  messageMarkdown(h, thread.id, 'streaming', thread.streaming, replySlots(thread.timeline).next)
     .key('streaming')
     .class('message message-assistant')
     .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
@@ -349,11 +372,13 @@ export const conversation = <M>(
         : content,
   })
 
+  const blocks = CodeWraps(h, { key: thread.id, view: () => messages })
+
   return h.section
     .key(thread.id)
     .class('timeline')
     .attr('aria-label', label)
     .attr('tabindex', '0')
     .onMount(FollowLatestTurn({ turn: latestTurn(thread.timeline) }))
-    .children(WorkViews(h, { key: thread.id, view: () => messages }))
+    .children(WorkViews(h, { key: thread.id, view: () => blocks }))
 }

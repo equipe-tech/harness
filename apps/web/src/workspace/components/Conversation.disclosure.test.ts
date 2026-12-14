@@ -130,3 +130,37 @@ test('keeps only the expanded prompt open when the next turn moves it into histo
 
   expect(await waitFor(page, '!document.querySelector(".message-user a")')).toBe(true)
 })
+
+test('carries wrapping only to the matching saved block, not the next draft', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await page.navigate('data:text/html,<body data-code data-count="1">')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.wraps = () => [...document.querySelectorAll('.turn-latest [aria-label="Wrap lines"]')]
+    window.choices = () => wraps().map(button => button.ariaPressed)
+    wraps()[0].click()
+    wraps()[1].click()
+  })()`)
+
+  expect(await waitFor(page, 'choices().join() === "true,true,false"')).toBe(true)
+
+  await page.evaluate('document.querySelector("#save").click()')
+
+  expect(await waitFor(page, 'wraps().length === 6')).toBe(true)
+
+  expect(await page.evaluate('choices()')).toEqual([
+    'false',
+    'true',
+    'false',
+    'false',
+    'false',
+    'false',
+  ])
+
+  await page.evaluate('wraps()[1].click()')
+
+  expect(await waitFor(page, 'choices().every(value => value === "false")')).toBe(true)
+})
