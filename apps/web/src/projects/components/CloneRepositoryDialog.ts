@@ -30,7 +30,13 @@ import { allOwners } from '../clone-views.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
 import { accountArgs } from '../project-github.ts'
 import { repositoryKey } from '../repository-list.ts'
-import { matchArgs, recentArgs, repositoryResults, searchText } from '../repository-search.ts'
+import {
+  couldMatchRepository,
+  matchArgs,
+  recentArgs,
+  repositoryResults,
+  searchText,
+} from '../repository-search.ts'
 import type { RepositoryQueries } from '../repository-search.ts'
 import { cloneDialog } from './clone-dialog-view.ts'
 
@@ -73,6 +79,7 @@ const queries = {
     restore: false as const,
     debounce: '250 millis' as const,
     args: matchArgs,
+    onChange: () => CloneMessage.MatchesChanged(),
   },
   initialTarget: {
     queryMany: InspectProjectTarget,
@@ -135,15 +142,19 @@ const filteredSelection = (
     return change
   }
 
-  const keep =
-    model.selected !== null &&
-    repositoryResults(change, queries).shown.some(
-      (repository) => repositoryKey(repository) === model.selected,
-    )
+  const reset = { ...change, matchPages: 1, checkingSelection: false }
+  const key = model.selected
 
-  const reset = { ...change, matchPages: 1 }
+  if (
+    key === null ||
+    repositoryResults(change, queries).shown.some((row) => repositoryKey(row) === key)
+  ) {
+    return reset
+  }
 
-  return keep ? reset : { ...reset, selected: null, path: null }
+  return couldMatchRepository(key, change)
+    ? { ...reset, checkingSelection: true }
+    : { ...reset, selected: null, path: null }
 }
 
 export const CloneRepositoryDialogNoDeps = CloneDef.make({
@@ -163,6 +174,21 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
       })
     },
     ChangedOwnerMenu: ($, { open }) => $.evolve({ ownerMenu: open }),
+    MatchesChanged: ($) => {
+      if (!$.model.checkingSelection || $.model.stage !== 'Choosing') {
+        return $.model
+      }
+
+      const { selected, pending, failure, hasMore } = repositorySelection($.model, $.queries)
+
+      if (selected !== undefined) {
+        return $.evolve({ checkingSelection: false })
+      }
+
+      return pending || failure || hasMore
+        ? $.model
+        : $.evolve({ checkingSelection: false, selected: null, path: null })
+    },
     RetriedPage: ($) => {
       const { failedPage } = repositoryResults($.model, $.queries)
 
@@ -193,11 +219,13 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
         (repository) => repositoryKey(repository) === key,
       )
         ? $.model
-        : $.evolve({ selected: key, path: null }),
+        : $.evolve({ selected: key, path: null, checkingSelection: false }),
     MovedSelection: ($, { step }) => {
       const selected = movedSelection($.model, $.queries, step)
 
-      return selected === $.model.selected ? $.model : $.evolve({ selected, path: null })
+      return selected === $.model.selected
+        ? $.model
+        : $.evolve({ selected, path: null, checkingSelection: false })
     },
     EditedPath: ($, { path }) => {
       const { selected } = repositorySelection($.model, $.queries)

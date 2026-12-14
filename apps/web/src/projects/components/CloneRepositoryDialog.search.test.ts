@@ -271,3 +271,64 @@ test('keeps the second search page and selected destination on an equivalent edi
 
   expect(clones).toEqual([{ login: 'ana', owner: 'team', name: 'atlas', path: '/work/custom' }])
 })
+
+test('preserves a remote-only destination until the new lookup confirms or excludes it', async () => {
+  const clones: Array<CloneRepository> = []
+
+  await run(
+    Effect.gen(function* () {
+      const exact = yield* Deferred.make<void>()
+      const path = HtmlLocator.role('textbox', { name: 'Clone to' })
+
+      const play = yield* HtmlPlay.make(
+        dialog(
+          (request) => {
+            clones.push(request)
+
+            return Stream.never
+          },
+          [],
+          ({ search }) => {
+            if (search === 'team/atlas') {
+              return Deferred.await(exact).pipe(Effect.as({ listedAt: 123, repositories: [atlas] }))
+            }
+
+            const items =
+              search === '' ? [ledger] : search === 'at' ? [repository('other', 'atlas')] : [atlas]
+
+            return Effect.succeed({ listedAt: 123, repositories: items })
+          },
+        ),
+        {},
+      )
+
+      yield* play.type(search, 'atlas')
+
+      yield* TestClock.adjust('300 millis')
+
+      yield* play.type(path, '/work/custom')
+
+      yield* play.type(search, 'https://github.com/team/atlas.git')
+
+      yield* TestClock.adjust('300 millis')
+
+      yield* play.keydown(search, 'Enter')
+
+      expect(clones).toEqual([])
+
+      yield* Deferred.succeed(exact, undefined)
+
+      yield* play.expect(path).toHaveValue('/work/custom')
+
+      yield* play.type(search, 'at')
+
+      yield* TestClock.adjust('300 millis')
+
+      yield* play.expect(path).toHaveValue('~/Workspaces/atlas')
+
+      yield* play.type(search, 'team/atlas')
+
+      yield* play.expect(path).toHaveValue('~/Workspaces/atlas')
+    }),
+  )
+})

@@ -33,6 +33,19 @@ const searchFor = (text: string, owner: string | null) => {
   return (text !== '' || owner !== null) && /^[a-z0-9._-]{0,100}$/u.test(text) ? text : undefined
 }
 
+export const couldMatchRepository = (key: string, change: Filters) => {
+  const text = searchText(change.search)
+  const search = searchFor(text, change.owner)
+
+  if (search === undefined || (change.owner !== null && !key.startsWith(`${change.owner}/`))) {
+    return false
+  }
+
+  return isGitHubRepositoryPath(text)
+    ? key.toLowerCase() === text
+    : key.toLowerCase().includes(text)
+}
+
 type Input = {
   readonly model: CloneModel
   readonly queries: Pick<CloneQueries, 'github'>
