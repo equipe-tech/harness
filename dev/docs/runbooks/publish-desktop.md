@@ -7,7 +7,7 @@ Use [Publish Release](../../../.github/workflows/release.yml) to ship the deskto
 Get authorization for the version, source commit and publication. The workflow must be on the default branch. It publishes to the public `equipe-tech/harness` repository. Do not put credentials in the checkout, a workflow input, an artifact or a client.
 
 1. Enable GitHub Actions and allow the `production` environment to publish releases. The GitHub token needs contents write access in the publish job. Any tag rules must allow it to create `vX.Y.Z`.
-2. Restrict `desktop-signing` and `production` to `next`. Require a human reviewer on `production`. Leave `desktop-build` without credentials. Keep signing credentials exclusively in the `desktop-signing` environment. The reusable workflow reads that environment directly.
+2. Restrict `desktop-signing` and `production` to `next`. Require a human reviewer on `production`. Leave `desktop-build` without credentials. Keep signing credentials exclusively in the `desktop-signing` environment. Only the macOS matrix jobs for a real release select that environment.
 3. For macOS, store `CSC_LINK` (base64 of one Developer ID Application .p12), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (base64 of the App Store Connect .p8), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`. Grant access to notarization and preserve the signing identity across updates. Linux builds do not require signing credentials.
 
 ## Steps
