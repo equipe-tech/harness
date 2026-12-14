@@ -4649,8 +4649,11 @@ textarea:focus-visible {
   color: var(--ink-text-muted);
 }
 .usage-value {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--ink-text);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .usage-compact-count {
@@ -4679,6 +4682,11 @@ textarea:focus-visible {
 }
 @container usage-slot (max-width: 88px) {
   .usage-reading meter {
+    display: none;
+  }
+}
+@container usage-slot (max-width: 56px) {
+  .usage-period {
     display: none;
   }
 }
