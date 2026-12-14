@@ -29,16 +29,17 @@ type Queries = {
 
 export const navigated = {
   manualNavigation: (current: number) => current + 1,
+  creating: null,
   archiveRecovery: null,
 }
 
-export const openedChat = (queries: Queries, project: string | undefined) => ({
+export const openedChat = (queries: Queries, project: string | undefined, sending = false) => ({
   composing: true,
   previousThread: shownThread(queries.thread),
   hoveredThread: null,
   archiveRecovery: null,
   chatProject: project ?? null,
-  chatStart: (start: number) => (project === undefined ? start : start + 1),
+  chatStart: (start: number) => (project === undefined && !sending ? start : start + 1),
   panelOpen: false,
   search: null,
   workerPanel: closedPanel,

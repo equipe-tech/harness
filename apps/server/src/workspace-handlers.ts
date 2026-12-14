@@ -79,6 +79,8 @@ export const workspaceHandlers = (live: boolean) =>
           RevealMessageFile: ({ id, path }) => organization.revealMessageFile(id, path),
           SubmitThreadInput: (request) =>
             Effect.gen(function* () {
+              yield* creation.ensureReady(request.id)
+
               const { inputId, started } = yield* execution.submitReply(
                 request,
                 archive.reopen(request.id),

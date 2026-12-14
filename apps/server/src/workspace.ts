@@ -2,76 +2,49 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { quotaTableExists, readQuota } from '@harness/agent-loop/quota-ledger'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
-import { latestThreadAccount, lifecycleEvent } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
+import { latestThreadAccount } from '@harness/agent-loop/thread-store'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
 import type { Quota } from '@harness/contracts/provider-quota'
-import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
+  CreateThread,
   NewChat,
   ThreadDetail,
   ThreadSummary,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
-import { firstAcceptedInput } from '@harness/thread-runtime/thread-organization'
 import {
   ThreadCatalog,
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Order, Schema } from 'effect'
 import type { FileSystem } from 'effect'
-import { SqlClient, SqlSchema } from 'effect/sql'
+import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
 import { readCheckout } from './git-checkout.ts'
 import { machineName } from './project-folders.ts'
 import { localProviderUsage } from './provider-usage.ts'
-import { savedColumns, savedTables } from './saved-columns.ts'
+import { savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
 import { contextMeter, metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
-import { ThreadRow, toSummary } from './workspace-thread-summary.ts'
+import { EventRow, workspaceThreadRows } from './workspace-thread-rows.ts'
+import type { SavedRevision } from './workspace-thread-rows.ts'
+import { startingSummary, toSummary } from './workspace-thread-summary.ts'
+import type { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-const EventRow = Schema.Struct({
-  sequence: ThreadSequence,
-  recordedAt: RecordedAt,
-  data: Schema.fromJsonString(StoredThreadEventData),
-})
-
-const SavedThread = Schema.Struct({
-  ...ThreadRow.fields,
-  speed: Schema.NonEmptyString,
-  account: Schema.NullOr(Schema.String),
-  systemPrompt: Schema.NullOr(Schema.String),
-})
-
-const ActivityRow = Schema.Struct({
-  ...ThreadRow.fields,
-  lastActivityAt: RecordedAt,
-  lifecycle: Schema.String,
-})
 
 const decodeLifecycle = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(EventRow)))
 
-const SavedRevision = Schema.Struct({
-  sequence: Schema.Natural,
-  readSequence: Schema.Natural,
-  model: Schema.NullOr(Schema.String),
-  thinking: Schema.NullOr(Schema.String),
-  speed: Schema.NullOr(Schema.String),
-  account: Schema.NullOr(Schema.String),
-  archivedAt: Schema.NullOr(Schema.Natural),
-  savedTitle: Schema.NullOr(Schema.String),
-  pinnedAt: Schema.NullOr(Schema.Natural),
-  projectName: Schema.NullOr(Schema.String),
-})
-
-export type ThreadRevision = typeof SavedRevision.Type & {
+export type ThreadRevision = SavedRevision & {
+  readonly start?: NonNullable<ThreadDetail['startup']> & {
+    readonly startedAt: ThreadDetail['lastActivityAt']
+  }
   readonly branch: string | null
   readonly live: boolean | null
   readonly quota: Quota | undefined
@@ -141,18 +114,27 @@ const toEvent = ({ sequence, recordedAt, data }: typeof EventRow.Type): ThreadEv
   recordedAt,
 })
 
+const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
+
+const startup = ({
+  request,
+  failure,
+}: typeof ThreadStart.Type): NonNullable<ThreadDetail['startup']> => ({
+  request,
+  ...(failure !== null && { failure }),
+})
+
+type ThreadSettings = Pick<CreateThread, 'model' | 'thinking' | 'speed'> & {
+  readonly account?: string | null
+}
+
 const makeReader = Effect.fnUntraced(function* (
   filename: string,
   sources: MeterSources,
   probeActivity: typeof threadRunIsLive,
 ) {
   const sql = yield* SqlClient.SqlClient
-  const tables = yield* savedTables(sql)
-
-  if (!tables.threads) {
-    return emptyWorkspace
-  }
-
+  const threads = workspaceThreadRows(sql)
   const readWindow = readQuota(sql)
 
   const boundAccount = (id: ThreadId) =>
@@ -191,7 +173,7 @@ const makeReader = Effect.fnUntraced(function* (
         return provider === 'Claude' ? yield* readWindow({ provider }) : undefined
       }
 
-      const bound = id && tables.events ? yield* boundAccount(id) : undefined
+      const bound = id ? yield* boundAccount(id) : undefined
 
       const account =
         [bound, preferred].find(
@@ -203,98 +185,13 @@ const makeReader = Effect.fnUntraced(function* (
     Effect.orElseSucceed(() => undefined),
   )
 
-  const columns = savedColumns(sql, tables)
-
-  const { project, projectName, readSequence, coordinator, account, archivedAt, recordedAt } =
-    columns
-
-  const lastSequence = tables.events
-    ? sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = t.id)`
-    : sql`0`
-
-  const derivedTitle = tables.events
-    ? sql`(SELECT text FROM (${firstAcceptedInput(sql, sql`t.id`)}))`
-    : sql`NULL`
-
-  const title = sql`COALESCE(${columns.savedTitle}, ${derivedTitle})`
-
-  const threadFields = sql`
-    t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
-    ${readSequence} AS readSequence, ${coordinator} AS coordinator, ${archivedAt} AS archivedAt,
-    ${columns.pinnedAt} AS pinnedAt
-  `
-
-  const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
-  const lifecycle = lifecycleEvent(sql)
-
-  const lifecycleTable = tables.lifecycleIndex
-    ? sql`thread_events INDEXED BY thread_events_lifecycle`
-    : sql`thread_events`
-
-  const latestLifecycle = sql`
-    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = t.id AND ${lifecycle}
-    ORDER BY sequence DESC LIMIT 1
-  `
-
-  const previousRunEnd = sql`
-    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = t.id AND sequence < (${latestLifecycle})
-      AND ${lifecycle} AND ${tag} IN ('RunEnded', 'RunCancelled')
-    ORDER BY sequence DESC LIMIT 1
-  `
-
-  const activityFields = tables.events
-    ? sql`
-    (SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
-      THEN ${recordedAt} END FROM thread_events WHERE thread_id = t.id ORDER BY sequence DESC LIMIT 1) AS lastActivityAt,
-    (SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', eventTime, 'data', payload))
-      FROM (
-        SELECT sequence, ${recordedAt} AS eventTime, payload FROM ${lifecycleTable}
-        WHERE thread_id = t.id AND sequence > COALESCE((${previousRunEnd}), 0) AND ${lifecycle}
-        ORDER BY sequence
-      )) AS lifecycle
-  `
-    : sql`NULL AS lastActivityAt, '[]' AS lifecycle`
-
-  const list = SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: ActivityRow,
-    execute: () =>
-      sql`SELECT ${threadFields}, ${activityFields} FROM threads t WHERE ${columns.listed}
-        ORDER BY ${project}, t.id`,
-  })
-
-  const findActivity = SqlSchema.findOne({
-    Request: ThreadId,
-    Result: ActivityRow,
-    execute: (id) =>
-      sql`SELECT ${threadFields}, ${activityFields} FROM threads t WHERE t.id = ${id}`,
-  })
-
-  const find = SqlSchema.findOneOption({
-    Request: ThreadId,
-    Result: SavedThread,
-    execute: (id) => sql`SELECT ${threadFields}, t.speed, ${account} AS account,
-      t.system_prompt AS systemPrompt FROM threads t WHERE t.id = ${id}`,
-  })
-
-  const revision = SqlSchema.findOneOption({
-    Request: ThreadId,
-    Result: Schema.Struct({ ...SavedRevision.fields, cwd: ThreadRow.fields.cwd }),
-    execute: (id) =>
-      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.cwd, t.model, t.thinking,
-        t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
-        ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
-        ${projectName} AS projectName
-        FROM threads t WHERE t.id = ${id}`,
-  })
-
-  const events = SqlSchema.findAll({
-    Request: ThreadId,
-    Result: EventRow,
-    execute: (id) => sql`
-      SELECT sequence, ${recordedAt} AS recordedAt, payload AS data
-      FROM thread_events WHERE thread_id = ${id} ORDER BY sequence
-    `,
+  const settings = ({ model, thinking, speed, account }: ThreadSettings) => ({
+    host: machineName(),
+    model,
+    imageInput: sources.models.some(({ id, imageInput }) => id === model && imageInput),
+    thinking,
+    speed,
+    ...(typeof account === 'string' && { account }),
   })
 
   const isLive = (id: ThreadId) =>
@@ -322,7 +219,9 @@ const makeReader = Effect.fnUntraced(function* (
     }
   })
 
-  const summarize = (row: typeof ActivityRow.Type) =>
+  type Activity = Effect.Success<typeof threads.list>
+
+  const summarize = (findActivity: Activity['findActivity']) => (row: Activity['rows'][number]) =>
     Effect.gen(function* () {
       const history = (yield* decodeLifecycle(row.lifecycle)).map(toEvent)
       const saved = projectThreadStatus(history, row.readSequence, false)
@@ -344,30 +243,54 @@ const makeReader = Effect.fnUntraced(function* (
   return {
     GetQuotas: () =>
       Effect.gen(function* () {
+        const tables = yield* savedTables(sql).pipe(Effect.mapError(unavailable))
+
+        if (!tables.threads) {
+          return {}
+        }
+
         const Claude = yield* quotaFor('Claude')
         const Codex = yield* quotaFor('Codex')
 
         return { ...(Claude && { Claude }), ...(Codex && { Codex }) }
       }),
     readWorkspace: () =>
-      list(undefined).pipe(
-        Effect.flatMap((rows) => Effect.forEach(rows, summarize, { concurrency: 8 })),
-        Effect.map((threads) => ({ threads, preview: false })),
-        Effect.mapError(unavailable),
-      ),
+      Effect.gen(function* () {
+        const { starts, rows, findActivity } = yield* threads.list
+        const saved = yield* Effect.forEach(rows, summarize(findActivity), { concurrency: 8 })
+        const pending = starts.map((start) => startingSummary(sources, start))
+
+        return {
+          threads: pending.length === 0 ? saved : [...saved, ...pending].sort(threadOrder),
+          preview: false,
+        }
+      }),
     readThread: (id) =>
       Effect.gen(function* () {
-        const result = yield* find(id).pipe(Effect.mapError(unavailable))
+        const result = yield* threads.find(id)
 
-        if (Option.isNone(result)) {
+        if (result.start !== undefined) {
+          const detail: ThreadDetail = {
+            ...startingSummary(sources, result.start),
+            startup: startup(result.start),
+            ...settings(result.start.request),
+            sequence: 0,
+            runStartedAt: null,
+            timeline: [],
+          }
+
+          return { detail, events: [], live: false }
+        }
+
+        if (Option.isNone(result.row)) {
           return yield* notFound()
         }
 
-        const row = result.value
+        const row = result.row.value
         const liveBefore = yield* isLive(id)
 
-        const history = tables.events
-          ? (yield* events(id).pipe(Effect.mapError(unavailable))).map(toEvent)
+        const history = result.events
+          ? (yield* result.events(id).pipe(Effect.mapError(unavailable))).map(toEvent)
           : []
 
         const last = history.at(-1)
@@ -375,7 +298,11 @@ const makeReader = Effect.fnUntraced(function* (
         const { status, live } = yield* statusOf(row, history, liveBefore)
         const { branch } = yield* readCheckout(row.cwd)
 
-        const quota = yield* quotaFor(modelProvider(sources, row.model), id, row.account)
+        const quota = yield* quotaFor(
+          modelProvider(sources, row.model),
+          result.events ? id : undefined,
+          row.account,
+        )
 
         const context = contextMeter(row, history, sources)
 
@@ -384,13 +311,8 @@ const makeReader = Effect.fnUntraced(function* (
           ...status,
           ...projectStopSequence(history, status),
           sequence,
-          host: machineName(),
+          ...settings(row),
           cwd: row.cwd,
-          model: row.model,
-          imageInput: sources.models.some(({ id, imageInput }) => id === row.model && imageInput),
-          thinking: row.thinking,
-          speed: row.speed,
-          ...(row.account !== null && { account: row.account }),
           ...projectWork(history),
           ...projectWorkers(history),
           ...metersFor(context, quota),
@@ -399,25 +321,53 @@ const makeReader = Effect.fnUntraced(function* (
         return { detail: branch === null ? detail : { ...detail, branch }, events: history, live }
       }),
     revision: (id) =>
-      revision(id).pipe(
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.succeed(emptyRevision),
-            onSome: ({ cwd, ...saved }) =>
-              Effect.all({
-                live: isLive(id),
-                branch: Effect.map(readCheckout(cwd), ({ branch }) => branch),
-                quota: saved.model
-                  ? quotaFor(modelProvider(sources, saved.model), id, saved.account)
-                  : Effect.succeed(undefined),
-              }).pipe(Effect.map((fields) => ({ ...saved, ...fields }))),
-          }),
-        ),
-        Effect.mapError(unavailable),
-      ),
-    GetThreadAttachment: tables.events
-      ? readSentAttachment(sql, filename)
-      : () => Effect.fail(notFound()),
+      Effect.gen(function* () {
+        const result = yield* threads.revision(id)
+
+        if (result.start !== undefined) {
+          const { request, projectName, startedAt } = result.start
+
+          return {
+            ...emptyRevision,
+            start: { ...startup(result.start), startedAt },
+            model: request.model,
+            thinking: request.thinking,
+            speed: request.speed,
+            account: request.account ?? null,
+            projectName,
+          }
+        }
+
+        if (Option.isNone(result.row)) {
+          return emptyRevision
+        }
+
+        const { cwd, ...saved } = result.row.value
+
+        const fields = yield* Effect.all({
+          live: isLive(id),
+          branch: Effect.map(readCheckout(cwd), ({ branch }) => branch),
+          quota: saved.model
+            ? quotaFor(
+                modelProvider(sources, saved.model),
+                result.events ? id : undefined,
+                saved.account,
+              )
+            : Effect.succeed(undefined),
+        })
+
+        return { ...saved, ...fields }
+      }),
+    GetThreadAttachment: (request) =>
+      Effect.gen(function* () {
+        const tables = yield* savedTables(sql).pipe(Effect.mapError(unavailable))
+
+        if (!tables.threads || !tables.events) {
+          return yield* notFound()
+        }
+
+        return yield* readSentAttachment(sql, filename)(request)
+      }),
   } satisfies WorkspaceSnapshots<FileSystem.FileSystem>
 })
 

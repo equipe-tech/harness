@@ -1,13 +1,19 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Equal } from 'effect'
+import { Equal, Record } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
 import { threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
-import { listedThread, selectedId, shownThread, titledWorkspace } from './app-queries.ts'
-import { composerThread } from './app-sheet.ts'
+import {
+  listedThread,
+  selectedId,
+  shownThread,
+  startingThread,
+  titledWorkspace,
+} from './app-queries.ts'
+import { composerThread, openThread } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import {
   advancedThread,
@@ -19,6 +25,7 @@ import {
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun, UploadImage } from './workspace/components/Composer.ts'
 import { hasDrawerChoice } from './workspace/components/ComposerDrawer.ts'
+import { CreateThread } from './workspace/components/NewChat.ts'
 import {
   ArchiveThread,
   startedArchiveChange,
@@ -118,13 +125,16 @@ export const steppedPromptHistory = AppDef.update('SteppedPromptHistory', ($, { 
       })
 })
 
-export const activeComposer = ({ model, queries, props }: Update, id: ThreadId) => {
+const activeThread = ({ model, queries, props }: Update, id: ThreadId) => {
   const selected = AsyncResult.isSuccess(queries.workspace)
     ? selectedId(queries.workspace, model, props.selected)
     : (model.selected ?? props.selected)
 
   return !model.composing && model.settings === null && selected === id
 }
+
+export const activeComposer = ($: Update, id: ThreadId) =>
+  activeThread($, id) && !startingThread($.queries, id)
 
 const currentDrawer = ($: Update, id: ThreadId) => {
   const { model, queries } = $
@@ -202,12 +212,49 @@ export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open
   $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),
 )
 
+const retriedStartup = AppDef.update('RetriedStartup', ($, { id, inputId }) => {
+  const { thread, workspace } = $.queries
+  const startup = openThread(thread, id)?.startup
+
+  if (
+    !activeThread($, id) ||
+    !AsyncResult.isSuccess(workspace) ||
+    workspace.value.preview ||
+    startup?.failure === undefined ||
+    startup.request.inputId !== inputId ||
+    $.model.startupRetries[id] === 'Sending'
+  ) {
+    return $.model
+  }
+
+  return $.evolve({ startupRetries: (retries) => ({ ...retries, [id]: 'Sending' as const }) }).run(
+    CreateThread.make(startup.request).pipe(
+      Command.match({
+        onSuccess: () => AppMessage.SettledStartupRetry({ id, reason: null }),
+        onFailure: ({ reason }) => AppMessage.SettledStartupRetry({ id, reason }),
+      }),
+    ),
+  )
+})
+
+export const startupUpdates = {
+  RetriedStartup: retriedStartup,
+  SettledStartupRetry: AppDef.update('SettledStartupRetry', ($, { id, reason }) =>
+    $.evolve({
+      startupRetries: (retries) =>
+        reason === null || openThread($.queries.thread, id)?.startup?.failure === undefined
+          ? Record.remove(retries, id)
+          : { ...retries, [id]: reason },
+    }),
+  ),
+}
+
 export const startedChat = AppDef.update('StartedChat', ($, { project }) =>
-  $.evolve({ ...openedChat($.queries, project), ...navigated }),
+  $.evolve({ ...openedChat($.queries, project, $.model.creating !== null), ...navigated }),
 )
 
 export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =>
-  stopBlocksRun($.model.stops[id] ?? idleStop, runId)
+  startingThread($.queries, id) || stopBlocksRun($.model.stops[id] ?? idleStop, runId)
     ? $.model
     : $.evolve({
         drafts: (drafts) => {
@@ -230,7 +277,7 @@ export const requestedStop = AppDef.update('RequestedStop', ($, { id, runId }) =
 export const requestedArchive = AppDef.update('RequestedArchive', ($, { id }) => {
   const archives = startedArchiveChange($.model.archives, id, 'Archived')
 
-  if (archives === undefined) {
+  if (startingThread($.queries, id) || archives === undefined) {
     return $.evolve({ threadOptions: false, threadMenu: null })
   }
 

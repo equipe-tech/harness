@@ -4,7 +4,7 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
-import { Effect, Equal, Layer, Schema } from 'effect'
+import { Effect, Equal, Fiber, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -73,7 +73,7 @@ import {
 import { ProjectsTag } from '../projects-tag.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { PendingMessage, submittedMessage } from '../thread-draft.ts'
-import { startingConversation } from '../workspace-notice.ts'
+import { preparation, startingConversation } from '../workspace-notice.ts'
 import { chipEditor } from './ChipEditor.ts'
 import {
   composerFrame,
@@ -89,6 +89,8 @@ import { fieldDrawer, hasDrawerChoice } from './ComposerDrawer.ts'
 import { usageMeter } from './UsageMeter.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({
+  Submitted: { inputId: InputId },
+  FailedSubmission: { inputId: InputId },
   Created: { id: ThreadId, pending: PendingMessage },
 })
 
@@ -101,8 +103,16 @@ export class CreateThread extends Command.Service<CreateThread>()('workspace/Cre
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
+      const scope = yield* Effect.scope
 
-      return (request) => client.CreateThread(request).pipe(Effect.mapError(workspaceFailure))
+      return (request) =>
+        client
+          .CreateThread({ ...request, background: true })
+          .pipe(
+            Effect.mapError(workspaceFailure),
+            Effect.forkIn(scope, { startImmediately: true }),
+            Effect.flatMap(Fiber.join),
+          )
     }),
   )
 }
@@ -211,14 +221,16 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const { inputId } = input
 
-  return $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] }).run(
-    CreateThread.make(input).pipe(
-      Command.match({
-        onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
-        onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
-      }),
-    ),
-  )
+  return $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] })
+    .emit(NewChatEvents.Submitted({ inputId }))
+    .run(
+      CreateThread.make(input).pipe(
+        Command.match({
+          onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
+          onFailure: ({ reason }) => NewChatMessage.FailedCreate({ inputId, reason }),
+        }),
+      ),
+    )
 })
 
 const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { menu }) =>
@@ -419,7 +431,9 @@ export const NewChatNoDeps = NewChatDef.make({
         : $.model,
     FailedCreate: ($, { inputId, reason }) =>
       $.model.submitted?.inputId === inputId
-        ? $.evolve({ sending: false, error: reason })
+        ? $.evolve({ sending: false, error: reason }).emit(
+            NewChatEvents.FailedSubmission({ inputId }),
+          )
         : $.model,
     RequestedOpenMenu: requestedOpenMenu,
     RequestedCloseMenu: ($, { menu }) => ($.model.open === menu ? $.evolve(closedMenu) : $.model),
@@ -446,9 +460,8 @@ export const NewChatNoDeps = NewChatDef.make({
   view: (h, model) => {
     if (model.sending && model.submitted) {
       const { text } = submittedMessage(model.submitted, model.images)
-      const creating = model.submitted.checkout._tag === 'NewWorktree'
 
-      return startingConversation(h, text, creating ? 'Preparing worktree…' : 'Starting chat…')
+      return startingConversation(h, text, preparation(model.submitted))
     }
 
     const { newChat } = h.queries
@@ -476,7 +489,6 @@ export const NewChat = NewChatNoDeps.pipe(
       GetProjectCheckout.layer,
       SearchFiles.layer,
       ListSkills.layer,
-      CreateThread.layer,
       AddProject.layer,
       UploadImage.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),

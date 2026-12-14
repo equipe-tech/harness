@@ -1,8 +1,10 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
+
+import { buttonClass } from '#components/Button'
 
 type Result = AsyncResult.AsyncResult<unknown, WorkspaceError>
 
@@ -13,17 +15,41 @@ export const pendingBubble = <M>(h: Html.H<M>, text: string) =>
     .attrs({ role: 'status', 'aria-label': 'Pending user message' })
     .children(text)
 
-export const startingConversation = <M>(h: Html.H<M>, text: string, status: string) =>
+export const preparation = (request: CreateThread | undefined) =>
+  request?.checkout._tag === 'NewWorktree' ? 'Preparing worktree…' : 'Starting chat…'
+
+export const startingConversation = <M>(
+  h: Html.H<M>,
+  text: string | undefined,
+  status:
+    | string
+    | { readonly failure: string; readonly retry: M | undefined; readonly remove: M | undefined },
+) =>
   h.section
     .class('timeline')
     .attrs({ 'aria-label': 'Conversation timeline', tabindex: '0' })
     .children(
-      h.div
-        .class('timeline-content')
-        .children(
-          pendingBubble(h, text),
-          h.p.class('workspace-notice').attr('role', 'status').children(status),
-        ),
+      h.div.class('timeline-content').children(
+        text !== undefined && pendingBubble(h, text),
+        typeof status === 'string'
+          ? h.p.class('workspace-notice').attr('role', 'status').children(status)
+          : h.p.class('workspace-notice').attr('role', 'alert').children(status.failure),
+        typeof status !== 'string' &&
+          status.retry !== undefined &&
+          h.div.children(
+            h.button
+              .class(buttonClass({ variant: 'primary' }))
+              .attr('type', 'button')
+              .on('click', status.retry)
+              .children('Retry'),
+            status.remove !== undefined &&
+              h.button
+                .class(buttonClass({ variant: 'ghost' }))
+                .attr('type', 'button')
+                .on('click', status.remove)
+                .children('Delete thread'),
+          ),
+      ),
     )
 
 const threadFailure = (thread: Result) => {

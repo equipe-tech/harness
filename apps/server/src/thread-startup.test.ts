@@ -1,0 +1,180 @@
+import { expect, test } from 'bun:test'
+
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { Deferred, Effect, Layer, Option, Stream } from 'effect'
+
+import { git, localBranches } from './git-checkout.ts'
+import { run } from './scenario.test-utils.ts'
+import { threadCreationLayer } from './thread-creation.ts'
+import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
+import { ThreadExecution } from './thread-execution.ts'
+import { watchThread } from './thread-watch.ts'
+import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { placement } from './worktree-placement.fixture.ts'
+import { WorktreeReclaim } from './worktree-reclaim.ts'
+
+test('opens a saved chat before checkout and submits once after the caller scope closes', async () => {
+  await run(
+    Effect.gen(function* () {
+      const placing = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+      const running = yield* Deferred.make<void>()
+      const accept = yield* Deferred.make<void>()
+
+      const { database, request, creation, execution, project, threads, provider } =
+        yield* placement({
+          beforeCheckout: () =>
+            Deferred.succeed(placing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+          beforeRun: Deferred.succeed(running, undefined).pipe(
+            Effect.andThen(Deferred.await(accept)),
+          ),
+        })
+
+      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+      const input = {
+        ...request,
+        checkout: { ...request.checkout, base: 'main' },
+        background: true as const,
+      }
+
+      const create = creation.create(input)
+      const id = yield* Effect.scoped(create)
+
+      yield* Deferred.await(placing)
+
+      expect(yield* localBranches(project)).toEqual(['main'])
+
+      expect(
+        (yield* reader.readWorkspace()).threads.find((thread) => thread.id === id),
+      ).toMatchObject({
+        title: 'Fix login',
+        starting: true,
+        status: 'Running',
+      })
+
+      const detail = yield* reader.GetThread({ id })
+
+      expect(detail.startup?.request).toEqual(input)
+      expect(detail.cwd).toBeUndefined()
+      expect(yield* create).toBe(id)
+
+      expect(
+        (yield* creation.create({ ...input, text: 'Different' }).pipe(Effect.flip)).reason,
+      ).toBe('InvalidInput')
+
+      yield* Deferred.succeed(proceed, undefined)
+
+      yield* Deferred.await(running)
+
+      expect(
+        (yield* reader.readWorkspace()).threads.filter((thread) => thread.id === id),
+      ).toMatchObject([{ starting: true }])
+
+      expect((yield* creation.ensureReady(id).pipe(Effect.flip)).reason).toBe('Busy')
+
+      const frames = yield* watchThread(reader, execution, id).pipe(
+        Stream.tap(() => Deferred.succeed(accept, undefined)),
+        Stream.take(2),
+        Stream.runCollect,
+      )
+
+      expect(frames).toMatchObject([
+        { _tag: 'Detail', thread: { id, starting: true } },
+        { _tag: 'Detail', thread: { id, branch: 'harness/f7a313785dd5' } },
+      ])
+
+      yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
+
+      expect(yield* create).toBe(id)
+      expect(yield* threads.createdBy(input.inputId)).toEqual(Option.some(id))
+      expect(provider.requests.map(({ threadId }) => threadId)).toEqual([id])
+      expect((yield* reader.GetThread({ id })).startup).toBeUndefined()
+    }),
+  )
+})
+
+test('keeps a failed checkout visible and retries the original input on the same thread', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, request, creation, execution, project, provider } = yield* placement()
+      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const create = creation.create({ ...request, background: true })
+      const id = yield* create
+      const changes = watchThread(reader, execution, id)
+
+      const failed = yield* changes.pipe(
+        Stream.filter((frame) => frame._tag === 'Detail' && frame.thread.status === 'Failed'),
+        Stream.runHead,
+      )
+
+      expect(Option.getOrThrow(failed)).toMatchObject({
+        thread: { id, startup: { failure: 'InvalidSettings', request: { text: 'Fix login' } } },
+      })
+
+      expect(provider.requests).toEqual([])
+
+      yield* git(project, ['branch', 'selected'])
+
+      expect(yield* create).toBe(id)
+
+      yield* changes.pipe(
+        Stream.filter((frame) => frame._tag === 'Detail' && !frame.thread.starting),
+        Stream.runHead,
+      )
+
+      yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
+
+      expect(provider.requests.map(({ threadId }) => threadId)).toEqual([id])
+    }),
+  )
+})
+
+test('recovers a saved creation on startup and permits confirmed deletion after checkout fails', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, request, threads, provider, reclaim, execution, root, project } =
+        yield* placement()
+
+      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const input = { ...request, background: true as const }
+      const reserved = yield* threads.starts.reserve(input)
+
+      if (reserved._tag !== 'Start') {
+        return yield* Effect.die('Expected a new thread')
+      }
+
+      const { id } = reserved
+
+      const services = Layer.mergeAll(
+        Layer.succeed(ThreadCatalog, threads),
+        Layer.succeed(WorktreeReclaim, reclaim),
+        Layer.succeed(ThreadExecution, execution),
+      )
+
+      const creation = threadCreationLayer(
+        () => provider.layer,
+        () => root,
+        project,
+      ).pipe(Layer.provide(services))
+
+      yield* Layer.build(creation)
+
+      yield* watchThread(reader, execution, id).pipe(
+        Stream.filter((frame) => frame._tag === 'Detail' && frame.thread.status === 'Failed'),
+        Stream.runHead,
+      )
+
+      const deletion = yield* ThreadDeletion.pipe(
+        Effect.provide(threadDeletionLayer(database).pipe(Layer.provide(services))),
+      )
+
+      const impact = yield* deletion.impact(id)
+
+      expect(impact.worktree).toBeNull()
+      expect(yield* deletion.remove(id, impact)).toEqual({ _tag: 'None' })
+      expect((yield* reader.GetThread({ id }).pipe(Effect.flip)).reason).toBe('NotFound')
+      expect(provider.requests).toEqual([])
+    }),
+  )
+})

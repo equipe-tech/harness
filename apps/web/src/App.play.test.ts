@@ -86,6 +86,7 @@ const app = (
     watchThread = () => liveValue(snapshot),
     background,
     deleteCommand = unavailable,
+    beforeRequest,
     create = unavailable,
     submit = unavailable,
     archive = unavailable,
@@ -101,6 +102,7 @@ const app = (
       readonly commandId: number
       readonly startedAt: number
     }) => Effect.Effect<void, WorkspaceError>
+    readonly beforeRequest?: Effect.Effect<void>
     readonly create?: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
@@ -110,7 +112,7 @@ const app = (
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
-  const client = workspaceHttp(workspaceRequests).pipe(
+  const client = workspaceHttp(workspaceRequests, beforeRequest).pipe(
     Layer.provide(
       workspaceRequests.toLayer({
         GetThread: () => Effect.succeed(snapshot),
@@ -974,6 +976,56 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
     yield* Deferred.succeed(pushed, { threads: [created, snapshot], preview: false })
 
     yield* play.expect(Locator.and(row, Locator.attr('aria-current', 'true'))).toHaveText(title)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('delivers a New chat request after switching away before it reaches the server', async () => {
+  const newId = ThreadId.make('background-thread')
+  const title = 'Review the worktree'
+
+  await Effect.gen(function* () {
+    const release = yield* Deferred.make<void>()
+    const received = yield* Deferred.make<CreateThread>()
+    let gate = Effect.void
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        beforeRequest: Effect.suspend(() => gate),
+        create: (request) => Deferred.succeed(received, request).pipe(Effect.as(newId)),
+      }),
+      { selected: id },
+    )
+
+    yield* play.click(button('New chat'))
+
+    yield* play.mounted(ChipEditor, {
+      _tag: 'Edited',
+      message: { text: title, mentions: [] },
+      caret: null,
+    })
+
+    gate = Deferred.await(release)
+
+    yield* play.click(button('Send message'))
+
+    yield* play.click(button(snapshot.title))
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(yield* Deferred.isDone(received)).toBe(false)
+
+    yield* Deferred.succeed(release, undefined)
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(yield* Deferred.isDone(received)).toBe(true)
+
+    expect(yield* Deferred.await(received)).toMatchObject({ text: title, background: true })
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),

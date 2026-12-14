@@ -23,15 +23,17 @@ import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { automaticBranchName } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
+import { threadStartup } from './thread-startup.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
 export class ThreadCreation extends Context.Service<
   ThreadCreation,
-  { readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError> }
+  Effect.Success<ReturnType<typeof threadStartup>>
 >()('@harness/server/ThreadCreation') {
   static readonly readOnly = Layer.succeed(ThreadCreation, {
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    ensureReady: () => Effect.void,
   })
 }
 
@@ -161,7 +163,7 @@ export const threadCreationLayer = <E>(
           return { cwd: project, automaticBranch: undefined }
         })
 
-      const make = (request: CreateThread) =>
+      const make = (request: CreateThread, startId?: ThreadId) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
 
@@ -243,6 +245,7 @@ export const threadCreationLayer = <E>(
 
             const created = yield* catalog
               .create({
+                startId,
                 cwd,
                 systemPrompt,
                 automaticBranch,
@@ -287,7 +290,31 @@ export const threadCreationLayer = <E>(
           )
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
 
-      const create = (request: CreateThread) =>
+      const placement = (request: CreateThread) =>
+        Effect.suspend(() => {
+          const current = pending.get(request.inputId)
+
+          if (current) {
+            return Deferred.await(current)
+          }
+
+          return Effect.gen(function* () {
+            const done = yield* Deferred.make<CreatedThread, WorkspaceError>()
+
+            pending.set(request.inputId, done)
+
+            return yield* make(request).pipe(
+              Effect.onExit((exit) =>
+                Effect.andThen(
+                  Deferred.done(done, exit),
+                  Effect.sync(() => pending.delete(request.inputId)),
+                ),
+              ),
+            )
+          })
+        })
+
+      const submitFirst = (request: CreateThread, startId?: ThreadId) =>
         Effect.gen(function* () {
           const saved = yield* catalog
             .createdBy(request.inputId)
@@ -295,28 +322,7 @@ export const threadCreationLayer = <E>(
 
           const created: CreatedThread = Option.isSome(saved)
             ? { id: saved.value }
-            : yield* Effect.suspend(() => {
-                const current = pending.get(request.inputId)
-
-                if (current) {
-                  return Deferred.await(current)
-                }
-
-                return Effect.gen(function* () {
-                  const done = yield* Deferred.make<CreatedThread, WorkspaceError>()
-
-                  pending.set(request.inputId, done)
-
-                  return yield* make(request).pipe(
-                    Effect.onExit((exit) =>
-                      Effect.andThen(
-                        Deferred.done(done, exit),
-                        Effect.sync(() => pending.delete(request.inputId)),
-                      ),
-                    ),
-                  )
-                })
-              })
+            : yield* startId === undefined ? placement(request) : make(request, startId)
 
           const { id, mentions } = created
 
@@ -343,7 +349,7 @@ export const threadCreationLayer = <E>(
           return id
         }).pipe(Effect.scoped)
 
-      return ThreadCreation.of({ create })
+      return yield* threadStartup(catalog, execution.changes, submitFirst)
     }),
   )
 }

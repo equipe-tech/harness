@@ -66,7 +66,10 @@ export const workspaceProtocol = (
     ),
   )
 
-export const workspaceHttp = <R extends Rpc.Any>(group: RpcGroup.RpcGroup<R>) =>
+export const workspaceHttp = <R extends Rpc.Any>(
+  group: RpcGroup.RpcGroup<R>,
+  beforeRequest: Effect.Effect<void> = Effect.void,
+) =>
   Layer.effect(
     HttpClient.HttpClient,
     Effect.map(RpcServer.toHttpEffect(group), (serve) =>
@@ -77,7 +80,7 @@ export const workspaceHttp = <R extends Rpc.Any>(group: RpcGroup.RpcGroup<R>) =>
         never
       >(
         Effect.flatMap((request) =>
-          serve.pipe(
+          Effect.andThen(beforeRequest, serve).pipe(
             Effect.provideService(
               HttpServerRequest.HttpServerRequest,
               HttpServerRequest.fromClientRequest(request),

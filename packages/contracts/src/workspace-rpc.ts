@@ -77,6 +77,7 @@ export type PendingQuestion = typeof PendingQuestion.Type
 
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
+  starting: Schema.optionalKey(Schema.Literal(true)),
   project: Schema.NonEmptyString,
   projectName: Schema.NonEmptyString,
   title: Schema.NonEmptyString,
@@ -95,6 +96,12 @@ export type { TimelineEntry, WorkStep } from './thread-timeline.ts'
 
 export const ThreadDetail = Schema.Struct({
   ...ThreadSummary.fields,
+  startup: Schema.optionalKey(
+    Schema.Struct({
+      request: CreateThread,
+      failure: Schema.optionalKey(WorkspaceError.fields.reason),
+    }),
+  ),
   timeline: Schema.Array(TimelineEntry),
   workers: Schema.optionalKey(Schema.Array(ThreadId)),
   runningTools: Schema.optionalKey(Schema.Array(ToolKind)),

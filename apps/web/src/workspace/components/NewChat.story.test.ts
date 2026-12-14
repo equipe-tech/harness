@@ -56,7 +56,10 @@ test('opens the created chat after a model pick while the chat is created', () =
 
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
 
-  story.expectExact(CreateThread).keepPending(CreateThread)
+  story
+    .emitted(NewChatEvents.Submitted({ inputId: InputId.make('input') }))
+    .expectExact(CreateThread)
+    .keepPending(CreateThread)
 
   story.send(
     NewChatMessage.PickedModelSettings({
@@ -226,7 +229,12 @@ const failedCreate = (story: ReturnType<typeof startedChat>, newInputId: string)
 
   const args = story.pending.at(-1)?.command.args
 
-  story.fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+  const inputId = story.model.submitted?.inputId ?? InputId.make(newInputId)
+
+  story
+    .emitted(NewChatEvents.Submitted({ inputId }))
+    .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+    .emitted(NewChatEvents.FailedSubmission({ inputId }))
 
   return args
 }

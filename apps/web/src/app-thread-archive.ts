@@ -4,7 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { listedThread } from './app-queries.ts'
+import { listedThread, startingThread } from './app-queries.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -62,7 +62,7 @@ const settledArchives = (
 const requestedUnarchive = AppDef.update('RequestedUnarchive', ($, { id }) => {
   const archives = startedArchiveChange($.model.archives, id, 'Active')
 
-  if (archives === undefined) {
+  if (startingThread($.queries, id) || archives === undefined) {
     return $.evolve({ threadOptions: false, threadMenu: null })
   }
 

@@ -40,15 +40,17 @@ export const settingsLayer = Layer.mergeAll(
   AnnounceThread.layer,
 )
 
-export const openedSettings = {
-  ...navigated,
-  settings: 'Appearance',
-  settingsProject: null,
-  search: null,
-  panelOpen: false,
-  threadOptions: false,
-  rail: shownRail,
-} as const
+export const openedSettings = ({ chatStart, creating }: AppModel) =>
+  ({
+    chatStart: creating !== null ? chatStart + 1 : chatStart,
+    ...navigated,
+    settings: 'Appearance',
+    settingsProject: null,
+    search: null,
+    panelOpen: false,
+    threadOptions: false,
+    rail: shownRail,
+  }) as const
 
 export const savedPreferences = (previous: Preferences, next: Preferences) => [
   SavePreferences.make(next).pipe(

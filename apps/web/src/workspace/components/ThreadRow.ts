@@ -183,7 +183,7 @@ const listedRow = <M>(
             ? [thread.status === 'Idle' ? time : threadStatus(h, thread.status)]
             : [time, avatar(h, thread)]),
         ),
-      rowActions(h, thread, menu, actions, archiveDisabled),
+      !thread.starting && rowActions(h, thread, menu, actions, archiveDisabled),
       actionFailure(h, failure),
     )
 }

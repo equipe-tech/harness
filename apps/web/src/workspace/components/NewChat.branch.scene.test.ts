@@ -1,13 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { CreateThread as Request, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 
 import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { emptyMessage } from '../message-draft.ts'
 import { ChipEditor } from './ChipEditor.ts'
-import { CreateThread, NewChatNoDeps } from './NewChat.ts'
+import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
 
 const opened = ComboboxEvents.RequestedOpen({ reason: 'trigger-press' })
 
@@ -58,6 +59,12 @@ const composer = () =>
       caret: null,
     })
 
+const submitted = (view: ReturnType<typeof composer>) => {
+  const { inputId } = Schema.decodeUnknownSync(Request)(view.pending.at(-1)?.command.args)
+
+  return inputId
+}
+
 test('only an explicit branch chooser pick overrides automatic naming', () => {
   const view = composer()
     .expect(HtmlLocator.role('textbox'))
@@ -77,8 +84,12 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     base: 'main',
   })
 
+  const automatic = submitted(view)
+
   view
+    .emitted(NewChatEvents.Submitted({ inputId: automatic }))
     .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+    .emitted(NewChatEvents.FailedSubmission({ inputId: automatic }))
     .expectMount(restored)
     .childEmit(Combobox, 'branch', opened)
     .childEmit(Combobox, 'branch', searched('feature/Login'))
@@ -94,8 +105,12 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     name: 'feature/Login',
   })
 
+  const explicit = submitted(view)
+
   view
+    .emitted(NewChatEvents.Submitted({ inputId: explicit }))
     .fail(CreateThread, new WorkspaceError({ reason: 'BranchNameConflict' }))
+    .emitted(NewChatEvents.FailedSubmission({ inputId: explicit }))
     .expectMount(restored)
     .expect(HtmlLocator.role('combobox', { name: 'Choose branch: feature/Login' }))
     .toExist()

@@ -16,6 +16,7 @@ import { activitySlots } from './app-activity.ts'
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
+import { threadStartup } from './app-startup.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
@@ -94,6 +95,7 @@ const optionsControl = (
   { detail: thread, summary }: Parameters<typeof threadTitleBar>[1],
 ) =>
   thread !== undefined &&
+  !thread.starting &&
   thread.coordinator === undefined &&
   threadOptions(h, {
     open: state.threadOptions,
@@ -136,7 +138,7 @@ const sheetHeader = (
       .children(icon(h, 'panel')),
     ...threadTitleBar(h, bar),
     live && optionsControl(h, state, bar),
-    workers && !state.workerPanel.open && workersOpener(h, workerActions),
+    workers && !bar.detail?.starting && !state.workerPanel.open && workersOpener(h, workerActions),
   )
 
 const newChat = (
@@ -148,7 +150,11 @@ const newChat = (
   NewChat(h, {
     key: `new-chat-${start}`,
     props: { project, live: true, models, skillsInSlashMenu },
-    onEmit: { Created: AppMessage.CreatedThread },
+    onEmit: {
+      Submitted: AppMessage.SubmittedChat,
+      FailedSubmission: AppMessage.FailedChatSubmission,
+      Created: AppMessage.CreatedThread,
+    },
     fallback: () =>
       h.div
         .class('workspace-notice')
@@ -240,7 +246,10 @@ export const composerThread = (
     ? undefined
     : openThread(thread, state.selected)
 
-  return detail !== undefined && isLive(workspace) && pendingQuestion(detail) === undefined
+  return detail !== undefined &&
+    !detail.starting &&
+    isLive(workspace) &&
+    pendingQuestion(detail) === undefined
     ? detail
     : undefined
 }
@@ -250,7 +259,12 @@ const imageControls = (
   thread: ThreadDetail | undefined,
   state: AppModel,
 ): ImageControls<typeof AppMessage.Type> | undefined => {
-  if (thread === undefined || !isLive(workspace) || pendingQuestion(thread) !== undefined) {
+  if (
+    thread === undefined ||
+    thread.starting ||
+    !isLive(workspace) ||
+    pendingQuestion(thread) !== undefined
+  ) {
     return undefined
   }
 
@@ -297,6 +311,9 @@ const threadArea = (
   return composer(h, data, controls, slots)
 }
 
+const selectedDraft = ({ selected, drafts }: AppModel) =>
+  selected === null ? blankDraft : (drafts[selected] ?? blankDraft)
+
 const threadView = (
   h: H,
   workspace: WorkspaceResult,
@@ -307,11 +324,14 @@ const threadView = (
   summary: ThreadSummary | undefined,
 ) => {
   const data = openThread(thread, state.selected)
-  const draft = state.selected === null ? undefined : state.drafts[state.selected]
-  const pending = pendingMessage(draft ?? blankDraft, data)
+  const pending = pendingMessage(selectedDraft(state), data)
 
   if (data === undefined) {
     return workspaceNotice(h, workspace, thread, state.selected, pending?.text)
+  }
+
+  if (data.starting) {
+    return threadStartup(h, data, state.startupRetries, pending, isLive(workspace))
   }
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)

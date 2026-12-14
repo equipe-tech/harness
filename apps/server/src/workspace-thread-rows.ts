@@ -1,0 +1,205 @@
+import { lifecycleEvent } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
+import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
+import { firstAcceptedInput } from '@harness/thread-runtime/thread-organization'
+import { Effect, Option, Schema } from 'effect'
+import type { SqlClient } from 'effect/sql'
+import { SqlSchema } from 'effect/sql'
+
+import { savedColumns, savedTables } from './saved-columns.ts'
+import { ThreadRow, ThreadStart } from './workspace-thread-summary.ts'
+import { unavailable } from './workspace-unavailable.ts'
+
+export const EventRow = Schema.Struct({
+  sequence: ThreadSequence,
+  recordedAt: RecordedAt,
+  data: Schema.fromJsonString(StoredThreadEventData),
+})
+
+const SavedThread = Schema.Struct({
+  ...ThreadRow.fields,
+  speed: Schema.NonEmptyString,
+  account: Schema.NullOr(Schema.String),
+  systemPrompt: Schema.NullOr(Schema.String),
+})
+
+const ActivityRow = Schema.Struct({
+  ...ThreadRow.fields,
+  lastActivityAt: RecordedAt,
+  lifecycle: Schema.String,
+})
+
+const SavedRevision = Schema.Struct({
+  sequence: Schema.Natural,
+  readSequence: Schema.Natural,
+  model: Schema.NullOr(Schema.String),
+  thinking: Schema.NullOr(Schema.String),
+  speed: Schema.NullOr(Schema.String),
+  account: Schema.NullOr(Schema.String),
+  archivedAt: Schema.NullOr(Schema.Natural),
+  savedTitle: Schema.NullOr(Schema.String),
+  pinnedAt: Schema.NullOr(Schema.Natural),
+  projectName: Schema.NullOr(Schema.String),
+})
+
+export type SavedRevision = typeof SavedRevision.Type
+
+const threadQueries = (
+  sql: SqlClient.SqlClient,
+  tables: Effect.Success<ReturnType<typeof savedTables>>,
+) => {
+  const columns = savedColumns(sql, tables)
+
+  const { project, projectName, readSequence, coordinator, account, archivedAt, recordedAt } =
+    columns
+
+  const lastSequence = tables.events
+    ? sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = t.id)`
+    : sql`0`
+
+  const derivedTitle = tables.events
+    ? sql`(SELECT text FROM (${firstAcceptedInput(sql, sql`t.id`)}))`
+    : sql`NULL`
+
+  const title = sql`COALESCE(${columns.savedTitle}, ${derivedTitle})`
+
+  const threadFields = sql`
+    t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
+    ${readSequence} AS readSequence, ${coordinator} AS coordinator, ${archivedAt} AS archivedAt,
+    ${columns.pinnedAt} AS pinnedAt
+  `
+
+  const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
+  const lifecycle = lifecycleEvent(sql)
+
+  const lifecycleTable = tables.lifecycleIndex
+    ? sql`thread_events INDEXED BY thread_events_lifecycle`
+    : sql`thread_events`
+
+  const latestLifecycle = sql`
+    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = t.id AND ${lifecycle}
+    ORDER BY sequence DESC LIMIT 1
+  `
+
+  const previousRunEnd = sql`
+    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = t.id AND sequence < (${latestLifecycle})
+      AND ${lifecycle} AND ${tag} IN ('RunEnded', 'RunCancelled')
+    ORDER BY sequence DESC LIMIT 1
+  `
+
+  const activityFields = tables.events
+    ? sql`
+    (SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
+      THEN ${recordedAt} END FROM thread_events WHERE thread_id = t.id ORDER BY sequence DESC LIMIT 1) AS lastActivityAt,
+    (SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', eventTime, 'data', payload))
+      FROM (
+        SELECT sequence, ${recordedAt} AS eventTime, payload FROM ${lifecycleTable}
+        WHERE thread_id = t.id AND sequence > COALESCE((${previousRunEnd}), 0) AND ${lifecycle}
+        ORDER BY sequence
+      )) AS lifecycle
+  `
+    : sql`NULL AS lastActivityAt, '[]' AS lifecycle`
+
+  const starts = SqlSchema.findAll({
+    Request: Schema.UndefinedOr(ThreadId),
+    Result: ThreadStart,
+    execute: (id) => sql`
+      SELECT s.id, s.request, s.started_at AS startedAt, s.failure,
+        ${columns.start.projectName} AS projectName
+      FROM thread_starts s WHERE ${id === undefined ? columns.start.listed : sql`s.id = ${id}`}
+    `,
+  })
+
+  const submitted = tables.starts
+    ? sql`NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)`
+    : sql`1`
+
+  const list = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ActivityRow,
+    execute: () =>
+      sql`SELECT ${threadFields}, ${activityFields} FROM threads t WHERE ${columns.listed} AND ${submitted}
+        ORDER BY ${project}, t.id`,
+  })
+
+  const findActivity = SqlSchema.findOne({
+    Request: ThreadId,
+    Result: ActivityRow,
+    execute: (id) =>
+      sql`SELECT ${threadFields}, ${activityFields} FROM threads t WHERE t.id = ${id}`,
+  })
+
+  const find = SqlSchema.findOneOption({
+    Request: ThreadId,
+    Result: SavedThread,
+    execute: (id) => sql`SELECT ${threadFields}, t.speed, ${account} AS account,
+      t.system_prompt AS systemPrompt FROM threads t WHERE t.id = ${id}`,
+  })
+
+  const revision = SqlSchema.findOneOption({
+    Request: ThreadId,
+    Result: Schema.Struct({ ...SavedRevision.fields, cwd: ThreadRow.fields.cwd }),
+    execute: (id) =>
+      sql`SELECT ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.cwd, t.model, t.thinking,
+        t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
+        ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
+        ${projectName} AS projectName
+        FROM threads t WHERE t.id = ${id}`,
+  })
+
+  const events = SqlSchema.findAll({
+    Request: ThreadId,
+    Result: EventRow,
+    execute: (id) => sql`
+      SELECT sequence, ${recordedAt} AS recordedAt, payload AS data
+      FROM thread_events WHERE thread_id = ${id} ORDER BY sequence
+    `,
+  })
+
+  return { starts, list, findActivity, find, revision, events }
+}
+
+export const workspaceThreadRows = (sql: SqlClient.SqlClient) => {
+  const snapshot = <A, E>(
+    read: (
+      tables: Effect.Success<ReturnType<typeof savedTables>>,
+      queries: ReturnType<typeof threadQueries>,
+    ) => Effect.Effect<A, E>,
+  ) =>
+    savedTables(sql).pipe(
+      Effect.flatMap((tables) => read(tables, threadQueries(sql, tables))),
+      sql.withTransaction,
+      Effect.mapError(unavailable),
+    )
+
+  const lookup = <A, E>(
+    id: ThreadId,
+    select: (queries: ReturnType<typeof threadQueries>) => Effect.Effect<Option.Option<A>, E>,
+  ) =>
+    snapshot((tables, queries) =>
+      Effect.gen(function* () {
+        const start = tables.starts ? (yield* queries.starts(id))[0] : undefined
+
+        if (start !== undefined) {
+          return { start }
+        }
+
+        const row = tables.threads ? yield* select(queries) : Option.none<A>()
+
+        return { row, events: tables.events ? queries.events : undefined }
+      }),
+    )
+
+  return {
+    list: snapshot((tables, queries) =>
+      Effect.gen(function* () {
+        const starts = tables.starts ? yield* queries.starts(undefined) : []
+        const rows = tables.threads ? yield* queries.list(undefined) : []
+
+        return { starts, rows, findActivity: queries.findActivity }
+      }),
+    ),
+    find: (id: ThreadId) => lookup(id, (queries) => queries.find(id)),
+    revision: (id: ThreadId) => lookup(id, (queries) => queries.revision(id)),
+  }
+}

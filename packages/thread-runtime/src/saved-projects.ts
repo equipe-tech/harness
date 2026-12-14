@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { onFindError, onUpdateError, ThreadCatalogError } from './thread-catalog-error.ts'
-import { storedThreadSettings } from './thread-settings.ts'
+import { storedThreadSettings, ThreadSettingsOpenRun } from './thread-settings.ts'
 
 export type SavedProject = { readonly path: string; readonly name: string | null }
 
@@ -60,6 +60,14 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
       sql
         .withTransaction(
           Effect.gen(function* () {
+            const starting = yield* sql`
+              SELECT 1 FROM thread_starts WHERE failure IS NULL AND json_extract(request, '$.project') = ${path} LIMIT 1
+            `
+
+            if (starting.length > 0) {
+              return yield* new ThreadSettingsOpenRun()
+            }
+
             const threads = yield* sql<{ readonly id: ThreadId }>`
               SELECT id FROM threads WHERE COALESCE(project, cwd) = ${path} ORDER BY id
             `

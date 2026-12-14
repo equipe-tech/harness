@@ -4,7 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
-import { liveSidebar, selectedId } from './app-queries.ts'
+import { liveSidebar, selectedId, startingThread } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import { editedRename, renamedTo, startedRename } from './workspace/inline-rename.ts'
 import { startedThreadChange } from './workspace/thread-changes.ts'
@@ -20,7 +20,7 @@ import {
 import type { ThreadAction } from './workspace/thread-organization.ts'
 
 const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open }) => {
-  if (!open) {
+  if (!open || startingThread($.queries, id)) {
     return $.evolve({ threadMenu: (menu) => (menu?.id === id ? null : menu) })
   }
 
@@ -59,7 +59,7 @@ const sidebarThread = ($: Update, id: string) => {
   const selected = selectedId(workspace, $.model, $.props.selected) ?? null
 
   return liveSidebar(workspace.value, thread, selected, $.model.threadChanges).threads.find(
-    (entry) => entry.id === id && entry.coordinator === undefined,
+    (entry) => entry.id === id && !entry.starting && entry.coordinator === undefined,
   )
 }
 
