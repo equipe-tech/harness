@@ -139,6 +139,8 @@ Electron first claims the profile for the canonical database path. Only the prim
 
 The [Electron main process](../../apps/desktop/src/main.ts) reads the link and private socket path from standard input. Before opening the pairing page it binds Chromium to a [single-destination proxy](../../apps/desktop/src/workspace-proxy.ts). The renderer sees the same loopback origin and uses the same HTTP and WebSocket authentication as the browser, but each connection goes to the verified Unix socket, never the server's TCP port. Reusing that port after shutdown does not receive desktop traffic. See [ADR-0061](adr/0061-open-the-web-app-in-electron.md).
 
+On a later launch the secondary Electron process exits without touching server ownership. The primary window comes forward. If it uses a separately started server, its original launcher checks ownership and pairing again. The window keeps its current page when the socket and origin are unchanged. A replacement server gets a new socket binding and the same window loads its one-time pairing link.
+
 ### A browser run
 
 Both composers upload images through `UploadAttachment` as the user adds them. Send waits for all uploads and requires text or at least one image. The browser sends the exact text and reuses the last input ID only for an unchanged request. Optimistic messages are local to the browser, not part of thread history.

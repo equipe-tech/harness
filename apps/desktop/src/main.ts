@@ -1,27 +1,26 @@
-import { Schema } from 'effect'
+import { Schema, Stream } from 'effect'
 import { app, BrowserWindow, dialog, shell } from 'electron'
 
 import { destination, pairingUrl } from './navigation.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
 
 const readConnection = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ link: Schema.String, socket: Schema.NonEmptyString })),
+  Schema.fromJsonString(
+    Schema.Struct({ link: Schema.String, socket: Schema.NonEmptyString, owned: Schema.Boolean }),
+  ),
 )
 
-const readLink = async () => {
-  let text = ''
-
-  for await (const chunk of process.stdin.setEncoding('utf8')) {
-    text += chunk
-  }
-
-  return readConnection(text)
+type Workspace = {
+  readonly origin: string
+  readonly socket: string
+  readonly owned: boolean
+  readonly close: () => void
 }
 
 const permitted = (permission: string) =>
   permission === 'notifications' || permission === 'clipboard-sanitized-write'
 
-const openWindow = async (link: URL, socket: string) => {
+const openWindow = () => {
   const window = new BrowserWindow({
     title: 'Harness',
     width: 1280,
@@ -33,11 +32,14 @@ const openWindow = async (link: URL, socket: string) => {
   })
 
   const contents = window.webContents
-  const trusted = (url: string) => destination(link.origin, url) === 'Workspace'
+  let active: Workspace | undefined
 
-  const closeProxy = await bindWorkspace(contents.session, link, socket)
+  const targetOf = (url: string) =>
+    active === undefined ? 'Blocked' : destination(active.origin, url)
 
-  window.once('closed', closeProxy)
+  const trusted = (url: string) => targetOf(url) === 'Workspace'
+
+  window.once('closed', () => active?.close())
 
   contents.session.setPermissionCheckHandler(
     (_sender, permission, origin) => trusted(origin) && permitted(permission),
@@ -60,7 +62,7 @@ const openWindow = async (link: URL, socket: string) => {
   })
 
   contents.setWindowOpenHandler(({ url }) => {
-    const target = destination(link.origin, url)
+    const target = targetOf(url)
 
     if (target !== 'Blocked') {
       const opening = target === 'Workspace' ? window.loadURL(url) : shell.openExternal(url)
@@ -77,11 +79,41 @@ const openWindow = async (link: URL, socket: string) => {
     }
 
     window.show()
+
+    if (active && !active.owned) {
+      process.stdout.write('connect\n')
+    }
   })
 
   window.once('ready-to-show', () => window.show())
 
-  await window.loadURL(link.href)
+  return async (line: string) => {
+    const connection = readConnection(line)
+    const link = pairingUrl(connection.link)
+
+    if (!link) {
+      throw new Error('Invalid desktop pairing link')
+    }
+
+    const { origin } = link
+    const { socket, owned } = connection
+
+    if (
+      active?.socket === socket &&
+      active.origin === origin &&
+      contents.getURL() !== `${origin}/locked`
+    ) {
+      return
+    }
+
+    const close = await bindWorkspace(contents.session, link, socket)
+
+    active?.close()
+
+    active = { origin, socket, owned, close }
+
+    await window.loadURL(link.href)
+  }
 }
 
 app.on('window-all-closed', () => app.quit())
@@ -93,19 +125,20 @@ const start = async () => {
     return
   }
 
+  const connect = openWindow()
+
+  const input = Stream.fromAsyncIterable(
+    process.stdin,
+    () => new Error('Desktop pipe closed'),
+  ).pipe(Stream.decodeText(), Stream.splitLines, Stream.toAsyncIterable)
+
   process.stdout.write('connect\n')
 
-  const connection = await readLink()
-
-  const link = pairingUrl(connection.link)
-
-  if (link === undefined) {
-    app.exit(1)
-
-    return
+  for await (const line of input) {
+    await connect(line)
   }
 
-  await openWindow(link, connection.socket)
+  app.quit()
 }
 
 app.once('ready', () => {

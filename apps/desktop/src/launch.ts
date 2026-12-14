@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { BunRuntime, BunServices } from '@effect/platform-bun'
 import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
-import type { Cause } from 'effect'
 import { Console, Effect, Queue, Redacted, Schema, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import electron from 'electron'
@@ -27,7 +26,7 @@ const launch = Effect.gen(function* () {
   const profile = new Bun.CryptoHasher('sha256').update(database).digest('hex')
   const directory = join(homedir(), '.harness', 'desktop', profile)
 
-  const input = yield* Queue.unbounded<string, Cause.Done>()
+  const input = yield* Queue.unbounded<string>()
 
   const child = yield* spawner.spawn(
     ChildProcess.make(executable, [desktop, `--user-data-dir=${directory}`], {
@@ -38,9 +37,8 @@ const launch = Effect.gen(function* () {
     }),
   )
 
-  const send = (link: Redacted.Redacted<string>, socket: string) =>
-    Queue.offer(input, JSON.stringify({ link: Redacted.value(link), socket })).pipe(
-      Effect.andThen(Queue.end(input)),
+  const send = (link: Redacted.Redacted<string>, socket: string, owned: boolean) =>
+    Queue.offer(input, `${JSON.stringify({ link: Redacted.value(link), socket, owned })}\n`).pipe(
       Effect.asVoid,
     )
 
@@ -48,14 +46,14 @@ const launch = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* Console.log(`Harness: ${url} (stops when you quit the desktop app)`)
 
-      yield* send(link, socket)
+      yield* send(link, socket, true)
 
       return yield* Effect.never
     }),
   ).pipe(
     Effect.catchIf(
       (error) => error._tag === 'ServerOwnershipError' && error.reason === 'Owned',
-      () => Effect.flatMap(attach, ({ link, socket }) => send(link, socket)),
+      () => Effect.flatMap(attach, ({ link, socket }) => send(link, socket, false)),
     ),
   )
 

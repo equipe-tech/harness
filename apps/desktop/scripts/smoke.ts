@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { Effect, FileSystem, Schema } from 'effect'
+import { Effect, FileSystem, Schema, Stream } from 'effect'
 import electron from 'electron'
 
 const executable = Schema.decodeUnknownSync(Schema.NonEmptyString)(electron)
@@ -12,17 +12,21 @@ const page = `<script>
     const session = await response.text()
     const live = new WebSocket('ws://' + location.host + '/live')
     live.onopen = () => live.send(session)
+    live.onclose = () => fetch('/retry', { headers: { Authorization: session } })
   })
 </script>`
 
 const workspace = (socket: string, code: string) =>
   Effect.gen(function* () {
     const result = Promise.withResolvers<void>()
+    let contacts = 0
 
     const port = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
       fetch() {
+        contacts += 1
+
         result.reject(new Error('Desktop contacted the unverified TCP listener'))
 
         return new Response(null, { status: 403 })
@@ -65,12 +69,18 @@ const workspace = (socket: string, code: string) =>
 
     const link = new URL(`/pair#token=${code}`, port.url).href
 
-    return { message: JSON.stringify({ link, socket }), ready: result.promise, server }
+    return {
+      message: JSON.stringify({ link, socket, owned: false }),
+      ready: result.promise,
+      server,
+      contacts: () => contacts,
+    }
   })
 
 const smoke = Effect.gen(function* () {
   const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: 'ed-' })
   const first = yield* workspace(join(directory, 'first.sock'), 'first')
+  const second = yield* workspace(join(directory, 'second.sock'), 'second')
   const command = [executable, join(import.meta.dir, '..'), `--user-data-dir=${directory}`]
   const primary = Bun.spawn(command, { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' })
 
@@ -83,17 +93,50 @@ const smoke = Effect.gen(function* () {
   )
 
   yield* Effect.tryPromise(async () => {
-    const signals = primary.stdout.pipeThrough(new TextDecoderStream()).getReader()
+    const lines = Stream.fromAsyncIterable(primary.stdout, () => new Error('Window closed')).pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line === 'connect'),
+      Stream.toAsyncIterable,
+    )
 
-    if (!(await signals.read()).value?.includes('connect')) {
-      throw new Error('Electron did not request a workspace')
+    const signals = lines[Symbol.asyncIterator]()
+
+    const pair = async (connection: typeof first) => {
+      if ((await signals.next()).done) {
+        throw new Error('The primary instance exited before requesting a workspace')
+      }
+
+      await primary.stdin.write(`${connection.message}\n`)
+
+      await primary.stdin.flush()
+
+      await connection.ready
     }
 
-    await primary.stdin.write(first.message)
+    await pair(first)
 
-    await primary.stdin.end()
+    await first.server.stop(true)
 
-    await first.ready
+    const relaunch = Bun.spawn(command, {
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'inherit',
+      timeout: 15_000,
+      killSignal: 'SIGKILL',
+    })
+
+    const output = await new Response(relaunch.stdout).text()
+
+    if ((await relaunch.exited) !== 0 || output.includes('connect')) {
+      throw new Error('The second instance tried to take ownership')
+    }
+
+    await pair(second)
+
+    if (first.contacts() + second.contacts() !== 0) {
+      throw new Error('A desktop request escaped the private socket')
+    }
   })
 })
 

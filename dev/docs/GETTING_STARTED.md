@@ -72,7 +72,7 @@ From the checkout, run:
 bun run desktop
 ```
 
-The first launch downloads Electron. The desktop window shows the same workspace as the browser and signs in automatically. Run the command again to bring the existing window forward.
+The first launch downloads Electron. The desktop window shows the same workspace as the browser and signs in automatically. Run the command again to bring the existing window forward. If a separately started server changed ports, the window pairs with the new server.
 
 - If a server already owns the selected database, the desktop app connects to it. Closing the window leaves that server and its runs active.
 - Otherwise the command starts the server in the current shell environment. Closing the window stops that server and interrupts its runs, including runs started from other clients. To keep work running after you quit, start `harness server` in another terminal **before** opening the desktop app.
