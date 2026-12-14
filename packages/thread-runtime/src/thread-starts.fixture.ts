@@ -1,0 +1,31 @@
+import { join } from 'node:path'
+
+import { BunFileSystem } from '@effect/platform-bun'
+import { InputId } from '@harness/contracts/ids'
+import { Effect, FileSystem, Layer } from 'effect'
+
+import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
+
+export const startProject = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped()
+  const context = yield* Layer.build(threadCatalogLayer(join(directory, 'threads.sqlite')))
+  const catalog = yield* ThreadCatalog.pipe(Effect.provide(context))
+  const project = '/project'
+  const origin = InputId.make('first-input')
+  const settings = { project, model: 'fixture', thinking: 'low', speed: 'standard' }
+
+  yield* catalog.addProject(project)
+
+  const reserve = catalog.starts
+    .reserve({
+      ...settings,
+      inputId: origin,
+      background: true,
+      text: 'Start',
+      checkout: { _tag: 'Current' },
+    })
+    .pipe(Effect.filterOrFail((result) => result._tag === 'Start'))
+
+  return { catalog, reserve, thread: { ...settings, cwd: project, origin, systemPrompt: '' } }
+}).pipe(Effect.provide(BunFileSystem.layer))
