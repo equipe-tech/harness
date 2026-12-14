@@ -64,8 +64,8 @@ export const localServer = Effect.gen(function* () {
   return { url, socket, authorization, http }
 })
 
-export const requestPairingLink = Effect.gen(function* () {
-  const { url, http } = yield* localServer
+export const requestPairing = Effect.gen(function* () {
+  const { url, http, socket } = yield* localServer
 
   const link = yield* HttpClient.post(new URL('/pairing', url)).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -77,7 +77,7 @@ export const requestPairingLink = Effect.gen(function* () {
     return yield* new ServerNotRunning()
   }
 
-  return Redacted.make(link)
+  return { link: Redacted.make(link), socket }
 }).pipe(
   Effect.mapError((error) =>
     error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),

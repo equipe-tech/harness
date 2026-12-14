@@ -2,11 +2,13 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { BunRuntime, BunServices } from '@effect/platform-bun'
-import { localDatabase, requestPairingLink } from '@harness/server/local-connection'
+import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
 import { Console, Effect, Redacted, Schema, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import electron from 'electron'
+
+import { attach } from './attach.ts'
 
 const executable = Schema.decodeUnknownSync(Schema.NonEmptyString)(electron)
 const desktop = join(import.meta.dir, '..')
@@ -48,7 +50,9 @@ const launch = Effect.gen(function* () {
     ),
   ).pipe(
     Effect.catchTag('ServerOwnershipError', (error) =>
-      error.reason === 'Owned' ? Effect.flatMap(requestPairingLink, open) : fail(error.message),
+      error.reason === 'Owned'
+        ? Effect.flatMap(attach, ({ link }) => open(link))
+        : fail(error.message),
     ),
     Effect.catchTags({
       UntrustedServerFile: (error) => fail(error.message),

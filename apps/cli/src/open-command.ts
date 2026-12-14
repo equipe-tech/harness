@@ -1,4 +1,4 @@
-import { requestPairingLink } from '@harness/server/local-connection'
+import { requestPairing } from '@harness/server/local-connection'
 import { Console, Effect, Redacted } from 'effect'
 import { Command } from 'effect/cli'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
@@ -24,7 +24,7 @@ const openInBrowser = (link: string) =>
 
 export const openCommand = Command.make('open', {}, () =>
   Effect.gen(function* () {
-    const link = Redacted.value(yield* requestPairingLink)
+    const link = Redacted.value((yield* requestPairing).link)
 
     if (!(yield* openInBrowser(link))) {
       yield* Console.log(link)
