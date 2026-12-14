@@ -16,7 +16,7 @@ import type {
 } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
-import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
+import { Clock, Context, Effect, FileSystem, Iterable, Layer, Option } from 'effect'
 
 import { localBranches, readCheckout } from './git-checkout.ts'
 import { expandPath, shownPath } from './home-paths.ts'
@@ -96,26 +96,29 @@ export const localProjectFolders = (
             .pipe(Effect.orElseSucceed(() => []))
 
           const candidates = entries
+            .filter(
+              ({ type }) => type === 'Directory' || type === 'SymbolicLink' || type === 'Unknown',
+            )
             .filter(({ name }) => prefix.startsWith('.') || !name.startsWith('.'))
             .filter(({ name }) => name.toLowerCase().startsWith(prefix))
-
-          const unresolved = candidates.filter(
-            ({ type }) => type === 'SymbolicLink' || type === 'Unknown',
-          )
-
-          const resolvedDirectories = new Set(
-            yield* Effect.filter(
-              unresolved,
-              ({ name }) => directory(join(target.directory, name)),
-              { concurrency: 16 },
-            ),
-          )
-
-          const folders = candidates
-            .filter((entry) => entry.type === 'Directory' || resolvedDirectories.has(entry))
             .map(({ name }) => name)
             .sort((left, right) => left.localeCompare(right))
-            .slice(0, folderLimit)
+
+          const folders: Array<string> = []
+
+          for (const batch of Iterable.chunksOf(candidates, folderLimit)) {
+            const valid = yield* Effect.filter(
+              batch,
+              (name) => directory(join(target.directory, name)),
+              { concurrency: 16 },
+            )
+
+            folders.push(...valid.slice(0, folderLimit - folders.length))
+
+            if (folders.length === folderLimit) {
+              break
+            }
+          }
 
           return yield* Effect.forEach(
             folders,

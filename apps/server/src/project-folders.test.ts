@@ -7,6 +7,50 @@ import { Effect, FileSystem, Layer } from 'effect'
 
 import { localProjectFolders, ProjectFolders } from './project-folders.ts'
 
+test('skips vanished and replaced folders and fills their places with later matches', async () => {
+  const stable = Array.from({ length: 99 }, (_, index) => `project-${100 + index}`)
+
+  const names = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-folders-' })
+    const root = join(home, 'projects')
+
+    yield* fs.makeDirectory(root)
+
+    for (const name of ['deleted', 'file', ...stable, 'remaining', 'truncated']) {
+      yield* fs.makeDirectory(join(root, name))
+    }
+
+    const files = Layer.succeed(FileSystem.FileSystem, {
+      ...fs,
+      readDirectoryEntries: (path) =>
+        Effect.gen(function* () {
+          const entries = yield* fs.readDirectoryEntries(path)
+
+          yield* fs.remove(join(root, 'deleted'))
+
+          yield* fs.remove(join(root, 'file'))
+
+          yield* fs.writeFileString(join(root, 'file'), 'not a directory')
+
+          return entries
+        }),
+    })
+
+    const folders = localProjectFolders([], Effect.succeed([]), home).pipe(
+      Layer.provide([threadCatalogLayer(join(home, 'threads.sqlite')), files]),
+    )
+
+    const rows = yield* ProjectFolders.use((service) => service.browse('~/projects/')).pipe(
+      Effect.provide(folders),
+    )
+
+    return rows.map(({ name }) => name)
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(names).toEqual([...stable, 'remaining'])
+})
+
 test('keeps the default folder across restarts and rejects a path that is not a folder', async () => {
   const result = await Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
