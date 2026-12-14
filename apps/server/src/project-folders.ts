@@ -16,7 +16,7 @@ import type {
 } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { newThreadDefaults } from '@harness/thread-runtime/thread-settings'
-import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
+import { Clock, Context, Effect, FileSystem, Iterable, Layer, Option } from 'effect'
 
 import { localBranches, readCheckout } from './git-checkout.ts'
 import { expandPath, shownPath } from './home-paths.ts'
@@ -91,31 +91,48 @@ export const localProjectFolders = (
           const prefix = target.prefix.toLowerCase()
           const added = new Set(yield* projects)
 
-          const names = yield* fs
-            .readDirectory(target.directory)
-            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+          const entries = yield* fs
+            .readDirectoryEntries(target.directory)
+            .pipe(Effect.orElseSucceed(() => []))
 
-          const candidates = names
-            .filter((name) => prefix.startsWith('.') || !name.startsWith('.'))
-            .filter((name) => name.toLowerCase().startsWith(prefix))
+          const candidates = entries
+            .filter(
+              ({ type }) => type === 'Directory' || type === 'SymbolicLink' || type === 'Unknown',
+            )
+            .filter(({ name }) => prefix.startsWith('.') || !name.startsWith('.'))
+            .filter(({ name }) => name.toLowerCase().startsWith(prefix))
+            .map(({ name }) => name)
             .sort((left, right) => left.localeCompare(right))
 
-          const folders = yield* Effect.filter(
-            candidates.map((name) => join(target.directory, name)),
-            directory,
-            { concurrency: 16 },
-          )
+          const folders: Array<string> = []
+
+          for (const batch of Iterable.chunksOf(candidates, folderLimit)) {
+            const valid = yield* Effect.filter(
+              batch,
+              (name) => directory(join(target.directory, name)),
+              { concurrency: 16 },
+            )
+
+            folders.push(...valid.slice(0, folderLimit - folders.length))
+
+            if (folders.length === folderLimit) {
+              break
+            }
+          }
 
           return yield* Effect.forEach(
-            folders.slice(0, folderLimit),
-            (path) =>
-              Effect.map(readCheckout(path), ({ git, branch }) => ({
-                name: basename(path),
+            folders,
+            (name) => {
+              const path = join(target.directory, name)
+
+              return Effect.map(readCheckout(path), ({ git, branch }) => ({
+                name,
                 path,
                 git,
                 branch,
                 added: added.has(path),
-              })),
+              }))
+            },
             { concurrency: 16 },
           )
         })

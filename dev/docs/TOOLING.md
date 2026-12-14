@@ -85,3 +85,15 @@ It runs the gitleaks CLI from a checksum-verified release, so it needs no licens
 [`repos.json`](../../repos.json) pins read-only reference checkouts by commit.
 `bun run repos:sync` runs [`agent-repos.ts`](../scripts/agent-repos.ts), which clones each reference into `repos/` or moves it to the pinned commit.
 The script refuses to move a checkout with local changes or a different origin.
+
+## Desktop packaging
+
+Run a local rehearsal on macOS or Linux on the target architecture with Node from `.node-version` and the workspace Bun toolchain. Replace `arm64` with `x64` on Intel or AMD.
+
+```bash
+bun run --cwd apps/desktop bundle
+bun run --cwd apps/desktop package 0.1.0 arm64 unsigned
+bun apps/desktop/scripts/smoke-package.ts 0.1.0
+```
+
+The package script recreates `apps/desktop/dist/out`. The smoke check uses a disposable home, validates the update provider, runtime and search binary, and opens the packaged workspace without contacting the update service. Use `xvfb-run -a` for a headless Linux runner. The [release runbook](runbooks/publish-desktop.md) covers signed builds and distribution.

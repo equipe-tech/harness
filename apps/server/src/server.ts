@@ -37,10 +37,9 @@ import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
+import { browserClient, web } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import type { WorkspaceReader } from './workspace.ts'
-
-const web = new URL('../../web/', import.meta.url)
 
 const headers = {
   'Cache-Control': 'no-store',
@@ -54,23 +53,6 @@ const fileResponse = (path: string) =>
   Effect.sync(() => HttpServerResponse.fromWeb(new Response(Bun.file(new URL(path, web)))))
 
 const denied = (status: 401 | 403) => HttpServerResponse.empty({ status, headers })
-
-const browserBundle = (entry: 'main' | 'dither-worker') =>
-  Bun.build({
-    entrypoints: [Bun.fileURLToPath(new URL(`src/${entry}.ts`, web))],
-    target: 'browser',
-    splitting: entry === 'main',
-    naming: { chunk: 'chunks/[hash].[ext]' },
-    minify: true,
-  })
-
-const browserClient = Effect.promise(async () => {
-  const bundles = await Promise.all([browserBundle('main'), browserBundle('dither-worker')])
-
-  return new Map(
-    bundles.flatMap(({ outputs }) => outputs.map((file) => [file.path, file] as const)),
-  )
-})
 
 const sessionPath = '/session'
 

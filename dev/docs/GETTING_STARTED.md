@@ -66,6 +66,10 @@ Press Ctrl-C once to cancel the run. Press Ctrl-C again to exit without waiting 
 
 ## Open the desktop app
 
+For an installed build on macOS or Linux, choose the [installer for your processor](../../README.md#desktop) from the [latest stable release](https://github.com/equipe-tech/harness/releases/latest). The installers include Electron, Bun, the web app, server and ripgrep. Provider sign-in and external tools such as Git, GitHub CLI and Claude Code are separate.
+
+The installed app checks for updates after launch, hourly and on resume. It downloads newer stable releases in the background. **Later** defers installation until you choose **Help > Check for Updates** or reopen the app. **Restart and Update** interrupts runs on a desktop-owned server. Wait for them to finish first. Run AppImages directly rather than from an extracted directory. Debian packages can request administrator approval.
+
 From the checkout, run:
 
 ```bash
