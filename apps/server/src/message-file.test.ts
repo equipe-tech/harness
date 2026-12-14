@@ -226,6 +226,8 @@ test('opens Desktop exports only for a saved reply that covers their creation an
 
       yield* fs.makeDirectory(folder, { recursive: true })
 
+      const homeThread = yield* threads.create({ ...selection, cwd: home, systemPrompt: '' })
+
       yield* Effect.all([
         fs.writeFileString(archive, 'PK'),
         fs.writeFileString(image, 'png'),
@@ -253,11 +255,15 @@ test('opens Desktop exports only for a saved reply that covers their creation an
 
         yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make('first') })
 
+        yield* store.append(homeThread, { _tag: 'RunEnded', runId: RunId.make('first') })
+
         yield* TestClock.setTime(4_000_000_000_000)
 
         yield* store.append(id, reply)
 
         yield* store.append(other, reply)
+
+        yield* store.append(homeThread, reply)
       }).pipe(Effect.provide(TestClock.layer()))
 
       const denied = (path: string, thread = id) =>
@@ -274,6 +280,9 @@ test('opens Desktop exports only for a saved reply that covers their creation an
       return {
         preview,
         download: yield* files.getMessageFile(id, archive),
+        homeDownload: yield* files.getMessageFile(homeThread, archive),
+        homePrivate: yield* denied(outside, homeThread),
+        homeUnlisted: yield* denied(unlisted, homeThread),
         preexisting: yield* denied(archive, other),
         edited: yield* denied(image),
         unlisted: yield* denied(unlisted),
@@ -285,6 +294,9 @@ test('opens Desktop exports only for a saved reply that covers their creation an
   expect(result).toEqual({
     preview: { name: 'print.png', mediaType: 'image/png', base64: 'cG5n' },
     download: { name: 'all.zip', mediaType: 'application/zip', base64: 'UEs=' },
+    homeDownload: { name: 'all.zip', mediaType: 'application/zip', base64: 'UEs=' },
+    homePrivate: 'NotFound',
+    homeUnlisted: 'NotFound',
     preexisting: 'NotFound',
     edited: 'NotFound',
     unlisted: 'NotFound',

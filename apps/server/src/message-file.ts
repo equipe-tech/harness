@@ -116,11 +116,19 @@ const referencedReport = (database: string, id: ThreadId, path: string, desktop:
 const publicFile = (database: string, root: string, target: string) =>
   isAbsolute(root) &&
   dirname(root) !== root &&
-  root !== homedir() &&
   !target.startsWith(physicalPath(database)) &&
   !relative(root, target).split(sep).some(privateSegment)
 
-type ReportRoots = { readonly desktop: string; readonly temporary: ReadonlyArray<string> }
+type ReportRoots = {
+  readonly home: string
+  readonly desktop: string
+  readonly temporary: ReadonlyArray<string>
+}
+
+const localRoot = (roots: ReportRoots, directory: string) =>
+  directory !== roots.home &&
+  dirname(directory) !== directory &&
+  !roots.temporary.includes(directory)
 
 const allowedPath = (
   database: string,
@@ -136,13 +144,13 @@ const allowedPath = (
 
     const directory = physicalPath(resolve(cwd))
     const target = physicalPath(resolve(cwd, path))
-    const local = within(directory, target) && !roots.temporary.includes(directory)
+    const local = localRoot(roots, directory) && within(directory, target)
 
     const root = local
       ? directory
       : [roots.desktop, ...roots.temporary].find((candidate) => within(candidate, target))
 
-    if (root === undefined || !publicFile(database, root, target)) {
+    if (root === undefined || root === roots.home || !publicFile(database, root, target)) {
       return yield* denied()
     }
 
@@ -244,6 +252,7 @@ export const makeMessageFiles = (
     const reclaim = yield* WorktreeReclaim
 
     const roots = {
+      home: physicalPath(resolve(home)),
       desktop: physicalPath(resolve(home, 'Desktop')),
       temporary: (platform() === 'win32' ? [tmpdir()] : [tmpdir(), '/tmp']).map((root) =>
         physicalPath(resolve(root)),
