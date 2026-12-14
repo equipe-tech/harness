@@ -6,6 +6,7 @@ import { Background, defaultBackground } from './background.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
 import { defaultThemes, selectedTheme, ThemeLibrary } from './theme-library.ts'
+import { defaultUsage, UsagePreferences } from './usage-preferences.ts'
 
 export const Theme = Schema.Literals(['System', 'Light', 'Dark'])
 
@@ -35,6 +36,7 @@ export const Preferences = Schema.Struct({
   systemNotifications: Schema.Boolean,
   completionSound: CompletionSound,
   background: Background.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultBackground))),
+  usage: UsagePreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultUsage))),
   models: ModelPreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(noModelPreferences))),
   skillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   escapeStopsRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
@@ -51,6 +53,7 @@ export const defaultPreferences: Preferences = {
   completionSound: 'None',
   background: defaultBackground,
   models: noModelPreferences,
+  usage: defaultUsage,
   skillsInSlashMenu: true,
   escapeStopsRun: false,
   workDisplay: defaultWorkDisplay,

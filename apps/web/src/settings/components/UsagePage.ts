@@ -1,98 +1,240 @@
-import type { AccountUsage } from '@harness/contracts/provider-account'
-import { Layer, Schema } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Component } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Dialog, Popover } from 'effect/ui/kit'
 
-import { providerIcon } from '#components/Icon'
+import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
 
-import { GetProviderUsage, providerUsageQueries } from '../../queries/GetProviderUsage.ts'
+import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { currentWindows, quotaWindowName } from '../quota-window.ts'
-import { quotaMeter } from './QuotaMeter.ts'
+import { movedItems } from '../item-order.ts'
+import { Percentages, usageCards, UsagePreferences } from '../usage-preferences.ts'
+import { segments } from './Segments.ts'
+import { switchRow } from './SwitchRow.ts'
+import { usageList, usageSummary } from './UsageCards.ts'
 
-const accountTitle = ({ provider, id, label }: AccountUsage) =>
-  id === '' ? `Unlisted ${provider} account` : label
+const RefreshUsage = Command.make('settings/RefreshUsage', { args: {} }, () =>
+  GetProviderUsage.invalidate().pipe(Effect.as(Component.noop)),
+)
 
-const windowRows = <M>(h: Html.H<M>, account: AccountUsage, now: number | null) => {
-  if (account.windows === null) {
-    return h.li.class('settings-row settings-row-empty').children('Usage is unavailable right now')
-  }
+const UsagePageMessage = UiSchema.TaggedEnum({
+  ChangedDialog: { open: Schema.Boolean },
+  ChangedOptions: { open: Schema.Boolean },
+  ChangedSidebar: { sidebar: Schema.Boolean },
+  PickedPercentages: { percentages: Percentages },
+  ToggledPin: { id: Schema.String },
+  Reordered: { ids: Schema.Array(Schema.String), from: Schema.Number, to: Schema.Number },
+  ClickedRefresh: {},
+})
 
-  const windows = currentWindows(account.windows, now)
+const UsagePageEvents = UiSchema.TaggedEnum({
+  RequestedUsage: { usage: UsagePreferences },
+})
 
-  if (windows.length === 0) {
-    return h.li.class('settings-row settings-row-empty').children('No usage reported yet')
-  }
+type H = Html.H<typeof UsagePageMessage.Type>
 
-  return windows.map((quota) => {
-    const name = quotaWindowName(quota.window)
+const percentageSwitch = segments(
+  Percentages,
+  'Percentages',
+  (percentages): typeof UsagePageMessage.Type =>
+    UsagePageMessage.PickedPercentages({ percentages }),
+)
 
-    return h.li
-      .key(String(quota.window))
-      .class('settings-row usage-row')
-      .children(
-        h.span.class('settings-row-title').children(name),
-        quotaMeter(h, quota, now, {
-          label: `${accountTitle(account)} ${name}`,
-          reset: (text) => `Resets ${text}`,
-        }),
-      )
+const iconButton = buttonClass({ variant: 'ghost', size: 'sm', iconOnly: true })
+
+const options = (h: H, preferences: UsagePreferences, open: boolean) =>
+  Popover(h, {
+    props: { open, side: 'bottom', align: 'end', sideOffset: 4, collisionPadding: 8 },
+    onEmit: {
+      RequestedOpen: () => UsagePageMessage.ChangedOptions({ open: true }),
+      RequestedClose: () => UsagePageMessage.ChangedOptions({ open: false }),
+      Settled: () => undefined,
+    },
+    view: (popover) =>
+      h.div.children(
+        popover
+          .trigger({
+            element: h.button.class(iconButton).attrs({
+              type: 'button',
+              'aria-label': 'Usage settings',
+              title: 'Usage settings',
+            }),
+          })
+          .children(icon(h, 'sliders')),
+        popover.portal(h.div.class('usage-portal'))?.children(
+          popover.positioner(h.div.class('usage-positioner')).children(
+            popover.popup(h.div.class('menu usage-options')).children(
+              popover.title(h.h3.class('visually-hidden')).children('Usage settings'),
+              switchRow(h, {
+                id: 'usage-sidebar',
+                title: 'Summary in sidebar',
+                detail: 'Show pinned windows in the sidebar footer.',
+                checked: preferences.sidebar,
+                toggled: (sidebar) => UsagePageMessage.ChangedSidebar({ sidebar }),
+              }),
+              h.div
+                .class('settings-row')
+                .children(
+                  h.span.class('settings-row-title').children('Percentages'),
+                  percentageSwitch(h, preferences.percentages),
+                ),
+            ),
+          ),
+        ),
+      ),
   })
-}
 
-const accountSection = <M>(h: Html.H<M>, account: AccountUsage, now: number | null) => {
-  const heading = `usage-${account.provider}-${encodeURIComponent(account.id)}`
-
-  return h.section
-    .key(`${account.provider}-${account.id}`)
-    .class('settings-section')
-    .attr('aria-labelledby', heading)
-    .children(
-      h.h2
-        .class('settings-section-title provider-title')
-        .attr('id', heading)
-        .children(providerIcon(h, account.provider), accountTitle(account)),
-      h.ul.class('settings-rows').children(windowRows(h, account, now)),
-    )
-}
+const changed = (preferences: UsagePreferences, patch: Partial<UsagePreferences>) =>
+  UsagePageEvents.RequestedUsage({ usage: { ...preferences, ...patch } })
 
 const UsagePageNoDeps = Html.component({
   name: 'UsagePage',
-  props: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
-  queries: providerUsageQueries,
+  props: Schema.Struct({
+    now: Schema.NullOr(Schema.Number),
+    footer: Schema.Boolean,
+    sidebarVisible: Schema.Boolean,
+    preferences: UsagePreferences,
+    saved: Schema.Boolean,
+  }),
+  model: Schema.Struct({ dialog: Schema.Boolean, options: Schema.Boolean }),
+  message: UsagePageMessage,
+  events: UsagePageEvents,
+  queries: {
+    usage: {
+      query: GetProviderUsage,
+      args: ({ props, model }) =>
+        !props.footer || model.dialog || (props.sidebarVisible && props.preferences.sidebar)
+          ? {}
+          : undefined,
+    },
+  },
 }).make({
-  init: () => ({}),
-  update: ($) => $.model,
-  view: (h) => {
+  init: () => ({ dialog: false, options: false }),
+  update: {
+    ChangedDialog: ($, { open }) => $.evolve({ dialog: open, options: false }),
+    ChangedOptions: ($, { open }) => $.evolve({ options: open }),
+    ChangedSidebar: ($, { sidebar }) => $.emit(changed($.props.preferences, { sidebar })),
+    PickedPercentages: ($, { percentages }) =>
+      $.emit(changed($.props.preferences, { percentages })),
+    ToggledPin: ($, { id }) => {
+      const { usage } = $.queries
+      const { preferences, now } = $.props
+
+      if (!AsyncResult.isSuccess(usage)) {
+        return $.model
+      }
+
+      const { selected, cards } = usageCards(usage.value.accounts, preferences, now)
+
+      if (!cards.some(({ windows }) => windows.some((window) => window.id === id))) {
+        return $.model
+      }
+
+      const pins = selected.includes(id) ? selected.filter((pin) => pin !== id) : [...selected, id]
+
+      return $.emit(changed(preferences, { pins }))
+    },
+    Reordered: ($, { ids, from, to }) =>
+      $.emit(
+        changed($.props.preferences, {
+          order: movedItems($.props.preferences.order, ids, from, to),
+        }),
+      ),
+    ClickedRefresh: ($) => ($.queries.usage.waiting ? $.model : $.run(RefreshUsage.make({}))),
+  },
+  view: (h, model) => {
+    const { preferences, now, footer, saved } = h.props
     const { usage } = h.queries
 
-    if (!AsyncResult.isSuccess(usage)) {
-      return h.div.class('settings-page').children(
-        h.h1.class('settings-title').children('Usage'),
-        h.p
-          .class('settings-status')
-          .attr('role', AsyncResult.isFailure(usage) ? 'alert' : 'status')
-          .children(
-            AsyncResult.isFailure(usage)
-              ? 'Could not load usage. Refresh to try again.'
-              : 'Loading usage…',
-          ),
+    const data = usageCards(
+      AsyncResult.isSuccess(usage) ? usage.value.accounts : [],
+      preferences,
+      now,
+    )
+
+    const busy = usage.waiting || h.patched.usage
+
+    const report = () =>
+      h.div.class('settings-section').children(
+        h.div.class('usage-heading').children(
+          h.h2.class('settings-section-title').children('Plan usage'),
+          h.button
+            .class(iconButton, 'usage-refresh')
+            .attrs({
+              type: 'button',
+              'aria-label': 'Refresh usage',
+              title: 'Refresh usage',
+              'aria-busy': `${busy}`,
+            })
+            .disabled(busy)
+            .on('click', UsagePageMessage.ClickedRefresh())
+            .children(icon(h, 'retry')),
+          options(h, preferences, model.options),
+        ),
+        footer &&
+          !saved &&
+          h.p
+            .class('settings-status')
+            .attr('role', 'alert')
+            .children('Your settings were not saved.'),
+        AsyncResult.isFailure(usage)
+          ? h.p
+              .class('settings-status')
+              .attr('role', 'alert')
+              .children('Could not load usage. Refresh to try again.')
+          : AsyncResult.isInitial(usage)
+            ? h.p.class('settings-status').attr('role', 'status').children('Loading usage…')
+            : data.cards.length === 0
+              ? h.p
+                  .class('settings-status')
+                  .children('Connect a provider account to see its usage.')
+              : usageList(h, data, now, {
+                  toggled: (id) => UsagePageMessage.ToggledPin({ id }),
+                  reordered: (ids, from, to) => UsagePageMessage.Reordered({ ids, from, to }),
+                }),
       )
+
+    if (!footer) {
+      return h.div
+        .class('settings-page')
+        .children(h.h1.class('settings-title').children('Usage'), report())
     }
 
-    return h.div
-      .class('settings-page')
-      .children(
-        h.h1.class('settings-title').children('Usage'),
-        (usage.waiting || h.patched.usage) &&
-          h.p.class('settings-status').attr('role', 'status').children('Refreshing usage…'),
-        usage.value.accounts.length === 0
-          ? h.p.class('settings-status').children('Connect a provider account to see its usage.')
-          : usage.value.accounts.map((account) => accountSection(h, account, h.props.now)),
-      )
+    const summary = usageSummary(h, data)
+
+    return Dialog(h, {
+      props: { open: model.dialog },
+      onEmit: {
+        RequestedOpen: () => UsagePageMessage.ChangedDialog({ open: true }),
+        RequestedClose: () => UsagePageMessage.ChangedDialog({ open: false }),
+        Settled: () => undefined,
+      },
+      view: (dialog) =>
+        h.div.class('dialog-host').children(
+          preferences.sidebar &&
+            dialog
+              .trigger(h.button.class('shortcut usage-shortcut'))
+              .attrs({ 'aria-label': summary.label, title: summary.label })
+              .children(summary.content),
+          dialog.portal(h.div)?.children(
+            dialog.backdrop(h.div.class('dialog-backdrop')),
+            dialog.viewport(h.div.class('dialog-viewport')).children(
+              dialog.popup(h.div.class('dialog usage-dialog')).children(
+                h.div.class('dialog-header usage-heading').children(
+                  dialog.title(h.h2.class('dialog-title')).children('Usage'),
+                  dialog
+                    .initialFocus(dialog.close(h.button.class(iconButton)))
+                    .attr('aria-label', 'Close usage')
+                    .children(icon(h, 'close')),
+                ),
+                h.div.class('dialog-body').children(report()),
+              ),
+            ),
+          ),
+        ),
+    })
   },
 })
 

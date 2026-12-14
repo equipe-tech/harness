@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 
 import type { ModelChoice, NewChat } from '@harness/contracts/workspace-rpc'
 
-import { addedModel, movedModel, preferredNewChat, removedModel } from './model-preferences.ts'
+import { movedItems } from './item-order.ts'
+import { addedModel, preferredNewChat, removedModel } from './model-preferences.ts'
 
 const model = (id: string, provider: ModelChoice['provider']): ModelChoice => ({
   id,
@@ -69,7 +70,7 @@ test('keeps unavailable picker models when the visible models change', () => {
   const shownIds = ['opus', 'sol']
 
   expect({
-    moved: movedModel(picker, shownIds, 1, 0),
+    moved: movedItems(picker, shownIds, 1, 0),
     removed: removedModel(picker, shownIds, 'opus'),
     added: addedModel(picker, shownIds, 'astra'),
   }).toEqual({

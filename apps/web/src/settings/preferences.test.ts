@@ -5,6 +5,7 @@ import { KeyValueStore } from 'effect/persistence'
 
 import { loadPreferences } from './preferences.ts'
 import { builtInThemes } from './theme-colors.ts'
+import { defaultUsage, usageCards } from './usage-preferences.ts'
 
 const stored = (value: string) =>
   Effect.gen(function* () {
@@ -41,6 +42,7 @@ test('preserves older browser preferences and fills in missing settings', async 
       ditherStrength: 100,
       ditherContrast: 55,
     },
+    usage: { sidebar: true, percentages: 'Used', pins: null, order: [] },
     models: { default: null, picker: null },
     skillsInSlashMenu: true,
     escapeStopsRun: false,
@@ -131,4 +133,37 @@ test('a newly bundled name cannot hide a saved theme or reset either mode', asyn
     'T3 Chat copy 2',
     'T3 Chat copy',
   ])
+})
+
+const accounts = [
+  {
+    provider: 'Codex',
+    id: 'lab',
+    label: 'Lab',
+    windows: [
+      { window: 300, usedPercent: 32, observedAt: 0, resetsAt: 500_000 },
+      { window: 10_080, usedPercent: 14, observedAt: 0, resetsAt: 900_000 },
+    ],
+  },
+] as const
+
+test('keeps live windows unpinned when the stored selection is empty', async () => {
+  const preferences = await stored(
+    JSON.stringify({
+      theme: 'Dark',
+      systemNotifications: false,
+      completionSound: 'None',
+      usage: { sidebar: true, percentages: 'Used', pins: [], order: [] },
+    }),
+  )
+
+  const { cards, selected } = usageCards(accounts, preferences.usage, 500_000)
+
+  expect(cards[0]?.windows.map(({ value }) => value)).toEqual(['14% used'])
+  expect(selected).toEqual([])
+})
+
+test('moves the default pin to the next live window at reset without a new reading', () => {
+  expect(usageCards(accounts, defaultUsage, 499_999).selected).toEqual(['["Codex","lab",300]'])
+  expect(usageCards(accounts, defaultUsage, 500_000).selected).toEqual(['["Codex","lab",10080]'])
 })

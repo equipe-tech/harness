@@ -1,6 +1,7 @@
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Clock, Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { badgeClass } from '#components/Badge'
@@ -232,11 +233,12 @@ const search = <M>(
   )
 }
 
-export const sidebar = <M>(
+export const sidebar = <M, R>(
   h: Html.H<M>,
   shown: Workspace,
   state: SidebarState,
   actions: Actions<M>,
+  usage: View.Content<M, R>,
 ) => {
   const { live, archived } = sidebarLists(shown, state.archives)
   const workspace = { threads: live, preview: shown.preview }
@@ -298,6 +300,7 @@ export const sidebar = <M>(
         .class('sidebar-footer')
         .children(
           archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),
+          usage,
           h.button
             .class('shortcut')
             .attr('type', 'button')

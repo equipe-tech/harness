@@ -1,6 +1,8 @@
 import type { ModelChoice, NewChat } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
+import { savedOrder } from './item-order.ts'
+
 const DefaultModel = Schema.Struct({
   model: Schema.NonEmptyString,
   thinking: Schema.NonEmptyString,
@@ -40,37 +42,17 @@ export const missingModels = (
   return models.filter((model) => !shown.includes(model))
 }
 
-const savedPicker = (picker: ReadonlyArray<string> | null, shown: ReadonlyArray<string>) =>
-  picker === null ? shown : [...picker, ...shown.filter((id) => !picker.includes(id))]
-
-export const movedModel = (
-  picker: ReadonlyArray<string> | null,
-  shown: ReadonlyArray<string>,
-  from: number,
-  to: number,
-) => {
-  const moved = [...shown]
-
-  moved.splice(to, 0, ...moved.splice(from, 1))
-
-  const order = moved.values()
-
-  return savedPicker(picker, shown).map((id) =>
-    shown.includes(id) ? (order.next().value ?? id) : id,
-  )
-}
-
 export const removedModel = (
   picker: ReadonlyArray<string> | null,
   shown: ReadonlyArray<string>,
   removed: string,
-) => savedPicker(picker, shown).filter((id) => id !== removed)
+) => savedOrder(picker, shown).filter((id) => id !== removed)
 
 export const addedModel = (
   picker: ReadonlyArray<string> | null,
   shown: ReadonlyArray<string>,
   added: string,
-) => [...savedPicker(picker, shown).filter((id) => id !== added), added]
+) => [...savedOrder(picker, shown).filter((id) => id !== added), added]
 
 export const preferredNewChat = (data: NewChat, preferences: ModelPreferences): NewChat => {
   const models = pickerModels(data.models, preferences.picker)

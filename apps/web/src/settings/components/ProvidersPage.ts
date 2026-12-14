@@ -14,6 +14,7 @@ import { GetProviderUsage, providerUsageQueries } from '../../queries/GetProvide
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { AddAccount, MakeDefaultAccount, SignOutAccount } from '../provider-accounts.ts'
 import { currentWindows, limitReached } from '../quota-window.ts'
+import { accountKey } from '../usage-preferences.ts'
 import { accountMenu } from './AccountMenu.ts'
 import type { AccountAction } from './AccountMenu.ts'
 import { compactQuota } from './QuotaMeter.ts'
@@ -56,8 +57,6 @@ type View = {
   readonly live: boolean
   readonly busy: boolean
 }
-
-const accountKey = ({ provider, id }: Pick<AccountUsage, 'provider' | 'id'>) => `${provider}:${id}`
 
 const accountRow = (
   h: Html.H<Message>,
