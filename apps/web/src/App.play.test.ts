@@ -92,7 +92,7 @@ const app = (
     store = KeyValueStore.layerMemory,
   }: {
     readonly preview?: boolean
-    readonly usage?: ProviderUsage
+    readonly usage?: Effect.Effect<ProviderUsage>
     readonly workspace?: Stream.Stream<Workspace>
     readonly watchThread?: (id: ThreadId) => Stream.Stream<ThreadDetail>
     readonly background?: Parameters<typeof workspaceProtocol>[2]
@@ -114,7 +114,7 @@ const app = (
     Layer.provide(
       workspaceRequests.toLayer({
         GetThread: () => Effect.succeed(snapshot),
-        GetProviderUsage: () => Effect.succeed(usage ?? { accounts: [] }),
+        GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
         MarkThreadRead: markRead,
         PinThread: () => Effect.void,
         GetThreadLocation: unavailable,
@@ -191,7 +191,7 @@ test('shows saved work while acknowledging it is still pending', async () => {
 
 const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
 
-const sidebarButton = (title: string) =>
+const sidebarButton = (title: string | RegExp) =>
   Locator.inside(sidebar, HtmlLocator.role('button', { name: title }))
 
 const build: BackgroundCommand = {
@@ -1014,6 +1014,48 @@ test('keeps the New chat draft while Settings is open', async () => {
 
 const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 
+const usageReading = (usedPercent: number): ProviderUsage => ({
+  accounts: [
+    {
+      provider: 'Codex',
+      id: 'work',
+      label: 'Work',
+      windows: [{ window: 300, usedPercent, observedAt: 0, resetsAt: 500_000 }],
+    },
+  ],
+})
+
+test('refreshes the dialog and sidebar without waiting for a fresh quota to expire', async () => {
+  await Effect.gen(function* () {
+    let reading = usageReading(32)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { usage: Effect.sync(() => reading) }),
+      { selected: id },
+    )
+
+    yield* play.click(sidebarButton(/^Usage: .*32% used$/u))
+
+    const amount = Locator.className('usage-amount')
+
+    yield* play.expect(amount).toHaveText('32% used')
+
+    reading = usageReading(47)
+
+    yield* play.click(button('Refresh usage'))
+
+    yield* play.expect(amount).toHaveText('47% used')
+
+    yield* play.click(button('Close usage'))
+
+    yield* play.expect(sidebarButton(/^Usage: .*47% used$/u)).toExist()
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.runPromise,
+  )
+})
+
 test('keeps the chosen usage windows, account order and percentage mode across the dialog and Settings', async () => {
   const saved = await Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore
@@ -1039,7 +1081,10 @@ test('keeps the chosen usage windows, account order and percentage mode across t
     }
 
     const play = yield* HtmlPlay.make(
-      app(() => Effect.void, { usage, store: Layer.succeed(KeyValueStore.KeyValueStore, store) }),
+      app(() => Effect.void, {
+        usage: Effect.succeed(usage),
+        store: Layer.succeed(KeyValueStore.KeyValueStore, store),
+      }),
       { selected: id },
     )
 
@@ -1081,7 +1126,7 @@ test('keeps the chosen usage windows, account order and percentage mode across t
 
     yield* play.click(button('Close Settings'))
 
-    yield* play.expect(button(/^Usage:/u)).toBeAbsent()
+    yield* play.expect(sidebarButton(/^Usage(?::|$)/u)).toBeAbsent()
 
     return yield* loadPreferences
   }).pipe(
