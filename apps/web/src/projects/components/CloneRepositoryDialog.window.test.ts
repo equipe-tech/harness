@@ -69,6 +69,20 @@ test('scrolls the keyboard-selected repository fully into view beyond the first 
 
   expect(await visibleSelection(page, 21)).toBe(true)
 
+  await page.evaluate("document.getElementById('clone-repository-list').scrollTop = 1200")
+
+  expect(
+    await page.evaluate(`new Promise(resolve => {
+      const deadline = performance.now() + 3000
+      const check = () => {
+        if (document.querySelector('#clone-repository-list [aria-posinset="32"]')) return resolve(true)
+        if (performance.now() >= deadline) resolve(false)
+        else requestAnimationFrame(check)
+      }
+      check()
+    })`),
+  ).toBe(true)
+
   expect(
     await page.evaluate("document.getElementById('clone-repository-list').scrollTop"),
   ).toBeGreaterThan(0)

@@ -24,10 +24,12 @@ const github = RpcGroup.make(
 const ana = GitHubStatus.cases.SignedIn.make({ login: 'ana', ready: true })
 const ben = GitHubStatus.cases.SignedIn.make({ login: 'ben', ready: true })
 const account = { login: 'ana' }
+const recent = { ...account, page: 1, search: '' }
 
 test('binds both lists to the selected login without making a follow-up status request', async () => {
   let current = ana
   let checks = 0
+  const reads: Array<unknown> = []
 
   const visible = (request: { readonly login: string } | undefined) =>
     request?.login === current.login
@@ -44,9 +46,16 @@ test('binds both lists to the selected login without making a follow-up status r
 
             return current
           }),
-        ListGitHubRepositories: (request) =>
-          visible(request).pipe(Effect.as({ listedAt: 123, repositories: [] })),
-        ListGitHubOrganizations: (request) => visible(request).pipe(Effect.as(['private-team'])),
+        ListGitHubRepositories: (request) => {
+          reads.push(request)
+
+          return visible(request).pipe(Effect.as({ listedAt: 123, repositories: [] }))
+        },
+        ListGitHubOrganizations: (request) => {
+          reads.push(request)
+
+          return visible(request).pipe(Effect.as(['private-team']))
+        },
       }),
     ),
   )
@@ -60,16 +69,21 @@ test('binds both lists to the selected login without making a follow-up status r
 
   await Effect.gen(function* () {
     expect(yield* GetGitHubStatus.get({})).toEqual(ana)
-    expect(yield* ListGitHubRepositories.get(account)).toEqual({ listedAt: 123, repositories: [] })
+    expect(yield* ListGitHubRepositories.get(recent)).toEqual({ listedAt: 123, repositories: [] })
     expect(yield* ListGitHubOrganizations.get(account)).toEqual(['private-team'])
 
+    yield* ListGitHubRepositories.get(recent)
+
+    yield* ListGitHubOrganizations.get(account)
+
+    expect(reads).toEqual([{ login: 'ana', page: 1, search: '' }, { login: 'ana' }])
     expect(checks).toBe(1)
 
     current = ben
 
     expect(yield* GetGitHubStatus.get({})).toEqual(ben)
 
-    expect((yield* ListGitHubRepositories.get(account).pipe(Effect.flip)).reason).toBe(
+    expect((yield* ListGitHubRepositories.get(recent).pipe(Effect.flip)).reason).toBe(
       'InvalidAccount',
     )
 

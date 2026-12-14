@@ -4,8 +4,10 @@ import { basename } from 'node:path'
 import { CloneProgress, GitHubSegment } from '@harness/contracts/github-repositories'
 import type {
   CloneRepository,
+  GitHubProjectOrigin,
   GitHubRepository,
   GitHubRepositoryList,
+  GitHubRepositoryQuery,
 } from '@harness/contracts/github-repositories'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectChoice } from '@harness/contracts/workspace-rpc'
@@ -28,13 +30,11 @@ import { discardStaging, publishStaging, stageFolder } from './claimed-folders.t
 import { git } from './git-checkout.ts'
 import { cloneFailure, cloneStep, splitOutput } from './git-clone-output.ts'
 import { gh, gitHubHost, gitHubRemote, gitHubSession } from './github-cli.ts'
+import { pagesFrom, pageSize, repositoryPage } from './github-repository-page.ts'
+import type { RepositoryRow } from './github-repository-page.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-const pageSize = 100
-
-const pageLimit = 5
 
 const cloneCredentials = ChildProcess.setEnv({
   GIT_ALLOW_PROTOCOL: 'https',
@@ -47,20 +47,6 @@ const cloneCredentials = ChildProcess.setEnv({
   GIT_CONFIG_VALUE_2: '!gh auth git-credential',
 })
 
-const RepositoryPage = Schema.Array(
-  Schema.Struct({
-    name: Schema.String,
-    owner: Schema.Struct({ login: Schema.String }),
-    private: Schema.Boolean,
-    language: Schema.NullOr(Schema.String),
-    pushed_at: Schema.NullOr(Schema.String),
-  }),
-)
-
-type RepositoryRow = (typeof RepositoryPage.Type)[number]
-
-const decodePage = Schema.decodeUnknownOption(Schema.fromJsonString(RepositoryPage))
-
 const decodeOrganizations = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.Struct({ login: Schema.String }))),
 )
@@ -72,6 +58,19 @@ type CloneOutcome =
   | { readonly _tag: 'Added'; readonly project: ProjectChoice }
 
 const repositoryKey = (owner: string, name: string) => `${owner}/${name}`.toLowerCase()
+
+const checkoutOrigin = (path: string) =>
+  Effect.gen(function* () {
+    const root = yield* git(path, ['rev-parse', '--show-toplevel'])
+
+    if (root !== path) {
+      return undefined
+    }
+
+    const remote = gitHubRemote(yield* git(path, ['remote', 'get-url', 'origin']))
+
+    return remote === undefined ? undefined : repositoryKey(remote.owner, remote.name)
+  }).pipe(Effect.orElseSucceed(() => undefined))
 
 const pushedAt = (row: RepositoryRow) => {
   const time = row.pushed_at === null ? Number.NaN : Date.parse(row.pushed_at)
@@ -99,21 +98,13 @@ const repository = (
   }
 }
 
-const pagesFrom = <A>(
-  fetch: (index: number) => Effect.Effect<ReadonlyArray<A>, WorkspaceError>,
-  last: number,
-  index = 1,
-): Effect.Effect<ReadonlyArray<A>, WorkspaceError> =>
-  Effect.flatMap(fetch(index), (rows) =>
-    rows.length < pageSize || index >= last
-      ? Effect.succeed(rows)
-      : Effect.map(pagesFrom(fetch, last, index + 1), (rest) => [...rows, ...rest]),
-  )
-
 export class GitHubRepositories extends Context.Service<
   GitHubRepositories,
   {
-    readonly list: (login?: string) => Effect.Effect<GitHubRepositoryList, WorkspaceError>
+    readonly list: (
+      request?: string | GitHubRepositoryQuery,
+    ) => Effect.Effect<GitHubRepositoryList, WorkspaceError>
+    readonly checkOrigin: (request: GitHubProjectOrigin) => Effect.Effect<boolean, WorkspaceError>
     readonly organizations: (login?: string) => Effect.Effect<ReadonlyArray<string>, WorkspaceError>
     readonly clone: (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>
   }
@@ -124,6 +115,12 @@ export class GitHubRepositories extends Context.Service<
   ) =>
     Layer.succeed(GitHubRepositories, {
       list: () => Effect.succeed(list),
+      checkOrigin: ({ owner, name, path }) =>
+        Effect.succeed(
+          list.repositories.some(
+            (row) => row.owner === owner && row.name === name && row.project?.path === path,
+          ),
+        ),
       organizations: () => Effect.succeed(organizations),
       clone: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     })
@@ -155,49 +152,36 @@ export class GitHubRepositories extends Context.Service<
             return rows.map((row) => row.login).filter(isSegment)
           })
 
+        const checkOrigin = ({ owner, name, path }: GitHubProjectOrigin) =>
+          Effect.gen(function* () {
+            const paths = yield* catalog.projects.pipe(Effect.mapError(unavailable))
+
+            return (
+              paths.includes(path) && (yield* checkoutOrigin(path)) === repositoryKey(owner, name)
+            )
+          })
+
         const addedRepositories = Effect.gen(function* () {
           const paths = yield* catalog.projects.pipe(Effect.mapError(unavailable))
 
-          const remotes = yield* Effect.forEach(
-            paths,
-            (path) =>
-              Effect.gen(function* () {
-                const root = yield* git(path, ['rev-parse', '--show-toplevel'])
+          const remotes = yield* Effect.forEach(paths, checkoutOrigin, { concurrency: 8 })
 
-                if (root !== path) {
-                  return []
-                }
+          return new Map(
+            paths.flatMap((path, index) => {
+              const key = remotes[index]
 
-                const remote = gitHubRemote(yield* git(path, ['remote', 'get-url', 'origin']))
-
-                return remote === undefined
-                  ? []
-                  : [[repositoryKey(remote.owner, remote.name), path] as const]
-              }).pipe(Effect.orElseSucceed(() => [])),
-            { concurrency: 8 },
+              return key === undefined ? [] : [[key, path] as const]
+            }),
           )
-
-          return new Map(remotes.flat())
         })
 
-        const list = (login?: string) =>
+        const list = (request?: string | GitHubRepositoryQuery) =>
           Effect.gen(function* () {
-            const { api } = yield* session(login)
+            const query = typeof request === 'object' ? request : undefined
+            const { api } = yield* session(typeof request === 'string' ? request : query?.login)
 
-            const page = (index: number) =>
-              api(
-                'user/repos',
-                [
-                  `per_page=${pageSize}`,
-                  'sort=pushed',
-                  'affiliation=owner,collaborator,organization_member',
-                  `page=${index}`,
-                ],
-                decodePage,
-              )
-
-            const { rows, added } = yield* Effect.all(
-              { rows: pagesFrom(page, pageLimit), added: addedRepositories },
+            const { page, added } = yield* Effect.all(
+              { page: repositoryPage(api, query), added: addedRepositories },
               { concurrency: 2 },
             )
 
@@ -205,7 +189,8 @@ export class GitHubRepositories extends Context.Service<
 
             return {
               listedAt,
-              repositories: rows
+              hasMore: page.hasMore,
+              repositories: page.rows
                 .filter((row) => isSegment(row.owner.login) && isSegment(row.name))
                 .map((row) => repository(row, added, home)),
             }
@@ -330,7 +315,7 @@ export class GitHubRepositories extends Context.Service<
             }).pipe(Effect.catch((error) => Queue.fail(queue, error))),
           )
 
-        return { list, organizations, clone }
+        return { list, checkOrigin, organizations, clone }
       }),
     )
 

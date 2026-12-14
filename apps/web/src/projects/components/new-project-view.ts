@@ -18,7 +18,7 @@ import {
 } from '../new-project-state.ts'
 import type { NewProjectJob, NewProjectModel, NewProjectQueries } from '../new-project-state.ts'
 import { dialogButton, projectDialog } from '../project-dialog.ts'
-import { signedInLogin } from '../project-github.ts'
+import { invalidAccount, signedInLogin } from '../project-github.ts'
 import { sentence } from '../repository-list.ts'
 
 type H = Html.H<NewProjectMessage>
@@ -151,6 +151,26 @@ const visibilityGroup = (h: H, visibility: RepositoryVisibility) =>
         ),
   })
 
+const ownerOptions = (model: NewProjectModel, login: string, queries: NewProjectQueries) => {
+  const account = queries.organizations[0]
+  const organizations = account?.args.login === login ? account.result : AsyncResult.initial()
+
+  const failed = AsyncResult.isFailure(organizations) && !organizations.waiting
+  const loaded = AsyncResult.isSuccess(organizations) && !organizations.waiting
+  const owner = ownerOf(model, login, queries.organizations)
+  const owners = loaded ? [login, ...organizations.value.filter((item) => item !== login)] : [login]
+
+  const error = failed
+    ? invalidAccount(organizations)
+      ? 'The GitHub account changed. Check the connection again.'
+      : 'Could not load organizations. You can still use your personal account.'
+    : loaded && owner === undefined
+      ? 'Choose an owner for the current GitHub account.'
+      : undefined
+
+  return { failed, loaded, owners, owner, error }
+}
+
 const repositoryRows = (h: H, model: NewProjectModel, queries: NewProjectQueries) => {
   const login = signedInLogin(queries.github)
 
@@ -158,43 +178,17 @@ const repositoryRows = (h: H, model: NewProjectModel, queries: NewProjectQueries
     return []
   }
 
-  const account = queries.organizations[0]
-  const organizations = account?.args.login === login ? account.result : AsyncResult.initial()
-
-  if (organizations.waiting || AsyncResult.isInitial(organizations)) {
-    return [
-      formRow(h, {
-        id: 'new-project-owner',
-        label: 'Owner',
-        control: [h.span.attr('role', 'status').children('Checking GitHub…')],
-      }),
-    ]
-  }
-
-  if (AsyncResult.isFailure(organizations)) {
-    return [
-      formRow(h, {
-        id: 'new-project-owner',
-        label: 'Owner',
-        error: 'Could not verify GitHub owners. Try again or turn off Create on GitHub.',
-        control: [
-          dialogButton(h, 'secondary', 'Check again', NewProjectMessage.RequestedRefresh()),
-        ],
-      }),
-    ]
-  }
-
-  const owner = ownerOf(model, login, queries.organizations)
-  const owners = [login, ...organizations.value.filter((item) => item !== login)]
+  const { failed, loaded, owners, owner, error } = ownerOptions(model, login, queries)
 
   return [
     formRow(h, {
       id: 'new-project-owner',
       label: 'Owner',
-      error: owner === undefined ? 'Choose an owner for the current GitHub account.' : undefined,
+      error,
       control: [
         ownerSelect(h, {
           key: 'new-project-owner',
+          loading: !loaded && !failed,
           label: 'Owner',
           mark: false,
           open: model.ownerMenu,
@@ -206,6 +200,7 @@ const repositoryRows = (h: H, model: NewProjectModel, queries: NewProjectQueries
           picked: (owner) => NewProjectMessage.PickedOwner({ owner }),
           changedOpen: (open) => NewProjectMessage.ChangedOwnerMenu({ open }),
         }),
+        failed && dialogButton(h, 'secondary', 'Retry', NewProjectMessage.RequestedRefresh()),
       ],
     }),
     formRow(h, {

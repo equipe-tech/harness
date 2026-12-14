@@ -1,11 +1,38 @@
-import { CloneProgress, CloneRepository } from '@harness/contracts/github-repositories'
+import {
+  CloneProgress,
+  CloneRepository,
+  GitHubProjectOrigin,
+} from '@harness/contracts/github-repositories'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 
 import { ConnectionsTag } from '../settings/github-connection.ts'
 import { ProjectsTag } from '../workspace/projects-tag.ts'
-import { CloneRepositoryStream } from '../workspace/services/WorkspaceClient.ts'
+import {
+  CloneRepositoryStream,
+  WorkspaceClient,
+  workspaceFailure,
+} from '../workspace/services/WorkspaceClient.ts'
+
+export class CheckProjectOrigin extends Command.Service<CheckProjectOrigin>()(
+  'projects/CheckProjectOrigin',
+  {
+    args: GitHubProjectOrigin.fields,
+    success: Schema.Boolean,
+    error: WorkspaceError,
+    mode: 'switch',
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+
+      return (request) =>
+        client.CheckGitHubProjectOrigin(request).pipe(Effect.mapError(workspaceFailure))
+    }),
+  )
+}
 
 export class StartClone extends Command.Service<StartClone>()('projects/StartClone', {
   args: CloneRepository.fields,

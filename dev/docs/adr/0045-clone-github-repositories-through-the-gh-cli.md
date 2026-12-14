@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-09
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0063](0063-load-github-project-sources-on-demand.md) supersedes item 2 for paged requests.
 
 ## Context
 

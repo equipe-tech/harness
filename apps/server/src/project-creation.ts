@@ -5,12 +5,13 @@ import { ProjectCreation as CreationEvent } from '@harness/contracts/project-cre
 import type { CreateProject, GitHubRefusal } from '@harness/contracts/project-creation'
 import { FolderPath } from '@harness/contracts/project-folders'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, FileSystem, Layer, Queue, Schema, Stream } from 'effect'
+import { Context, Effect, FileSystem, Layer, Queue, Redacted, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
-import { gh } from './github-cli.ts'
+import { gh, gitHubSession } from './github-cli.ts'
+import { GitHubConnection, requireGitHubLogin } from './github-connection.ts'
 import { expandPath, shownPath } from './home-paths.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -56,13 +57,23 @@ export class ProjectCreation extends Context.Service<
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
         const fs = yield* FileSystem.FileSystem
         const folders = yield* ProjectFolders
+        const connection = yield* GitHubConnection
+
+        const credential = (login?: string) =>
+          gitHubSession(command, login).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.map(({ token }) => token),
+          )
 
         const createRepository = (
           name: string,
           github: NonNullable<CreateProject['github']>,
+          verified: Redacted.Redacted<string> | undefined,
           target: string,
         ) =>
           Effect.gen(function* () {
+            const token = verified ?? (yield* credential())
+
             const child = yield* spawner.spawn(
               gh(
                 command,
@@ -77,14 +88,16 @@ export class ProjectCreation extends Context.Service<
                   'origin',
                 ],
                 'stderr',
-                { processGroup: true },
+                { processGroup: true, token },
               ),
             )
 
             const output = yield* Stream.mkString(child.stderr.pipe(Stream.decodeText()))
             const code = yield* child.exitCode
 
-            return code === 0 ? undefined : refusalOf(output)
+            return code === 0
+              ? undefined
+              : refusalOf(output.replaceAll(Redacted.value(token), '[redacted]'))
           }).pipe(
             Effect.scoped,
             Effect.timeoutOrElse({
@@ -132,6 +145,15 @@ export class ProjectCreation extends Context.Service<
                 return yield* new WorkspaceError({ reason: 'InvalidInput' })
               }
 
+              const { github } = request
+
+              const verified =
+                github?.login === undefined
+                  ? undefined
+                  : yield* credential(github.login).pipe(
+                      Effect.tap(requireGitHubLogin(connection.status, github.login)),
+                    )
+
               yield* createFolder(target)
 
               yield* Queue.offer(
@@ -142,8 +164,8 @@ export class ProjectCreation extends Context.Service<
                 }),
               )
 
-              if (request.github !== null) {
-                const refusal = yield* createRepository(request.name, request.github, target)
+              if (github !== null) {
+                const refusal = yield* createRepository(request.name, github, verified, target)
 
                 if (refusal !== undefined) {
                   yield* Queue.offer(queue, CreationEvent.cases.GitHubFailed.make(refusal))
@@ -164,7 +186,7 @@ export class ProjectCreation extends Context.Service<
 
         return { create }
       }),
-    )
+    ).pipe(Layer.provide(GitHubConnection.make(command)))
 
   static readonly layer = ProjectCreation.make('gh')
 }

@@ -22,12 +22,34 @@ export const GitHubRepository = Schema.Struct({
 
 export type GitHubRepository = typeof GitHubRepository.Type
 
+const repositoryParts = Schema.is(Schema.Tuple([GitHubSegment, GitHubSegment]))
+
+export const isGitHubRepositoryPath = (text: string) => repositoryParts(text.split('/'))
+
+export const GitHubRepositoryQuery = Schema.Struct({
+  login: Schema.NonEmptyString,
+  page: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })),
+  search: Schema.String.check(Schema.isMaxLength(201)),
+  owner: Schema.optionalKey(GitHubSegment),
+})
+
+export type GitHubRepositoryQuery = typeof GitHubRepositoryQuery.Type
+
 export const GitHubRepositoryList = Schema.Struct({
   listedAt: Schema.Number,
   repositories: Schema.Array(GitHubRepository),
+  hasMore: Schema.optionalKey(Schema.Boolean),
 })
 
 export type GitHubRepositoryList = typeof GitHubRepositoryList.Type
+
+export const GitHubProjectOrigin = Schema.Struct({
+  owner: GitHubSegment,
+  name: GitHubSegment,
+  path: ProjectChoice.fields.path,
+})
+
+export type GitHubProjectOrigin = typeof GitHubProjectOrigin.Type
 
 export const CloneRepository = Schema.Struct({
   login: Schema.NonEmptyString,

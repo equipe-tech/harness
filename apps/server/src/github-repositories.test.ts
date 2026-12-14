@@ -40,11 +40,23 @@ case "$1" in
       exit 0
     fi
     [ "$login" = ana ] || exit 1
-    echo fixture-ben > "$dir/active"
+    if [ ! -f "$dir/stable" ]; then echo fixture-ben > "$dir/active"; fi
     page=1
     for argument in "$@"; do
       case "$argument" in page=*) page="\${argument#page=}" ;; esac
     done
+    if [ "$4" = search/repositories ]; then
+      case "$*" in
+        *"q=atlas in:name user:team is:private fork:true"*) cat "$dir/private-$page.json" ;;
+        *"q=atlas in:name user:team is:public fork:true"*) cat "$dir/public-$page.json" ;;
+        *) exit 1 ;;
+      esac
+      exit 0
+    fi
+    if [ "$4" = repos/team/atlas ]; then cat "$dir/exact.json"; exit 0; fi
+    if [ -f "$dir/browse" ]; then
+      case "$*" in *"per_page=30"*) ;; *) exit 1 ;; esac
+    fi
     resource=repos
     if [ "$4" = user/orgs ]; then resource=orgs; fi
     if [ -f "$dir/$resource-$page.json" ]; then cat "$dir/$resource-$page.json"; else cat "$dir/$resource.json"; fi
@@ -124,6 +136,7 @@ const row = (owner: string, name: string, pushed: string | null) => ({
 test('lists repositories and marks the one that an added project tracks', async () => {
   const repositories = await withRepositories(
     {
+      stable: '',
       'repos.json': JSON.stringify([
         row('equipe-tech', 'serra-corretora', '2026-12-01T10:00:00Z'),
         row('octocat', '.github', null),
@@ -162,7 +175,27 @@ test('lists repositories and marks the one that an added project tracks', async 
 
         const repositories = yield* GitHubRepositories
 
-        return (yield* repositories.list()).repositories
+        const first = yield* repositories.list()
+        const choice = { owner: 'equipe-tech', name: 'serra-corretora', path: project }
+
+        expect(yield* repositories.checkOrigin(choice)).toBe(true)
+
+        yield* Effect.promise(() =>
+          Bun.$`git remote set-url origin https://github.com/octocat/.github.git`
+            .cwd(project)
+            .quiet(),
+        )
+
+        expect(yield* repositories.checkOrigin(choice)).toBe(false)
+
+        const next = yield* repositories.list()
+
+        expect(next.repositories.map(({ project }) => project?.name ?? null)).toEqual([
+          null,
+          'serra',
+        ])
+
+        return first.repositories
       }),
   )
 
@@ -197,6 +230,98 @@ const page = (count: number, prefix: string) =>
   JSON.stringify(
     Array.from({ length: count }, (_, index) => row('octocat', `${prefix}-${index}`, null)),
   )
+
+test('reads just the requested recent page and indicates when scrolling can continue', async () => {
+  const result = await withRepositories({ browse: '', 'repos-2.json': page(30, 'second') }, () =>
+    Effect.flatMap(GitHubRepositories, (service) =>
+      service.list({ login: 'ana', page: 2, search: '' }),
+    ),
+  )
+
+  expect(result.repositories).toHaveLength(30)
+  expect(result.repositories[0]?.name).toBe('second-0')
+  expect(result.hasMore).toBe(true)
+})
+
+test('restricts remote search to the owner and includes private matches before public matches', async () => {
+  const result = await withRepositories(
+    {
+      'private-1.json': JSON.stringify({
+        total_count: 1,
+        items: [row('team', 'atlas-private', null)],
+      }),
+      'public-1.json': JSON.stringify({ total_count: 25, items: [row('team', 'atlas', null)] }),
+    },
+    () =>
+      Effect.flatMap(GitHubRepositories, (service) =>
+        service.list({ login: 'ana', page: 1, search: 'atlas', owner: 'team' }),
+      ),
+  )
+
+  expect(result.repositories.map(({ name }) => name)).toEqual(['atlas-private', 'atlas'])
+  expect(result.hasMore).toBe(true)
+})
+
+test('returns the final public page after private search is exhausted', async () => {
+  const items = Array.from({ length: 10 }, (_, i) => ({
+    ...row('team', `atlas-${i + 16}`, null),
+    private: false,
+  }))
+
+  const result = await withRepositories(
+    {
+      'private-2.json': JSON.stringify({ total_count: 1, items: [] }),
+      'public-2.json': JSON.stringify({ total_count: 25, items }),
+    },
+    () =>
+      Effect.flatMap(GitHubRepositories, (service) =>
+        service.list({ login: 'ana', page: 2, search: 'atlas', owner: 'team' }),
+      ),
+  )
+
+  expect(result.repositories.map(({ name }) => name)).toEqual([
+    'atlas-16',
+    'atlas-17',
+    'atlas-18',
+    'atlas-19',
+    'atlas-20',
+    'atlas-21',
+    'atlas-22',
+    'atlas-23',
+    'atlas-24',
+    'atlas-25',
+  ])
+
+  expect(result.hasMore).toBe(false)
+})
+
+test('looks up a pasted repository outside the recent pages directly', async () => {
+  const result = await withRepositories(
+    {
+      'exact.json': JSON.stringify(row('team', 'atlas', null)),
+    },
+    () =>
+      Effect.flatMap(GitHubRepositories, (service) =>
+        service.list({ login: 'ana', page: 1, search: 'team/atlas' }),
+      ),
+  )
+
+  expect(result.repositories.map(({ name }) => name)).toEqual(['atlas'])
+  expect(result.hasMore).toBe(false)
+})
+
+test('returns no match for a pasted repository outside the requested owner', async () => {
+  const result = await withRepositories(
+    { 'exact.json': JSON.stringify(row('team', 'atlas', null)) },
+    () =>
+      Effect.flatMap(GitHubRepositories, (service) =>
+        service.list({ login: 'ana', page: 1, search: 'team/atlas', owner: 'another' }),
+      ),
+  )
+
+  expect(result.repositories).toEqual([])
+  expect(result.hasMore).toBe(false)
+})
 
 test('reads repositories through the short page with the same verified credential across a switch', async () => {
   const names = await withRepositories(

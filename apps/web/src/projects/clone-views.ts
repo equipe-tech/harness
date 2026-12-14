@@ -70,6 +70,7 @@ export const connectPanel = <M>(h: Html.H<M>, host: string, connect: M) =>
 type OwnerOptions<M> = {
   readonly key: string
   readonly label: string
+  readonly loading?: boolean
   readonly mark: boolean
   readonly open: boolean
   readonly value: string
@@ -115,6 +116,8 @@ export const ownerSelect = <M>(h: Html.H<M>, options: OwnerOptions<M>) =>
           ),
         parts.positioner(h.div.class('menu-positioner')).children(
           parts.popup(h.div.class('menu clone-owner-menu')).children(
+            options.loading &&
+              h.div.class('menu-item').attr('role', 'status').children('Loading organizations…'),
             options.items.map((item) =>
               parts
                 .item({
@@ -144,6 +147,7 @@ const repositoryName = <M>(h: Html.H<M>, repository: Pick<GitHubRepository, 'own
     )
 
 type RowEvents<M> = {
+  readonly more: () => M
   readonly selected: (key: string) => M
   readonly opened: (key: string) => M
 }
@@ -206,6 +210,7 @@ export const repositoryRows = <M>(
   return CloneRepositoryWindow(h, {
     key: filter,
     props: { count, active },
+    onEmit: { NearEnd: events.more },
     view: ({ list, plan }) =>
       list(
         h.div

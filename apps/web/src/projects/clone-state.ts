@@ -11,22 +11,29 @@ import { UiSchema } from 'effect/ui'
 import type { Component } from 'effect/ui'
 
 import type { InspectProjectTarget } from '../queries/InspectProjectTarget.ts'
+import type { ListGitHubOrganizations } from '../queries/ListGitHubOrganizations.ts'
 import type { ListGitHubRepositories } from '../queries/ListGitHubRepositories.ts'
 import { SignInPrompt } from '../settings/components/SignInDialog.ts'
 import { signedInLogin } from './project-github.ts'
 import { availableTarget, folderOf } from './project-paths.ts'
-import { repositoryKey, visibleRepositories } from './repository-list.ts'
+import { repositoryKey } from './repository-list.ts'
+import { repositoryResults } from './repository-search.ts'
+import type { RepositoryQueries } from './repository-search.ts'
 
 const Reason = WorkspaceError.fields.reason
 
 export const CloneMessage = UiSchema.TaggedEnum({
   PickedOwner: { owner: Schema.String },
   ChangedOwnerMenu: { open: Schema.Boolean },
+  RequestedMore: {},
+  RetriedPage: {},
+  MatchesChanged: {},
   EditedSearch: { search: Schema.String },
   SelectedRepository: { key: Schema.String },
   MovedSelection: { step: Schema.Int },
   EditedPath: { path: Schema.String },
   RequestedClone: { key: Schema.optionalKey(Schema.String) },
+  CheckedOrigin: { key: Schema.String, path: Schema.String, matches: Schema.Boolean },
   RequestedTargetCheck: {},
   RetriedClone: {},
   Progressed: { event: CloneProgress },
@@ -71,6 +78,10 @@ export const CloneModel = Schema.Struct({
   owner: Schema.NullOr(Schema.String),
   ownerMenu: Schema.Boolean,
   search: Schema.String,
+  recentPages: Schema.Natural,
+  matchPages: Schema.Natural,
+  checkingSelection: Schema.Boolean,
+  checkingOrigin: Schema.Boolean,
   selected: Schema.NullOr(Schema.String),
   path: Schema.NullOr(Schema.String),
   stage: Schema.Literals(['Choosing', 'Cloning', 'Failed']),
@@ -86,6 +97,8 @@ export type CloneModel = typeof CloneModel.Type
 export type CloneQueries = {
   readonly github: AsyncResult.AsyncResult<GitHubStatus, WorkspaceError>
   readonly defaults: AsyncResult.AsyncResult<ProjectDefaults, WorkspaceError>
+  readonly organizations: Component.KeyedResults<typeof ListGitHubOrganizations>
+  readonly matches: Component.KeyedResults<typeof ListGitHubRepositories>
   readonly repositories: Component.KeyedResults<typeof ListGitHubRepositories>
   readonly editedTarget: Component.KeyedResults<typeof InspectProjectTarget>
   readonly initialTarget: Component.KeyedResults<typeof InspectProjectTarget>
@@ -94,29 +107,19 @@ export type CloneQueries = {
 export const cloneTarget = (queries: CloneQueries) =>
   queries.editedTarget[0]?.result ?? queries.initialTarget[0]?.result ?? AsyncResult.initial()
 
-export const shownRepositories = (
-  model: Pick<CloneModel, 'owner' | 'search'>,
-  repositories: CloneQueries['repositories'],
-) => {
-  const list = repositories[0]?.result
-
-  return list !== undefined && AsyncResult.isSuccess(list) && !list.waiting
-    ? visibleRepositories(list.value.repositories, model.owner, model.search)
-    : []
-}
-
 export const repositorySelection = (
   model: Pick<CloneModel, 'owner' | 'search' | 'selected'>,
-  repositories: CloneQueries['repositories'],
+  queries: RepositoryQueries,
 ) => {
-  const shown = shownRepositories(model, repositories)
+  const results = repositoryResults(model, queries)
+  const { shown } = results
 
   const active =
     model.selected === null
       ? 0
       : shown.findIndex((repository) => repositoryKey(repository) === model.selected)
 
-  return { shown, selected: shown[active], active }
+  return { ...results, selected: shown[active], active }
 }
 
 export const destinationOf = (
@@ -179,10 +182,10 @@ export const cloneFailureText = (reason: WorkspaceError['reason']) => {
 
 export const movedSelection = (
   model: CloneModel,
-  repositories: CloneQueries['repositories'],
+  queries: RepositoryQueries,
   step: number,
 ): string | null => {
-  const { shown, active } = repositorySelection(model, repositories)
+  const { shown, active } = repositorySelection(model, queries)
   const next = shown[Math.min(Math.max(active + step, 0), shown.length - 1)]
 
   return next === undefined ? model.selected : repositoryKey(next)
@@ -192,6 +195,10 @@ export const initialClone: CloneModel = {
   owner: null,
   ownerMenu: false,
   search: '',
+  recentPages: 1,
+  matchPages: 1,
+  checkingSelection: false,
+  checkingOrigin: false,
   selected: null,
   path: null,
   stage: 'Choosing',

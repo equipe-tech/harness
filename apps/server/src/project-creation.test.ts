@@ -28,6 +28,23 @@ import { ProjectFolders, localProjectFolders } from './project-folders.ts'
 
 const stub = `#!/bin/sh
 dir="$(dirname "$0")"
+if [ "$1" = auth ] && [ "$2" = token ]; then
+  [ ! -f "$dir/missing-token" ] || exit 1
+  echo fixture-ana
+  exit 0
+fi
+if [ "$1" = auth ] && [ "$2" = status ]; then
+  login=ana
+  if [ -f "$dir/switched" ]; then login=ben; fi
+  printf '{"hosts":{"github.com":[{"active":true,"state":"success","login":"%s"}]}}' "$login"
+  exit 0
+fi
+[ "$GH_TOKEN" = fixture-ana ] || exit 1
+if [ "$1" = api ] && [ "$4" = user ]; then
+  if [ -f "$dir/switch" ]; then touch "$dir/switched"; fi
+  printf '{"login":"ana"}'
+  exit 0
+fi
 printf '%s\\n' "$@" > "$dir/arguments"
 if [ -f "$dir/refuse" ]; then
   printf 'GraphQL: ana does not have the correct permissions to execute \`CreateRepository\` (createRepository)\\n' >&2
@@ -130,10 +147,63 @@ const create = async (
   }
 }
 
+test('rejects a different GitHub account before creating the folder', async () => {
+  const observed = await create(
+    {},
+    {
+      name: 'ledger',
+      location: '',
+      github: { login: 'ben', owner: 'equipe-tech', visibility: 'Private' },
+    },
+  )
+
+  expect([observed.failure, observed.entries, observed.events, observed.arguments]).toEqual([
+    'InvalidAccount',
+    [],
+    [],
+    '',
+  ])
+})
+
+test('rejects an account switch during verification before creating the folder', async () => {
+  const observed = await create(
+    { files: { switch: '' } },
+    { name: 'ledger', location: '', github: { login: 'ana', owner: 'ana', visibility: 'Private' } },
+  )
+
+  expect([observed.failure, observed.entries, observed.events, observed.arguments]).toEqual([
+    'InvalidAccount',
+    [],
+    [],
+    '',
+  ])
+})
+
+test('keeps the initialized folder for a legacy request without a GitHub credential', async () => {
+  const observed = await create(
+    { files: { 'missing-token': '' } },
+    { name: 'ledger', location: '', github: { owner: 'ana', visibility: 'Private' } },
+  )
+
+  expect(observed.events.map(({ _tag }) => _tag)).toEqual(['FolderCreated', 'GitHubFailed'])
+  expect(observed.events.at(-1)).toMatchObject({ reason: 'Failed' })
+
+  expect([observed.git, observed.failure, observed.projects, observed.arguments]).toEqual([
+    true,
+    null,
+    [],
+    '',
+  ])
+})
+
 test('creates a Git folder, its GitHub repository, and the project', async () => {
   const observed = await create(
     {},
-    { name: 'ledger', location: '', github: { owner: 'equipe-tech', visibility: 'Private' } },
+    {
+      name: 'ledger',
+      location: '',
+      github: { login: 'ana', owner: 'equipe-tech', visibility: 'Private' },
+    },
   )
 
   expect(observed.failure).toBeNull()

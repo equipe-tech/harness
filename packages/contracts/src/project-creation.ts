@@ -10,7 +10,13 @@ export type RepositoryVisibility = typeof RepositoryVisibility.Type
 export const CreateProject = Schema.Struct({
   name: GitHubSegment,
   location: FolderPath,
-  github: Schema.NullOr(Schema.Struct({ owner: GitHubSegment, visibility: RepositoryVisibility })),
+  github: Schema.NullOr(
+    Schema.Struct({
+      login: Schema.optionalKey(Schema.NonEmptyString),
+      owner: GitHubSegment,
+      visibility: RepositoryVisibility,
+    }),
+  ),
 })
 
 export type CreateProject = typeof CreateProject.Type
