@@ -16,7 +16,6 @@ import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { PreviewImage } from './workspace/components/PreviewImage.ts'
-import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
@@ -182,7 +181,7 @@ test('replaces Send with Stop while the thread runs', () => {
   view.expect(HtmlLocator.role('button', { name: 'Stopping run' })).toBeDisabled()
 })
 
-test('stops the run when the pending question form asks for it', () => {
+test('replaces the running composer with the pending question', () => {
   const view = scene({
     ...thread,
     status: 'Waiting',
@@ -196,11 +195,11 @@ test('stops the run when the pending question form asks for it', () => {
 
   view
     .expect(draft)
-    .toHaveCount(0)
-    .childEmit(QuestionCard, `${id}-ask-scene`, QuestionCardEvents.RequestedStop())
-    .expectExact(CancelThreadRun)
-
-  expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
+    .toBeAbsent()
+    .expect(HtmlLocator.role('region', { name: 'Question' }))
+    .toHaveCount(1)
+    .expect(HtmlLocator.role('button', { name: 'Stop run' }))
+    .toBeAbsent()
 })
 
 test('offers Stop for an open failed run until the draft has text, then Send', () => {
