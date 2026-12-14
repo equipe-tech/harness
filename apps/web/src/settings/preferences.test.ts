@@ -4,6 +4,7 @@ import { Effect } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
 import { loadPreferences } from './preferences.ts'
+import { builtInThemes } from './theme-colors.ts'
 
 const stored = (value: string) =>
   Effect.gen(function* () {
@@ -21,6 +22,7 @@ test('preserves older browser preferences and fills in missing settings', async 
 
   expect(preferences).toEqual({
     theme: 'Light',
+    colors: { light: 'Harness', dark: 'Harness', contrast: 100, custom: [] },
     chatWidth: 'Default',
     systemNotifications: true,
     completionSound: 'Ping',
@@ -75,4 +77,58 @@ test('keeps a stored background without dither levels and adds their defaults', 
     ditherStrength: 100,
     ditherContrast: 55,
   })
+})
+
+test('discards an invalid custom palette without resetting unrelated browser preferences', async () => {
+  const preferences = await stored(
+    JSON.stringify({
+      theme: 'System',
+      colors: {
+        light: 'Harness',
+        dark: 'Bad import',
+        contrast: 100,
+        custom: [{ name: 'Bad import', dark: { canvas: 'url(remote)' } }],
+      },
+      chatWidth: 'Wide',
+      systemNotifications: true,
+      completionSound: 'Ping',
+    }),
+  )
+
+  expect(preferences.colors).toEqual({
+    light: 'Harness',
+    dark: 'Harness',
+    contrast: 100,
+    custom: [],
+  })
+
+  expect(preferences.chatWidth).toBe('Wide')
+  expect(preferences.theme).toBe('System')
+})
+
+test('a newly bundled name cannot hide a saved theme or reset either mode', async () => {
+  const existing = { ...builtInThemes[0], name: 'T3 Chat' }
+
+  const preferences = await stored(
+    JSON.stringify({
+      theme: 'System',
+      systemNotifications: false,
+      completionSound: 'None',
+      colors: {
+        light: 'Iris',
+        dark: 'T3 Chat',
+        contrast: 104,
+        custom: [existing, { ...existing, name: 'T3 Chat copy' }],
+      },
+    }),
+  )
+
+  expect(preferences.colors.dark).toBe('T3 Chat copy 2')
+  expect(preferences.colors.light).toBe('Iris')
+  expect(preferences.colors.contrast).toBe(104)
+
+  expect(preferences.colors.custom.map(({ name }) => name)).toEqual([
+    'T3 Chat copy 2',
+    'T3 Chat copy',
+  ])
 })

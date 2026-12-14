@@ -57,9 +57,9 @@ export const savedPreferences = (previous: Preferences, next: Preferences) => [
       onFailure: () => AppMessage.SettledPreferences({ saved: false }),
     }),
   ),
-  ...(next.theme === previous.theme
+  ...(next.theme === previous.theme && next.colors === previous.colors
     ? []
-    : [ApplyTheme.make({ theme: next.theme }).pipe(Command.asNoop)]),
+    : [ApplyTheme.make({ theme: next.theme, colors: next.colors }).pipe(Command.asNoop)]),
 ]
 
 export const alertCommands = (

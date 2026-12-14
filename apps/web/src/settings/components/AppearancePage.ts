@@ -1,7 +1,7 @@
 import { Layer, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Dialog, makeRadioGroup, makeSelect } from 'effect/ui/kit'
+import { Dialog, makeSelect } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
@@ -25,13 +25,14 @@ import {
 } from '../background.ts'
 import type { Background, BackgroundFraming, BackgroundLevel, DitherLevel } from '../background.ts'
 import { ChatWidth, Preferences, Theme, WorkDisplay } from '../preferences.ts'
+import { ThemeLibrary } from '../theme-library.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
 import { rangeRow } from './RangeRow.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
+import { ThemeGallery } from './ThemeGallery.ts'
+import { themeSection } from './ThemeSection.ts'
 import { workDisplaySection } from './WorkDisplaySection.ts'
-
-const ThemeGroup = makeRadioGroup({ value: Theme })
 
 const EffectSelect = makeSelect({ value: BackgroundEffect })
 
@@ -74,6 +75,7 @@ export const AppearancePageEvents = UiSchema.TaggedEnum({
 
 export const AppearancePageMessage = UiSchema.TaggedEnum({
   PickedTheme: { theme: Theme },
+  ChangedColors: { colors: ThemeLibrary },
   ChangedWidthMenu: { open: Schema.Boolean },
   PickedChatWidth: { chatWidth: ChatWidth },
   ChangedWorkDisplayMenu: { open: Schema.Boolean },
@@ -114,56 +116,6 @@ const failureText: Record<BackgroundImageFailure, string> = {
   Unstorable: 'The browser could not store that image. Choose a smaller one.',
   RemovalFailed: 'The browser could not remove the saved image. Try again.',
 }
-
-const themeWindow = (h: H) =>
-  h.span
-    .class('theme-window')
-    .children(
-      h.span
-        .class('theme-window-bar')
-        .children(h.span.class('theme-window-title'), h.span.class('theme-window-dot')),
-      h.span.class('theme-window-line'),
-    )
-
-const themePreview = (h: H, theme: Theme) =>
-  theme === 'System'
-    ? h.span
-        .class('theme-preview theme-preview-system')
-        .children(
-          h.span.class('theme-half theme-light').children(themeWindow(h)),
-          h.span.class('theme-half theme-dark').children(themeWindow(h)),
-        )
-    : h.span.class(`theme-preview theme-${theme.toLowerCase()}`).children(themeWindow(h))
-
-const themeSection = (h: H, theme: Theme) =>
-  h.section
-    .class('settings-section')
-    .attr('aria-labelledby', 'settings-theme')
-    .children(
-      h.h2.class('settings-section-title').attr('id', 'settings-theme').children('Theme'),
-      h.div.class('settings-rows').children(
-        ThemeGroup(h, {
-          props: { value: theme, items: Theme.literals.map((value) => ({ value })) },
-          onEmit: { Picked: ({ value }) => AppearancePageMessage.PickedTheme({ theme: value }) },
-          view: (group) =>
-            group
-              .root(h.div.class('settings-row theme-options').attr('aria-label', 'Theme'))
-              .children(
-                ...Theme.literals.map((value) =>
-                  group
-                    .radio({
-                      element: h.button.key(value).class('theme-option').attr('type', 'button'),
-                      value,
-                    })
-                    .children(
-                      h.span.class('theme-frame').children(themePreview(h, value)),
-                      h.span.class('theme-label').children(value),
-                    ),
-                ),
-              ),
-        }),
-      ),
-    )
 
 const imageInput = (h: H, label: string, glyph: IconName, disabled: boolean) =>
   h.label
@@ -352,6 +304,12 @@ export const AppearancePageNoDeps = Html.component({
           preferences: { ...$.props.preferences, theme },
         }),
       ),
+    ChangedColors: ($, { colors }) =>
+      $.emit(
+        AppearancePageEvents.RequestedPreferences({
+          preferences: { ...$.props.preferences, colors },
+        }),
+      ),
     ChoseImage: ($, { files: [file] }) =>
       file === undefined
         ? $.model
@@ -412,7 +370,13 @@ export const AppearancePageNoDeps = Html.component({
       )
       .children(
         h.h1.class('settings-title').children('Appearance'),
-        themeSection(h, preferences.theme),
+        themeSection(h, preferences.theme, (theme) => AppearancePageMessage.PickedTheme({ theme })),
+        ThemeGallery(h, {
+          props: { theme: preferences.theme, colors: preferences.colors },
+          onEmit: {
+            RequestedColors: ({ colors }) => AppearancePageMessage.ChangedColors({ colors }),
+          },
+        }),
         h.div.class('settings-rows').children(
           settingsSelectRow(h, 'Chat width', ChatWidthSelect, {
             key: 'chat-width',

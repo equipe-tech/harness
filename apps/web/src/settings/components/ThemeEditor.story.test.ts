@@ -1,0 +1,93 @@
+import { expect, test } from 'bun:test'
+
+import { Array } from 'effect'
+import { Story } from 'effect/ui/testing'
+
+import { builtInThemes } from '../theme-colors.ts'
+import { ThemeEditor, ThemeEditorMessage as Message } from './ThemeEditor.ts'
+
+const seed = { ...Array.getUnsafe(builtInThemes, 0), name: 'Pine' }
+
+test('keeps independent advanced colors through generation and saves both variants together', () => {
+  const story = Story.start(ThemeEditor, { seed, mode: 'light', taken: [] })
+
+  story
+    .send(Message.PickedEditing({ editing: 'advanced' }))
+    .send(Message.EditedColor({ mode: 'light', role: 'accent', value: '#ffffff' }))
+    .send(Message.PickedMode({ mode: 'dark' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'keyword', value: '#fca200' }))
+    .send(Message.PickedEditing({ editing: 'simple' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#ffffff' }))
+    .send(Message.RequestedSave())
+
+  expect(story.current.emitted).toMatchObject([
+    {
+      _tag: 'Saved',
+      theme: {
+        light: { ...seed.light, accent: '#ffffff' },
+        dark: { accent: '#ffffff', accentForeground: '#000000', keyword: '#fca200' },
+      },
+    },
+  ])
+})
+
+test('blocks hidden partial input and resets only the selected variant to the seed', () => {
+  const story = Story.start(ThemeEditor, { seed, mode: 'dark', taken: [] })
+
+  story
+    .send(Message.PickedEditing({ editing: 'advanced' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'border', value: '#fedcba' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'border', value: '#fe' }))
+    .send(Message.PickedMode({ mode: 'light' }))
+    .send(Message.EditedColor({ mode: 'light', role: 'sidebar', value: '#abcd12' }))
+    .send(Message.RequestedSave())
+
+  expect(story.current.emitted).toEqual([])
+  expect(story.model.variants.dark.palette.border).toBe('#fedcba')
+
+  story
+    .send(Message.PickedMode({ mode: 'dark' }))
+    .send(Message.ClickedReset())
+    .send(Message.RequestedSave())
+    .emitted({
+      _tag: 'Saved',
+      theme: {
+        ...seed,
+        light: { ...seed.light, sidebar: '#abcd12' },
+        overrides: { light: ['sidebar'], dark: [] },
+      },
+    })
+})
+
+test('rejects duplicate names after trimming and saves the corrected name immediately', () => {
+  const story = Story.start(ThemeEditor, { seed, mode: 'light', taken: ['River'] })
+
+  story.send(Message.EditedName({ name: '  RIVER ' })).send(Message.RequestedSave())
+
+  expect(story.current.emitted).toEqual([])
+
+  story
+    .send(Message.EditedName({ name: '  Riverbank ' }))
+    .send(Message.RequestedSave())
+    .emitted({ _tag: 'Saved', theme: { ...seed, name: 'Riverbank' } })
+})
+
+test('reopening a saved theme keeps advanced edits when regenerating from a new accent', () => {
+  const story = Story.start(ThemeEditor, {
+    seed: {
+      ...seed,
+      dark: { ...seed.dark, keyword: '#1199ee' },
+      overrides: { dark: ['keyword'], light: [] },
+    },
+    mode: 'dark',
+    taken: [],
+  })
+
+  story
+    .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#abcdef' }))
+    .send(Message.RequestedSave())
+
+  expect(story.current.emitted).toMatchObject([
+    { _tag: 'Saved', theme: { dark: { keyword: '#1199ee', accent: '#abcdef' } } },
+  ])
+})

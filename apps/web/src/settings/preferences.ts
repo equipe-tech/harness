@@ -4,6 +4,8 @@ import { Command } from 'effect/ui'
 
 import { Background, defaultBackground } from './background.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
+import { themeProperties, themeVariables } from './theme-colors.ts'
+import { defaultThemes, selectedTheme, ThemeLibrary } from './theme-library.ts'
 
 export const Theme = Schema.Literals(['System', 'Light', 'Dark'])
 
@@ -25,6 +27,10 @@ const defaultWorkDisplay = 'Summary'
 
 export const Preferences = Schema.Struct({
   theme: Theme,
+  colors: ThemeLibrary.pipe(
+    Schema.catchDecoding(() => Effect.succeed(Option.some(defaultThemes))),
+    Schema.withDecodingDefaultKey(Effect.succeed(defaultThemes)),
+  ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultChatWidth))),
   systemNotifications: Schema.Boolean,
   completionSound: CompletionSound,
@@ -39,6 +45,7 @@ export type Preferences = typeof Preferences.Type
 
 export const defaultPreferences: Preferences = {
   theme: 'Dark',
+  colors: defaultThemes,
   chatWidth: defaultChatWidth,
   systemNotifications: false,
   completionSound: 'None',
@@ -61,8 +68,23 @@ export const loadPreferences = preferencesStore.pipe(
   Effect.orElseSucceed(() => defaultPreferences),
 )
 
-export const applyTheme = (root: HTMLElement, theme: Theme) => {
+const appearance = { theme: Theme, colors: ThemeLibrary }
+
+export const applyTheme = (
+  root: HTMLElement,
+  { theme, colors }: Pick<Preferences, 'theme' | 'colors'>,
+) => {
   root.dataset['theme'] = theme.toLowerCase()
+
+  const variables = themeVariables(
+    selectedTheme(colors, 'light').light,
+    selectedTheme(colors, 'dark').dark,
+    colors.contrast,
+  )
+
+  for (const property of themeProperties) {
+    root.style.setProperty(property, variables[property] ?? '')
+  }
 }
 
 export class SavePreferences extends Command.Service<SavePreferences>()(
@@ -79,9 +101,9 @@ export class SavePreferences extends Command.Service<SavePreferences>()(
 }
 
 export class ApplyTheme extends Command.Service<ApplyTheme>()('settings/ApplyTheme', {
-  args: { theme: Theme },
+  args: appearance,
 }) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ theme }) => Effect.sync(() => applyTheme(document.documentElement, theme))),
+    Effect.succeed((settings) => Effect.sync(() => applyTheme(document.documentElement, settings))),
   )
 }

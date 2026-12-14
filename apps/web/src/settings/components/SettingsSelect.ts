@@ -1,3 +1,4 @@
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import type { makeSelect, SelectItem } from 'effect/ui/kit'
 
@@ -13,6 +14,7 @@ type SelectOptions<V extends string, M> = {
   readonly open: boolean
   readonly value: V
   readonly items: ReadonlyArray<SelectItem<V>>
+  readonly preview?: (value: V) => View.Content<M, never>
   readonly picked: (value: V) => M
   readonly changedOpen: (open: boolean) => M
 }
@@ -28,6 +30,7 @@ export const settingsSelect = <V extends string, M>(
     open,
     value,
     items,
+    preview,
     picked,
     changedOpen,
   }: SelectOptions<V, M>,
@@ -61,6 +64,7 @@ export const settingsSelect = <V extends string, M>(
             }),
           )
           .children(
+            preview?.(value),
             parts.value(h.span.class('truncate')),
             h.span.class('selector-chevron').children(icon(h, 'chevronDown')),
           ),
@@ -73,6 +77,7 @@ export const settingsSelect = <V extends string, M>(
                   value: item.value,
                 })
                 .children(
+                  open && preview?.(item.value),
                   parts.itemText(h.div.class('truncate')).children(item.label),
                   parts
                     .itemIndicator({ element: h.span.class('menu-check'), value: item.value })
