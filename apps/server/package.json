@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./local-connection": "./src/local-connection.ts",
     "./local-server": "./src/local-server.ts",
     "./private-file": "./src/private-file.ts"
   },

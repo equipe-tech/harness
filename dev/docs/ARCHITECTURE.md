@@ -62,13 +62,15 @@ The [glossary](../../GLOSSARY.md) defines the domain terms.
 | [0058](adr/0058-bind-deletion-to-reviewed-work.md) | Deletion confirms a specific revision of the thread histories and worktree | Accepted |
 | [0059](adr/0059-send-read-status-separately-from-thread-detail.md) | A read status change can reach the browser without resending the timeline | Accepted |
 | [0060](adr/0060-name-automatic-branches-after-input-submission.md) | The server allocates a provisional automatic branch and can request a name after submission | Accepted |
+| [0061](adr/0061-open-the-web-app-in-electron.md) | The Electron desktop window uses the web app and shares the local server | Accepted |
 
 ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0006, ADR-0007, and ADR-0010, which superseded ADR-0005. ADR-0033 supersedes items 7 and 11 of ADR-0031. ADR-0034 amends the worker settings rules of ADR-0031 and ADR-0033. ADR-0035 amends the question shape of ADR-0023. ADR-0036 amends the number of ChatGPT credentials in ADR-0016 and the account choice of ADR-0018.
 
 ## Target components
 
 ```text
-browser (Effect UI) ──loopback RPC──┐
+browser ──────────────loopback RPC──┐
+Electron ─────────────socket RPC────┤
                                     ├── server (Bun) ── agent loop ── providers ─┬─ claude -p (Claude subscription)
 harness CLI ─────────socket RPC────┘        │              │                    └─ ChatGPT backend (Codex)
                                             │              └── code mode ── tools (files, commands, recall, branch rename)
@@ -87,6 +89,7 @@ harness CLI ─────────socket RPC────┘        │     
 | `packages/sqlite-file-lock` | Owns SQLite file locking across processes. Defines no application tables |
 | `packages/thread-runtime` | Shares the thread catalog, thread archives, thread settings update rule, execution layers, per-thread lock identity, and patch lock directory. Reports each committed event and text delta of a run to one observer. Closes lost command sessions before each run |
 | `apps/web` | Renders projects, activity, the live timeline, and Settings. Creates threads and submits input through Effect UI. Shows pending changes without modifying server snapshots. Keeps interface preferences in browser storage |
+| `apps/desktop` | Starts Electron with a one-time pairing link. Connects through the existing server or runs one for the lifetime of the window. Hosts `apps/web` without exposing Node or privileged IPC to the page |
 | `apps/cli` | Sends each request to the local server and renders the thread output that it follows. `harness server` starts the server in the foreground, `harness open` opens a pairing link in the browser, and `harness trace` summarizes the server trace |
 
 The remaining package names are decided when each component lands.
@@ -129,6 +132,14 @@ The CLI runs no agent work. It reads the server state files, sends requests over
 6. The first Ctrl-C asks the server to cancel the run. The CLI calls `CancelThreadInput` when it sent input, including images without a prompt, and `CancelThreadRun` when it only follows the thread. `CancelThreadInput` cancels the run that accepted the input or that the input answered. An input that waits behind an open run joins that run first, so the cancellation ends that run and its delegated tasks. When it sent no input, the CLI waits for the first event of a run before it sends `CancelThreadRun`. The second Ctrl-C exits the CLI at once. A run that the server could not cancel continues on the server.
 
 The server orders the stream. Each execution reports its committed events and text deltas to one observer, in commit order. A follower takes observed output from a queue and reads saved history only when it joins, when the ownership of the thread changes, and when it sees a gap. When a queued event overtakes a history read, the follower reads again to fill the gap. If the new snapshot still cannot account for that event, the stream fails rather than skipping ahead or spinning. After each read, it drains the queue before it emits the saved events of a response that still has queued text. A committed text therefore never precedes its own deltas.
+
+### Desktop startup
+
+Electron first claims the profile for the canonical database path. Only the primary instance asks its [Bun launcher](../../apps/desktop/src/launch.ts) to connect. The launcher uses the same ownership lock as `harness server`. If it acquires the lock, it starts the server and keeps its scope open until Electron exits. If the database already has an owner, the launcher waits for publication and requests a pairing link over the [private socket](../../apps/server/src/local-connection.ts), just like `harness open`. It never stops another process's server.
+
+The [Electron main process](../../apps/desktop/src/main.ts) reads the link and private socket path from standard input. Before opening the pairing page it binds Chromium to a [single-destination proxy](../../apps/desktop/src/workspace-proxy.ts). The renderer sees the same loopback origin and uses the same HTTP and WebSocket authentication as the browser, but each connection goes to the verified Unix socket, never the server's TCP port. Reusing that port after shutdown does not receive desktop traffic. See [ADR-0061](adr/0061-open-the-web-app-in-electron.md).
+
+On a later launch the secondary Electron process exits without touching server ownership. The primary window comes forward. If it uses a separately started server, its original launcher checks ownership and pairing again. The window keeps its current page when the socket and origin are unchanged. A replacement server gets a new socket binding and the same window loads its one-time pairing link.
 
 ### A browser run
 

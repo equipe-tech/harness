@@ -64,6 +64,21 @@ Harness uses the original working directory even if you resume from another dire
 
 Press Ctrl-C once to cancel the run. Press Ctrl-C again to exit without waiting for the server. A run that you do not cancel continues on the server after the CLI exits. A prompt can have at most 10,000 characters.
 
+## Open the desktop app
+
+From the checkout, run:
+
+```bash
+bun run desktop
+```
+
+The first launch downloads Electron. The desktop window shows the same workspace as the browser and signs in automatically. Run the command again to bring the existing window forward. If a separately started server changed ports, the window pairs with the new server.
+
+- If a server already owns the selected database, the desktop app connects to it. Closing the window leaves that server and its runs active.
+- Otherwise the command starts the server in the current shell environment. Closing the window stops that server and interrupts its runs, including runs started from other clients. To keep work running after you quit, start `harness server` in another terminal **before** opening the desktop app.
+
+Use the same `HARNESS_DATABASE` as the CLI. `HARNESS_PORT` applies only when starting a server. Desktop preferences and drafts live in a separate Chromium profile for each database, under `~/.harness/desktop/`. Like browser storage, they are specific to the server port. If the session expires, quit and reopen the desktop app.
+
 ## Open the local web app
 
 Run `bun run preview` to open the design preview with sample threads. Open `http://127.0.0.1:9411/` in a browser.

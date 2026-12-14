@@ -14,6 +14,8 @@ bun run verify
 bun run test
 ```
 
+Run `bun run desktop` to open Harness in Electron. It connects to your local server or starts one for the lifetime of the window. See [desktop setup](dev/docs/GETTING_STARTED.md#open-the-desktop-app).
+
 ## Workspace
 
 - `apps/` and `packages/` contain applications and their owners.

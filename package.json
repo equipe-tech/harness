@@ -16,6 +16,7 @@
   "type": "module",
   "scripts": {
     "commitlint": "commitlint",
+    "desktop": "bun run --cwd apps/desktop build && bun apps/desktop/src/launch.ts",
     "dev": "bun apps/server/src/main.ts",
     "preview": "bun run dev --demo",
     "fix": "bun lint --fix && bun fmt",
@@ -34,6 +35,7 @@
     "typescript": "catalog:"
   },
   "overrides": {
+    "@types/node": "26.6.7",
     "bun-types": "1.4.5-canary.20261204T141057"
   },
   "engines": {

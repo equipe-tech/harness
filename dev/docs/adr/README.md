@@ -68,6 +68,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0058](0058-bind-deletion-to-reviewed-work.md) | Bind deletion to reviewed work | Accepted |
 | [0059](0059-send-read-status-separately-from-thread-detail.md) | Send read status separately from thread detail | Accepted |
 | [0060](0060-name-automatic-branches-after-input-submission.md) | Name automatic branches after input submission | Accepted |
+| [0061](0061-open-the-web-app-in-electron.md) | Open the web app in Electron | Accepted |
 
 ## When to write an ADR
 

@@ -5,6 +5,7 @@
 [package.json](../../package.json) declares Bun, the workspace catalog, and everyday commands.
 Bun installs, runs scripts, formats, lints, type checks, and tests. The repository uses no npm, pnpm, Yarn, Prettier, ESLint, Vitest, or Jest.
 `bun.lock` records dependency resolution. The catalog holds every version that several manifests share.
+The root override keeps Electron and Bun on one set of `@types/node` declarations. Loading both sets in the server project hides Bun's stream methods, including `ReadableStream.text()`.
 
 [`bunfig.toml`](../../bunfig.toml) configures the isolated linker and a seven-day minimum registry release age.
 The isolated linker resolves only declared dependencies, so an undeclared import fails to install or type check.
@@ -39,6 +40,8 @@ Both checks read source text, so they follow the formatter's layout and compare 
 
 `bun run test` runs every `*.test.ts` file in parallel workers, isolates modules per file, and runs in random order.
 No suite retries a failed test.
+
+On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to exercise Electron with a disposable profile. The smoke check pairs through one private socket, stops that server, and launches again against another port. It checks that only the primary instance requests pairing and that neither TCP listener receives desktop traffic.
 
 ## Focused feedback
 

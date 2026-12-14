@@ -1,0 +1,32 @@
+const webLink = (text: string) => {
+  const url = URL.parse(text)
+
+  return url !== null &&
+    (url.protocol === 'http:' || url.protocol === 'https:') &&
+    !url.username &&
+    !url.password
+    ? url
+    : undefined
+}
+
+export const pairingUrl = (text: string) => {
+  const url = webLink(text)
+
+  return url?.protocol === 'http:' &&
+    url.hostname === '127.0.0.1' &&
+    url.pathname === '/pair' &&
+    !url.search &&
+    new URLSearchParams(url.hash.slice(1)).get('token')
+    ? url
+    : undefined
+}
+
+export const destination = (origin: string, text: string) => {
+  const url = webLink(text)
+
+  if (url === undefined) {
+    return 'Blocked'
+  }
+
+  return url.origin === origin ? 'Workspace' : 'Browser'
+}

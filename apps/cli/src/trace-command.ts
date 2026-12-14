@@ -1,8 +1,8 @@
 import { rotatedTraceFile, serverTraceFile } from '@harness/contracts/server-trace'
+import { localDatabase } from '@harness/server/local-connection'
 import { Clock, Console, Data, Duration, Effect, FileSystem, Option, Schema } from 'effect'
 import { Command, Flag } from 'effect/cli'
 
-import { localDatabase } from './server-client.ts'
 import { reportError } from './terminal-output.ts'
 import { summarizeTrace } from './trace-summary.ts'
 
