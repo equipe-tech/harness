@@ -111,6 +111,26 @@ test('exposes pending input without presenting it as a committed user message', 
     .toHaveCount(1)
 })
 
+test('shows a known send time on a later prompt and omits missing times', () => {
+  const prompt = { _tag: 'Message', role: 'User' } as const
+  const time = Locator.tag('time')
+
+  HtmlScene.start(Timeline, {
+    thread: {
+      ...worker,
+      timeline: [
+        { ...prompt, sequence: 1, text: 'Inspect.', sentAt: null },
+        { ...prompt, sequence: 2, text: 'Repair.', sentAt: 0 },
+      ],
+    },
+    display: 'Summary',
+  })
+    .expect(time)
+    .toHaveCount(1)
+    .expect(Locator.inside(Locator.className('turn-latest'), time))
+    .toHaveAttribute('datetime', '1970-01-01T00:00:00.000Z')
+})
+
 test('shows the same usage on the working line and once below a multipart final answer', () => {
   const runUsage = {
     inputTokens: 84_200,

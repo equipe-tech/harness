@@ -1,0 +1,84 @@
+import { beforeAll, expect, test } from 'bun:test'
+
+import { conversationFixture, waitFor } from './Conversation.window.test-utils.ts'
+
+let fixture: string
+
+beforeAll(async () => {
+  fixture = await conversationFixture()
+})
+
+test('keeps a keyboard-expanded prompt through scrolling and removes hidden links on collapse', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<title>Prompts</title><body data-long-prompts>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate(`(() => {
+    window.timeline = document.querySelector('.timeline')
+    window.middle = () => [...timeline.querySelectorAll('.prompt-fold')].find(node => {
+      const { top, bottom } = node.getBoundingClientRect()
+      return top > 40 && bottom < timeline.clientHeight - 40
+    })
+    timeline.scrollTop = timeline.scrollHeight / 2
+  })()`)
+
+  expect(await waitFor(page, 'middle()')).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.fold = middle()
+    window.bubble = document.getElementById(fold.getAttribute('aria-controls'))
+    fold.focus()
+  })()`)
+
+  expect(await page.evaluate('fold.ariaExpanded === "false" && !bubble.querySelector("a")')).toBe(
+    true,
+  )
+
+  await page.press('Enter')
+
+  expect(await waitFor(page, 'fold.ariaExpanded === "true" && bubble.querySelector("a")')).toBe(
+    true,
+  )
+
+  await page.evaluate('timeline.focus({ preventScroll: true })')
+
+  await page.evaluate('timeline.scrollTop = 0')
+
+  expect(await waitFor(page, 'timeline.querySelector(\'[data-turn="11"]\')')).toBe(true)
+
+  expect(await page.evaluate('fold.isConnected && fold.ariaExpanded')).toBe('true')
+
+  await page.evaluate('fold.focus()')
+
+  await page.press('Space')
+
+  expect(await waitFor(page, 'fold.ariaExpanded === "false" && !bubble.querySelector("a")')).toBe(
+    true,
+  )
+})
+
+test('keeps the original work rows and their tool icons visible after the final answer', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 1060, height: 720 })
+
+  await page.navigate('data:text/html,<body data-narrated data-completed data-count="2">')
+
+  await page.evaluate(fixture)
+
+  const turn = 'document.querySelector(".turn-latest")'
+
+  expect(await page.evaluate(`${turn}.innerText.includes("All done.")`)).toBe(true)
+
+  expect(await page.evaluate(`${turn}.innerText.includes("Checking files.")`)).toBe(true)
+
+  const summary = '.turn-latest .work-summary'
+
+  expect(await page.evaluate(`document.querySelector('${summary}').ariaExpanded`)).toBe('false')
+
+  await page.click(summary)
+
+  expect(await waitFor(page, `${turn}.querySelectorAll(".step-glyph svg").length === 2`)).toBe(true)
+
+  expect(await page.evaluate(`${turn}.innerText.includes("file-1.ts")`)).toBe(true)
+})

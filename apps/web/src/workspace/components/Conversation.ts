@@ -1,39 +1,31 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
-import { MentionTarget } from '@harness/contracts/mention'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { icon, providerIcon } from '#components/Icon'
+import { icon } from '#components/Icon'
 
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
-import { fileName } from '../file-mentions.ts'
-import { isGitHubUrl } from '../github-links.ts'
-import type { messageLinkParts } from '../message-links.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { runStopText } from '../run-stop.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
 import { cancelTimelineGlide } from '../timeline-glide.ts'
 import { turnScrollTop } from '../timeline-scroll.ts'
 import { continuationText, latestTurn } from '../turns.ts'
-import { userMessageParts } from '../user-message-parts.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
 import { answerCard } from './AnswerCard.ts'
 import { CopyButton } from './CopyButton.ts'
-import { externalLink } from './ExternalLink.ts'
-import { GitHubLink } from './GitHubLink.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
-import { mentionChip } from './MentionChip.ts'
-import type { mentionParts } from './MentionChip.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
-import { SentImageMention, SentImages } from './SentImages.ts'
+import { messageTime } from './MessageTime.ts'
 import { usageSummary } from './UsageMeter.ts'
+import { userMessage } from './UserMessage.ts'
 import { WorkBlock, WorkViews } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
@@ -124,89 +116,12 @@ const workView = <M>(
 
 type Workers = ReadonlyArray<ThreadSummary>
 
-const workerIcon = <M>(h: Html.H<M>, workers: Workers, id: ThreadId) => {
-  const worker = workers.find((candidate) => candidate.id === id)
-
-  return worker === undefined ? icon(h, 'delegate') : providerIcon(h, worker.provider)
-}
-
-const linkView = <M>(
+const assistantMessage = <M>(
   h: Html.H<M>,
-  thread: ThreadId,
-  key: string,
-  part: Exclude<ReturnType<typeof messageLinkParts>[number], string>,
-) => {
-  if (part._tag === 'Url' && !isGitHubUrl(part.url)) {
-    return externalLink(h, part.url, part.url)
-  }
-
-  return GitHubLink(h, {
-    key,
-    props:
-      part._tag === 'Url'
-        ? { thread, label: part.url, source: { _tag: 'Url', url: part.url } }
-        : {
-            thread,
-            label: part.label,
-            source: { _tag: 'Reference', reference: part.reference },
-          },
-  })
-}
-
-type MentionPart = Exclude<ReturnType<typeof mentionParts>[number], string>
-
-const mentionView = <M>(
-  h: Html.H<M>,
-  thread: ThreadId,
-  workers: Workers,
   entry: Message,
-  part: MentionPart,
+  thread: ThreadId,
+  sentAt: number | null,
 ) =>
-  MentionTarget.match(part.mention.target, {
-    Image: ({ attachmentId }) =>
-      SentImageMention(h, {
-        key: `mention-${thread}-${entry.sequence}-${part.mention.start}`,
-        props: { thread, attachmentId, label: part.label },
-      }),
-    File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path), path),
-    Worker: ({ thread: worker }) =>
-      mentionChip(h, workerIcon(h, workers, worker), part.label.slice(1)),
-    Skill: ({ name }) => mentionChip(h, icon(h, 'package'), name),
-  })
-
-const userText = <M>(h: Html.H<M>, thread: ThreadId, workers: Workers, entry: Message) =>
-  Array.from(userMessageParts(entry.text, entry.mentions ?? []), (part, index) => {
-    if (typeof part === 'string') {
-      return part
-    }
-
-    return 'mention' in part
-      ? mentionView(h, thread, workers, entry, part)
-      : linkView(h, thread, `${thread}-${entry.sequence}-link-${index}`, part)
-  })
-
-const userMessage = <M>(h: Html.H<M>, entry: Message, thread: ThreadId, workers: Workers) => {
-  const bubble = h.p.class('message message-user').children(userText(h, thread, workers, entry))
-  const attachments = entry.attachments ?? []
-
-  if (attachments.length === 0) {
-    return bubble.key(String(entry.sequence)).attrs({ 'aria-label': entry.role })
-  }
-
-  return h.div
-    .key(String(entry.sequence))
-    .class('message-sent')
-    .attrs({ role: 'group', 'aria-label': entry.role })
-    .children(
-      SentImages(h, {
-        key: `sent-images-${thread}-${entry.sequence}`,
-        props: { thread, attachments },
-      }),
-      (entry.text.trim().length > 0 || (entry.mentions ?? []).length > 0) && bubble,
-    )
-}
-
-const assistantMessage = <M>(h: Html.H<M>, entry: Message, thread: ThreadId) =>
   h.div
     .key(String(entry.sequence))
     .class('message message-assistant')
@@ -215,6 +130,7 @@ const assistantMessage = <M>(h: Html.H<M>, entry: Message, thread: ThreadId) =>
       messageMarkdown(h, thread, String(entry.sequence), entry.text),
       h.div.class('message-actions').children(
         entry.runUsage && usageSummary(h, entry.runUsage),
+        sentAt !== null && messageTime(h, sentAt),
         CopyButton(h, {
           key: `copy-${thread}-${entry.sequence}`,
           props: { text: entry.text, label: 'Copy message' },
@@ -224,14 +140,22 @@ const assistantMessage = <M>(h: Html.H<M>, entry: Message, thread: ThreadId) =>
 
 const noWorkers: Workers = []
 
-const messageView = <M>(h: Html.H<M>, entry: Message, thread: ThreadId, workers: Workers) => {
+const messageView = <M>(
+  h: Html.H<M>,
+  entry: Message,
+  thread: ThreadId,
+  workers: Workers,
+  first: Message | undefined,
+) => {
+  const sentAt = entry === first ? null : entry.sentAt
+
   if (entry.role === 'Assistant') {
-    return h.lazy(assistantMessage<M>, entry, thread)
+    return h.lazy(assistantMessage<M>, entry, thread, sentAt)
   }
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
 
-  return h.lazy(userMessage<M>, entry, thread, mentionsWorker ? workers : noWorkers)
+  return h.lazy(userMessage<M>, entry, thread, mentionsWorker ? workers : noWorkers, sentAt)
 }
 
 const entryView = <M>(
@@ -240,6 +164,7 @@ const entryView = <M>(
   workers: Workers,
   entry: ConversationEntry,
   display: WorkDisplay,
+  first: Message | undefined,
 ) => {
   switch (entry._tag) {
     case 'ZenNotice':
@@ -279,18 +204,9 @@ const entryView = <M>(
     case 'RunContinued':
       return h.p.key(String(entry.sequence)).class('run-continue').children(continuationText(entry))
     case 'Message':
-      return messageView(h, entry, thread.id, workers)
+      return messageView(h, entry, thread.id, workers, first)
   }
 }
-
-const sentTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-
-const startTime = <M>(h: Html.H<M>, sentAt: number) =>
-  h.time
-    .key('started')
-    .class('timeline-time')
-    .attr('datetime', new Date(sentAt).toISOString())
-    .children(sentTime.format(sentAt))
 
 const entriesView = <M>(
   h: Html.H<M>,
@@ -301,10 +217,10 @@ const entriesView = <M>(
   display: WorkDisplay,
 ) =>
   entries.flatMap((entry) => {
-    const row = entryView(h, thread, workers, entry, display)
+    const row = entryView(h, thread, workers, entry, display, first)
 
     if (entry === first && first.sentAt !== null) {
-      return [startTime(h, first.sentAt), row]
+      return [messageTime(h, first.sentAt).key('started').class('timeline-time'), row]
     }
 
     return row

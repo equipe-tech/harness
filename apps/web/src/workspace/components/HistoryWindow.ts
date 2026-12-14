@@ -132,7 +132,7 @@ const tabOrder = () => {
     for (const row of rows) {
       if (
         row.node.querySelector(
-          '.work-summary[aria-expanded="true"], .thought-fold[aria-expanded="true"]',
+          ':is(.work-summary, .thought-fold, .prompt-fold)[aria-expanded="true"]',
         )
       ) {
         retained.push(row.index)
@@ -357,7 +357,13 @@ const TrackHistory = Mount.makeStream(
         const resizes =
           typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measured(false))
 
-        viewport.addEventListener('scroll', () => refreshWindow(false), { passive: true, signal })
+        const scrolled = () => {
+          if (viewport.scrollTop !== anchor?.scroll) {
+            refreshWindow(false)
+          }
+        }
+
+        viewport.addEventListener('scroll', scrolled, { passive: true, signal })
 
         list.addEventListener('focusin', focused, { signal })
 

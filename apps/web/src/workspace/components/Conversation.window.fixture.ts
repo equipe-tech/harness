@@ -10,8 +10,18 @@ import { conversation } from './Conversation.ts'
 import { JumpToLatest } from './JumpToLatest.ts'
 import { TurnNavigator } from './TurnNavigator.ts'
 
+const promptDetails = document.body.hasAttribute('data-long-prompts')
+  ? '\nCheck these values.'.repeat(10) + '\nhttps://example.org/details'
+  : ''
+
 const transcript = Array.from({ length: 300 }, (_, index): ReadonlyArray<TimelineEntry> => [
-  { _tag: 'Message', sequence: 2 * index + 1, role: 'User', text: `Task ${index}`, sentAt: null },
+  {
+    _tag: 'Message',
+    sequence: 2 * index + 1,
+    role: 'User',
+    text: `Task ${index}${promptDetails}`,
+    sentAt: null,
+  },
   {
     _tag: 'Message',
     sequence: 2 * index + 2,
@@ -62,6 +72,7 @@ const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => (
 const fixtureProps = Schema.Struct({
   count: Schema.Natural,
   completed: Schema.Boolean,
+  narrated: Schema.Boolean,
   worker: Schema.Boolean,
   thoughts: Schema.Boolean,
   middle: Schema.Boolean,
@@ -110,7 +121,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   provider: 'Codex',
   status: props.completed ? 'Done' : 'Running',
   lastActivityAt: null,
-  sequence: 601 + count,
+  sequence: 601 + count + (props.narrated ? 2 : 0),
   runStartedAt: null,
   model: 'codex',
   thinking: 'medium',
@@ -126,6 +137,16 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
       open: !props.completed,
       steps: Array.from({ length: count }, (_, index) => stepAt(index, props)),
     },
+    ...(props.narrated
+      ? Array.from({ length: 2 }, (_, index): TimelineEntry => ({
+          _tag: 'Message',
+          role: 'Assistant',
+          text: index === 1 ? 'All done.' : 'Checking files.',
+          sequence: 602 + count + index,
+          sentAt: null,
+          ...(index === 1 && { final: true }),
+        }))
+      : []),
   ],
 })
 
@@ -186,6 +207,7 @@ Effect.gen(function* () {
     {
       count: Number(document.body.dataset['count'] ?? 150),
       completed: document.body.hasAttribute('data-completed'),
+      narrated: document.body.hasAttribute('data-narrated'),
       worker: document.body.hasAttribute('data-worker'),
       thoughts: document.body.hasAttribute('data-thoughts'),
       middle: document.body.hasAttribute('data-middle'),

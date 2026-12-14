@@ -154,19 +154,28 @@ test('ignores a clicked notification of a thread that the workspace no longer li
   expect([story.model.selected, story.pending]).toEqual([null, []])
 })
 
-test('gives each assistant message a copy button for its raw Markdown', () => {
+test('copies the original prompt and assistant Markdown from their respective messages', () => {
+  const prompt = 'Review @src/totals.ts\n' + 'Check the rounding.\n'.repeat(10)
   const text = '## Totals\n\n- The fix is **in** `progress.ts`.\n'
 
   const scene = threadScene(workspace)({
     ...thread,
     sequence: 0,
     timeline: [
-      { _tag: 'Message', sequence: 2, role: 'User', text: 'Show the totals.', sentAt: null },
+      {
+        _tag: 'Message',
+        sequence: 2,
+        role: 'User',
+        text: prompt,
+        mentions: [{ start: 7, end: 21, target: { _tag: 'File', path: 'src/totals.ts' } }],
+        sentAt: null,
+      },
       { _tag: 'Message', sequence: 3, role: 'Assistant', text, sentAt: null },
     ],
   })
 
   expect(Scene.children(scene.view, CopyButton).map(({ key, props }) => ({ key, props }))).toEqual([
+    { key: `copy-${id}-2`, props: { text: prompt, label: 'Copy prompt' } },
     { key: `copy-${id}-3`, props: { text, label: 'Copy message' } },
   ])
 })
