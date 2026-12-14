@@ -26,6 +26,7 @@ export const ThreadStart = Schema.Struct({
   id: ThreadId,
   request: Schema.fromJsonString(CreateThread),
   startedAt: Schema.Natural,
+  revision: Schema.Natural,
   failure: Schema.NullOr(WorkspaceError.fields.reason),
   projectName: ThreadRow.fields.projectName,
 })

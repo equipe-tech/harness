@@ -6,6 +6,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
     readonly name: string
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'thread_events_lifecycle'
+    UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
     UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
     UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
     UNION ALL SELECT 'threads.coordinator' FROM pragma_table_info('threads') WHERE name = 'coordinator'
@@ -19,6 +20,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
     Effect.map((rows) => ({
       threads: rows.some(({ name }) => name === 'threads'),
       starts: rows.some(({ name }) => name === 'thread_starts'),
+      startRevision: rows.some(({ name }) => name === 'thread_starts.revision'),
       events: rows.some(({ name }) => name === 'thread_events'),
       lifecycleIndex: rows.some(({ name }) => name === 'thread_events_lifecycle'),
       projects: rows.some(({ name }) => name === 'threads.project'),

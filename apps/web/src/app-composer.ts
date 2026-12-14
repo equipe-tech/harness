@@ -1,7 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Equal, Record } from 'effect'
+import { Equal } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command } from 'effect/ui'
+import { Command, Component } from 'effect/ui'
 
 import { threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
@@ -14,7 +14,7 @@ import {
   titledWorkspace,
 } from './app-queries.ts'
 import { composerThread, openThread } from './app-sheet.ts'
-import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
+import { AppMessage, idleStop, startupRetry, stopBlocksRun } from './app-state.ts'
 import {
   advancedThread,
   archiveAdvance,
@@ -212,7 +212,7 @@ export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open
   $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),
 )
 
-const retriedStartup = AppDef.update('RetriedStartup', ($, { id, inputId }) => {
+const retriedStartup = AppDef.update('RetriedStartup', ($, { id, inputId, revision }) => {
   const { thread, workspace } = $.queries
   const startup = openThread(thread, id)?.startup
 
@@ -222,16 +222,19 @@ const retriedStartup = AppDef.update('RetriedStartup', ($, { id, inputId }) => {
     workspace.value.preview ||
     startup?.failure === undefined ||
     startup.request.inputId !== inputId ||
-    $.model.startupRetries[id] === 'Sending'
+    startup.revision !== revision ||
+    startupRetry($.model.startupRetries, id, revision) === 'Pending'
   ) {
     return $.model
   }
 
-  return $.evolve({ startupRetries: (retries) => ({ ...retries, [id]: 'Sending' as const }) }).run(
+  return $.evolve({
+    startupRetries: (retries) => ({ ...retries, [id]: { revision, status: 'Pending' as const } }),
+  }).run(
     CreateThread.make(startup.request).pipe(
       Command.match({
-        onSuccess: () => AppMessage.SettledStartupRetry({ id, reason: null }),
-        onFailure: ({ reason }) => AppMessage.SettledStartupRetry({ id, reason }),
+        onSuccess: () => Component.noop,
+        onFailure: ({ reason }) => AppMessage.FailedStartupRetry({ id, revision, reason }),
       }),
     ),
   )
@@ -239,12 +242,12 @@ const retriedStartup = AppDef.update('RetriedStartup', ($, { id, inputId }) => {
 
 export const startupUpdates = {
   RetriedStartup: retriedStartup,
-  SettledStartupRetry: AppDef.update('SettledStartupRetry', ($, { id, reason }) =>
+  FailedStartupRetry: AppDef.update('FailedStartupRetry', ($, { id, revision, reason }) =>
     $.evolve({
       startupRetries: (retries) =>
-        reason === null || openThread($.queries.thread, id)?.startup?.failure === undefined
-          ? Record.remove(retries, id)
-          : { ...retries, [id]: reason },
+        startupRetry(retries, id, revision) === 'Pending'
+          ? { ...retries, [id]: { revision, status: reason } }
+          : retries,
     }),
   ),
 }

@@ -99,6 +99,7 @@ export const ThreadDetail = Schema.Struct({
   startup: Schema.optionalKey(
     Schema.Struct({
       request: CreateThread,
+      revision: Schema.Natural,
       failure: Schema.optionalKey(WorkspaceError.fields.reason),
     }),
   ),

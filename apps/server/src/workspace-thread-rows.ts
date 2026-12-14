@@ -105,6 +105,7 @@ const threadQueries = (
     Result: ThreadStart,
     execute: (id) => sql`
       SELECT s.id, s.request, s.started_at AS startedAt, s.failure,
+        ${tables.startRevision ? sql`s.revision` : sql`0`} AS revision,
         ${columns.start.projectName} AS projectName
       FROM thread_starts s WHERE ${id === undefined ? columns.start.listed : sql`s.id = ${id}`}
     `,

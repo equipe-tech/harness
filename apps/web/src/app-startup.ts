@@ -1,7 +1,7 @@
 import type { CreateThread, ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import type { H } from './app-sheet.ts'
-import { AppMessage } from './app-state.ts'
+import { AppMessage, startupRetry } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { failureCopy } from './workspace/new-chat-state.ts'
 import type { PendingMessage } from './workspace/thread-draft.ts'
@@ -30,15 +30,21 @@ export const threadStartup = (
   live: boolean,
 ) => {
   const text = promptText(startup?.request, pending)
-  const retry = retries[id]
+  const retry = startupRetry(retries, id, startup?.revision)
 
-  if (startup?.failure === undefined || retry === 'Sending') {
+  if (startup?.failure === undefined || retry === 'Pending') {
     return startingConversation(h, text, preparation(startup?.request))
   }
 
   return startingConversation(h, text, {
     failure: failureCopy[retry ?? startup.failure],
-    retry: live ? AppMessage.RetriedStartup({ id, inputId: startup.request.inputId }) : undefined,
+    retry: live
+      ? AppMessage.RetriedStartup({
+          id,
+          inputId: startup.request.inputId,
+          revision: startup.revision,
+        })
+      : undefined,
     remove: live ? AppMessage.RequestedDelete({ id }) : undefined,
   })
 }

@@ -46,7 +46,7 @@ export const storedThreadStarts = (
           return { _tag: 'Pending' as const, id }
         }
 
-        yield* sql`UPDATE thread_starts SET failure = NULL WHERE id = ${id}`
+        yield* sql`UPDATE thread_starts SET failure = NULL, revision = revision + 1 WHERE id = ${id}`
 
         return { _tag: 'Start' as const, id }
       }

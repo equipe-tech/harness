@@ -118,9 +118,11 @@ const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
 
 const startup = ({
   request,
+  revision,
   failure,
 }: typeof ThreadStart.Type): NonNullable<ThreadDetail['startup']> => ({
   request,
+  revision,
   ...(failure !== null && { failure }),
 })
 

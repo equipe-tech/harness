@@ -9,12 +9,15 @@ import { migrateWorkspaceSettings } from './workspace-settings.ts'
 
 export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
+    const startRevision = sql`SELECT 1 FROM pragma_table_info('thread_starts') WHERE name = 'revision'`
+
     const schemaReady = sql`
       SELECT 1
       WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at')) = 8
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts')) = 6
         AND EXISTS (SELECT 1 FROM pragma_table_info('discarded_worktrees') WHERE name = 'revision')
+        AND EXISTS (${startRevision})
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_origin_input')
         AND (SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('name', 'removed_at')) = 2
     `.pipe(Effect.map((rows) => rows.length > 0))
@@ -46,6 +49,10 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
               failure TEXT
             ) WITHOUT ROWID
           `
+
+          if ((yield* startRevision).length === 0) {
+            yield* sql`ALTER TABLE thread_starts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`
+          }
 
           yield* migrateSavedProjects(sql)
 

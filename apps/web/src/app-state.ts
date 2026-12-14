@@ -73,8 +73,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   SubmittedChat: { inputId: InputId },
   FailedChatSubmission: { inputId: InputId },
   CreatedThread: { id: ThreadId, pending: PendingMessage },
-  RetriedStartup: { id: ThreadId, inputId: InputId },
-  SettledStartupRetry: { id: ThreadId, reason: Schema.NullOr(WorkspaceError.fields.reason) },
+  RetriedStartup: { id: ThreadId, inputId: InputId, revision: Schema.Natural },
+  FailedStartupRetry: {
+    id: ThreadId,
+    revision: Schema.Natural,
+    reason: WorkspaceError.fields.reason,
+  },
   ListedCreatedThread: { id: ThreadId },
   SwitchedView: { view: SidebarView },
   UpdatedSidebarTime: { now: Schema.Number },
@@ -218,7 +222,10 @@ export const AppModel = Schema.Struct({
   creating: Schema.NullOr(InputId),
   startupRetries: Schema.Record(
     Schema.String,
-    Schema.Union([Schema.Literal('Sending'), WorkspaceError.fields.reason]),
+    Schema.Struct({
+      revision: Schema.Natural,
+      status: Schema.Union([Schema.Literal('Pending'), WorkspaceError.fields.reason]),
+    }),
   ),
   projectMenu: Schema.Boolean,
   projectSource: Schema.NullOr(ProjectSource),
@@ -261,6 +268,16 @@ export const AppModel = Schema.Struct({
 })
 
 export type AppModel = typeof AppModel.Type
+
+export const startupRetry = (
+  retries: AppModel['startupRetries'],
+  id: ThreadId,
+  revision: number | undefined,
+) => {
+  const retry = retries[id]
+
+  return retry?.revision === revision ? retry?.status : undefined
+}
 
 export const commandListFor = (
   { commandList, commandRemovals }: AppModel,
