@@ -102,3 +102,31 @@ test('keeps completed work expanded while the reader opens and closes the long p
 
   expect(await page.evaluate(`${turn}.querySelectorAll(".step-glyph svg").length`)).toBe(2)
 })
+
+test('keeps only the expanded prompt open when the next turn moves it into history', async () => {
+  await using page = new Bun.WebView({ backend: 'chrome', width: 360, height: 640 })
+
+  await page.navigate('data:text/html,<body data-long-prompts data-completed>')
+
+  await page.evaluate(fixture)
+
+  await page.evaluate('document.querySelector(".turn-latest .prompt-fold").click()')
+
+  expect(await waitFor(page, 'document.querySelector(".turn-latest .message-user a")')).toBe(true)
+
+  await page.evaluate('document.querySelector("#prompt").click()')
+
+  const historical = 'document.querySelector(\'[data-history-window] [data-turn="601"]\')'
+
+  expect(await waitFor(page, historical)).toBe(true)
+
+  expect(await page.evaluate(`${historical}.querySelector(".prompt-fold").ariaExpanded`)).toBe(
+    'true',
+  )
+
+  expect(await page.evaluate('document.querySelectorAll(".message-user a").length')).toBe(1)
+
+  await page.evaluate(`${historical}.querySelector(".prompt-fold").click()`)
+
+  expect(await waitFor(page, '!document.querySelector(".message-user a")')).toBe(true)
+})

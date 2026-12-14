@@ -1,7 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { MentionTarget } from '@harness/contracts/mention'
 import type { ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Record, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 import type { View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -140,25 +140,61 @@ const userText = <M>(
       : linkView(h, thread, `${thread}-${entry.sequence}-link-${index}`, part)
   })
 
+const ExpandedPrompts = Schema.Record(Schema.String, Schema.Boolean)
+const PromptFoldsMessage = UiSchema.TaggedEnum({ ToggledPrompt: { sequence: Schema.Natural } })
+
+export const PromptFolds = Html.component({
+  name: 'PromptFolds',
+  model: Schema.Struct({ expanded: ExpandedPrompts }),
+  message: PromptFoldsMessage,
+  shares: {
+    schema: ExpandedPrompts,
+    value: ({ model }) => model.expanded,
+    receives: ['ToggledPrompt'],
+  },
+}).make({
+  init: () => ({ expanded: {} }),
+  update: {
+    ToggledPrompt: ($, { sequence }) =>
+      $.evolve({
+        expanded: (choices) =>
+          choices[sequence]
+            ? Record.remove(choices, String(sequence))
+            : { ...choices, [sequence]: true },
+      }),
+  },
+  parts: () => ({}),
+})
+
 const PromptFoldMessage = UiSchema.TaggedEnum({ ClickedFold: {} })
 
 const PromptFold = Html.component({
   name: 'PromptFold',
-  model: Schema.Struct({ expanded: Schema.Boolean }),
+  props: Schema.Struct({ sequence: Schema.Natural }),
+  model: Schema.Struct({}),
+  reads: { expanded: { owner: PromptFolds } },
   message: PromptFoldMessage,
 }).make({
-  init: () => ({ expanded: false }),
-  update: { ClickedFold: ($) => $.evolve({ expanded: !$.model.expanded }) },
-  parts: (p, { expanded }) => ({
-    expanded,
-    id: p.id('prompt'),
-    toggle: p.part('button', (button) =>
-      button
-        .class(buttonClass({ variant: 'ghost', size: 'xs' }), 'prompt-fold')
-        .attrs({ type: 'button', 'aria-controls': p.id('prompt'), 'aria-expanded': `${expanded}` })
-        .on('click', PromptFoldMessage.ClickedFold()),
-    ),
-  }),
+  init: () => ({}),
+  update: { ClickedFold: ($) => $.send(PromptFolds, PromptFoldsMessage.ToggledPrompt($.props)) },
+  parts: (p) => {
+    const expanded = p.reads.expanded[p.props.sequence] === true
+
+    return {
+      expanded,
+      id: p.id('prompt'),
+      toggle: p.part('button', (button) =>
+        button
+          .class(buttonClass({ variant: 'ghost', size: 'xs' }), 'prompt-fold')
+          .attrs({
+            type: 'button',
+            'aria-controls': p.id('prompt'),
+            'aria-expanded': `${expanded}`,
+          })
+          .on('click', PromptFoldMessage.ClickedFold()),
+      ),
+    }
+  },
 })
 
 type Disclosure<M> = {
@@ -222,6 +258,7 @@ export const userMessage = <M>(
 
   return PromptFold(h, {
     key: `prompt-${thread}-${sequence}`,
+    props: { sequence },
     view: ({ expanded, id, toggle }) =>
       render({
         id,

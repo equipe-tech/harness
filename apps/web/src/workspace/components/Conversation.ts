@@ -25,7 +25,7 @@ import { HistoryWindow } from './HistoryWindow.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
 import { usageSummary } from './UsageMeter.ts'
-import { userMessage } from './UserMessage.ts'
+import { PromptFolds, userMessage } from './UserMessage.ts'
 import { WorkBlock, WorkViews } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
@@ -341,19 +341,19 @@ export const conversation = <M>(
 ) => {
   const content = contentView(h, thread, workers, workDisplay, pending)
 
+  const messages = PromptFolds(h, {
+    key: thread.id,
+    view: () =>
+      markRead && thread.sequence > 0
+        ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
+        : content,
+  })
+
   return h.section
     .key(thread.id)
     .class('timeline')
     .attr('aria-label', label)
     .attr('tabindex', '0')
     .onMount(FollowLatestTurn({ turn: latestTurn(thread.timeline) }))
-    .children(
-      WorkViews(h, {
-        key: thread.id,
-        view: () =>
-          markRead && thread.sequence > 0
-            ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
-            : content,
-      }),
-    )
+    .children(WorkViews(h, { key: thread.id, view: () => messages }))
 }
