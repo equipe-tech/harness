@@ -87,7 +87,7 @@ if (container) {
     const initialPreferences = yield* loadPreferences
     const initialDrafts = yield* loadSavedDrafts
 
-    applyTheme(document.documentElement, initialPreferences.theme)
+    applyTheme(document.documentElement, initialPreferences)
 
     const root = yield* BrowserHost.mountEffect(
       App,

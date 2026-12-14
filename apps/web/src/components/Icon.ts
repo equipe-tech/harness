@@ -21,6 +21,8 @@ const paths = {
     'M5 18.5v-14A1.5 1.5 0 0 1 6.5 3H19v14H6.5A1.5 1.5 0 0 0 5 18.5Zm0 0A1.5 1.5 0 0 0 6.5 20H9m4 0h6v-3M9 17v5l2-1.5 2 1.5v-5',
   alert: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM12 8v5m0 3h.01',
   screen: 'M3 4h18v13H3V4Zm9 13v3m-4 0h8',
+  importFile: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  exportFile: 'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
   send: 'M12 20V4m-6 6 6-6 6 6',
   stop: 'M7.5 7.5h9v9h-9z',
   panel: 'M3 5h18v14H3V5Zm6 0v14',
