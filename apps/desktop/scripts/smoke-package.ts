@@ -15,6 +15,10 @@ const base = mac
 const executable = mac ? 'MacOS/Harness' : 'harness-desktop'
 const resources = join(base, mac ? 'Resources' : 'resources')
 
+const flags = mac
+  ? ['--disable-gpu', '--use-mock-keychain', '--disable-backgrounding-occluded-windows']
+  : []
+
 Schema.decodeUnknownSync(
   Schema.Struct({
     provider: Schema.Literal('github'),
@@ -44,7 +48,7 @@ await $`mkdir ${home}`
 await $`chmod 700 ${home}`
 
 try {
-  const child = Bun.spawn([join(base, executable)], {
+  const child = Bun.spawn([join(base, executable), ...flags], {
     cwd: home,
     env: {
       ...Bun.env,
@@ -60,12 +64,16 @@ try {
     killSignal: 'SIGKILL',
   })
 
-  if (
-    (await child.exited) !== 0 ||
-    !(await Bun.file(database).exists()) ||
-    (await Bun.file(`${database}.server.json`).exists())
-  ) {
-    throw new Error('Packaged workspace did not start and shut down cleanly.')
+  const code = await child.exited
+
+  const created = await Bun.file(database).exists()
+
+  const published = await Bun.file(`${database}.server.json`).exists()
+
+  if (code !== 0 || !created || published) {
+    throw new Error(
+      `Packaged workspace failed: exit=${code}, database=${created}, server=${published}`,
+    )
   }
 } finally {
   await $`rm -rf ${home}`
