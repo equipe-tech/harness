@@ -243,8 +243,11 @@ test('checks saved assistant references in one thread without replaying unrelate
 
     const lookup = (thread: ThreadId) =>
       ThreadStore.savedAssistantReference(filename, thread, [path, encoded], matches).pipe(
-        Effect.map(Option.isSome),
+        Effect.map(Option.map((reference) => reference.recordedAt)),
+        Effect.map(Option.getOrUndefined),
       )
+
+    yield* TestClock.setTime(100)
 
     yield* ThreadStore.use((store) =>
       Effect.gen(function* () {
@@ -279,7 +282,22 @@ test('checks saved assistant references in one thread without replaying unrelate
     const before = yield* lookup(id)
 
     yield* ThreadStore.use((store) =>
-      store.append(id, { ...item, item: { _tag: 'AssistantText', text: encoded } }),
+      Effect.gen(function* () {
+        yield* TestClock.setTime(200)
+
+        yield* store.append(id, { ...item, item: { _tag: 'AssistantText', text: path } })
+
+        yield* TestClock.setTime(300)
+
+        yield* store.append(id, { ...item, item: { _tag: 'AssistantText', text: encoded } })
+
+        yield* TestClock.setTime(400)
+
+        yield* store.append(id, {
+          ...item,
+          item: { _tag: 'AssistantText', text: `${encoded}.bak` },
+        })
+      }),
     ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
 
     return {
@@ -293,9 +311,13 @@ test('checks saved assistant references in one thread without replaying unrelate
         matches,
       ).pipe(Effect.map(Option.isSome)),
     }
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+    Effect.runPromise,
+  )
 
-  expect(references).toEqual({ before: false, encoded: true, literal: true, unrelated: false })
+  expect(references).toEqual({ before: undefined, encoded: 300, literal: 100, unrelated: false })
 })
 
 test('reads an up-to-date thread while another connection holds the write lock', async () => {
