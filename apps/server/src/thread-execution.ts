@@ -76,6 +76,7 @@ export class ThreadExecution extends Context.Service<
     readonly background?: CommandSessions['Service']['background']
     readonly checkout: CheckoutAccess
     readonly tail: (id: ThreadId) => ThreadTail | undefined
+    readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
     readonly submit: (
       request: SubmitThreadInput,
       mentions?: ReadonlyArray<Mention>,
@@ -104,6 +105,7 @@ export class ThreadExecution extends Context.Service<
     tail: () => undefined,
     uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     validateSubmission: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    acceptedInput: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     submitReply: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -468,6 +470,10 @@ export const threadExecutionLayer = <E>(
         background: environment.background,
         changes,
         tail: outputs.tail,
+        acceptedInput: (request) =>
+          savedReceipt(database, request).pipe(
+            Effect.map((receipt) => Option.isSome(receipt) && receipt.value.resume === undefined),
+          ),
         submit: (request, mentions) =>
           Effect.map(submitFromClient(request, mentions), ({ inputId }) => inputId),
         submitReply: (request, reopen) =>

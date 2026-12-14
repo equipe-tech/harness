@@ -23,6 +23,7 @@ import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { automaticBranchName } from './thread-naming.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
+import { recoverPlacedThread } from './thread-recovery.ts'
 import { threadStartup } from './thread-startup.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
@@ -319,6 +320,24 @@ export const threadCreationLayer = <E>(
           const saved = yield* catalog
             .createdBy(request.inputId)
             .pipe(Effect.mapError(rejected('Unavailable')))
+
+          if (startId !== undefined && Option.isSome(saved)) {
+            if (saved.value !== startId) {
+              return yield* new WorkspaceError({ reason: 'InvalidInput' })
+            }
+
+            const recovered = yield* recoverPlacedThread(
+              startId,
+              request,
+              catalog,
+              execution,
+              reclaim,
+            )
+
+            if (recovered === 'Accepted') {
+              return startId
+            }
+          }
 
           const created: CreatedThread = Option.isSome(saved)
             ? { id: saved.value }
