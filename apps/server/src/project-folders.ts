@@ -91,31 +91,45 @@ export const localProjectFolders = (
           const prefix = target.prefix.toLowerCase()
           const added = new Set(yield* projects)
 
-          const names = yield* fs
-            .readDirectory(target.directory)
-            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+          const entries = yield* fs
+            .readDirectoryEntries(target.directory)
+            .pipe(Effect.orElseSucceed(() => []))
 
-          const candidates = names
-            .filter((name) => prefix.startsWith('.') || !name.startsWith('.'))
-            .filter((name) => name.toLowerCase().startsWith(prefix))
-            .sort((left, right) => left.localeCompare(right))
+          const candidates = entries
+            .filter(({ name }) => prefix.startsWith('.') || !name.startsWith('.'))
+            .filter(({ name }) => name.toLowerCase().startsWith(prefix))
 
-          const folders = yield* Effect.filter(
-            candidates.map((name) => join(target.directory, name)),
-            directory,
-            { concurrency: 16 },
+          const unresolved = candidates.filter(
+            ({ type }) => type === 'SymbolicLink' || type === 'Unknown',
           )
 
+          const resolvedDirectories = new Set(
+            yield* Effect.filter(
+              unresolved,
+              ({ name }) => directory(join(target.directory, name)),
+              { concurrency: 16 },
+            ),
+          )
+
+          const folders = candidates
+            .filter((entry) => entry.type === 'Directory' || resolvedDirectories.has(entry))
+            .map(({ name }) => name)
+            .sort((left, right) => left.localeCompare(right))
+            .slice(0, folderLimit)
+
           return yield* Effect.forEach(
-            folders.slice(0, folderLimit),
-            (path) =>
-              Effect.map(readCheckout(path), ({ git, branch }) => ({
-                name: basename(path),
+            folders,
+            (name) => {
+              const path = join(target.directory, name)
+
+              return Effect.map(readCheckout(path), ({ git, branch }) => ({
+                name,
                 path,
                 git,
                 branch,
                 added: added.has(path),
-              })),
+              }))
+            },
             { concurrency: 16 },
           )
         })
