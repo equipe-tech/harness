@@ -1,6 +1,12 @@
+import { Schema } from 'effect'
 import { app, BrowserWindow, dialog, shell } from 'electron'
 
 import { destination, pairingUrl } from './navigation.ts'
+import { bindWorkspace } from './workspace-proxy.ts'
+
+const readConnection = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ link: Schema.String, socket: Schema.NonEmptyString })),
+)
 
 const readLink = async () => {
   let text = ''
@@ -9,13 +15,13 @@ const readLink = async () => {
     text += chunk
   }
 
-  return pairingUrl(text)
+  return readConnection(text)
 }
 
 const permitted = (permission: string) =>
   permission === 'notifications' || permission === 'clipboard-sanitized-write'
 
-const openWindow = async (link: URL) => {
+const openWindow = async (link: URL, socket: string) => {
   const window = new BrowserWindow({
     title: 'Harness',
     width: 1280,
@@ -28,6 +34,10 @@ const openWindow = async (link: URL) => {
 
   const contents = window.webContents
   const trusted = (url: string) => destination(link.origin, url) === 'Workspace'
+
+  const closeProxy = await bindWorkspace(contents.session, link, socket)
+
+  window.once('closed', closeProxy)
 
   contents.session.setPermissionCheckHandler(
     (_sender, permission, origin) => trusted(origin) && permitted(permission),
@@ -85,7 +95,9 @@ const start = async () => {
 
   process.stdout.write('connect\n')
 
-  const link = await readLink()
+  const connection = await readLink()
+
+  const link = pairingUrl(connection.link)
 
   if (link === undefined) {
     app.exit(1)
@@ -93,7 +105,7 @@ const start = async () => {
     return
   }
 
-  await openWindow(link)
+  await openWindow(link, connection.socket)
 }
 
 app.once('ready', () => {

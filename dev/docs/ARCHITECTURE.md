@@ -69,7 +69,8 @@ ADR-0009 and ADR-0011 supersede ADR-0004 and ADR-0008. ADR-0031 supersedes ADR-0
 ## Target components
 
 ```text
-browser or Electron ──loopback RPC──┐
+browser ──────────────loopback RPC──┐
+Electron ─────────────socket RPC────┤
                                     ├── server (Bun) ── agent loop ── providers ─┬─ claude -p (Claude subscription)
 harness CLI ─────────socket RPC────┘        │              │                    └─ ChatGPT backend (Codex)
                                             │              └── code mode ── tools (files, commands, recall, branch rename)
@@ -136,7 +137,7 @@ The server orders the stream. Each execution reports its committed events and te
 
 Electron first claims the profile for the canonical database path. Only the primary instance asks its [Bun launcher](../../apps/desktop/src/launch.ts) to connect. The launcher uses the same ownership lock as `harness server`. If it acquires the lock, it starts the server and keeps its scope open until Electron exits. If the database already has an owner, the launcher waits for publication and requests a pairing link over the [private socket](../../apps/server/src/local-connection.ts), just like `harness open`. It never stops another process's server.
 
-The [Electron main process](../../apps/desktop/src/main.ts) reads the link from standard input and opens the pairing page. The sandboxed window follows the browser flow below, including the same HTTP and WebSocket authentication. See [ADR-0061](adr/0061-open-the-web-app-in-electron.md).
+The [Electron main process](../../apps/desktop/src/main.ts) reads the link and private socket path from standard input. Before opening the pairing page it binds Chromium to a [single-destination proxy](../../apps/desktop/src/workspace-proxy.ts). The renderer sees the same loopback origin and uses the same HTTP and WebSocket authentication as the browser, but each connection goes to the verified Unix socket, never the server's TCP port. Reusing that port after shutdown does not receive desktop traffic. See [ADR-0061](adr/0061-open-the-web-app-in-electron.md).
 
 ### A browser run
 

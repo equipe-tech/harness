@@ -4,7 +4,8 @@
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
-    "build": "install-electron && bun build src/main.ts --target node --external electron --outdir dist"
+    "build": "install-electron && bun build src/main.ts --target node --external electron --outdir dist",
+    "smoke": "bun run build && bun scripts/smoke.ts"
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",

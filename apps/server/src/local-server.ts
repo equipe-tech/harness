@@ -242,11 +242,11 @@ const serve = Effect.fnUntraced(function* (
 
   yield* publish(database, { url: server.url, socket }, token)
 
-  return server
+  return { ...server, socket }
 })
 
 export const withLocalServer = Effect.fnUntraced(function* (
-  use: (url: URL, link: Redacted.Redacted<string>) => Effect.Effect<void>,
+  use: (url: URL, link: Redacted.Redacted<string>, socket: string) => Effect.Effect<void>,
 ) {
   const fs = yield* FileSystem.FileSystem
   const database = yield* localDatabase
@@ -267,7 +267,7 @@ export const withLocalServer = Effect.fnUntraced(function* (
             return yield* Effect.die('Local server started without browser authentication')
           }
 
-          return yield* use(server.url, Redacted.make(yield* server.pairingLink))
+          return yield* use(server.url, Redacted.make(yield* server.pairingLink), server.socket)
         }),
       ),
     ),

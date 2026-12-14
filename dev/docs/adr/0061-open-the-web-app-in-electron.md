@@ -12,16 +12,18 @@ The Effect UI client uses HTML, browser storage, and DOM APIs. A desktop window 
 
 Use Electron as a desktop host for the existing web app. Keep Bun as the server runtime and Effect UI as the only UI framework.
 
-1. The desktop command explicitly starts the local server under its existing database lock. If another server owns the database, request a pairing link through its private socket instead. Do not guess a port or attach after an unrelated startup failure.
-2. Pass the one-time pairing link to Electron over standard input, not in the command line or environment. Never pass the CLI access token to Electron.
+1. Elect the primary Electron instance for the canonical database path before trying the database lock. Only its launcher starts a server. If another server owns the database, wait for publication and request a pairing link through its private socket instead. Do not guess a port or attach after an unrelated startup failure.
+2. Pass the one-time pairing link and socket path to Electron over standard input, not in the command line or environment. Never pass the CLI access token to Electron.
 3. Open one sandboxed window per database profile. Keep Node integration off and context isolation on. Use the existing browser session and RPC surfaces without a preload bridge.
 4. Restrict navigation and redirects to the paired origin. Deny new windows. Open external HTTP and HTTPS links that request a new window in the system browser.
 5. Close the server scope on Electron exit only if this launcher acquired the lock.
+6. Keep the server URL as the storage origin, but pin Chromium's HTTP and WebSocket connections to the verified Unix socket. A fixed SOCKS4 proxy in the Electron process accepts only the paired IPv4 loopback address and port and forwards bytes only to that socket. Check both proxy routes before loading the page. If the server disappears, never fall back to a new listener on its old port.
 
 ## Alternatives considered
 
 - **System WebView.** It would avoid shipping Chromium but require testing the editor and virtualized timeline against different browser engines on each platform.
 - **Native renderer.** The editor and other HTML components would need native equivalents before they could share the desktop client.
+- **Check the server PID before reconnecting over TCP.** Another process could acquire the port between the check and the connection. The existing Unix listener serves the same routes without this race.
 
 ## Consequences
 

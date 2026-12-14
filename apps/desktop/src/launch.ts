@@ -38,21 +38,24 @@ const launch = Effect.gen(function* () {
     }),
   )
 
-  const send = (link: Redacted.Redacted<string>) =>
-    Queue.offer(input, Redacted.value(link)).pipe(Effect.andThen(Queue.end(input)), Effect.asVoid)
+  const send = (link: Redacted.Redacted<string>, socket: string) =>
+    Queue.offer(input, JSON.stringify({ link: Redacted.value(link), socket })).pipe(
+      Effect.andThen(Queue.end(input)),
+      Effect.asVoid,
+    )
 
-  const connect = withLocalServer((url, link) =>
+  const connect = withLocalServer((url, link, socket) =>
     Effect.gen(function* () {
       yield* Console.log(`Harness: ${url} (stops when you quit the desktop app)`)
 
-      yield* send(link)
+      yield* send(link, socket)
 
       return yield* Effect.never
     }),
   ).pipe(
     Effect.catchIf(
       (error) => error._tag === 'ServerOwnershipError' && error.reason === 'Owned',
-      () => Effect.flatMap(attach, ({ link }) => send(link)),
+      () => Effect.flatMap(attach, ({ link, socket }) => send(link, socket)),
     ),
   )
 
