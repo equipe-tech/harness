@@ -12,6 +12,7 @@ import type { Scope } from 'effect'
 import { Mime } from 'effect/http'
 
 import { within } from './checkout-access.ts'
+import { checkDesktopReport } from './desktop-report.ts'
 import { messageFileHandle } from './message-file-handle.ts'
 import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -195,13 +196,6 @@ const allowedEntry = (target: FileTarget, entry: FileSystem.File.Info) => {
   )
 }
 
-const withinReportWindow = (target: FileTarget, birth: bigint, modified: bigint) =>
-  target.scope !== 'Desktop' ||
-  (birth > 0n &&
-    birth >= target.startedAt &&
-    birth <= target.recordedAt &&
-    modified <= target.recordedAt)
-
 const openMessageFile = (fs: FileSystem.FileSystem, target: FileTarget) =>
   Effect.gen(function* () {
     const { path } = target
@@ -220,8 +214,8 @@ const openMessageFile = (fs: FileSystem.FileSystem, target: FileTarget) =>
       return yield* denied()
     }
 
-    if (!withinReportWindow(target, info.birthtimeMs, info.mtimeMs)) {
-      return yield* denied()
+    if (target.scope === 'Desktop') {
+      yield* checkDesktopReport(target, info)
     }
 
     if (Number(info.size) > maximumBytes) {
