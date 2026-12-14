@@ -3,7 +3,7 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { historyWriteSpan } from '@harness/contracts/server-trace'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Clock, Context, Data, Effect, Layer, Schema } from 'effect'
+import { Array as Arr, Clock, Context, Data, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 
@@ -40,6 +40,35 @@ export class ThreadStore extends Context.Service<
   }
 >()('@harness/agent-loop/ThreadStore') {
   static readonly sqlite = (filename: string) => sqliteStore(filename)
+
+  static readonly hasSavedAssistantReference = (
+    filename: string,
+    threadId: ThreadId,
+    variants: Arr.NonEmptyReadonlyArray<string>,
+    matches: (text: string) => boolean,
+  ): Effect.Effect<boolean, ThreadStoreError> =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+
+      const candidates = Arr.dedupe(variants).map(
+        (value) => sql`instr(json_extract(payload, '$.item.text'), ${value}) > 0`,
+      )
+
+      const select = SqlSchema.findAll({
+        Request: ThreadId,
+        Result: Schema.Struct({ text: Schema.String }),
+        execute: (id) => sql`
+          SELECT json_extract(payload, '$.item.text') AS text
+          FROM thread_events INDEXED BY thread_events_assistant_text
+          WHERE thread_id = ${id} AND ${assistantText(sql)} AND ${sql.or(candidates)}
+        `,
+      })
+
+      return (yield* select(threadId)).some(({ text }) => matches(text))
+    }).pipe(
+      Effect.provide(eventDatabase(filename)),
+      Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
+    )
 }
 
 const hasRecordedAt = (columns: ReadonlyArray<{ readonly name: string }>) =>
@@ -53,6 +82,14 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
 const receiptEvent = (sql: SqlClient.SqlClient) => sql`
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
     IN ('InputQueued', 'QuestionAnswered') END
+`
+
+const assistantText = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ItemCompleted'
+    AND json_extract(payload, '$.item._tag') = 'AssistantText'
+    AND json_type(payload, '$.item.text') = 'text'
+    AND json_type(payload, '$.runId') = 'text' AND json_extract(payload, '$.runId') <> ''
+    AND json_type(payload, '$.responseId') = 'text' AND json_extract(payload, '$.responseId') <> '' END
 `
 
 const workerProgress = (sql: SqlClient.SqlClient) => sql`
@@ -70,6 +107,7 @@ const taskIndexes = [workerProgressIndex, ...priorTaskIndexes]
 const storeIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
+  'thread_events_assistant_text',
   workerProgressIndex,
   'thread_events_lifecycle',
 ]
@@ -193,6 +231,11 @@ const eventDatabase = (filename: string) =>
               CREATE INDEX IF NOT EXISTS thread_events_input_receipt
               ON thread_events (thread_id, json_extract(payload, '$.inputId'), sequence)
               WHERE ${receiptEvent(sql)}
+            `
+
+            yield* sql`
+              CREATE INDEX IF NOT EXISTS thread_events_assistant_text
+              ON thread_events (thread_id, sequence) WHERE ${assistantText(sql)}
             `
 
             yield* sql`

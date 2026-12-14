@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -222,6 +222,78 @@ test('isolates each input receipt and includes an answer result only while it en
       [3, 'InputAccepted'],
     ],
   })
+})
+
+test('checks saved assistant references in one thread without replaying unrelated events', async () => {
+  const references = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-references-' })
+    const filename = join(directory, 'threads.sqlite')
+    const other = ThreadId.make('other')
+    const path = '/tmp/final report.pdf'
+    const encoded = '/tmp/final%20report.pdf'
+
+    const item = {
+      _tag: 'ItemCompleted',
+      runId: RunId.make('run'),
+      responseId: ResponseId.make('reply'),
+    } as const
+
+    const matches = (text: string) => text === path || text === encoded
+
+    const lookup = (thread: ThreadId) =>
+      ThreadStore.hasSavedAssistantReference(filename, thread, [path, encoded], matches)
+
+    yield* ThreadStore.use((store) =>
+      Effect.gen(function* () {
+        yield* store.append(other, { ...item, item: { _tag: 'AssistantText', text: path } })
+
+        yield* store.appendBatch(id, [
+          { ...item, item: { _tag: 'Reasoning', text: path } },
+          { ...item, item: { _tag: 'AssistantText', text: `${path}.bak` } },
+        ])
+      }),
+    ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+    using db = new Database(filename)
+
+    db.run('DROP INDEX thread_events_assistant_text')
+
+    db.run(
+      `INSERT INTO thread_events (thread_id, sequence, payload)
+       VALUES (?, 3, ?), (?, 4, ?)`,
+      [
+        id,
+        JSON.stringify({
+          ...item,
+          _tag: 'UnknownEvent',
+          item: { _tag: 'AssistantText', text: path },
+        }),
+        id,
+        JSON.stringify({ _tag: 'ItemCompleted', item: { _tag: 'AssistantText', text: path } }),
+      ],
+    )
+
+    const before = yield* lookup(id)
+
+    yield* ThreadStore.use((store) =>
+      store.append(id, { ...item, item: { _tag: 'AssistantText', text: encoded } }),
+    ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+    return {
+      before,
+      encoded: yield* lookup(id),
+      literal: yield* lookup(other),
+      unrelated: yield* ThreadStore.hasSavedAssistantReference(
+        filename,
+        id,
+        ['/tmp/other.pdf'],
+        matches,
+      ),
+    }
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(references).toEqual({ before: false, encoded: true, literal: true, unrelated: false })
 })
 
 test('reads an up-to-date thread while another connection holds the write lock', async () => {

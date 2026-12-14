@@ -56,10 +56,9 @@ const privateSegment = (segment: string) =>
   /^auth\.json$/iu.test(segment) ||
   /\.(?:env|pem|key|pfx|p12|jks|kdbx|sqlite3?|db|session-key)(?:[.-]|$)/iu.test(segment)
 
-const reportReference = (path: string) => {
+const reportReference = (path: string, encoded: string) => {
   const literal = RegExp.escape(path)
 
-  const encoded = path.split('/').map(encodeURIComponent).join('/')
   const destination = encoded === path ? literal : `(?:${literal}|${RegExp.escape(encoded)})`
 
   const target = `(?:file://(?:localhost)?)?${destination}(?:#L[0-9]+(?:C[0-9]+)?|:[0-9]+(?::[0-9]+)?)?`
@@ -86,19 +85,12 @@ const referencedReport = (database: string, id: ThreadId, path: string) =>
       return false
     }
 
-    const events = yield* ThreadStore.use((store) => store.read(id)).pipe(
-      Effect.provide(ThreadStore.sqlite(database)),
-      Effect.mapError(unavailable),
-    )
+    const encoded = path.split('/').map(encodeURIComponent).join('/')
+    const link = reportReference(path, encoded)
 
-    const link = reportReference(path)
-
-    return events.some(
-      (event) =>
-        event._tag === 'ItemCompleted' &&
-        event.item._tag === 'AssistantText' &&
-        link.test(event.item.text),
-    )
+    return yield* ThreadStore.hasSavedAssistantReference(database, id, [path, encoded], (text) =>
+      link.test(text),
+    ).pipe(Effect.mapError(unavailable))
   })
 
 const publicFile = (database: string, root: string, target: string) =>
