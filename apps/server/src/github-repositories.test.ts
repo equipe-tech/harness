@@ -289,6 +289,19 @@ test('looks up a pasted repository outside the recent pages directly', async () 
   expect(result.hasMore).toBe(false)
 })
 
+test('returns no match for a pasted repository outside the requested owner', async () => {
+  const result = await withRepositories(
+    { 'exact.json': JSON.stringify(row('team', 'atlas', null)) },
+    () =>
+      Effect.flatMap(GitHubRepositories, (service) =>
+        service.list({ login: 'ana', page: 1, search: 'team/atlas', owner: 'another' }),
+      ),
+  )
+
+  expect(result.repositories).toEqual([])
+  expect(result.hasMore).toBe(false)
+})
+
 test('reads repositories through the short page with the same verified credential across a switch', async () => {
   const names = await withRepositories(
     { 'repos-1.json': page(100, 'first'), 'repos-2.json': page(1, 'second') },

@@ -90,10 +90,17 @@ export const repositoryPage = (api: Api, query: GitHubRepositoryQuery | undefine
       return { rows, hasMore: rows.length === batchSize }
     }
 
+    const withinOwner = (owner: string) =>
+      query.owner === undefined || owner.toLowerCase() === query.owner.toLowerCase()
+
     if (isGitHubRepositoryPath(query.search)) {
+      if (!withinOwner(query.search.slice(0, query.search.indexOf('/')))) {
+        return { rows: [], hasMore: false }
+      }
+
       const item = yield* api(`repos/${query.search}`, [], decodeRepository)
 
-      return { rows: [item], hasMore: false }
+      return { rows: withinOwner(item.owner.login) ? [item] : [], hasMore: false }
     }
 
     if (!/^[A-Za-z0-9._-]*$/u.test(query.search) || query.search.length > 100) {
@@ -106,7 +113,7 @@ export const repositoryPage = (api: Api, query: GitHubRepositoryQuery | undefine
     )
 
     return {
-      rows: [...personal.rows, ...general.rows],
+      rows: [...personal.rows, ...general.rows].filter((row) => withinOwner(row.owner.login)),
       hasMore: personal.hasMore || general.hasMore,
     }
   })
