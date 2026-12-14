@@ -85,6 +85,11 @@ const openWindow = () => {
     minWidth: 480,
     minHeight: 400,
     show: false,
+    ...(process.platform === 'darwin' && {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: true,
+      trafficLightPosition: { x: 18, y: 18 },
+    }),
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   })
 

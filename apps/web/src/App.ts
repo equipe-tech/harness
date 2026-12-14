@@ -351,6 +351,7 @@ export const AppNoDeps = AppDef.make({
       .attr('data-chat-width', model.preferences.chatWidth.toLowerCase())
       .onMount(RailWidth({ width: model.rail.width }))
       .children(
+        AsyncResult.isSuccess(workspace) && h.div.class('desktop-rail-header').children('Harness'),
         navigation(h, { workspace, thread, projects: h.queries.projects }, state),
         showsSidebarOverlay(model) && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),

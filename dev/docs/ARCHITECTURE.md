@@ -143,6 +143,8 @@ Both paths use the [same ownership logic](../../apps/desktop/src/desktop-server.
 
 The [Electron main process](../../apps/desktop/src/main.ts) receives the link and private socket path through a pipe. Before opening the pairing page it binds Chromium to a [single-destination proxy](../../apps/desktop/src/workspace-proxy.ts). The renderer sees the same loopback origin and uses the same HTTP and WebSocket authentication as the browser, but each connection goes to the verified Unix socket, never the server's TCP port. Reusing that port after shutdown does not receive desktop traffic. See [ADR-0061](adr/0061-open-the-web-app-in-electron.md).
 
+On macOS Electron keeps the native window controls and exposes their bounds through Window Controls Overlay. The web shell uses those CSS bounds to align its sidebar and conversation headers with the controls and mark the noninteractive space as draggable. No preload or IPC is needed. Browser and Linux windows retain their existing frames.
+
 On a later launch the secondary Electron process exits without touching server ownership. The primary window comes forward. If it uses a separately started server, its original launcher checks ownership and pairing again. The window keeps its current page when the socket and origin are unchanged. A replacement server gets a new socket binding and the same window loads its one-time pairing link.
 
 On quit or update restart, Electron closes the sidecar's input and waits for it to exit. The sidecar reads requests independently of the server scope, so a broken pipe also releases an owned server if Electron crashes.

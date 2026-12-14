@@ -209,6 +209,7 @@ export const settingsSheet = (
         })
         .on('click', AppMessage.ToggledSidebar())
         .children(icon(h, 'panel')),
+      h.span.class('desktop-settings-label').children('Settings'),
     ),
     !state.preferencesSaved &&
       h.div

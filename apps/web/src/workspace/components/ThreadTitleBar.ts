@@ -11,8 +11,10 @@ type TitleBar = {
   readonly detail: ThreadDetail | undefined
 }
 
-const location = (detail: ThreadDetail | undefined) =>
-  [detail?.projectName, detail?.branch, detail?.host].filter(Boolean).join(' · ')
+const location = (summary: ThreadSummary | undefined, detail: ThreadDetail | undefined) =>
+  [detail?.projectName ?? summary?.projectName, detail?.branch, detail?.host]
+    .filter(Boolean)
+    .join(' · ')
 
 const usage = <M>(h: Html.H<M>, detail: ThreadDetail | undefined) => {
   if (!detail || (!detail.meters && !detail.runUsage)) {
@@ -31,7 +33,7 @@ const usage = <M>(h: Html.H<M>, detail: ThreadDetail | undefined) => {
 
 export const threadTitleBar = <M>(h: Html.H<M>, { title, summary, detail }: TitleBar) => {
   const status = detail?.status ?? summary?.status
-  const where = location(detail)
+  const where = location(summary, detail)
 
   return [
     status &&
@@ -48,6 +50,7 @@ export const threadTitleBar = <M>(h: Html.H<M>, { title, summary, detail }: Titl
         h.h1.class('truncate').children(title),
         where &&
           h.span.class('title-where truncate').attrs({ title: detail?.project }).children(where),
+        where && h.span.class('desktop-title-divider').attr('aria-hidden', 'true').children('/'),
       ),
     usage(h, detail),
   ]
