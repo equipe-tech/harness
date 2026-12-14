@@ -1,4 +1,5 @@
-import { Layer } from 'effect'
+import { GitHubRepositoryQuery } from '@harness/contracts/github-repositories'
+import { Effect, Layer } from 'effect'
 import { Command, Component } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -111,6 +112,12 @@ const startClone = ({ login, owner, name, path }: CloneJob) =>
     }),
   )
 
+const RetryPage = Command.make(
+  'projects/RetryRepositoryPage',
+  { args: GitHubRepositoryQuery.fields },
+  (args) => ListGitHubRepositories.invalidate(args).pipe(Effect.as(Component.noop)),
+)
+
 const CloneDef = Html.component({
   name: 'CloneRepositoryDialog',
   model: CloneModel,
@@ -152,6 +159,13 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
       })
     },
     ChangedOwnerMenu: ($, { open }) => $.evolve({ ownerMenu: open }),
+    RetriedPage: ($) => {
+      const { failedPage } = repositoryResults($.model, $.queries)
+
+      return failedPage === undefined || $.model.stage !== 'Choosing'
+        ? $.model
+        : $.run(RetryPage.make(failedPage))
+    },
     RequestedMore: ($) => {
       const { hasMore, searching } = repositoryResults($.model, $.queries)
 

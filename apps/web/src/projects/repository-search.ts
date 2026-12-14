@@ -74,11 +74,18 @@ const readPages = (entries: Entries) => {
   let listedAt = 0
   let hasMore = false
 
-  for (const { result } of entries) {
+  for (const { args, result } of entries) {
     if (result.waiting || !AsyncResult.isSuccess(result)) {
       const failure = !result.waiting && AsyncResult.isFailure(result)
 
-      return { rows, listedAt, hasMore: false, pending: !failure, failure }
+      return {
+        rows,
+        listedAt,
+        hasMore: false,
+        pending: !failure,
+        failure,
+        failedPage: failure ? args : undefined,
+      }
     }
 
     rows.push(...result.value.repositories)
@@ -88,7 +95,14 @@ const readPages = (entries: Entries) => {
     hasMore = result.value.hasMore === true
   }
 
-  return { rows, listedAt, hasMore, pending: entries.length === 0, failure: false }
+  return {
+    rows,
+    listedAt,
+    hasMore,
+    pending: entries.length === 0,
+    failure: false,
+    failedPage: undefined,
+  }
 }
 
 const distinctRows = (rows: ReadonlyArray<GitHubRepository>, text: string) => {
@@ -140,6 +154,7 @@ export const repositoryResults = (model: Filters, queries: RepositoryQueries) =>
       hasMore: false,
       pending: false,
       failure: true,
+      failedPage: undefined,
       searching: false,
     }
   }
@@ -155,6 +170,7 @@ export const repositoryResults = (model: Filters, queries: RepositoryQueries) =>
     hasMore: page.hasMore && (search !== undefined || text === ''),
     pending: page.pending,
     failure: page.failure,
+    failedPage: page.failedPage,
     searching: search !== undefined,
   }
 }

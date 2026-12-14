@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import type { CloneRepository, GitHubRepositoryQuery } from '@harness/contracts/github-repositories'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
@@ -162,4 +163,64 @@ test('searches within an organization that has no recent repositories', async ()
     { login: 'ana', page: 1, search: '' },
     { login: 'ana', page: 1, search: '', owner: 'beyond-page-one' },
   ])
+})
+
+test('retries only the failed page without losing earlier rows or the edited destination', async () => {
+  const pages: Array<number> = []
+
+  await run(
+    Effect.gen(function* () {
+      const retry = yield* Deferred.make<void>()
+      let failed = false
+
+      const play = yield* HtmlPlay.make(
+        dialog(
+          () => Stream.never,
+          [],
+          ({ page }) => {
+            pages.push(page)
+
+            if (page === 1) {
+              return Effect.succeed({ listedAt: 123, repositories: [ledger], hasMore: true })
+            }
+
+            if (!failed) {
+              failed = true
+
+              return Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
+            }
+
+            return Deferred.await(retry).pipe(
+              Effect.as({ listedAt: 124, repositories: [atlas], hasMore: false }),
+            )
+          },
+        ),
+        {},
+      )
+
+      const path = HtmlLocator.role('textbox', { name: 'Clone to' })
+
+      yield* play.type(path, '/work/custom')
+
+      yield* play.click(button('Load more'))
+
+      yield* play.expect(Locator.text('Could not load more results.')).toHaveCount(1)
+
+      yield* play.click(button('Retry'))
+
+      yield* play.expect(path).toHaveValue('/work/custom')
+
+      yield* play.expect(Locator.text('ledger')).toHaveCount(1)
+
+      yield* Deferred.succeed(retry, undefined)
+
+      yield* play.expect(Locator.text('atlas')).toHaveCount(1)
+
+      yield* play.expect(path).toHaveValue('/work/custom')
+
+      yield* play.expect(button('Load more')).toHaveCount(0)
+    }),
+  )
+
+  expect(pages).toEqual([1, 2, 2])
 })

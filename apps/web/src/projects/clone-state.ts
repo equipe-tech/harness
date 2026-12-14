@@ -26,6 +26,7 @@ export const CloneMessage = UiSchema.TaggedEnum({
   PickedOwner: { owner: Schema.String },
   ChangedOwnerMenu: { open: Schema.Boolean },
   RequestedMore: {},
+  RetriedPage: {},
   EditedSearch: { search: Schema.String },
   SelectedRepository: { key: Schema.String },
   MovedSelection: { step: Schema.Int },

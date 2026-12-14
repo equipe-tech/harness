@@ -61,16 +61,19 @@ const rowEvents = {
 
 type Selection = ReturnType<typeof repositorySelection>
 
+const retryMessage = (page: Selection['failedPage']) =>
+  page === undefined ? CloneMessage.RequestedRefresh() : CloneMessage.RetriedPage()
+
 const repositoryList = (
   h: H,
   model: CloneModel,
-  { shown, active, listedAt, pending, failure, searching }: Selection,
+  { shown, active, listedAt, pending, failure, failedPage, searching }: Selection,
 ) => {
   if (shown.length === 0 && failure) {
     return cloneNotice(h, {
       title: searching ? 'Couldn’t search GitHub' : 'Couldn’t load repositories',
       text: 'GitHub didn’t return your repositories.',
-      actions: [dialogButton(h, 'secondary', 'Try again', CloneMessage.RequestedRefresh())],
+      actions: [dialogButton(h, 'secondary', 'Try again', retryMessage(failedPage))],
     })
   }
 
@@ -351,9 +354,7 @@ export const cloneDialog = (h: H, model: CloneModel, queries: CloneQueries) => {
     actions: [
       dialogButton(h, 'ghost', 'Cancel', CloneMessage.RequestedClose()),
       hasMore && dialogButton(h, 'ghost', 'Load more', CloneMessage.RequestedMore()),
-      failure &&
-        shown.length > 0 &&
-        dialogButton(h, 'ghost', 'Retry', CloneMessage.RequestedRefresh()),
+      failure && shown.length > 0 && dialogButton(h, 'ghost', 'Retry', CloneMessage.RetriedPage()),
       recheckFolder(h, queries),
       primaryAction(h, model, queries, selection.selected),
     ],
