@@ -106,6 +106,65 @@ test('archive closes a paused worker with its failure only after the coordinator
   ])
 })
 
+test('archive rolls back a paused worker end when a later worker is still running', async () => {
+  const result = await Effect.gen(function* () {
+    const { catalog, store, id } = yield* fixture
+    const paused = ThreadId.make('a-paused')
+    const running = ThreadId.make('b-running')
+    const runId = RunId.make('paused-run')
+    const blocker = RunId.make('running-run')
+
+    yield* catalog.prepareWorker(paused, id)
+
+    yield* catalog.prepareWorker(running, id)
+
+    yield* store.appendBatch(paused, [
+      { _tag: 'InputAccepted', inputId: InputId.make('first'), runId },
+      { _tag: 'RunPaused', runId, reason: 'StreamFailed', message: 'Lost.' },
+    ])
+
+    yield* store.append(running, {
+      _tag: 'InputAccepted',
+      inputId: InputId.make('second'),
+      runId: blocker,
+    })
+
+    const snapshot = Effect.gen(function* () {
+      const flags = yield* Effect.forEach([id, paused, running], (member) =>
+        catalog.find(member).pipe(Effect.map((row) => Option.getOrThrow(row).archivedAt)),
+      )
+
+      return { flags, history: (yield* store.read(paused)).map((event) => event._tag) }
+    })
+
+    const refused = yield* catalog.archives.archive(id, 1).pipe(Effect.flip)
+    const before = yield* snapshot
+
+    yield* store.append(running, { _tag: 'RunEnded', runId: blocker })
+
+    yield* catalog.archives.archive(id, 2)
+
+    return { refused, before, after: yield* snapshot }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(result.refused).toMatchObject({ _tag: 'ThreadSettingsOpenRun' })
+
+  expect(result.before).toEqual({
+    flags: [null, null, null],
+    history: ['InputAccepted', 'RunPaused'],
+  })
+
+  expect(result.after).toEqual({
+    flags: [2, 2, 2],
+    history: ['InputAccepted', 'RunPaused', 'RunEnded'],
+  })
+})
+
 test('archive withdraws only pending background follow-ups before immediate unarchive', async () => {
   const events = await Effect.gen(function* () {
     const { catalog, store, id } = yield* fixture
