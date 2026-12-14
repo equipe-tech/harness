@@ -41,6 +41,7 @@ test('preserves older browser preferences and fills in missing settings', async 
       ditherStrength: 100,
       ditherContrast: 55,
     },
+    usage: { sidebar: true, percentages: 'Used', pins: null, order: [] },
     models: { default: null, picker: null },
     skillsInSlashMenu: true,
     escapeStopsRun: false,

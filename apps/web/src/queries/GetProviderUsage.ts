@@ -7,7 +7,13 @@ import { WorkspaceClient, workspaceFailure } from '../workspace/services/Workspa
 
 export class GetProviderUsage extends Query.Service<GetProviderUsage>()(
   'settings/GetProviderUsage',
-  { args: {}, success: ProviderUsage, error: WorkspaceError, staleTime: '5 seconds' },
+  {
+    args: {},
+    success: ProviderUsage,
+    error: WorkspaceError,
+    staleTime: '5 seconds',
+    refetchInterval: '1 minute',
+  },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {

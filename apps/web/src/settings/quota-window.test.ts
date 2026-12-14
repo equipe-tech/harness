@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { quotaResetLabel, quotaResetTitle, quotaWindowLabel, resetFormat } from './quota-window.ts'
+import {
+  quotaPace,
+  quotaResetLabel,
+  quotaResetTitle,
+  quotaWindowLabel,
+  resetFormat,
+} from './quota-window.ts'
+import { defaultUsage, usageCards } from './usage-preferences.ts'
 
 test('names Codex windows by their minutes and Claude windows by their keys', () => {
   expect([300, 10_080, 1440, 90, 45].map(quotaWindowLabel)).toEqual([
@@ -34,4 +41,66 @@ test('shows the clock time of a reset within a day and the weekday from a day on
 test('omits the reset of a time outside the JavaScript date range', () => {
   expect(quotaResetLabel(9e15, 0)).toBe('')
   expect(quotaResetTitle(9e15)).toBeUndefined()
+})
+
+const hour = 3_600_000
+const reading = { window: 300, resetsAt: 5 * hour, observedAt: 3 * hour, usedPercent: 80 }
+
+test('allows five percentage points on either side of even spending before warning', () => {
+  expect(
+    [54, 55, 65, 66, 100].map(
+      (usedPercent) =>
+        quotaPace({ ...reading, window: 'five_hour', usedPercent }, 3 * hour)?.status,
+    ),
+  ).toEqual(['Under pace', 'On pace', 'On pace', 'Over pace', 'Limit reached'])
+})
+
+test('the marker advances with the clock but the limit forecast stays anchored to the sample', () => {
+  expect(quotaPace(reading, 3 * hour)).toEqual({
+    status: 'Over pace',
+    expectedUsed: 60,
+    limitAt: 13_500_000,
+  })
+
+  expect(quotaPace(reading, 3.5 * hour)).toEqual({
+    status: 'Over pace',
+    expectedUsed: 70,
+    limitAt: 13_500_000,
+  })
+
+  expect(quotaPace(reading, 4 * hour)).toEqual({
+    status: 'On pace',
+    expectedUsed: 80,
+    limitAt: null,
+  })
+})
+
+test('remaining mode mirrors the weekly target without reversing the spending warning', () => {
+  const weekly = {
+    ...reading,
+    window: 'seven_day_opus',
+    resetsAt: 168 * hour,
+    observedAt: 42 * hour,
+  }
+
+  const accounts = [
+    { provider: 'Claude', id: 'studio', label: 'Studio', windows: [weekly] },
+  ] as const
+
+  const { cards } = usageCards(accounts, { ...defaultUsage, percentages: 'Remaining' }, 42 * hour)
+
+  expect(cards[0]?.windows[0]?.pace).toEqual({
+    status: 'Over pace',
+    target: 75,
+    limitAt: 189_000_000,
+  })
+})
+
+test('omits an unknown clock and suppresses premature, future or elapsed forecasts', () => {
+  expect(quotaPace({ ...reading, window: 'monthly_extra' }, 3 * hour)).toBeNull()
+  expect(quotaPace(reading, null)).toBeNull()
+  expect(quotaPace(reading, 5 * hour)).toBeNull()
+  expect(quotaPace({ ...reading, observedAt: 60_000 }, 60_000)?.limitAt).toBeNull()
+  expect(quotaPace(reading, 2 * hour)?.limitAt).toBeNull()
+  expect(quotaPace({ ...reading, observedAt: hour }, 2 * hour)?.limitAt).toBeNull()
 })

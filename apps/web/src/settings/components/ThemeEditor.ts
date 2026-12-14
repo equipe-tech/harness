@@ -1,7 +1,6 @@
 import { Schema, String as Str, Struct } from 'effect'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { makeRadioGroup } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
@@ -15,6 +14,7 @@ import {
   hasLowContrast,
   Palette,
 } from '../theme-colors.ts'
+import { segments } from './Segments.ts'
 import { themeConversation } from './ThemeConversation.ts'
 
 const Editing = Schema.Literals(['simple', 'advanced'])
@@ -168,37 +168,14 @@ const colorError = (model: Model) => {
   return null
 }
 
-const segments = <V extends string>(
-  options: Schema.Codec<V, string> & { readonly literals: ReadonlyArray<V> },
-  label: string,
-  picked: (value: V) => typeof ThemeEditorMessage.Type,
-) => {
-  const Group = makeRadioGroup({ value: options })
-  const items = options.literals.map((value) => ({ value }))
+const modeSwitch = segments(ColorMode, 'Variant', (mode): typeof ThemeEditorMessage.Type =>
+  ThemeEditorMessage.PickedMode({ mode }),
+)
 
-  return (h: H, selected: V) =>
-    Group(h, {
-      key: label,
-      props: { value: selected, items },
-      onEmit: { Picked: ({ value }) => picked(value) },
-      view: (radios) =>
-        radios.root(h.div.class('segmented').attr('aria-label', label)).children(
-          items.map(({ value }) =>
-            radios
-              .radio({
-                element: h.button.key(value).attr('type', 'button').class('segmented-item'),
-                value,
-              })
-              .children(Str.capitalize(value)),
-          ),
-        ),
-    })
-}
-
-const modeSwitch = segments(ColorMode, 'Variant', (mode) => ThemeEditorMessage.PickedMode({ mode }))
-
-const editingSwitch = segments(Editing, 'Color controls', (editing) =>
-  ThemeEditorMessage.PickedEditing({ editing }),
+const editingSwitch = segments(
+  Editing,
+  'Color controls',
+  (editing): typeof ThemeEditorMessage.Type => ThemeEditorMessage.PickedEditing({ editing }),
 )
 
 const saveOnEnter = ({ key, composing }: { readonly key: string; readonly composing: boolean }) =>

@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
 import type { InputId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
+import type { ProviderUsage } from '@harness/contracts/provider-account'
 import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type {
   ArchiveResult,
@@ -46,15 +47,21 @@ const snapshot: ThreadDetail = {
   timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: answer, sentAt: null }],
 }
 
+const requests = Array.from(WorkspaceRpc.requests.values())
+
 const workspaceRequests = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
+  ...requests.filter(
     (rpc) =>
       rpc._tag === 'GetThread' ||
-      rpc._tag === 'MarkThreadRead' ||
-      rpc._tag === 'PinThread' ||
+      rpc._tag === 'GetProviderUsage' ||
       rpc._tag === 'GetThreadLocation' ||
       rpc._tag === 'GetNewChat' ||
-      rpc._tag === 'GetProjectCheckout' ||
+      rpc._tag === 'GetProjectCheckout',
+  ),
+  ...requests.filter(
+    (rpc) =>
+      rpc._tag === 'MarkThreadRead' ||
+      rpc._tag === 'PinThread' ||
       rpc._tag === 'SubmitThreadInput' ||
       rpc._tag === 'DeleteBackgroundCommand' ||
       rpc._tag === 'ArchiveThread' ||
@@ -74,6 +81,7 @@ const app = (
   }) => Effect.Effect<void, WorkspaceError>,
   {
     preview = false,
+    usage,
     workspace = liveValue({ threads: [snapshot], preview }),
     watchThread = () => liveValue(snapshot),
     background,
@@ -84,6 +92,7 @@ const app = (
     store = KeyValueStore.layerMemory,
   }: {
     readonly preview?: boolean
+    readonly usage?: ProviderUsage
     readonly workspace?: Stream.Stream<Workspace>
     readonly watchThread?: (id: ThreadId) => Stream.Stream<ThreadDetail>
     readonly background?: Parameters<typeof workspaceProtocol>[2]
@@ -105,6 +114,7 @@ const app = (
     Layer.provide(
       workspaceRequests.toLayer({
         GetThread: () => Effect.succeed(snapshot),
+        GetProviderUsage: () => Effect.succeed(usage ?? { accounts: [] }),
         MarkThreadRead: markRead,
         PinThread: () => Effect.void,
         GetThreadLocation: unavailable,
@@ -1000,6 +1010,95 @@ test('keeps the New chat draft while Settings is open', async () => {
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
+})
+
+const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
+
+test('keeps the chosen usage windows, account order and percentage mode across the dialog and Settings', async () => {
+  const saved = await Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+
+    const usage: ProviderUsage = {
+      accounts: [
+        {
+          provider: 'Claude',
+          id: 'work',
+          label: 'Studio',
+          windows: [{ window: 'seven_day', usedPercent: 4, observedAt: 0, resetsAt: 800_000 }],
+        },
+        {
+          provider: 'Codex',
+          id: 'work',
+          label: 'Lab',
+          windows: [
+            { window: 300, usedPercent: 23, observedAt: 0, resetsAt: 500_000 },
+            { window: 10_080, usedPercent: 11, observedAt: 0, resetsAt: 900_000 },
+          ],
+        },
+      ],
+    }
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { usage, store: Layer.succeed(KeyValueStore.KeyValueStore, store) }),
+      { selected: id },
+    )
+
+    yield* play.click(button(/^Usage: Claude .*4% used.*Codex .*23% used/u))
+
+    yield* play.click(button('Pin Codex · Lab · 7-day window'))
+
+    yield* play.click(button('Pin Codex · Lab · 5-hour window'))
+
+    yield* play.click(button('Reorder Codex · Lab'))
+
+    yield* play.click(button('Reorder Claude · Studio'))
+
+    yield* play.click(button('Usage settings'))
+
+    yield* play.click(HtmlLocator.role('radio', { name: 'Remaining' }))
+
+    yield* play.click(button('Usage settings'))
+
+    yield* play.click(button('Close usage'))
+
+    yield* play.expect(button(/^Usage: Codex .*89% remaining, Claude .*96% remaining$/u)).toExist()
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.click(button('Settings'))
+
+    yield* play.click(button('Usage'))
+
+    yield* play
+      .expect(button('Pin Codex · Lab · 5-hour window'))
+      .toHaveAttribute('aria-pressed', 'false')
+
+    yield* play.click(button('Usage settings'))
+
+    yield* play.click(HtmlLocator.role('switch', { name: 'Summary in sidebar' }))
+
+    yield* play.click(button('Usage settings'))
+
+    yield* play.click(button('Close Settings'))
+
+    yield* play.expect(button(/^Usage:/u)).toBeAbsent()
+
+    return yield* loadPreferences
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([
+      TestHost.layer().pipe(Layer.provideMerge(TestClock.layer())),
+      KeyValueStore.layerMemory,
+    ]),
+    Effect.runPromise,
+  )
+
+  expect(saved.usage).toEqual({
+    sidebar: false,
+    percentages: 'Remaining',
+    pins: ['["Claude","work","seven_day"]', '["Codex","work",10080]'],
+    order: ['Codex:work', 'Claude:work'],
+  })
 })
 
 test('applies a wide chat selection to the shell and restores it from browser preferences', async () => {

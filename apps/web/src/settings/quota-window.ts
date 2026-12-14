@@ -1,11 +1,13 @@
 import type { Quota } from '@harness/contracts/provider-quota'
+import { Duration } from 'effect'
 
 const namedWindows = new Map([
-  ['five_hour', '5h'],
-  ['daily', '1d'],
-  ['seven_day', '7d'],
-  ['seven_day_opus', '7d Opus'],
-  ['seven_day_sonnet', '7d Sonnet'],
+  ['five_hour', { minutes: 300, suffix: '' }],
+  ['daily', { minutes: 1440, suffix: '' }],
+  ['seven_day', { minutes: 10_080, suffix: '' }],
+  ['seven_day_fable', { minutes: 10_080, suffix: ' Fable' }],
+  ['seven_day_opus', { minutes: 10_080, suffix: ' Opus' }],
+  ['seven_day_sonnet', { minutes: 10_080, suffix: ' Sonnet' }],
 ])
 
 const minuteWindow = (minutes: number) => {
@@ -16,10 +18,15 @@ const minuteWindow = (minutes: number) => {
   return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`
 }
 
-export const quotaWindowLabel = (window: Quota['window']) =>
-  typeof window === 'number'
-    ? minuteWindow(window)
-    : (namedWindows.get(window) ?? window.replaceAll('_', ' '))
+export const quotaWindowLabel = (window: Quota['window']) => {
+  if (typeof window === 'number') {
+    return minuteWindow(window)
+  }
+
+  const named = namedWindows.get(window)
+
+  return named ? minuteWindow(named.minutes) + named.suffix : window.replaceAll('_', ' ')
+}
 
 const windowUnits = new Map([
   ['m', 'minute'],
@@ -49,6 +56,59 @@ const latestDate = 8.64e15
 
 const validReset = (resetsAt: number) => Math.abs(resetsAt) <= latestDate
 
+const projectedLimit = (quota: Quota, start: number, duration: number, now: number) => {
+  const elapsed = quota.observedAt - start
+  const minimum = Math.max(60_000, Math.min(duration / 100, 3_600_000))
+
+  if (
+    quota.observedAt > now ||
+    elapsed < minimum ||
+    quota.usedPercent === 0 ||
+    quota.usedPercent >= 100
+  ) {
+    return null
+  }
+
+  const limit = start + Math.round((elapsed * 100) / quota.usedPercent)
+
+  return limit > now && limit < quota.resetsAt ? limit : null
+}
+
+const paceStatus = (used: number, elapsed: number) => {
+  if (used >= 100) {
+    return 'Limit reached'
+  }
+
+  const gap = used - elapsed
+
+  return gap > 5 ? 'Over pace' : gap < -5 ? 'Under pace' : 'On pace'
+}
+
+export const quotaPace = (quota: Quota, now: number | null) => {
+  const { window, resetsAt, usedPercent } = quota
+  const minutes = typeof window === 'number' ? window : namedWindows.get(window)?.minutes
+
+  if (now === null || minutes === undefined || !validReset(resetsAt) || now >= resetsAt) {
+    return null
+  }
+
+  const duration = Duration.toMillis(Duration.minutes(minutes))
+  const start = resetsAt - duration
+
+  if (!Number.isSafeInteger(duration) || now < start) {
+    return null
+  }
+
+  const elapsed = ((now - start) * 100) / duration
+  const status = paceStatus(usedPercent, elapsed)
+
+  return {
+    status,
+    expectedUsed: Math.round(elapsed),
+    limitAt: status === 'Over pace' ? projectedLimit(quota, start, duration, now) : null,
+  }
+}
+
 export const resetFormat = (locale?: string, timeZone?: string) => ({
   clock: new Intl.DateTimeFormat(locale, {
     hour: '2-digit',
@@ -72,3 +132,25 @@ export const quotaResetLabel = (resetsAt: number, now: number, format = localFor
 
 export const quotaResetTitle = (resetsAt: number, format = localFormat) =>
   validReset(resetsAt) ? `Resets ${format.full.format(resetsAt)}` : undefined
+
+export const quotaTime = (at: number) =>
+  `${localFormat.weekday.format(at)} ${localFormat.clock.format(at)}`
+
+export const quotaResetDetail = (resetsAt: number, now: number | null) => {
+  if (now === null || !validReset(resetsAt)) {
+    return quotaResetTitle(resetsAt)
+  }
+
+  const { days, hours, minutes } = Duration.parts(Duration.millis(resetsAt - now))
+
+  const remaining =
+    days > 0
+      ? `${days}d ${hours}h`
+      : hours > 0
+        ? `${hours}h ${minutes}m`
+        : minutes > 0
+          ? `${minutes}m`
+          : '<1m'
+
+  return `Resets in ${remaining} · ${quotaTime(resetsAt)}`
+}

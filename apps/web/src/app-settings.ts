@@ -96,6 +96,17 @@ export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
     closedSidebar: AppMessage.ClosedSidebar(),
   })
 
+export const appUsage = (h: H, state: AppModel, footer: boolean) =>
+  UsagePage(h, {
+    props: {
+      now: state.sidebarNow,
+      footer,
+      preferences: state.preferences.usage,
+      saved: state.preferencesSaved,
+    },
+    onEmit: { RequestedUsage: ({ usage }) => changedPreferences({ ...state.preferences, usage }) },
+  })
+
 const archivedThreads = (workspace: WorkspaceResult) =>
   AsyncResult.isSuccess(workspace)
     ? workspace.value.threads
@@ -117,7 +128,7 @@ const workspacePage = (
         onEmit: { OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }) },
       })
     case 'Usage':
-      return UsagePage(h, { props: { now: state.sidebarNow } })
+      return appUsage(h, state, false)
     case 'Threads':
       return threadsPage(
         h,

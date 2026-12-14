@@ -207,6 +207,10 @@ Notifications enables system notifications and a completion sound for a coordina
 
 Providers lists the connected accounts of each provider with their quota windows, and Usage shows every window of each account, both from `GetProviderUsage`. Outside preview, Providers also adds an account, makes an account the default, and signs an account out. [Provider account changes](../../apps/web/src/settings/provider-accounts.ts) patch the shared usage query immediately for a new default or sign-out, then refresh usage and the New chat catalog. Account actions stay disabled during the change and refresh.
 
+[Usage](../../apps/web/src/settings/components/UsagePage.ts) opens in Settings or in a dialog from the sidebar footer without leaving the current thread. The footer shows the first unexpired quota window per account until the first pin change. The browser then remembers the selected windows by provider, account and window, including an empty selection. It also stores the account order, footer visibility and choice of used or remaining percentages. The footer drops period labels and then bars as it narrows. The shared query refreshes every minute while watched, and Usage can refresh it on demand. Both read the quota ledger, not the providers' billing services.
+
+For a known duration, the [pace marker](../../apps/web/src/settings/quota-window.ts) shows the share of the window elapsed, or the share left in Remaining mode. Usage compares the used percentage with elapsed time, with a tolerance of five percentage points. Over pace, it estimates when the quota will run out from the average rate at the last observation. It omits estimates based on an early sample or a future reading, and estimates that have passed.
+
 Default models chooses the model, thinking level, and speed that New chat starts with, and the models and order of the model picker. New chat and the thread model menu list only the picker models. A picker without a listed model shows every model.
 
 Connections shows the active GitHub CLI login on `github.com` from `gh auth status`, because agent commands run `gh` as the user. Outside preview, it starts `gh auth login --web` for a missing or expired login and streams the device code and the sign-in page to the dialog. Closing the dialog stops the `gh` process.
@@ -500,6 +504,8 @@ The [Effect UI practices](best_practices/effect-ui.md#project-structure) define 
 
 ## Reference implementations
 
+- [Paseo at `f1c12f8`](https://github.com/getpaseo/paseo/tree/f1c12f8a06689f24b969577cd76eff7172e85a4f/packages/app/src/usage) (Apache-2.0): the Usage cards, pin selection, percentage modes, rate projection and adaptive sidebar summary.
+- [T3 Code at `7b41f7c`](https://github.com/pingdotgg/t3code/blob/7b41f7c3451589d0c903abeccc5f3aa51958c2cf/packages/shared/src/usageLimits.ts) (MIT): even spending markers and the five-point pace tolerance.
 - [T3 Code at `0353e27`](https://github.com/pingdotgg/t3code/tree/0353e276be35d8ab1a84d0d009db8c5bb7388cdd): the run timeline, the transactional outbox that ADR-0031 rejects, the pairing link of ADR-0042, the [appearance editor](https://github.com/pingdotgg/t3code/blob/0353e276be35d8ab1a84d0d009db8c5bb7388cdd/apps/web/src/components/settings/ThemeEditorPanel.tsx), theme file format, and [palette design](https://github.com/pingdotgg/t3code/blob/0353e276be35d8ab1a84d0d009db8c5bb7388cdd/packages/shared/src/themePalettes.ts) (MIT).
 - [T3 Code at `c4c0b71`](https://github.com/pingdotgg/t3code/blob/c4c0b716c2e144c3f8a0ddedd4dbe8a0d19fd616/apps/server/src/background/KeepAwake.ts) (MIT): the release grace of the sleep inhibitor and the `caffeinate` and `systemd-inhibit` commands that ADR-0043 adopts.
 - Zeron 0.3.25, `ui/ds/effects.luau` (MIT, Copyright 2026 Wing): the cell size, Bayer order, contrast, curve, and pull of the Dither background effect.

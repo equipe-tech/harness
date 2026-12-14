@@ -4,7 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 
 import type { MentionSources } from './app-commands.ts'
 import { liveSidebar } from './app-queries.ts'
-import { appSettingsMenu, settingsSheet } from './app-settings.ts'
+import { appSettingsMenu, appUsage, settingsSheet } from './app-settings.ts'
 import { isComposing, sheet } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -85,6 +85,7 @@ export const navigation = (
         noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
       },
       workspace.value.preview ? previewActions : liveActions,
+      appUsage(h, state, true),
     )
   )
 }

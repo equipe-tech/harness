@@ -4,7 +4,6 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { SortableList } from 'effect/ui/kit'
-import type { SortableListAnnouncement } from 'effect/ui/kit'
 
 import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
@@ -15,15 +14,11 @@ import { modelMenu } from '../../workspace/model-menu.ts'
 import { chosenModel, modelSummary } from '../../workspace/model-settings.ts'
 import type { ModelSettings } from '../../workspace/model-settings.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import {
-  addedModel,
-  missingModels,
-  movedModel,
-  preferredNewChat,
-  removedModel,
-} from '../model-preferences.ts'
+import { movedItems } from '../item-order.ts'
+import { addedModel, missingModels, preferredNewChat, removedModel } from '../model-preferences.ts'
 import type { ModelPreferences } from '../model-preferences.ts'
 import { Preferences } from '../preferences.ts'
+import { reorderStatus } from './ReorderStatus.ts'
 
 export const DefaultModelsPageEvents = UiSchema.TaggedEnum({
   RequestedPreferences: { preferences: Preferences },
@@ -46,29 +41,6 @@ const withModels = (preferences: Preferences, models: Partial<ModelPreferences>)
   DefaultModelsPageEvents.RequestedPreferences({
     preferences: { ...preferences, models: { ...preferences.models, ...models } },
   })
-
-const announced = (
-  announcement: SortableListAnnouncement | undefined,
-  models: ReadonlyArray<ModelChoice>,
-) => {
-  if (announcement === undefined) {
-    return ''
-  }
-
-  const name = models.find(({ id }) => id === announcement.id)?.name ?? announcement.id
-  const place = `position ${announcement.position} of ${announcement.count}`
-
-  switch (announcement._tag) {
-    case 'PickedUp':
-      return `${name} picked up at ${place}. Use the arrow keys to move it, then press Enter.`
-    case 'Moved':
-      return `${name} moved to ${place}.`
-    case 'Dropped':
-      return `${name} dropped at ${place}.`
-    case 'Cancelled':
-      return `${name} returned to ${place}.`
-  }
-}
 
 const defaultSection = (
   h: H,
@@ -170,7 +142,7 @@ const pickerSection = (h: H, data: NewChat, preferences: Preferences) => {
                 ),
               list
                 .status(h.div.class('visually-hidden'))
-                .children(announced(list.announcement, data.models)),
+                .children(reorderStatus(list.announcement, data.models)),
             ),
         }),
         missing.length > 0 &&
@@ -213,7 +185,7 @@ export const DefaultModelsPageNoDeps = Html.component({
     Reordered: ($, { ids, from, to }) =>
       $.emit(
         withModels($.props.preferences, {
-          picker: movedModel($.props.preferences.models.picker, ids, from, to),
+          picker: movedItems($.props.preferences.models.picker, ids, from, to),
         }),
       ),
     Removed: ($, { ids, id }) => {
