@@ -4614,9 +4614,16 @@ textarea:focus-visible {
   line-height: var(--type-mini-leading);
   font-variant-numeric: tabular-nums;
 }
+.usage-account {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
 .usage-slot {
   flex: 1 1 60px;
-  min-width: 0;
+  min-width: 44px;
   container: usage-slot / inline-size;
 }
 .usage-reading,
@@ -4675,13 +4682,8 @@ textarea:focus-visible {
     display: none;
   }
 }
-@container usage-summary (min-width: 224px) and (max-width: 263px) {
-  .usage-summary:has(.usage-slot:nth-child(4)) .usage-slot {
-    flex-basis: 40%;
-  }
-}
 @container usage-summary (max-width: 223px) {
-  .usage-slot:nth-child(n + 3),
+  .usage-summary [data-overflow],
   .usage-wide-count {
     display: none;
   }

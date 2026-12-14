@@ -158,15 +158,15 @@ export const usageList = <M>(
   })
 }
 
+const compactOverflow = (index: number) => (index >= 2 ? '' : undefined)
+
 export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) => {
   const pins = cards.flatMap((card) =>
     card.windows
       .filter(({ id }) => selected.includes(id))
-      .map((window, index) => ({
+      .map((window) => ({
         ...window,
-        provider: card.provider,
-        number: card.number,
-        lead: index === 0,
+        card,
         description: `${card.heading} · ${window.name} · ${window.value}`,
       })),
   )
@@ -180,30 +180,43 @@ export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) =
 
   const shown = pins.length > 4 ? pins.slice(0, 3) : pins
 
+  const accounts = Map.groupBy(
+    shown.map((pin, index) => ({ ...pin, index })),
+    ({ card }) => card,
+  )
+
   return {
     label: `Usage: ${pins.map(({ description }) => description).join(', ')}`,
     content: h.span.class('usage-summary').children(
-      shown.map((pin) =>
+      [...accounts].map(([card, readings]) =>
         h.span
-          .key(pin.id)
-          .class('usage-slot')
-          .attr('title', [pin.description, paceSummary(pin)].filter(Boolean).join(' · '))
+          .key(card.id)
+          .class('usage-account')
+          .attr('data-overflow', compactOverflow(readings[0]?.index ?? 0))
           .children(
             h.span
-              .class('usage-reading')
-              .children(
-                pin.lead &&
+              .class('usage-source')
+              .children(providerIcon(h, card.provider), card.number ?? false),
+            readings.map((pin) =>
+              h.span
+                .key(pin.id)
+                .class('usage-slot')
+                .attr('data-overflow', compactOverflow(pin.index))
+                .attr('title', [pin.description, paceSummary(pin)].filter(Boolean).join(' · '))
+                .children(
                   h.span
-                    .class('usage-source')
-                    .children(providerIcon(h, pin.provider), pin.number ?? false),
-                quotaBar(h, pin.percent, pin.description),
-                h.span
-                  .class('usage-value')
-                  .children(
-                    `${pin.percent}%`,
-                    h.span.class('usage-period').children(` ${pin.short}`),
-                  ),
-              ),
+                    .class('usage-reading')
+                    .children(
+                      quotaBar(h, pin.percent, pin.description),
+                      h.span
+                        .class('usage-value')
+                        .children(
+                          `${pin.percent}%`,
+                          h.span.class('usage-period').children(` ${pin.short}`),
+                        ),
+                    ),
+                ),
+            ),
           ),
       ),
       pins.length > 2 &&
