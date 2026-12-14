@@ -122,4 +122,8 @@ test('a GUI launch finds user and Homebrew CLIs after inherited commands, never 
   expect(desktopPath(undefined, '/home/dev', 'linux')).toBe(
     '/usr/bin:/bin:/home/dev/.local/bin:/usr/local/bin',
   )
+
+  expect(desktopPath('bin::.:../scripts', '/home/dev', 'linux')).toBe(
+    '/usr/bin:/bin:/home/dev/.local/bin:/usr/local/bin',
+  )
 })
