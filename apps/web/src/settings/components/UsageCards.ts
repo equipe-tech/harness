@@ -16,6 +16,10 @@ type Reading = Card['windows'][number]
 const paceHint = ({ pace }: Reading) =>
   pace && `${pace.status}. The line marks even usage (${pace.target}% of the bar).`
 
+const paceSummary = ({ pace }: Pick<Reading, 'pace'>) =>
+  pace &&
+  (pace.status === 'Limit reached' ? pace.status : `${pace.status} · ${pace.target}% target`)
+
 const usageTrack = <M>(h: Html.H<M>, reading: Reading, label: string) => {
   const { percent, pace } = reading
   const hint = paceHint(reading)
@@ -34,21 +38,20 @@ const usageTrack = <M>(h: Html.H<M>, reading: Reading, label: string) => {
 }
 
 const timing = <M>(h: Html.H<M>, { quota, pace }: Reading, now: number | null) =>
-  h.div.class('usage-timing settings-row-detail').children(
-    h.span
-      .attr('title', quotaResetTitle(quota.resetsAt))
-      .children(quotaResetDetail(quota.resetsAt, now)),
-    pace &&
+  h.div
+    .class('usage-timing settings-row-detail')
+    .children(
       h.span
-        .class('usage-pace')
-        .attr('data-pace', pace.status)
-        .children(pace.status, pace.status !== 'Limit reached' && ` · ${pace.target}% target`),
-    pace &&
-      pace.limitAt !== null &&
-      h.span
-        .class('usage-forecast')
-        .children(`Estimated limit: ${quotaTime(pace.limitAt)} at this pace`),
-  )
+        .attr('title', quotaResetTitle(quota.resetsAt))
+        .children(quotaResetDetail(quota.resetsAt, now)),
+      pace &&
+        h.span.class('usage-pace').attr('data-pace', pace.status).children(paceSummary({ pace })),
+      pace &&
+        pace.limitAt !== null &&
+        h.span
+          .class('usage-forecast')
+          .children(`Estimated limit: ${quotaTime(pace.limitAt)} at this pace`),
+    )
 
 type CardActions<M> = {
   readonly toggled: (id: string) => M
@@ -184,7 +187,7 @@ export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) =
         h.span
           .key(pin.id)
           .class('usage-slot')
-          .attr('title', [pin.description, paceHint(pin)].filter(Boolean).join(' · '))
+          .attr('title', [pin.description, paceSummary(pin)].filter(Boolean).join(' · '))
           .children(
             h.span
               .class('usage-reading')
