@@ -97,8 +97,6 @@ jobs:
     env:
       VERSION: ${{ needs.bundle.outputs.version }}
       ARCH: ${{ matrix.arch }}
-      ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
-      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
     steps:
       - uses: actions/checkout@v7
         with:
@@ -113,11 +111,15 @@ jobs:
         env:
           REVISION: ${{ needs.bundle.outputs.revision }}
         run: test "$(bun --revision)" = "$REVISION"
+      - name: Keep Electron tooling outside the workspace module scope
+        run: |
+          echo "ELECTRON_CACHE=$RUNNER_TEMP/electron" >> "$GITHUB_ENV"
+          echo "ELECTRON_BUILDER_CACHE=$RUNNER_TEMP/electron-builder" >> "$GITHUB_ENV"
       - uses: actions/cache@v6
         with:
           path: |
-            .cache/electron
-            .cache/electron-builder
+            ${{ runner.temp }}/electron
+            ${{ runner.temp }}/electron-builder
           key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json', 'bun.lock') }}
       - uses: actions/download-artifact@v8
         with:
