@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { beforeAll, expect, test } from 'bun:test'
 import { platform } from 'node:os'
 import { join } from 'node:path'
@@ -216,7 +217,9 @@ test('denies unknown threads, foreign worktrees, unsafe paths, oversized files a
 test('opens Desktop exports only for a saved reply that covers their creation and last edit', async () => {
   const result = await run(
     Effect.gen(function* () {
-      const { fs, directory, database, id, other, store, threads, worktrees } = yield* setup()
+      const { fs, directory, database, id, other, waiting, store, threads, worktrees } =
+        yield* setup()
+
       const home = join(worktrees(directory), '.home')
       const folder = join(home, 'Desktop', 'Project')
       const archive = join(folder, 'all.zip')
@@ -264,7 +267,15 @@ test('opens Desktop exports only for a saved reply that covers their creation an
         yield* store.append(other, reply)
 
         yield* store.append(homeThread, reply)
+
+        yield* store.append(waiting, reply)
       }).pipe(Effect.provide(TestClock.layer()))
+
+      using db = new Database(database)
+
+      db.run('UPDATE thread_events SET recorded_at = NULL WHERE thread_id = ? AND sequence = 1', [
+        waiting,
+      ])
 
       const denied = (path: string, thread = id) =>
         files.getMessageFile(thread, path).pipe(
@@ -284,6 +295,7 @@ test('opens Desktop exports only for a saved reply that covers their creation an
         homePrivate: yield* denied(outside, homeThread),
         homeUnlisted: yield* denied(unlisted, homeThread),
         preexisting: yield* denied(archive, other),
+        undatedStart: yield* denied(archive, waiting),
         edited: yield* denied(image),
         unlisted: yield* denied(unlisted),
         outside: yield* denied(outside),
@@ -298,6 +310,7 @@ test('opens Desktop exports only for a saved reply that covers their creation an
     homePrivate: 'NotFound',
     homeUnlisted: 'NotFound',
     preexisting: 'NotFound',
+    undatedStart: 'NotFound',
     edited: 'NotFound',
     unlisted: 'NotFound',
     outside: 'NotFound',
