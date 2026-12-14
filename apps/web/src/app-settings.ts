@@ -101,6 +101,9 @@ export const appUsage = (h: H, state: AppModel, footer: boolean) =>
     props: {
       now: state.sidebarNow,
       footer,
+      sidebarVisible:
+        !(state.overlaidPanel && state.workerPanel.open) &&
+        (state.overlaidSidebar ? state.panelOpen : !state.rail.collapsed),
       preferences: state.preferences.usage,
       saved: state.preferencesSaved,
     },

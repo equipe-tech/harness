@@ -1025,6 +1025,56 @@ const usageReading = (usedPercent: number): ProviderUsage => ({
   ],
 })
 
+test('pauses provider reads behind a collapsed rail or closed mobile sidebar and resumes on open', async () => {
+  await Effect.gen(function* () {
+    const backgroundRead = yield* Deferred.make<void>()
+    const hidden = Deferred.succeed(backgroundRead, undefined).pipe(Effect.as(usageReading(99)))
+    let response = Effect.succeed(usageReading(32))
+    const usage = Effect.suspend(() => response)
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { usage }),
+      { selected: id },
+    )
+
+    yield* play.expect(sidebarButton(/^Usage: .*32% used$/u)).toExist()
+
+    yield* play.click(button('Collapse workspace sidebar'))
+
+    response = hidden
+
+    yield* TestClock.adjust('1 minute')
+
+    expect(yield* Deferred.isDone(backgroundRead)).toBe(false)
+
+    response = Effect.succeed(usageReading(41))
+
+    yield* play.click(button('Expand workspace sidebar'))
+
+    yield* play.expect(sidebarButton(/^Usage: .*41% used$/u)).toExist()
+
+    yield* TestMediaQueries.set('(max-width: 760px)', true)
+
+    yield* play.expect(button('Toggle workspace sidebar')).toHaveAttribute('aria-expanded', 'false')
+
+    response = hidden
+
+    yield* TestClock.adjust('1 minute')
+
+    expect(yield* Deferred.isDone(backgroundRead)).toBe(false)
+
+    response = Effect.succeed(usageReading(53))
+
+    yield* play.click(button('Toggle workspace sidebar'))
+
+    yield* play.expect(sidebarButton(/^Usage: .*53% used$/u)).toExist()
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(host, TestMediaQueries.layer)),
+    Effect.runPromise,
+  )
+})
+
 test('refreshes the dialog and sidebar without waiting for a fresh quota to expire', async () => {
   await Effect.gen(function* () {
     let reading = usageReading(32)

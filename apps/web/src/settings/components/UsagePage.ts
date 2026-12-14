@@ -94,6 +94,7 @@ const UsagePageNoDeps = Html.component({
   props: Schema.Struct({
     now: Schema.NullOr(Schema.Number),
     footer: Schema.Boolean,
+    sidebarVisible: Schema.Boolean,
     preferences: UsagePreferences,
     saved: Schema.Boolean,
   }),
@@ -104,7 +105,9 @@ const UsagePageNoDeps = Html.component({
     usage: {
       query: GetProviderUsage,
       args: ({ props, model }) =>
-        !props.footer || props.preferences.sidebar || model.dialog ? {} : undefined,
+        !props.footer || model.dialog || (props.sidebarVisible && props.preferences.sidebar)
+          ? {}
+          : undefined,
     },
   },
 }).make({
