@@ -2348,14 +2348,17 @@ textarea:focus-visible {
   flex: none;
   align-items: center;
   justify-content: space-between;
-  height: 34px;
+  min-height: 34px;
   padding-inline: var(--space-4) var(--space-1);
   border-block-end: var(--edge-hairline-width) solid var(--edge-default);
 }
 .code-block-actions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--space-1);
+  max-width: 100%;
 }
 .code-block-actions .button[aria-pressed='true'] {
   background: var(--state-press);
