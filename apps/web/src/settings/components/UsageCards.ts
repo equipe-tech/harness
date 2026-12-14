@@ -108,7 +108,7 @@ export const usageList = <M>(
     view: (list) =>
       h.div.children(
         list.list(h.ul.class('picker-list usage-cards').attr('aria-label', 'Plan usage')).children(
-          cards.map(({ id, name, provider, label, windows, unavailable }) =>
+          cards.map(({ id, name, provider, heading, label, windows, unavailable }) =>
             list.item({ element: h.li.class('settings-rows usage-card'), id }).children(
               h.div.class('usage-heading').children(
                 ids.length > 1 &&
@@ -122,7 +122,7 @@ export const usageList = <M>(
                     .children(icon(h, 'grip')),
                 h.h3
                   .class('settings-section-title provider-title')
-                  .children(providerIcon(h, provider), provider),
+                  .children(providerIcon(h, provider), heading),
               ),
               windows.length > 0
                 ? h.ul
@@ -162,7 +162,8 @@ export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) =
       .map((window) => ({
         ...window,
         provider: card.provider,
-        description: `${card.name} · ${window.name} · ${window.value}`,
+        period: card.number ? `${card.number} ${window.short}` : window.short,
+        description: `${card.heading} · ${window.name} · ${window.value}`,
       })),
   )
 
@@ -187,15 +188,20 @@ export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) =
             h.span
               .class('usage-reading')
               .children(
-                providerIcon(h, pin.provider),
-                h.span.class('usage-period truncate').children(pin.short),
-                usageTrack(h, pin, pin.description),
-                h.span.children(`${pin.percent}%`),
+                h.span.class('usage-period').children(providerIcon(h, pin.provider), pin.period),
+                h.span
+                  .class('usage-value')
+                  .children(
+                    usageTrack(h, pin, pin.description),
+                    h.span.children(`${pin.percent}%`),
+                  ),
               ),
           ),
       ),
+      pins.length > 2 &&
+        h.span.class('usage-overflow usage-compact-count').children(`+${pins.length - 2}`),
       shown.length < pins.length &&
-        h.span.class('usage-overflow').children(`+${pins.length - shown.length}`),
+        h.span.class('usage-overflow usage-wide-count').children(`+${pins.length - shown.length}`),
     ),
   }
 }

@@ -1106,6 +1106,60 @@ test('refreshes the dialog and sidebar without waiting for a fresh quota to expi
   )
 })
 
+test('distinguishes pinned accounts and windows without revealing account labels in the sidebar', async () => {
+  const usage: ProviderUsage = {
+    accounts: [
+      {
+        provider: 'Codex',
+        id: 'b',
+        label: 'studio@example.com',
+        windows: [
+          { window: 300, usedPercent: 26, observedAt: 0, resetsAt: 500_000 },
+          { window: 10_080, usedPercent: 14, observedAt: 0, resetsAt: 900_000 },
+        ],
+      },
+      {
+        provider: 'Codex',
+        id: 'a',
+        label: 'work@example.com',
+        windows: [{ window: 300, usedPercent: 37, observedAt: 0, resetsAt: 500_000 }],
+      },
+    ],
+  }
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { usage: Effect.succeed(usage) }),
+      { selected: id },
+    )
+
+    const summary =
+      'Usage: Codex #2 · 5-hour window · 26% used, Codex #1 · 5-hour window · 37% used'
+
+    yield* play.expect(sidebarButton(summary)).toHaveAttribute('title', summary)
+
+    yield* play.click(sidebarButton(summary))
+
+    yield* play.click(button('Pin Codex · studio@example.com · 7-day window'))
+
+    yield* play.click(button('Reorder Codex · studio@example.com'))
+
+    yield* play.click(button('Reorder Codex · work@example.com'))
+
+    yield* play.click(button('Close usage'))
+
+    yield* play
+      .expect(
+        sidebarButton(/^Usage: Codex #1 .*37% used, Codex #2 .*26% used, Codex #2 .*14% used$/u),
+      )
+      .toHaveText(/^#1 5h37%#2 5h26%#2 7d14%/u)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.runPromise,
+  )
+})
+
 test('keeps the chosen usage windows, account order and percentage mode across the dialog and Settings', async () => {
   const saved = await Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore

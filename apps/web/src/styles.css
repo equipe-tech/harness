@@ -4602,6 +4602,7 @@ textarea:focus-visible {
   flex-basis: 100%;
 }
 .usage-shortcut {
+  container: usage-summary / inline-size;
   min-height: var(--control-height-sm);
   height: auto;
 }
@@ -4620,7 +4621,9 @@ textarea:focus-visible {
   flex: 1 1 60px;
   container: usage-slot / inline-size;
 }
-.usage-reading {
+.usage-reading,
+.usage-period,
+.usage-value {
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -4634,7 +4637,17 @@ textarea:focus-visible {
   color: var(--ink-text-muted);
 }
 .usage-period {
-  max-width: 40%;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.usage-period .icon {
+  flex: none;
+}
+.usage-value {
+  flex: 1;
+}
+.usage-compact-count {
+  display: none;
 }
 .usage-reading meter {
   display: block;
@@ -4647,17 +4660,28 @@ textarea:focus-visible {
   stroke: var(--surface-frame);
   stroke-width: 2px;
 }
-@container usage-slot (max-width: 100px) {
-  .usage-period {
-    display: none;
-  }
+@container usage-slot (max-width: 128px) {
   .usage-reading {
+    flex-direction: column;
+    align-items: stretch;
     gap: var(--space-0-5);
   }
+  .usage-period {
+    justify-content: center;
+  }
 }
-@container usage-slot (max-width: 69px) {
-  .usage-reading .usage-track {
+@container usage-summary (min-width: 224px) and (max-width: 263px) {
+  .usage-summary:has(.usage-slot:nth-child(4)) .usage-slot {
+    flex-basis: 40%;
+  }
+}
+@container usage-summary (max-width: 223px) {
+  .usage-slot:nth-child(n + 3),
+  .usage-wide-count {
     display: none;
+  }
+  .usage-compact-count {
+    display: block;
   }
 }
 @container sheet (max-width: 560px) {

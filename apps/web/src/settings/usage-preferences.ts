@@ -53,21 +53,40 @@ const usageWindow = (
   }
 }
 
+const accountNumbers = (accounts: ReadonlyArray<AccountUsage>) => {
+  const numbers = new Map<string, string>()
+
+  for (const group of Map.groupBy(accounts, ({ provider }) => provider).values()) {
+    if (group.length > 1) {
+      group
+        .map(accountKey)
+        .sort()
+        .forEach((key, index) => numbers.set(key, `#${index + 1}`))
+    }
+  }
+
+  return numbers
+}
+
 export const usageCards = (
   accounts: ReadonlyArray<AccountUsage>,
   { order, pins, percentages }: UsagePreferences,
   now: number | null,
 ) => {
+  const numbers = accountNumbers(accounts)
   const rank = new Map(order.map((id, index) => [id, index]))
 
   const cards = accounts
     .map((account) => {
       const id = accountKey(account)
+      const number = numbers.get(id)
       const label = account.id === '' ? 'Unlisted account' : account.label
 
       return {
         id,
         provider: account.provider,
+        number,
+        heading: number ? `${account.provider} ${number}` : account.provider,
         name: `${account.provider} · ${label}`,
         label,
         unavailable: account.windows === null,
