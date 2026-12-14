@@ -17,6 +17,19 @@ test('separates inline and multiline formulas without losing their original deli
   ])
 })
 
+test('keeps math markers literal in code and link destinations but not in adjacent prose', () => {
+  const literals = [
+    '~~~md\n$fenced$\n~~~',
+    '    $indented$',
+    '`$inline$` Pay $5 [docs](./$file$) https://example.org/$path$',
+  ].join('\n\n')
+
+  expect(mathParts(literals + ' $x[y](z)$')).toEqual([
+    literals + ' ',
+    { tex: 'x[y](z)', display: false, source: '$x[y](z)$' },
+  ])
+})
+
 test('ignores escaped markers and keeps escaped dollars inside a formula', () => {
   expect(mathParts(String.raw`\$x\$ \\(y\\) \\$a + \$5$`)).toEqual([
     String.raw`\$x\$ \\(y\\) \\`,

@@ -31,30 +31,65 @@ const closes = (text: string, index: number, marker: string, open: Opening) =>
 const isLiteral = (marker: string, open: Opening | undefined) =>
   marker === String.raw`\\` ||
   marker === String.raw`\$` ||
-  (open?.display && /[\r\n]/u.test(marker))
+  (open?.display && /^[\r\n]/u.test(marker))
 
-export function mathParts(text: string): ReadonlyArray<MathPart> {
+export function mathParts(
+  text: string,
+  destination?: (value: string) => string,
+): ReadonlyArray<MathPart> {
+  const tokens =
+    /^[ >\t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ >\t]*\1[`~]*[\t ]*$|(?![\s\S]))|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|^(?<indent> {4}|\t)[^\n]*|\]\([\t ]*(?:<[^>\n]*>|(?:[^()\n]|\([^()\n]*\))*)\)|https?:\/\/[^\s<>`]+|\\[\\$()[\]]|\$+|[\r\n]/gimu
+
   const parts: Array<MathPart> = []
+  const pendingLinks: Array<RegExpExecArray> = []
   let offset = 0
   let open: Opening | undefined
 
-  for (const match of text.matchAll(/\\[\\$()[\]]|\$+|[\r\n]/gu)) {
+  const appendProse = (end: number) => {
+    let prose = ''
+
+    for (const link of pendingLinks) {
+      if (!destination || link.index >= end) {
+        break
+      }
+
+      prose += text.slice(offset, link.index) + destination(link[0])
+
+      offset = link.index + link[0].length
+    }
+
+    pendingLinks.length = 0
+
+    prose += text.slice(offset, end)
+
+    if (prose) {
+      parts.push(prose)
+    }
+  }
+
+  const appendFormula = ({ start, close, display }: Opening, index: number) => {
+    const tex = text.slice(start + close.length, index).trim()
+
+    if (tex !== '') {
+      appendProse(start)
+
+      parts.push({ tex, display, source: text.slice(start, tokens.lastIndex) })
+
+      offset = tokens.lastIndex
+    }
+  }
+
+  for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
     const marker = match[0]
     const index = match.index
+    const indent = match.groups?.indent
 
-    if (open && closes(text, index, marker, open)) {
-      const end = index + marker.length
-      const tex = text.slice(open.start + marker.length, index).trim()
-
-      if (tex !== '') {
-        if (offset < open.start) {
-          parts.push(text.slice(offset, open.start))
-        }
-
-        parts.push({ tex, display: open.display, source: text.slice(open.start, end) })
-
-        offset = end
-      }
+    if (indent && open?.display) {
+      tokens.lastIndex = index + indent.length
+    } else if (marker.startsWith('](')) {
+      pendingLinks.push(match)
+    } else if (open && closes(text, index, marker, open)) {
+      appendFormula(open, index)
 
       open = undefined
     } else if (!isLiteral(marker, open)) {
@@ -62,9 +97,7 @@ export function mathParts(text: string): ReadonlyArray<MathPart> {
     }
   }
 
-  if (offset < text.length) {
-    parts.push(text.slice(offset))
-  }
+  appendProse(text.length)
 
   return parts
 }

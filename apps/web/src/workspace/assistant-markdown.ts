@@ -6,9 +6,6 @@ import { mathParts } from './message-math.ts'
 
 type Formula = Exclude<ReturnType<typeof mathParts>[number], string>
 
-const literal =
-  /^[ >\t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ >\t]*\1[`~]*[\t ]*$|(?![\s\S]))|^(?: {4}|\t)[^\n]*|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|\]\([\t ]*(?:<[^>\n]*>|(?:[^()\n]|\([^()\n]*\))*)\)|https?:\/\/[^\s<>`]+/gimu
-
 const fileDestination = /^(\]\(\s*<?)file:\/\/(?:localhost)?(?=\/(?!\/))/iu
 
 const fileWithLine = /^(\]\(\s*<?)(?=[\w.-]+\.[a-z0-9]+:\d+(?::\d+)?[>)])/iu
@@ -34,33 +31,19 @@ const prepare = (text: string, formulas: Map<string, Formula>) => {
     prefix += 1
   }
 
-  const prose = (chunk: string) =>
-    mathParts(chunk)
-      .map((part) => {
-        if (typeof part === 'string') {
-          return part
-        }
+  return mathParts(text, localDestination)
+    .map((part) => {
+      if (typeof part === 'string') {
+        return part
+      }
 
-        const key = `\uE000${prefix}:${formulas.size}\uE001`
+      const key = `\uE000${prefix}:${formulas.size}\uE001`
 
-        formulas.set(key, part)
+      formulas.set(key, part)
 
-        return key
-      })
-      .join('')
-
-  let source = ''
-  let offset = 0
-
-  for (const match of text.matchAll(literal)) {
-    source += prose(text.slice(offset, match.index))
-
-    source += localDestination(match[0])
-
-    offset = match.index + match[0].length
-  }
-
-  return source + prose(text.slice(offset))
+      return key
+    })
+    .join('')
 }
 
 const formulaTokens = /(\uE000\d+:\d+\uE001)/gu
