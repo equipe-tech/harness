@@ -1,14 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { CreateThread as Request, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 
 import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { emptyMessage } from '../message-draft.ts'
 import { ChipEditor } from './ChipEditor.ts'
-import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
+import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
 const opened = ComboboxEvents.RequestedOpen({ reason: 'trigger-press' })
 
@@ -59,10 +58,14 @@ const composer = () =>
       caret: null,
     })
 
-const submitted = (view: ReturnType<typeof composer>) => {
-  const { inputId } = Schema.decodeUnknownSync(Request)(view.pending.at(-1)?.command.args)
+const acknowledge = (view: ReturnType<typeof composer>, tag: 'Submitted' | 'FailedSubmission') => {
+  const [event] = view.current.emitted
 
-  return inputId
+  if (event?._tag !== tag) {
+    throw new Error(`Expected ${tag} event`)
+  }
+
+  return view.emitted(event)
 }
 
 test('only an explicit branch chooser pick overrides automatic naming', () => {
@@ -84,12 +87,9 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     base: 'main',
   })
 
-  const automatic = submitted(view)
+  acknowledge(view, 'Submitted').fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
 
-  view
-    .emitted(NewChatEvents.Submitted({ inputId: automatic }))
-    .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
-    .emitted(NewChatEvents.FailedSubmission({ inputId: automatic }))
+  acknowledge(view, 'FailedSubmission')
     .expectMount(restored)
     .childEmit(Combobox, 'branch', opened)
     .childEmit(Combobox, 'branch', searched('feature/Login'))
@@ -105,12 +105,12 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     name: 'feature/Login',
   })
 
-  const explicit = submitted(view)
+  acknowledge(view, 'Submitted').fail(
+    CreateThread,
+    new WorkspaceError({ reason: 'BranchNameConflict' }),
+  )
 
-  view
-    .emitted(NewChatEvents.Submitted({ inputId: explicit }))
-    .fail(CreateThread, new WorkspaceError({ reason: 'BranchNameConflict' }))
-    .emitted(NewChatEvents.FailedSubmission({ inputId: explicit }))
+  acknowledge(view, 'FailedSubmission')
     .expectMount(restored)
     .expect(HtmlLocator.role('combobox', { name: 'Choose branch: feature/Login' }))
     .toExist()
