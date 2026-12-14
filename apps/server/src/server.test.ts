@@ -189,6 +189,22 @@ test('serves the browser client without a separate build step', async () => {
   expect(worker.status).toBe(200)
   expect(worker.headers.get('content-type')).toContain('javascript')
   expect(workerText).toContain('image/png')
+
+  const imports = new Bun.Transpiler({ loader: 'js' }).scanImports(text)
+  const chunks = new Set(imports.map(({ path }) => new URL(path, script.url).href))
+
+  expect(chunks.size).toBeGreaterThan(0)
+
+  for (const href of chunks) {
+    expect(new URL(href).origin).toBe(url.origin)
+
+    const chunk = await fetch(href)
+
+    expect(chunk.status).toBe(200)
+    expect(chunk.headers.get('content-type')).toContain('javascript')
+
+    expect(await chunk.text()).not.toBe('')
+  }
 })
 
 test('reads saved thread history without pending input or tool outputs', async () => {
