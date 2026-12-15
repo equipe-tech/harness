@@ -41,6 +41,22 @@ test('workspace state projection tracks backfill, live appends, external writes,
 
       seed.run("INSERT INTO threads VALUES ('t1', '/proj', 'gpt-6.2-sol', 'medium', 0)")
 
+      seed.run("INSERT INTO threads VALUES ('t2', '/proj', 'gpt-6.2-sol', 'medium', 0)")
+
+      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+        't2',
+        1,
+        JSON.stringify({ _tag: 'InputAccepted', runId: 'run-bad' }),
+        100,
+      ])
+
+      seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
+        't2',
+        2,
+        JSON.stringify({ _tag: 'RunEnded', runId: 'run-bad' }),
+        110,
+      ])
+
       seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
         't1',
         1,
@@ -105,6 +121,7 @@ test('workspace state projection tracks backfill, live appends, external writes,
       return {
         sameReference: initial === cached,
         initial: firstRow(initial),
+        missingFieldKind: initial?.rows.find((row) => row.id === 't2')?.settledKind,
         whileActive: whileActive.settledKind,
         afterEnd: {
           settledKind: afterEnd.settledKind,
@@ -122,6 +139,8 @@ test('workspace state projection tracks backfill, live appends, external writes,
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
 
   expect(observed.sameReference).toBe(true)
+
+  expect(observed.missingFieldKind).toBe('Active')
 
   expect(observed.initial).toMatchObject({
     id: 't1',

@@ -20,7 +20,7 @@ const safeTime = (sql: SqlClient.SqlClient, column: Statement.Fragment) => sql`
 `
 
 const nonEmptyText = (sql: SqlClient.SqlClient, payload: Statement.Fragment, path: string) => sql`
-  (json_type(${payload}, ${sql.literal(`'${path}'`)}) = 'text' AND json_extract(${payload}, ${sql.literal(`'${path}'`)}) <> '')
+  COALESCE(json_type(${payload}, ${sql.literal(`'${path}'`)}) = 'text' AND json_extract(${payload}, ${sql.literal(`'${path}'`)}) <> '', 0)
 `
 
 const isCleanRunEnded = (
@@ -77,10 +77,10 @@ const isCleanLifecycle = (
   payload: Statement.Fragment,
   recordedAt: Statement.Fragment,
 ) => sql`
-  (${isCleanRunEnded(sql, payload, recordedAt)}
+  (CASE WHEN ${isCleanRunEnded(sql, payload, recordedAt)}
     OR ${isCleanRunCancelled(sql, payload, recordedAt)}
     OR ${isCleanInputAccepted(sql, payload, recordedAt)}
-    OR ${isCleanTaskEvent(sql, payload, recordedAt)})
+    OR ${isCleanTaskEvent(sql, payload, recordedAt)} THEN 1 ELSE 0 END)
 `
 
 export const workspaceStateTriggers = [
@@ -164,7 +164,7 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
           WHERE thread_id = en.thread_id
             AND sequence > COALESCE(en.prev_end_seq, 0)
             AND ${isLifecycle(sql, sql`payload`)}
-            AND NOT ${isCleanLifecycle(sql, sql`payload`, sql`recorded_at`)}
+            AND ${isCleanLifecycle(sql, sql`payload`, sql`recorded_at`)} IS NOT 1
         ) END AS run_clean,
         CASE WHEN en.last_lifecycle_seq IS NOT NULL AND json_valid(en.last_payload) THEN
           json_extract(en.last_payload, '$.runId')
@@ -245,11 +245,12 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const cleanCancel = isCleanRunCancelled(sql, newPayload, newTime)
   const cleanAccept = isCleanInputAccepted(sql, newPayload, newTime)
   const cleanTask = isCleanTaskEvent(sql, newPayload, newTime)
+  const cleanLifecycle = isCleanLifecycle(sql, newPayload, newTime)
   const newRunId = sql`CASE WHEN json_valid(NEW.payload) THEN json_extract(NEW.payload, '$.runId') END`
 
   yield* sql`
     CREATE TRIGGER thread_workspace_state_insert_other AFTER INSERT ON thread_events
-    WHEN NOT ${isLifecycle(sql, newPayload)}
+    WHEN ${isLifecycle(sql, newPayload)} IS NOT 1
     BEGIN
       INSERT INTO thread_workspace_state (
         thread_id, last_sequence, last_activity_at, derived_title, title_checked,
@@ -264,7 +265,7 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
 
   yield* sql`
     CREATE TRIGGER thread_workspace_state_insert_lifecycle AFTER INSERT ON thread_events
-    WHEN ${isLifecycle(sql, newPayload)}
+    WHEN ${isLifecycle(sql, newPayload)} = 1
     BEGIN
       INSERT INTO thread_workspace_state (
         thread_id, last_sequence, last_activity_at, derived_title, title_checked,
@@ -284,7 +285,7 @@ const installTriggers = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
         CASE WHEN ${cleanEnd} THEN NEW.sequence ELSE NULL END,
         CASE WHEN ${cleanAccept} THEN ${newSafeTime} ELSE NULL END,
         ${newRunId},
-        CASE WHEN ${cleanEnd} OR ${cleanCancel} OR ${cleanAccept} OR ${cleanTask} THEN 1 ELSE 0 END
+        ${cleanLifecycle}
       )
       ON CONFLICT (thread_id) DO UPDATE SET
         last_sequence = CASE WHEN NEW.sequence >= thread_workspace_state.last_sequence THEN NEW.sequence ELSE thread_workspace_state.last_sequence END,
