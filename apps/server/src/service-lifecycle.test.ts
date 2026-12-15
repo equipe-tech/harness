@@ -2,8 +2,9 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { ConfigProvider, Effect, FileSystem } from 'effect'
+import { ConfigProvider, Effect, FileSystem, Option } from 'effect'
 
+import { readServerState } from './local-connection.ts'
 import { manageService } from './service-lifecycle.ts'
 import type { ServiceOperation } from './service-lifecycle.ts'
 import { userService } from './service-manager.ts'
@@ -14,17 +15,23 @@ const lifecycle = Effect.gen(function* () {
   const database = join(home, 'project & tests.sqlite')
   const env = { HOME: home, HARNESS_DATABASE: database, HARNESS_PORT: '0', PATH: '/usr/bin:/bin' }
 
+  const agent = userService('darwin', home, 123, database, home)
+  const entry = join(import.meta.dir, '../../cli/src/main.ts')
+
   const launch = () =>
     Bun.spawn({
       cmd: [
-        process.execPath,
-        '--no-env-file',
-        '--no-install',
-        join(import.meta.dir, '../../cli/src/main.ts'),
-        'server',
-        '--quiet',
+        'python3',
+        '-I',
+        '-c',
+        `import os, plistlib, sys
+with open(sys.argv[1], 'rb') as file:
+    agent = plistlib.load(file)
+args = agent['ProgramArguments']
+os.execve(args[0], args, agent['EnvironmentVariables'])`,
+        agent.file,
       ],
-      env,
+      cwd: home,
       stdout: 'pipe',
       stderr: 'pipe',
     })
@@ -47,7 +54,7 @@ const lifecycle = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Effect.promise(stop))
 
   const manager = {
-    ...userService('darwin', home, 123, database, home),
+    ...agent,
     inspect: Effect.sync(() => ({ loaded: child !== undefined, pid: child?.pid ?? 0 })),
     start: Effect.sync(() => {
       if (child) {
@@ -60,13 +67,17 @@ const lifecycle = Effect.gen(function* () {
   }
 
   const run = (action: ServiceOperation, service = manager) =>
-    manageService(action, database, service).pipe(
-      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
-    )
+    manageService(
+      action,
+      database,
+      service,
+      action === 'install' ? { entry, socket: '' } : undefined,
+    ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))))
 
   yield* run('install')
 
   const original = child?.pid
+  const publishedPid = Option.getOrThrow(yield* readServerState(database)).pid
   const file = yield* fs.readFileString(manager.file)
 
   yield* run('install')
@@ -91,6 +102,7 @@ const lifecycle = Effect.gen(function* () {
   return {
     file,
     original,
+    publishedPid,
     reused,
     conflict: conflict._tag,
     afterConflict,
@@ -114,6 +126,7 @@ beforeAll(async () => {
 
 test('install reuses its server and restart refuses a different owner', () => {
   expect(observed.original).toBeGreaterThan(0)
+  expect(observed.original).toBe(observed.publishedPid)
   expect(observed.reused).toBe(observed.original)
   expect(observed.conflict).toBe('ServiceError')
   expect(observed.afterConflict).toBe(observed.original)

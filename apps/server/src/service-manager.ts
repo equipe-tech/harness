@@ -133,6 +133,7 @@ export const userService = (
 
     return {
       file,
+      home,
       render: (launch: Launch) => launchAgent(label, launch),
       inspect,
       enabled: invoke('/bin/launchctl', ['print-disabled', domain]).pipe(
@@ -155,6 +156,7 @@ export const userService = (
 
   return {
     file,
+    home,
     render: systemdUnit,
     enabled: systemctl('show', '--property=UnitFileState', '--value', name).pipe(
       Effect.map((state) => state?.trim() === 'enabled'),

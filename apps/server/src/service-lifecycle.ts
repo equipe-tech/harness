@@ -1,4 +1,3 @@
-import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
 import { Config, Data, Effect, FileSystem, Option, Schedule } from 'effect'
@@ -24,7 +23,7 @@ const installFile = Effect.fnUntraced(function* (
   const port = yield* serverPort
 
   const launch = {
-    home: homedir(),
+    home: manager.home,
     executable: process.execPath,
     entry,
     path: path.split(delimiter).filter(isAbsolute).join(delimiter),
