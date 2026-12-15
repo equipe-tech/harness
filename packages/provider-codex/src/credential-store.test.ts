@@ -113,8 +113,58 @@ test('rejects a foreign credential in the saved entry', async () => {
 
 const raw = (account: string) =>
   Redacted.make(
-    `{"_tag":"ChatGptCredential","accessToken":"${account}-access","refreshToken":"${account}-refresh","accountId":"${account}","expiresAt":1800000000000}`,
+    `{"_tag":"ChatGptCredential","accessToken":"${account}-access","refreshToken":"${account}-refresh","accountId":"${account}","email":"${account}@example.com","expiresAt":1800000000000}`,
   )
+
+test('lists the reconciled legacy credential even when another process replaces it', async () => {
+  const observed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const vault = yield* memoryVault(raw('store-account'))
+      const store = yield* Effect.provide(CredentialStore, CredentialStore.layerVault(vault))
+
+      yield* store.set(second)
+
+      const replacing = CredentialStore.layerVault({
+        ...vault,
+        get: (name) =>
+          name === 'chatgpt'
+            ? Effect.tap(vault.get(name), () => vault.set(name, raw('replacement')))
+            : vault.get(name),
+      })
+
+      const reader = yield* Effect.provide(CredentialStore, replacing)
+
+      return { during: yield* reader.list, after: yield* reader.list }
+    }).pipe(Effect.timeout('30 seconds')),
+  )
+
+  expect(observed.during).toMatchObject([
+    { accountId: 'store-account', email: 'store-account@example.com' },
+    { accountId: 'second-account' },
+  ])
+
+  expect(observed.after).toMatchObject([
+    { accountId: 'replacement', email: 'replacement@example.com' },
+    { accountId: 'second-account' },
+  ])
+})
+
+test('rejects a valid credential for a different indexed account during listing', async () => {
+  const failure = await Effect.runPromise(
+    Effect.gen(function* () {
+      const vault = yield* memoryVault()
+      const store = yield* Effect.provide(CredentialStore, CredentialStore.layerVault(vault))
+
+      yield* store.set(first)
+
+      yield* vault.set('chatgpt:store-account', raw('second-account'))
+
+      return yield* Effect.flip(store.list)
+    }).pipe(Effect.timeout('30 seconds')),
+  )
+
+  expect(failure).toMatchObject({ _tag: 'StoreUnavailable', reason: 'InvalidCredential' })
+})
 
 test('rejects a foreign credential in an indexed account entry', async () => {
   const observed = await Effect.runPromise(
