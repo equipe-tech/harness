@@ -13,6 +13,8 @@ const accessToken = () => {
 export const storeAccess = (session: string) => localStorage.setItem(sessionKey, session)
 
 const guardedStorage = (active: () => boolean): Storage => {
+  let ownedDraft: string | null = null
+
   const storage = (key?: string) => {
     if ((key === undefined || isSavedDraftKey(key)) && !active()) {
       throw new DOMException('The session has ended', 'InvalidStateError')
@@ -27,9 +29,33 @@ const guardedStorage = (active: () => boolean): Storage => {
     },
     key: (index) => localStorage.key(index),
     clear: () => storage().clear(),
-    getItem: (key) => storage(key).getItem(key),
-    setItem: (key, value) => storage(key).setItem(key, value),
-    removeItem: (key) => storage(key).removeItem(key),
+    getItem: (key) => {
+      const value = storage(key).getItem(key)
+
+      if (key === newChatDraftKey) {
+        ownedDraft = value
+      }
+
+      return value
+    },
+    setItem: (key, value) => {
+      storage(key).setItem(key, value)
+
+      if (key === newChatDraftKey) {
+        ownedDraft = value
+      }
+    },
+    removeItem: (key) => {
+      const store = storage(key)
+
+      if (key !== newChatDraftKey || store.getItem(key) === ownedDraft) {
+        store.removeItem(key)
+      }
+
+      if (key === newChatDraftKey) {
+        ownedDraft = null
+      }
+    },
   }
 }
 

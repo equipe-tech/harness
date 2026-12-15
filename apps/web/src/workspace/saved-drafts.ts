@@ -80,6 +80,22 @@ export const loadNewChatDraft = Effect.gen(function* () {
   return Option.isSome(saved) ? { ...blankNewChatDraft, ...saved.value } : null
 })
 
+const StoredNewChatDraft = Schema.Struct({
+  ...SavedNewChatDraft.fields,
+  version: Schema.String,
+})
+
+const withDraftLock = (write: Effect.Effect<void, 'Unsaved'>) =>
+  typeof navigator === 'undefined' || !navigator.locks
+    ? write
+    : Effect.tryPromise({
+        try: (signal) =>
+          navigator.locks.request(newChatDraftKey, { signal }, () =>
+            Effect.runPromiseExit(write, { signal }),
+          ),
+        catch: () => 'Unsaved' as const,
+      }).pipe(Effect.flatten)
+
 export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
   'workspace/SaveNewChatDraft',
   {
@@ -90,11 +106,15 @@ export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(KeyValueStore.KeyValueStore, (store) => {
-      const drafts = KeyValueStore.toSchemaStore(store, SavedNewChatDraft)
+      const drafts = KeyValueStore.toSchemaStore(store, StoredNewChatDraft)
 
       return ({ draft }) =>
-        (draft === null ? drafts.remove(newChatDraftKey) : drafts.set(newChatDraftKey, draft)).pipe(
+        (draft === null
+          ? drafts.remove(newChatDraftKey)
+          : drafts.set(newChatDraftKey, { ...draft, version: crypto.randomUUID() })
+        ).pipe(
           Effect.mapError(() => 'Unsaved' as const),
+          withDraftLock,
         )
     }),
   )
