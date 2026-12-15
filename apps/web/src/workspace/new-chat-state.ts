@@ -1,12 +1,11 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
-import {
+import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type {
   Checkout,
-  CreateThread,
-  ProjectChoice,
-  WorkspaceError,
+  NewChat as NewChatData,
+  ProjectCheckout,
 } from '@harness/contracts/workspace-rpc'
-import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
@@ -18,6 +17,8 @@ import {
   hasSendableContent,
   ImageKey,
   isUploading,
+  limitNotice,
+  uploadFailureText,
   PickedImages,
 } from './attachment-draft.ts'
 import { openDrawer } from './components/ComposerDrawer.ts'
@@ -27,9 +28,10 @@ import { Caret, closedTrigger, Trigger } from './composer-trigger.ts'
 import { fileChip, fileDrawer, fileQuery, withoutFileChips } from './file-mentions.ts'
 import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
-import { ChipTarget, MessageDraft } from './message-draft.ts'
+import { ChipTarget, MessageDraft, withLengthNotice } from './message-draft.ts'
 import { chosenModel, ModelSettings, modelSummary } from './model-settings.ts'
 import type { ChosenModel } from './model-settings.ts'
+import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
 
@@ -38,8 +40,6 @@ const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
 type Menu = typeof Menu.Type
 
 const Reason = WorkspaceError.fields.reason
-
-const WorktreeName = Schema.requiredKey(Checkout.cases.NewWorktree.fields.name)
 
 export const isWorktreeName = Schema.is(WorktreeName)
 
@@ -80,28 +80,35 @@ export const NewChatMessage = UiSchema.TaggedEnum({
 export type NewChatMessage = typeof NewChatMessage.Type
 
 export const NewChatModel = Schema.Struct({
-  message: MessageDraft,
+  ...NewChatDraft.fields,
   trigger: Trigger,
-  submitted: Schema.NullOr(CreateThread),
   sending: Schema.Boolean,
-  ...attachmentDraftFields,
+  uploadErrors: attachmentDraftFields.uploadErrors,
   error: Schema.NullOr(Reason),
   draggingFiles: Schema.Boolean,
   open: Schema.NullOr(Menu),
   search: Schema.String,
-  project: Schema.NullOr(Schema.String),
   pickedFor: Schema.NullOr(Schema.String),
   added: Schema.Array(ProjectChoice),
   sourceMenu: Schema.Boolean,
   source: Schema.NullOr(ProjectSource),
-  base: Schema.NullOr(Schema.String),
-  newWorktree: Schema.Boolean,
-  branchName: Schema.NullOr(WorktreeName),
-  worktree: Schema.NullOr(Schema.String),
-  settings: Schema.NullOr(ModelSettings),
 })
 
 export type NewChatModel = typeof NewChatModel.Type
+
+export const initialNewChat = (draft: NewChatDraft, project: string | null): NewChatModel => ({
+  ...draft,
+  trigger: closedTrigger,
+  sending: false,
+  uploadErrors: [],
+  error: null,
+  draggingFiles: false,
+  ...closedMenu,
+  pickedFor: project,
+  added: [],
+  sourceMenu: false,
+  source: null,
+})
 
 export const failureCopy = {
   ...attachmentFailureCopy,
@@ -121,6 +128,19 @@ export const failureCopy = {
   DeletionChanged: 'Could not start the thread. Try again.',
 }
 
+export const composerNotice = (model: NewChatModel, saveFailed: boolean | undefined) => {
+  const notice = withLengthNotice(
+    uploadFailureText(model.uploadErrors) ??
+      (model.error === null ? undefined : failureCopy[model.error]) ??
+      limitNotice(model),
+    model.message,
+  )
+
+  return saveFailed
+    ? [notice, 'Draft not saved. Reloading may lose your latest changes.'].filter(Boolean).join(' ')
+    : notice
+}
+
 export const isPath = (text: string) => text.startsWith('~') || text.startsWith('/')
 
 type ProjectPick = Pick<NewChatModel, 'project' | 'pickedFor' | 'added'>
@@ -138,15 +158,22 @@ export const chosenProject = (
   const paths = projectsOf(data, model).map(({ path }) => path)
   const picked = model.pickedFor === initial ? model.project : null
 
-  return [picked, initial].find((path) => path !== null && paths.includes(path)) ?? paths[0]
+  if (picked !== null) {
+    return paths.find((path) => path === picked)
+  }
+
+  return paths.find((path) => path === initial) ?? paths[0]
 }
 
-export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 'base'>) =>
-  [model.base, checkout.current].find(
-    (branch): branch is string => branch !== null && checkout.branches.includes(branch),
-  ) ??
-  checkout.branches[0] ??
-  null
+export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 'base'>) => {
+  if (model.base !== null) {
+    return checkout.branches.find((branch) => branch === model.base) ?? null
+  }
+
+  return checkout.current !== null && checkout.branches.includes(checkout.current)
+    ? checkout.current
+    : (checkout.branches[0] ?? null)
+}
 
 export const checkoutChoice = (
   checkout: ProjectCheckout | undefined,
@@ -156,14 +183,16 @@ export const checkoutChoice = (
     return undefined
   }
 
-  const base = baseBranch(checkout, model)
-
   if (model.worktree !== null) {
-    return { _tag: 'Worktree', path: model.worktree }
+    return checkout.worktrees.some(({ path }) => path === model.worktree)
+      ? { _tag: 'Worktree', path: model.worktree }
+      : undefined
   }
 
+  const base = baseBranch(checkout, model)
+
   if (base === null) {
-    return { _tag: 'Current' }
+    return model.base === null ? { _tag: 'Current' } : undefined
   }
 
   if (model.newWorktree) {
@@ -255,6 +284,16 @@ export const canNameWorktree = (model: NewChatModel) =>
   model.newWorktree && model.worktree === null && !model.sending
 
 export const checkoutPick = (model: NewChatModel, value: string | null) => {
+  if (value === 'current') {
+    return {
+      ...unchipped(model, true),
+      base: null,
+      branchName: null,
+      newWorktree: false,
+      worktree: null,
+    }
+  }
+
   if (value === 'worktree:new') {
     return {
       ...unchipped(model, true),

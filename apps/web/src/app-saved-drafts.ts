@@ -25,7 +25,13 @@ import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission } from './workspace/draft-submission.ts'
 import { submittedMentions } from './workspace/image-chips.ts'
-import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
+import {
+  draftSaveDelay,
+  SaveDraft,
+  sameSavedDraft,
+  savedDraft,
+  saveNewChatDraft,
+} from './workspace/saved-drafts.ts'
 import type { SavedDraft } from './workspace/saved-drafts.ts'
 import { blankDraft, echoedInput, pendingMessage, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -53,8 +59,16 @@ const changedDraft = (before: AppModel, id: ThreadId) =>
       : $.evolve({ unsavedDrafts: (unsaved) => withUnsaved(unsaved, id) }),
   )
 
-export const draftSaveSubscription = ({ unsavedDrafts }: AppModel) =>
-  unsavedDrafts.length > 0 &&
+const writeNewChat = (draft: AppModel['newChatDraft'], revision: number) =>
+  saveNewChatDraft(draft).pipe(
+    Command.match({
+      onSuccess: () => AppMessage.SettledNewChatSave({ revision, saved: true }),
+      onFailure: () => AppMessage.SettledNewChatSave({ revision, saved: false }),
+    }),
+  )
+
+export const draftSaveSubscription = ({ unsavedDrafts, newChatSave }: AppModel) =>
+  (newChatSave === 'Dirty' || unsavedDrafts.length > 0) &&
   Subscription.make(
     'draft-save',
     Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), AppMessage.ElapsedDraftSaveDelay())),
@@ -343,9 +357,38 @@ export const savedDraftUpdates = {
       archiveNotice: (notice) => (notice?.id === id ? null : notice),
     }).run(removedDraft(id)),
   ),
-  ElapsedDraftSaveDelay: AppDef.update('ElapsedDraftSaveDelay', ($) =>
-    $.evolve({ unsavedDrafts: [] }).run(
-      ...$.model.unsavedDrafts.map((thread) => autosave(storedDraft($.model, thread))),
-    ),
+  SubmittedChat: AppDef.update('SubmittedChat', ($, { inputId }) => {
+    const revision = $.model.newChatRevision + 1
+
+    return $.evolve({
+      composing: true,
+      creating: inputId,
+      newChatDraft: null,
+      newChatRevision: revision,
+      newChatSave: $.model.newChatDraft ? 'Saving' : 'Saved',
+    }).run(...($.model.newChatDraft ? [writeNewChat(null, revision)] : []))
+  }),
+  ChangedNewChatDraft: AppDef.update('ChangedNewChatDraft', ($, { draft }) =>
+    $.evolve({
+      newChatDraft: draft,
+      newChatRevision: (revision) => revision + 1,
+      newChatSave: 'Dirty',
+    }),
   ),
+  SettledNewChatSave: AppDef.update('SettledNewChatSave', ($, { revision, saved }) =>
+    $.model.newChatRevision === revision
+      ? $.evolve({ newChatSave: saved ? 'Saved' : 'Failed' })
+      : $.model,
+  ),
+  ElapsedDraftSaveDelay: AppDef.update('ElapsedDraftSaveDelay', ($) => {
+    const { newChatDraft, newChatSave, newChatRevision, unsavedDrafts } = $.model
+
+    return $.evolve({
+      unsavedDrafts: [],
+      newChatSave: newChatSave === 'Dirty' ? 'Saving' : newChatSave,
+    }).run(
+      ...(newChatSave === 'Dirty' ? [writeNewChat(newChatDraft, newChatRevision)] : []),
+      ...unsavedDrafts.map((thread) => autosave(storedDraft($.model, thread))),
+    )
+  }),
 }

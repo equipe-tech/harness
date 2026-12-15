@@ -18,7 +18,13 @@ import { AppNoDeps } from './App.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
 import { SendThreadInput, UploadImage } from './workspace/components/Composer.ts'
 import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
-import { loadSavedDrafts, SaveDraft, SavedDraft } from './workspace/saved-drafts.ts'
+import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
+import {
+  loadSavedDrafts,
+  SaveDraft,
+  SavedDraft,
+  SaveNewChatDraft,
+} from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('thread-saved')
 const file = ChipTarget.File({ path: 'src/app.ts' })
@@ -34,6 +40,27 @@ const pendingSave = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>) =>
 
   return SaveDraft.make(Schema.decodeUnknownSync(SavedDraft)(story.pending[0]?.command.args)).effect
 }
+
+const newChatEdit = (text: string) =>
+  AppMessage.ChangedNewChatDraft({
+    draft: { ...blankNewChatDraft, message: { text, mentions: [] } },
+  })
+
+test('a late New chat save failure does not settle a newer edit or cancel its save', () => {
+  const story = Story.start(AppNoDeps, { selected: null })
+    .keepPending('workspace')
+    .send(newChatEdit('First'))
+    .subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
+    .keepPending(SaveNewChatDraft)
+    .send(newChatEdit('Second'))
+    .fail(SaveNewChatDraft, 'Unsaved')
+
+  expect(story.model.newChatSave).toBe('Dirty')
+
+  story.subscription('draft-save', AppMessage.ElapsedDraftSaveDelay()).expectExact(SaveNewChatDraft)
+
+  expect(story.pending[0]?.command.args).toMatchObject({ draft: { message: { text: 'Second' } } })
+})
 
 const sendBeforeAutosave = () =>
   Story.start(AppNoDeps, { selected: id })

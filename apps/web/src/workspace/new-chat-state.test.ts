@@ -35,6 +35,12 @@ test('keeps the picked project until the app opens the chat in another project',
   )
 })
 
+test('does not retarget a restored draft when its project is no longer listed', () => {
+  const draft = { project: '/work/removed', pickedFor: '/work/atlas', added: [] }
+
+  expect(chosenProject(data, draft, '/work/atlas')).toBeUndefined()
+})
+
 test('starts in the current checkout of a repository without commits', () => {
   const model = { base: null, newWorktree: true, worktree: null }
 

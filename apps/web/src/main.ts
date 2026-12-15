@@ -6,14 +6,14 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { BrowserHost } from 'effect/ui/html'
 
-import { accessToken, lockAccess } from './Access.ts'
+import { openAccess } from './Access.ts'
 import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
 import { pairBrowser } from './Pairing.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
 
@@ -50,7 +50,8 @@ if (pairing) {
 }
 
 if (container) {
-  const token = accessToken()
+  const access = openAccess()
+  const token = access.token()
 
   const http = Layer.effect(
     HttpClient.HttpClient,
@@ -60,7 +61,7 @@ if (container) {
         : HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token))
       ).pipe(
         HttpClient.tap((response) =>
-          response.status === 401 ? Effect.sync(lockAccess) : Effect.void,
+          response.status === 401 ? Effect.sync(access.lock) : Effect.void,
         ),
       ),
     ),
@@ -81,17 +82,18 @@ if (container) {
     ]),
   )
 
-  const preferences = KeyValueStore.layerStorage(() => localStorage)
+  const storage = KeyValueStore.layerStorage(() => access.storage)
 
   Effect.gen(function* () {
     const initialPreferences = yield* loadPreferences
     const initialDrafts = yield* loadSavedDrafts
+    const initialNewChatDraft = yield* loadNewChatDraft
 
     applyTheme(document.documentElement, initialPreferences)
 
     const root = yield* BrowserHost.mountEffect(
       App,
-      { selected, initialPreferences, initialDrafts },
+      { selected, initialPreferences, initialDrafts, initialNewChatDraft },
       container,
     )
 
@@ -112,8 +114,8 @@ if (container) {
       http,
       rememberThread,
       threadHistory,
-      preferences,
-      workspaceWatches(socket, { token: accessToken, lock: lockAccess }),
+      storage,
+      workspaceWatches(socket, access),
     ]),
     Effect.runFork,
   )
