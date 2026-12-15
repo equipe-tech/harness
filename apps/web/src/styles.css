@@ -6072,8 +6072,11 @@ textarea:focus-visible {
   }
 
   @media (max-width: 760px) {
-    .shell > :is(.sidebar, .sidebar-scrim) {
+    .shell > .sidebar {
       inset-block-start: var(--title-bar);
+    }
+    .sidebar-scrim ~ .sheet {
+      isolation: isolate;
     }
     .sheet-header,
     .sheet-home > .sheet-header {
