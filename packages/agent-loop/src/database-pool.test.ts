@@ -71,6 +71,8 @@ const snapshots = Effect.fnUntraced(function* (filename: string) {
 
   const read = reader`SELECT n FROM sample`.values
 
+  const readSafe = read.pipe(Effect.provideService(SqlClient.SafeIntegers, true))
+
   const snapshot = yield* reader
     .withTransaction(
       Effect.gen(function* () {
@@ -80,7 +82,7 @@ const snapshots = Effect.fnUntraced(function* (filename: string) {
 
         yield* Deferred.await(resume)
 
-        return [initial, yield* read]
+        return [initial, yield* readSafe, yield* read]
       }),
     )
     .pipe(Effect.forkChild)
@@ -326,7 +328,7 @@ test('a rejected batch leaves no partial history or sequence gap', () => {
 
 test('a pinned snapshot allows a second reader to see only committed changes', () => {
   expect(observed.readers).toEqual({
-    pinned: [[[1]], [[1]]],
+    pinned: [[[1]], [[1n]], [[1]]],
     fresh: [[2]],
     readonly: true,
     after: [[2]],
