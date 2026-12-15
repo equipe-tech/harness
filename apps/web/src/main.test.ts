@@ -112,13 +112,13 @@ test('cleans up after an in-flight draft write without removing preferences', as
       access.lock()
       const { pending } = await tab.contentWindow.navigator.locks.query()
       localStorage.setItem(draft, 'pending prompt')
-      return pending.some(lock => lock.name === draft)
+      return [pending.some(lock => lock.name === draft), access.signal.aborted]
     })
     return [queued, await locked, localStorage.getItem(session), localStorage.getItem(draft),
       localStorage.getItem('harness/drafts/thread'), localStorage.getItem('harness/preferences')]
   `)
 
-  expect(result).toEqual([true, '/locked', null, null, null, 'kept'])
+  expect(result).toEqual([[true, true], '/locked', null, null, null, 'kept'])
 })
 
 test('a delayed lock leaves a replacement pairing and its draft intact', async () => {

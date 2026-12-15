@@ -1,6 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Cache, Effect, Layer, Schema, Stream } from 'effect'
+import { Effect, Layer, Schema, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
 import {
@@ -39,10 +39,10 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
         return source.pipe(
           Stream.tapError(({ reason }) => {
             if (reason === 'Unauthorized') {
-              return Cache.invalidateAll(recent)
+              return recent.close
             }
 
-            return preview || reason === 'Unavailable' ? Effect.void : Cache.invalidate(recent, id)
+            return preview || reason === 'Unavailable' ? Effect.void : recent.forget(id)
           }),
         )
       }

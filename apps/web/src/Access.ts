@@ -73,10 +73,10 @@ export const openAccess = () => {
   const token = saved === null ? undefined : Redacted.make(paired?.session ?? saved)
   const prefix = paired ? `harness/workspace/${paired.workspace}/` : ''
   const current = () => saved === localStorage.getItem(sessionKey)
-  let ended = false
+  const lifetime = new AbortController()
 
   const redirect = () => {
-    ended = true
+    lifetime.abort()
 
     location.replace('/locked')
   }
@@ -100,11 +100,11 @@ export const openAccess = () => {
   }
 
   const lock = () => {
-    if (ended) {
+    if (lifetime.signal.aborted) {
       return
     }
 
-    ended = true
+    lifetime.abort()
 
     if (navigator.locks) {
       void navigator.locks.request(newChatDraftKey, clear).catch(clear)
@@ -114,8 +114,9 @@ export const openAccess = () => {
   }
 
   return {
+    signal: lifetime.signal,
     token: () => token,
     lock,
-    storage: guardedStorage(() => !ended && current(), prefix),
+    storage: guardedStorage(() => !lifetime.signal.aborted && current(), prefix),
   }
 }
