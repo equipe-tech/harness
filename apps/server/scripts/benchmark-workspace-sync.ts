@@ -1,0 +1,212 @@
+import { join } from 'node:path'
+
+import { BunFileSystem } from '@effect/platform-bun'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
+import { Workspace } from '@harness/contracts/workspace-rpc'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Console, Effect, Equal, FileSystem, Number, Schema, Stream } from 'effect'
+
+import { makeThreadChanges } from '../src/thread-changes.ts'
+import { makeWorkspaceWatch } from '../src/workspace-watch.ts'
+import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
+
+const smoke = Bun.argv.includes('--smoke')
+const updates = smoke ? 3 : 100
+const recoveries = smoke ? 2 : 20
+const target = ThreadId.make('thread-0')
+
+const seed = Effect.fnUntraced(function* (threads: number) {
+  const catalog = yield* ThreadCatalog
+
+  for (let index = 0; index < threads; index++) {
+    yield* catalog.create({
+      startId: ThreadId.make(`thread-${index}`),
+      cwd: '/project',
+      systemPrompt: '',
+      model: 'gpt-6.2-sol',
+      thinking: 'medium',
+      speed: 'standard',
+    })
+  }
+})
+
+const codec = Schema.fromJsonString(Workspace)
+const encode = Schema.encodeSync(codec)
+const decode = Schema.decodeSync(codec)
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+
+type Frame = typeof codec.Type
+
+const measureFrame = (frame: Frame, start: number) => {
+  const observed = performance.now()
+  const bytes = encoder.encode(encode(frame))
+  const serialized = performance.now()
+  const workspace = decode(decoder.decode(bytes))
+  const decoded = performance.now()
+
+  return {
+    workspace,
+    sample: {
+      fullSnapshots: 1,
+      transmittedThreads: frame.threads.length,
+      bytes: bytes.byteLength,
+      observedMs: observed - start,
+      serializeMs: serialized - observed,
+      decodeMs: decoded - serialized,
+      throughDecodeMs: decoded - start,
+    },
+  }
+}
+
+const changedThreads = (previous: Workspace | undefined, next: Workspace) => {
+  const rows = new Map(previous?.threads.map((row) => [row.id, row]))
+  let changed = 0
+
+  for (const row of next.threads) {
+    if (!Equal.equals(rows.get(row.id), row)) {
+      changed++
+    }
+
+    rows.delete(row.id)
+  }
+
+  return changed + rows.size
+}
+
+type Sample = ReturnType<typeof measureFrame>['sample'] & { readonly changedThreads: number }
+
+const percentiles = (values: Array<number>) => {
+  const sorted = values.toSorted((a, b) => a - b)
+  const rank = (fraction: number) => sorted[Math.ceil(fraction * sorted.length) - 1]
+
+  return { p50: rank(0.5), p95: rank(0.95), p99: rank(0.99), max: sorted.at(-1) }
+}
+
+const summarize = (samples: ReadonlyArray<Sample>) => {
+  const values = (field: keyof Sample) => samples.map((sample) => sample[field])
+
+  return {
+    frames: samples.length,
+    fullSnapshots: Number.sumAll(values('fullSnapshots')),
+    transmittedThreads: Number.sumAll(values('transmittedThreads')),
+    changedThreads: Number.sumAll(values('changedThreads')),
+    totalBytes: Number.sumAll(values('bytes')),
+    bytesPerFrame: percentiles(values('bytes')),
+    observedMs: percentiles(values('observedMs')),
+    serializeMs: percentiles(values('serializeMs')),
+    decodeMs: percentiles(values('decodeMs')),
+    throughDecodeMs: percentiles(values('throughDecodeMs')),
+  }
+}
+
+const measure = Effect.fnUntraced(function* (threads: number) {
+  yield* seed(threads)
+
+  const catalog = yield* ThreadCatalog
+  const reader = yield* WorkspaceReader
+  const changes = makeThreadChanges()
+  const watch = yield* makeWorkspaceWatch(reader, changes)
+  let previous: Workspace | undefined
+
+  const record = (frames: ReadonlyArray<Frame>, start: number, title?: string): Sample => {
+    const [frame] = frames
+
+    if (frame === undefined || frames.length !== 1) {
+      throw new Error('Expected one workspace frame per pull')
+    }
+
+    const { workspace, sample } = measureFrame(frame, start)
+    const changed = changedThreads(previous, workspace)
+    const row = workspace.threads.find(({ id }) => id === target)
+
+    if (
+      workspace.threads.length !== threads ||
+      changed !== (previous === undefined ? threads : 1) ||
+      row === undefined ||
+      (title !== undefined && row.title !== title)
+    ) {
+      throw new Error('Unexpected workspace after subscription or rename')
+    }
+
+    previous = workspace
+
+    return { ...sample, changedThreads: changed }
+  }
+
+  const rename = Effect.fnUntraced(function* (index: number) {
+    const title = `Revision ${String(index).padStart(3, '0')} ✓`
+
+    if (!(yield* catalog.organization.rename(target, title))) {
+      return yield* Effect.die('Missing benchmark thread')
+    }
+
+    return title
+  })
+
+  const subscribe = Effect.fnUntraced(function* (title?: string) {
+    const start = performance.now()
+    const pull = yield* Stream.toPull(watch)
+
+    return { pull, first: record(yield* pull, start, title) }
+  })
+
+  const initialAndUpdates = yield* Effect.gen(function* () {
+    const { pull, first } = yield* subscribe()
+    const samples: Array<Sample> = []
+
+    for (let index = 1; index <= updates; index++) {
+      const title = yield* rename(index)
+      const published = performance.now()
+
+      changes.publish(target, 'Interactive')
+
+      samples.push(record(yield* pull, published, title))
+    }
+
+    return { initial: first, updates: summarize(samples) }
+  }).pipe(Effect.scoped)
+
+  const recovery: Array<Sample> = []
+
+  for (let index = 1; index <= recoveries; index++) {
+    const title = yield* rename(updates + index)
+    const { first } = yield* subscribe(title).pipe(Effect.scoped)
+
+    recovery.push(first)
+  }
+
+  yield* Console.log(
+    JSON.stringify({
+      protocol: 'legacy',
+      threads,
+      ...initialAndUpdates,
+      recovery: summarize(recovery),
+    }),
+  )
+})
+
+const benchmark = Effect.fnUntraced(function* (threads: number) {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-workspace-sync-' })
+  const filename = join(directory, 'threads.sqlite')
+
+  yield* measure(threads).pipe(
+    Effect.scoped,
+    Effect.provide(localWorkspace(filename)),
+    Effect.provide(ThreadStore.sqlite(filename)),
+    Effect.provide(threadCatalogLayer(filename)),
+    Effect.provide(threadDatabaseWorkers(filename)),
+  )
+})
+
+for (const threads of [500, 2000]) {
+  await benchmark(threads).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('60 seconds'),
+    Effect.runPromise,
+  )
+}

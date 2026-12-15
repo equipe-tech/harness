@@ -75,6 +75,23 @@ The idle scenario drives the shared workspace watcher for five simulated minutes
 
 For the [browser](../ARCHITECTURE.md#workspace-streaming), also exercise a 30-second interruption on a disposable workspace. Open two conversations, interrupt the transport, switch between the already loaded conversations and type a new draft. Restore the transport after a change on the server. Check for zero blank transitions on the loaded views, zero lost edits and zero false send confirmations. Compare the recovered history to an uninterrupted client, including message order and duplicates. Record input to first visible feedback separately from transport restoration to the first correct snapshot. This is a manual acceptance target, not covered by the SQLite probe.
 
+### Measure workspace watch traffic
+
+Run from the repository root with no live server or provider:
+
+```sh
+bun apps/server/scripts/benchmark-workspace-sync.ts --smoke
+bun apps/server/scripts/benchmark-workspace-sync.ts
+```
+
+Each JSON line covers one disposable SQLite workspace (500 or 2,000 idle threads). The benchmark uses the database workers, workspace reader and shared watcher. It records the initial subscription, 100 sequential renames of one thread with an interactive hint, then 20 resubscriptions after renaming that thread while unsubscribed. Smoke uses three updates and two resubscriptions per size. Each pull must yield one frame; the decoded list must have the expected size, title and one changed thread after each rename.
+
+- Compare `fullSnapshots`, `transmittedThreads`, `changedThreads`, `totalBytes` and `bytesPerFrame` within each phase. Counts are totals. Changes compare rows by ID and value, including additions and removals. All initial rows are additions. Bytes are schema-encoded JSON in UTF-8, without RPC envelopes, socket framing or compression.
+- `observedMs` starts at hint publication after commit, or before subscribing for initial and recovery reads. It ends at the watcher pull, including real pacing. `serializeMs` and `decodeMs` cover schema, JSON and UTF-8 work. `throughDecodeMs` ends before fixture checks. Recovery measures a fresh subscription, not outage detection, retry backoff, network or browser paint.
+- Compare nearest-rank p50/p95/p99 and max on the same machine, Bun version and load. Smoke checks correctness, not tails. For a new protocol, change the watch source, protocol label and frame codec in the benchmark. Count the actual frame before applying it to the previous workspace; keep the fixture, checks and timing boundaries unchanged.
+
+In the browser, `workspace.disconnected` log annotations count `fullSnapshots`, `receivedRows` and equal rows reused by reference (`reusedRows`) since subscription or the previous outage. `workspace.recovered` reports `recoveryRows` on the first fresh list. These counts exclude the locally retained list and require no payload logging or reserialization.
+
 ## Verify
 
 The summary names a window that covers the time of the problem, and the record count is above zero. A server that ran at least 30 seconds has at least one vitals sample.
