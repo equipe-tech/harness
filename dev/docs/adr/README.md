@@ -75,6 +75,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0065](0065-save-new-chats-before-checkout.md) | Save new chats before checkout | Accepted |
 | [0066](0066-run-the-local-server-as-an-optional-user-service.md) | Run the local server as an optional user service | Accepted |
 | [0067](0067-hold-input-or-switch-models-at-a-usage-limit-pause.md) | Hold input or switch models at a usage limit pause | Accepted |
+| [0068](0068-share-thread-alerts-across-notification-channels.md) | Share thread alerts across notification channels | Accepted |
 
 ## When to write an ADR
 

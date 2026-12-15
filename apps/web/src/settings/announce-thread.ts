@@ -1,0 +1,92 @@
+import { ThreadId } from '@harness/contracts/ids'
+import { Effect, Schema } from 'effect'
+import { Command } from 'effect/ui'
+import { Toaster } from 'effect/ui/kit'
+
+import { AlertContent, alertText } from './alert-content.ts'
+import { previewReader } from './alert-previews.ts'
+import { playCompletionSound } from './completion-sound.ts'
+import { CompletionSound, NotificationContent } from './preferences.ts'
+import { currentAccess, showNotification } from './system-notifications.ts'
+
+export const OpenAlert = Schema.Struct({
+  id: ThreadId,
+  key: Schema.String,
+  level: NotificationContent,
+  channel: Schema.Literals(['Toast', 'System', 'Sound']),
+})
+
+const Delivery = Schema.Struct({
+  id: ThreadId,
+  key: Schema.String,
+  channel: OpenAlert.fields.channel,
+  content: AlertContent,
+  sound: CompletionSound,
+})
+
+type Delivery = typeof Delivery.Type
+
+const readDetail = (
+  { id, content: { alert, level } }: Delivery,
+  read: Effect.Success<typeof previewReader>,
+) =>
+  level === 'Preview' && alert && alert.kind !== 'Failed'
+    ? read({ id, kind: alert.kind, sequence: alert.sequence })
+    : Effect.succeed(null)
+
+const announce = Effect.gen(function* () {
+  const toaster = yield* Toaster
+  const read = yield* previewReader
+
+  const toast = Effect.fnUntraced(function* (notice: Delivery) {
+    const { key: id, content } = notice
+
+    yield* toaster.add({ id, ...alertText(content, null) })
+
+    const excerpt = yield* readDetail(notice, read)
+
+    if (excerpt === undefined) {
+      return null
+    }
+
+    if (excerpt !== null) {
+      yield* toaster.update({ id, ...alertText(content, excerpt) })
+    }
+
+    return yield* Effect.never
+  })
+
+  return Effect.fnUntraced(function* (notice: Delivery) {
+    const { key } = notice
+
+    yield* playCompletionSound(notice.sound)
+
+    if (notice.channel === 'Toast') {
+      return yield* toast(notice).pipe(Effect.ensuring(toaster.close(key)))
+    }
+
+    if (notice.channel === 'Sound' || currentAccess() !== 'Granted') {
+      return null
+    }
+
+    const excerpt = yield* readDetail(notice, read)
+
+    if (excerpt === undefined) {
+      return null
+    }
+
+    const { title, description } = alertText(notice.content, excerpt)
+    const clicked = yield* showNotification({ title, body: description, tag: notice.id })
+
+    return clicked ? notice.id : null
+  })
+})
+
+export class AnnounceThread extends Command.Service<AnnounceThread>()('settings/AnnounceThread', {
+  args: Delivery.fields,
+  success: Schema.NullOr(ThreadId),
+  mode: 'switch',
+  group: ['key'],
+}) {
+  static readonly layer = this.toLayer(announce)
+}

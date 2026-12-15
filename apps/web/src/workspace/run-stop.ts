@@ -8,7 +8,7 @@ const causes: Record<RunStopped['cause'], string> = {
   Failed: 'Run failed.',
 }
 
-const reasons: Record<NonNullable<RunStopped['reason']>, string> = {
+export const runStopReasons: Record<NonNullable<RunStopped['reason']>, string> = {
   TransportFailed: 'The connection to the provider failed.',
   ProviderFailed: 'The provider reported an error.',
   RateLimited: 'The provider rate limit was reached.',
@@ -32,4 +32,4 @@ const reasons: Record<NonNullable<RunStopped['reason']>, string> = {
 }
 
 export const runStopText = ({ cause, reason }: RunStopped) =>
-  reason === undefined ? causes[cause] : `${causes[cause]} ${reasons[reason]}`
+  reason === undefined ? causes[cause] : `${causes[cause]} ${runStopReasons[reason]}`

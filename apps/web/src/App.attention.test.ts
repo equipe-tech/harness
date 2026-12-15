@@ -8,8 +8,8 @@ import { Scene, Story } from 'effect/ui/testing'
 import { threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { AnnounceThread } from './settings/announce-thread.ts'
 import { defaultPreferences } from './settings/preferences.ts'
-import { AnnounceThread } from './settings/thread-alerts.ts'
 import { CopyButton } from './workspace/components/CopyButton.ts'
 
 const id = ThreadId.make('thread-open')
@@ -131,26 +131,27 @@ test('watches quotas for system notifications only in a live workspace and stops
 test('opens the thread of a clicked notification and ignores a closed one', () => {
   const story = Story.start(AppNoDeps, {
     selected: null,
+    initialFocus: false,
     initialPreferences: { ...defaultPreferences, systemNotifications: true },
   }).keepPending('workspace')
 
-  const observed = (status: ThreadSummary['status']) =>
-    AppMessage.ObservedThreads({
-      threads: [{ id, status, activity: 2000, archived: false }],
-      preview: false,
-    })
+  const observe = (status: ThreadSummary['status']) =>
+    story
+      .loaded('workspace', { threads: [summary(id, { status })], preview: false })
+      .loaded('thread', thread)
+      .send(AppMessage.ObservedThreads())
 
   story.send(AppMessage.OpenedSettings())
 
-  story.send(observed('Running'))
+  observe('Running')
 
-  story.send(observed('Waiting'))
+  observe('Waiting')
 
   story.resolve(AnnounceThread, null)
 
   expect([story.model.selected, story.model.settings]).toEqual([null, 'Appearance'])
 
-  story.send(observed('Done'))
+  observe('Done')
 
   story.resolve(AnnounceThread, id)
 
@@ -162,20 +163,18 @@ test('ignores a clicked notification of a thread that the workspace no longer li
 
   const story = Story.start(AppNoDeps, {
     selected: id,
+    initialFocus: false,
     initialPreferences: { ...defaultPreferences, systemNotifications: true },
   })
     .loaded('workspace', workspace)
     .loaded('thread', thread)
-
-  const observed = (status: ThreadSummary['status']) =>
-    AppMessage.ObservedThreads({
-      threads: [{ id: deleted, status, activity: 2000, archived: false }],
+    .send(AppMessage.ObservedThreads())
+    .loaded('workspace', {
       preview: false,
+      threads: [...workspace.threads, summary(deleted, { status: 'Done' })],
     })
-
-  story.send(observed('Running'))
-
-  story.send(observed('Done'))
+    .send(AppMessage.ObservedThreads())
+    .loaded('workspace', workspace)
 
   story.resolve(AnnounceThread, deleted)
 
@@ -205,5 +204,49 @@ test('copies the original prompt and assistant Markdown from their respective me
   expect(Scene.children(scene.view, CopyButton).map(({ key, props }) => ({ key, props }))).toEqual([
     { key: `copy-${id}-2`, props: { text: prompt, label: 'Copy prompt' } },
     { key: `copy-${id}-3`, props: { text, label: 'Copy message' } },
+  ])
+})
+
+test('only a focused conversation suppresses a thread alert and its attention count', () => {
+  const story = Story.start(AppNoDeps, {
+    selected: id,
+    initialPreferences: {
+      ...defaultPreferences,
+      inAppNotifications: true,
+      systemNotifications: true,
+    },
+  })
+    .loaded('workspace', {
+      preview: false,
+      threads: [summary(id, { status: 'Running', alert: null })],
+    })
+    .loaded('thread', thread)
+    .send(AppMessage.ObservedThreads())
+
+  const finish = (sequence: number) =>
+    story
+      .loaded('workspace', {
+        preview: false,
+        threads: [summary(id, { status: 'Done', alert: { kind: 'Done', sequence } })],
+      })
+      .send(AppMessage.ObservedThreads())
+
+  finish(4)
+
+  expect(story.pending).toEqual([])
+
+  story.send(AppMessage.ChangedWindowFocus({ focused: false }))
+
+  expect(story.subscriptions).toContain('attention-1')
+
+  finish(8)
+
+  expect(story.model.openAlerts).toEqual([
+    {
+      key: 'thread:Done:8:thread-open',
+      id: ThreadId.make('thread-open'),
+      channel: 'System',
+      level: 'Private',
+    },
   ])
 })

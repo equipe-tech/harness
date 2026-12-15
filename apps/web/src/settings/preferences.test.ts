@@ -25,7 +25,9 @@ test('preserves older browser preferences and fills in missing settings', async 
     theme: 'Light',
     colors: { light: 'Harness', dark: 'Harness', contrast: 100, custom: [] },
     chatWidth: 'Default',
+    inAppNotifications: false,
     systemNotifications: true,
+    notificationContent: 'Private',
     completionSound: 'Ping',
     background: {
       effect: 'None',

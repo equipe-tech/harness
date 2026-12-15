@@ -10,6 +10,8 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   CreateThread,
   NewChat,
+  ThreadAlertPreview,
+  ThreadAlertPreviewKey,
   ThreadDetail,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
@@ -70,6 +72,9 @@ type WorkspaceSnapshots<R = never> = {
   readonly readWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
   readonly readThread: (id: ThreadId) => Effect.Effect<ThreadRead, WorkspaceError, R>
   readonly revision: (id: ThreadId) => Effect.Effect<ThreadRevision, WorkspaceError, R>
+  readonly GetThreadAlertPreviews: (request: {
+    readonly keys: ReadonlyArray<ThreadAlertPreviewKey>
+  }) => Effect.Effect<ReadonlyArray<ThreadAlertPreview>, WorkspaceError, R>
   readonly GetThreadAttachment: (request: {
     readonly id: ThreadId
     readonly attachmentId: AttachmentId
@@ -125,6 +130,7 @@ const emptyWorkspace: LocalReader = {
   summarizeActive: () => Effect.succeed(new Map()),
   readThread: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
+  GetThreadAlertPreviews: () => Effect.succeed([]),
   GetThreadAttachment: () => Effect.fail(notFound()),
 }
 
@@ -205,7 +211,9 @@ const makeReader = Effect.fnUntraced(function* (
 
       return toSummary(sources, current, status)
     }).pipe(
-      Effect.orElseSucceed(() => toSummary(sources, row, { status: 'Failed', runStartedAt: null })),
+      Effect.orElseSucceed(() =>
+        toSummary(sources, row, { status: 'Failed', alert: null, runStartedAt: null }),
+      ),
     )
 
   const summarizeIds = (targets: ReadonlyArray<ActiveThreadTarget>) =>
@@ -236,6 +244,7 @@ const makeReader = Effect.fnUntraced(function* (
         }
       }),
     summarizeActive: summarizeIds,
+    GetThreadAlertPreviews: ({ keys }) => threads.previews(keys),
     readThread: (id) =>
       Effect.gen(function* () {
         const result = yield* threads.find(id)
@@ -279,8 +288,8 @@ const makeReader = Effect.fnUntraced(function* (
         const context = contextMeter(row, history, sources)
 
         const detail: ThreadDetail = {
-          ...toSummary(sources, { ...row, lastActivityAt: last?.recordedAt ?? null }, status),
           ...status,
+          ...toSummary(sources, { ...row, lastActivityAt: last?.recordedAt ?? null }, status),
           ...projectStopSequence(history, status),
           ...resumeDetail(row, history, live, result.resumes),
           sequence,
@@ -436,6 +445,8 @@ export const localWorkspace = (
         readWorkspace,
         readThread,
         GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
+        GetThreadAlertPreviews: (request) =>
+          read((reader) => reader.GetThreadAlertPreviews(request)),
         GetThreadAttachment: (request) => read((reader) => reader.GetThreadAttachment(request)),
         MarkThreadRead: ({ id, sequence }) =>
           Effect.flatMap(ThreadCatalog, (threads) => threads.markRead(id, sequence)).pipe(

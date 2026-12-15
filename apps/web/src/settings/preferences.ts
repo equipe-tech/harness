@@ -16,6 +16,12 @@ export const ChatWidth = Schema.Literals(['Default', 'Wide'])
 
 const defaultChatWidth = 'Default'
 
+export const NotificationContent = Schema.Literals(['Private', 'Names', 'Preview'])
+
+export type NotificationContent = typeof NotificationContent.Type
+
+const defaultNotificationContent = 'Private'
+
 export const CompletionSound = Schema.Literals(['None', 'Chime', 'Ping'])
 
 export type CompletionSound = typeof CompletionSound.Type
@@ -33,7 +39,11 @@ export const Preferences = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed(defaultThemes)),
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultChatWidth))),
+  inAppNotifications: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   systemNotifications: Schema.Boolean,
+  notificationContent: NotificationContent.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(defaultNotificationContent)),
+  ),
   completionSound: CompletionSound,
   background: Background.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultBackground))),
   usage: UsagePreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultUsage))),
@@ -49,7 +59,9 @@ export const defaultPreferences: Preferences = {
   theme: 'Dark',
   colors: defaultThemes,
   chatWidth: defaultChatWidth,
+  inAppNotifications: false,
   systemNotifications: false,
+  notificationContent: defaultNotificationContent,
   completionSound: 'None',
   background: defaultBackground,
   models: noModelPreferences,

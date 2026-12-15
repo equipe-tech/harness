@@ -1,0 +1,235 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Stream } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Command, Component, Subscription } from 'effect/ui'
+
+import { viewedCoordinator } from './app-attention.ts'
+import { AppDef } from './app-definition.ts'
+import { listedThread } from './app-queries.ts'
+import { openedSettings } from './app-settings.ts'
+import type { WorkspaceResult } from './app-sheet.ts'
+import { AppMessage, foreground } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import { pickedThread } from './app-thread-navigation.ts'
+import { AnnounceThread } from './settings/announce-thread.ts'
+import type { Preferences } from './settings/preferences.ts'
+import { AnnounceQuota, CloseQuota } from './settings/quota-alerts.ts'
+import {
+  observedThreads,
+  observedThreadsKey,
+  threadAlerts,
+  threadStatuses,
+} from './settings/thread-alerts.ts'
+import { isArchived } from './workspace/thread-summary.ts'
+
+type Open = AppModel['openAlerts'][number]
+
+type Scope = Parameters<typeof viewedCoordinator>[0]
+
+const channelFor = (model: AppModel) => {
+  const { preferences } = model
+
+  if (foreground(model)) {
+    return preferences.inAppNotifications ? 'Toast' : 'Sound'
+  }
+
+  return preferences.systemNotifications ? 'System' : 'Sound'
+}
+
+const alertKey = (id: ThreadId, row: ThreadSummary) =>
+  row.alert ? `thread:${row.alert.kind}:${row.alert.sequence}:${id}` : `legacy:${row.status}:${id}`
+
+const canShow = ({ channel }: Open, preferences: Preferences) =>
+  channel === 'Toast' ? preferences.inAppNotifications : preferences.systemNotifications
+
+const stillCurrent = ({ model, queries: { workspace } }: Scope, open: Open) => {
+  if (!AsyncResult.isSuccess(workspace)) {
+    return false
+  }
+
+  if (workspace.value.preview || workspace.value.reconnecting) {
+    return false
+  }
+
+  const row = listedThread(workspace, open.id)
+
+  return (
+    row !== undefined &&
+    !isArchived(row, model.archives[open.id]) &&
+    row.status !== 'Idle' &&
+    alertKey(open.id, row) === open.key
+  )
+}
+
+const finished = (key: string) => AppMessage.DismissedAlert({ key })
+
+export const retiredAlerts = (scope: Scope) => {
+  const { model } = scope
+
+  if (model.openAlerts.length === 0) {
+    return []
+  }
+
+  const viewed = viewedCoordinator(scope)
+
+  return model.openAlerts
+    .filter(
+      (open) =>
+        open.channel !== 'Sound' &&
+        (open.id === viewed ||
+          !canShow(open, model.preferences) ||
+          !stillCurrent(scope, open) ||
+          (open.channel === 'System' && open.level !== model.preferences.notificationContent)),
+    )
+    .map(({ key }) => Subscription.make(`retire-${key}`, Stream.make(finished(key))))
+}
+
+export const threadStatusSubscription = (workspace: WorkspaceResult) => {
+  if (!AsyncResult.isSuccess(workspace) || workspace.value.reconnecting) {
+    return false
+  }
+
+  const { preview } = workspace.value
+  const threads = observedThreads(workspace.value)
+
+  return Subscription.make(
+    `${observedThreadsKey(threads)}-${preview}`,
+    Stream.make(AppMessage.ObservedThreads()),
+  )
+}
+
+const observed = AppDef.update('ObservedThreads', ($) => {
+  const {
+    model,
+    queries: { workspace },
+  } = $
+
+  if (!AsyncResult.isSuccess(workspace) || workspace.value.reconnecting) {
+    return model
+  }
+
+  const { preview } = workspace.value
+  const threads = observedThreads(workspace.value)
+
+  const { preferences } = model
+  const viewed = viewedCoordinator($)
+  const channel = channelFor(model)
+  const level = channel === 'Toast' ? 'Preview' : preferences.notificationContent
+
+  const alerts =
+    channel === 'Sound' && preferences.completionSound === 'None'
+      ? []
+      : threadAlerts(threads, model.threadStatuses, preview, preferences)
+
+  const fresh = alerts.flatMap(({ id, status }) => {
+    const row = listedThread(workspace, id)
+
+    if (!row || id === viewed || isArchived(row, model.archives[id])) {
+      return []
+    }
+
+    const key = alertKey(id, row)
+
+    const content = {
+      status,
+      ...(row.alert !== undefined && { alert: row.alert }),
+      title: row.title,
+      projectName: row.projectName,
+      provider: row.provider,
+      level,
+    }
+
+    const open: Open = { key, id, channel, level }
+    const notice = { id, key, channel: open.channel, content, sound: preferences.completionSound }
+
+    const command = AnnounceThread.make(notice).pipe(
+      Command.map((clicked) =>
+        clicked === null ? finished(key) : AppMessage.OpenedAlert({ key }),
+      ),
+    )
+
+    return { open, command }
+  })
+
+  return $.evolve({
+    threadStatuses: threadStatuses(threads, model.threadStatuses),
+    openAlerts: [...model.openAlerts, ...fresh.map(({ open }) => open)],
+  }).run(...fresh.map(({ command }) => command))
+})
+
+const dismissed = AppDef.update('DismissedAlert', ($, { key }) => {
+  if (!$.model.openAlerts.some((open) => open.key === key)) {
+    return $.model
+  }
+
+  return $.evolve({ openAlerts: (alerts) => alerts.filter((open) => open.key !== key) }).run(
+    Command.interrupt(AnnounceThread, { key }),
+  )
+})
+
+const opened = AppDef.update('OpenedAlert', ($, { key }) => {
+  if (key.startsWith('quota:')) {
+    return $.evolve({ ...openedSettings($.model), settings: 'Usage' }).run(
+      CloseQuota.make({ key }).pipe(Command.asNoop),
+    )
+  }
+
+  const open = $.model.openAlerts.find((alert) => alert.key === key)
+
+  return open && stillCurrent($, open)
+    ? $.combine(
+        ($) => dismissed($, finished(key)),
+        ($) => pickedThread($, AppMessage.PickedThread({ id: open.id })),
+      )
+    : dismissed($, finished(key))
+})
+
+const observedQuota = AppDef.update('ObservedQuota', ($, { tag, body, exhausted }) => {
+  const channel = channelFor($.model)
+  const { workspace } = $.queries
+
+  if (
+    !AsyncResult.isSuccess(workspace) ||
+    workspace.value.preview ||
+    workspace.value.reconnecting
+  ) {
+    return $.model
+  }
+
+  if (channel === 'Sound' || (channel === 'Toast' && $.model.settings === 'Usage')) {
+    return $.model
+  }
+
+  if (
+    exhausted &&
+    workspace.value.threads.some(
+      ({ alert, provider }) =>
+        provider === exhausted &&
+        alert?.kind === 'Failed' &&
+        alert.paused &&
+        alert.reason === 'UsageLimitReached',
+    )
+  ) {
+    return $.model
+  }
+
+  return $.run(
+    AnnounceQuota.make({ tag, body, channel }).pipe(
+      Command.map((clicked) =>
+        clicked ? AppMessage.PickedSettingsArea({ area: 'Usage' }) : Component.noop,
+      ),
+    ),
+  )
+})
+
+export const notificationUpdates = {
+  ObservedQuota: observedQuota,
+  ObservedThreads: observed,
+  OpenedAlert: opened,
+  DismissedAlert: dismissed,
+  ChangedWindowFocus: AppDef.update('ChangedWindowFocus', ($, { focused }) =>
+    $.evolve({ focused }),
+  ),
+  ChangedVisibility: AppDef.update('ChangedVisibility', ($, { visible }) => $.evolve({ visible })),
+}

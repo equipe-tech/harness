@@ -10,6 +10,8 @@ import type {
   ArchiveResult,
   CreateThread,
   SubmitThreadInput,
+  ThreadAlertPreview,
+  ThreadAlertPreviewKey,
   ThreadDetail,
   ThreadFrame,
   Workspace,
@@ -28,7 +30,7 @@ import {
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { App } from './App.ts'
-import { loadPreferences } from './settings/preferences.ts'
+import { defaultPreferences, loadPreferences } from './settings/preferences.ts'
 import { interruptibleWatch, workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -58,6 +60,7 @@ const requests = Array.from(WorkspaceRpc.requests.values())
 const workspaceRequests = RpcGroup.make(
   ...requests.filter(
     (rpc) =>
+      rpc._tag === 'GetThreadAlertPreviews' ||
       rpc._tag === 'GetThread' ||
       rpc._tag === 'GetProviderUsage' ||
       rpc._tag === 'GetThreadLocation' ||
@@ -87,6 +90,7 @@ const app = (
     readonly sequence: number
   }) => Effect.Effect<void, WorkspaceError>,
   {
+    previews,
     preview = false,
     usage,
     workspace = liveValue({ threads: [snapshot], preview }),
@@ -100,6 +104,9 @@ const app = (
     archive = unavailable,
     store = KeyValueStore.layerMemory,
   }: {
+    readonly previews?: (
+      keys: ReadonlyArray<ThreadAlertPreviewKey>,
+    ) => Effect.Effect<ReadonlyArray<ThreadAlertPreview>, WorkspaceError>
     readonly preview?: boolean
     readonly usage?: Effect.Effect<ProviderUsage>
     readonly workspace?: Stream.Stream<Workspace, WorkspaceError>
@@ -124,6 +131,7 @@ const app = (
   const client = workspaceHttp(workspaceRequests, beforeRequest).pipe(
     Layer.provide(
       workspaceRequests.toLayer({
+        GetThreadAlertPreviews: ({ keys }) => previews?.(keys) ?? unavailable(),
         GetThread: () => Effect.succeed(snapshot),
         GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
         MarkThreadRead: markRead,
@@ -181,6 +189,62 @@ const host = Layer.effect(
     host: { ...service.host, runsMounts: true },
   })),
 ).pipe(Layer.provideMerge(TestHost.layer()), Layer.provideMerge(TestClock.layer()))
+
+test('enriches the same in-app alert and opens its coordinator, not the current thread', async () => {
+  const other = { ...snapshot, id: ThreadId.make('other'), title: 'Import customers' }
+
+  const waiting = {
+    ...other,
+    status: 'Waiting',
+    alert: { kind: 'Waiting', count: 3, sequence: 17 },
+  } as const
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<Workspace>()
+    const received = yield* Deferred.make<ReadonlyArray<ThreadAlertPreviewKey>>()
+    const release = yield* Deferred.make<void>()
+
+    yield* Queue.offer(frames, { preview: false, threads: [snapshot, other] })
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        workspace: Stream.fromQueue(frames),
+        watchThread: (target) => liveValue(target === id ? snapshot : waiting),
+        previews: (keys) =>
+          Deferred.succeed(received, keys).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as([
+              { id: other.id, kind: 'Waiting', sequence: 17, text: 'Which column?' },
+            ] as const),
+          ),
+      }),
+      { selected: id, initialPreferences: { ...defaultPreferences, inAppNotifications: true } },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* Queue.offer(frames, { preview: false, threads: [snapshot, waiting] })
+
+    yield* play.expect(Locator.text('Answer needed: Import customers')).toExist()
+
+    expect(yield* Deferred.await(received)).toEqual([
+      { id: ThreadId.make('other'), kind: 'Waiting', sequence: 17 },
+    ])
+
+    yield* Deferred.succeed(release, undefined)
+
+    yield* play.expect(Locator.text('harness · Which column? (+2 more)')).toExist()
+
+    yield* play.click(HtmlLocator.role('button', { name: 'View questions' }))
+
+    expect(play.root.model()?.selected).toBe(other.id)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
 
 test('shows saved work while acknowledging it is still pending', async () => {
   const received = Deferred.makeUnsafe<{ readonly id: ThreadId; readonly sequence: number }>()

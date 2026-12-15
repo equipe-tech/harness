@@ -18,15 +18,15 @@ export const accessChanges = Stream.fromEffect(Effect.sync(currentAccess)).pipe(
   Stream.changes,
 )
 
-const pageInView = () => document.visibilityState === 'visible' && document.hasFocus()
+export const pageInView = () => document.visibilityState === 'visible' && document.hasFocus()
 
-type Notice = { readonly body: string; readonly tag: string }
+type Notice = { readonly title?: string; readonly body: string; readonly tag: string }
 
-const openNotification = (notice: Notice) =>
+const openNotification = ({ title = 'Harness', ...notice }: Notice) =>
   Effect.try(() =>
     currentAccess() !== 'Granted' || pageInView()
       ? null
-      : new Notification('Harness', { ...notice, silent: true }),
+      : new Notification(title, { ...notice, silent: true }),
   )
 
 const clickOf = (notification: Notification) =>

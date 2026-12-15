@@ -14,7 +14,7 @@ import { escapeMessage } from './app-escape.ts'
 import { newChat } from './app-new-chat.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { threadStartup } from './app-startup.ts'
-import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
+import { AppMessage, foreground, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
@@ -295,6 +295,12 @@ const threadArea = (
 const selectedDraft = ({ selected, drafts }: AppModel) =>
   selected === null ? blankDraft : (drafts[selected] ?? blankDraft)
 
+export const canAcknowledge = (state: AppModel, workspace: WorkspaceResult, thread: ThreadResult) =>
+  foreground(state) &&
+  AsyncResult.isSuccess(workspace) &&
+  !workspace.value.reconnecting &&
+  isLive(workspace, thread)
+
 const threadView = (
   h: H,
   workspace: WorkspaceResult,
@@ -331,7 +337,8 @@ const threadView = (
     thread.waiting,
   )
 
-  const markRead = isLive(workspace, thread) && !covered
+  const markRead = canAcknowledge(state, workspace, thread) && !covered
+
   const display = state.preferences.workDisplay
 
   return [

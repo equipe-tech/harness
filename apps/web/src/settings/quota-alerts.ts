@@ -1,18 +1,29 @@
+import { ProviderName } from '@harness/contracts/provider-account'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import type { Quota } from '@harness/contracts/provider-quota'
-import { Clock, Effect, Stream } from 'effect'
+import { Clock, Effect, Schema, Stream } from 'effect'
 import { Digest } from 'effect/crypto'
 import { AsyncResult } from 'effect/reactivity'
-import { Query } from 'effect/ui'
+import { Command, Query } from 'effect/ui'
+import { Toaster } from 'effect/ui/kit'
 
 import { GetProviderUsage } from '../queries/GetProviderUsage.ts'
 import { knownQuotaWindow } from './quota-window.ts'
 import { accessChanges, showNotification } from './system-notifications.ts'
 import { defaultUsage, usageCards } from './usage-preferences.ts'
 
+export const QuotaNotice = Schema.Struct({
+  body: Schema.String,
+  tag: Schema.String,
+  exhausted: Schema.optionalKey(ProviderName),
+})
+
 type Observation = { readonly observedAt: number; readonly warnedUntil: number | null }
 
 type Observations = ReadonlyMap<string, Observation>
+
+const newlyObserved = (last: Observation | undefined, at: number, now: number) =>
+  at <= now && (last === undefined || at > last.observedAt)
 
 const transition = (previous: Observation | undefined, quota: Quota) => {
   const { observedAt, usedPercent, resetsAt } = quota
@@ -38,13 +49,13 @@ export const quotaAlerts = Effect.fnUntraced(function* (
 
   const observations = new Map(previous)
   const { cards } = usageCards(usage.accounts, defaultUsage, now)
-  const alerts: Array<{ body: string; tag: string }> = []
+  const alerts: Array<typeof QuotaNotice.Type> = []
 
-  for (const { heading, windows } of cards) {
+  for (const { heading, windows, provider, number } of cards) {
     for (const [index, { id, name, quota }] of windows.entries()) {
       const last = observations.get(id)
 
-      if (quota.observedAt > now || (last && quota.observedAt <= last.observedAt)) {
+      if (!newlyObserved(last, quota.observedAt, now)) {
         continue
       }
 
@@ -58,6 +69,7 @@ export const quotaAlerts = Effect.fnUntraced(function* (
         const tag = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(id))
 
         alerts.push({
+          ...(quota.usedPercent === 100 && !number && { exhausted: provider }),
           body: `${heading} · ${period} · ${status}`,
           tag: `quota:${tag}`,
         })
@@ -82,7 +94,6 @@ const backgroundChecks = Stream.unwrap(
 )
 
 const changes = GetProviderUsage.changes({}).pipe(
-  Stream.drainFork(backgroundChecks),
   Stream.filter(AsyncResult.isSuccess),
   Stream.filter((usage) => !usage.waiting),
   Stream.mapAccumEffect(
@@ -91,10 +102,51 @@ const changes = GetProviderUsage.changes({}).pipe(
       Effect.flatMap(Clock.currentTimeMillis, (now) => quotaAlerts(previous, usage.value, now)),
   ),
   Stream.provide(Digest.layerWebCrypto),
-  Stream.mapEffect(showNotification, { concurrency: 'unbounded', unordered: true }),
-  Stream.filter(Boolean),
 )
 
-export const quotaNotificationClicks = accessChanges.pipe(
-  Stream.switchMap((access) => (access === 'Granted' ? changes : Stream.empty)),
-)
+export const quotaNotices = (inApp: boolean, system: boolean) => {
+  if (!system) {
+    return changes
+  }
+
+  return accessChanges.pipe(
+    Stream.switchMap((access) =>
+      access === 'Granted'
+        ? changes.pipe(Stream.drainFork(backgroundChecks))
+        : inApp
+          ? changes
+          : Stream.empty,
+    ),
+  )
+}
+
+export class AnnounceQuota extends Command.Service<AnnounceQuota>()('settings/AnnounceQuota', {
+  args: { ...QuotaNotice.fields, channel: Schema.Literals(['Toast', 'System']) },
+  success: Schema.Boolean,
+  mode: 'switch',
+  group: ['tag'],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Toaster,
+      (toaster) =>
+        ({ channel, body, tag }) =>
+          channel === 'Toast'
+            ? toaster.add({ id: tag, title: body, type: 'info' }).pipe(Effect.as(false))
+            : showNotification({ body, tag }),
+    ),
+  )
+}
+
+export class CloseQuota extends Command.Service<CloseQuota>()('settings/CloseQuota', {
+  args: { key: Schema.String },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Toaster,
+      (toaster) =>
+        ({ key }) =>
+          toaster.close(key),
+    ),
+  )
+}

@@ -1,7 +1,7 @@
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Subscription } from 'effect/ui'
+import { Command, Subscription } from 'effect/ui'
 
 import { icon } from '#components/Icon'
 
@@ -10,6 +10,7 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { navigated } from './app-thread-navigation.ts'
 import { GetProviderUsage } from './queries/GetProviderUsage.ts'
+import { AnnounceThread } from './settings/announce-thread.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
 import { composerPage } from './settings/components/ComposerPage.ts'
 import { ConnectionsPage } from './settings/components/ConnectionsPage.ts'
@@ -23,15 +24,8 @@ import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
 import { ApplyTheme, SavePreferences } from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
-import { quotaNotificationClicks } from './settings/quota-alerts.ts'
+import { AnnounceQuota, CloseQuota, quotaNotices } from './settings/quota-alerts.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
-import {
-  AnnounceThread,
-  observedThreads,
-  observedThreadsKey,
-  threadAlerts,
-} from './settings/thread-alerts.ts'
-import type { ObservedThread } from './settings/thread-alerts.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
@@ -46,6 +40,8 @@ export const settingsLayer = Layer.mergeAll(
   SavePreferences.layer,
   ApplyTheme.layer,
   AnnounceThread.layer,
+  AnnounceQuota.layer,
+  CloseQuota.layer,
 )
 
 export const openedSettings = ({ chatStart, creating }: AppModel) =>
@@ -67,46 +63,26 @@ export const savedPreferences = (previous: Preferences, next: Preferences) => [
       onFailure: () => AppMessage.SettledPreferences({ saved: false }),
     }),
   ),
+  ...(previous.systemNotifications && !next.systemNotifications
+    ? [Command.interrupt(AnnounceQuota)]
+    : []),
   ...(next.theme === previous.theme && next.colors === previous.colors
     ? []
     : [ApplyTheme.make({ theme: next.theme, colors: next.colors }).pipe(Command.asNoop)]),
 ]
 
-export const alertCommands = (
-  { threadStatuses, preferences }: AppModel,
-  threads: ReadonlyArray<ObservedThread>,
-  preview: boolean,
+export const quotaAlertSubscription = (
+  workspace: WorkspaceResult,
+  { inAppNotifications, systemNotifications }: Preferences,
 ) =>
-  threadAlerts(threads, threadStatuses, preview, preferences).map((alert) =>
-    AnnounceThread.make({
-      ...alert,
-      notify: preferences.systemNotifications,
-      sound: preferences.completionSound,
-    }).pipe(Command.map((id) => (id === null ? Component.noop : AppMessage.PickedThread({ id })))),
-  )
-
-export const quotaAlertSubscription = (workspace: WorkspaceResult, preferences: Preferences) =>
-  preferences.systemNotifications &&
+  (inAppNotifications || systemNotifications) &&
   AsyncResult.isSuccess(workspace) &&
   !workspace.value.preview &&
+  !workspace.value.reconnecting &&
   Subscription.make(
-    'quota-alerts',
-    Stream.map(quotaNotificationClicks, () => AppMessage.PickedSettingsArea({ area: 'Usage' })),
+    inAppNotifications ? `quota-alerts-app-${systemNotifications}` : 'quota-alerts',
+    Stream.map(quotaNotices(inAppNotifications, systemNotifications), AppMessage.ObservedQuota),
   )
-
-export const threadStatusSubscription = (workspace: WorkspaceResult) => {
-  if (!AsyncResult.isSuccess(workspace)) {
-    return false
-  }
-
-  const { preview } = workspace.value
-  const threads = observedThreads(workspace.value)
-
-  return Subscription.make(
-    `${observedThreadsKey(threads)}-${preview}`,
-    Stream.make(AppMessage.ObservedThreads({ threads, preview })),
-  )
-}
 
 export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
   settingsMenu(h, area, state.panelOpen, {

@@ -1,19 +1,15 @@
 import type { WorkspaceSnapshotData } from '@harness/agent-loop/thread-database'
-import { projectThreadStatus } from '@harness/agent-loop/thread-status'
+import { projectThreadStatus, settledThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import type {
-  ThreadDetail,
-  ThreadSummary,
-  Workspace,
-  WorkspaceError,
-} from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Order, Schema } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
 import { EventRow } from './workspace-thread-rows.ts'
 import { startingSummary, ThreadRow, ThreadStart, toSummary } from './workspace-thread-summary.ts'
+import type { SummaryStatus } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export const decodeLifecycle = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(EventRow)))
@@ -36,9 +32,7 @@ type ProjectedThreadRow = typeof ProjectedThreadRow.Type
 
 export type ActiveThreadTarget = Pick<ProjectedThreadRow, 'id' | 'readSequence'>
 
-export type ActiveThreadActivity = {
-  readonly status: ThreadSummary['status']
-  readonly runStartedAt: number | null
+export type ActiveThreadActivity = SummaryStatus & {
   readonly lastActivityAt: number | null
   readonly derivedTitle: string | null
 }
@@ -59,7 +53,7 @@ export const resolveActiveRows = <R, E>(
     target: ActiveThreadTarget,
     history: ReadonlyArray<ThreadEvent>,
     liveBefore: boolean | null,
-  ) => Effect.Effect<{ readonly status: Pick<ThreadDetail, 'status' | 'runStartedAt'> }, never, R>,
+  ) => Effect.Effect<{ readonly status: SummaryStatus }, never, R>,
 ) => {
   const readSequences = new Map(targets.map((target) => [target.id, target.readSequence]))
 
@@ -76,6 +70,7 @@ export const resolveActiveRows = <R, E>(
             row.id,
             {
               status: saved.status,
+              alert: saved.alert,
               runStartedAt: saved.runStartedAt,
               lastActivityAt: row.lastActivityAt,
               derivedTitle: row.derivedTitle,
@@ -92,6 +87,7 @@ export const resolveActiveRows = <R, E>(
           row.id,
           {
             status: status.status,
+            alert: status.alert,
             runStartedAt: status.runStartedAt,
             lastActivityAt: current.lastActivityAt,
             derivedTitle: current.derivedTitle,
@@ -104,6 +100,7 @@ export const resolveActiveRows = <R, E>(
               row.id,
               {
                 status: 'Failed' as const,
+                alert: null,
                 runStartedAt: null,
                 lastActivityAt: row.lastActivityAt,
                 derivedTitle: row.derivedTitle,
@@ -125,14 +122,13 @@ const isSettled = (row: ProjectedThreadRow): boolean =>
   row.settledKind === 'Done' || row.settledKind === 'Idle'
 
 const settledSummary = (sources: MeterSources, row: ProjectedThreadRow): ThreadSummary => {
-  const status =
-    row.settledKind === 'Done' &&
-    row.completedSequence !== null &&
-    row.completedSequence > row.readSequence
-      ? 'Done'
-      : 'Idle'
+  const status = settledThreadStatus(
+    row.settledKind === 'Done' ? row.completedSequence : null,
+    row.readSequence,
+    row.runStartedAt,
+  )
 
-  return toSummary(sources, row, { status, runStartedAt: row.runStartedAt })
+  return toSummary(sources, row, status)
 }
 
 const activeSummary = (
@@ -141,7 +137,7 @@ const activeSummary = (
   activity: ActiveThreadActivity | undefined,
 ): ThreadSummary =>
   activity === undefined
-    ? toSummary(sources, row, { status: 'Failed', runStartedAt: null })
+    ? toSummary(sources, row, { status: 'Failed', alert: null, runStartedAt: null })
     : toSummary(
         sources,
         {
@@ -149,7 +145,7 @@ const activeSummary = (
           title: row.title ?? activity.derivedTitle,
           lastActivityAt: activity.lastActivityAt,
         },
-        { status: activity.status, runStartedAt: activity.runStartedAt },
+        activity,
       )
 
 const assembleSummaries = (

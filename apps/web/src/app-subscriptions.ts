@@ -8,9 +8,10 @@ import { commandSubscription } from './app-background.ts'
 import { AppDef } from './app-definition.ts'
 import { draftConnectionSubscription } from './app-draft-outbox.ts'
 import { escapeMessage } from './app-escape.ts'
+import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
-import { quotaAlertSubscription, threadStatusSubscription } from './app-settings.ts'
+import { quotaAlertSubscription } from './app-settings.ts'
 import { composerThread } from './app-sheet.ts'
 import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -62,7 +63,11 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
       Stream.make(AppMessage.ListedCreatedThread({ id: model.created })),
     ),
   commandSubscription(commandThread({ model, props, queries }), model.commandAttempt),
+  HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
+  HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
+  HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
   threadStatusSubscription(queries.workspace),
+  ...retiredAlerts({ model, props, queries }),
   quotaAlertSubscription(queries.workspace, model.preferences),
   attentionSubscription({ model, props, queries }),
   draftSaveSubscription(model),

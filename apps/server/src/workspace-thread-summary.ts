@@ -48,17 +48,21 @@ export const startingSummary = (
 ): ThreadSummary => ({
   ...summaryFields(sources, { id, projectName, ...request, title: request.text }),
   starting: true,
+  alert: null,
   status: failure === null ? 'Running' : 'Failed',
   lastActivityAt: startedAt,
 })
 
+export type SummaryStatus = Required<Pick<ThreadDetail, 'status' | 'runStartedAt' | 'alert'>>
+
 export const toSummary = (
   sources: MeterSources,
   row: typeof ThreadRow.Type & Pick<ThreadSummary, 'lastActivityAt'>,
-  { status, runStartedAt }: Pick<ThreadDetail, 'status' | 'runStartedAt'>,
+  { status, runStartedAt, alert }: SummaryStatus,
 ): ThreadSummary => ({
   ...summaryFields(sources, row),
   status,
+  alert: row.coordinator === null && row.archivedAt === null ? alert : null,
   lastActivityAt: row.lastActivityAt,
   ...(runStartedAt !== null && { runStartedAt }),
   ...(row.coordinator !== null && { coordinator: row.coordinator }),

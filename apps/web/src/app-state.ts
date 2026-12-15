@@ -11,9 +11,11 @@ import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
 import { ProjectSource } from './projects/project-sources.ts'
+import { OpenAlert } from './settings/announce-thread.ts'
 import { Preferences } from './settings/preferences.ts'
+import { QuotaNotice } from './settings/quota-alerts.ts'
 import { SettingsArea } from './settings/settings-area.ts'
-import { ObservedThread, ThreadStatuses } from './settings/thread-alerts.ts'
+import { ThreadStatuses } from './settings/thread-alerts.ts'
 import { ImageKey, PickedImages } from './workspace/attachment-draft.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
@@ -198,7 +200,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedSettings: {},
   ChangedPreferences: { preferences: Preferences },
   SettledPreferences: { saved: Schema.Boolean },
-  ObservedThreads: { threads: Schema.Array(ObservedThread), preview: Schema.Boolean },
+  ChangedWindowFocus: { focused: Schema.Boolean },
+  ChangedVisibility: { visible: Schema.Boolean },
+  OpenedAlert: { key: Schema.String },
+  DismissedAlert: { key: Schema.String },
+  ObservedQuota: QuotaNotice.fields,
+  ObservedThreads: {},
   ChangedAttention: { count: Schema.Natural },
   ChangedBackgroundImage: { image: Schema.NullOr(Schema.instanceOf(Blob)) },
 })
@@ -275,6 +282,9 @@ export const AppModel = Schema.Struct({
   settingsProject: Schema.NullOr(Schema.String),
   preferences: Preferences,
   preferencesSaved: Schema.Boolean,
+  focused: Schema.Boolean,
+  visible: Schema.Boolean,
+  openAlerts: Schema.Array(OpenAlert),
   threadStatuses: Schema.NullOr(ThreadStatuses),
   backgroundImage: Schema.NullOr(Schema.instanceOf(Blob)),
 })
@@ -290,6 +300,8 @@ export const startupRetry = (
 
   return retry?.revision === revision ? retry?.status : undefined
 }
+
+export const foreground = (model: AppModel) => model.focused && model.visible
 
 export const commandListFor = (
   { commandList, commandRemovals }: AppModel,
@@ -359,6 +371,9 @@ export const initialModel = (
   settingsProject: null,
   preferences,
   preferencesSaved: true,
+  focused: true,
+  visible: true,
+  openAlerts: [],
   threadStatuses: null,
   backgroundImage,
 })
