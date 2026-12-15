@@ -164,7 +164,7 @@ const views = <M>(
     (isHeader ? h.th : h.td).class(alignments[alignment]).children(content),
 })
 
-export const messageMarkdown = <M>(
+const markdownView = <M>(
   h: Html.H<M>,
   thread: ThreadId,
   scope: string,
@@ -180,3 +180,14 @@ export const messageMarkdown = <M>(
     }),
   )
 }
+
+export const messageMarkdown = <M>(
+  h: Html.H<M>,
+  thread: ThreadId,
+  scope: string,
+  text: string,
+  slot: number,
+) =>
+  scope === 'streaming'
+    ? h.div.children(h.lazy(markdownView<M>, thread, scope, text, slot))
+    : markdownView(h, thread, scope, text, slot)
