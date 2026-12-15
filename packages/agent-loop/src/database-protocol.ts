@@ -67,6 +67,7 @@ export type WorkerRequest =
     }
   | {
       readonly _tag: 'TaskProgress'
+      readonly stamp: string | null
       readonly id: number
       readonly threads: ReadonlyArray<ThreadId> | null
     }
@@ -79,6 +80,7 @@ export type WorkerRequest =
     }
   | {
       readonly _tag: 'WorkspaceSnapshot'
+      readonly stamp: string | null
       readonly id: number
     }
 
@@ -92,6 +94,7 @@ export type SerializedSqlError = {
 }
 
 export type WorkerSuccess =
+  | { readonly _tag: 'Unchanged'; readonly id: number }
   | { readonly id: number; readonly _tag: 'Query'; readonly value: ReadonlyArray<object> }
   | {
       readonly id: number
@@ -101,6 +104,7 @@ export type WorkerSuccess =
   | {
       readonly id: number
       readonly _tag: 'TaskProgress'
+      readonly stamp: string | null
       readonly value: ReadonlyArray<TaskProgressRow> | null
     }
   | {
@@ -111,6 +115,7 @@ export type WorkerSuccess =
   | {
       readonly id: number
       readonly _tag: 'WorkspaceSnapshot'
+      readonly stamp: string | null
       readonly value: WorkspaceSnapshotData | null
     }
 

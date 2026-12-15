@@ -362,10 +362,7 @@ export const localWorkspace = (
         ? Layer.succeed(SqlClient.SqlClient, database.reader)
         : threadDatabaseReader(filename)
 
-      let cachedWorkspace: {
-        readonly snapshot: WorkspaceSnapshotData
-        readonly value: Workspace
-      } | null = null
+      const settled = new WeakMap<WorkspaceSnapshotData, Workspace>()
 
       const persistentReader = database
         ? yield* makeReader(filename, sources, probeActivity).pipe(
@@ -409,8 +406,10 @@ export const localWorkspace = (
             return yield* read((reader) => reader.readWorkspace())
           }
 
-          if (cachedWorkspace?.snapshot === snapshot) {
-            return cachedWorkspace.value
+          const cached = settled.get(snapshot)
+
+          if (cached) {
+            return cached
           }
 
           const { workspace, cacheable } = yield* projectWorkspaceSnapshot(
@@ -420,7 +419,7 @@ export const localWorkspace = (
           )
 
           if (cacheable) {
-            cachedWorkspace = { snapshot, value: workspace }
+            settled.set(snapshot, workspace)
           }
 
           return workspace

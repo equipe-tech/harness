@@ -18,6 +18,7 @@ import {
   workerProgress,
   workerProgressIndex,
 } from './open-task-runs.ts'
+import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { serverDatabase, threadDatabaseReader, threadDatabaseWriter } from './thread-database.ts'
 import { runLifecycleTags } from './thread-status.ts'
 import {
@@ -227,7 +228,10 @@ const eventDatabase = (filename: string) =>
             : null
           : yield* reader.withTransaction(
               Effect.gen(function* () {
-                if (yield* needsEventMigration(reader)) {
+                if (
+                  (yield* needsEventMigration(reader)) ||
+                  !(yield* projectionRevisionsReady(reader))
+                ) {
                   return undefined
                 }
 
@@ -299,6 +303,10 @@ const eventDatabase = (filename: string) =>
                 yield* installOpenTaskRuns(sql)
 
                 yield* installWorkspaceState(sql)
+
+                if (database) {
+                  yield* installProjectionRevisions(sql)
+                }
 
                 return (yield* readSchemaVersion(sql)) ?? null
               }),
@@ -421,18 +429,6 @@ const sqliteStore = (filename: string) =>
       const commit = (threadId: ThreadId, events: ReadonlyArray<ThreadEventData>) => {
         const append = database
           ? database.writer.append({ threadId, events }).pipe(
-              Effect.tap(() =>
-                events.some(
-                  ({ _tag }) =>
-                    _tag === 'TaskDelegated' ||
-                    _tag === 'WorkerMessaged' ||
-                    _tag === 'TaskAsked' ||
-                    _tag === 'TaskFinished' ||
-                    _tag === 'QuestionAsked',
-                )
-                  ? database.tasksCommitted
-                  : Effect.void,
-              ),
               Effect.map((saved) =>
                 events.map((event, index) => {
                   const receipt = saved[index]

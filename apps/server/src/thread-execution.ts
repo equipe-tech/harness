@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
+import { serverDatabase } from '@harness/agent-loop/thread-database'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { runIsObserved } from '@harness/agent-loop/thread-status'
 import type { Tool } from '@harness/agent-loop/tool-registry'
@@ -152,7 +153,8 @@ export const threadExecutionLayer = <E>(
       const owners = new Map<ThreadId, RunOwner>()
       const wakes = new Set<ThreadId>()
       const outputs = makeThreadOutputs()
-      const changes = makeThreadChanges(yield* Clock.currentTimeMillis)
+      const storage = yield* serverDatabase(database)
+      const changes = makeThreadChanges(yield* Clock.currentTimeMillis, storage?.subscribeHistory)
       const observeTitle = yield* makeTitleObserver(changes, titleOnHandoff)
       const attempt = runAttempt(database, fs, home)
       const executions = yield* SubscriptionRef.make(0)

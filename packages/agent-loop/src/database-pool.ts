@@ -13,7 +13,9 @@ import type {
   WorkerRequest,
   WorkerResponse,
   WorkerSuccess,
+  WorkspaceSnapshotData,
 } from './database-protocol.ts'
+import { coalesceQueuedRead } from './queued-database-read.ts'
 
 declare const HARNESS_BUNDLED: boolean
 
@@ -34,27 +36,28 @@ type PendingRequest = {
 }
 
 const cachedRead = <A>(
-  version: Effect.Effect<ReadonlyArray<unknown>, SqlError>,
-  read: Effect.Effect<A, SqlError>,
+  request: (stamp: string | null) => Effect.Effect<
+    | { readonly _tag: 'Unchanged' }
+    | {
+        readonly _tag: 'TaskProgress' | 'WorkspaceSnapshot'
+        readonly stamp: string | null
+        readonly value: A | null
+      },
+    SqlError
+  >,
 ) => {
-  let cached: { readonly data: number; readonly schema: number; readonly value: A } | undefined
+  let cached: { readonly stamp: string; readonly value: A } | undefined
 
   return Effect.gen(function* () {
-    const [data, schema] = yield* version
+    const result = yield* request(cached?.stamp ?? null)
 
-    if (cached && cached.data === data && cached.schema === schema) {
-      return cached.value
+    if (result._tag === 'Unchanged') {
+      return cached ? cached.value : yield* Effect.fail(lostWorkerError())
     }
 
-    const value = yield* read
+    const { stamp, value } = result
 
-    if (typeof data === 'number' && typeof schema === 'number' && value !== null) {
-      const [currentData, currentSchema] = yield* version
-
-      if (currentData === data && currentSchema === schema) {
-        cached = { data, schema, value }
-      }
-    }
+    cached = stamp !== null && value !== null ? { stamp, value } : undefined
 
     return value
   })
@@ -187,34 +190,22 @@ const acquire = Effect.fnUntraced(function* (
     executeStream: () => Stream.die('SQLite streaming is not supported'),
   }
 
-  const version = Effect.map(
-    values(
-      'SELECT data_version, schema_version FROM pragma_data_version, pragma_schema_version',
-      [],
+  const openTasks = cachedRead<ReadonlyArray<TaskProgressRow>>((stamp) =>
+    Effect.flatMap(
+      send((id) => ({ _tag: 'TaskProgress', id, threads: null, stamp })),
+      (response) =>
+        response._tag === 'TaskProgress' || response._tag === 'Unchanged'
+          ? Effect.succeed(response)
+          : Effect.fail(lostWorkerError()),
     ),
-    (result) => result[0] ?? [],
   )
 
-  const taskProgress = (
-    threads: ReadonlyArray<ThreadId> | null,
-  ): Effect.Effect<ReadonlyArray<TaskProgressRow> | null, SqlError> =>
+  const snapshot = cachedRead<WorkspaceSnapshotData>((stamp) =>
     Effect.flatMap(
-      send((id) => ({ _tag: 'TaskProgress', id, threads })),
+      send((id) => ({ _tag: 'WorkspaceSnapshot', id, stamp })),
       (response) =>
-        response._tag === 'TaskProgress'
-          ? Effect.succeed(response.value)
-          : Effect.fail(lostWorkerError()),
-    )
-
-  const openTasks = cachedRead(version, taskProgress(null))
-
-  const snapshot = cachedRead(
-    version,
-    Effect.flatMap(
-      send((id) => ({ _tag: 'WorkspaceSnapshot', id })),
-      (response) =>
-        response._tag === 'WorkspaceSnapshot'
-          ? Effect.succeed(response.value)
+        response._tag === 'WorkspaceSnapshot' || response._tag === 'Unchanged'
+          ? Effect.succeed(response)
           : Effect.fail(lostWorkerError()),
     ),
   )
@@ -223,7 +214,15 @@ const acquire = Effect.fnUntraced(function* (
     connection,
     closed: () => closed,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
-      threads === null ? openTasks : taskProgress(threads),
+      threads === null
+        ? openTasks
+        : Effect.flatMap(
+            send((id) => ({ _tag: 'TaskProgress', id, threads, stamp: null })),
+            (response) =>
+              response._tag === 'TaskProgress'
+                ? Effect.succeed(response.value)
+                : Effect.fail(lostWorkerError()),
+          ),
     append: (request: {
       readonly threadId: ThreadId
       readonly events: ReadonlyArray<ThreadEventData>
@@ -273,6 +272,7 @@ export const databasePool = Effect.fnUntraced(function* (
   filename: string,
   readonly: boolean,
   startWorker: StartDatabaseWorker = (url) => new Worker(url),
+  committed?: (request: Parameters<WorkerLease['append']>[0]) => void,
 ) {
   const pool = yield* Pool.make({
     size: readonly ? 2 : 1,
@@ -309,13 +309,29 @@ export const databasePool = Effect.fnUntraced(function* (
     },
   })
 
+  const read = <A>(dispatch: (worker: WorkerLease) => Effect.Effect<A, SqlError>) =>
+    readonly
+      ? coalesceQueuedRead(lease, dispatch)
+      : Effect.succeed(Effect.scoped(Effect.flatMap(lease, dispatch)))
+
+  const snapshot = yield* read((worker) => worker.workspaceSnapshot())
+  const openTasks = yield* read((worker) => worker.taskProgress(null))
+
   return {
     sql,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
-      Effect.scoped(Effect.flatMap(lease, (worker) => worker.taskProgress(threads))),
+      threads === null
+        ? openTasks
+        : Effect.scoped(Effect.flatMap(lease, (worker) => worker.taskProgress(threads))),
     append: (input: Parameters<WorkerLease['append']>[0]) =>
-      Effect.scoped(Effect.flatMap(lease, (worker) => worker.append(input))),
-    workspaceSnapshot: () =>
-      Effect.scoped(Effect.flatMap(lease, (worker) => worker.workspaceSnapshot())),
+      Effect.scoped(
+        Effect.flatMap(lease, (worker) =>
+          worker.append(input).pipe(
+            Effect.tap(() => Effect.sync(() => committed?.(input))),
+            Effect.uninterruptible,
+          ),
+        ),
+      ),
+    workspaceSnapshot: () => snapshot,
   }
 })

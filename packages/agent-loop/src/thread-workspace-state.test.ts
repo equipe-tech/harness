@@ -197,3 +197,130 @@ test('workspace state projection tracks backfill, live appends, external writes,
 
   expect(observed.openTasks).toEqual([])
 })
+
+test('isolates projection revisions across external commits, rolls back cleanly and distrusts incomplete triggers', async () => {
+  const observed = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    using external = new Database(filename)
+
+    external.exec(`
+      CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER);
+      CREATE TABLE thread_starts (id TEXT PRIMARY KEY, request TEXT, started_at INTEGER, failure TEXT);
+      CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT);
+      CREATE TABLE quota (remaining INTEGER);
+      INSERT INTO projects VALUES ('/repo', 'Original');
+      INSERT INTO threads VALUES ('one', '/repo', 'gpt-6.2-sol', 'medium', 0);
+    `)
+
+    return yield* Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing database')
+      }
+
+      const snapshot = database.workspaceSnapshot()
+      const initial = yield* snapshot
+
+      external.exec(`
+        BEGIN;
+        UPDATE threads SET read_sequence = 99;
+        ROLLBACK;
+        INSERT INTO quota VALUES (1);
+      `)
+
+      const unrelated = yield* snapshot
+
+      external.exec("UPDATE projects SET name = 'Renamed'")
+
+      const project = firstRow(yield* snapshot).projectName
+
+      external.exec("INSERT INTO thread_starts VALUES ('one', '{}', 1, NULL)")
+
+      const started = yield* snapshot
+
+      external.exec('DELETE FROM thread_starts; UPDATE threads SET read_sequence = 7')
+
+      const read = firstRow(yield* snapshot).readSequence
+
+      external.run('DROP TRIGGER IF EXISTS projection_threads_update')
+
+      yield* snapshot
+
+      external.run('UPDATE threads SET read_sequence = 8')
+
+      return {
+        reused: initial === unrelated,
+        project,
+        starts: started?.starts.map(({ id }) => id),
+        hidden: started?.rows.length,
+        read,
+        fallback: firstRow(yield* snapshot).readSequence,
+      }
+    }).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(observed).toEqual({
+    reused: true,
+    project: 'Renamed',
+    starts: ['one'],
+    hidden: 0,
+    read: 7,
+    fallback: 8,
+  })
+})
+
+test('external edits to ordinary events advance only the affected open coordinator revision', async () => {
+  const observed = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+
+    return yield* Effect.gen(function* () {
+      using other = new Database(filename)
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing database')
+      }
+
+      const read = database.taskProgress(null)
+
+      other.run(`INSERT INTO thread_events VALUES ('parent', 1, '{"_tag":"TaskAsked"}', 1)`)
+
+      const first = yield* read
+
+      other.run(`INSERT INTO thread_events VALUES ('worker', 1, '{"_tag":"InputWithdrawn"}', 2)`)
+
+      const unrelated = yield* read
+
+      other.run(`INSERT INTO thread_events VALUES ('parent', 2, '{"_tag":"InputWithdrawn"}', 3)`)
+
+      const next = yield* read
+
+      other.run("UPDATE thread_events SET thread_id = 'other' WHERE sequence = 2")
+
+      const moved = yield* read
+
+      other.run("DELETE FROM thread_events WHERE thread_id = 'parent'")
+
+      return { first, reused: first === unrelated, next, moved, deleted: yield* read }
+    }).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  const threadId = ThreadId.make('parent')
+
+  expect(observed).toEqual({
+    first: [{ threadId, sequence: 1 }],
+    reused: true,
+    next: [{ threadId, sequence: 2 }],
+    moved: [{ threadId, sequence: 1 }],
+    deleted: [],
+  })
+})

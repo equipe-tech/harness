@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Exit, Fiber, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { runTimed } from './scenario.test-utils.ts'
+import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { run, runTimed, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { makeWorkspaceWatch } from './workspace-watch.ts'
 
@@ -537,3 +540,29 @@ test('sends the preview list once without reading it again', async () => {
     next: undefined,
   })
 })
+
+test('a committed append outside the run observer wakes the workspace and only its own thread', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* Effect.gen(function* () {
+        const { changes } = yield* serve(database, scriptedProvider([]))
+        const workspace = yield* changes.subscribeWorkspace(() => false)
+        const watched = yield* changes.subscribe(id)
+        const other = yield* changes.subscribe(anotherThread)
+
+        const sibling = yield* Effect.forkChild(other.take, { startImmediately: true })
+
+        yield* ThreadStore.use((store) =>
+          store.append(id, { _tag: 'RunEnded', runId: RunId.make('local') }),
+        ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+        expect(Array.from(yield* workspace.take)).toEqual(['Durable'])
+
+        expect(Array.from(yield* watched.take)).toEqual(['Durable'])
+
+        expect(sibling.pollUnsafe()).toBeUndefined()
+      }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
+    }),
+  ))

@@ -8,6 +8,7 @@ import { Deferred, Effect, Fiber, FileSystem, Queue, Result } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import {
+  serverDatabase,
   threadDatabaseReader,
   threadDatabaseWorkers,
   threadDatabaseWriter,
@@ -202,6 +203,18 @@ const taskCommit = Effect.fnUntraced(function* (filename: string) {
 
   using db = new Database(filename)
   const observed: Array<unknown> = []
+  const commits: Array<string> = []
+  const storage = yield* serverDatabase(filename)
+
+  if (!storage) {
+    return yield* Effect.die('Missing database')
+  }
+
+  yield* storage.subscribeHistory(undefined, () => commits.push('workspace'))
+
+  yield* storage.subscribeHistory(parent, () => commits.push('parent'))
+
+  yield* storage.subscribeHistory(id, () => commits.push('unrelated'))
 
   yield* onTaskCommit(filename, () => {
     observed.push(db.query('SELECT thread_id FROM thread_open_task_runs').values())
@@ -220,7 +233,7 @@ const taskCommit = Effect.fnUntraced(function* (filename: string) {
 
   yield* store.append(parent, ended)
 
-  return { observed, open, closed: yield* readOpenTaskRuns(filename) }
+  return { observed, open, commits, closed: yield* readOpenTaskRuns(filename) }
 })
 
 const cancelledTransaction = Effect.fnUntraced(function* (filename: string) {
@@ -338,7 +351,7 @@ const scenario = Effect.gen(function* () {
     const idle = yield* idleWriter(yield* Queue.take(writers))
     const commit = yield* failedCommit(filename)
 
-    const tasks = yield* taskCommit(filename)
+    const tasks = yield* Effect.scoped(taskCommit(filename))
     const interrupted = yield* cancelledTransaction(filename)
 
     const lostReceipt = yield* missingReceipt(() => {
@@ -416,6 +429,7 @@ test('the first append after an idle writer exits commits once', () => {
 
 test('task invalidation follows a successful commit, never a rolled-back batch', () => {
   expect(observed.tasks).toEqual({
+    commits: ['workspace', 'parent', 'workspace', 'parent'],
     observed: [[['coordinator']]],
     open: [{ threadId: ThreadId.make('coordinator'), sequence: 1 }],
     closed: [],

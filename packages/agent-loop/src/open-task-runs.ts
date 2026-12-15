@@ -1,6 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
-import { Effect, Schema } from 'effect'
+import { Effect, Function, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 const tasks = "'TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished'"
@@ -120,7 +120,11 @@ export const eventIndexes = (sql: SqlClient.SqlClient, names: ReadonlyArray<stri
 
 const TaskProgress = Schema.Struct({ threadId: ThreadId, sequence: ThreadSequence })
 
-export const decodeTaskProgress = Schema.decodeUnknownEffect(Schema.Array(TaskProgress))
+const decodeRows = Schema.decodeUnknownExit(Schema.Array(TaskProgress))
+
+export const decodeTaskProgress = Function.memoize((rows: ReadonlyArray<unknown>) =>
+  decodeRows(rows),
+)
 
 export const taskProgress = (
   sql: SqlClient.SqlClient,
@@ -143,7 +147,7 @@ export const taskProgress = (
           SELECT threadId, sequence FROM progress WHERE sequence IS NOT NULL ORDER BY threadId
         `
 
-  return Effect.flatMap(query, decodeTaskProgress)
+  return Effect.flatMap(query, decodeRows)
 }
 
 export const projectedTasks = Effect.fnUntraced(function* (

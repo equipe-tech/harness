@@ -94,7 +94,20 @@ export const watchChanges = <A, E, R>(
     }),
   )
 
-export const makeThreadChanges = (initialArchiveRevision = 0) => {
+type SubscribeHistory = (
+  id: ThreadId | undefined,
+  notify: () => void,
+) => Effect.Effect<unknown, never, Scope.Scope>
+
+export const makeThreadChanges = (
+  initialArchiveRevision = 0,
+  subscribeHistory?: SubscribeHistory,
+) => {
+  const subscribedInbox = (id?: ThreadId) =>
+    subscribeHistory
+      ? Effect.tap(makeInbox, (inbox) => subscribeHistory(id, () => inbox.wake('Durable')))
+      : makeInbox
+
   const watchers = new Map<ThreadId, Set<Inbox>>()
   const workspaceWatchers = new Map<Inbox, (id: ThreadId) => boolean>()
   let archiveRevision = initialArchiveRevision
@@ -130,12 +143,14 @@ export const makeThreadChanges = (initialArchiveRevision = 0) => {
     },
     subscribeWorkspace: (unread: (id: ThreadId) => boolean) =>
       Effect.acquireRelease(
-        Effect.tap(makeInbox, (inbox) => Effect.sync(() => workspaceWatchers.set(inbox, unread))),
+        Effect.tap(subscribedInbox(), (inbox) =>
+          Effect.sync(() => workspaceWatchers.set(inbox, unread)),
+        ),
         (inbox) => Effect.sync(() => workspaceWatchers.delete(inbox)),
       ),
     subscribe: (id: ThreadId) =>
       Effect.acquireRelease(
-        Effect.map(makeInbox, (inbox) => {
+        Effect.map(subscribedInbox(id), (inbox) => {
           const subscribed = watchers.get(id) ?? new Set()
 
           watchers.set(id, subscribed.add(inbox))
