@@ -20,6 +20,7 @@ import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
+import { ServerStatusReader } from './server-status.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
@@ -29,12 +30,13 @@ import { watchThread } from './thread-watch.ts'
 import { makeWorkspaceWatch } from './workspace-watch.ts'
 import { WorkspaceReader } from './workspace.ts'
 
-export const workspaceHandlers = (live: boolean) =>
+export const workspaceHandlers = (live: boolean, port: number) =>
   Layer.mergeAll(
     WorkspaceRpc.toLayer(
       Effect.gen(function* () {
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
+        const status = yield* ServerStatusReader
         const folders = yield* ProjectFolders
         const naming = yield* ProjectNamingStore
         const creation = yield* ThreadCreation
@@ -62,6 +64,7 @@ export const workspaceHandlers = (live: boolean) =>
           )
 
         return {
+          GetServerStatus: () => status.read(port),
           GetThread: reader.GetThread,
           DeleteBackgroundCommand: (request) =>
             deleteBackgroundCommand(live ? execution.background : undefined, request),

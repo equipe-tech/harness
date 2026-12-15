@@ -29,6 +29,7 @@ export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
 
 type SidebarState = ThreadRowState & {
   readonly view: SidebarView
+  readonly reconnecting: boolean
   readonly collapsed: ReadonlyArray<string>
   readonly search: string | null
   readonly panelOpen: boolean
@@ -47,6 +48,7 @@ type Actions<M> = ThreadRowActions<M> & {
   readonly closedSidebar: M
   readonly startedChat: M | false
   readonly openedSettings: M
+  readonly openedServerSettings: M
   readonly changedProjectMenu: (open: boolean) => M
   readonly pickedProjectSource: ((source: ProjectSource) => M) | false
   readonly startedProjectChat: ((project: string) => M) | false
@@ -242,6 +244,7 @@ export const sidebar = <M, R>(
 ) => {
   const { live, archived } = sidebarLists(shown, state.archives)
   const workspace = { threads: live, preview: shown.preview }
+  const connection = shown.preview ? 'Preview' : state.reconnecting ? 'Reconnecting' : 'Connected'
   const waiting = workspace.threads.filter((thread) => thread.status === 'Waiting').length
   const filters: ReadonlyArray<SidebarView> = ['Threads', 'Activity', 'Archived']
 
@@ -296,16 +299,27 @@ export const sidebar = <M, R>(
       state.search === null
         ? views[state.view]()
         : search(h, workspace, state, actions, state.search),
-      h.div
-        .class('sidebar-footer')
-        .children(
-          archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),
-          usage,
+      h.div.class('sidebar-footer').children(
+        archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),
+        usage,
+        h.div.class('sidebar-settings').children(
           h.button
             .class('shortcut')
             .attr('type', 'button')
             .on('click', actions.openedSettings)
             .children(icon(h, 'sliders'), h.span.class('shortcut-label').children('Settings')),
+          h.button
+            .class('shortcut', 'sidebar-connection')
+            .attrs({
+              type: 'button',
+              'data-connection': connection,
+              'aria-label': `${connection} - Open Server settings`,
+              'aria-live': 'polite',
+              title: 'Open Server settings',
+            })
+            .on('click', actions.openedServerSettings)
+            .children(connection),
         ),
+      ),
     )
 }

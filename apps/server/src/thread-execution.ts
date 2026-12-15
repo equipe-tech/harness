@@ -93,6 +93,7 @@ export class ThreadExecution extends Context.Service<
     ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
     readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
     readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
+    readonly activeRuns: Effect.Effect<number>
     readonly working: Stream.Stream<boolean>
   }
 >()('@harness/server/ThreadExecution') {
@@ -114,6 +115,7 @@ export class ThreadExecution extends Context.Service<
     updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     closeCommandSessions: () => Effect.void,
     withIdleCheckout: () => Effect.succeedNone,
+    activeRuns: Effect.succeed(0),
     working: Stream.make(false),
   })
 }
@@ -484,6 +486,7 @@ export const threadExecutionLayer = <E>(
         updateSettings,
         closeCommandSessions: environment.closeCommandSessions,
         withIdleCheckout: environment.withIdleCheckout,
+        activeRuns: SubscriptionRef.get(executions),
         working: SubscriptionRef.changes(executions).pipe(
           Stream.map((count) => count > 0),
           Stream.changes,

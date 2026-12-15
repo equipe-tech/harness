@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { destination, pairingUrl, previewFrame } from './navigation.ts'
+import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
 
 test('starts only from a loopback pairing link with the code in the fragment', () => {
   const link = pairingUrl('http://127.0.0.1:43521/pair#token=once')
@@ -32,4 +32,15 @@ test('limits preview frames to inline documents and blobs of the paired workspac
   expect(previewFrame(origin, 'blob:http://127.0.0.1:9412/id')).toBe(false)
   expect(previewFrame(origin, 'http://127.0.0.1:9411/')).toBe(false)
   expect(previewFrame(origin, 'file:///tmp/example')).toBe(false)
+})
+
+test('allows only exact service actions for the current desktop ownership', () => {
+  expect(serviceAction('harness-service:install', true)).toBe('install')
+  expect(serviceAction('harness-service:install', false)).toBeUndefined()
+  expect(serviceAction('harness-service:restart', true)).toBeUndefined()
+  expect(serviceAction('harness-service:uninstall', true)).toBeUndefined()
+  expect(serviceAction('harness-service:restart', false)).toBe('restart')
+  expect(serviceAction('harness-service:uninstall', false)).toBe('uninstall')
+  expect(serviceAction('harness-service:install?path=other', true)).toBeUndefined()
+  expect(serviceAction('https://example.org/harness-service:restart', false)).toBeUndefined()
 })

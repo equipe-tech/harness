@@ -1,11 +1,6 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import type {
-  ThreadDetail,
-  ThreadSummary,
-  Workspace,
-  WorkspaceError,
-} from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
 
@@ -44,6 +39,7 @@ import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { runNotice } from './workspace/run-notice.ts'
+import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import {
   acceptsImages,
   blankDraft,
@@ -78,7 +74,7 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
 
 export type H = Html.H<typeof AppMessage.Type>
 
-export type WorkspaceResult = AsyncResult.AsyncResult<Workspace, WorkspaceError>
+export type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
 
 export type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
 

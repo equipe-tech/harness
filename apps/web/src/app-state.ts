@@ -186,6 +186,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ReleasedPointer: { pointer: Schema.Number },
   CancelledPointer: { pointer: Schema.Number },
   OpenedSettings: {},
+  OpenedServerSettings: {},
   PickedSettingsArea: { area: SettingsArea },
   ClosedSettings: {},
   ChangedPreferences: { preferences: Preferences },

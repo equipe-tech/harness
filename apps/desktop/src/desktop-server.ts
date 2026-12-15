@@ -3,7 +3,8 @@ import { join } from 'node:path'
 
 import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
-import { Effect, Redacted } from 'effect'
+import { checkServiceInstall, localService } from '@harness/server/service-lifecycle'
+import { Effect, Queue, Redacted, Schema, Stream } from 'effect'
 
 import { attach } from './attach.ts'
 
@@ -13,16 +14,87 @@ export const desktopProfile = Effect.map(localDatabase, (database) => {
   return join(homedir(), '.harness', 'desktop', profile)
 })
 
-export const connectDesktop = (send: (line: string, owner?: URL) => Effect.Effect<void>) => {
-  const connection = (link: Redacted.Redacted<string>, socket: string, owner?: URL) =>
-    send(JSON.stringify({ link: Redacted.value(link), socket, owned: owner !== undefined }), owner)
+const Request = Schema.Literals(['connect', 'install', 'restart', 'uninstall'])
 
-  return withLocalServer((url, link, socket) =>
-    Effect.andThen(connection(link, socket, url), Effect.never),
-  ).pipe(
-    Effect.catchIf(
-      (error) => error._tag === 'ServerOwnershipError' && error.reason === 'Owned',
-      () => Effect.flatMap(attach, ({ link, socket }) => connection(link, socket)),
-    ),
+type Request = typeof Request.Type
+
+const nextRequest = (requests: Queue.Dequeue<Request>, owned: boolean) =>
+  Queue.take(requests).pipe(
+    Effect.repeat({ until: (action) => (owned ? action === 'install' : action !== 'install') }),
   )
-}
+
+const describeFailure = (failure: { readonly _tag: string; readonly message?: string }) =>
+  failure._tag === 'ServiceError' && failure.message
+    ? failure.message
+    : 'Check your startup configuration and permissions.'
+
+export const connectDesktop = <E>(
+  input: Stream.Stream<Uint8Array, E>,
+  entry: string,
+  send: (line: string, owner?: URL) => Effect.Effect<void>,
+) =>
+  Effect.gen(function* () {
+    const requests = yield* Queue.unbounded<Request>()
+
+    const listen = input.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter(Schema.is(Request)),
+      Stream.runForEach((action) => Queue.offer(requests, action)),
+    )
+
+    const serve = Effect.gen(function* () {
+      yield* Queue.take(requests).pipe(Effect.repeat({ until: (action) => action === 'connect' }))
+
+      let error: string | undefined
+
+      const exchange = (link: Redacted.Redacted<string>, socket: string, owner?: URL) =>
+        Effect.gen(function* () {
+          const owned = owner !== undefined
+
+          while (true) {
+            yield* send(JSON.stringify({ link: Redacted.value(link), socket, owned, error }), owner)
+
+            const action = yield* nextRequest(requests, owned)
+
+            if (action !== 'install') {
+              return { action, socket }
+            }
+
+            const check = yield* Effect.result(checkServiceInstall)
+
+            if (check._tag === 'Success') {
+              return { action, socket }
+            }
+
+            error = describeFailure(check.failure)
+          }
+        })
+
+      const connect = withLocalServer(
+        (url, link, socket) => exchange(link, socket, url),
+        'Desktop',
+      ).pipe(
+        Effect.catchIf(
+          (failure) => failure._tag === 'ServerOwnershipError' && failure.reason === 'Owned',
+          () => Effect.flatMap(attach, ({ link, socket }) => exchange(link, socket)),
+        ),
+      )
+
+      while (true) {
+        const { action, socket } = yield* connect
+
+        error =
+          action === 'connect'
+            ? undefined
+            : yield* localService(action, { entry, socket }).pipe(
+                Effect.match({
+                  onSuccess: () => undefined,
+                  onFailure: describeFailure,
+                }),
+              )
+      }
+    })
+
+    yield* Effect.raceFirst(listen, serve)
+  })

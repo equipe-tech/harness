@@ -56,6 +56,7 @@ export const launchRuntime = (failed: () => void) => {
   })
 
   let stopping = false
+  let changing = false
 
   const disconnected = () => {
     if (!stopping) {
@@ -67,7 +68,17 @@ export const launchRuntime = (failed: () => void) => {
 
   void exited.then(disconnected)
 
-  const messages = desktopMessages(child.stdout, 'desktop:')
+  const replies = desktopMessages(child.stdout, 'desktop:')
+
+  async function* responses() {
+    for await (const reply of replies) {
+      changing = false
+
+      yield reply
+    }
+  }
+
+  const messages = responses()
 
   return {
     async profile() {
@@ -75,12 +86,20 @@ export const launchRuntime = (failed: () => void) => {
 
       return readProfile(first.value)
     },
-    request: () => child.stdin.write('connect\n'),
+    request: (action: string) => {
+      changing = action !== 'connect'
+
+      child.stdin.write(`${action}\n`)
+    },
     messages,
     async stop() {
       stopping = true
 
       child.stdin.end()
+
+      if (changing) {
+        return exited
+      }
 
       const deadline = setTimeout(() => child.kill('SIGKILL'), 10_000)
 

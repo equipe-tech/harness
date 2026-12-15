@@ -1,10 +1,11 @@
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
 import { icon } from '#components/Icon'
 
-import type { H, WorkspaceResult } from './app-sheet.ts'
+import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { navigated } from './app-thread-navigation.ts'
@@ -15,6 +16,7 @@ import { DefaultModelsPage } from './settings/components/DefaultModelsPage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
 import { ProjectsPage } from './settings/components/ProjectsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
+import { ServerPage } from './settings/components/ServerPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
@@ -28,8 +30,11 @@ import {
   threadAlerts,
 } from './settings/thread-alerts.ts'
 import type { ObservedThread } from './settings/thread-alerts.ts'
+import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
+
+type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
 
 const changedPreferences = (preferences: Preferences) =>
   AppMessage.ChangedPreferences({ preferences })
@@ -119,9 +124,21 @@ const archivedThreads = (workspace: WorkspaceResult) =>
         .toSorted((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
     : []
 
+const serverPage = (h: H, workspace: WorkspaceResult) =>
+  ServerPage(h, {
+    props: {
+      live:
+        AsyncResult.isSuccess(workspace) &&
+        !workspace.value.preview &&
+        !workspace.waiting &&
+        !workspace.value.reconnecting,
+      nativeControls: navigator.userAgent.includes('HarnessServiceControls'),
+    },
+  })
+
 const workspacePage = (
   h: H,
-  area: 'Projects' | 'Threads' | 'Usage',
+  area: 'Projects' | 'Threads' | 'Usage' | 'Server',
   workspace: WorkspaceResult,
   state: AppModel,
   live: boolean,
@@ -134,6 +151,8 @@ const workspacePage = (
       })
     case 'Usage':
       return appUsage(h, state, false)
+    case 'Server':
+      return serverPage(h, workspace)
     case 'Threads':
       return threadsPage(
         h,

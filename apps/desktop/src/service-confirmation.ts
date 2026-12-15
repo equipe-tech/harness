@@ -1,0 +1,41 @@
+import { dialog } from 'electron'
+import type { BrowserWindow } from 'electron'
+
+import type { serviceAction } from './navigation.ts'
+
+type Action = NonNullable<ReturnType<typeof serviceAction>>
+
+const prompts = {
+  install: {
+    button: 'Install service',
+    message: 'Run Harness as a background service?',
+    detail:
+      'The server will start at login with your permissions and keep running when you quit Harness.',
+  },
+  restart: {
+    button: 'Restart service',
+    message: 'Restart the background service?',
+    detail: 'Harness will reconnect when the new server is ready.',
+  },
+  uninstall: {
+    button: 'Uninstall service',
+    message: 'Remove the background service?',
+    detail:
+      'The server will run in this app instead. Quitting Harness will stop it. Your threads and credentials will be kept.',
+  },
+}
+
+export const confirmService = async (window: BrowserWindow, action: Action) => {
+  const { button, message, detail } = prompts[action]
+
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message,
+    detail: `${detail}\n\nThis interrupts active runs for all clients and reloads the workspace.`,
+    buttons: ['Cancel', button],
+    defaultId: 0,
+    cancelId: 0,
+  })
+
+  return response === 1
+}
