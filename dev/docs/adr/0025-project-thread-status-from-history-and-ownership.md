@@ -41,3 +41,5 @@ Earlier CLI versions do not publish activity. Upgrade the CLI and server togethe
 ## Later clarification
 
 2026-12-05: If neither probe confirms activity and a probe fails, ownership is unknown. An open run without a pending question shows `Failed` and keeps its recorded failure, if any. Otherwise the detail reports `RunActivityUnavailable`, not `RunInterrupted`. The saved conversation remains available.
+
+2026-12-15: `thread_events` remains the sole authoritative record of thread status and activity. To avoid decoding per-thread lifecycle JSON on every workspace list read, the event store maintains a derived `thread_workspace_state` table through SQLite triggers (rebuilt from `thread_events` during migration) that caches settled `Done` and `Idle` summaries and derived titles. Any active, unsettled, failed, paused, waiting, or non-clean thread - and any database without the full projection table and triggers - falls back to reading `thread_events` lifecycle history and probing live activity, while preserving catalog metadata and list membership from the initial snapshot. Thread detail continues to project directly from `thread_events` and live activity probes.

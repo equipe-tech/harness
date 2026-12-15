@@ -2,12 +2,24 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
+import type { ThreadId } from '@harness/contracts/ids'
 import { Context, Effect, FileSystem, Layer, LayerMap, Option } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient } from 'effect/sql'
 
 import { databasePool } from './database-pool.ts'
 import type { StartDatabaseWorker } from './database-pool.ts'
+import type { TaskProgressRow } from './database-protocol.ts'
+import { decodeTaskProgress } from './open-task-runs.ts'
+
+export type {
+  WorkspaceSnapshotData,
+  WorkspaceStartRow,
+  WorkspaceThreadRow,
+} from './database-protocol.ts'
+
+const decodeOptionalTaskProgress = (result: ReadonlyArray<TaskProgressRow> | null) =>
+  result === null ? Effect.succeed(null) : decodeTaskProgress(result)
 
 export const canonicalDatabase = (
   filename: string,
@@ -66,11 +78,19 @@ const openServerDatabase = Effect.fnUntraced(function* (
   const changes = yield* Reactivity.Reactivity
   const tasks = ['open-task-runs']
 
+  let verifiedSchemaVersion: number | null = null
+
   return {
     filename,
     writer,
     reader: reader.sql,
-    taskProgress: reader.taskProgress,
+    taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
+      Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
+    workspaceSnapshot: reader.workspaceSnapshot,
+    isEventSchemaReady: (version: number | undefined) => verifiedSchemaVersion === version,
+    markEventSchemaReady: (version: number) => {
+      verifiedSchemaVersion = version
+    },
     tasksCommitted: changes.invalidate(tasks),
     subscribeTasks: (notify: () => void) =>
       Effect.acquireRelease(
@@ -91,20 +111,19 @@ export const threadDatabaseWorkers = (filename: string, start?: StartDatabaseWor
   )
 
 export const serverDatabase = (filename: string) =>
-  Effect.gen(function* () {
-    const active = yield* Effect.serviceOption(ServerDatabase)
-
+  Effect.flatMap(Effect.serviceOption(ServerDatabase), (active) => {
     if (Option.isNone(active)) {
-      return undefined
+      return Effect.succeed(undefined)
     }
 
     if (filename === active.value.filename) {
-      return active.value
+      return Effect.succeed(active.value)
     }
 
-    const actual = yield* canonicalDatabase(filename).pipe(Effect.provide(BunFileSystem.layer))
-
-    return actual === active.value.filename ? active.value : undefined
+    return canonicalDatabase(filename).pipe(
+      Effect.provide(BunFileSystem.layer),
+      Effect.map((actual) => (actual === active.value.filename ? active.value : undefined)),
+    )
   })
 
 export const threadDatabaseWriter = (filename: string) =>

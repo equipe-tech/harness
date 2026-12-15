@@ -3,7 +3,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, FileSystem, Queue, Result } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -12,7 +12,7 @@ import {
   threadDatabaseWorkers,
   threadDatabaseWriter,
 } from './thread-database.ts'
-import { onTaskCommit, readOpenTaskRuns, ThreadStore } from './thread-store.ts'
+import { onTaskCommit, readOpenTaskRuns, readTaskProgress, ThreadStore } from './thread-store.ts'
 
 const id = ThreadId.make('delayed')
 const ended = { _tag: 'RunEnded', runId: RunId.make('one') } as const
@@ -71,6 +71,8 @@ const snapshots = Effect.fnUntraced(function* (filename: string) {
 
   const read = reader`SELECT n FROM sample`.values
 
+  const readSafe = read.pipe(Effect.provideService(SqlClient.SafeIntegers, true))
+
   const snapshot = yield* reader
     .withTransaction(
       Effect.gen(function* () {
@@ -80,7 +82,7 @@ const snapshots = Effect.fnUntraced(function* (filename: string) {
 
         yield* Deferred.await(resume)
 
-        return [initial, yield* read]
+        return [initial, yield* readSafe, yield* read]
       }),
     )
     .pipe(Effect.forkChild)
@@ -265,6 +267,42 @@ const missingReceipt = Effect.fnUntraced(function* (dropReply: () => void) {
   }
 })
 
+const invalidBatch = Effect.fnUntraced(function* () {
+  const store = yield* ThreadStore
+  const thread = ThreadId.make('invalid-batch')
+
+  const invalid = {
+    _tag: 'ResponseEnded',
+    runId: ended.runId,
+    responseId: ResponseId.make('resp-1'),
+    model: 'gpt-6.2-sol',
+    usage: { input: -1, output: 0, cacheRead: 0, cacheWrite: 0 },
+    promptCharacters: 0,
+  } as const
+
+  const failed = yield* Effect.flip(store.appendBatch(thread, [ended, invalid]))
+  const saved = yield* store.read(thread)
+
+  return { operation: failed.operation, saved }
+})
+
+const fractionalTaskSequence = Effect.fnUntraced(function* (filename: string) {
+  const worker = ThreadId.make('fractional-worker')
+
+  using db = new Database(filename)
+
+  db.run(
+    'INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (?, ?, ?, ?)',
+    [worker, 1.5, JSON.stringify(ended), 100],
+  )
+
+  const failed = yield* Effect.flip(readTaskProgress(filename, [worker]))
+
+  db.run('DELETE FROM thread_events WHERE thread_id = ?', [worker])
+
+  return failed.operation
+})
+
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
@@ -307,7 +345,22 @@ const scenario = Effect.gen(function* () {
       discardReply = true
     })
 
-    return { write, batch, readers, commit, lost, idle, tasks, interrupted, lostReceipt }
+    const schemaRejected = yield* invalidBatch()
+    const fractionalTask = yield* fractionalTaskSequence(filename)
+
+    return {
+      write,
+      batch,
+      readers,
+      commit,
+      lost,
+      idle,
+      tasks,
+      interrupted,
+      lostReceipt,
+      schemaRejected,
+      fractionalTask,
+    }
   }).pipe(Effect.provide(ThreadStore.sqlite(filename)), Effect.provide(workers))
 })
 
@@ -342,7 +395,7 @@ test('a rejected batch leaves no partial history or sequence gap', () => {
 
 test('a pinned snapshot allows a second reader to see only committed changes', () => {
   expect(observed.readers).toEqual({
-    pinned: [[[1]], [[1]]],
+    pinned: [[[1]], [[1n]], [[1]]],
     fresh: [[2]],
     readonly: true,
     after: [[2]],
@@ -380,4 +433,12 @@ test('losing the reply after commit reports an uncertain append without replayin
     next: 2,
     after: ['RunEnded', 'RunCancelled'],
   })
+})
+
+test('a schema-invalid worker append batch fails without committing any events', () => {
+  expect(observed.schemaRejected).toEqual({ operation: 'append', saved: [] })
+})
+
+test('a fractional task sequence from the worker fails with a typed read error', () => {
+  expect(observed.fractionalTask).toBe('read')
 })

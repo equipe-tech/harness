@@ -1,12 +1,19 @@
-import { BunWorker } from '@effect/platform-bun'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Exit, Layer, Pool, Scope, Stream } from 'effect'
-import { RpcClient, RpcWorker } from 'effect/rpc'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { Clock, Deferred, Effect, Exit, Pool, Scope, Stream } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
-import { ConnectionError, SqlError, isSqlError } from 'effect/sql/SqlError'
+import type { SqlError } from 'effect/sql/SqlError'
 
-import { DatabaseLocation, DatabaseRpc } from './database-rpc.ts'
+import { deserializeSqlError, lostWorkerError } from './database-protocol.ts'
+import type {
+  AppendReceipt,
+  TaskProgressRow,
+  WorkerInit,
+  WorkerRequest,
+  WorkerResponse,
+  WorkerSuccess,
+} from './database-protocol.ts'
 
 declare const HARNESS_BUNDLED: boolean
 
@@ -17,70 +24,155 @@ const entry = new URL(
   import.meta.url,
 )
 
-const lost = () =>
-  new SqlError({
-    reason: new ConnectionError({ cause: 'Database worker unavailable', operation: 'execute' }),
-  })
+const requestTimeoutMs = 120_000
 
 export type StartDatabaseWorker = (entry: URL, readonly: boolean) => Worker
 
+type PendingRequest = {
+  readonly reply: Deferred.Deferred<WorkerSuccess, SqlError>
+  readonly timer: ReturnType<typeof setTimeout>
+}
+
+const cachedRead = <A>(
+  version: Effect.Effect<ReadonlyArray<unknown>, SqlError>,
+  read: Effect.Effect<A, SqlError>,
+) => {
+  let cached: { readonly data: number; readonly schema: number; readonly value: A } | undefined
+
+  return Effect.gen(function* () {
+    const [data, schema] = yield* version
+
+    if (cached && cached.data === data && cached.schema === schema) {
+      return cached.value
+    }
+
+    const value = yield* read
+
+    if (typeof data === 'number' && typeof schema === 'number' && value !== null) {
+      const [currentData, currentSchema] = yield* version
+
+      if (currentData === data && currentSchema === schema) {
+        cached = { data, schema, value }
+      }
+    }
+
+    return value
+  })
+}
+
 const acquire = Effect.fnUntraced(function* (
-  location: typeof DatabaseLocation.Type,
+  filename: string,
+  readonly: boolean,
   startWorker: StartDatabaseWorker,
 ) {
-  const closed = yield* Deferred.make<never, SqlError>()
-  const stop = () => Deferred.doneUnsafe(closed, Effect.fail(lost()))
+  const worker = startWorker(entry, readonly)
+  const pending = new Map<number, PendingRequest>()
+  let closed = false
+  let nextId = 1
 
-  const platform = BunWorker.layer(() => {
-    const worker = startWorker(entry, location.readonly)
+  const stop = () => {
+    if (closed) {
+      return
+    }
 
-    worker.addEventListener('close', stop, { once: true })
+    closed = true
 
-    worker.addEventListener('error', stop, { once: true })
+    const failure = Effect.fail(lostWorkerError())
 
-    return worker
+    for (const item of pending.values()) {
+      clearTimeout(item.timer)
+
+      Deferred.doneUnsafe(item.reply, failure)
+    }
+
+    pending.clear()
+  }
+
+  worker.addEventListener('close', stop, { once: true })
+
+  worker.addEventListener('error', stop, { once: true })
+
+  worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
+    const response = event.data
+    const item = pending.get(response.id)
+
+    if (item === undefined) {
+      return
+    }
+
+    clearTimeout(item.timer)
+
+    pending.delete(response.id)
+
+    if (response._tag === 'Error') {
+      const error = deserializeSqlError(response.error)
+
+      if (error.reason._tag === 'ConnectionError') {
+        stop()
+      }
+
+      Deferred.doneUnsafe(item.reply, Effect.fail(error))
+
+      return
+    }
+
+    Deferred.doneUnsafe(item.reply, Effect.succeed(response))
   })
 
-  const protocol = RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(
-    Layer.provide([
-      platform,
-      RpcWorker.layerInitialMessage(DatabaseLocation, Effect.succeed(location)),
-    ]),
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      stop()
+
+      worker.terminate()
+    }),
   )
 
-  const context = yield* Layer.build(protocol).pipe(Effect.mapError(lost))
+  const init: WorkerInit = { _tag: 'Init', filename, readonly }
 
-  const client = yield* RpcClient.make(DatabaseRpc, { disableTracing: true }).pipe(
-    Effect.provideContext(context),
-  )
+  worker.postMessage(init)
 
-  const send = <A, E>(request: Effect.Effect<A, E>) =>
-    Effect.suspend(() =>
-      Deferred.isDoneUnsafe(closed)
-        ? Effect.fail(lost())
-        : request.pipe(
-            Effect.interruptible,
-            Effect.timeoutOrElse({
-              duration: '2 minutes',
-              orElse: () => Effect.fail(lost()),
-            }),
-            Effect.raceFirst(Effect.interruptible(Deferred.await(closed))),
-            Effect.mapError((error) => (isSqlError(error) ? error : lost())),
-            Effect.tapError(({ reason }) =>
-              reason._tag === 'ConnectionError' ? Effect.sync(stop) : Effect.void,
-            ),
-            Effect.uninterruptible,
-          ),
-    )
+  const send = (
+    makeRequest: (id: number) => WorkerRequest,
+  ): Effect.Effect<WorkerSuccess, SqlError> =>
+    Effect.suspend(() => {
+      if (closed) {
+        return Effect.fail(lostWorkerError())
+      }
+
+      const id = nextId
+
+      nextId += 1
+
+      const reply = Deferred.makeUnsafe<WorkerSuccess, SqlError>()
+      const timer = setTimeout(stop, requestTimeoutMs)
+
+      pending.set(id, { reply, timer })
+
+      worker.postMessage(makeRequest(id))
+
+      return Deferred.await(reply).pipe(Effect.uninterruptible)
+    })
 
   const rows = (text: string, params: ReadonlyArray<unknown>) =>
     Effect.flatMap(SqlClient.SafeIntegers, (safeIntegers) =>
-      send(client.Query({ text, params, safeIntegers })),
+      Effect.flatMap(
+        send((id) => ({ _tag: 'Query', id, text, params, safeIntegers })),
+        (response) =>
+          response._tag === 'Query'
+            ? Effect.succeed(response.value)
+            : Effect.fail(lostWorkerError()),
+      ),
     )
 
   const values = (text: string, params: ReadonlyArray<unknown>) =>
     Effect.flatMap(SqlClient.SafeIntegers, (safeIntegers) =>
-      send(client.Values({ text, params, safeIntegers })),
+      Effect.flatMap(
+        send((id) => ({ _tag: 'Values', id, text, params, safeIntegers })),
+        (response) =>
+          response._tag === 'Values'
+            ? Effect.succeed(response.value)
+            : Effect.fail(lostWorkerError()),
+      ),
     )
 
   const execute: SqlConnection.Connection['execute'] = (text, params, transformRows) =>
@@ -95,18 +187,69 @@ const acquire = Effect.fnUntraced(function* (
     executeStream: () => Stream.die('SQLite streaming is not supported'),
   }
 
+  const version = Effect.map(
+    values(
+      'SELECT data_version, schema_version FROM pragma_data_version, pragma_schema_version',
+      [],
+    ),
+    (result) => result[0] ?? [],
+  )
+
+  const taskProgress = (
+    threads: ReadonlyArray<ThreadId> | null,
+  ): Effect.Effect<ReadonlyArray<TaskProgressRow> | null, SqlError> =>
+    Effect.flatMap(
+      send((id) => ({ _tag: 'TaskProgress', id, threads })),
+      (response) =>
+        response._tag === 'TaskProgress'
+          ? Effect.succeed(response.value)
+          : Effect.fail(lostWorkerError()),
+    )
+
+  const openTasks = cachedRead(version, taskProgress(null))
+
+  const snapshot = cachedRead(
+    version,
+    Effect.flatMap(
+      send((id) => ({ _tag: 'WorkspaceSnapshot', id })),
+      (response) =>
+        response._tag === 'WorkspaceSnapshot'
+          ? Effect.succeed(response.value)
+          : Effect.fail(lostWorkerError()),
+    ),
+  )
+
   return {
     connection,
-    closed: () => Deferred.isDoneUnsafe(closed),
+    closed: () => closed,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
-      send(client.TaskProgress({ threads })),
-    append: (request: Parameters<typeof client.Append>[0]) => send(client.Append(request)),
+      threads === null ? openTasks : taskProgress(threads),
+    append: (request: {
+      readonly threadId: ThreadId
+      readonly events: ReadonlyArray<ThreadEventData>
+    }): Effect.Effect<ReadonlyArray<AppendReceipt>, SqlError> =>
+      Effect.flatMap(Clock.currentTimeMillis, (recordedAt) =>
+        Effect.flatMap(
+          send((id) => ({
+            _tag: 'Append',
+            id,
+            threadId: request.threadId,
+            events: request.events,
+            recordedAt,
+          })),
+          (response) =>
+            response._tag === 'Append'
+              ? Effect.succeed(response.value)
+              : Effect.fail(lostWorkerError()),
+        ),
+      ),
+    workspaceSnapshot: () => snapshot,
   }
 })
 
 type WorkerLease = Effect.Success<ReturnType<typeof acquire>>
 
-const checkout = (pool: Pool.Pool<WorkerLease, SqlError>) =>
+const checkout = (pool: Pool.Pool<WorkerLease, never>) =>
   Effect.gen(function* () {
     const owner = yield* Effect.scope
 
@@ -133,7 +276,7 @@ export const databasePool = Effect.fnUntraced(function* (
 ) {
   const pool = yield* Pool.make({
     size: readonly ? 2 : 1,
-    acquire: acquire({ filename, readonly }, startWorker),
+    acquire: acquire(filename, readonly, startWorker),
   })
 
   const lease = checkout(pool)
@@ -172,5 +315,7 @@ export const databasePool = Effect.fnUntraced(function* (
       Effect.scoped(Effect.flatMap(lease, (worker) => worker.taskProgress(threads))),
     append: (input: Parameters<WorkerLease['append']>[0]) =>
       Effect.scoped(Effect.flatMap(lease, (worker) => worker.append(input))),
+    workspaceSnapshot: () =>
+      Effect.scoped(Effect.flatMap(lease, (worker) => worker.workspaceSnapshot())),
   }
 })
