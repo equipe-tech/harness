@@ -94,6 +94,7 @@ const openWindow = () => {
     minHeight: 400,
     show: false,
     ...(process.platform === 'darwin' && {
+      enableLargerThanScreen: smoke,
       titleBarStyle: 'hidden',
       titleBarOverlay: true,
       trafficLightPosition: { x: 18, y: 18 },
