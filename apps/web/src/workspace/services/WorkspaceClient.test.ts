@@ -365,6 +365,16 @@ test('keeps the workspace through a late frame, then recovers missed changes aft
 
 test('reports one outage across socket closes without logging close details or normal teardown', async () => {
   const events: Array<unknown> = []
+  const counters: Array<unknown> = []
+
+  const logs = Logger.layer([
+    Logger.map(Logger.formatStructured, ({ message, annotations }) => {
+      events.push(message)
+
+      counters.push(annotations)
+    }),
+  ])
+
   const snapshot = { threads: [row], preview: false }
 
   const closed = new Socket.SocketError({
@@ -376,6 +386,10 @@ test('reports one outage across socket closes without logging close details or n
     const send = yield* subscribe
 
     yield* send(snapshot)
+
+    yield* Queue.take(updates)
+
+    yield* send({ ...snapshot, threads: [row, { ...row, id: ThreadId.make('extra') }] })
 
     yield* Queue.take(updates)
 
@@ -398,9 +412,13 @@ test('reports one outage across socket closes without logging close details or n
     yield* resume(snapshot)
 
     yield* Queue.take(updates)
+
+    yield* resume(closed)
+
+    yield* Queue.take(updates)
   }).pipe(
     Effect.scoped,
-    Effect.provide([TestClock.layer(), workspaceLogs(events)]),
+    Effect.provide([TestClock.layer(), logs]),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
@@ -408,7 +426,12 @@ test('reports one outage across socket closes without logging close details or n
   expect(events).toEqual([
     { event: 'workspace.disconnected', cause: 'SocketCloseError', connectedMs: 2000 },
     { event: 'workspace.recovered', cause: 'SocketCloseError', durationMs: 2000 },
+    { event: 'workspace.disconnected', cause: 'SocketCloseError', connectedMs: 200 },
   ])
+
+  expect(counters[0]).toMatchObject({ fullSnapshots: 2, receivedRows: 3 })
+  expect(counters[1]).toMatchObject({ recoveryRows: 1 })
+  expect(counters[2]).toMatchObject({ fullSnapshots: 1, receivedRows: 1 })
 })
 
 test('marks retained rows as reconnecting until a fresh snapshot reorders and edits them', async () => {

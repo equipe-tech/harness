@@ -8,7 +8,7 @@ import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { confirmWorkspaceFrame, WireWorkspace } from '@harness/contracts/workspace-sync'
 import type { WorkspaceState } from '@harness/contracts/workspace-sync'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Console, Effect, Equal, FileSystem, Number, Schema, Stream } from 'effect'
+import { Clock, Console, Effect, Equal, FileSystem, Number, Schema, Stream } from 'effect'
 
 import { makeThreadChanges } from '../src/thread-changes.ts'
 import { workspaceFrames } from '../src/workspace-stream.ts'
@@ -122,7 +122,7 @@ const measure = Effect.fnUntraced(function* (threads: number) {
 
   const catalog = yield* ThreadCatalog
   const reader = yield* WorkspaceReader
-  const changes = makeThreadChanges()
+  const changes = makeThreadChanges(yield* Clock.currentTimeMillis)
   const watch = yield* makeWorkspaceFeed(reader, changes)
   let previous: WorkspaceState | undefined
 
