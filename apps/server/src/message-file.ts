@@ -3,7 +3,7 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from '
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
-import { messageFilePosition } from '@harness/contracts/message-file'
+import { messageFilePath, messageFilePosition } from '@harness/contracts/message-file'
 import type { MessageFile } from '@harness/contracts/message-file'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
@@ -12,6 +12,7 @@ import type { Scope } from 'effect'
 import { Mime } from 'effect/http'
 
 import { within } from './checkout-access.ts'
+import { checkDesktopReport, desktopRevealPath, readDesktopReport } from './desktop-report.ts'
 import { messageFileHandle } from './message-file-handle.ts'
 import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -21,7 +22,7 @@ const maximumBytes = 10 * 1024 * 1024
 
 const denied = () => new WorkspaceError({ reason: 'NotFound' })
 
-const reportExtension = /^\.(?:pdf|html?|txt|md|csv|tsv|png|apng|jpe?g|gif|webp|avif|bmp|ico)$/u
+const reportExtension = /^\.(?:pdf|zip|html?|txt|md|csv|tsv|png|apng|jpe?g|gif|webp|avif|bmp|ico)$/u
 
 const sourceExtension =
   /^\.(?:[cm]?tsx?|jsx?|py|rs|go|java|rb|sh|zsh|bash|toml|sql|vue|svelte|c|cpp|h|hpp)$/u
@@ -59,14 +60,20 @@ const privateSegment = (segment: string) =>
   /^auth\.json$/iu.test(segment) ||
   /\.(?:env|pem|key|pfx|p12|jks|kdbx|sqlite3?|db|session-key)(?:[.-]|$)/iu.test(segment)
 
-const reportReference = (path: string, encoded: string) => {
-  const literal = RegExp.escape(path)
+const position = new RegExp(`${messageFilePosition.source}$`, 'u')
 
-  const destination = encoded === path ? literal : `(?:${literal}|${RegExp.escape(encoded)})`
+const reportDestinations = [
+  /<(?<url>(?:file:\/\/(?:localhost)?)?\/[^<>\n]+)>/giu,
+  /(?<quote>["'`])(?<url>(?:file:\/\/(?:localhost)?)?\/[^\n]*?)\k<quote>/giu,
+  /\(\s*(?<link>(?:file:\/\/(?:localhost)?)?\/(?:[^()\n]|\([^()\n]*\))+)\)/giu,
+  /\[(?<url>(?:file:\/\/(?:localhost)?)?\/[^\]\n]+)\]/giu,
+  /(?:^|\s)(?<url>(?:file:\/\/(?:localhost)?)?\/\S+?)(?=[.,;!]?(?:\s|$))/giu,
+]
 
-  const target = `(?:file://(?:localhost)?)?${destination}(?:${messageFilePosition.source})?`
+const reportReference = (path: string) => {
+  const target = `(?:file://(?:localhost)?)?${RegExp.escape(path)}(?:${messageFilePosition.source})?`
 
-  return new RegExp(
+  const literal = new RegExp(
     [
       `(?:^|\\s)${target}(?=[.,;!]?(?:\\s|$))`,
       `(?<quote>["'\`])${target}\\k<quote>`,
@@ -76,36 +83,77 @@ const reportReference = (path: string, encoded: string) => {
     ].join('|'),
     'u',
   )
+
+  return (text: string) => {
+    if (!path.includes('%') && literal.test(text)) {
+      return true
+    }
+
+    return (
+      text.includes('%') &&
+      reportDestinations.some((pattern) =>
+        text.matchAll(pattern).some(({ groups }) => {
+          const url = groups?.['url'] ?? groups?.['link']?.trimEnd().replace(/\s+"[^"\n]*"$/u, '')
+
+          return url !== undefined && messageFilePath(url.replace(position, '')) === path
+        }),
+      )
+    )
+  }
 }
 
-const referencedReport = (database: string, id: ThreadId, path: string) =>
+const referencedReport = (database: string, id: ThreadId, path: string, desktop: boolean) =>
   Effect.gen(function* () {
     if (
       !isAbsolute(path) ||
       /%[\da-f]{2}/iu.test(path) ||
       !reportExtension.test(extname(path).toLowerCase())
     ) {
-      return false
+      return yield* denied()
     }
 
-    const encoded = path.split('/').map(encodeURIComponent).join('/')
-    const link = reportReference(path, encoded)
-
-    return yield* ThreadStore.hasSavedAssistantReference(database, id, [path, encoded], (text) =>
-      link.test(text),
+    const reference = yield* ThreadStore.savedAssistantReference(
+      database,
+      id,
+      [path, '%'],
+      reportReference(path),
     ).pipe(Effect.mapError(unavailable))
+
+    const { startedAt, recordedAt } = yield* Effect.fromOption(reference).pipe(
+      Effect.mapError(denied),
+    )
+
+    if (!desktop) {
+      return { scope: 'Temporary' } as const
+    }
+
+    if (startedAt === null || recordedAt === null) {
+      return yield* denied()
+    }
+
+    return { scope: 'Desktop', startedAt, recordedAt } as const
   })
 
 const publicFile = (database: string, root: string, target: string) =>
   isAbsolute(root) &&
   dirname(root) !== root &&
-  root !== homedir() &&
   !target.startsWith(physicalPath(database)) &&
   !relative(root, target).split(sep).some(privateSegment)
 
+type ReportRoots = {
+  readonly home: string
+  readonly desktop: string
+  readonly temporary: ReadonlyArray<string>
+}
+
+const localRoot = (roots: ReportRoots, directory: string) =>
+  directory !== roots.home &&
+  dirname(directory) !== directory &&
+  !roots.temporary.includes(directory)
+
 const allowedPath = (
   database: string,
-  roots: ReadonlyArray<string>,
+  roots: ReportRoots,
   id: ThreadId,
   cwd: string,
   path: string,
@@ -117,42 +165,49 @@ const allowedPath = (
 
     const directory = physicalPath(resolve(cwd))
     const target = physicalPath(resolve(cwd, path))
-    const local = within(directory, target) && !roots.includes(directory)
-    const root = local ? directory : roots.find((candidate) => within(candidate, target))
+    const local = localRoot(roots, directory) && within(directory, target)
 
-    if (root === undefined || !publicFile(database, root, target)) {
+    const root = local
+      ? directory
+      : [roots.desktop, ...roots.temporary].find((candidate) => within(candidate, target))
+
+    if (root === undefined || root === roots.home || !publicFile(database, root, target)) {
       return yield* denied()
     }
 
-    if (!local && !(yield* referencedReport(database, id, path))) {
-      return yield* denied()
+    if (local) {
+      return { path: target, scope: 'Local' } as const
     }
 
-    return { path: target, temporary: !local }
+    const report = yield* referencedReport(database, id, path, root === roots.desktop)
+
+    return { path: target, ...report }
   })
 
-const regular = (info: FileSystem.File.Info) =>
-  info.type === 'File' && Option.contains(info.nlink, 1n)
+type FileTarget = Effect.Success<ReturnType<typeof allowedPath>>
 
-const ownedReport = (entry: FileSystem.File.Info) => {
+const allowedEntry = (target: FileTarget, entry: FileSystem.File.Info) => {
   const user = process.getuid?.()
 
-  return user === undefined || Option.contains(entry.uid, user)
+  return (
+    entry.type === 'File' &&
+    Option.contains(entry.nlink, 1n) &&
+    (target.scope === 'Local' || user === undefined || Option.contains(entry.uid, user))
+  )
 }
 
-const openMessageFile = (
-  fs: FileSystem.FileSystem,
-  { path, temporary }: { readonly path: string; readonly temporary: boolean },
-) =>
+const openMessageFile = (fs: FileSystem.FileSystem, target: FileTarget) =>
   Effect.gen(function* () {
+    const { path } = target
     const entry = yield* fs.lstat(path)
 
-    if (!regular(entry) || (temporary && !ownedReport(entry))) {
+    if (!allowedEntry(target, entry)) {
       return yield* denied()
     }
 
     const file = yield* messageFileHandle(path)
-    const info = yield* Effect.tryPromise(() => file.stat({ bigint: true }))
+    const stat = Effect.tryPromise({ try: () => file.stat({ bigint: true }), catch: denied })
+    const info = yield* stat
 
     const sameFile = entry.dev === info.dev && Option.contains(entry.ino, info.ino)
 
@@ -160,11 +215,18 @@ const openMessageFile = (
       return yield* denied()
     }
 
+    if (target.scope === 'Desktop') {
+      yield* checkDesktopReport(target, info)
+    }
+
     if (Number(info.size) > maximumBytes) {
       return yield* new WorkspaceError({ reason: 'AttachmentTooLarge' })
     }
 
-    return { path, file, size: Number(info.size) }
+    const revealPath =
+      target.scope === 'Desktop' ? yield* desktopRevealPath(fs, info.dev, info.ino) : path
+
+    return { path, file, target, info, stat, revealPath }
   }).pipe(Effect.mapError((error) => (error instanceof WorkspaceError ? error : denied())))
 
 type OpenFile = Effect.Success<ReturnType<typeof openMessageFile>>
@@ -172,8 +234,11 @@ type OpenFile = Effect.Success<ReturnType<typeof openMessageFile>>
 const readContent = Effect.fnUntraced(function* ({
   path,
   file,
-  size,
+  info,
+  target,
+  revealPath,
 }: OpenFile): Effect.fn.Return<MessageFile, WorkspaceError> {
+  const size = Number(info.size)
   const bytes = new Uint8Array(size)
   let offset = 0
 
@@ -184,7 +249,7 @@ const readContent = Effect.fnUntraced(function* ({
     })
 
     if (count === 0) {
-      return yield* unavailable()
+      return yield* target.scope === 'Desktop' ? denied() : unavailable()
     }
 
     offset += count
@@ -192,7 +257,12 @@ const readContent = Effect.fnUntraced(function* ({
 
   const name = basename(path)
 
-  return { name, mediaType: mediaType(name), base64: bytes.toBase64() }
+  return {
+    name,
+    mediaType: mediaType(name),
+    base64: bytes.toBase64(),
+    ...(target.scope === 'Desktop' && { canReveal: revealPath !== undefined }),
+  }
 })
 
 export const makeMessageFiles = (
@@ -200,15 +270,20 @@ export const makeMessageFiles = (
   startReveal: (
     path: string,
   ) => Effect.Effect<Effect.Effect<void, WorkspaceError>, WorkspaceError, Scope.Scope>,
+  home = homedir(),
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const catalog = yield* ThreadCatalog
     const reclaim = yield* WorktreeReclaim
 
-    const roots = (platform() === 'win32' ? [tmpdir()] : [tmpdir(), '/tmp']).map((root) =>
-      physicalPath(resolve(root)),
-    )
+    const roots = {
+      home: physicalPath(resolve(home)),
+      desktop: physicalPath(resolve(home, 'Desktop')),
+      temporary: (platform() === 'win32' ? [tmpdir()] : [tmpdir(), '/tmp']).map((root) =>
+        physicalPath(resolve(root)),
+      ),
+    }
 
     const withFile = <A>(
       id: ThreadId,
@@ -226,7 +301,7 @@ export const makeMessageFiles = (
         const target = yield* allowedPath(database, roots, id, cwd, path)
         const file = openMessageFile(fs, target).pipe(Effect.flatMap(use))
 
-        return target.temporary || project === null || project === cwd
+        return target.scope !== 'Local' || project === null || project === cwd
           ? yield* file
           : yield* reclaim.exclusive(
               existingWorktree(catalog, reclaim, project, cwd).pipe(Effect.andThen(file)),
@@ -235,8 +310,16 @@ export const makeMessageFiles = (
 
     return {
       getMessageFile: (id: ThreadId, path: string) =>
-        Effect.scoped(withFile(id, path, readContent)),
+        Effect.scoped(
+          withFile(id, path, (opened) =>
+            opened.target.scope === 'Desktop'
+              ? readDesktopReport(opened.target, opened.info, readContent(opened), opened.stat)
+              : readContent(opened),
+          ),
+        ),
       revealMessageFile: (id: ThreadId, path: string) =>
-        withFile(id, path, (file) => startReveal(file.path)).pipe(Effect.flatten, Effect.scoped),
+        withFile(id, path, ({ revealPath }) =>
+          revealPath === undefined ? Effect.fail(denied()) : startReveal(revealPath),
+        ).pipe(Effect.flatten, Effect.scoped),
     }
   })

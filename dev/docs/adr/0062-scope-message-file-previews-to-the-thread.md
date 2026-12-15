@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-14
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0064](0064-allow-thread-linked-desktop-reports.md) supersedes item 2.
 
 ## Context
 

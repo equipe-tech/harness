@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { beforeAll, expect, test } from 'bun:test'
 import { platform } from 'node:os'
 import { join } from 'node:path'
@@ -5,6 +6,7 @@ import { join } from 'node:path'
 import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Exit, Fiber } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { selection, setup } from './attachments.fixture.ts'
 import { git } from './git-checkout.ts'
@@ -209,6 +211,138 @@ test('denies unknown threads, foreign worktrees, unsafe paths, oversized files a
     hardlink: 'NotFound',
     credentials: 'NotFound',
     database: 'NotFound',
+  })
+})
+
+test('opens Desktop exports only for a saved reply that covers their creation and last edit', async () => {
+  const result = await run(
+    Effect.gen(function* () {
+      const { fs, directory, database, id, other, waiting, store, threads, worktrees } =
+        yield* setup()
+
+      const home = join(worktrees(directory), '.home')
+      const folder = join(home, 'Desktop', 'Project')
+      const archive = join(folder, 'Q1+Q2 report.zip')
+      const image = join(folder, 'print.png')
+      const unlisted = join(folder, 'private.pdf')
+      const outside = join(home, 'other.pdf')
+
+      yield* fs.makeDirectory(folder, { recursive: true })
+
+      const homeThread = yield* threads.create({ ...selection, cwd: home, systemPrompt: '' })
+
+      yield* Effect.all([
+        fs.writeFileString(archive, 'PK'),
+        fs.writeFileString(image, 'png'),
+        fs.writeFileString(unlisted, 'private'),
+        fs.writeFileString(outside, 'outside'),
+      ])
+
+      const revealed: Array<string> = []
+      const moved = join(home, 'moved')
+
+      const reveal = (path: string) =>
+        Effect.gen(function* () {
+          yield* fs.rename(folder, moved)
+
+          yield* fs.writeFileString(join(home, 'Q1+Q2 report.zip'), 'replacement')
+
+          yield* fs.symlink(home, folder)
+
+          revealed.push(yield* fs.readFileString(path))
+
+          return Effect.void
+        }).pipe(Effect.orDie)
+
+      const files = yield* makeMessageFiles(database, reveal, home).pipe(
+        Effect.provide(worktreeReclaimLayer(worktrees)),
+        Effect.provideService(ThreadCatalog, threads),
+      )
+
+      const reply = {
+        _tag: 'ItemCompleted',
+        runId: RunId.make('run'),
+        responseId: ResponseId.make('reply'),
+        item: {
+          _tag: 'AssistantText',
+          text: `[All](<${folder}/Q1+Q2%20report.zip>) ![Print](${image}) [Other](${outside}) [Partial](${folder}/priv%61te.pdf.bak) [Invalid](${folder}%2fprivate.pdf)`,
+        },
+      } as const
+
+      yield* Effect.gen(function* () {
+        yield* TestClock.setTime(1)
+
+        yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make('first') })
+
+        yield* store.append(homeThread, { _tag: 'RunEnded', runId: RunId.make('first') })
+
+        yield* TestClock.setTime(4_000_000_000_000)
+
+        yield* store.append(id, reply)
+
+        yield* store.append(other, reply)
+
+        yield* store.append(homeThread, reply)
+
+        yield* store.append(waiting, reply)
+      }).pipe(Effect.provide(TestClock.layer()))
+
+      using db = new Database(database)
+
+      db.run('UPDATE thread_events SET recorded_at = NULL WHERE thread_id = ? AND sequence = 1', [
+        waiting,
+      ])
+
+      const denied = (path: string, thread = id) =>
+        files.getMessageFile(thread, path).pipe(
+          Effect.flip,
+          Effect.map((error) => error.reason),
+        )
+
+      const preview = yield* files.getMessageFile(id, image)
+      const later = new Date(4_100_000_000_000)
+
+      yield* fs.utimes(image, later, later)
+
+      return {
+        preview,
+        download: yield* files.getMessageFile(id, archive),
+        homeDownload: yield* files.getMessageFile(homeThread, archive),
+        homePrivate: yield* denied(outside, homeThread),
+        homeUnlisted: yield* denied(unlisted, homeThread),
+        preexisting: yield* denied(archive, other),
+        undatedStart: yield* denied(archive, waiting),
+        edited: yield* denied(image),
+        unlisted: yield* denied(unlisted),
+        outside: yield* denied(outside),
+        reveal: yield* files
+          .revealMessageFile(id, archive)
+          .pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: () => 'Revealed' })),
+        revealed,
+      }
+    }),
+  )
+
+  const canReveal = platform() === 'darwin'
+
+  expect(result).toEqual({
+    preview: { name: 'print.png', mediaType: 'image/png', base64: 'cG5n', canReveal },
+    download: { name: 'Q1+Q2 report.zip', mediaType: 'application/zip', base64: 'UEs=', canReveal },
+    homeDownload: {
+      name: 'Q1+Q2 report.zip',
+      mediaType: 'application/zip',
+      base64: 'UEs=',
+      canReveal,
+    },
+    homePrivate: 'NotFound',
+    homeUnlisted: 'NotFound',
+    preexisting: 'NotFound',
+    undatedStart: 'NotFound',
+    edited: 'NotFound',
+    unlisted: 'NotFound',
+    outside: 'NotFound',
+    reveal: canReveal ? 'Revealed' : 'NotFound',
+    revealed: canReveal ? ['PK'] : [],
   })
 })
 

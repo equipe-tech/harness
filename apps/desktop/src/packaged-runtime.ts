@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { delimiter, isAbsolute, join } from 'node:path'
 
 import { Schema, Stream } from 'effect'
 
@@ -15,6 +16,28 @@ export async function* desktopMessages(input: AsyncIterable<Uint8Array>, prefix 
 
 const readProfile = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NonEmptyString))
 
+export const desktopPath = (
+  inherited: string | undefined,
+  home: string,
+  platform: NodeJS.Platform,
+) => {
+  const directories = new Set(inherited?.split(delimiter).filter(isAbsolute))
+
+  if (directories.size === 0) {
+    directories.add('/usr/bin').add('/bin')
+  }
+
+  if (isAbsolute(home) && !home.includes(delimiter)) {
+    directories.add(join(home, '.local', 'bin'))
+  }
+
+  if (platform === 'darwin') {
+    directories.add('/opt/homebrew/bin')
+  }
+
+  return [...directories.add('/usr/local/bin')].join(delimiter)
+}
+
 export const launchRuntime = (failed: () => void) => {
   const resources = process.resourcesPath
   const executable = join(resources, 'runtime', 'bun')
@@ -22,6 +45,7 @@ export const launchRuntime = (failed: () => void) => {
 
   const child = spawn(executable, ['--no-env-file', '--no-install', server, process.cwd()], {
     cwd: resources,
+    env: { ...process.env, PATH: desktopPath(process.env.PATH, homedir(), process.platform) },
     stdio: ['pipe', 'pipe', 'ignore'],
   })
 
