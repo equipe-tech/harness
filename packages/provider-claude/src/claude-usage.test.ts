@@ -1,8 +1,37 @@
 import { expect, test } from 'bun:test'
 
-import { controlFailure, usageReport } from './claude-usage.ts'
+import { accountKey } from './claude-accounts.ts'
+import { controlFailure, initializeUsage, usageReport } from './claude-usage.ts'
 
 const initialized = { status: 'Ready', plan: 'secret', models: [] } as const
+
+test('rejects plan and model data for the same email in a different organization', () => {
+  const email = 'member@example.com'
+
+  const selected = {
+    provider: 'Claude',
+    id: accountKey(email, 'selected'),
+    label: email,
+    directory: undefined,
+  } as const
+
+  const initialize = (orgId: string) =>
+    initializeUsage(
+      {
+        account: { email, orgId, subscriptionType: 'team' },
+        models: [{ value: 'claude-opus-5-5', supportedEffortLevels: ['high'] }],
+      },
+      selected,
+    )
+
+  expect(initialize('selected')).toEqual({
+    status: 'Ready',
+    plan: 'team',
+    models: [{ id: 'claude-opus-5-5', thinkingLevels: ['high'] }],
+  })
+
+  expect(initialize('other')).toEqual({ status: 'SignedOut' })
+})
 
 test('ignores limits when unavailable by design and never publishes arbitrary plan names', () => {
   expect(
