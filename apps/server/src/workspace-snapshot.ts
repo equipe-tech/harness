@@ -3,7 +3,12 @@ import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import type { ThreadSummary, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type {
+  ThreadDetail,
+  ThreadSummary,
+  Workspace,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import { Effect, Order, Schema } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
@@ -54,7 +59,7 @@ export const resolveActiveRows = <R, E>(
     target: ActiveThreadTarget,
     history: ReadonlyArray<ThreadEvent>,
     liveBefore: boolean | null,
-  ) => Effect.Effect<{ readonly status: Pick<ThreadSummary, 'status' | 'runStartedAt'> }, never, R>,
+  ) => Effect.Effect<{ readonly status: Pick<ThreadDetail, 'status' | 'runStartedAt'> }, never, R>,
 ) => {
   const readSequences = new Map(targets.map((target) => [target.id, target.readSequence]))
 
