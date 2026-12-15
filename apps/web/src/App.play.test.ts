@@ -571,7 +571,15 @@ const hoverRow = (name: string) =>
 
 test('skips a passing hover and releases the next speculative watch while still hovered', async () => {
   const skipped = { ...snapshot, id: ThreadId.make('passing'), title: 'Passing' }
-  const held = { ...snapshot, id: ThreadId.make('held'), title: 'Held' }
+
+  const held: ThreadDetail = {
+    ...snapshot,
+    id: ThreadId.make('held'),
+    title: 'Held',
+    timeline: [
+      { _tag: 'Message', sequence: 11, role: 'Assistant', text: 'Prefetched answer', sentAt: null },
+    ],
+  }
 
   await Effect.gen(function* () {
     const watches: Array<ThreadId> = []
@@ -582,7 +590,13 @@ test('skips a passing hover and releases the next speculative watch while still 
         workspace: liveValue({ threads: [snapshot, skipped, held], preview: false }),
         watchThread: (thread) =>
           Stream.suspend(() => {
+            const reopened = thread === held.id && watches.includes(held.id)
+
             watches.push(thread)
+
+            if (reopened) {
+              return Stream.never
+            }
 
             return thread === held.id
               ? liveValue(held).pipe(Stream.ensuring(Deferred.succeed(released, undefined)))
@@ -615,6 +629,14 @@ test('skips a passing hover and releases the next speculative watch while still 
 
     expect(yield* Deferred.isDone(released)).toBe(true)
     expect(watches).toEqual([id, held.id])
+
+    yield* play.click(sidebarButton(held.title))
+
+    yield* play.expect(transcript).toHaveText('Prefetched answer')
+
+    yield* play.expect(HtmlLocator.role('button', { name: 'Send message' })).toBeDisabled()
+
+    expect(watches).toEqual([id, held.id, held.id])
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
@@ -719,6 +741,41 @@ test('keeps the destination, new-tab target, title and bold label of an assistan
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
+})
+
+test('acknowledges only the finished sequence while the conversation stays visible', async () => {
+  const running: ThreadDetail = { ...snapshot, status: 'Running', sequence: 10, timeline: [] }
+  const acknowledged: Array<{ readonly id: ThreadId; readonly sequence: number }> = []
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<ThreadDetail>()
+
+    yield* Queue.offer(frames, running)
+
+    const play = yield* HtmlPlay.make(
+      app(
+        (request) =>
+          Effect.sync(() => {
+            acknowledged.push(request)
+          }),
+        {
+          workspace: liveValue({ threads: [running], preview: false }),
+          watchThread: () => Stream.fromQueue(frames),
+        },
+      ),
+      { selected: id },
+    )
+
+    yield* play.expect(Locator.inside(transcript, HtmlLocator.role('status'))).toExist()
+
+    expect(acknowledged).toEqual([])
+
+    yield* Queue.offer(frames, snapshot)
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    expect(acknowledged).toEqual([{ id, sequence: 12 }])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
 test('retries a transient read acknowledgement without another snapshot', async () => {

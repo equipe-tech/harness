@@ -37,6 +37,7 @@ export const CodeWraps = Html.component({
 const CodeBlockProps = Schema.Struct({
   ...WrappedCode.fields,
   block: Schema.optionalKey(Schema.String),
+  streaming: Schema.optionalKey(Schema.Boolean),
 })
 
 export const wrapReads = { wrapped: { owner: CodeWraps, optional: true } } as const
@@ -82,6 +83,24 @@ const CodeBlockMessage = UiSchema.TaggedEnum({
   ToggledLineWrap: { pressed: Schema.Boolean },
 })
 
+const highlightedCode = <M>(
+  h: Html.H<M>,
+  language: string | null,
+  code: string,
+  streaming: boolean,
+) => {
+  const lines = highlightCode(language ?? undefined, code.replace(/\n$/u, ''), streaming)
+
+  return h.code.children(
+    lines.flatMap((line, index) => [
+      index > 0 && '\n',
+      ...line.map(({ text, syntax }) =>
+        syntax === undefined ? text : h.span.class(syntax).children(text),
+      ),
+    ]),
+  )
+}
+
 export const CodeBlock = Html.component({
   name: 'CodeBlock',
   props: CodeBlockProps,
@@ -102,9 +121,8 @@ export const CodeBlock = Html.component({
     },
   },
   view: (h, model) => {
-    const { language, code } = h.props
+    const { language, code, streaming } = h.props
     const wrap = codeWrap(h, h.props, model.wrapLines, CodeBlockMessage.ToggledLineWrap)
-    const lines = highlightCode(language ?? undefined, code.replace(/\n$/u, ''))
 
     return h.div
       .class('code-block')
@@ -117,16 +135,7 @@ export const CodeBlock = Html.component({
               .class('code-block-actions')
               .children(wrap.toggle, CopyButton(h, { key: 'copy', props: { text: code } })),
           ),
-        wrap.pre.children(
-          h.code.children(
-            lines.flatMap((line, index) => [
-              index > 0 && '\n',
-              ...line.map(({ text, syntax }) =>
-                syntax === undefined ? text : h.span.class(syntax).children(text),
-              ),
-            ]),
-          ),
-        ),
+        wrap.pre.children(h.lazy(highlightedCode, language, code, streaming === true)),
       )
   },
 })

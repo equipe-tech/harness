@@ -120,10 +120,30 @@ export const TrackTurns = Mount.makeStream(
           }
         }
 
+        let scrollFrame: number | undefined
+
+        const onScroll = () => {
+          if (typeof requestAnimationFrame !== 'function') {
+            report()
+
+            return
+          }
+
+          if (scrollFrame !== undefined) {
+            return
+          }
+
+          scrollFrame = requestAnimationFrame(() => {
+            scrollFrame = undefined
+
+            report()
+          })
+        }
+
         const listening = new AbortController()
         const jumpToTurn = trackTurnJumps(timeline, listening.signal)
 
-        timeline.addEventListener('scroll', report, { passive: true, signal: listening.signal })
+        timeline.addEventListener('scroll', onScroll, { passive: true, signal: listening.signal })
 
         timeline.addEventListener(renderedTurnsEvent, report, { signal: listening.signal })
 
@@ -136,6 +156,10 @@ export const TrackTurns = Mount.makeStream(
 
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
+            if (scrollFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+              cancelAnimationFrame(scrollFrame)
+            }
+
             listening.abort()
 
             resizes?.disconnect()

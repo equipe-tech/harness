@@ -90,11 +90,12 @@ const loadedLanguage = (language: string) => {
 
 const separator = '\u0000'
 
-const highlighted = boundedMemo(200_000, (key) => {
-  const split = key.indexOf(separator)
-  const language = key.slice(0, split)
-  const code = key.slice(split + 1)
-  const lang = language === '' ? undefined : loadedLanguage(language)
+const tokenizeChunk = (
+  language: string | undefined,
+  code: string,
+  tokenizeTimeLimit: number,
+): ReadonlyArray<ReadonlyArray<CodeToken>> => {
+  const lang = language === undefined || language === '' ? undefined : loadedLanguage(language)
 
   if (lang === undefined) {
     return plainLines(code)
@@ -102,12 +103,26 @@ const highlighted = boundedMemo(200_000, (key) => {
 
   try {
     return loadHighlighter()
-      .codeToTokensBase(code, { lang, theme, tokenizeMaxLineLength, tokenizeTimeLimit: 0 })
+      .codeToTokensBase(code, { lang, theme, tokenizeMaxLineLength, tokenizeTimeLimit })
       .map((line) => line.map((token) => ({ text: token.content, syntax: tokenSyntax(token) })))
   } catch {
     return plainLines(code)
   }
+}
+
+const highlighted = boundedMemo(200_000, (key) => {
+  const split = key.indexOf(separator)
+
+  return tokenizeChunk(key.slice(0, split), key.slice(split + 1), 0)
 })
 
-export const highlightCode = (language: string | undefined, code: string) =>
-  highlighted(`${language ?? ''}${separator}${code}`)
+const streamingTokenizeLimitMs = 12
+
+export const highlightCode = (
+  language: string | undefined,
+  code: string,
+  streaming = false,
+): ReadonlyArray<ReadonlyArray<CodeToken>> =>
+  streaming
+    ? tokenizeChunk(language, code, streamingTokenizeLimitMs)
+    : highlighted(`${language ?? ''}${separator}${code}`)

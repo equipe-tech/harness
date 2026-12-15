@@ -1,28 +1,57 @@
-import { test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 import { Html } from 'effect/ui/html'
 import { HtmlPlay } from 'effect/ui/html/testing'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { Locator, Scene, TestHost } from 'effect/ui/testing'
 
+import { MessageFileLink } from './MessageFileLink.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 
 const thread = ThreadId.make('chart')
 
 const Reply = Html.component({
   name: 'Reply',
-  props: Schema.Struct({ text: Schema.String, scope: Schema.String }),
+  props: Schema.Struct({
+    text: Schema.String,
+    scope: Schema.String,
+    thread: Schema.optionalKey(ThreadId),
+  }),
   model: Schema.Struct({}),
   message: Schema.Never,
 }).make({
   init: () => ({}),
   update: {},
-  view: (h) => messageMarkdown(h, thread, h.props.scope, h.props.text, 0),
+  view: (h) => messageMarkdown(h, h.props.thread ?? thread, h.props.scope, h.props.text, 0),
 })
 
 const platform = Layer.merge(TestHost.layer(), FetchHttpClient.layer)
+
+test('reuses an unchanged streaming reply without carrying file targets across threads', () => {
+  const store = { lazy: undefined }
+
+  const link = (id: ThreadId, text: string) => {
+    const props = { thread: id, scope: 'streaming', text }
+    const view = Reply.view({}, props, undefined, undefined, undefined, undefined, store)
+
+    return Scene.children(view, MessageFileLink)[0]
+  }
+
+  const draft = '[source](./first.ts)'
+  const first = link(thread, draft)
+
+  expect(first?.props).toMatchObject({ thread: 'chart', path: './first.ts' })
+
+  expect(link(thread, draft)).toBe(first)
+
+  expect(link(thread, '[source](./next.ts)')?.props).toMatchObject({ path: './next.ts' })
+
+  expect(link(ThreadId.make('other'), '[source](./next.ts)')?.props).toMatchObject({
+    thread: 'other',
+  })
+})
 
 test('keeps file labels and source positions without navigating the app or rewriting web links', async () => {
   const text = [

@@ -419,7 +419,7 @@ export const conversation = <M>(
   const messages = PromptFolds(h, {
     key: thread.id,
     view: () =>
-      markRead && thread.sequence > 0
+      markRead && thread.sequence > 0 && thread.status !== 'Running'
         ? content.onMount(AcknowledgeThreadRead({ id: thread.id, sequence: thread.sequence }))
         : content,
   })

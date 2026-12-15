@@ -48,6 +48,30 @@ test('keeps at most twelve conversations in the session and expires them after t
   }).pipe(Effect.provide(session), Effect.provide(TestClock.layer()), Effect.runPromise)
 })
 
+test('hovering cannot evict a visited conversation and opening promotes the prepared snapshot', async () => {
+  await Effect.gen(function* () {
+    const recent = yield* RecentThreads
+
+    yield* recent.retain(conversation('visited'))
+
+    for (let index = 1; index <= 12; index++) {
+      yield* recent.prepare(conversation(String(index)))
+    }
+
+    expect((yield* lookup('visited', 1))?.id).toBe(ThreadId.make('visited'))
+    expect(yield* lookup('11', 2)).toBeNull()
+    expect((yield* lookup('12', 3))?.id).toBe(ThreadId.make('12'))
+
+    yield* recent.prepare(conversation('next'))
+
+    expect((yield* lookup('12', 4))?.id).toBe(ThreadId.make('12'))
+
+    yield* recent.close
+
+    expect(yield* lookup('next', 5)).toBeNull()
+  }).pipe(Effect.provide(session), Effect.runPromise)
+})
+
 test('a refused workspace watch clears retained detail and rejects late frames', async () => {
   const refusal = WatchWorkspace.layer.pipe(
     Layer.provide(

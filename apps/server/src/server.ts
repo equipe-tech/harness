@@ -44,12 +44,45 @@ import { browserClient, web } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
-const headers = {
-  'Cache-Control': 'no-store',
+const securityHeaders = {
   'Content-Security-Policy':
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: https://avatars.githubusercontent.com; frame-src blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
+}
+
+const headers = {
+  'Cache-Control': 'no-store',
+  ...securityHeaders,
+}
+
+const revalidatedAssets = new Set([
+  '/main.js',
+  '/dither-worker.js',
+  '/tokens.css',
+  '/styles.css',
+  '/mermaid.css',
+  '/math.css',
+  '/message-file.css',
+  '/geist.woff2',
+  '/geist-mono.woff2',
+  '/grain.svg',
+])
+
+const responseHeaders = (method: string, path: string, status: number) => {
+  if (method !== 'GET' || status !== 200) {
+    return headers
+  }
+
+  if (path.startsWith('/chunks/')) {
+    return { 'Cache-Control': 'public, max-age=31536000, immutable', ...securityHeaders }
+  }
+
+  if (revalidatedAssets.has(path)) {
+    return { 'Cache-Control': 'no-cache', ...securityHeaders }
+  }
+
+  return headers
 }
 
 const fileResponse = (path: string) =>
@@ -168,14 +201,19 @@ const requestGuard = (url: URL, authorize: Authorize) =>
           return denied(401)
         }
 
-        const response =
+        const handler =
           request.method === 'POST' && path !== workspaceUploadPath
             ? next.pipe(
                 Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.kibibytes(64)),
               )
             : next
 
-        return yield* response.pipe(Effect.map(HttpServerResponse.setHeaders(headers)))
+        const response = yield* handler
+
+        return HttpServerResponse.setHeaders(
+          response,
+          responseHeaders(request.method, path, response.status),
+        )
       }),
     { global: true },
   )

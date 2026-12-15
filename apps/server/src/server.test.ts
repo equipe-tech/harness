@@ -184,6 +184,7 @@ test('serves the browser client without a separate build step', async () => {
   const workerText = await worker.text()
 
   expect(first.status).toBe(200)
+  expect(first.headers.get('cache-control')).toBe('no-cache')
   expect(script.headers.get('content-type')).toContain('javascript')
   expect(text).toContain('/live')
   expect(worker.status).toBe(200)
@@ -201,11 +202,27 @@ test('serves the browser client without a separate build step', async () => {
     const chunk = await fetch(href)
 
     expect(chunk.status).toBe(200)
+    expect(chunk.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
     expect(chunk.headers.get('content-type')).toContain('javascript')
 
     expect(await chunk.text()).not.toBe('')
   }
+
+  const missing = await fetch(new URL('/chunks/missing.js', url))
+
+  expect(missing.status).toBe(404)
+  expect(missing.headers.get('cache-control')).toBe('no-store')
 })
+
+test.each(['/geist.woff2', '/geist-mono.woff2', '/grain.svg'])(
+  'requires revalidation before reusing %s across builds',
+  async (path) => {
+    const asset = await fetch(new URL(path, url))
+
+    expect(asset.status).toBe(200)
+    expect(asset.headers.get('cache-control')).toBe('no-cache')
+  },
+)
 
 test('reads saved thread history without pending input or tool outputs', async () => {
   const result = await Effect.gen(function* () {
