@@ -19,17 +19,33 @@ import { usageList, usageSummary } from './UsageCards.ts'
 
 class RefreshUsage extends Command.Service<RefreshUsage>()('settings/RefreshUsage', {
   args: {},
+  success: GetProviderUsage.success,
   error: WorkspaceError,
   invalidates: () => [GetProviderUsage],
+  writes: (usage) => [GetProviderUsage.set({}, usage)],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return () =>
-        client
+      return Effect.fnUntraced(function* () {
+        const before = yield* GetProviderUsage.peek({})
+
+        const result = yield* client
           .GetProviderUsage({ force: true })
-          .pipe(Effect.mapError(workspaceFailure), Effect.asVoid)
+          .pipe(Effect.mapError(workspaceFailure), Effect.result)
+
+        const current = yield* GetProviderUsage.peek({})
+
+        if (
+          AsyncResult.isSuccess(current) &&
+          current.value !== AsyncResult.getOrElse(before, () => undefined)
+        ) {
+          return current.value
+        }
+
+        return yield* Effect.fromResult(result)
+      })
     }),
   )
 }
