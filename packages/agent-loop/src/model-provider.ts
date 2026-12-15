@@ -164,7 +164,6 @@ export class ProviderError extends Data.TaggedError('ProviderError')<{
 
 interface ModelProviderService {
   readonly probeUsage?: (account: ProviderAccount) => Effect.Effect<ProviderProbe>
-  readonly accountIssue?: Effect.Effect<ProviderIssue>
   readonly usageAccounts?: Effect.Effect<{
     readonly accounts: ReadonlyArray<ProviderAccount>
     readonly issues: ReadonlyArray<ProviderIssue>
@@ -252,6 +251,10 @@ class DuplicateModelDeclaration extends Data.TaggedError('DuplicateModelDeclarat
 const invalidRequest = (message: string) => new ProviderError({ reason: 'InvalidRequest', message })
 
 const inspectAccounts = Effect.fnUntraced(function* (source: ModelProviderService) {
+  if (source.usageAccounts) {
+    return yield* source.usageAccounts
+  }
+
   const provider = source.models[0]?.provider
   const listed = yield* (source.accounts?.() ?? Effect.succeed([])).pipe(Effect.result)
 
@@ -265,9 +268,7 @@ const inspectAccounts = Effect.fnUntraced(function* (source: ModelProviderServic
   const issues: Array<ProviderIssue> = []
 
   if (provider && source.accounts && !accounts.length) {
-    issues.push(
-      source.accountIssue ? yield* source.accountIssue : { provider, status: 'SignedOut' },
-    )
+    issues.push({ provider, status: 'SignedOut' })
   }
 
   return { accounts, issues }

@@ -102,9 +102,14 @@ export const makeUsageProbe = (
         return yield* failed('Incompatible', version)
       }
 
-      const account = (yield* accounts.list).find(({ id }) => id === requested.id)
+      const { accounts: listed, incomplete } = yield* accounts.inspect
+      const account = listed.find(({ id }) => id === requested.id)
 
-      if (!account || !(yield* accounts.signedInAs(account))) {
+      if (!account) {
+        return yield* failed(incomplete ? 'Unavailable' : 'SignedOut', version)
+      }
+
+      if (!(yield* accounts.signedInAs(account))) {
         return yield* failed('SignedOut', version)
       }
 

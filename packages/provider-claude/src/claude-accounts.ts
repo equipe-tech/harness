@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ProviderAccount } from '@harness/agent-loop/model-provider'
-import { Clock, Effect, Option, Schema, Semaphore, Stream } from 'effect'
+import { Array as Arr, Clock, Effect, Option, Schema, Semaphore, Stream } from 'effect'
 import type { FileSystem } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import { ChildProcess } from 'effect/process'
@@ -71,18 +71,20 @@ export const readAccount = Effect.fnUntraced(
     const code = yield* child.exitCode
     const status = Option.getOrUndefined(decodeStatus(output))
 
-    if (code !== 0 && status?.loggedIn !== false) {
+    if (status?.loggedIn === false) {
+      return Option.none<ClaudeAccount>()
+    }
+
+    if (code !== 0 || !status?.email?.trim()) {
       return yield* unavailable('Could not verify the Claude sign-in.')
     }
 
-    return status?.loggedIn && status.email
-      ? Option.some<ClaudeAccount>({
-          provider: 'Claude',
-          id: accountKey(status.email, status.orgId ?? undefined),
-          label: status.email,
-          directory,
-        })
-      : Option.none<ClaudeAccount>()
+    return Option.some<ClaudeAccount>({
+      provider: 'Claude',
+      id: accountKey(status.email, status.orgId ?? undefined),
+      label: status.email,
+      directory,
+    })
   },
   (effect) =>
     effect.pipe(
@@ -121,20 +123,25 @@ export const runClaudeAuth = Effect.fnUntraced(function* (
   return yield* child.exitCode
 }, Effect.scoped)
 
-const accountDirectories = (fs: FileSystem.FileSystem, root: string) =>
-  fs.readDirectory(root).pipe(
-    Effect.map((names) => names.filter((name) => !name.startsWith('.')).toSorted()),
-    Effect.flatMap((names) =>
-      Effect.filter(names, (name) =>
-        fs.stat(join(root, name)).pipe(
-          Effect.map(({ type }) => type === 'Directory'),
-          Effect.orElseSucceed(() => false),
-        ),
-      ),
-    ),
-    Effect.map((names) => names.map((name) => join(root, name))),
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
-  )
+const accountDirectories = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, root: string) {
+  const entries = yield* Effect.result(fs.readDirectory(root))
+
+  if (entries._tag === 'Failure') {
+    return { directories: [], incomplete: entries.failure.reason._tag !== 'NotFound' }
+  }
+
+  const names = entries.success.filter((name) => !name.startsWith('.')).toSorted()
+
+  const [paths, failures] = yield* Effect.partition(names, (name) => {
+    const path = join(root, name)
+
+    return Effect.map(fs.stat(path), ({ type }) =>
+      type === 'Directory' ? Option.some(path) : Option.none(),
+    )
+  })
+
+  return { directories: Arr.getSomes(paths), incomplete: failures.length > 0 }
+})
 
 export const makeClaudeAccounts = Effect.fnUntraced(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner['Service'],
@@ -144,31 +151,25 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
 ) {
   const permits = yield* Semaphore.make(1)
   const changes = yield* Semaphore.make(1)
-  let cached: { readonly at: number; readonly accounts: ReadonlyArray<ClaudeAccount> } | undefined
 
   const readAll = Effect.gen(function* () {
-    const directories = [undefined, ...(yield* accountDirectories(fs, root))]
+    const { directories, incomplete } = yield* accountDirectories(fs, root)
 
-    const found = yield* Effect.forEach(
-      directories,
-      (directory) => readAccount(spawner, command, directory).pipe(Effect.option),
+    const [found, failures] = yield* Effect.partition(
+      [undefined, ...directories],
+      (directory) => readAccount(spawner, command, directory),
       { concurrency: 4 },
     )
 
-    return found.flatMap((entry) => Option.toArray(Option.flatten(entry)))
+    return { accounts: Arr.getSomes(found), incomplete: incomplete || failures.length > 0 }
   })
 
-  const read = Effect.gen(function* () {
-    const accounts: Array<ClaudeAccount> = []
+  const read = Effect.map(readAll, ({ accounts, incomplete }) => ({
+    accounts: Arr.dedupeWith(accounts, (a, b) => a.id === b.id),
+    incomplete,
+  }))
 
-    for (const account of yield* readAll) {
-      if (!accounts.some(({ id }) => id === account.id)) {
-        accounts.push(account)
-      }
-    }
-
-    return accounts
-  })
+  let cached: { readonly at: number; readonly snapshot: Effect.Success<typeof read> } | undefined
 
   const savedDefault = fs.readFileString(defaultAccountFile(root)).pipe(
     Effect.map((saved) => saved.trim()),
@@ -182,24 +183,32 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       return chosen === undefined ? list : [chosen, ...list.filter((entry) => entry !== chosen)]
     })
 
-  const cachedList = (fresh: boolean) =>
+  const cachedSnapshot = (fresh: boolean) =>
     permits.withPermit(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
 
         if (!fresh && cached !== undefined && now - cached.at < statusTtl) {
-          return cached.accounts
+          return cached.snapshot
         }
 
-        const accounts = yield* read
+        const snapshot = yield* read
 
-        cached = { at: yield* Clock.currentTimeMillis, accounts }
+        cached = { at: yield* Clock.currentTimeMillis, snapshot }
 
-        return accounts
+        return snapshot
       }),
     )
 
-  const load = (fresh: boolean) => Effect.flatMap(cachedList(fresh), defaultFirst)
+  const load = Effect.fnUntraced(function* (fresh: boolean) {
+    const { accounts, incomplete } = yield* cachedSnapshot(fresh)
+
+    return { accounts: yield* defaultFirst(accounts), incomplete }
+  })
+
+  const inspect = load(false)
+  const list = Effect.map(inspect, ({ accounts }) => accounts)
+  const fresh = Effect.map(load(true), ({ accounts }) => accounts)
 
   const signedInAs = (account: ClaudeAccount) =>
     readAccount(spawner, command, account.directory).pipe(
@@ -208,7 +217,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
 
   const find = (id: string) =>
     Effect.gen(function* () {
-      const listed = (yield* load(false)).find((account) => account.id === id)
+      const listed = (yield* list).find((account) => account.id === id)
 
       if (
         listed !== undefined &&
@@ -217,7 +226,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
         return listed
       }
 
-      return (yield* load(true)).find((account) => account.id === id)
+      return (yield* fresh).find((account) => account.id === id)
     })
 
   const signOutDirectory = (directory: string) =>
@@ -273,7 +282,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     changes
       .withPermit(
         Effect.gen(function* () {
-          const current = yield* read
+          const { accounts: current } = yield* read
           const existing = current.find(({ id }) => id === added.id)
 
           if (existing !== undefined) {
@@ -297,7 +306,7 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
     changes
       .withPermit(
         Effect.gen(function* () {
-          const copies = (yield* readAll).filter((account) => account.id === id)
+          const copies = (yield* readAll).accounts.filter((account) => account.id === id)
 
           if (copies.length === 0) {
             return yield* new ProviderError({
@@ -328,9 +337,9 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
       .pipe(Effect.ensuring(invalidate))
 
   return {
-    list: load(false),
-    fresh: load(true),
-    all: readAll,
+    inspect,
+    list,
+    fresh,
     find,
     signedInAs,
     retain,
