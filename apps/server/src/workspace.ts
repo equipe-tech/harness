@@ -31,6 +31,7 @@ import { resumeDetail } from './quota-resume-store.ts'
 import { savedTables } from './saved-columns.ts'
 import { readSentAttachment } from './sent-attachment.ts'
 import { projectWork, projectWorkers } from './timeline.ts'
+import { makeWorkspaceJournalReads } from './workspace-journal-reads.ts'
 import {
   contextMeter,
   makeQuotaReader,
@@ -92,9 +93,7 @@ export class WorkspaceReader extends Context.Service<
   WorkspaceSnapshots & {
     readonly journal?: {
       readonly checkpoint: (workspace: Workspace) => WorkspaceCheckpoint | undefined
-      readonly read: NonNullable<
-        Effect.Success<ReturnType<typeof serverDatabase>>
-      >['workspaceChanges']
+      readonly read: Effect.Success<ReturnType<typeof makeWorkspaceJournalReads>>
     }
     readonly background?: ReturnType<typeof backgroundWatch>
     readonly GetThread: (request: {
@@ -444,7 +443,7 @@ export const localWorkspace = (
         ...(database && {
           journal: {
             checkpoint: (workspace) => checkpoints.get(workspace.threads),
-            read: database.workspaceChanges,
+            read: yield* makeWorkspaceJournalReads(database.workspaceChanges),
           },
         }),
         GetQuotas: (accounts) => localProviderUsage(filename, sqlite, Effect.succeed(accounts)),

@@ -75,7 +75,9 @@ const replay = Effect.fnUntraced(function* (
     return
   }
 
-  const batch = yield* journal.read(from.checkpoint).pipe(Effect.orElseSucceed(() => null))
+  const batch = yield* journal
+    .read(from.checkpoint, checkpoint)
+    .pipe(Effect.orElseSucceed(() => null))
 
   if (
     !batch?.changes ||
