@@ -180,7 +180,7 @@ const observeWorkspace = (open: OpenWatch) => {
         const state = applyWorkspaceFrame(held, frame)
 
         if (!state) {
-          held = undefined
+          held = held === undefined ? undefined : { ...held, cursor: undefined }
 
           yield* disconnected('InvalidFrame')
 

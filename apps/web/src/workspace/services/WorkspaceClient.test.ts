@@ -534,7 +534,11 @@ test('applies only a delta based on the held list and keeps that list until a re
 
     yield* retry({ threads: [other], preview: false })
 
-    expect(yield* Queue.take(updates)).toEqual({
+    const reset = yield* Queue.take(updates)
+
+    expect(reset.threads[0]).toBe(first.threads[1])
+
+    expect(reset).toEqual({
       threads: [other],
       preview: false,
       reconnectGeneration: 1,
