@@ -166,23 +166,29 @@ test('reopens only the selected transcript after its watch closes and preserves 
 
     yield* play.expect(transcript).toHaveText('Last received')
 
-    yield* Queue.offer(frames, first)
-
-    yield* play.expect(transcript).toHaveText('Last received')
-
     expect(read).toEqual([
       { id: first.id, sequence: 5 },
       { id: second.id, sequence: 7 },
     ])
 
-    yield* Queue.offer(frames, detail(first.title, 8, 'Fresh answer'))
+    yield* Queue.offer(frames, detail(first.title, 2, 'Restored answer'))
+
+    yield* play.expect(transcript).toHaveText('Restored answer')
+
+    expect(read.at(-1)).toEqual({ id: first.id, sequence: 2 })
+
+    yield* Queue.offer(frames, detail(first.title, 1, 'Stale answer'))
+
+    yield* play.expect(transcript).toHaveText('Restored answer')
+
+    yield* Queue.offer(frames, detail(first.title, 3, 'Fresh answer'))
 
     yield* play.expect(transcript).toHaveText('Fresh answer')
 
     yield* play.expect(send).toBeDisabled(false)
 
     expect(play.root.model()?.drafts[first.id]?.message.text).toBe('offline edit')
-    expect(read.at(-1)).toEqual({ id: first.id, sequence: 8 })
+    expect(read.at(-1)).toEqual({ id: first.id, sequence: 3 })
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
