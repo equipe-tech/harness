@@ -2,7 +2,12 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { $ } from 'bun'
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
+
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+} from '../../../packages/thread-runtime/src/thread-runtime.ts'
 
 const out = join(import.meta.dir, '../dist/out')
 const suffix = process.arch === 'arm64' ? '-arm64' : ''
@@ -43,11 +48,7 @@ await $`${join(runtime, 'bun')} --revision`.quiet()
 const home = join(homedir(), `.harness-smoke-${crypto.randomUUID()}`)
 const database = join(home, 'threads.sqlite')
 
-await $`mkdir ${home}`
-
-await $`chmod 700 ${home}`
-
-try {
+const checkWorkspace = async (thread: boolean) => {
   const child = Bun.spawn([join(base, executable), ...flags], {
     cwd: home,
     env: {
@@ -56,6 +57,7 @@ try {
       HARNESS_DATABASE: database,
       HARNESS_PORT: '0',
       HARNESS_DESKTOP_SMOKE: '1',
+      HARNESS_SMOKE_THREAD: thread ? '1' : '0',
       HARNESS_SMOKE_VERSION: Schema.decodeUnknownSync(Schema.NonEmptyString)(Bun.argv[2]),
     },
     stdout: 'inherit',
@@ -74,6 +76,30 @@ try {
     throw new Error(
       `Packaged workspace failed: exit=${code}, database=${created}, server=${published}`,
     )
+  }
+}
+
+await $`mkdir ${home}`
+
+await $`chmod 700 ${home}`
+
+try {
+  await checkWorkspace(false)
+
+  if (mac) {
+    await Effect.runPromise(
+      Effect.flatMap(ThreadCatalog, (catalog) =>
+        catalog.create({
+          cwd: home,
+          systemPrompt: '',
+          model: 'gpt-6.2-sol',
+          thinking: 'low',
+          speed: 'standard',
+        }),
+      ).pipe(Effect.provide(threadCatalogLayer(database))),
+    )
+
+    await checkWorkspace(true)
   }
 } finally {
   await $`rm -rf ${home}`

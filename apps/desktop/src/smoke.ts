@@ -40,13 +40,47 @@ const clickRail = async (window: BrowserWindow) => {
   await waitFor(window, '.toggle-rail[aria-expanded="false"]')
 }
 
+const checkWorkers = async (window: BrowserWindow) => {
+  const contents = window.webContents
+
+  window.setContentSize(1020, window.getContentBounds().height)
+
+  await contents.executeJavaScript(`new Promise(resolve => {
+    const width = matchMedia('(width: 1020px)')
+    if (width.matches) resolve()
+    else width.addEventListener('change', () => resolve(), { once: true })
+  })`)
+
+  await waitFor(window, '.toggle-workers')
+
+  await contents.executeJavaScript("document.querySelector('.toggle-workers').click()")
+
+  await waitFor(window, '[data-worker-overview]')
+
+  await contents.executeJavaScript(`(() => {
+    const bar = navigator.windowControlsOverlay.getTitlebarAreaRect()
+    const overview = document.querySelector('[data-worker-overview]').getBoundingClientRect()
+    if (innerWidth !== 1020 || bar.height <= 0 || overview.top < bar.bottom) {
+      throw new Error('Workers Overview overlaps the native window controls')
+    }
+  })()`)
+}
+
 const checkWorkspace = async (window: BrowserWindow) => {
   await waitFor(window, 'body:has(#workspace-sidebar) [role="textbox"][contenteditable="true"]')
 
   process.stderr.write('Desktop smoke: sidebar and editor ready\n')
 
   if (process.platform === 'darwin') {
-    await clickRail(window)
+    const thread = Effect.runSync(
+      Config.String('HARNESS_SMOKE_THREAD').pipe(Config.withDefault('0')),
+    )
+
+    if (thread === '1') {
+      await checkWorkers(window)
+    } else {
+      await clickRail(window)
+    }
   }
 }
 
