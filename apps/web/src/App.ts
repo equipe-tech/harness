@@ -350,6 +350,7 @@ export const AppNoDeps = AppDef.make({
         settingsProject: null,
         panelOpen: false,
       }),
+    ChangedUsageDialog: ($, { open }) => $.evolve({ usageDialogOpen: open }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedPreferences: ($, { preferences }) =>
       $.evolve({ preferences, pendingPreferenceSaves: (count) => count + 1 }).run(

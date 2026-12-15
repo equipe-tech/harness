@@ -57,6 +57,7 @@ export const openedSettings = ({ chatStart, creating }: AppModel) =>
     chatStart: creating !== null ? chatStart + 1 : chatStart,
     ...navigated,
     settings: 'Appearance',
+    usageDialogOpen: false,
     settingsProject: null,
     search: null,
     panelOpen: false,
@@ -113,18 +114,21 @@ export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
     closedSidebar: AppMessage.ClosedSidebar(),
   })
 
-export const appUsage = (h: H, state: AppModel, footer: boolean) =>
+export const appUsage = (h: H, state: AppModel, surface: typeof UsagePage.props.Type.surface) =>
   UsagePage(h, {
     props: {
       now: state.sidebarNow,
-      footer,
+      surface,
       sidebarVisible:
         !(state.overlaidPanel && state.workerPanel.open) &&
         (state.overlaidSidebar ? state.panelOpen : !state.rail.collapsed),
       preferences: state.preferences.usage,
       saved: state.preferencesSaved,
     },
-    onEmit: { RequestedUsage: ({ usage }) => changedPreferences({ ...state.preferences, usage }) },
+    onEmit: {
+      RequestedDialog: ({ open }) => AppMessage.ChangedUsageDialog({ open }),
+      RequestedUsage: ({ usage }) => changedPreferences({ ...state.preferences, usage }),
+    },
   })
 
 const archivedThreads = (workspace: WorkspaceResult) =>
@@ -160,7 +164,7 @@ const workspacePage = (
         onEmit: { OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }) },
       })
     case 'Usage':
-      return appUsage(h, state, false)
+      return appUsage(h, state, 'Settings')
     case 'Server':
       return serverPage(h, workspace)
     case 'Threads':
