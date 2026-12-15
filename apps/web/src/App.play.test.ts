@@ -190,7 +190,10 @@ const host = Layer.effect(
   })),
 ).pipe(Layer.provideMerge(TestHost.layer()), Layer.provideMerge(TestClock.layer()))
 
-test('enriches the same in-app alert and opens its coordinator, not the current thread', async () => {
+const alertHost = TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))
+const viewQuestions = HtmlLocator.role('button', { name: 'View questions' })
+
+const pendingQuestionAlert = Effect.gen(function* () {
   const other = { ...snapshot, id: ThreadId.make('other'), title: 'Import customers' }
 
   const waiting = {
@@ -199,51 +202,72 @@ test('enriches the same in-app alert and opens its coordinator, not the current 
     alert: { kind: 'Waiting', count: 3, sequence: 17 },
   } as const
 
+  const frames = yield* Queue.unbounded<Workspace>()
+  const received = yield* Deferred.make<ReadonlyArray<ThreadAlertPreviewKey>>()
+  const reply = yield* Deferred.make<ReadonlyArray<ThreadAlertPreview>>()
+
+  yield* Queue.offer(frames, { preview: false, threads: [snapshot, other] })
+
+  const play = yield* HtmlPlay.make(
+    app(() => Effect.void, {
+      workspace: Stream.fromQueue(frames),
+      watchThread: (target) => liveValue(target === id ? snapshot : waiting),
+      previews: (keys) =>
+        Deferred.succeed(received, keys).pipe(Effect.andThen(Deferred.await(reply))),
+    }),
+    { selected: id, initialPreferences: { ...defaultPreferences, inAppNotifications: true } },
+  )
+
+  yield* play.expect(transcript).toHaveText(answer)
+
+  yield* Queue.offer(frames, { preview: false, threads: [snapshot, waiting] })
+
+  yield* play.expect(Locator.text('Answer needed: Import customers')).toExist()
+
+  expect(yield* Deferred.await(received)).toEqual([
+    { id: ThreadId.make('other'), kind: 'Waiting', sequence: 17 },
+  ])
+
+  return { play, reply, other }
+})
+
+test('enriches the same in-app alert and opens its coordinator, not the current thread', async () => {
   await Effect.gen(function* () {
-    const frames = yield* Queue.unbounded<Workspace>()
-    const received = yield* Deferred.make<ReadonlyArray<ThreadAlertPreviewKey>>()
-    const release = yield* Deferred.make<void>()
+    const { play, reply, other } = yield* pendingQuestionAlert
 
-    yield* Queue.offer(frames, { preview: false, threads: [snapshot, other] })
-
-    const play = yield* HtmlPlay.make(
-      app(() => Effect.void, {
-        workspace: Stream.fromQueue(frames),
-        watchThread: (target) => liveValue(target === id ? snapshot : waiting),
-        previews: (keys) =>
-          Deferred.succeed(received, keys).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as([
-              { id: other.id, kind: 'Waiting', sequence: 17, text: 'Which column?' },
-            ] as const),
-          ),
-      }),
-      { selected: id, initialPreferences: { ...defaultPreferences, inAppNotifications: true } },
-    )
-
-    yield* play.expect(transcript).toHaveText(answer)
-
-    yield* Queue.offer(frames, { preview: false, threads: [snapshot, waiting] })
-
-    yield* play.expect(Locator.text('Answer needed: Import customers')).toExist()
-
-    expect(yield* Deferred.await(received)).toEqual([
-      { id: ThreadId.make('other'), kind: 'Waiting', sequence: 17 },
+    yield* Deferred.succeed(reply, [
+      { id: other.id, kind: 'Waiting', sequence: 17, text: 'Which column?' },
     ])
-
-    yield* Deferred.succeed(release, undefined)
 
     yield* play.expect(Locator.text('harness · Which column? (+2 more)')).toExist()
 
-    yield* play.click(HtmlLocator.role('button', { name: 'View questions' }))
+    yield* play.click(viewQuestions)
 
     expect(play.root.model()?.selected).toBe(other.id)
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('removes the question action when the preview omits the still-listed form', async () => {
+  await Effect.gen(function* () {
+    const { play, reply } = yield* pendingQuestionAlert
+
+    yield* play.expect(viewQuestions).toExist()
+
+    yield* Deferred.succeed(reply, [])
+
+    yield* TestHost.settle
+
+    expect(play.root.model()?.openAlerts).toEqual([])
+
+    const { host: renderer } = yield* TestHost.TestHost
+
+    renderer
+      .mounts()
+      .find(({ mount }) => mount.name === 'TrackToast')
+      ?.answer({ _tag: 'FinishedExit' })
+
+    yield* play.expect(viewQuestions).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
 test('shows saved work while acknowledging it is still pending', async () => {
